@@ -147,6 +147,12 @@ try {
   // Ahmad takes two shared seats, then one more rider and a parcel; the third pair of seats would overfill the car.
   let job1 = await call(`/jobs/${first.id}/accept`, { token: ahmad.token, body: {} });
   assert.equal(job1.status, 'assigned');
+  // Moving a shared rider's drop-off keeps the seat price: the change is quoted as the order was booked, not as the whole car.
+  const seatChange = await call(`/orders/${first.id}/destination/quote`, { token: lina.token, body: { city: 'nablus', note: 'Synthetic new stop', point: nablus } });
+  const seatQuote = await call('/price', { token: lina.token, body: ride(T, N, { option: '2' }) });
+  const carQuote = await call('/price', { token: lina.token, body: { ...ride(T, N, { option: '2' }), shared: false } });
+  assert.equal(seatChange.price, seatQuote.price, 'the destination quote prices the shared seats');
+  assert.ok(seatChange.price < carQuote.price, 'a shared rider is not asked the private fare');
   // A driver offer on another shared ride survives the first accept and can still be chosen while seats are free.
   await call(`/jobs/${second.id}/offer`, { token: ahmad.token, body: { price: second.recommendedPrice } });
   const parcelOrder = await call('/orders', { token: sara.token, body: { service: 'parcel', pickupCity: 'tulkarm', dropoffCity: 'nablus', option: 'small', shared: false,
