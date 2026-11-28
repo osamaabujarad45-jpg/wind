@@ -479,6 +479,7 @@ try {
   assert.deepEqual([afterTakeover.status, afterTakeover.driverTrackingEnded, afterTakeover.shop.returnCode], ['returning', true, null]);
   const afterTakeoverInbox = await call('/merchant/orders', { token: owner.token });
   assert.equal(afterTakeoverInbox.orders.find(o => o.id === carriedId).shop.returnCode, null);
+  assert.match((await call(`/orders/${carriedId}`, { token: admin.token })).shop.returnCode, /^\d{4}$/, 'support retains its shop return-code view');
   const returned = await call(carriedResolve, { token: admin.token,
     body: { action: 'confirm_office_return', carrier: 'support', reason: 'Support delivered the recovered goods' } });
   assert.equal(returned.blockReview.tripPayCents, 1000, 'the block opens a one-leg review on both databases');

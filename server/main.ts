@@ -382,7 +382,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
     // Stage times for the status timeline: known only where the state was reached.
     assignedAt: r.assigned_at ?? null, pickedUpAt: r.picked_up_at ?? null, completedAt: r.completed_at ?? null,
     sharing: personal && !!r.share_token_hash, scheduledFor: r.scheduled_for ?? null, discount: r.discount ?? 0,
-    returnCode: personal && r.status === 'returning' && r.service !== 'shop' ? r.return_code ?? null : null, // the sender gives it back to the driver; a shop's goods go back to the shop
+    returnCode: personal && r.status === 'returning' && r.service !== 'shop' && !driverTrackingEnded ? r.return_code ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
     exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
@@ -1854,13 +1854,18 @@ async function pushKeys() {
 // path opens a page that is not an order (order 0: cash, plans, admin queues); flushed only after the commit.
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
   const ids = userIds.filter((id): id is number => id != null);
-  if (ids.length && persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
-  if (ids.length) persistence.defer(async () => (await sendPush(ids, kind, order, path, changeId)));
+  if (!ids.length) return;
+  if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
+  // Capture the shop's step inside the event's transaction, before any delivery can queue behind other pushes.
+  const shopStep = accountModes && order && path?.startsWith('/merchant')
+    ? (await one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', order))?.merchant_state ?? null
+    : undefined;
+  persistence.defer(() => sendPush(ids, kind, order, path, { changeId, shopStep }));
 };
 
 // shopStep: where the shop had got to with the order when the notice was made.
-type ProfileNotice = { userId: number; mode: AccountMode; kind: PushKind; orderId: number; expiresAt: number; waiting?: boolean; changeId?: number;
-  shopStep?: string | null };
+type PushContext = { changeId?: number; shopStep?: string | null };
+type ProfileNotice = PushContext & { userId: number; mode: AccountMode; kind: PushKind; orderId: number; expiresAt: number; waiting?: boolean };
 const profileNotices = new Map<string, ProfileNotice>();
 
 async function waitingProfileUpdates(userId: number, mode: AccountMode, hasShop: boolean) {
@@ -1873,8 +1878,12 @@ async function waitingProfileUpdates(userId: number, mode: AccountMode, hasShop:
   const checked = new Map<string, boolean>();
   for (const [key, notice] of [...profileNotices]) {
     if (notice.userId !== userId || notice.mode === mode) continue;
+    if (notice.expiresAt <= now) {
+      profileNotices.delete(key);
+      continue;
+    }
     if (notice.kind === 'merchant_order') {
-      if (notice.orderId === pending?.newest && notice.expiresAt > now) shopRef = key;
+      if (notice.orderId === pending?.newest) shopRef = key;
       continue; // already counted from the inbox, even if the push link was opened
     }
     if (!notice.waiting) continue;
@@ -1932,7 +1941,6 @@ function clearWaitingProfileNotice(target: ProfileNotice) {
 }
 
 async function profileNoticeCurrent(notice: ProfileNotice) {
-  if (notice.expiresAt <= Date.now()) return false;
   if (notice.kind === 'merchant_order' && notice.mode === 'shop') return enabledServices.includes('shop')
     && (await pendingShopRequests(persistence, notice.userId, notice.orderId)).count > 0;
   const account = notice.mode === 'captain' ? await one('SELECT role, status, captain_state, vehicle FROM users WHERE id = ?', notice.userId) : null;
@@ -1964,7 +1972,7 @@ async function resolveProfileNotification({ req, query }: Pick<Ctx, 'req' | 'que
     const notice = (accountModes ? profileNotices.get(ref) : undefined) ?? fail(404, 'not_found');
     if (notice.userId !== user.id || !user.accountMode) return fail(404, 'not_found');
     const unavailable = () => { profileNotices.delete(ref); return fail(404, 'not_found'); };
-    if (!await profileNoticeCurrent(notice)) return unavailable();
+    if (notice.expiresAt <= Date.now() || !await profileNoticeCurrent(notice)) return unavailable();
     if (user.accountMode !== notice.mode) {
       notice.waiting = true;
       return { mode: notice.mode, path: null };
@@ -1996,16 +2004,16 @@ async function livePushSession(userId: number, sessionHash: string | null) {
   return session && await sessionEligible(session) ? session : undefined;
 }
 
-async function profilePushTarget(userId: number, sessionHash: string | null, kind: PushKind, orderId: number, url: string, changeId?: number) {
+async function profilePushTarget(userId: number, sessionHash: string | null, kind: PushKind, orderId: number, url: string, context: PushContext) {
   const full = { kind, order: orderId, url };
   if (!accountModes) return full;
   const neutral = (kind: string) => ({ kind, order: 0, url: '/profiles' });
   const session = await livePushSession(userId, sessionHash);
   if (!session) return null;
   if (session.role === 'admin') return sessionHash ? full : { kind: 'account_update', order: 0, url: '/admin' };
-  const scoped = (mode: AccountMode, quietKind: string, id = orderId, shopStep?: string | null) => ({
+  const scoped = (mode: AccountMode, quietKind: string, id = orderId) => ({
     ...(sessionHash && session.active_mode === mode ? full : neutral(quietKind)),
-    url: `/profiles?notice=${profileNoticeRef({ userId, mode, kind, orderId: id, changeId, shopStep,
+    url: `/profiles?notice=${profileNoticeRef({ userId, mode, kind, orderId: id, ...context,
       waiting: !!sessionHash && session.active_mode !== mode })}`,
   });
   if (kind === 'job') {
@@ -2013,10 +2021,9 @@ async function profilePushTarget(userId: number, sessionHash: string | null, kin
     if (!order || await profileAssignmentRefusal({ id: order.id, service: order.service }, userId)) return null;
     return scoped('captain', 'captain_profile_update');
   } else if (url.startsWith('/merchant')) {
-    const shopOrder = await one(`SELECT s.merchant_state FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id
-      WHERE s.order_id = ? AND m.owner_user_id = ?`, orderId, userId);
-    if (orderId && !shopOrder) return null;
-    return scoped('shop', 'shop_profile_update', orderId, shopOrder?.merchant_state ?? null);
+    if (orderId && !await one(`SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id
+      WHERE s.order_id = ? AND m.owner_user_id = ?`, orderId, userId)) return null;
+    return scoped('shop', 'shop_profile_update');
   } else if (url.startsWith('/driver')) {
     return sessionHash && session.active_mode === 'captain' ? full : scoped('captain', 'captain_profile_update', 0);
   } else if (orderId) {
@@ -2065,12 +2072,12 @@ export async function alertMissedBackup(now = Date.now()) {
   if (sent) await flushPush();
   return sent;
 }
-async function sendPush(userIds: number[], kind: PushKind, order: number, path?: string, changeId?: number) {
+async function sendPush(userIds: number[], kind: PushKind, order: number, path: string | undefined, context: PushContext) {
   const url = path ?? (kind === 'job' ? '/driver' : `/order/${order}`);
   const ids = userIds.map(() => '?').join(',');
   const urgent = URGENT_KINDS.includes(kind), ttl = kind === 'job' ? 300 : kind === 'offer' ? OFFER_TTL / 1000 : 3600;
   for (const s of (await all(`SELECT * FROM push_subscriptions WHERE user_id IN (${ids})`, ...userIds)))
-    void persistence.detached(() => capped(() => deliverWebPush(s, kind, order, url, urgent ? 'high' : 'normal', ttl, changeId)));
+    void persistence.detached(() => capped(() => deliverWebPush(s, kind, order, url, urgent ? 'high' : 'normal', ttl, context)));
   // Ending a session removes its token (foreign key), and blocking an account ends its sessions, so each row here is live.
   for (const t of (await all(`SELECT * FROM native_push_tokens WHERE user_id IN (${ids})`, ...userIds)))
     if (!nativeSuppression(t.prefs_json, kind, t.disabled_at))
@@ -2078,7 +2085,7 @@ async function sendPush(userIds: number[], kind: PushKind, order: number, path?:
         const current = await one('SELECT * FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?',
           t.token_hash, t.user_id, t.auth_session_hash, t.device_hash);
         if (current && !nativeSuppression(current.prefs_json, kind, current.disabled_at)) {
-          const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, order, url, changeId);
+          const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, order, url, context);
           if (target) await deliverNative(current, JSON.stringify({ ...target, lang: current.lang }), ttl, urgent);
         }
       }));
@@ -2095,7 +2102,7 @@ async function deliverNative(t: Row, message: string, ttl: number, urgent: boole
   try { await sendExpoPush(t, message, ttl, urgent); }
   catch (error) { if (isDeviceNotRegistered(error)) await run('DELETE FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?', t.token_hash, t.user_id, t.auth_session_hash, t.device_hash); /* otherwise best effort, like web push */ }
 }
-async function deliverWebPush(original: Row, kind: PushKind, order: number, url: string, urgency: string, ttl: number, changeId?: number) {
+async function deliverWebPush(original: Row, kind: PushKind, order: number, url: string, urgency: string, ttl: number, context: PushContext) {
   try {
     const { privateKey, publicRaw } = await pushKeys();
     // SQLite serializes the final authority read with launching the provider request. Await the network outside the lock.
@@ -2105,7 +2112,7 @@ async function deliverWebPush(original: Row, kind: PushKind, order: number, url:
         original.endpoint, original.user_id, sessionHash);
       if (!s) return;
       let target;
-      if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, order, url, changeId);
+      if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, order, url, context);
       else if (await livePushSession(s.user_id, sessionHash))
         target = sessionHash ? { kind, order, url } : { kind: 'account_update', order: 0, url: '/' };
       if (!target) return;

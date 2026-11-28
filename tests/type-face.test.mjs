@@ -20,7 +20,11 @@ for (const name of Object.values(face)) {
 }
 
 // The iframe and WebView load these faces independently of the Expo app.
-const mapCss = /<style>([\s\S]*?)<\/style>/.exec(read('public/map.html'))?.[1] ?? '';
+const mapHtml = read('public/map.html');
+const rtlPluginUrl = /fetch\('(\/vendor\/mapbox-gl-rtl-text\.js)'/.exec(read('scripts/check-scenarios.mjs'))?.[1];
+assert.ok(rtlPluginUrl, 'the cold route budget includes the RTL plugin');
+assert.ok(mapHtml.includes(`ml.setRTLTextPlugin('${rtlPluginUrl}',`), 'the map registers the RTL plugin URL counted in the route budget');
+const mapCss = /<style>([\s\S]*?)<\/style>/.exec(mapHtml)?.[1] ?? '';
 const stop = /\n\s*\.stop-label\s*\{([^{}]+)\}/.exec(mapCss)?.[1] ?? '';
 const stopFont = /\bfont:\s*(\d+)\s+(\d+)px\/([\d.]+)\s+"Readex Pro",\s*system-ui,\s*sans-serif;/.exec(stop);
 assert.ok(stopFont, 'pickup and dropoff chips use Readex Pro with a system fallback');

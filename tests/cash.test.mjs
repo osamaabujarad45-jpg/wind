@@ -267,12 +267,15 @@ try {
   await call(`/orders/${midReturn.id}/exception`, { token: driver.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'access_blocked' } });
   await call(`/admin/orders/${midReturn.id}/resolve`, { token: admin.token, body: { action: 'return', reason: 'Recipient unreachable' } });
   assert.equal((await call(`/orders/${midReturn.id}`, { token: driver.token })).supportHasGoods, false);
+  const { returnCode: midCode } = await call(`/orders/${midReturn.id}`, { token: customer.token });
+  assert.match(midCode, /^\d{4}$/, 'the sender can read the code while the captain carries the return');
   const tookOver = await call(`/admin/orders/${midReturn.id}/resolve`, { token: admin.token, body: { action: 'support_takeover', reason: 'Support met the captain at the checkpoint' } });
   assert.deepEqual([tookOver.status, tookOver.supportHasGoods], ['returning', true], 'the order keeps returning, with support holding it');
   assert.equal((await call(`/orders/${midReturn.id}`, { token: driver.token })).supportHasGoods, true, 'the captain sees support has the goods');
-  assert.equal((await call(`/orders/${midReturn.id}`, { token: customer.token })).supportHasGoods, undefined, 'the sender sees no custody detail');
+  const senderAfterTakeover = await call(`/orders/${midReturn.id}`, { token: customer.token });
+  assert.equal(senderAfterTakeover.supportHasGoods, undefined, 'the sender sees no custody detail');
+  assert.equal(senderAfterTakeover.returnCode, null, 'support now has the goods, so the sender no longer needs the code');
   assert.equal((await call(`/admin/orders/${midReturn.id}/resolve`, { token: admin.token, body: { action: 'support_takeover', reason: 'Double submit' }, expect: 409 })).error, 'cannot_resolve');
-  const { returnCode: midCode } = await call(`/orders/${midReturn.id}`, { token: customer.token });
   assert.equal((await call(`/orders/${midReturn.id}/advance`, { token: driver.token, body: { expectedStatus: 'returning', requestId: randomUUID(), code: midCode }, expect: 409 })).error, 'cannot_advance',
     'a valid captain code no longer closes the return');
   for (const carrier of ['captain', 'staff']) // neither carried it after support took it
