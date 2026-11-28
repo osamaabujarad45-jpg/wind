@@ -2,7 +2,7 @@
 // out-of-stock switch, which is the edit a busy shop makes most often.
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Switch, View } from 'react-native';
-import { api, useApi } from '../../api';
+import { api, ApiError, useApi } from '../../api';
 import { isolate, minorFromText, type MerchantItem } from '../../model';
 import { newRequestId } from '../../command-id';
 import { useSession } from '../../session';
@@ -28,7 +28,8 @@ export default function MerchantCatalogue() {
   }
   const sections = [...new Set(data.items.map(i => i.section))];
   // The form is its own screen. Each opening is its own object, so a save that answers late closes only the form that sent it.
-  if (editing) return <ItemForm item={editing.item} onRefresh={reload} onCancel={() => setEditing(null)}
+  if (editing) return <ItemForm item={editing.item} available={data.items.find(i => i.id === editing.item?.id)?.available}
+    onRefresh={reload} onCancel={() => setEditing(null)}
     onDone={async () => { setEditing(current => current === editing ? null : current); await reload(); }} />;
   return <Screen onRefresh={reload} footer={<Button title={c.merchantAddItem} icon="add" onPress={() => setEditing({ item: null })} />}>
     <Header title={c.merchantCatalogue} back={back} />
@@ -61,8 +62,8 @@ export default function MerchantCatalogue() {
   </Screen>;
 }
 
-function ItemForm({ item, onRefresh, onCancel, onDone }: {
-  item: MerchantItem | null; onRefresh: () => Promise<unknown>; onCancel: () => void; onDone: () => void;
+function ItemForm({ item, available, onRefresh, onCancel, onDone }: {
+  item: MerchantItem | null; available?: boolean; onRefresh: () => Promise<unknown>; onCancel: () => void; onDone: () => void;
 }) {
   const { c, err } = useCopy();
   const [section, setSection] = useState(item?.section ?? '');
@@ -79,10 +80,11 @@ function ItemForm({ item, onRefresh, onCancel, onDone }: {
   async function save() {
     setBusy(true); setError('');
     try {
+      if (item && available === undefined) throw new ApiError('not_found');
       if (!item) requestId.current ??= newRequestId();
       await api(item ? `/merchant/items/${item.id}` : '/merchant/items', { section: section.trim(), nameAr: nameAr.trim(), nameEn: nameEn.trim(),
-        // Stock belongs to the row's switch. An edit leaves it out, so an old snapshot cannot put a sold-out item back on sale.
-        priceAgorot, byWeight, ...(!item && { available: true, requestId: requestId.current }) });
+        // Older servers write stock on edits, so echo the current catalogue value for rollback compatibility.
+        priceAgorot, byWeight, available: item ? available : true, ...(!item && { requestId: requestId.current }) });
       await onDone();
     } catch (e) { setError(err(e)); }
     finally { setBusy(false); }
