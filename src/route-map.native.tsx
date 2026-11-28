@@ -49,15 +49,18 @@ function AppleRouteMap(props: RouteMapProps) {
   useEffect(() => { if (failed) failureCallback.current?.(); }, [failed]);
   const still = useReducedMotion();
   const key = JSON.stringify(region);
+  const framedStop = useRef<string | null>(null);
   // A physical touch, including pinch, stops follow; programmatic animations never do.
   useEffect(() => { if (!moved && !driver && !failed) view.current?.animateToRegion(region, still ? 0 : 800); }, [key, moved, driver, failed, still]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!driver || moved || failed) return;
     // Only the person driving rides with the car. Anyone else sees the car with where it is heading, as on web and Android.
     const stop = props.focus === 'pickup' ? pickup : props.focus === 'dropoff' ? dropoff : undefined;
-    if (!props.follow && stop) {
+    const stopKey = !props.follow && stop ? `${props.focus}:${stop.latitude},${stop.longitude}:${props.insets?.top ?? 0},${props.insets?.bottom ?? 0},${props.insets?.left ?? 0},${props.insets?.right ?? 0}` : null;
+    if (stop && stopKey && framedStop.current !== stopKey) {
       view.current?.fitToCoordinates([driver, stop], { animated: !still,
         edgePadding: { top: 72 + (props.insets?.top ?? 0), right: 72 + (props.insets?.right ?? 0), bottom: 72 + (props.insets?.bottom ?? 0), left: 72 + (props.insets?.left ?? 0) } });
+      framedStop.current = stopKey;
       return;
     }
     view.current?.animateToRegion({ latitude: driver.latitude, longitude: driver.longitude,
@@ -97,7 +100,7 @@ function AppleRouteMap(props: RouteMapProps) {
     {driver && <Car driver={driver} title={driverTitle} approach={props.approach} still={still} stale={!!props.stale} />}
   </MapView>
   {/* The recenter button only clears the gesture: the follow effect then animates the camera (one animation, not two). */}
-  {moved && <Pressable onPress={() => setMoved(false)}
+  {moved && <Pressable onPress={() => { framedStop.current = null; setMoved(false); }}
     accessibilityRole="button" accessibilityLabel={c.recenter} style={[styles.recenter, rtl ? { left: 10 } : { right: 10 }, shadow]}>
     <Ionicons name="locate" size={20} color={palette.blue} />
   </Pressable>}

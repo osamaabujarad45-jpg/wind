@@ -44,14 +44,23 @@ export default function RouteMap(props: RouteMapProps) {
   useEffect(() => { reportFailure.current = props.onFail; });
   useEffect(() => { if (failed) reportFailure.current?.(); }, [failed]);
   const [attempt, setAttempt] = useState(0);
+  const framedStop = useRef<string | null>(null);
   const still = useReducedMotion();
   const key = JSON.stringify(region);
   useEffect(() => { if (!moved && !driver && !failed) view.current?.animateToRegion(region, still ? 0 : 800); }, [key, moved, driver, failed, still]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!driver || moved || failed) return;
+    const stop = props.focus === 'pickup' ? pickup : props.focus === 'dropoff' ? dropoff : undefined;
+    const stopKey = !props.follow && stop ? `${props.focus}:${stop.latitude},${stop.longitude}:${props.insets?.top ?? 0},${props.insets?.bottom ?? 0},${props.insets?.left ?? 0},${props.insets?.right ?? 0}` : null;
+    if (stop && stopKey && framedStop.current !== stopKey) {
+      view.current?.fitToCoordinates([driver, stop], { animated: !still,
+        edgePadding: { top: 72 + (props.insets?.top ?? 0), right: 72 + (props.insets?.right ?? 0), bottom: 72 + (props.insets?.bottom ?? 0), left: 72 + (props.insets?.left ?? 0) } });
+      framedStop.current = stopKey;
+      return;
+    }
     view.current?.animateToRegion({ latitude: driver.latitude, longitude: driver.longitude,
       latitudeDelta: FOLLOW_DELTA, longitudeDelta: FOLLOW_DELTA }, still ? 0 : 800);
-  }, [driver?.latitude, driver?.longitude, moved, failed, still]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [driver?.latitude, driver?.longitude, props.follow, props.focus, props.insets?.top, props.insets?.bottom, props.insets?.left, props.insets?.right, moved, failed, still]); // eslint-disable-line react-hooks/exhaustive-deps
   // Returning to the foreground after a tunnel outage retries a failed map once, like web's online recovery.
   useEffect(() => {
     if (!failed) return;
@@ -89,7 +98,7 @@ export default function RouteMap(props: RouteMapProps) {
     </Marker>)}
     {driver && <Car driver={driver} title={driverTitle} approach={props.approach} still={still} stale={!!props.stale} />}
   </MapView>
-  {moved && <Pressable onPress={() => setMoved(false)}
+  {moved && <Pressable onPress={() => { framedStop.current = null; setMoved(false); }}
     accessibilityRole="button" accessibilityLabel={c.recenter} style={[styles.recenter, rtl ? { left: 10 } : { right: 10 }, shadow]}>
     <Ionicons name="locate" size={20} color={palette.blue} />
   </Pressable>}

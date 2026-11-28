@@ -419,6 +419,7 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
     moved = false; recenter.style.display = 'none';
     const car = shown ?? state.driver;
     drawnDriver = ''; // the next draw reframes
+    framedDriverStop = '';
     if (car && state.follow) map.easeTo({ center: [car.longitude, car.latitude], zoom: FOLLOW_ZOOM + 1, offset: followOffset(), duration: still() ? 0 : 800 });
     else if (car) drawDriver();
     else refit(still() ? 0 : 800);
@@ -432,7 +433,7 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
 });
 
 const followOffset = () => [((state.insets.left ?? 0) - (state.insets.right ?? 0)) / 2, (state.insets.top - state.insets.bottom) / 2 - 40];
-let drawnLines = '', drawnDriver = '', drawnClosed = '', framed = '', closedMarkers = [];
+let drawnLines = '', drawnDriver = '', drawnClosed = '', framed = '', framedDriverStop = '', closedMarkers = [];
 // Live: driver, next stop and the road to it. Otherwise both pins and the whole road route (it can bend outside them).
 const framePoints = () => routeFramePoints(state);
 function refit(duration) {
@@ -504,13 +505,13 @@ function drawUser() {
 function drawDriver() {
   const driver = !free() ? state.driver : null;
   const target = driver ? (!state.stale && state.approach?.length ? onRoad(driver, state.approach) : { latitude: driver.latitude, longitude: driver.longitude }) : null;
-  const key = driver ? `${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${state.focus}` : '';
+  const key = driver ? `${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${state.focus},${state.insets.top},${state.insets.bottom},${state.insets.left},${state.insets.right}` : '';
   if (key === drawnDriver) return;
   drawnDriver = key;
   const source = map.getSource('accuracy');
   if (!driver) {
     if (frame) cancelAnimationFrame(frame); // a glide still running would bring back the old position
-    marker?.remove(); marker = undefined; shown = undefined; at = undefined; turned = undefined;
+    marker?.remove(); marker = undefined; shown = undefined; at = undefined; turned = undefined; framedDriverStop = '';
     source.setData(empty);
     return;
   }
@@ -538,8 +539,10 @@ function drawDriver() {
   // a driver sees the street ahead (`follow`), and a car close to its stop never zooms in past street level.
   if (!moved) {
     const stop = state.focus === 'pickup' ? state.pickup : state.focus === 'dropoff' ? state.dropoff : null;
-    if (!state.follow && validPoint(stop)) {
+    const stopKey = !state.follow && validPoint(stop) ? `${state.focus}:${stop.latitude},${stop.longitude}:${state.insets.top},${state.insets.bottom},${state.insets.left},${state.insets.right}` : '';
+    if (stopKey && stopKey !== framedDriverStop) {
       map.fitBounds(fitBounds([target, stop]), { padding: { ...fitPadding(), top: state.insets.top + Math.max(padding, 70), bottom: state.insets.bottom + Math.max(padding, 40) }, maxZoom: FOLLOW_ZOOM + 1, duration: instant ? 0 : span, easing: t => t });
+      framedDriverStop = stopKey;
     } else map.easeTo({ center: [target.longitude, target.latitude], zoom: FOLLOW_ZOOM + 1, offset: followOffset(), duration: instant ? 0 : span, easing: t => t });
   }
   const step = t => {
