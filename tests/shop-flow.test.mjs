@@ -129,7 +129,7 @@ try {
   const ownerMe = await call('/me', { token: owner.token });
   assert.equal(ownerMe.accountProfile, undefined, 'the legacy shop inbox works with profile switching off');
   const pendingRequests = () => persistence.atomic({ purpose: 'test' }, () => pendingShopRequests(persistence, owner.user.id));
-  assert.deepEqual(await pendingRequests(), { count: 1, newest: order.id, ids: new Set([order.id]) }, 'the badge query finds the request on either backend without push registration');
+  assert.deepEqual(await pendingRequests(), { count: 1, newest: order.id }, 'the badge query finds the request on either backend without push registration');
   assert.equal(mine.handoverCode, null, 'the shop never sees the delivery code');
   assert.equal(mine.dropoffPoint, null, "the shop does not get the customer's address");
   const pickupCode = mine.shop.pickupCode;
@@ -137,14 +137,14 @@ try {
   const rejectClock = Date.now;
   try {
     Date.now = () => order.shop.acceptDeadline + 1;
-    assert.deepEqual(await pendingRequests(), { count: 0, newest: null, ids: new Set() });
+    assert.deepEqual(await pendingRequests(), { count: 0, newest: null });
     await err(`/merchant/orders/${order.id}/reject`, { token: owner.token, body: { reason: 'out_of_stock' } }, 409, 'accept_expired');
   } finally { Date.now = rejectClock; }
 
   // ---- accept and prepare (DLV-07, DLV-08); free cancel ends at acceptance (D-2) ----
   order = await call(`/merchant/orders/${order.id}/accept`, { token: owner.token, body: { prepMinutes: 30 } });
   assert.equal(order.shop.state, 'accepted');
-  assert.deepEqual(await pendingRequests(), { count: 0, newest: null, ids: new Set() });
+  assert.deepEqual(await pendingRequests(), { count: 0, newest: null });
   await err(`/orders/${order.id}/cancel`, { token: customer.token, body: {} }, 409, 'cancel_refused');
   await err(`/orders/${order.id}/shop/edit`, { token: customer.token, body: { lines: basket } }, 409, 'edit_closed');
   order = await call(`/merchant/orders/${order.id}/preparing`, { token: owner.token, body: {} });

@@ -1856,7 +1856,9 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
   if (ids.length) persistence.defer(async () => (await sendPush(ids, kind, order, path, changeId)));
 };
 
-type ProfileNotice = { userId: number; mode: AccountMode; kind: PushKind; orderId: number; expiresAt: number; waiting?: boolean; changeId?: number };
+// shopStep: where the shop had got to with the order when the notice was made.
+type ProfileNotice = { userId: number; mode: AccountMode; kind: PushKind; orderId: number; expiresAt: number; waiting?: boolean; changeId?: number;
+  shopStep?: string | null };
 const profileNotices = new Map<string, ProfileNotice>();
 
 async function waitingProfileUpdates(userId: number, mode: AccountMode, hasShop: boolean) {
@@ -1866,24 +1868,50 @@ async function waitingProfileUpdates(userId: number, mode: AccountMode, hasShop:
   let shopRef: string | null = null;
   const now = Date.now();
   const updates = new Set<string>();
+  const checked = new Map<string, boolean>();
   for (const [key, notice] of [...profileNotices]) {
     if (notice.userId !== userId || notice.mode === mode) continue;
-    if (notice.kind === 'merchant_order' && notice.orderId === pending?.newest && notice.expiresAt > now) shopRef = key;
-    // The inbox count already holds new requests, whatever a later notice says about them (the buyer edited the basket).
-    if (notice.kind === 'merchant_order' || (notice.mode === 'shop' && pending?.ids.has(notice.orderId))) continue;
+    if (notice.kind === 'merchant_order') {
+      if (notice.orderId === pending?.newest && notice.expiresAt > now) shopRef = key;
+      continue; // already counted from the inbox, even if the push link was opened
+    }
     if (!notice.waiting) continue;
-    const update = `${notice.mode}:${notice.orderId}:${notice.kind}:${notice.changeId ?? 0}`;
-    if (updates.has(update)) { ref = key; continue; } // another device's copy of a notice already checked
-    if (!await profileNoticeCurrent(notice)) { profileNotices.delete(key); continue; }
-    // A finished or cancelled order is news, not waiting work: its notification still opens, the dot does not stay on.
-    if (notice.mode === 'shop' && notice.orderId
-      && await one("SELECT id FROM orders WHERE id = ? AND status IN ('completed', 'cancelled', 'returned')", notice.orderId)) continue;
-    ref = key;
+    // One shop order is one piece of work however many notices it sent; other updates differ by kind and change.
+    const shopOrder = notice.mode === 'shop' && !!notice.orderId;
+    const update = shopOrder ? `shop:${notice.orderId}` : `${notice.mode}:${notice.orderId}:${notice.kind}:${notice.changeId ?? 0}`;
+    // Another device's copy of the same notice reuses the answer: the database is asked once per poll.
+    const check = `${update}:${notice.kind}:${notice.changeId ?? 0}:${notice.shopStep ?? ''}`;
+    let counts = checked.get(check);
+    if (counts === undefined) {
+      const current = await profileNoticeCurrent(notice);
+      if (!current) profileNotices.delete(key);
+      counts = current && (!shopOrder || await shopWorkWaiting(notice)); // a notice that does not count still opens
+      checked.set(check, counts);
+    }
+    if (!counts) continue;
+    ref = key; // the newest notice that counts
     updates.add(update);
   }
   if (ref === null && pending?.newest != null)
     ref = shopRef ?? profileNoticeRef({ userId, mode: 'shop', kind: 'merchant_order', orderId: pending.newest });
   return { count: updates.size + (pending?.count ?? 0), ref };
+}
+
+/**
+ * Whether a notice about a shop order still stands for work waiting on the shop. New requests are the inbox's to count (it
+ * knows deadlines and pauses). A finished or cancelled order is news. Returned goods wait only while the office holds them.
+ * Any other update waits until the shop takes its next step with the order.
+ */
+async function shopWorkWaiting(notice: ProfileNotice) {
+  const row = await one(`SELECT o.status, s.merchant_state, CASE WHEN
+      EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'OFFICE_RECEIVED') AND NOT EXISTS (
+        SELECT 1 FROM security_events c WHERE c.order_id = o.id AND c.action IN ('OFFICE_COLLECTED', 'OFFICE_DONATED', 'OFFICE_DESTROYED'))
+      THEN 1 ELSE 0 END AS at_office
+    FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE o.id = ?`, notice.orderId);
+  if (!row) return false;
+  if (row.status === 'returned') return Number(row.at_office) === 1;
+  if (row.status === 'completed' || row.status === 'cancelled' || (row.status === 'requested' && row.merchant_state == null)) return false; // unanswered: the inbox's
+  return (row.merchant_state ?? null) === (notice.shopStep ?? null);
 }
 
 function profileNoticeRef(notice: Omit<ProfileNotice, 'expiresAt'>) {
@@ -1973,9 +2001,9 @@ async function profilePushTarget(userId: number, sessionHash: string | null, kin
   const session = await livePushSession(userId, sessionHash);
   if (!session) return null;
   if (session.role === 'admin') return sessionHash ? full : { kind: 'account_update', order: 0, url: '/admin' };
-  const scoped = (mode: AccountMode, quietKind: string, id = orderId) => ({
+  const scoped = (mode: AccountMode, quietKind: string, id = orderId, shopStep?: string | null) => ({
     ...(sessionHash && session.active_mode === mode ? full : neutral(quietKind)),
-    url: `/profiles?notice=${profileNoticeRef({ userId, mode, kind, orderId: id, changeId,
+    url: `/profiles?notice=${profileNoticeRef({ userId, mode, kind, orderId: id, changeId, shopStep,
       waiting: !!sessionHash && session.active_mode !== mode })}`,
   });
   if (kind === 'job') {
@@ -1983,10 +2011,10 @@ async function profilePushTarget(userId: number, sessionHash: string | null, kin
     if (!order || await profileAssignmentRefusal({ id: order.id, service: order.service }, userId)) return null;
     return scoped('captain', 'captain_profile_update');
   } else if (url.startsWith('/merchant')) {
-    const shopOrder = await one(`SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id
+    const shopOrder = await one(`SELECT s.merchant_state FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id
       WHERE s.order_id = ? AND m.owner_user_id = ?`, orderId, userId);
     if (orderId && !shopOrder) return null;
-    return scoped('shop', 'shop_profile_update');
+    return scoped('shop', 'shop_profile_update', orderId, shopOrder?.merchant_state ?? null);
   } else if (url.startsWith('/driver')) {
     return sessionHash && session.active_mode === 'captain' ? full : scoped('captain', 'captain_profile_update', 0);
   } else if (orderId) {
