@@ -1,6 +1,6 @@
 // Shop delivery pieces shared by the order screen, the cart and merchant mode. Prices and codes stay left-to-right in Arabic;
 // every timer is announced in words (A11Y-08) and every state names its actor (DLV-09).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -53,15 +53,33 @@ export function QtyControl({ item, qtyMilli, name, onChange }: { item: Pick<Merc
 
 /** Remaining minutes and seconds, announced once a minute and at 60 s and 15 s (A11Y-08). */
 export function useCountdown(until: number | null, label: string, expired?: string) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { if (!until) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [until]);
-  const left = until ? Math.max(0, Math.round((until - now) / 1000)) : 0;
+  const [now, setNow] = useState(Date.now);
+  useLayoutEffect(() => {
+    if (until === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      const at = Date.now();
+      setNow(at);
+      if (until > at) timer = setTimeout(tick, Math.min(1000, until - at));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [until]);
+  const left = until ? Math.max(0, Math.ceil((until - now) / 1000)) : 0;
   useEffect(() => {
     if (!until || Platform.OS === 'web') return;
     if (left > 0 && (left % 60 === 0 || left === 15)) AccessibilityInfo.announceForAccessibility(`${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
     else if (left === 0 && expired) AccessibilityInfo.announceForAccessibility(expired); // A11Y-08: say the timer acted, once
   }, [left, until, label, expired]);
-  return { left, text: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` };
+  return { now, left, text: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` };
+}
+
+export const shopAcceptDeadline = (order: Order | undefined) =>
+  order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null;
+
+export function shopAcceptable(order: Order, now: number) {
+  const deadline = shopAcceptDeadline(order);
+  return deadline !== null && deadline > now;
 }
 
 const lineName = (l: Pick<ShopLine, 'nameAr' | 'nameEn'>, language: string) => language === 'ar' ? l.nameAr : l.nameEn;

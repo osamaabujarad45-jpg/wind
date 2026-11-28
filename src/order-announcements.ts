@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, apiSessionRevision } from './api';
 import { announce } from './announcements';
 import { statusText, type Copy } from './copy';
@@ -20,8 +20,9 @@ function reportReceipt(order: Order, viewerId: number, c: Copy, revision: number
 }
 
 export function useOrderAnnouncements(order: Order | undefined, viewer: Viewer | undefined, c: Copy) {
-  const previous = useRef<{ orderId: number; viewerId: number; revision: number; phase: string; held: boolean; proposal?: string } | null>(null);
-  const revision = apiSessionRevision();
+  const previous = useRef<{ orderId: number; viewerId: number; phase: string; held: boolean; proposal?: string } | null>(null);
+  // The order screen remounts on a profile change. Until then this observer only speaks for its original session.
+  const [revision] = useState(apiSessionRevision);
   useEffect(() => {
     if (!order || !viewer || revision !== apiSessionRevision()) return;
     const driver = viewer.role === 'driver' && order.driverId === viewer.id;
@@ -30,8 +31,8 @@ export function useOrderAnnouncements(order: Order | undefined, viewer: Viewer |
     const phase = `${order.status}${order.ride?.arrivedAt != null ? ':arrived' : ''}${order.supportHasGoods || order.driverTrackingEnded ? ':support' : ''}`;
     const held = !!order.safetyHold;
     const before = previous.current;
-    previous.current = { orderId: order.id, viewerId: viewer.id, revision, phase, held, proposal };
-    const same = before?.orderId === order.id && before.viewerId === viewer.id && before.revision === revision;
+    previous.current = { orderId: order.id, viewerId: viewer.id, phase, held, proposal };
+    const same = before?.orderId === order.id && before.viewerId === viewer.id;
     const status = same && before.phase !== phase ? statusText(c, order, driver) : '';
     const pause = held && (!same || !before.held) && order.safetyReport?.status !== 'open' ? c.safetyPaused : '';
     const destination = same && proposal && before.proposal !== proposal ? driver ? c.destinationDriverRequest : c.destinationWaiting : '';

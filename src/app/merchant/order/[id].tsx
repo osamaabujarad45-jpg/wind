@@ -7,7 +7,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
 import { isolate, latinDigits, ltr, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
-import { qtyLabel, ShopLines, useCountdown } from '../../../shop-ui';
+import { qtyLabel, ShopLines, shopAcceptDeadline, shopAcceptable, useCountdown } from '../../../shop-ui';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
 import { useTheme } from '../../../theme-context';
 
@@ -27,7 +27,8 @@ export default function MerchantOrder() {
   const [grams, setGrams] = useState('');
   const [substitute, setSubstitute] = useState<string>('');
   const [packing, setPacking] = useState<{ sealed: boolean; lineIds: number[] }[]>([{ sealed: true, lineIds: [] }]);
-  const clock = useCountdown(order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null, c.merchantAcceptLeft, c.shopAcceptExpired);
+  const acceptDeadline = shopAcceptDeadline(order);
+  const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired);
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
@@ -46,8 +47,9 @@ export default function MerchantOrder() {
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
     : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
     : s.change ? c.merchantWaitingCustomer : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
-  const requested = !s.state && order.status === 'requested';
-  const footer = requested && clock.left > 0
+  const requested = acceptDeadline !== null;
+  const acceptable = shopAcceptable(order, clock.now);
+  const footer = acceptable
     ? <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy} onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />
     : s.state === 'accepted'
       ? <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
@@ -67,7 +69,7 @@ export default function MerchantOrder() {
         : fill(c.officeUntil, { t: time(s.office.until) })}</Txt>
     </Card>}
     {requested && <View style={{ marginBottom: 20, gap: 8 }}>
-      {clock.left === 0 ? <Txt>{c.shopAcceptExpired}</Txt> : <>
+      {!acceptable ? <Txt>{c.shopAcceptExpired}</Txt> : <>
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <View style={{ flexGrow: 1, flexBasis: 136 }}>
             <Txt variant="caption">{c.merchantAcceptLeft}</Txt>

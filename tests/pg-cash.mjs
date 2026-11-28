@@ -256,7 +256,9 @@ try {
   await call(`/admin/eligibility/orders/${recovered.id}/recovery`, { token: admin.token,
     body: { action: 'return', expectedVersion: version, reason: 'Support collected the parcel', evidenceRef: 'synthetic:return' } });
   // Sol full review 21 Nov, item 3: support holds the goods now, so the captain's old return code no longer closes the order.
-  const staleCode = (await call(`/orders/${recovered.id}`, { token: customer.token })).returnCode;
+  assert.equal((await call(`/orders/${recovered.id}`, { token: customer.token })).returnCode, null);
+  const { return_code: staleCode } = await ledgerDb.one('SELECT return_code FROM orders WHERE id = ?', recovered.id);
+  assert.match(staleCode, /^\d{4}$/);
   assert.equal((await call(`/orders/${recovered.id}/advance`, { token: driver.token,
     body: { requestId: randomUUID(), expectedStatus: 'returning', code: staleCode }, expect: 409 })).error, 'cannot_advance');
   // Sol second recheck of PR #101: after a takeover neither the captain nor a staff pickup after the return leg carried it.
@@ -271,7 +273,9 @@ try {
     body: { action: 'return', expectedVersion: recoveryVersion, reason: 'Support collected the parcel', evidenceRef: 'synthetic:return' } });
   // Pre-release recovery wrote ELIGIBILITY_CUSTODY_RECOVERY without a CUSTODY_TAKEN event.
   await ledgerDb.atomic({ purpose: 'test' }, () => ledgerDb.run("DELETE FROM security_events WHERE order_id = ? AND action = 'CUSTODY_TAKEN'", codeAfterRecovery.id));
-  const recoveryCode = (await call(`/orders/${codeAfterRecovery.id}`, { token: customer.token })).returnCode;
+  assert.equal((await call(`/orders/${codeAfterRecovery.id}`, { token: customer.token })).returnCode, null);
+  const { return_code: recoveryCode } = await ledgerDb.one('SELECT return_code FROM orders WHERE id = ?', codeAfterRecovery.id);
+  assert.match(recoveryCode, /^\d{4}$/);
   // G-PG: support holds the goods after a legacy recovery too, so the captain's code no longer closes the order; support's office
   // intake does, as the only carrier it accepts, and pays the trip so far once. Both screens say support has the goods.
   for (const viewer of [admin, driver]) assert.equal((await call(`/orders/${codeAfterRecovery.id}`, { token: viewer.token })).supportHasGoods, true);

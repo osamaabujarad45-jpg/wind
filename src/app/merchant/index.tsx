@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import { ApiError, api, useApi } from '../../api';
@@ -8,7 +8,7 @@ import { cities, isOpen, isolate, licenceExpiryFromText, ltr, shopCategories, ty
 import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
-import { useCountdown } from '../../shop-ui';
+import { shopAcceptDeadline, shopAcceptable, useCountdown } from '../../shop-ui';
 import { Badge, Button, Choices, Empty, ErrorText, Field, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 
@@ -23,6 +23,21 @@ export default function MerchantHome() {
   useEffect(() => { if (working) void registerNativePush(language, 'always'); }, [working, language]);
   const inbox = useApi<{ merchant: Merchant; orders: Order[] }>(working ? '/merchant/orders' : null, 10_000);
   const statement = useMerchantStatement(working && !shopProfile);
+  const orders = inbox.data?.orders;
+  const [now, setNow] = useState(Date.now);
+  useLayoutEffect(() => {
+    const deadlines = orders?.map(shopAcceptDeadline).filter(d => d !== null).sort((a, b) => a - b);
+    if (!deadlines?.length) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      const at = Date.now();
+      setNow(at);
+      const next = deadlines.find(deadline => deadline > at);
+      if (next !== undefined) timer = setTimeout(refresh, next - at);
+    };
+    refresh();
+    return () => clearTimeout(timer);
+  }, [orders]);
 
   if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} /><Loading failed={!!mine.error} onRetry={mine.reload} /></Screen>;
   if (!merchant) return <Apply onDone={mine.reload} />;
@@ -31,14 +46,17 @@ export default function MerchantHome() {
     <Empty icon="hourglass-outline" title={c.merchantPending} body={shopProfile ? c.merchantDraftCatalogue : c.merchantPendingBody} />
   </Screen>;
 
-  const orders = inbox.data?.orders ?? [];
-  const open = orders.filter(isOpen);
-  const fresh = open.filter(order => order.status === 'requested' && !order.shop?.state);
-  const ordered = [...fresh, ...open.filter(order => !fresh.includes(order)), ...orders.filter(order => !isOpen(order))];
+  const open = (orders ?? []).filter(isOpen);
+  const fresh = open.filter(order => shopAcceptable(order, now));
+  const ordered = [...fresh, ...open.filter(order => !fresh.includes(order)), ...(orders ?? []).filter(order => !isOpen(order))];
   const freshLabel = fresh.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: fresh.length });
 
   const footer = fresh.length > 0
-    ? <Button title={freshLabel} icon="receipt-outline" onPress={() => router.push(`/merchant/order/${fresh[0].id}`)} />
+    ? <Button title={freshLabel} icon="receipt-outline" onPress={() => {
+      const at = Date.now();
+      const next = fresh.find(order => shopAcceptable(order, at));
+      if (next) router.push(`/merchant/order/${next.id}`);
+    }} />
     : undefined;
   return <Screen onRefresh={() => Promise.all([mine.reload(), inbox.reload(), statement.reload()])} footer={footer}>
     <Header title={c.merchantInbox} back={!shopProfile} right={shopProfile ? <ProfileButton /> : undefined} />
@@ -69,8 +87,9 @@ function InboxRow({ order }: { order: Order }) {
   const { palette } = useTheme();
   const { c, money } = useCopy();
   const s = order.shop!;
-  const requested = order.status === 'requested' && !s.state;
-  const clock = useCountdown(requested ? s.acceptDeadline : null, c.merchantAcceptLeft, c.shopAcceptExpired);
+  const acceptDeadline = shopAcceptDeadline(order);
+  const requested = acceptDeadline !== null;
+  const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired);
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
     : order.status === 'completed' ? c.completed : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
     : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;

@@ -124,6 +124,7 @@ const suites = [
   "subscription-migration.test.mjs",
   "change-destination.test.mjs",
   "cash-ceiling.test.mjs",
+  "shop-accept-deadline.test.mjs",
   "shop-flow.test.mjs",
   "shop-rules.test.mjs",
   "shop-gate.test.mjs",

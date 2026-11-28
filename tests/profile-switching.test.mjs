@@ -34,7 +34,7 @@ legacy.exec(`ALTER TABLE sessions DROP COLUMN captain_offline_reason;
   ALTER TABLE sessions ADD COLUMN captain_offline_reason TEXT CHECK (captain_offline_reason IN ('idle','ride_due'));
   UPDATE sessions SET captain_offline_reason = 'idle' WHERE user_id = 72;`);
 legacy.close();
-const { server, persistence, promote, shopSweep, shutdown } = await import('../server/main.ts');
+const { server, persistence, promote, shopSweep, remindOfficeJobs, shutdown } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const realFetch = globalThis.fetch;
 const notifications = [];
@@ -52,8 +52,10 @@ globalThis.fetch = (url, init) => {
 };
 const pendingPushes = new Set();
 const detach = persistence.detached.bind(persistence);
+let deliveryGate;
 persistence.detached = work => {
-  const delivery = detach(work);
+  const wait = deliveryGate;
+  const delivery = detach(wait ? async () => { await wait; return work(); } : work);
   pendingPushes.add(delivery);
   void delivery.then(() => pendingPushes.delete(delivery), () => pendingPushes.delete(delivery));
   return delivery;
@@ -217,8 +219,19 @@ try {
   shopRows.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() - 1, watched.id);
   assert.equal(await dot(), 0, 'past its deadline, before the sweep, an edited request is no longer waiting');
   shopRows.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(dueAt, watched.id);
-  await call(`/merchant/orders/${watched.id}/accept`, phone, { prepMinutes: 20 }, 1);
-  assert.equal(await dot(), 0, 'accepting on the shop phone answers the edit notice too');
+  const delayed = Promise.withResolvers();
+  const beforeEdit = notifications.length;
+  deliveryGate = delayed.promise;
+  try {
+    await call(`/orders/${watched.id}/shop/edit`, buyer, twoLoaves, 0);
+    assert.equal(notifications.length, beforeEdit, 'the edit push is queued');
+    await call(`/merchant/orders/${watched.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  } finally {
+    deliveryGate = undefined;
+    delayed.resolve();
+  }
+  const countAfterDelayedEdit = await dot();
+  assert.ok(notifications.slice(beforeEdit).some(message => message.to === ownerPush), 'the edit push still reaches the owner');
   await call(`/merchant/orders/${watched.id}/preparing`, phone, {}, 1);
   const asked = (await call(`/orders/${watched.id}`, phone)).shop.lines.find(line => !line.removed);
   await call(`/merchant/orders/${watched.id}/lines/${asked.id}`, phone, { substituteItemId: item.id }, 1);
@@ -233,9 +246,28 @@ try {
     VALUES ((SELECT id FROM users WHERE role = 'admin' LIMIT 1), ?, 'EXCEPTION_RESOLVED', '{"action":"confirm_return","handoff":"office"}', ?)`).run(watched.id, Date.now());
   await call(`/admin/orders/${watched.id}/office`, admin, { action: 'received', note: 'Kept on the office shelf' });
   assert.equal(await dot(), 1, 'goods waiting at the office light the dot');
+  const wallTime = Date.now;
+  const lastOfficePush = notifications.length;
+  let updatesAfterReminder, reminderRef;
+  try {
+    const later = wallTime() + 61 * 60_000;
+    Date.now = () => later; // first `office` reference expired, with the goods still on the shelf
+    assert.equal(await remindOfficeJobs(later + 24 * 3_600_000), 1);
+    await settlePushes();
+    const reminder = notifications.slice(lastOfficePush).find(message => message.to === ownerPush);
+    assert.ok(reminder, 'the reminder sent a new reference for the same goods');
+    reminderRef = new URL(reminder.data.url, 'http://localhost').searchParams.get('notice');
+    updatesAfterReminder = (await profile(personalOwner.token)).updates;
+  } finally {
+    Date.now = wallTime;
+  }
   await call(`/admin/orders/${watched.id}/office`, admin, { action: 'collected' });
   assert.equal(await dot(), 0, 'collected goods put it out');
   shopRows.close();
+  assert.deepEqual({ countAfterDelayedEdit, updatesAfterReminder }, {
+    countAfterDelayedEdit: 0,
+    updatesAfterReminder: { count: 1, ref: reminderRef },
+  }, 'a queued edit cannot revive accepted work, and an older expired reference cannot mask the fresh reminder');
   const dropped = await call('/orders', buyer, { ...basket, requestId: randomUUID() }, 0);
   await call(`/orders/${dropped.id}/shop/edit`, buyer, twoLoaves, 0);
   await settlePushes();

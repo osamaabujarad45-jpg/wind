@@ -25,6 +25,11 @@ function harness(platform = 'web') {
   let request = () => { throw new Error('Unexpected request'); };
   const requests = [];
   const react = {
+    useState(initial) {
+      const slot = cursor++;
+      if (!(slot in state.slots)) state.slots[slot] = initial();
+      return [state.slots[slot]];
+    },
     useRef(initial) { return state.slots[cursor++] ??= { current: initial }; },
     useEffect(effect, deps) {
       const slot = cursor++, old = state.slots[slot];
@@ -184,6 +189,23 @@ test('sign-out fences pending sends and removes private queued or displayed mess
   m.tick();
   assert.equal(m.notices.at(-1), `${c.safetyReported}. ${c.safetyResolved}.`, 'the original reporter hears the confirmed and resolved report upon return');
   assert.equal(m.requests.length, 1, 'sign-out does not start a reconciliation as another account');
+});
+
+test('switching to Shop while a Personal order stays mounted discards its pause and receipt', () => {
+  const shop = { ...customer, accountMode: 'shop' };
+  const heard = [];
+  for (const snapshot of [{ ...order, safetyHold: true }, report('open')]) {
+    const m = harness();
+    m.observe(snapshot, { ...customer, accountMode: 'personal' });
+    m.signOut(); // same API-revision invalidation as a profile switch
+    m.observe(snapshot, shop);
+    m.observe({ ...snapshot }, shop);
+    m.tick();
+    heard.push(...m.notices);
+  }
+  assert.deepEqual(heard, [], 'the old screen cannot requeue private text in the new revision');
+  const source = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
+  assert.match(source, /<OrderDetail key=\{[^\n]*accountProfile\?\.revision/, 'the detail mounts with a fresh read when the profile revision changes');
 });
 
 test('a resolved-before-return receipt is new even when its kind and resolution match the previous report', async () => {

@@ -62,7 +62,7 @@ const allowedReasons = (collected: number, due: number) => varianceReasons.filte
 
 export default function OrderScreen() {
   const { me } = useSession();
-  return <OrderDetail key={`${me?.user.id}:${me?.user.role}`} me={me} />;
+  return <OrderDetail key={`${me?.user.id}:${me?.user.role}:${me?.accountProfile?.revision ?? ''}`} me={me} />;
 }
 
 function OrderDetail({ me }: { me: Me | null }) {
