@@ -5,7 +5,8 @@ import { useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { CopyKey } from './copy';
-import { Appear, Button, Card, IconName, maxScale, Row, Txt, useCopy } from './ui';
+import { CaptainDisclosure } from './captain-disclosure';
+import { Button, type IconName, maxScale, Reason, Row, Txt, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { face } from './theme';
 
@@ -22,7 +23,9 @@ export type DriverPresenceCardProps = {
   error?: string | null; // last command failure, already translated by the parent.
   startDisabled?: boolean; // the parent holds going online: job status not loaded yet, or a job in progress.
   startReason?: string; // why startDisabled holds, one sentence under the go-online control.
+  lead?: boolean; // availability is the main decision on a board with no job to show.
   onConsentAndEnable: () => void; // the driver's go-online tap (consent recorded), or "Agree and go online". Never called on mount.
+  onConsentOpenChange: (open: boolean) => void;
   onDisable: () => void; // go offline. Always allowed, even while stale, reconnecting or busy.
   onOpenSettings?: () => void; // permission_denied only: opens the OS settings for location.
 };
@@ -44,12 +47,12 @@ const BLOCKED: Partial<Record<PresenceState, CopyKey>> = {
   permission_denied: 'presence_reason_permission', ineligible: 'presence_reason_ineligible', unavailable: 'presence_reason_unavailable',
 };
 
-export function DriverPresenceCard({ state, consentAccepted = false, requestsOn = false, pending = false, error, startDisabled = false, startReason,
-  onConsentAndEnable, onDisable, onOpenSettings }: DriverPresenceCardProps) {
-  const { palette, tones } = useTheme();
+// One status line stays by the map. The board places the disclosure in the scroll body and the action in its footer.
+export function useDriverPresencePanel({ state, consentAccepted = false, requestsOn = false, pending = false, error, startDisabled = false, startReason, lead,
+  onConsentAndEnable, onConsentOpenChange, onDisable, onOpenSettings }: DriverPresenceCardProps, consenting: boolean) {
+  const { tones } = useTheme();
   const styles = useStyles();
   const { c, align } = useCopy();
-  const [consenting, setConsenting] = useState(false);
   const view = VIEW[state], tone = tones[view.tone];
   const waiting = pending || state === 'starting';
   const blocker = BLOCKED[state];
@@ -57,55 +60,47 @@ export function DriverPresenceCard({ state, consentAccepted = false, requestsOn 
   const showDisconnect = state === 'online' || state === 'stale' || state === 'reconnecting' || state === 'busy' || state === 'starting';
   const connectHeld = waiting || !!blocker || startDisabled;
   const connectReason = waiting ? c.presence_reason_pending : blocker ? c[blocker] : startDisabled ? startReason : undefined;
-  const disconnectReason = waiting ? c.presence_reason_pending : undefined;
 
-  const buttons = <View style={styles.actions}>
-    {state === 'permission_denied' && onOpenSettings && <Button title={c.presence_open_settings} icon="settings-outline" variant="outline" onPress={onOpenSettings} />}
-    {showConnect && <Button title={c.presence_go_online} icon="radio-outline" disabled={connectHeld} reason={connectReason}
-      onPress={() => consentAccepted ? onConsentAndEnable() : setConsenting(true)} />}
-    {showDisconnect && <Button title={c.presence_go_offline} icon="power-outline" variant="outline" disabled={waiting} reason={disconnectReason} onPress={onDisable} />}
+  const status = <View accessibilityLiveRegion="polite">
+    <Row gap={8}>
+      <Ionicons name={view.icon} size={18} color={tone.fg} />
+      <Txt variant={lead ? 'h1' : 'label'} header={lead} style={{ flex: 1, color: tone.fg }}>{c[view.title]}</Txt>
+    </Row>
+    <Txt variant="caption">{c[view.body]}</Txt>
+    {state === 'online' && <Txt variant="caption">{requestsOn ? c.presence_requests_on : c.presence_requests_off}</Txt>}
+    {!!error && <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" style={[styles.error, { textAlign: align }]}>{error}</Text>}
+    {connectReason && (showConnect || showDisconnect && waiting) && <Reason>{connectReason}</Reason>}
   </View>;
 
-  return <Card style={{ backgroundColor: tone.bg }}>
-    {/* Polite: announces the state change once it is confirmed, never per tick. */}
-    <View accessibilityLiveRegion="polite">
-      <Row gap={10}>
-        <View style={[styles.icon, { backgroundColor: palette.card }]}>
-          <Ionicons name={view.icon} size={18} color={tone.fg} />
-        </View>
-        <View style={styles.text}>
-          <Txt variant="title">{c[view.title]}</Txt>
-          <Txt variant="body" style={styles.gap}>{c[view.body]}</Txt>
-          {state === 'online' && <Txt variant="caption" style={styles.gap}>{requestsOn ? c.presence_requests_on : c.presence_requests_off}</Txt>}
-        </View>
-      </Row>
-    </View>
-    {!!error && <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" style={[styles.error, { textAlign: align }]}>{error}</Text>}
+  const disclosure = consenting && <View style={styles.consent}>
+    <Txt variant="label" style={styles.gap}>{c.presence_consent_before_h}</Txt>
+    <Txt variant="body">{c.presence_consent_before_body}</Txt>
+    <Txt variant="label" style={styles.gap}>{c.presence_consent_job_h}</Txt>
+    <Txt variant="body">{c.presence_consent_job_body}</Txt>
+    <Txt variant="label" style={styles.gap}>{c.presence_consent_permission_h}</Txt>
+    <Txt variant="body">{c.presence_consent_foreground}</Txt>
+    <Txt variant="label" style={styles.gap}>{c.presence_consent_background_h}</Txt>
+    <Txt variant="body">{c.presence_consent_background}</Txt>
+  </View>;
 
-    {consenting && state === 'offline' ? <Appear style={styles.consent}>
-      <Txt variant="h2">{c.presence_consent_title}</Txt>
-      <Txt variant="label" style={styles.gap}>{c.presence_consent_before_h}</Txt>
-      <Txt variant="body">{c.presence_consent_before_body}</Txt>
-      <Txt variant="label" style={styles.gap}>{c.presence_consent_job_h}</Txt>
-      <Txt variant="body">{c.presence_consent_job_body}</Txt>
-      <Txt variant="label" style={styles.gap}>{c.presence_consent_permission_h}</Txt>
-      <Txt variant="body">{c.presence_consent_foreground}</Txt>
-      <Txt variant="label" style={styles.gap}>{c.presence_consent_background_h}</Txt>
-      <Txt variant="body">{c.presence_consent_background}</Txt>
-      <View style={styles.actions}>
-        <Button title={c.presence_consent_agree} icon="checkmark-circle-outline" disabled={startDisabled || waiting} reason={startDisabled ? startReason : undefined}
-          onPress={() => { setConsenting(false); onConsentAndEnable(); }} />
-        <Button title={c.presence_consent_not_now} variant="outline" onPress={() => setConsenting(false)} />
-      </View>
-    </Appear> : buttons}
-  </Card>;
+  const connect = consenting ? <View style={styles.actions}>
+    <Button title={c.presence_consent_agree} icon="checkmark-circle-outline" disabled={connectHeld || state !== 'offline'}
+      reason={connectReason} onPress={() => { onConsentOpenChange(false); onConsentAndEnable(); }} />
+    <Button title={c.presence_consent_not_now} variant="ghost" onPress={() => onConsentOpenChange(false)} />
+  </View> : state === 'permission_denied' && onOpenSettings
+    ? <Button title={c.presence_open_settings} icon="settings-outline" onPress={onOpenSettings} />
+    : showConnect && <Button title={c.presence_go_online} icon="radio-outline" disabled={connectHeld}
+      onPress={() => consentAccepted ? onConsentAndEnable() : onConsentOpenChange(true)} />;
+  const disconnect = showDisconnect && <Button title={c.presence_go_offline} icon="power-outline" variant="ghost" disabled={waiting} onPress={onDisable} />;
+  return { status, disclosure, connect, disconnect };
 }
 
 // Optional and tapped on its own: never requested from going online, mount or an effect. Denial, or a provider that is off,
 // is a safe result that keeps foreground sharing. A granted permission still promises no background callbacks.
 export function BackgroundLocationAction({ onRequest }: { onRequest: () => Promise<boolean> }) {
   const styles = useStyles();
-  const { c, align } = useCopy();
+  const { c } = useCopy();
+  const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
   const [result, setResult] = useState<'granted' | 'not_on' | null>(null);
   async function ask() {
@@ -114,24 +109,20 @@ export function BackgroundLocationAction({ onRequest }: { onRequest: () => Promi
     catch { setResult('not_on'); }
     finally { setAsking(false); }
   }
-  return <Card>
-    <Txt variant="title">{c.presence_bg_title}</Txt>
-    <Txt variant="body" style={styles.gap}>{c.presence_bg_body}</Txt>
-    {Platform.OS === 'android' && <Txt variant="caption" style={styles.gap}>{c.presence_bg_android}</Txt>}
-    <View style={styles.actions}>
+  return <View>
+    <CaptainDisclosure icon="location-outline" label={c.presence_bg_title} expanded={open} onPress={() => setOpen(value => !value)} />
+    {open && <View style={styles.consent}>
+      <Txt variant="body">{c.presence_bg_body}</Txt>
+      {Platform.OS === 'android' && <Txt variant="caption">{c.presence_bg_android}</Txt>}
       <Button title={c.presence_bg_action} icon="location-outline" variant="outline" loading={asking} onPress={() => { void ask(); }} />
-    </View>
-    {/* Polite: the answer is announced once the OS decision is known. */}
-    {result && <View accessibilityLiveRegion="polite"><Text maxFontSizeMultiplier={maxScale} style={[styles.result, { textAlign: align }]}>{result === 'granted' ? c.presence_bg_granted : c.presence_bg_not_on}</Text></View>}
-  </Card>;
+      {result && <View accessibilityLiveRegion="polite"><Txt variant="label">{result === 'granted' ? c.presence_bg_granted : c.presence_bg_not_on}</Txt></View>}
+    </View>}
+  </View>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  result: { marginTop: 10, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, color: palette.ink },
-  icon:{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  text: { flex: 1 },
   gap: { marginTop: 4 },
-  actions: { gap: 8, marginTop: 12 },
-  consent: { gap: 4, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: palette.line },
-  error: { color: palette.error, backgroundColor: palette.errorPale, padding: 10, borderRadius: 12, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, marginTop: 10, overflow: 'hidden' },
+  actions: { gap: 8 },
+  consent: { gap: 8, paddingVertical: 12 },
+  error: { color: palette.error, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, marginTop: 4 },
 }));
