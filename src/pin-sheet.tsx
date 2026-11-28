@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Point } from './model';
 import { pickupErrorKey } from './customer-location';
 import { PinMap } from './route-map';
-import { Button, Txt, useCopy } from './ui';
+import { Button, IconButton, Row, Txt, useCopy } from './ui';
 import { useReducedMotion } from './motion';
 import { mapReadyMs } from './runtime-config';
 import { themedStyles, useTheme } from './theme-context';
@@ -15,7 +15,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   title: string; hint?: string; unavailable?: string; start: Point; onClose: () => void; onConfirm: (point: Point) => void;
   onLocate?: (signal: AbortSignal, canRequest: boolean) => Promise<Point>; autoLocate?: boolean;
 }) {
-  const { sheetShadow } = useTheme();
+  const { palette } = useTheme();
   const styles = useStyles();
   const { c } = useCopy();
   const still = useReducedMotion();
@@ -65,40 +65,52 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   useEffect(() => { if (!dragged.current) setPoint({ latitude: start.latitude, longitude: start.longitude }); }, [start.latitude, start.longitude]);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false); // a map that never showed must not confirm a pin nobody saw
+  const [mapHeight, setMapHeight] = useState(0);
   return <Modal visible transparent animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
-    <Pressable style={styles.shade} onPress={onClose} accessibilityLabel={c.cancel} />
-    <SafeAreaView edges={['bottom']} style={[styles.sheet, sheetShadow, { maxHeight: '92%' }]} accessibilityViewIsModal>
-      <ScrollView style={{ flexShrink: 1 }}>
-      <View style={styles.grip} />
-      <Txt variant="h2" style={{ marginBottom: 4 }}>{title}</Txt>
-      <Txt variant="caption" style={{ marginBottom: 10 }}>{hint ?? c.pinSheetHint}</Txt>
-      <View style={{ borderRadius: 16, overflow: 'hidden', marginBottom: 12 }}>
-        <PinMap center={point} onChange={next => {
-          const target = cameraTarget.current;
-          if (target && Math.abs(target.latitude - next.latitude) + Math.abs(target.longitude - next.longitude) > 0.000001) return;
-          cameraTarget.current = null; shown.current = next; setPositioning(false); setPoint(next);
-          if (dragged.current) { setSelected(true); setLocationError(''); }
-        }} onGesture={() => {
-          dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
-        }} onLoading={() => { setReady(false); setFailed(false); }} onReady={() => { setReady(true); setFailed(false); }} onFail={() => { setReady(false); setFailed(true); }} height={Math.min(360, Math.max(150, height * 0.45))} />
-      </View>
-      {onLocate && <>
-        <Txt variant="caption" style={{ marginBottom: 8 }}>{c.locationPurpose}</Txt>
-        <Button title={locating ? c.locating : c.useLocation} icon="locate" variant="soft" loading={locating} disabled={locating} onPress={() => { void locate(); }} />
-      </>}
-      {!!locationError && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 12 }}>{locationError}</Txt></View>}
-      {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
-        <Button title={c.presence_open_settings} variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
-      {failed ? <Txt variant="caption" style={{ marginBottom: 12 }}>{unavailable ?? c.pinSheetUnavailable}</Txt>
-        : <Button title={c.confirmPin} icon="checkmark" disabled={!ready || locating || !!positioning || !selected} reason={locating ? c.locating : !selected ? c.locationChooseOnMap : c.pin_wait} onPress={() => { if (ready && !locating && !positioning && selected) onConfirm(point); }} />}
-      <Button title={c.cancel} variant="ghost" onPress={onClose} />
-      </ScrollView>
-    </SafeAreaView>
+    <View style={styles.frame}>
+      <Pressable style={[StyleSheet.absoluteFill, styles.shade]} onPress={onClose} accessibilityElementsHidden importantForAccessibility="no" aria-hidden tabIndex={-1} />
+      <SafeAreaView edges={['top', 'bottom']} style={styles.sheet} accessibilityViewIsModal>
+        <Row gap={8} style={styles.header}>
+          <Txt variant="h1" header style={{ flex: 1 }}>{title}</Txt>
+          <IconButton icon="close" label={c.cancel} onPress={onClose} />
+        </Row>
+        <View style={styles.map} onLayout={e => setMapHeight(Math.floor(e.nativeEvent.layout.height))}>
+          {mapHeight > 0 && (
+            <PinMap center={point} onChange={next => {
+              const target = cameraTarget.current;
+              if (target && Math.abs(target.latitude - next.latitude) + Math.abs(target.longitude - next.longitude) > 0.000001) return;
+              cameraTarget.current = null; shown.current = next; setPositioning(false); setPoint(next);
+              if (dragged.current) { setSelected(true); setLocationError(''); }
+            }} onGesture={() => {
+              dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
+            }} onLoading={() => { setReady(false); setFailed(false); }} onReady={() => { setReady(true); setFailed(false); }} onFail={() => { setReady(false); setFailed(true); }} height={mapHeight} />
+          )}
+        </View>
+        <View style={styles.dock}>
+          <ScrollView style={{ maxHeight: height * 0.28, flexGrow: 0 }} contentContainerStyle={styles.notes} keyboardShouldPersistTaps="handled">
+            <Txt variant="caption">{hint ?? c.pinSheetHint}</Txt>
+            {onLocate && <>
+              <Txt variant="caption">{c.locationPurpose}</Txt>
+              <Button title={locating ? c.locating : c.useLocation} icon="locate" variant="outline" loading={locating} disabled={locating} onPress={() => { void locate(); }} />
+            </>}
+            {!!locationError && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ color: palette.error }}>{locationError}</Txt></View>}
+            {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
+              <Button title={c.presence_open_settings} variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
+          </ScrollView>
+          {failed ? <Txt variant="caption">{unavailable ?? c.pinSheetUnavailable}</Txt>
+            : <Button title={c.confirmPin} icon="checkmark" disabled={!ready || locating || !!positioning || !selected} reason={locating ? c.locating : !selected ? c.locationChooseOnMap : c.pin_wait} onPress={() => { if (ready && !locating && !positioning && selected) onConfirm(point); }} />}
+        </View>
+      </SafeAreaView>
+    </View>
   </Modal>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  shade: { flex: 1, backgroundColor: palette.shade },
-  sheet: { backgroundColor: palette.paper, paddingHorizontal: 16, paddingTop: 8, borderTopLeftRadius: 22, borderTopRightRadius: 22, width: '100%', maxWidth: 640, alignSelf: 'center' },
-  grip: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: palette.dash, marginBottom: 12 },
+  frame: { flex: 1 },
+  shade: { backgroundColor: palette.shade },
+  sheet: { flex: 1, backgroundColor: palette.paper, width: '100%', maxWidth: 640, alignSelf: 'center' },
+  header: { paddingHorizontal: 16, paddingVertical: 8 },
+  map: { flex: 1, minHeight: 80, overflow: 'hidden' },
+  dock: { paddingHorizontal: 16, paddingVertical: 8, borderTopWidth: 1, borderTopColor: palette.hair, gap: 8 },
+  notes: { gap: 8 },
 }));

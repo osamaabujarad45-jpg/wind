@@ -389,7 +389,7 @@ assert.match(screen, /if \(!open\.uncertain && !open\.legacy && legacyState === 
 assert.match(screen, /if \(!open\.uncertain && !open\.legacy && legacyState === 'failed'\) \{ if \(alive\(\)\) stopEntries\(\); return; \}/);
 // Sol R17-L2: Confirm and Retry honour the storage stop.
 assert.match(screen, /disabled=\{busy \|\| storageFailed \|\| !!amountProblem/);
-assert.match(screen, /disabled=\{busy \|\| storageFailed\} reason=\{storageFailed \? \(lockless \? c\.err_cash_browser_unsupported : c\.err_cash_storage_failed\) : c\.wait_busy\}/);
+assert.match(screen, /disabled=\{busy \|\| storageFailed\} reason=\{storageFailed \? storageReason : c\.wait_busy\}/);
 assert.match(screen, /const blocked = busy \|\| recovering \|\| !!open\?\.uncertain \|\| storageFailed;/);
 // Sol R15-M1: a cancelled drain only stops blocking; it is never restarted on its own (a restart could ask as another admin).
 assert.match(screen, /finally \{ if \(generation\.current === run\) setRecovering\(false\); \}/);
@@ -397,7 +397,7 @@ assert.doesNotMatch(screen, /then\(\(\) => recover\(id, run, apiSessionRevision\
 // Sol R15-M2: a storage failure stops entries on this screen before the session check, and a pending confirmation honours it.
 assert.match(screen, /if \(generation\.current === run\) \{\n\s+if \(outcome\.stop\) stopEntries\(\);/);
 // Sol R19-M3 / Haiku r17 N1-N3: the storage stop has a banner of its own; verdict messages keep theirs.
-assert.match(screen, /\{storageFailed && <ErrorText>\{lockless \? c\.err_cash_browser_unsupported : c\.err_cash_storage_failed\}<\/ErrorText>\}/);
+assert.match(screen, /\{storageFailed && <ErrorText>\{storageReason\}<\/ErrorText>\}/);
 assert.doesNotMatch(screen, /fail\(err\('cash_storage_failed'\)\)/);
 // Sol R19-M5: a saved entry in this build's slot closes the typed draft too. Sol R19-M1: no cash entry without Web Locks.
 assert.match(screen, /if \(e instanceof Error && e\.message === 'cash_command_pending'\) \{\n\s+if \(!open\.uncertain\) \{ setOpen\(null\);/);
@@ -445,7 +445,7 @@ assert.match(screen, /inFlight\.current \|\| storageBroken\.current\) return;/);
 assert.equal(parseCashSlot(null), null);
 assert.deepEqual(parseCashSlot(JSON.stringify(command)), command);
 assert.match(screen, /setOpen\(o => formAfter\(o, outcome\)\)/);
-assert.match(screen, /!open\.uncertain && <Button title=\{c\.cancel\}/);
+assert.match(screen, /open\?\.id === row\.driverId && !open\.uncertain && <Card[\s\S]*?<Button title=\{c\.cancel\}[^\n]*setOpen\(null\)/);
 // A53 walk 18 Nov: resolving a waiting handover is an action (Confirm/Dispute handover), not a status word, and the form
 // names its decision, driver and amount; the save button is not a question.
 assert.doesNotMatch(screen, /title=\{c\.entry_(confirmed|disputed)\}/);

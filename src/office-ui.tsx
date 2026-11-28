@@ -2,8 +2,9 @@
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
+import { AdminActions, AdminLine, AdminStatus } from './admin-layout';
 import { api, useApi } from './api';
-import { orderCode } from './model';
+import { ltr, orderCode } from './model';
 import { useFormat } from './parts';
 import { Button, Card, Check, confirm, ErrorText, Field, fill, Loading, Press, Row, Section, Txt, useCopy } from './ui';
 
@@ -38,13 +39,13 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
     finally { setBusy(''); }
   }
   const noted = note.trim().length >= 5;
-  return <Card>
-    <Txt variant="title" header style={{ marginBottom: 6 }}>{c.officeTitle}</Txt>
-    {!office ? <View style={{ gap: 4 }}>
+  const officeBody = <>
+    <Txt variant="title" header>{c.officeTitle}</Txt>
+    {!office ? <View style={{ gap: 8 }}>
       <Txt variant="caption">{shop ? c.officeShopIntro : c.officeIntro}</Txt>
       <Check checked={perishable} onChange={setPerishable} label={c.officePerishable} disabled={!!busy} />
       <Field label={c.officeNote} value={note} onChangeText={setNote} maxLength={300} disabled={!!busy} />
-      <Button title={c.officeReceive} icon="business-outline" variant="outline" loading={busy === 'received'} disabled={!!busy || !noted}
+      <Button title={c.officeReceive} icon="business-outline" loading={busy === 'received'} disabled={!!busy || !noted}
         reason={c.officeNoteNeeded} onPress={() => act('received')} />
     </View> : office.closed ? <Txt>{fill(shop && office.closed.action === 'collected' ? c.officeShopCollectedAt : c[`officeClosed_${office.closed.action}`], { t: time(office.closed.at) })}</Txt>
       : <View style={{ gap: 6 }}>
@@ -52,16 +53,17 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
         {office.perishable && <Txt variant="caption">{c.officePerishableKept}</Txt>}
         {data.canManage !== false && <>
           <Field label={c.officeNote} value={note} onChangeText={setNote} maxLength={300} disabled={!!busy} />
-          <Button title={shop ? c.officeShopCollected : c.officeCollected} icon="person-outline" variant="soft" loading={busy === 'collected'} disabled={!!busy} onPress={() => act('collected')} />
+          <Button title={shop ? c.officeShopCollected : c.officeCollected} icon="person-outline" loading={busy === 'collected'} disabled={!!busy} onPress={() => act('collected')} />
           {/* Donating or destroying someone's goods waits for the hold to end and always says why. */}
-          {(['donated', 'destroyed'] as const).map(a => <Button key={a} title={c[`officeEnd_${a}`]} variant={a === 'destroyed' ? 'ghost' : 'outline'} size="sm"
+          <AdminActions>{(['donated', 'destroyed'] as const).map(a => <Button key={a} title={c[`officeEnd_${a}`]} variant={a === 'destroyed' ? 'ghost' : 'outline'} size="sm"
             loading={busy === a} disabled={!!busy || now < office.until || !noted}
             reason={now < office.until ? fill(c.officeHoldRunning, { t: time(office.until) }) : c.officeNoteNeeded}
-            onPress={() => confirm(c[`officeConfirm_${a}`], () => act(a), c[`officeEnd_${a}`], c.no)} />)}
+            onPress={() => confirm(c[`officeConfirm_${a}`], () => act(a), c[`officeEnd_${a}`], c.no)} />)}</AdminActions>
         </>}
       </View>}
     <ErrorText>{failure}</ErrorText>
-  </Card>;
+  </>;
+  return office?.closed || office && data.canManage === false ? <AdminLine>{officeBody}</AdminLine> : <Card>{officeBody}</Card>;
 }
 
 /** The office shelf on the admin dashboard: goods waiting, the ones past their hold first. Hidden when empty. */
@@ -71,18 +73,18 @@ export function OfficeShelf() {
   const { data } = useApi<{ items: (Office & { orderId: number })[] }>('/admin/office', 60_000);
   const now = useMinute();
   if (!data?.items.length) return null;
-  return <View style={{ marginBottom: 14 }}>
+  return <View style={{ marginTop: 16 }}>
     <Section title={fill(c.officeShelf, { n: data.items.length })} />
     {data.items.map(item => {
       const over = now >= item.until;
       const line = over ? c.officeOverdue : fill(c.officeUntil, { t: time(item.until) });
       return <Press key={item.orderId} onPress={() => router.push(`/order/${item.orderId}`)} accessibilityLabel={`${orderCode(item.orderId)}، ${line}`}>
-        <Card tone={over ? 'warn' : 'card'} style={{ marginBottom: 8 }}>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Txt variant="label" style={{ writingDirection: 'ltr' }}>{orderCode(item.orderId)}</Txt>
-            <Txt variant="caption">{line}</Txt>
+        <AdminLine>
+          <Row gap={12} style={{ minHeight: 44, flexWrap: 'wrap' }}>
+            <Txt variant="label">{ltr(orderCode(item.orderId))}</Txt>
+            <AdminStatus tone={over ? 'wait' : 'quiet'}>{line}</AdminStatus>
           </Row>
-        </Card>
+        </AdminLine>
       </Press>;
     })}
   </View>;

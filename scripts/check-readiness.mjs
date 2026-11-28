@@ -59,10 +59,12 @@ async function register(phone, name, role = 'customer') {
 }
 async function form(page, service = 'parcel') {
   await page.goto(`${base}/book?from=ramallah&to=nablus&service=${service}`);
-  await field(page, c.pickupNote).fill('Readiness pickup shop');
-  await field(page, c.dropoffNote).fill('Readiness destination office');
+  await button(page, c.sheetExpand).click();
+  const textbox = name => page.getByRole('textbox', { name, exact: true });
+  await textbox(service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('Readiness pickup shop');
+  await textbox(c.dropoffNote).fill('Readiness destination office');
   if (service !== 'ride') {
-    await field(page, c[`${service}Detail`]).fill('Sealed test box');
+    await textbox(c[`${service}Detail`]).fill('Sealed test box');
     await page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true }).check();
   }
 }
@@ -125,7 +127,8 @@ try {
   await customerPage.goto(base + '/book?service=parcel&from=ramallah&pick=to'); // with a pickup, the saved place completes the trip
   await button(customerPage, `${c.place_home}, ${c.placeNoPin} · Ramallah · Readiness pickup shop`).click();
   await button(customerPage, c.confirmDropoffSpot).click(); // a saved place with no pin is confirmed on the map first
-  assert.equal(await field(customerPage, c.dropoffNote).inputValue(), 'Readiness pickup shop');
+  await button(customerPage, c.sheetExpand).click();
+  assert.equal(await customerPage.getByRole('textbox', { name: c.dropoffNote, exact: true }).inputValue(), 'Readiness pickup shop');
   pass('save a Home landmark, reuse it from search, apply promo and preserve server fare/discount');
 
   stage = 'road reports';
@@ -147,12 +150,17 @@ try {
   await customerPage.getByRole('radiogroup', { name: c.loadingHelp }).getByRole('radio', { name: c.yes, exact: true }).check();
   const freightId = await submit(customerPage);
   await driverPage.goto(base + '/driver');
+  await button(driverPage, new RegExp(`^${c.headingTo}`)).click();
   await driverPage.getByRole('radio', { name: 'Hebron', exact: true }).click();
   await until(() => call('/me', { token: driver.token }), me => me.user.heading?.city === 'hebron', 'Destination filter missing');
   await driverPage.getByText(c.noJobs, { exact: true }).waitFor();
   await driverPage.getByRole('radio', { name: 'Nablus', exact: true }).click();
-  await button(driverPage, c.offerPrice).click();
-  const offerInput = driverPage.getByRole('textbox').last();
+  const decision = driverPage.getByTestId(`captain-job-decision-${freightId}`);
+  const choice = driverPage.getByTestId(`captain-job-choice-${freightId}`).getByRole('button');
+  await decision.or(choice).waitFor();
+  if (await choice.count()) await choice.click();
+  await decision.getByRole('button', { name: c.offerPrice, exact: true }).click();
+  const offerInput = decision.getByLabel(`${c.offerPrice} (₪)`, { exact: true });
   const offered = Number(await offerInput.inputValue());
   await button(driverPage, new RegExp(`^${c.sendOffer.split('{p}')[0]}`)).click();
   await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => o.offers?.length === 1, 'Driver offer missing');
@@ -178,6 +186,7 @@ try {
   await button(adminPage, c.resolveDispute).click();
   await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => !o.safetyHold, 'Safety hold did not clear');
   await customerPage.reload();
+  await button(customerPage, c.sheetExpand).click();
   await button(customerPage, c.cancelOrder).click();
   await state(freightId, 'cancelled');
   pass('customer safety report holds the job; admin resolution restores actions');

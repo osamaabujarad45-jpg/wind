@@ -35,8 +35,10 @@ const submitGuardSrc = source.match(/^  const submitBlocked = [^\n]+;/m)?.[0];
 assert.ok(submitGuardSrc, 'the screen shares its callback submission guard');
 const restoreSrc = slice('  useEffect(() => {\n    let mounted = true;', 'storageAttempt]);');   // restoring a stored command
 const choiceValueSrc = source.match(/<Choices label=\{c.whenTitle\} items=\{\[\{ key: 'now'[^\n]*\}\]\} value=\{([^}]*)\}/)?.[1];
+const pendingTime = source.match(/<Txt variant="label">\{(scheduledFor === null .*?\))\}<\/Txt>/)?.[1];
 const whenInitSrc = source.match(/const \[when, setWhen\] = useState<'now' \| 'later'>\((.*)\);/)?.[1];
 assert.ok(choiceValueSrc, 'the Now/Later choice must read its selected value from the screen state');
+assert.ok(pendingTime, 'the pending command prints its own pickup time in the recovery header');
 assert.ok(whenInitSrc, 'the screen must pick its Now/Later choice from the route');
 
 const transpile = text => ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -79,7 +81,7 @@ function createScreen({ slotBucketAt, saved = null, params = {} } = {}) {
     slotBucket: { bucket: Math.floor(slotBucketAt / (30 * 60_000)), at: slotBucketAt },
     pending: null,                    // the restored command
   };
-  const calls = { error: [], sheet: [], haptic: [], slot: [], bucket: [], when: [], pending: [] };
+  const calls = { error: [], sheet: [], schedule: [], haptic: [], slot: [], bucket: [], when: [], pending: [] };
   const setSlot = v => { calls.slot.push(v); screen.slot = v; };
   const setSlotBucket = v => { calls.bucket.push(v); screen.slotBucket = typeof v === 'function' ? v(screen.slotBucket) : v; };
   const setWhen = v => { calls.when.push(v); screen.when = v; };
@@ -109,7 +111,7 @@ function createScreen({ slotBucketAt, saved = null, params = {} } = {}) {
     pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: POINT_A, dropoffPoint: POINT_B,
     haptic: { error() { calls.haptic.push('error'); }, success() {}, tap() {} },
     c: new Proxy({}, { get: (_t, key) => String(key) }),
-    setError: v => calls.error.push(v), setSheetOpen: v => calls.sheet.push(v),
+    setError: v => calls.error.push(v), setSheetOpen: v => calls.sheet.push(v), setScheduleOpen: v => calls.schedule.push(v),
     setField: () => {}, setStep: () => {}, setInvalid: () => {}, setBusy: () => {}, setReady: () => {}, setCopyFailed: () => {},
     setService: () => {}, setPickupCity: () => {}, setDropoffCity: () => {}, setPickupChosen: () => {}, setDropoffChosen: () => {},
     setPickupPoint: () => {}, setDropoffPoint: () => {}, setPickupNote: () => {}, setDropoffNote: () => {},
@@ -126,6 +128,7 @@ function createScreen({ slotBucketAt, saved = null, params = {} } = {}) {
     'globalThis.render = () => {\n' + deriveSrc + '\nreturn { slots, chosen, scheduledFor };\n};\n'
     + 'globalThis.whenInit = (params) => (' + whenInitSrc + ');\n'
      + 'globalThis.choiceValue = () => (' + choiceValueSrc + ');\n'
+     + 'globalThis.pendingTime = (scheduledFor, time) => (' + pendingTime + ');\n'
      + 'globalThis.blocked = () => {\n' + submitGuardSrc + '\nreturn submitBlocked;\n};\n'
     + submitSrc + '\nglobalThis.submit = submit;\n'
     + restoreSrc + '\n',
@@ -170,6 +173,7 @@ for (const c of STALE_CASES) {
     assert.equal(h.before.scheduledFor, h.picked, 'the picked slot is the scheduled time');
     assert.ok(h.calls.error.includes('err_invalid_schedule'), 'the stale slot must be refused');
     assert.ok(h.calls.sheet.includes(true), 'the sheet must open on the refusal');
+    assert.ok(h.calls.schedule.includes(true), 'the replacement slots must be disclosed');
     assert.ok(h.calls.haptic.includes('error'), 'the refusal must be felt');
   });
 
@@ -213,8 +217,8 @@ await check('a restored immediate command is restored at all', async () => {
 
 await check('a restored immediate command on a ?when=later route shows Now', async () => {
   const h = await restoredScenario();
-  assert.equal(h.context.choiceValue(), 'now',
-    'the Now/Later choice must show Now for a command that was sent for now, whatever the route asked for');
+  assert.equal(h.context.pendingTime(h.derived.scheduledFor, () => assert.fail('no time was scheduled')), 'now',
+    'the recovery header must show Now for a command that was sent for now, whatever the route asked for');
 });
 
 await check('a restored immediate command derives no schedule of its own', async () => {
@@ -224,9 +228,9 @@ await check('a restored immediate command derives no schedule of its own', async
 });
 
 const scheduled = newBooking({ ...immediate.payload, scheduledFor: BASE - 30 * 60_000 });
-await check('a restored scheduled command on a ?when=now route shows Later', async () => {
+await check('a restored scheduled command on a ?when=now route names its pickup time', async () => {
   const h = await restoredScenario(scheduled, 'now');
-  assert.equal(h.context.choiceValue(), 'later');
+  assert.equal(h.context.pendingTime(h.derived.scheduledFor, at => assert.equal(at, scheduled.payload.scheduledFor)), 'scheduledFor');
 });
 await check('a restored scheduled command displays its frozen time even outside the current slot list', async () => {
   const h = await restoredScenario(scheduled, 'now');

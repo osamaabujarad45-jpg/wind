@@ -1,7 +1,7 @@
 // Type (wind-design skill §5): one Readex Pro family for Arabic and Latin. A Text without a family falls back to the system
 // font, which is a book Naskh face in Arabic, and fontWeight on a named file makes Android fake a second bold.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { face } from '../src/theme.ts';
@@ -17,6 +17,34 @@ for (const name of Object.values(face)) {
   assert.ok(existsSync(join(root, 'assets/fonts', `${name}.ttf`)), `${name}.ttf is in assets/fonts`);
   assert.ok(app.includes(`./assets/fonts/${name}.ttf`), `${name} is embedded by the expo-font plugin`);
   assert.ok(layout.includes(`'${name}': require('../../assets/fonts/${name}.ttf')`), `${name} is loaded on the web`);
+}
+
+// The iframe and WebView load these faces independently of the Expo app.
+const mapHtml = read('public/map.html');
+const rtlPluginUrl = /fetch\('(\/vendor\/mapbox-gl-rtl-text\.js)'/.exec(read('scripts/check-scenarios.mjs'))?.[1];
+assert.ok(rtlPluginUrl, 'the cold route budget includes the RTL plugin');
+assert.ok(mapHtml.includes(`ml.setRTLTextPlugin('${rtlPluginUrl}',`), 'the map registers the RTL plugin URL counted in the route budget');
+const mapCss = /<style>([\s\S]*?)<\/style>/.exec(mapHtml)?.[1] ?? '';
+const stop = /\n\s*\.stop-label\s*\{([^{}]+)\}/.exec(mapCss)?.[1] ?? '';
+const stopFont = /\bfont:\s*(\d+)\s+(\d+)px\/([\d.]+)\s+"Readex Pro",\s*system-ui,\s*sans-serif;/.exec(stop);
+assert.ok(stopFont, 'pickup and dropoff chips use Readex Pro with a system fallback');
+assert.ok(Number(stopFont[3]) >= 1.7, 'map stop line height is at least 1.7x');
+const eta = /\n\s*\.stop-label b\s*\{([^{}]+)\}/.exec(mapCss)?.[1] ?? '';
+const etaWeight = /\bfont-weight:\s*(\d+);/.exec(eta)?.[1];
+assert.equal(etaWeight, '600', 'ETA shares the one downloaded face and inherits the stop font and line height');
+assert.doesNotMatch(eta, /\b(?:font|font-family|font-size|line-height):/);
+assert.equal(stopFont[1], '600', 'stop names use Semibold');
+const mapFaces = [...mapCss.matchAll(/@font-face\s*\{([^{}]+)\}/g)].map(([, declarations]) => declarations);
+assert.equal(mapFaces.length, 1, 'a labelled route downloads one face: two went over the cold map budget');
+assert.ok(statSync(join(root, 'public/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2')).size <= 17_500,
+  'the label face stays a place-name subset (see .scratch/map-label-type)');
+for (const [weight, file] of [[stopFont[1], 'ReadexPro-SemiBold']]) {
+  const declarations = mapFaces.find(rule => rule.includes(`font-weight: ${weight};`)) ?? '';
+  assert.match(declarations, /font-family:\s*"Readex Pro";/);
+  assert.match(declarations, /font-display:\s*swap;/, 'map text remains readable while the font loads');
+  const url = /src:\s*url\("(\/vendor\/[^"]+\.woff2)"\)/.exec(declarations)?.[1];
+  assert.ok(url?.endsWith(`/${file}.woff2`), `the map loads ${file} from its own origin`);
+  assert.equal(readFileSync(join(root, 'public', url.slice(1))).toString('ascii', 0, 4), 'wOF2', `${file} ships with the map`);
 }
 
 // Every type role and the text inputs name a file.

@@ -88,6 +88,16 @@ export async function shopTables(db: Persistence) {
     : !!(await db.one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shop_orders'")));
 }
 
+export async function pendingShopRequests(db: Persistence, ownerId: number, orderId?: number) {
+  const now = Date.now();
+  const pending = (await db.one(`SELECT COUNT(*) AS count, MAX(s.order_id) AS newest FROM shop_orders s
+    JOIN orders o ON o.id = s.order_id JOIN merchants m ON m.id = s.merchant_id
+    WHERE m.owner_user_id = ? AND m.status = 'active' AND m.paused_new = 0
+      AND m.licence_expires_at > ? AND o.status = 'requested' AND s.merchant_state IS NULL AND s.accept_deadline > ?
+      ${orderId === undefined ? '' : 'AND s.order_id = ?'}`, ownerId, now, now, ...(orderId === undefined ? [] : [orderId])))!;
+  return { count: Number(pending.count), newest: pending.newest == null ? null : Number(pending.newest) };
+}
+
 const lineView = (l: Row): ShopLine => ({ id: Number(l.id), itemId: l.item_id == null ? null : Number(l.item_id), nameAr: l.name_ar, nameEn: l.name_en,
   policy: l.policy, byWeight: !!l.by_weight, qtyMilli: Number(l.qty_milli), unitAgorot: Number(l.unit_agorot), estimateAgorot: Number(l.estimate_agorot),
   finalAgorot: l.final_agorot == null ? null : Number(l.final_agorot), removed: !!l.removed, substituteFor: l.substitute_for == null ? null : Number(l.substitute_for) });
@@ -231,8 +241,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
     } else {
       const i = itemInput(body);
       if (i.price < 1) fail(400, 'invalid_input');
-      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, available = ?, updated_at = ? WHERE id = ?`,
-        i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.available ? 1 : 0, Date.now(), item.id);
+      // Older clients echo their stock snapshot in full edits. Only the dedicated toggle writes stock.
+      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, updated_at = ? WHERE id = ?`,
+        i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, Date.now(), item.id);
     }
     return itemView((await db.one('SELECT * FROM merchant_items WHERE id = ?', item.id))!);
   });
@@ -300,28 +311,34 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return null;
   }
   /** The shop part of an order for this viewer: codes only for who may hold them (§2.1a), never for the captain. */
-  async function view(r: Row, viewer: User): Promise<ShopView | null> {
+  async function view(r: Row, viewer: User, driverTrackingEnded: boolean): Promise<ShopView | null> {
     if (r.service !== 'shop' || !(await shopTables(db))) return null;
     const s = await shopRow(r.id);
     if (!s) return null;
     const role = await roleOn(r, viewer);
     if (!role) return null;
-    const m = (await db.one('SELECT name, lat, lng FROM merchants WHERE id = ?', s.merchant_id))!;
+    const m = (await db.one('SELECT name, lat, lng, status, paused_new, licence_expires_at FROM merchants WHERE id = ?', s.merchant_id))!;
     const lines = await linesOf(r.id);
     const c = s.merchant_state === 'awaiting_approval' ? await db.one("SELECT * FROM shop_changes WHERE order_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", r.id) : null;
+    const acceptanceOpen = role === 'merchant' && r.status === 'requested' && !s.merchant_state && !s.accept_extended;
     let change: ShopChange | null = null;
     if (c) {
       const p = JSON.parse(c.payload);
       change = { id: Number(c.id), lineId: Number(c.line_id), kind: c.kind, nameAr: p.nameAr, nameEn: p.nameEn, fromAgorot: p.fromAgorot, toAgorot: p.toAgorot,
-        goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended };
+        goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended,
+        ...(role === 'customer' && !c.extended && { extensionMinutes: (await settings()).shopConsentMinutes }) };
     }
     const goods = goodsOf(lines);
     const fault = await db.one('SELECT result FROM shop_faults WHERE order_id = ?', r.id);
+    const canSeeReturnCode = role === 'admin' || (role === 'merchant' && !driverTrackingEnded);
     return {
       merchantId: Number(s.merchant_id), merchantName: m.name,
       merchantPoint: (role === 'customer' && s.merchant_state) || (role === 'driver' && viewer.id === r.driver_id) || role === 'merchant' || role === 'admin'
         ? { latitude: m.lat, longitude: m.lng } : null,
       state: s.merchant_state ?? null, acceptDeadline: Number(s.accept_deadline), acceptExtended: !!s.accept_extended,
+      ...(deps.profileModes && role === 'merchant' && r.status === 'requested' && !s.merchant_state &&
+        { shopAcceptUntil: m.status === 'active' && !m.paused_new ? Number(m.licence_expires_at) : 0 }),
+      ...(acceptanceOpen && { acceptExtensionMinutes: (await settings()).shopAcceptMinutes }),
       prepMinutes: s.prep_minutes == null ? null : Number(s.prep_minutes), acceptedAt: s.accepted_at ?? null, readyAt: s.ready_at ?? null, handedOverAt: s.handed_over_at ?? null,
       goodsEstimateAgorot: Number(s.goods_estimate_agorot), goodsCapAgorot: Number(s.goods_cap_agorot), goodsAgorot: goods,
       deliveryFeeAgorot: Number(s.delivery_fee_agorot), serviceFeeAgorot: Number(s.service_fee_agorot),
@@ -335,7 +352,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       packages: s.packing ? JSON.parse(s.packing) : null,
       ...(role === 'driver' && s.merchant_state === 'ready' && { readySnapshotId: Number(s.ready_snapshot_id ?? 0) }),
       pickupCode: role === 'merchant' || role === 'admin' ? s.pickup_code : null,
-      returnCode: (role === 'merchant' || role === 'admin') && r.status === 'returning' ? r.return_code ?? null : null,
+      returnCode: canSeeReturnCode && r.status === 'returning' ? r.return_code ?? null : null,
       merchantRating: s.merchant_rating ?? null,
       customerRatingByMerchant: role === 'merchant' || role === 'admin' ? s.customer_rating_by_merchant ?? null : null, fault: (fault?.result as ShopFault) ?? null,
       canCancel: role === 'customer' && r.status === 'requested' && !s.merchant_state,

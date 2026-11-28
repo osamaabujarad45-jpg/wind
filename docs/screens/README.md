@@ -25,6 +25,7 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Book a parcel | `/book?service=parcel` | `src/app/book.tsx` | [book-parcel.png](ar/book-parcel.png) | [book-parcel.png](en/book-parcel.png) |
 | Book a ride | `/book?service=ride` | `src/app/book.tsx` | [book-ride.png](ar/book-ride.png) | [book-ride.png](en/book-ride.png) |
 | Book a ride · price being calculated (Request disabled, reason shown) | `/book?service=ride&from=ramallah&to=nablus` | `src/app/book.tsx` | [book-calculating.png](ar/book-calculating.png) | [book-calculating.png](en/book-calculating.png) |
+| Book a parcel · confirm pickup pin | `/book?service=parcel&from=ramallah&to=nablus` | `src/app/book.tsx` | [book-pin.png](ar/book-pin.png) | [book-pin.png](en/book-pin.png) |
 | Book a load | `/book?service=freight` | `src/app/book.tsx` | [book-freight.png](ar/book-freight.png) | [book-freight.png](en/book-freight.png) |
 | Order again (form copied from a delivered order) | `/book?again=1` | `src/app/book.tsx` | [book-again.png](ar/book-again.png) | [book-again.png](en/book-again.png) |
 | Send another parcel (pickup copied, new recipient) | `/book?again=7&keep=pickup` | `src/app/book.tsx` | [book-send-another.png](ar/book-send-another.png) | [book-send-another.png](en/book-send-another.png) |
@@ -37,7 +38,8 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Order · delivered | `/order/1` | `src/app/order/[id].tsx` | [order-done.png](ar/order-done.png) | [order-done.png](en/order-done.png) |
 | Receipt | `/receipt/1` | `src/app/receipt/[id].tsx` | [receipt.png](ar/receipt.png) | [receipt.png](en/receipt.png) |
 | Account | `/account` | `src/parts.tsx (AccountScreen)` | [account.png](ar/account.png) | [account.png](en/account.png) |
-| Account · Night theme (Appearance: Automatic stays Day for customers) | `/account` | `src/parts.tsx (ThemeCard)` | [account-night.png](ar/account-night.png) | [account-night.png](en/account-night.png) |
+| Profile switcher · a captain application is under review | `/profiles` | `src/app/profiles.tsx` | [profiles.png](ar/profiles.png) | [profiles.png](en/profiles.png) |
+| Account · Night theme (Appearance: Automatic stays Day for customers) | `/account` | `src/parts.tsx (ThemeRow)` | [account-night.png](ar/account-night.png) | [account-night.png](en/account-night.png) |
 | My orders · Night theme | `/orders` | `src/app/(customer)/orders.tsx` | [orders-night.png](ar/orders-night.png) | [orders-night.png](en/orders-night.png) |
 | Edit profile | `/profile` | `src/app/profile.tsx` | [profile.png](ar/profile.png) | [profile.png](en/profile.png) |
 | Edit profile · phone verification available (synthetic reply, Verify live) | `/profile` | `src/phone-card.tsx` | [profile-phone-ready.png](ar/profile-phone-ready.png) | [profile-phone-ready.png](en/profile-phone-ready.png) |
@@ -58,6 +60,7 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Merchant · accept with preparation minutes or decline with a reason | `/merchant/order/12` | `src/app/merchant/order/[id].tsx` | [merchant-new-order.png](ar/merchant-new-order.png) | [merchant-new-order.png](en/merchant-new-order.png) |
 | Merchant · preparing: weights, substitutes and the packing record | `/merchant/order/13` | `src/app/merchant/order/[id].tsx` | [merchant-preparing.png](ar/merchant-preparing.png) | [merchant-preparing.png](en/merchant-preparing.png) |
 | Merchant · items, prices and out-of-stock switch | `/merchant/catalogue` | `src/app/merchant/catalogue.tsx` | [merchant-catalogue.png](ar/merchant-catalogue.png) | [merchant-catalogue.png](en/merchant-catalogue.png) |
+| Merchant · shop status, hours and balance | `/merchant/shop` | `src/app/merchant/shop.tsx, src/merchant-settings.tsx` | [merchant-settings.png](ar/merchant-settings.png) | [merchant-settings.png](en/merchant-settings.png) |
 
 ## Admin
 
@@ -94,6 +97,6 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Jobs · Night theme | `/driver` | `src/app/driver/index.tsx` | [driver-jobs-night.png](ar/driver-jobs-night.png) | [driver-jobs-night.png](en/driver-jobs-night.png) |
 | Active trip · Night theme | `/order/2` | `src/app/order/[id].tsx` | [driver-order-night.png](ar/driver-order-night.png) | [driver-order-night.png](en/driver-order-night.png) |
 | Earnings · Night theme | `/driver/earnings` | `src/app/driver/earnings.tsx` | [driver-earnings-night.png](ar/driver-earnings-night.png) | [driver-earnings-night.png](en/driver-earnings-night.png) |
-| Account · Night theme (Appearance: Automatic, Day, Night) | `/driver/account` | `src/parts.tsx (ThemeCard)` | [driver-account-night.png](ar/driver-account-night.png) | [driver-account-night.png](en/driver-account-night.png) |
+| Account · Night theme (Appearance: Automatic, Day, Night) | `/driver/account` | `src/parts.tsx (ThemeRow)` | [driver-account-night.png](ar/driver-account-night.png) | [driver-account-night.png](en/driver-account-night.png) |
 | Jobs · offer price outside the band (Send offer disabled, band shown) | `/driver` | `src/app/driver/index.tsx` | [driver-offer-range.png](ar/driver-offer-range.png) | [driver-offer-range.png](en/driver-offer-range.png) |
 

@@ -338,19 +338,22 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
     assert.ok(sheet.includes('!footer && !open &&') && sheet.includes('16 + (footer ? 0 : padBottom)'), 'open, the navigation-bar inset ends the content instead of leaving a band mid-sheet (A53)'); }
   { // A refused cancel changed nothing on screen: the error sat in the body of a closed sheet (A53).
     const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
-    const header = screen.slice(screen.indexOf('<MapSheet open={sheetShown}'), screen.indexOf('{finding && !accept && <View style={{ alignItems:'));
-    assert.ok(header.includes('{codeAtDoor && <View'), 'the handover code stays visible in a closed sheet near the door');
-    assert.ok(screen.includes('footer={accept && dockAccept ?') && screen.includes('{!dockAccept && accept}') && screen.includes('const sheetShown = sheetOpen ?? (!!accept && !dockAccept);'),
+    const header = screen.slice(screen.indexOf('<MapSheet open={sheetShown}'), screen.indexOf('footer={accept && dockAccept ?'));
+    assert.ok(header.includes('{codeAtDoor && <View>{codes}</View>}') && header.includes('<OrderCode digits={boardingPin}'), 'the handover and boarding codes stay visible in a closed sheet when needed');
+    const code = screen.slice(screen.indexOf('function OrderCode'), screen.indexOf('const useStyles', screen.indexOf('function OrderCode')));
+    assert.ok(code.includes('digits.split(') && code.indexOf('{digit}</Text>') < code.indexOf('{hint}</Txt>'), 'the digits precede long instructions');
+    assert.ok(screen.includes('footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter>') &&
+      screen.includes('const body = <>\n    {!dockAccept && accept}') && screen.includes('const sheetShown = sheetOpen ?? (!!accept && !dockAccept'),
       'a captain sees the money and Accept: docked, or leading a sheet that opens itself on a short upright window');
     assert.ok(screen.includes("const cashLabel = order.shop && order.shop.state !== 'ready' ?"), 'a shop total that can still change reads as an estimate');
-    assert.ok(screen.includes('const shortUpright = !side && windowHeight < 640;') && screen.includes('{!(shortUpright && accept) && <Txt variant="micro"'),
-      'a short waiting job drops the top card\'s service line, so the map fallback keeps room for Retry at 200% text; every other viewer keeps it');
-    assert.ok(screen.includes('{shortUpright && <Txt variant="label">{order.service === \'ride\' ? fill(order.shared ? c.jobSharedSeats : c.jobPrivateRide'),
+    assert.ok(screen.includes('const shortUpright = !side && windowHeight < 640;') && screen.includes('{!accept && <Txt variant="micro"'),
+      'a waiting job shows the service next to Accept, leaving room for the map fallback at 200% text');
+    assert.ok(screen.includes('<Txt variant="label">{order.service === \'ride\' ? fill(order.shared ? c.jobSharedSeats : c.jobPrivateRide'),
       'and beside Accept it then names the service, with a shared ride and its seats');
     assert.ok(screen.includes('{!codeAtDoor && codes}'), 'and in the body everywhere else');
     // Booking: a refused retry or offline save reads in the header beside the pending card, not after the last field (review 8 Nov).
     { const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
-      const bookHeader = book.slice(book.indexOf('header={<View style={{ paddingBottom: 8 }}>'), book.indexOf('footer={pending ? undefined'));
+      const bookHeader = book.slice(book.indexOf('header={<View style={{ paddingBottom: 4 }}>'), book.indexOf('footer={<BoundedFooter>'));
       assert.equal(book.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 2, 'only the map and its shortcut loading screen render the booking error');
       assert.equal(bookHeader.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 1, 'the booking map shows its error once, in the sheet header');
       const shortcutLoading = book.slice(book.indexOf('if (!ready && homeDestination) return <Screen>'), book.indexOf('return <View style={{ flex: 1, backgroundColor: palette.paper }}>'));
@@ -358,7 +361,8 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
       assert.ok(book.includes("if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); }") && book.includes('setError(c.fixMarked); fixMarked.current = true;'), 'and the fix-marked banner clears with the last marked field'); }
     // A booked-ahead order is neither finding nor active: its closed sheet showed a bare grip (A53, 8 Nov).
     assert.ok(header.includes('{!!booked && <Row') && screen.includes("const booked = order.status === 'searching' && order.scheduledFor && now < order.scheduledFor"), 'a closed sheet still says when a booked-ahead order is due');
-    assert.ok(screen.includes('{!live && <Txt variant="title">{fill(c.scheduledFor, { t: time(later) })}</Txt>}'), 'and the open sheet does not say it twice');
+    assert.ok(screen.includes('{!live && <Txt variant="h1">{fill(c.scheduledFor, { t: time(later) })}</Txt>}') && screen.includes("order.status === 'searching' && order.scheduledFor && !booked"),
+      'and the open sheet does not say it twice, including the scheduled dispatch window');
     // The header's copy may carry a condition (a locked or paused ride drops the old "ask for the PIN"), never a second place.
     // Any ErrorText whose expression mentions the action error counts, however it is wrapped.
     const failures = /<ErrorText>\s*\{(?:(?!<\/ErrorText>)[\s\S])*?\bactionError\b(?:(?!<\/ErrorText>)[\s\S])*<\/ErrorText>/g;
@@ -371,7 +375,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
     // During a pause or lock a refused PIN is still said (A11Y-04), without asking the captain to ask for it again.
     assert.ok(header.includes("(rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError"), 'only the request for the PIN is dropped, and only then');
     const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
-    assert.ok(book.includes("on || s === 'parcel' ? '' : '≈ '"), 'the parcel is a standard price, never an estimate'); }
+    assert.ok(book.includes("approx = s === 'parcel' ? '' : '≈ '"), 'the parcel is a standard price, never an estimate'); }
   // The Android entry must choose the renderer from the baked capability plus the stored mode — never
   // unconditionally — and the Google renderer's readiness must come from loaded tiles, not initialization.
   const androidSource = readFileSync(new URL('../src/route-map.android.tsx', import.meta.url), 'utf8');

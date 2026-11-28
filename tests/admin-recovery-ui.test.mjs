@@ -22,6 +22,10 @@ const modules = {
   react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
   '../../session': { useSession: () => ({ me: { user: { id: 1 }, capabilities: { emailVerification: emailReady } } }) }, 'react-native': { View: 'View', ScrollView: 'ScrollView' }, '../../model': model,
   '../../parts': { useFormat: () => ({ date: () => '', time: () => '' }) }, '../../phone/flow': { codeInput: raw => raw },
+  '../../admin-layout': {
+    useAdminColumns: () => false, AdminLine: 'AdminLine', AdminActions: 'AdminActions',
+    AdminStatus: 'AdminStatus', AdminTabs: 'AdminTabs',
+  },
   '../../api': { ApiError, useApi: () => ({ data: [user, other, verified], reload: async () => {} }), api: async (path, body) => {
     if (path.endsWith('/password')) { if (resetFailure) throw resetFailure; resets.push({ path, body: JSON.parse(JSON.stringify(body)) }); return { password: 'temporary' }; }
     if (path.endsWith('/identity-code')) return { sent: true };

@@ -1,17 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { router } from 'expo-router';
+import { View } from 'react-native';
 import { ApiError, api, useApi } from '../../api';
+import { serverNow } from '../../api-clock';
 import { MerchantControls, MerchantHours, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
-import { cities, isOpen, licenceExpiryFromText, shopCategories, statusFlow, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
+import { cities, isOpen, isolate, licenceExpiryFromText, ltr, shopCategories, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
 import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
-import { useCountdown } from '../../shop-ui';
-import { Badge, Button, Card, Choices, Empty, ErrorText, Field, fill, Header, ListGroup, ListRow, Loading, Press, Row, Screen, Section, Stat, Txt, useCopy } from '../../ui';
+import { shopAcceptDeadline, shopAcceptable, useCountdown } from '../../shop-ui';
+import { Badge, Button, Choices, Empty, ErrorText, Field, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 
 export default function MerchantHome() {
+  const { palette } = useTheme();
   const { c, err, language } = useCopy();
   const { me } = useSession();
   const shopProfile = me?.accountProfile?.mode === 'shop';
@@ -21,34 +24,63 @@ export default function MerchantHome() {
   useEffect(() => { if (working) void registerNativePush(language, 'always'); }, [working, language]);
   const inbox = useApi<{ merchant: Merchant; orders: Order[] }>(working ? '/merchant/orders' : null, 10_000);
   const statement = useMerchantStatement(working && !shopProfile);
+  const orders = inbox.data?.orders;
+  const [now, setNow] = useState(serverNow);
+  useLayoutEffect(() => {
+    const deadlines = orders?.map(order => {
+      const end = shopAcceptDeadline(order);
+      return end === null ? null : Math.min(end, order.shop?.shopAcceptUntil ?? Infinity);
+    }).filter(d => d !== null).sort((a, b) => a - b);
+    if (!deadlines?.length) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      const at = serverNow();
+      setNow(at);
+      const next = deadlines.find(deadline => deadline > at);
+      if (next !== undefined) timer = setTimeout(refresh, next - at);
+    };
+    refresh();
+    return () => clearTimeout(timer);
+  }, [orders]);
 
   if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} /><Loading failed={!!mine.error} onRetry={mine.reload} /></Screen>;
   if (!merchant) return <Apply onDone={mine.reload} />;
   if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
-    <Header title={merchant.name} back={!shopProfile} />
+    <Header title={isolate(merchant.name)} back={!shopProfile} />
     <Empty icon="hourglass-outline" title={c.merchantPending} body={shopProfile ? c.merchantDraftCatalogue : c.merchantPendingBody} />
   </Screen>;
 
-  const orders = inbox.data?.orders ?? [];
-  const open = orders.filter(isOpen);
-  const fresh = open.filter(order => order.status === 'requested' && !order.shop?.state);
-  const ordered = [...fresh, ...open.filter(order => !fresh.includes(order)), ...orders.filter(order => !isOpen(order))];
+  const open = (orders ?? []).filter(isOpen);
+  const fresh = open.filter(order => shopAcceptable(order, now));
+  const ordered = [...fresh, ...open.filter(order => !fresh.includes(order)), ...(orders ?? []).filter(order => !isOpen(order))];
   const freshLabel = fresh.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: fresh.length });
 
-  return <Screen onRefresh={() => Promise.all([mine.reload(), inbox.reload(), statement.reload()])}>
-    <Header title={merchant.name} back={!shopProfile} subtitle={merchantStatus(merchant, c)} right={shopProfile ? <ProfileButton /> : undefined} />
-    {fresh.length > 0 && <Button title={freshLabel} icon="receipt-outline" onPress={() => router.push(`/merchant/order/${fresh[0].id}`)} />}
-    {!shopProfile && <>
-      <Stat label={c.merchantOpenOrders} value={String(open.length)} />
-      <MerchantControls merchant={merchant} reload={mine.reload} />
-      <ListGroup><ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} /></ListGroup>
-    </>}
-    <Section title={c.merchantInbox} />
+  const footer = fresh.length > 0
+    ? <Button title={freshLabel} icon="receipt-outline" onPress={() => {
+      const at = serverNow();
+      const next = fresh.find(order => shopAcceptable(order, at));
+      if (next) router.push(`/merchant/order/${next.id}`);
+    }} />
+    : undefined;
+  return <Screen onRefresh={() => Promise.all([mine.reload(), inbox.reload(), statement.reload()])} footer={footer}>
+    <Header title={c.merchantInbox} back={!shopProfile} right={shopProfile ? <ProfileButton /> : undefined} />
+    <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 12 }}>
+      <Txt variant="title" style={{ flexShrink: 1 }}>{isolate(merchant.name)}</Txt>
+      <Txt variant="caption" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
+    </Row>
+    {!!mine.error && <ErrorText>{err(mine.error)}</ErrorText>}
+    {!shopProfile && <Row style={{ flexWrap: 'wrap', marginBottom: 8 }}>
+      <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label">{open.length}</Txt>
+    </Row>}
     {!!inbox.error && inbox.data && <ErrorText>{err(inbox.error)}</ErrorText>}
     {!inbox.data ? <Loading failed={!!inbox.error} onRetry={inbox.reload} />
       : ordered.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
       : ordered.map(order => <InboxRow key={order.id} order={order} />)}
     {!shopProfile && <>
+      <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: 16, marginBottom: 20 }}>
+        <ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} />
+        <MerchantControls merchant={merchant} reload={mine.reload} />
+      </View>
       <MerchantHours merchant={merchant} reload={mine.reload} />
       <MerchantStatement {...statement} />
     </>}
@@ -56,21 +88,26 @@ export default function MerchantHome() {
 }
 
 function InboxRow({ order }: { order: Order }) {
-  const { tones } = useTheme();
+  const { palette } = useTheme();
   const { c, money } = useCopy();
   const s = order.shop!;
-  const clock = useCountdown(order.status === 'requested' && !s.state ? s.acceptDeadline : null, c.merchantAcceptLeft);
+  const acceptDeadline = shopAcceptDeadline(order);
+  const requested = acceptDeadline !== null;
+  const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired);
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
-    : order.status === 'completed' ? c.completed : order.status === 'returning' ? c.merchantReturning : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
-  return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={`W-${String(order.id).padStart(5, '0')}, ${step}, ${money(s.goodsAgorot / 100)}`}>
-    <Card>
-      <Row style={{ justifyContent: 'space-between' }}>
-        <Txt variant="label">{`W-${String(order.id).padStart(5, '0')}`}</Txt>
-        <Badge label={step} tone={!s.state && order.status === 'requested' ? tones.warn : statusFlow.includes(order.status) ? tones.olive : tones.muted} />
-      </Row>
-      <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.merchantLines, { n: s.lines.filter(l => !l.removed).length, r: money(s.goodsAgorot / 100) })}</Txt>
-      {!s.state && order.status === 'requested' && <Txt variant="caption" style={{ marginTop: 2 }}>{clock.left === 0 ? c.shopAcceptExpired : fill(c.merchantAcceptTimer, { t: clock.text })}</Txt>}
-    </Card>
+    : order.status === 'completed' ? c.completed : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
+    : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
+  const code = ltr(`W-${String(order.id).padStart(5, '0')}`);
+  const lines = fill(c.merchantLines, { n: s.lines.filter(l => !l.removed).length, r: money(s.goodsAgorot / 100) });
+  const deadline = requested ? clock.left === 0 ? c.shopAcceptExpired : fill(c.merchantAcceptTimer, { t: ltr(clock.text) }) : '';
+  return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={[code, step, lines, deadline].filter(Boolean).join(', ')}
+    style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 12, gap: 4 }}>
+    <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+      <Txt variant="title">{code}</Txt>
+      {requested ? <Txt variant="label" style={{ color: palette.warn }}>{step}</Txt> : <Badge label={step} status={order.status} />}
+    </Row>
+    <Txt variant="caption">{lines}</Txt>
+    {!!deadline && <Txt variant="caption">{deadline}</Txt>}
   </Press>;
 }
 
@@ -107,7 +144,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     finally { setBusy(false); }
   }
   const centre = cities.find(x => x.id === town)!;
-  return <Screen footer={<Button title={c.merchantApply} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={apply} />}>
+  return <Screen>
     <Header title={c.merchantApplyTitle} back />
     <Txt style={{ marginBottom: 8 }}>{c.merchantApplyBody}</Txt>
     <Field label={c.merchantName} value={name} onChangeText={setName} maxLength={80} />
@@ -120,6 +157,8 @@ function Apply({ onDone }: { onDone: () => void }) {
     <Field label={c.merchantLicence} value={licence} onChangeText={setLicence} maxLength={60} />
     <Field label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="20271231" keyboardType="number-pad" maxLength={10} />
     <ErrorText>{error}</ErrorText>
+    {/* After every field: it declares the licence and expiry, which must be on screen when it is pressed. */}
+    <Button title={c.merchantApply} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={apply} />
     {picking && <PinSheet title={c.merchantPinSet} start={point ?? centre} onClose={() => setPicking(false)} onConfirm={p => { setPoint(p); setPicking(false); }} />}
   </Screen>;
 }

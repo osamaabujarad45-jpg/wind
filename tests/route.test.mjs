@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { copy, statusText } from '../src/copy.ts';
 import { defaultSettings, quote } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -188,13 +189,17 @@ try {
   await call(`/orders/${order.id}/exception`, { token: driver.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent' } });
   const resolve = (action) => call(`/admin/orders/${order.id}/resolve`, { token: admin.token, body: { action, reason: 'Synthetic custody case' } });
   await resolve('return');
+  const returning = await call(`/track/${token}`);
+  assert.equal(returning.driverTrackingEnded, undefined);
+  for (const c of [copy.ar, copy.en]) assert.equal(statusText(c, returning), c.returning);
   assert.ok((await call(`/track/${token}/eta`)).minutes > 0, 'the returning captain has an ETA before takeover');
   assert.ok((await call(`/orders/${order.id}`, { token: customer.token })).driverLocation);
   await resolve('support_takeover');
   assert.deepEqual(await call(`/track/${token}/eta`), { minutes: null });
   assert.deepEqual(await call(`/track/${token}/eta?journeyProtocol=1&driver=${currentRef}&status=returning`), { minutes: null });
   const tracking = await call(`/track/${token}`);
-  assert.deepEqual([tracking.status, tracking.driver, tracking.driverLocation], ['returning', null, null]);
+  assert.deepEqual([tracking.status, tracking.driver, tracking.driverLocation, tracking.driverTrackingEnded], ['returning', null, null, true]);
+  for (const c of [copy.ar, copy.en]) assert.equal(statusText(c, tracking), c.returning_support);
   assert.ok(!('supportHasGoods' in tracking));
   const sender = await call(`/orders/${order.id}?liveProtocol=1`, { token: customer.token });
   assert.deepEqual([sender.driverId, sender.driverLocation, sender.driverTrackingEnded, sender.supportHasGoods], [driver.user.id, null, true, undefined]);

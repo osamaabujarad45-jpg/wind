@@ -3,12 +3,13 @@
 // list and the open conversation sit side by side; on a phone the conversation replaces the list until Back.
 import { useContext, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
 import { newRequestId } from '../../command-id';
-import { city, isCity } from '../../model';
+import { city, isCity, isolate, ltr, orderCode } from '../../model';
 import { useFormat } from '../../parts';
 import {
-  Badge, Button, Card, Empty, ErrorText, Field, FilterChips, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy, WideContext,
+  Badge, Button, Empty, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy, WideContext,
 } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 
@@ -21,16 +22,17 @@ type Row_ = { id: number; status: 'open' | 'closed'; orderId: number | null; tag
   last: { body: string; fromStaff: boolean; createdAt: number } | null };
 type Detail = { id: number; status: 'open' | 'closed'; orderId: number | null; tags: Tag[]; person: Person; messages: Message[]; more: boolean;
   order: { id: number; service: string; status: string; from: string; to: string; captain: string | null } | null };
-const code = (id: number) => `W-${String(id).padStart(5, '0')}`;
+const code = (id: number) => ltr(orderCode(id));
 
 export default function AdminSupport() {
-  const { palette, tones } = useTheme();
+  const { palette } = useTheme();
   const styles = useStyles();
   const { c, err, row, rtl, language } = useCopy();
-  const wide = useContext(WideContext);
+  const wide = useAdminColumns();
   const town = (place: string) => isCity(place) ? city(place)[language] : place;
   const [status, setStatus] = useState<'open' | 'closed'>('open');
   const [tag, setTag] = useState<Tag | null>(null);
+  const [showThemes, setShowThemes] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const query = `status=${status}${tag ? `&tag=${tag}` : ''}`;
   // "More conversations" widens one window (100 more each time) that every poll re-reads whole; each filter keeps its own.
@@ -51,26 +53,29 @@ export default function AdminSupport() {
   // Improvements: what people raised in conversations active over the last 30 days. A theme filters the list.
   const themes = useApi<{ tag: Tag; count: number }[]>(`/admin/support/tags?status=${status}`, 60_000);
 
+  const topics = rtl ? 'المواضيع' : 'Topics';
   const inbox = <View>
-    <FilterChips label={c.supportInbox} value={status} onChange={value => { setStatus(value); setTag(null); setSelected(null); }}
+    <AdminTabs label={c.supportInbox} value={status} onChange={value => { setStatus(value); setTag(null); setSelected(null); }}
       items={[{ key: 'open', label: c.supportOpen }, { key: 'closed', label: c.supportClosed }]} />
     {(tag != null || !!themes.data?.some(t => t.count > 0)) && <View style={{ gap: 6, marginBottom: 10 }}>
-      <Txt variant="label">{status === 'open' ? c.supportImprovements : c.supportImprovementsClosed}</Txt>
-      {/* the active theme stays as a chip even when its count drops to zero, so the filter can always be cleared */}
-      <Row gap={6} style={{ flexWrap: 'wrap' }}>{(themes.data ?? []).filter(t => t.count > 0 || t.tag === tag).map(t => <Press key={t.tag} accessibilityRole="checkbox"
-        accessibilityState={{ checked: tag === t.tag }} onPress={() => { setTag(tag === t.tag ? null : t.tag); setSelected(null); }}
-        style={[styles.tag, tag === t.tag && styles.tagOn]}>
-        <Txt variant="label" style={{ color: tag === t.tag ? palette.onFill : palette.ink }}>{`${c[`tag_${t.tag}`]} · ${t.count}`}</Txt>
-      </Press>)}</Row>
+      <AdminDisclosure label={tag == null ? topics : `${topics} · ${c[`tag_${tag}`]}`} open={showThemes} onPress={() => setShowThemes(open => !open)} />
+      {showThemes && <>
+        {status === 'closed' && <Txt variant="caption">{rtl ? 'آخر 30 يومًا' : 'Last 30 days'}</Txt>}
+        <Row gap={8} style={{ flexWrap: 'wrap' }}>{(themes.data ?? []).filter(t => t.count > 0 || t.tag === tag).map(t => <Press key={t.tag} accessibilityRole="checkbox"
+          accessibilityState={{ checked: tag === t.tag }} onPress={() => { setTag(tag === t.tag ? null : t.tag); setSelected(null); }}
+          style={[styles.tag, tag === t.tag && styles.tagOn]}>
+          <Txt variant="label" style={{ color: tag === t.tag ? palette.onFill : palette.ink }}>{`${c[`tag_${t.tag}`]} · ${t.count}`}</Txt>
+        </Press>)}</Row>
+      </>}
     </View>}
     {!rows ? (list.error ? <ErrorText>{err(list.error)}</ErrorText> : <Loading />)
       : rows.length === 0 ? <Empty icon="chatbubbles-outline" title={c.supportNone} />
-      : <View style={{ gap: 8 }}>{list.error && !list.data && <ErrorText>{err(list.error)}</ErrorText>}{rows.map(t => <Press key={t.id} onPress={() => setSelected(t.id)} accessibilityRole="button"
+      : <View>{list.error && !list.data && <ErrorText>{err(list.error)}</ErrorText>}{rows.map(t => <Press key={t.id} onPress={() => setSelected(t.id)} accessibilityRole="button"
         accessibilityLabel={[t.person.name, t.waiting ? c.supportWaiting : null, t.id === selected ? c.supportSelected : null, t.last?.body].filter(Boolean).join('. ')}
         style={[styles.row, t.id === selected && styles.rowOn]}>
         <Row gap={8} style={{ justifyContent: 'space-between' }}>
-          <Txt variant="title" numberOfLines={1} style={{ flex: 1 }}>{t.person.name}</Txt>
-          {t.waiting && <Badge label={c.supportWaiting} tone={tones.warn} icon="time-outline" />}
+          <Txt variant="label" numberOfLines={1} style={{ flex: 1 }}>{isolate(t.person.name)}</Txt>
+          {t.waiting && <AdminStatus tone="wait">{c.supportWaiting}</AdminStatus>}
         </Row>
         <Txt variant="micro">{[c[t.person.role as 'customer'] ?? t.person.role,
           t.order ? `${code(t.order.id)} · ${town(t.order.from)} ${rtl ? '←' : '→'} ${town(t.order.to)}` : null].filter(Boolean).join(' · ')}</Txt>
@@ -87,7 +92,10 @@ export default function AdminSupport() {
     <Header title={c.supportInbox} />
     <View style={[styles.split, { flexDirection: row }]}>
       <View style={styles.listPane}>{inbox}</View>
-      <View style={styles.threadPane}>{conversation || <Card tone="muted"><Txt>{c.supportNone}</Txt></Card>}</View>
+      <View style={[styles.threadPane, rtl ? { borderRightWidth: StyleSheet.hairlineWidth, paddingRight: 24 }
+        : { borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: 24 }]}>
+        {conversation || (!!rows?.length && <Txt variant="caption">{rtl ? 'اختر محادثة' : 'Select a conversation'}</Txt>)}
+      </View>
     </View>
   </Screen>;
   return <Screen onRefresh={changed}>
@@ -99,9 +107,11 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, err, rtl, language } = useCopy();
+  const columns = useContext(WideContext) && !onBack;
   const { stamp } = useFormat();
   const { data, error, setData, reload } = useApi<Detail>(`/admin/support/${id}`, 15_000);
   const [draft, setDraft] = useState('');
+  const [showTags, setShowTags] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState('');
   const [older, setOlder] = useState<{ messages: Message[]; more: boolean } | null>(null);
@@ -133,7 +143,10 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
   const toggleTag = (tag: Tag) => data && act('tags', `/admin/support/${id}/tags`,
     { tags: data.tags.includes(tag) ? data.tags.filter(t => t !== tag) : [...data.tags, tag] });
 
-  if (!data) return error ? <ErrorText>{err(error)}</ErrorText> : <Loading />;
+  if (!data) return <View>
+    {onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />}
+    {error ? <ErrorText>{err(error)}</ErrorText> : <Loading />}
+  </View>;
   const latest = data.messages;
   const shown = older ? [...older.messages.filter(m => !latest.some(l => l.id === m.id)), ...latest] : latest;
   const more = older ? older.more : data.more;
@@ -145,17 +158,22 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
     } catch (e) { setFailure(err(e)); }
   }
   return <View style={{ gap: 12 }}>
-    <Header title={data.person.name} subtitle={`${c[data.person.role as 'customer'] ?? data.person.role} · ${fill(c.supportOrders, { n: data.person.orders ?? 0 })}`} back={false}
-      right={onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />} />
-    <Txt variant="label" selectable style={{ writingDirection: 'ltr', textAlign: rtl ? 'right' : 'left' }}>{data.person.phone}</Txt>
-    {data.order && <Card tone="muted">
+    <View>
+      {columns ? <Txt variant="title" header>{isolate(data.person.name)}</Txt>
+        : <Header title={isolate(data.person.name)} right={onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />} />}
+      <Row gap={8} style={{ flexWrap: 'wrap' }}>
+        <Txt variant="caption">{c[data.person.role as 'customer'] ?? data.person.role} · {fill(c.supportOrders, { n: data.person.orders ?? 0 })}</Txt>
+        <Txt variant="caption" selectable>{ltr(data.person.phone)}</Txt>
+      </Row>
+    </View>
+    {data.order && <AdminLine>
       <Row gap={8} style={{ justifyContent: 'space-between' }}>
-        <Txt variant="title" style={{ flex: 1 }}>{code(data.order.id)} · {town(data.order.from)} {rtl ? '←' : '→'} {town(data.order.to)}</Txt>
+        <Txt variant="label" style={{ flex: 1 }}>{code(data.order.id)} · {town(data.order.from)} {rtl ? '←' : '→'} {town(data.order.to)}</Txt>
         <Badge label={c[data.order.status as 'completed'] ?? data.order.status} status={data.order.status as never} />
       </Row>
-      {data.order.captain && <Txt variant="caption">{data.order.captain}</Txt>}
-    </Card>}
-    <Card>
+      {data.order.captain && <Txt variant="caption">{isolate(data.order.captain)}</Txt>}
+    </AdminLine>}
+    <View>
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
       <View style={{ gap: 8 }}>{shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
         alignSelf: m.fromStaff === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.fromStaff ? palette.olivePale : palette.muted }]}>
@@ -164,35 +182,35 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
         <Txt selectable style={{ color: palette.ink }}>{m.body}</Txt>
         <Txt variant="micro">{stamp(m.createdAt)}</Txt>
       </View>)}</View>
-    </Card>
-    <Row gap={8} style={{ flexWrap: 'wrap' }}>
-      <Button title={c.supportQuickDelay} variant="outline" size="sm" disabled={!!busy} onPress={() => quick(c.supportQuickDelayText)} />
-      <Button title={c.supportQuickCall} variant="outline" size="sm" disabled={!!busy} onPress={() => quick(c.supportQuickCallText)} />
-    </Row>
+    </View>
+    <AdminActions>
+      <Button title={c.supportQuickDelay} variant="ghost" size="sm" disabled={!!busy} onPress={() => quick(c.supportQuickDelayText)} />
+      <Button title={c.supportQuickCall} variant="ghost" size="sm" disabled={!!busy} onPress={() => quick(c.supportQuickCallText)} />
+    </AdminActions>
     <Field label={c.supportReply} value={draft} onChangeText={value => { setDraft(value); requestId.current = null; }} placeholder={c.supportReplyPlaceholder} multiline maxLength={1000} />
-    <Row gap={8}>
-      <View style={{ flex: 1 }}><Button title={c.supportSend} icon="send" loading={busy === 'reply'} disabled={!draft.trim() || !!busy} onPress={reply} /></View>
+    <AdminActions>
+      <Button title={c.supportSend} icon="send" loading={busy === 'reply'} disabled={!draft.trim() || !!busy} onPress={reply} />
       {data.status === 'open'
         ? <Button title={c.supportClose} variant="outline" icon="checkmark" loading={busy === 'close'} disabled={!!busy}
           onPress={() => act('close', `/admin/support/${id}/close`, { seen: latest.at(-1)?.id ?? 0 })} />
         : <Button title={c.supportReopen} variant="outline" loading={busy === 'reopen'} disabled={!!busy} onPress={() => act('reopen', `/admin/support/${id}/reopen`)} />}
-    </Row>
+    </AdminActions>
     <ErrorText>{failure}</ErrorText>
-    <Txt variant="label">{c.supportTags}</Txt>
-    <Row gap={8} style={{ flexWrap: 'wrap' }}>{TAGS.map(tag => <Press key={tag} accessibilityRole="checkbox" accessibilityState={{ checked: data.tags.includes(tag) }}
+    <AdminDisclosure label={rtl ? 'الوسوم' : 'Tags'} open={showTags} onPress={() => setShowTags(open => !open)} />
+    {showTags && <Row gap={8} style={{ flexWrap: 'wrap' }}>{TAGS.map(tag => <Press key={tag} accessibilityRole="checkbox" accessibilityState={{ checked: data.tags.includes(tag) }}
       onPress={() => toggleTag(tag)} disabled={!!busy} style={[styles.tag, data.tags.includes(tag) && styles.tagOn]}>
       <Txt variant="label" style={{ color: data.tags.includes(tag) ? palette.onFill : palette.ink }}>{c[`tag_${tag}`]}</Txt>
-    </Press>)}</Row>
+    </Press>)}</Row>}
   </View>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  split: { gap: 16, alignItems: 'flex-start' },
-  listPane: { width: 340 },
-  threadPane: { flex: 1, minWidth: 0 },
-  row: { backgroundColor: palette.card, borderRadius: 14, padding: 12, gap: 2, minHeight: 44 },
+  split: { gap: 24, alignItems: 'flex-start' },
+  listPane: { width: '36%', maxWidth: 340 },
+  threadPane: { flex: 1, minWidth: 0, alignSelf: 'stretch', borderColor: palette.line },
+  row: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.line, paddingVertical: 12, paddingHorizontal: 8, gap: 2, minHeight: 44 },
   rowOn: { backgroundColor: palette.olivePale },
   bubble: { maxWidth: '85%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
-  tag: { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, justifyContent: 'center' },
+  tag: { minHeight: 44, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, justifyContent: 'center' },
   tagOn: { backgroundColor: palette.forest, borderColor: palette.forest },
 }));

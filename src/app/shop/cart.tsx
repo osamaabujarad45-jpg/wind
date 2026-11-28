@@ -1,8 +1,8 @@
 // Cart and checkout (DLV-02..05, BOOK-02/03): one shop; a substitution choice per line; the agreed limit for weighed goods;
 // goods, delivery fee and service fee as their own lines; cash named as the method; the drop-off pin and a landmark note.
-// The place button says why it is disabled (A11Y-07), and a failed place keeps the cart (A11Y-14).
+// The footer offers the missing pin before checkout. A failed place keeps the cart (A11Y-07/14).
 import { useCallback, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { type ScrollView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, errorCode, storage, useApi } from '../../api';
 import { apiSessionRevision, serverOffset } from '../../api-client';
@@ -15,7 +15,7 @@ import { recoveryStorage } from '../../recovery-storage';
 import { useSession } from '../../session';
 import { cartGoods, clearCart, refreshCart, setPolicy, setQuantity, storedCart, useCart } from '../../shop-cart';
 import { QtyControl } from '../../shop-ui';
-import { Button, Card, Choices, Empty, ErrorText, Field, fill, Header, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { Button, Choices, Empty, ErrorText, Field, fill, Header, ListRow, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 
 const deliveryRecoveryMs = 60 * 60_000;
@@ -47,6 +47,7 @@ export default function ShopCart() {
   const setDeliveryAddress = useCallback((address: DeliveryAddress) => setEdit({ accountId, address }), [accountId]);
   const { point, note } = deliveryAddress ?? preferred ?? { point: null, note: '' };
   const [limit, setLimit] = useState<(typeof limits)[number]>(0.1);
+  const [policyItem, setPolicyItem] = useState<number | null>(null);
   const [pinSelection, setPinSelection] = useState<AccountDelivery | null>(null);
   const pinAddress = pinSelection?.accountId === accountId ? pinSelection.address : null;
   const retrySelection = selectedError && !['not_found', 'forbidden', 'unauthorized', 'session_changed'].includes(selectedError);
@@ -61,6 +62,8 @@ export default function ShopCart() {
   const [reenterRequestId, setReenterRequestId] = useState<string | null>(null);
   const placing = useRef(false);
   const visible = useRef(false);
+  const scroll = useRef<ScrollView>(null);
+  const itemsY = useRef(0);
   const clearCheckout = useCallback(async (current: () => boolean, keepDraft = false) => {
     if (!key || !current()) return;
     await storage.set(key, null, true);
@@ -89,7 +92,9 @@ export default function ShopCart() {
         await clearCheckout(current);
         if (current()) {
           setPending(null);
-          setCartNeedsRefresh(code === 'price_changed' || code === 'unavailable_item');
+          const needsReview = code === 'price_changed' || code === 'unavailable_item';
+          setCartNeedsRefresh(needsReview);
+          if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
         }
       }
       if (current()) setError(c[`err_${code}` as keyof typeof c] ?? c.err_generic);
@@ -164,27 +169,28 @@ export default function ShopCart() {
   const canReenterDelivery = loadedKey === key && pending && reenterRequestId === pending.requestId;
   if (!key || loadedKey !== key || pending) return <Screen>
     <Header title={c.shopCart} back />
-    {loadedKey === key && pending && <Card><Section title={c.bookingPending} /><Txt>{canReenterDelivery ? c.shopRecoveryReenter : c.bookingRecoveryWait}</Txt></Card>}
+    {loadedKey === key && pending && <View style={{ marginBottom: 16 }}><Section title={c.bookingPending} /><Txt>{canReenterDelivery ? c.shopRecoveryReenter : c.bookingRecoveryWait}</Txt></View>}
     <ErrorText>{error}</ErrorText>
-    {key && <Button title={c.retry} variant="soft" disabled={busy} onPress={() => recoverCheckout('retry')} />}
+    {key && <Button title={c.retry} loading={busy} onPress={() => recoverCheckout('retry')} />}
     {key && pending && canReenterDelivery &&
       <Button title={c.shopReenterDelivery} variant="ghost" disabled={busy} onPress={() => recoverCheckout({ reenterFor: pending.requestId })} />}
     {key && <Button title={c.orders} variant="ghost" onPress={() => router.replace('/(customer)/orders')} />}
   </Screen>;
-  if (!cart) return <Screen><Header title={c.shopCart} back /><Empty icon="basket-outline" title={c.shopCartEmpty}
-    body={error || undefined}
-    action={<Button title={c.shopBrowse} onPress={() => router.replace({ pathname: '/shop', params: { destinationOrder } })} />} /></Screen>;
+  if (!cart) return <Screen footer={<Button title={c.shopBrowse} onPress={() => router.replace({ pathname: '/shop', params: { destinationOrder } })} />}>
+    <Header title={c.shopCart} back />
+    <Empty icon="basket-outline" title={c.shopCartEmpty} body={error || undefined} />
+  </Screen>;
   const goods = cartGoods(cart);
   const short = Math.max(0, cart.minOrderAgorot - goods);
   const fees = cart.deliveryFeeAgorot + cart.serviceFeeAgorot;
   const cap = goodsCapFor(goods, limit);
   const weighed = cart.lines.some(l => l.byWeight);
   const deliveryContact = normalizePhone(contact);
+  const shortage = short > 0 ? fill(c.shopBelowMinimum, { r: money(short / 100) }) : '';
   const townRule = fill(c.shopSameTown, { town: city(cart.city)[language] });
   const outsideTown = !!point && servedCity(point) !== cart.city;
-  const reason = short > 0 ? fill(c.shopBelowMinimum, { r: money(short / 100) }) : !point ? c.shopPinNeeded
-    : outsideTown ? townRule
-    : note.trim().length < 3 ? c.shopNoteNeeded : !deliveryContact ? c.err_invalid_phone : '';
+  const reason = shortage || (outsideTown ? townRule : '') || (note.trim().length < 3 ? c.shopNoteNeeded : !deliveryContact ? c.err_invalid_phone : '');
+  const openPin = () => setPinSelection({ accountId, address: { point, note } });
   const shopInfo = { merchantId: cart.merchantId, merchantName: cart.merchantName, city: cart.city, minOrderAgorot: cart.minOrderAgorot,
     deliveryFeeAgorot: cart.deliveryFeeAgorot, serviceFeeAgorot: cart.serviceFeeAgorot };
   async function reviewCart() {
@@ -198,7 +204,10 @@ export default function ShopCart() {
       setCartNeedsRefresh(false);
       setError(c.shopCartReviewUpdated);
     } catch (e) { if (current()) setError(err(e)); }
-    finally { placing.current = false; setBusy(false); }
+    finally {
+      if (current()) scroll.current?.scrollTo({ y: 0, animated: false });
+      placing.current = false; setBusy(false);
+    }
   }
   async function place() {
     if (!key || !cart || !point || !deliveryContact || placing.current || reason) return;
@@ -228,33 +237,44 @@ export default function ShopCart() {
   }
   const footer = cartNeedsRefresh
     ? <Button title={c.shopCartReview} loading={busy} onPress={reviewCart} />
-    : <Button title={fill(c.shopPlace, { r: money((goods + fees) / 100) })} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />;
-  return <Screen footer={footer}>
-    <Header title={c.shopCart} back subtitle={cart.merchantName} />
-    {!!changes && <Card tone="warn"><Txt variant="label">{c.shopAgainChanged}</Txt><Txt style={{ marginTop: 4 }}>{changes}</Txt></Card>}
-    <Card>
+    : !point
+      ? <Button title={c.shopPinSet} icon="location-outline" onPress={openPin} />
+      : shortage
+        ? <Button title={c.shopAdjustQuantities} icon="basket-outline" onPress={() => scroll.current?.scrollTo({ y: itemsY.current, animated: false })} />
+        : undefined;
+  return <Screen footer={footer} scrollRef={scroll}>
+    <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
+    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error}</ErrorText>}
+    {!!changes && <View style={{ borderStartWidth: 2, borderStartColor: palette.line, paddingStart: 12, marginBottom: 16 }}>
+      <Txt variant="label">{c.shopAgainChanged}</Txt><Txt>{isolate(changes)}</Txt>
+    </View>}
+    <View style={{ marginBottom: 20 }} onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
       <Section title={c.shopItems} />
+      <Txt variant="caption" style={{ marginBottom: 8 }}>{fill(c.shopMinimum, { r: money(cart.minOrderAgorot / 100) })}</Txt>
+      {!!shortage && <Txt variant="label" style={{ marginBottom: 8 }}>{shortage}</Txt>}
       {cart.lines.map(l => {
         const name = language === 'ar' ? l.nameAr : l.nameEn;
-        return <View key={l.itemId}>
-          <Row style={{ justifyContent: 'space-between', paddingTop: 10 }}>
-            <Txt style={{ flex: 1 }}>{name}{l.byWeight ? ` · ${c.shopEstimateShort}` : ''}</Txt>
+        const expanded = policyItem === l.itemId;
+        return <View key={l.itemId} style={{ paddingTop: 8, borderTopWidth: 1, borderTopColor: palette.line }}>
+          <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+            <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}{l.byWeight ? ` · ${c.shopEstimateShort}` : ''}</Txt>
             <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} onChange={q => setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q)} />
           </Row>
-          <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopIfMissing, { item: name })}</Txt>
-          <Choices label={fill(c.shopIfMissing, { item: name })} value={l.policy} onChange={(p: ShopPolicy) => setPolicy(l.itemId, p)}
+          <ListRow icon="swap-horizontal-outline" label={c.shopIfMissing} value={c[`shopPolicy_${l.policy}`]} expanded={expanded}
+            onPress={() => setPolicyItem(expanded ? null : l.itemId)} />
+          {expanded && <Choices label={`${name} · ${c.shopIfMissing}`} value={l.policy} onChange={(p: ShopPolicy) => setPolicy(l.itemId, p)}
             items={shopPolicies.map(p => ({ key: p, label: c[`shopPolicy_${p}`] }))} />
+          }
         </View>;
       })}
-    </Card>
-    {weighed && <Card>
+    </View>
+    {weighed && <View style={{ marginBottom: 20 }}>
       <Section title={c.shopAgreedTitle} />
       <Txt variant="caption">{c.shopAgreedHint}</Txt>
       <Choices label={c.shopAgreedTitle} value={String(limit) as never} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
         items={limits.map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />
-      <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>
-    </Card>}
-    <Card>
+    </View>}
+    <View style={{ marginBottom: 20 }}>
       <Section title={c.shopDeliverTo} />
       {(!outsideTown || reason !== townRule) && <Txt variant="caption">{townRule}</Txt>}
       {!!destinationOrder && !preferred && !deliveryAddress && (retrySelection ? <>
@@ -262,20 +282,25 @@ export default function ShopCart() {
         <Button title={c.retry} variant="ghost" onPress={() => void reloadSelectedOrder()} />
       </> : (!exactPath || selectedOrder || selectedError) && <Txt variant="caption">{c.placeUnavailable}</Txt>)}
       {!destinationOrder && !point && !note && <ShopAddressSuggestion key={key} town={cart.city} onSelect={setDeliveryAddress} />}
-      <Button title={point ? c.shopPinChange : c.shopPinSet} variant={point ? 'outline' : 'soft'} icon="location-outline"
-        onPress={() => setPinSelection({ accountId, address: { point, note } })} />
+      {point && <Button title={c.shopPinChange} variant="outline" icon="location-outline" onPress={openPin} />}
       <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} />
       <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" />
-    </Card>
-    <Card>
-      <Row style={{ justifyContent: 'space-between' }}><Txt>{c.shopGoodsEstimate}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(goods / 100)}</Txt></Row>
-      <Row style={{ justifyContent: 'space-between' }}><Txt>{c.shopDeliveryFeeLine}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.deliveryFeeAgorot / 100)}</Txt></Row>
-      {cart.serviceFeeAgorot > 0 && <Row style={{ justifyContent: 'space-between' }}><Txt>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>}
-      <Row style={{ justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: palette.line, marginTop: 6, paddingTop: 6 }}>
-        <Txt variant="label">{c.shopCashAtDoor}</Txt><Txt variant="label" style={{ writingDirection: 'ltr' }}>{money((goods + fees) / 100)}</Txt></Row>
-      <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCashOnly}</Txt>
-    </Card>
-    <ErrorText>{error}</ErrorText>
+    </View>
+    <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 16, gap: 4 }}>
+      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Txt variant="title" header style={{ flexShrink: 1 }}>{c.shopCashAtDoor}</Txt>
+        <Txt variant="display" style={{ writingDirection: 'ltr' }}>{money((goods + fees) / 100)}</Txt>
+      </Row>
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopGoodsEstimate}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(goods / 100)}</Txt></Row>
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopDeliveryFeeLine}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.deliveryFeeAgorot / 100)}</Txt></Row>
+      {cart.serviceFeeAgorot > 0 && <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>}
+      {weighed && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>}
+      <Txt variant="caption">{c.shopCashOnly} {c.noChangeBook}</Txt>
+      {!footer && <>
+        {error !== c.shopCartReviewUpdated && <ErrorText>{error}</ErrorText>}
+        <Button title={c.shopPlace} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />
+      </>}
+    </View>
     {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city)} onClose={() => setPinSelection(null)}
       onConfirm={p => { setDeliveryAddress({ point: p, note: pinAddress.note }); setPinSelection(null); }} />}
   </Screen>;

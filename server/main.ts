@@ -28,7 +28,7 @@ import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
-import { registerShop, shopTables } from './domain/shop.ts';
+import { pendingShopRequests, registerShop, shopTables } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
@@ -350,7 +350,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
   const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
   const owner = viewer.role === 'admin' || personal;
   const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
-  const custody = (owner || assigned) && r.status === 'returning' && r.service !== 'ride'
+  const custody = (owner || assigned || r.service === 'shop') && r.status === 'returning' && r.service !== 'ride'
     ? await returnCustody(persistence, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && Date.now() - r.loc_at <= 120_000;
@@ -382,7 +382,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
     // Stage times for the status timeline: known only where the state was reached.
     assignedAt: r.assigned_at ?? null, pickedUpAt: r.picked_up_at ?? null, completedAt: r.completed_at ?? null,
     sharing: personal && !!r.share_token_hash, scheduledFor: r.scheduled_for ?? null, discount: r.discount ?? 0,
-    returnCode: personal && r.status === 'returning' && r.service !== 'shop' ? r.return_code ?? null : null, // the sender gives it back to the driver; a shop's goods go back to the shop
+    returnCode: personal && r.status === 'returning' && r.service !== 'shop' && !driverTrackingEnded ? r.return_code ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
     exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
@@ -405,7 +405,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
     ...(viewer.role === 'admin' && r.status === 'cancelled' && shippingOrder(r)
       && await (async () => { const review = await pickupReview(r.id); return review && currentPickupReview(r, review) ? { pickupPayReview: review } : {}; })()),
     safetyReport: r.safety_latest != null && viewer.role !== 'admin' && (owner || assigned)
-      ? (await one('SELECT status, kind, resolution FROM safety_incidents WHERE order_id = ? AND reporter_id = ? ORDER BY id DESC LIMIT 1', r.id, viewer.id)) as Order['safetyReport'] ?? null
+      ? (await one('SELECT status, kind, resolution, created_at AS "filedAt" FROM safety_incidents WHERE order_id = ? AND reporter_id = ? ORDER BY id DESC LIMIT 1', r.id, viewer.id)) as Order['safetyReport'] ?? null
       : null,
     dispute: owner && r.dispute_status ? { status: r.dispute_status, reason: r.dispute_reason, resolution: r.dispute_resolution ?? null,
       credit: r.dispute_credit_code ? { code: r.dispute_credit_code as string, amount: r.dispute_credit_amount as number } : null } : null,
@@ -428,7 +428,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
-    ...(r.service === 'shop' && { shop: (await shop.view(r, viewer)) ?? undefined }),
+    ...(r.service === 'shop' && { shop: (await shop.view(r, viewer, driverTrackingEnded)) ?? undefined }),
   };
 }
 
@@ -1043,20 +1043,28 @@ async function startSession(userId: number) {
   return { token, ...await me(await userInMode(account, mode, mode === 'personal' ? 0 : 1), false, sessionHash) };
 }
 
-async function me(user: User, payroll = false, sessionHash?: string) {
+async function me(user: User, payroll = false, sessionHash?: string, confirmSession = false) {
   const rideOfferSeconds = user.role === 'driver' ? await dispatch.offerSeconds(user.id) : undefined;
   const offerRecoveryEmail = user.role === 'customer' && !user.email && (emailReady || firebaseEmail.resetEnabled)
     && !!await one("SELECT 1 FROM orders WHERE customer_id = ? AND status = 'completed' LIMIT 1", user.id);
   const shadow = process.env.WIND_PROFILE_SHADOW === '1';
   const profiles = sessionHash && (shadow || accountModes)
     ? await previewProfiles(persistence, user, sessionHash, enabledServices.includes('shop'), accountModes) : undefined;
+  if (confirmSession && sessionHash && !profiles) {
+    // A missing profile can also mean a live admin or a just-blocked account. Check the session itself.
+    const now = Date.now();
+    const current = await one(`SELECT u.status FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ? AND s.user_id = ? AND s.created_at > ? AND COALESCE(s.last_seen_at, s.created_at) > ?`,
+      sessionHash, user.id, now - SESSION_DAYS * DAY, now - SESSION_IDLE_DAYS * DAY) ?? fail(401, 'unauthorized');
+    user = { ...user, status: current.status };
+  }
   if (profiles && shadow) console.info(JSON.stringify({ category: 'profile_shadow', mode: profiles.mode,
     roleMatches: profiles.role === user.role, captainAvailable: profiles.captain?.available ?? false }));
   const accountProfile = accountModes && profiles ? { ...profiles,
     captainOnline: profiles.mode === 'captain' && await captainOnline(persistence, user.id, Date.now(), sessionHash),
     workInHand: profiles.mode === 'captain' && await captainHasWork(persistence, user.id),
     ...(profiles.mode === 'captain' && sessionHash && { captainOfflineReason: await captainOfflineReason(persistence, user.id, sessionHash) }),
-    updates: await waitingProfileUpdates(user.id),
+    updates: await waitingProfileUpdates(user.id, profiles.mode, profiles.shop != null),
     ...(profiles.mode === 'shop' && profiles.shop && { shopOrdersOpen: Number((await one(`SELECT COUNT(*) AS n FROM shop_orders s
       JOIN orders o ON o.id = s.order_id WHERE s.merchant_id = ? AND o.status IN ('requested','searching',${activeSql})`, profiles.shop.id))!.n) }) } : undefined;
   return { user, subscription: user.accountMode === 'shop' ? null : await latestSubscription(user.id, user.role),
@@ -1185,7 +1193,7 @@ async function emailTransaction<T>(work: () => Promise<T>) {
     const result = await work();
     await persistence.exec('COMMIT');
     return result;
-  } catch (error) { await persistence.exec('ROLLBACK'); throw error; }
+  } catch (error) { return persistence.rollbackAfterError(error); }
 }
 async function recoveryEmailSessionActive(account: Row, sessionHash: string) {
   const now = Date.now();
@@ -1416,14 +1424,18 @@ route('POST', '/api/auth/logout', async ({ user, req }) => {
 });
 route('GET', '/api/me', async ({ user, query, req }) => {
   const token = bearer(req);
-  if (accountModes) return emailTransaction(async () => {
-    const current = await authenticate(req, false) ?? fail(401, 'unauthorized');
-    const sessionHash = sha(token!);
-    if (current.accountMode === 'captain' && query.get('launch') === '1')
-      await setCaptainOffline(persistence, current.id, await captainOfflineReason(persistence, current.id, sessionHash, Date.now(), true));
-    return me(current, query.get('payroll') === '1', sessionHash);
+  if (!accountModes) return me(user, query.get('payroll') === '1', token && sha(token), true);
+  const sessionHash = sha(token!);
+  const current = await authenticate(req, false) ?? fail(401, 'unauthorized');
+  // only the launch reset writes, so plain polls skip the write lock
+  if (current.accountMode !== 'captain' || query.get('launch') !== '1')
+    return me(current, query.get('payroll') === '1', sessionHash, true);
+  return emailTransaction(async () => {
+    const locked = await authenticate(req, false) ?? fail(401, 'unauthorized');
+    if (locked.accountMode === 'captain')
+      await setCaptainOffline(persistence, locked.id, await captainOfflineReason(persistence, locked.id, sessionHash, Date.now(), true));
+    return me(locked, query.get('payroll') === '1', sessionHash, true);
   });
-  return me(user, query.get('payroll') === '1', token && sha(token));
 });
 
 async function changeSessionMode({ user, body, req }: Pick<Ctx, 'body' | 'req'> & { user: { id: number } }) {
@@ -1850,30 +1862,82 @@ async function pushKeys() {
 // path opens a page that is not an order (order 0: cash, plans, admin queues); flushed only after the commit.
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
   const ids = userIds.filter((id): id is number => id != null);
-  if (ids.length && persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
-  if (ids.length) persistence.defer(async () => (await sendPush(ids, kind, order, path, changeId)));
+  if (!ids.length) return;
+  if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
+  // Capture the shop's step inside the event's transaction, before any delivery can queue behind other pushes.
+  const shopStep = accountModes && order && path?.startsWith('/merchant')
+    ? (await one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', order))?.merchant_state ?? null
+    : undefined;
+  persistence.defer(() => sendPush(ids, kind, order, path, { changeId, shopStep }));
 };
 
-type ProfileNotice = { userId: number; mode: AccountMode; kind: PushKind; orderId: number; expiresAt: number; waiting?: boolean; changeId?: number };
+// shopStep: where the shop had got to with the order when the notice was made.
+type PushContext = { changeId?: number; shopStep?: string | null };
+type ProfileNotice = PushContext & { userId: number; mode: AccountMode; kind: PushKind; orderId: number; expiresAt: number; waiting?: boolean };
 const profileNotices = new Map<string, ProfileNotice>();
 
-async function waitingProfileUpdates(userId: number) {
+async function waitingProfileUpdates(userId: number, mode: AccountMode, hasShop: boolean) {
+  // New requests already live in the Shop inbox. Count them even when push is off or the server has restarted.
+  const pending = hasShop && mode !== 'shop' ? await pendingShopRequests(persistence, userId) : undefined;
   let ref: string | null = null;
+  let shopRef: string | null = null;
+  const now = Date.now();
   const updates = new Set<string>();
+  const checked = new Map<string, boolean>();
   for (const [key, notice] of [...profileNotices]) {
-    if (notice.userId !== userId || !notice.waiting) continue;
-    if (!await profileNoticeCurrent(notice)) { profileNotices.delete(key); continue; }
-    ref = key;
-    updates.add(`${notice.mode}:${notice.orderId}:${notice.kind}:${notice.changeId ?? 0}`);
+    if (notice.userId !== userId || notice.mode === mode) continue;
+    if (notice.expiresAt <= now) {
+      profileNotices.delete(key);
+      continue;
+    }
+    if (notice.kind === 'merchant_order') {
+      if (notice.orderId === pending?.newest) shopRef = key;
+      continue; // already counted from the inbox, even if the push link was opened
+    }
+    if (!notice.waiting) continue;
+    // One shop order is one piece of work however many notices it sent; other updates differ by kind and change.
+    const shopOrder = notice.mode === 'shop' && !!notice.orderId;
+    const update = shopOrder ? `shop:${notice.orderId}` : `${notice.mode}:${notice.orderId}:${notice.kind}:${notice.changeId ?? 0}`;
+    // Another device's copy of the same notice reuses the answer: the database is asked once per poll.
+    const check = `${update}:${notice.kind}:${notice.changeId ?? 0}:${notice.shopStep ?? ''}`;
+    let counts = checked.get(check);
+    if (counts === undefined) {
+      const current = await profileNoticeCurrent(notice);
+      if (!current) profileNotices.delete(key);
+      counts = current && (!shopOrder || await shopWorkWaiting(notice)); // a notice that does not count still opens
+      checked.set(check, counts);
+    }
+    if (!counts) continue;
+    ref = key; // the newest notice that counts
+    updates.add(update);
   }
-  return { count: updates.size, ref };
+  if (ref === null && pending?.newest != null)
+    ref = shopRef ?? profileNoticeRef({ userId, mode: 'shop', kind: 'merchant_order', orderId: pending.newest });
+  return { count: updates.size + (pending?.count ?? 0), ref };
 }
 
-function profileNoticeUrl(userId: number, mode: AccountMode, kind: PushKind, orderId: number, changeId?: number) {
+/**
+ * Whether a notice about a shop order still stands for work waiting on the shop. New requests are the inbox's to count (it
+ * knows deadlines and pauses). A finished or cancelled order is news. Returned goods wait only while the office holds them.
+ * Any other update waits until the shop takes its next step with the order.
+ */
+async function shopWorkWaiting(notice: ProfileNotice) {
+  const row = await one(`SELECT o.status, s.merchant_state, CASE WHEN
+      EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'OFFICE_RECEIVED') AND NOT EXISTS (
+        SELECT 1 FROM security_events c WHERE c.order_id = o.id AND c.action IN ('OFFICE_COLLECTED', 'OFFICE_DONATED', 'OFFICE_DESTROYED'))
+      THEN 1 ELSE 0 END AS at_office
+    FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE o.id = ?`, notice.orderId);
+  if (!row) return false;
+  if (row.status === 'returned') return Number(row.at_office) === 1;
+  if (row.status === 'completed' || row.status === 'cancelled' || (row.status === 'requested' && row.merchant_state == null)) return false; // unanswered: the inbox's
+  return (row.merchant_state ?? null) === (notice.shopStep ?? null);
+}
+
+function profileNoticeRef(notice: Omit<ProfileNotice, 'expiresAt'>) {
   const ref = randomBytes(18).toString('base64url');
   if (profileNotices.size >= 2048) profileNotices.delete(profileNotices.keys().next().value!);
-  profileNotices.set(ref, { userId, mode, kind, orderId, changeId, expiresAt: Date.now() + (kind === 'job' ? 5 : 60) * 60_000 });
-  return `/profiles?notice=${ref}`;
+  profileNotices.set(ref, { ...notice, expiresAt: Date.now() + (notice.kind === 'job' ? 5 : 60) * 60_000 });
+  return ref;
 }
 
 function clearWaitingProfileNotice(target: ProfileNotice) {
@@ -1885,11 +1949,12 @@ function clearWaitingProfileNotice(target: ProfileNotice) {
 }
 
 async function profileNoticeCurrent(notice: ProfileNotice) {
-  if (notice.expiresAt <= Date.now()) return false;
+  if (notice.kind === 'merchant_order' && notice.mode === 'shop') return enabledServices.includes('shop')
+    && (await pendingShopRequests(persistence, notice.userId, notice.orderId)).count > 0;
   const account = notice.mode === 'captain' ? await one('SELECT role, status, captain_state, vehicle FROM users WHERE id = ?', notice.userId) : null;
   if (notice.mode === 'captain' && (!account || !captainGrant(account))) return false;
   const owner = notice.mode === 'shop' && enabledServices.includes('shop')
-    ? await one('SELECT id, status, paused_new FROM merchants WHERE owner_user_id = ?', notice.userId) : null;
+    ? await one('SELECT id FROM merchants WHERE owner_user_id = ?', notice.userId) : null;
   if (notice.mode === 'shop' && !owner) return false;
   if (!notice.orderId) return true;
   const order = await one('SELECT id, customer_id, driver_id, service, status, scheduled_for FROM orders WHERE id = ?', notice.orderId);
@@ -1901,11 +1966,7 @@ async function profileNoticeCurrent(notice: ProfileNotice) {
       && !await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', order.id, notice.userId)
       && (order.service !== 'shop' || !await shop.driverExcluded(order.id, notice.userId));
   }
-  if (owner) {
-    const shopOrder = await one('SELECT merchant_state, accept_deadline FROM shop_orders WHERE order_id = ? AND merchant_id = ?', order.id, owner.id);
-    return !!shopOrder && (notice.kind !== 'merchant_order' || (order.status === 'requested' && shopOrder.merchant_state == null
-      && shopOrder.accept_deadline > Date.now() && owner.status === 'active' && !owner.paused_new));
-  }
+  if (owner) return !!await one('SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_id = ?', order.id, owner.id);
   if (notice.kind === 'shop_consent' && !await one(`SELECT 1 FROM shop_orders s JOIN shop_changes c ON c.order_id = s.order_id
     WHERE s.order_id = ? AND c.id = ? AND s.merchant_state = 'awaiting_approval' AND c.status = 'pending' AND c.expires_at > ?`,
   order.id, notice.changeId ?? null, Date.now())) return false;
@@ -1919,7 +1980,7 @@ async function resolveProfileNotification({ req, query }: Pick<Ctx, 'req' | 'que
     const notice = (accountModes ? profileNotices.get(ref) : undefined) ?? fail(404, 'not_found');
     if (notice.userId !== user.id || !user.accountMode) return fail(404, 'not_found');
     const unavailable = () => { profileNotices.delete(ref); return fail(404, 'not_found'); };
-    if (!await profileNoticeCurrent(notice)) return unavailable();
+    if (notice.expiresAt <= Date.now() || !await profileNoticeCurrent(notice)) return unavailable();
     if (user.accountMode !== notice.mode) {
       notice.waiting = true;
       return { mode: notice.mode, path: null };
@@ -1951,7 +2012,7 @@ async function livePushSession(userId: number, sessionHash: string | null) {
   return session && await sessionEligible(session) ? session : undefined;
 }
 
-async function profilePushTarget(userId: number, sessionHash: string | null, kind: PushKind, orderId: number, url: string, changeId?: number) {
+async function profilePushTarget(userId: number, sessionHash: string | null, kind: PushKind, orderId: number, url: string, context: PushContext) {
   const full = { kind, order: orderId, url };
   if (!accountModes) return full;
   const neutral = (kind: string) => ({ kind, order: 0, url: '/profiles' });
@@ -1960,16 +2021,16 @@ async function profilePushTarget(userId: number, sessionHash: string | null, kin
   if (session.role === 'admin') return sessionHash ? full : { kind: 'account_update', order: 0, url: '/admin' };
   const scoped = (mode: AccountMode, quietKind: string, id = orderId) => ({
     ...(sessionHash && session.active_mode === mode ? full : neutral(quietKind)),
-    url: profileNoticeUrl(userId, mode, kind, id, changeId),
+    url: `/profiles?notice=${profileNoticeRef({ userId, mode, kind, orderId: id, ...context,
+      waiting: !!sessionHash && session.active_mode !== mode })}`,
   });
   if (kind === 'job') {
     const order = await one("SELECT id, service FROM orders WHERE id = ? AND status = 'searching'", orderId);
     if (!order || await profileAssignmentRefusal({ id: order.id, service: order.service }, userId)) return null;
     return scoped('captain', 'captain_profile_update');
   } else if (url.startsWith('/merchant')) {
-    const shopOrder = await one(`SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id
-      WHERE s.order_id = ? AND m.owner_user_id = ?`, orderId, userId);
-    if (orderId && !shopOrder) return null;
+    if (orderId && !await one(`SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id
+      WHERE s.order_id = ? AND m.owner_user_id = ?`, orderId, userId)) return null;
     return scoped('shop', 'shop_profile_update');
   } else if (url.startsWith('/driver')) {
     return sessionHash && session.active_mode === 'captain' ? full : scoped('captain', 'captain_profile_update', 0);
@@ -2019,12 +2080,12 @@ export async function alertMissedBackup(now = Date.now()) {
   if (sent) await flushPush();
   return sent;
 }
-async function sendPush(userIds: number[], kind: PushKind, order: number, path?: string, changeId?: number) {
+async function sendPush(userIds: number[], kind: PushKind, order: number, path: string | undefined, context: PushContext) {
   const url = path ?? (kind === 'job' ? '/driver' : `/order/${order}`);
   const ids = userIds.map(() => '?').join(',');
   const urgent = URGENT_KINDS.includes(kind), ttl = kind === 'job' ? 300 : kind === 'offer' ? OFFER_TTL / 1000 : 3600;
   for (const s of (await all(`SELECT * FROM push_subscriptions WHERE user_id IN (${ids})`, ...userIds)))
-    void persistence.detached(() => capped(() => deliverWebPush(s, kind, order, url, urgent ? 'high' : 'normal', ttl, changeId)));
+    void persistence.detached(() => capped(() => deliverWebPush(s, kind, order, url, urgent ? 'high' : 'normal', ttl, context)));
   // Ending a session removes its token (foreign key), and blocking an account ends its sessions, so each row here is live.
   for (const t of (await all(`SELECT * FROM native_push_tokens WHERE user_id IN (${ids})`, ...userIds)))
     if (!nativeSuppression(t.prefs_json, kind, t.disabled_at))
@@ -2032,7 +2093,7 @@ async function sendPush(userIds: number[], kind: PushKind, order: number, path?:
         const current = await one('SELECT * FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?',
           t.token_hash, t.user_id, t.auth_session_hash, t.device_hash);
         if (current && !nativeSuppression(current.prefs_json, kind, current.disabled_at)) {
-          const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, order, url, changeId);
+          const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, order, url, context);
           if (target) await deliverNative(current, JSON.stringify({ ...target, lang: current.lang }), ttl, urgent);
         }
       }));
@@ -2049,7 +2110,7 @@ async function deliverNative(t: Row, message: string, ttl: number, urgent: boole
   try { await sendExpoPush(t, message, ttl, urgent); }
   catch (error) { if (isDeviceNotRegistered(error)) await run('DELETE FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?', t.token_hash, t.user_id, t.auth_session_hash, t.device_hash); /* otherwise best effort, like web push */ }
 }
-async function deliverWebPush(original: Row, kind: PushKind, order: number, url: string, urgency: string, ttl: number, changeId?: number) {
+async function deliverWebPush(original: Row, kind: PushKind, order: number, url: string, urgency: string, ttl: number, context: PushContext) {
   try {
     const { privateKey, publicRaw } = await pushKeys();
     // SQLite serializes the final authority read with launching the provider request. Await the network outside the lock.
@@ -2059,7 +2120,7 @@ async function deliverWebPush(original: Row, kind: PushKind, order: number, url:
         original.endpoint, original.user_id, sessionHash);
       if (!s) return;
       let target;
-      if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, order, url, changeId);
+      if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, order, url, context);
       else if (await livePushSession(s.user_id, sessionHash))
         target = sessionHash ? { kind, order, url } : { kind: 'account_update', order: 0, url: '/' };
       if (!target) return;
@@ -2998,6 +3059,7 @@ async function trackView(token: string) {
     updatedAt: r.updated_at, scheduledFor: r.scheduled_for ?? null, // the recipient's page says booked ahead, as the sender's does
     driver,
     driverLocation: fresh ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, heading: r.loc_heading ?? null } : null,
+    ...(supportHasGoods && { driverTrackingEnded: true }),
   } };
 }
 
@@ -4432,17 +4494,17 @@ route('POST', '/api/subscriptions', async ({ user, req }) => {
 // Admin
 route('POST', '/api/admin/orders/:id/proof-reset', async ({ user, params, body }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'support');
   const reason = text(body.reason, 500);
   if (reason.length < 5) fail(400, 'invalid_input');
   const order = (await getOrder(Number(params[0]), user));
   if (!['in_transit', 'returning'].includes(order.status)) fail(409, 'cannot_advance');
-  (await persistence.exec('BEGIN IMMEDIATE'));
-  try {
+  await emailTransaction(async () => {
+    needStaff(await staffActor(persistence, user, true), fail, 'support');
     (await run('DELETE FROM proof_attempts WHERE order_id = ?', order.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'PROOF_RESET', ?, ?)`, user.id, order.id, JSON.stringify({ reason }), Date.now()));
     await queuePush([order.driverId ?? null], 'support', order.id); // the driver can enter the code again
-    (await persistence.exec('COMMIT'));
-  } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
+  });
   return { ok: true };
 });
 route('GET', '/api/admin/stats', async ({ user }) => {
@@ -4827,18 +4889,26 @@ async function resetVerification(adminId: number, target: Row, body: Row) {
   return { method: 'attested', note };
 }
 
+const supportTarget = async (id: unknown, lock = false) => (await one(`SELECT * FROM users WHERE id = ? AND role != 'admin'
+  AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'${lock && persistence.backend === 'postgres' ? ' FOR NO KEY UPDATE' : ''}`,
+  Number(id))) ?? fail(404, 'not_found');
+
 // No SMS provider yet: support verifies the caller, resets, and reads the temporary password out to them.
-route('POST', '/api/admin/users/:id/password', async ({ user, params, body }) => {
+route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'support');
   (await limit(identityKey('support-password', user.id), 20, 60 * 60_000));
-  const target = (await one("SELECT * FROM users WHERE id = ? AND role != 'admin' AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
+  const target = await supportTarget(params[0]);
   const verification = await resetVerification(user.id, target, body);
   const password = randomBytes(12).toString('base64url');
   const hashed = await hashPassword(password);
   // Keep the envelope's actor on the journaled security event: the route no longer runs inside it.
-  await persistence.atomic({ id: user.id, correlationId: randomUUID() }, async () => {
-    (await persistence.exec('BEGIN IMMEDIATE'));
-    try {
+  await persistence.atomic({ id: user.id, correlationId: randomUUID() }, () =>
+    emailTransaction(async () => {
+      needStaff(await staffActor(persistence, user, true), fail, 'support');
+      await supportTarget(target.id, true);
+      // Recheck after the target row wait, then pin the session through the credential write.
+      if (!await authenticate(req, false, persistence.backend === 'postgres')) fail(401, 'unauthorized');
       // The password the check was bound to, or two requests racing one proof would both win.
       if (!(await run('UPDATE users SET password = ? WHERE id = ? AND password = ?', hashed, target.id, target.password)).changes) fail(409, 'identity_check_required');
       (await run('DELETE FROM sessions WHERE user_id = ?', target.id));
@@ -4846,16 +4916,14 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body }) =>
       await clearFirebaseReset(target.id);
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SUPPORT_PASSWORD_RESET', ?, ?)`,
         user.id, JSON.stringify({ targetId: target.id, sessionsRevoked: true, verification }), Date.now()));
-      (await persistence.exec('COMMIT'));
-    } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
-  });
+    }));
   return { password };
 });
 
 // Caller identity for support: a one-time code goes to the account's verified email; the caller reads it back.
-const supportTarget = async (id: unknown) => (await one("SELECT * FROM users WHERE id = ? AND role != 'admin' AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(id))) ?? fail(404, 'not_found');
 route('POST', '/api/admin/users/:id/identity-code', async ({ user, params }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'support');
   const target = (await supportTarget(params[0]));
   if (!await recoveryEmailVerified(persistence, target)) fail(409, 'email_not_verified');
   if (!await (await reserveEmailCode(target, 'support'))()) fail(409, 'user_changed');
@@ -4863,6 +4931,7 @@ route('POST', '/api/admin/users/:id/identity-code', async ({ user, params }) => 
 });
 route('POST', '/api/admin/users/:id/identity-check', async ({ user, params, body }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'support');
   const target = (await supportTarget(params[0]));
   if (!await recoveryEmailVerified(persistence, target)) fail(409, 'email_not_verified');
   (await useCode(target, 'support', body.code));
@@ -5065,7 +5134,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       if (user?.accountMode && target && url.pathname.startsWith('/api/orders/') && !url.pathname.endsWith('/release')
         && ['POST','PATCH','DELETE'].includes(req.method ?? ''))
         await getOrder(Number(target[1]), user);
-      if (persistence.backend === 'postgres' && target && ['POST','PATCH','DELETE'].includes(req.method ?? '')) {
+      if (persistence.backend === 'postgres' && persistence.inTransaction && target && ['POST','PATCH','DELETE'].includes(req.method ?? '')) {
         // Handler-owned authorization/replay ordering is part of the installed-client contract.
         await one('SELECT id FROM orders WHERE id=? FOR UPDATE', Number(target[1]));
       }
@@ -5116,7 +5185,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       const result = await match.handler({ user: user!, body, params: match.m!.slice(1), query: url.searchParams, req });
       if (boundary) await persistence.exec('COMMIT');
       return result;
-      } catch (error) { if (boundary) await persistence.exec('ROLLBACK'); throw error; }
+      } catch (error) { if (boundary) return persistence.rollbackAfterError(error); throw error; }
     };
     const profileWrite = user?.accountMode && ['POST','PATCH','DELETE'].includes(req.method ?? '')
       && /^\/api\/(?:orders|jobs|location|driver|captain|merchant|roads|subscriptions|promos|me\/places)(?:\/|$)/.test(url.pathname)

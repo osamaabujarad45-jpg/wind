@@ -8,6 +8,7 @@ const suites = [
   "runtime-config.test.mjs",
   "large-text.test.mjs",
   "design-budget.test.mjs",
+  "confirmation-layout.test.mjs",
   "type-face.test.mjs",
   "design-theme.test.mjs",
   "brand-mark.test.mjs",
@@ -18,6 +19,7 @@ const suites = [
   "error-text.test.mjs",
   "deadline-recovery.test.mjs",
   "driver-location-diagnostics.test.mjs",
+  "captain-earnings-layout.test.mjs",
   "driver-multi-recipient.test.mjs",
   "recovery-storage.test.mjs",
   "offline-snapshot.test.mjs",
@@ -34,6 +36,7 @@ const suites = [
   "second-tick.test.mjs",
   "personal-home.test.mjs",
   "account-profiles.test.mjs",
+  "persistence-cleanup.test.mjs",
   "profile-switching.test.mjs",
   "driver-presence.test.mjs",
   "driver-presence-runtime.test.mjs",
@@ -83,6 +86,7 @@ const suites = [
   "routing-policy.test.mjs",
   "route-quality.test.mjs",
   "safety.test.mjs",
+  "order-announcements.test.mjs",
   "places.test.mjs",
   "schedule.test.mjs",
   "cancel-race.test.mjs",
@@ -121,6 +125,7 @@ const suites = [
   "subscription-migration.test.mjs",
   "change-destination.test.mjs",
   "cash-ceiling.test.mjs",
+  "shop-accept-deadline.test.mjs",
   "shop-flow.test.mjs",
   "shop-rules.test.mjs",
   "shop-gate.test.mjs",
@@ -184,6 +189,7 @@ const suites = [
 const exempt = new Map([
   ['db-persistence.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
   ['db-api.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
+  ['pg-review-hardening.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
 ]);
 // Selection discipline: every *.test.mjs on disk must be selected or explicitly exempt.
 // This is what silently skipped four real suites (REVIEW-2026-10-29, P1 #4).

@@ -10,21 +10,26 @@ const segment = (from, to) => {
   assert.ok(start >= 0 && end > start, `${from} must be present`);
   return page.slice(start, end);
 };
-const state = { labels: {}, insets: { top: 60, bottom: 100, left: 340, right: 0 } };
+const state = { labels: { pickup: 'Pickup' }, eta: null, insets: { top: 60, bottom: 100, left: 340, right: 0 } };
 const styles = new Map();
 const context = { state, padding: 40, document: { documentElement: { style: { setProperty: (key, value) => styles.set(key, value) } } } };
-runInNewContext(`${segment('const fitPadding =', 'insetCss();')} globalThis.fit = fitPadding; globalThis.free = freePadding; globalThis.insetCss = insetCss;`, context);
-assert.equal(context.fit().left, 420, 'Arabic landscape framing reserves the left sheet');
-assert.equal(context.fit().right, 80);
+runInNewContext(`${segment('const hasStopLabel =', 'insetCss();')} globalThis.fit = fitPadding; globalThis.free = freePadding; globalThis.insetCss = insetCss;`, context);
+assert.equal(context.fit().left, 430, 'Arabic landscape framing reserves the left sheet');
+assert.equal(context.fit().right, 90);
+assert.equal(context.fit().top, 144, 'the chip can clear the top edge without covering the stop');
 assert.equal(context.free().left, 340, 'pin camera and the visible pin reserve the same side');
 context.insetCss();
 assert.equal(styles.get('--inset-left'), '340px');
 runInNewContext(`${segment('const followOffset =', 'let drawnLines')} globalThis.follow = followOffset;`, context);
 assert.equal(context.follow()[0], 170, 'follow camera shifts away from a left sheet');
 state.insets = { top: 0, bottom: 0, left: 0, right: 340 };
-assert.equal(context.fit().right, 420);
+assert.equal(context.fit().right, 430);
 assert.equal(context.free().right, 340);
 assert.equal(context.follow()[0], -170);
+state.labels = null;
+assert.equal(context.fit().left, 40, 'unlabelled maps only reserve their base padding');
+state.eta = '10 min';
+assert.equal(context.fit().left, 90, 'an ETA without stop names still needs room');
 for (const selector of ['#pin {', '#pin-base {']) {
   const css = segment(selector, '\n');
   assert.ok(css.includes('var(--inset-left) - var(--inset-right)'), 'the pin uses both horizontal insets');
@@ -85,9 +90,12 @@ assert.match(book, /side && \(rtl \? \{ left: SIDE_SHEET, right: 0 \} : \{ right
 assert.match(book, /<Button title=\{c.searchLabel\}[^\n]*setField\(pinFor\)[^\n]*setStep\('search'\)/, 'search stays reachable from pin placement, including a failed map');
 assert.match(book, /setSwapNotice\(fill\(c.swapDone/);
 assert.match(book, /<View accessibilityLiveRegion="polite"[^\n]*<Txt[^\n]*swapNotice/, 'swap feedback uses a native live-region host, not an unsupported Txt prop');
-assert.match(book, /!pending && routeChosen && !scopeIncomplete && <Card style=\{\{ paddingVertical: 10, minHeight: 112 \}\}/, 'quote space survives loading, failure and success');
-// The failure sentence lives once, under the Request button; the card keeps its space with a dash.
-assert.match(book, /quoting \? c.quote_calculating : quoteFailed \? '—' : smart \? money\(smart.price\)/, 'loading cannot display an old price');
+assert.match(book, /\(showFare \|\| pending \|\| quoteStatus\) && <View style=\{\[styles.quoteWindow/, 'loading, failure and a settled quote share the same region');
+assert.match(book, /quoteWindow: \{ minHeight: (?:4[89]|[5-9]\d)/, 'the quote region keeps space as its state changes');
+assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !quoting && !quoteFailed && !!smart/, 'a loading or failed quote cannot supply the fare');
+assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
+assert.match(book, /footer=\{<>[\s\S]*?<BoundedFooter>[\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?title=\{requestTitle\}[\s\S]*?<\/BoundedFooter>/,
+  'the fare, cash terms and route precede Request in the same scroll area');
 const ar = copy.slice(copy.indexOf('const ar = {'), copy.indexOf('const en: Copy = {'));
 assert.match(ar, /swapDone: '[^']*[\u0600-\u06ff]/);
 for (const file of ['../src/app/(customer)/index.tsx', '../src/app/order/[id].tsx', '../src/driver-map.tsx']) {

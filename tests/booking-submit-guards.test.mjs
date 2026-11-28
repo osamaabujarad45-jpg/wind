@@ -5,15 +5,16 @@ import ts from 'typescript';
 import { newBooking, orderRequest, pendingKey, readBooking } from '../src/booking.ts';
 import { isValidPhone } from '../src/model.ts';
 
-// Reproduction for the booking submit/promo guards (pilot 22526cc, src/app/book.tsx). The contact
-// field's keyboard "go" key calls submit directly and the promo field's "go" key calls applyPromo,
-// so both bypass the Request/Apply buttons' disabled guards. These checks run the REAL callbacks
+// Reproduction for the booking submit/promo guards (pilot 22526cc, src/app/book.tsx).
+// Completing the contact field now returns to fare review. The promo keyboard still calls applyPromo
+// directly, bypassing the Apply button's disabled guard. These checks run the REAL callbacks
 // sliced out of book.tsx and transpiled with the installed TypeScript — no guard logic is
 // reimplemented here. On the pilot baseline the guard cases FAIL (that is the reproduction); the
 // happy-path cases pass, proving the harness drives the real code.
 // Run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning tests/booking-submit-guards.test.mjs
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-assert.ok(source.includes('onSubmitEditing={submit}'), 'the contact keyboard go-key wires straight to submit (the bypass under test)');
+assert.match(source, /<Field label=\{c.contact\}[^\n]*onSubmitEditing=\{Keyboard.dismiss\}/, 'the contact keyboard returns to cash review without calling submit');
+assert.doesNotMatch(source, /onSubmitEditing=\{submit\}/, 'no input can bypass cash review and request the booking');
 assert.ok(source.includes('onSubmitEditing={() => applyPromo(promoInput)}'), 'the promo keyboard go-key wires straight to applyPromo');
 assert.ok(source.includes('disabled={submitBlocked || scopeIncomplete}'), 'the Request button uses the callback submission guard');
 const guards = [...source.matchAll(/^  const (?:submitBlocked|promoBlocked) = [^\n]+;/gm)].map(match => match[0]).join('\n');

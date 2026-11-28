@@ -33,21 +33,22 @@ const between = (source, from, to) => {
 };
 
 // The Day palette (src/theme.ts palettes.day; ui.tsx `palette` is its alias): the sizes below do not change with the theme.
+const native = { StyleSheet: { hairlineWidth: 1 } };
 const theme = read('../src/theme.ts');
 const palette = runInNewContext(`(${literal(theme.slice(theme.indexOf('export const palettes')), 'day: {')})`);
 const size = runInNewContext(`(${literal(ui, 'export const size =')})`);
 const styles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const size = ${JSON.stringify(size)};
   const shadow = {}; const headingFont = new Proxy({}, { get: (_, weight) => 'heading-' + String(weight) });
-  return (${literal(ui, 'StyleSheet.create(')}); })()`);
+  return (${literal(ui, 'StyleSheet.create(')}); })()`, native);
 const motion = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const size = ${JSON.stringify(size)};
   const cubicBezier = () => 'ease'; const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
   return (${literal(ui, 'themedStyles(palette => css.create(')}); })()`);
 const partStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)};
-  return (${literal(parts, 'StyleSheet.create(')}); })()`);
+  return (${literal(parts, 'StyleSheet.create(')}); })()`, native);
 const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const sheetShadow = {};
-  return (${literal(book, 'StyleSheet.create(')}); })()`);
+  return (${literal(book, 'StyleSheet.create(')}); })()`, native);
 const searchStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const theme = { name: 'day', shadow: {} };
-  return (${literal(search, 'StyleSheet.create(')}); })()`);
+  return (${literal(search, 'StyleSheet.create(')}); })()`, native);
 
 // ---------- the target is a box, not a slop over the neighbour ----------
 // Android's smallest comfortable tap target is 48dp. hitSlop only widens the touch over the control
@@ -64,13 +65,11 @@ atLeast(styles.input.minHeight, 'the Field');
 atLeast(styles.chip.minHeight, 'a day or time chip');
 atLeast(motion.choice.minHeight, 'a choice');
 atLeast(partStyles.stop.minHeight, 'a route stop');
-const schedule = between(book, '{scheduledFor !== null && <Press', 'footer={pending');
-const scheduleStyle = schedule.match(/<Row gap=\{8\} style=\{(\{[^}]+\})\}/)?.[1];
-assert.ok(scheduleStyle, 'the schedule row exposes its layout box');
-const scheduleRow = runInNewContext(`(${scheduleStyle})`);
+const schedule = between(book, '<ListRow icon="calendar-outline" label={c.whenTitle}', 'footer={<>');
+assert.match(schedule, /onPress=\{\(\) => .*reveal\('schedule'\)/, 'the schedule row opens the schedule section');
 assert.deepEqual([
-  ['the Booking schedule row', scheduleRow.minHeight],
-  ['a promo, credit or saved-place chip', bookStyles.chip.minHeight],
+  ['the Booking schedule row', styles.listRow.minHeight],
+  ['a promo, credit or saved-place row', bookStyles.textAction.minHeight],
   ['a pickup or destination search input', searchStyles.input.minHeight],
 ].filter(([, height]) => height < MIN), [], 'Booking-specific controls also need a real 48dp target');
 

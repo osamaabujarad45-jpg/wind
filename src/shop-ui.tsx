@@ -1,16 +1,17 @@
 // Shop delivery pieces shared by the order screen, the cart and merchant mode. Prices and codes stay left-to-right in Arabic;
 // every timer is announced in words (A11Y-08) and every state names its actor (DLV-09).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { api, ApiError, apiSessionRevision } from './api';
-import { deadlineSeconds } from './api-clock';
+import { serverNow } from './api-clock';
 import { handoverExceptions, hhmm, isolate, latinDigits, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine, type ShopPolicy } from './model';
 import { currentCart, replaceCart } from './shop-cart';
 import { newRequestId } from './booking';
 import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
+import { announce } from './announcements';
 import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, maxScale, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
 import { face } from './theme';
@@ -53,16 +54,41 @@ export function QtyControl({ item, qtyMilli, name, onChange }: { item: Pick<Merc
 }
 
 /** Remaining minutes and seconds, announced once a minute and at 60 s and 15 s (A11Y-08). */
-export function useCountdown(until: number | null, label: string, expired?: string) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { if (!until) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [until]);
-  const left = until === null ? 0 : deadlineSeconds(until, undefined, now);
+export function useCountdown(until: number | null, label: string, expired?: string, warning?: string, refreshAt?: number) {
+  const [revision] = useState(apiSessionRevision);
+  const [now, setNow] = useState(serverNow);
+  useLayoutEffect(() => {
+    if (until === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      const at = serverNow();
+      setNow(at);
+      if (until > at) timer = setTimeout(tick, Math.min(1000, until - at, refreshAt && refreshAt > at ? refreshAt - at : Infinity));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [until, refreshAt]);
+  const left = until ? Math.max(0, Math.ceil((until - now) / 1000)) : 0;
   useEffect(() => {
-    if (!until || Platform.OS === 'web') return;
-    if (left > 0 && (left % 60 === 0 || left === 15)) AccessibilityInfo.announceForAccessibility(`${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
-    else if (left === 0 && expired) AccessibilityInfo.announceForAccessibility(expired); // A11Y-08: say the timer acted, once
-  }, [left, until, label, expired]);
-  return { left, text: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` };
+    if (!until) return;
+    if (left > 0 && (left % 60 === 0 || left === 15)) {
+      const time = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+      announce(label.includes('{t}') ? fill(label, { t: time }) : [label + ' ' + time, warning].filter(Boolean).join('. '), { revision });
+    } else if (left === 0 && expired) announce(expired, { revision });
+  }, [left, until, label, expired, warning, revision]);
+  return { now, left, text: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` };
+}
+
+export const shopAcceptDeadline = (order: Order | undefined) =>
+  order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null;
+
+export function shopAcceptable(order: Order, now: number) {
+  const deadline = shopAcceptDeadline(order);
+  return deadline !== null && Math.min(deadline, order.shop?.shopAcceptUntil ?? Infinity) > now;
+}
+
+export function shopExtensionLabel(c: Record<string, string>, minutes?: number) {
+  return minutes === undefined ? c.shopAddTime : fill(c.shopAddMinutes, { n: ltr(String(minutes)) });
 }
 
 const lineName = (l: Pick<ShopLine, 'nameAr' | 'nameEn'>, language: string) => language === 'ar' ? l.nameAr : l.nameEn;
@@ -95,14 +121,14 @@ function Money({ label, value, strong }: { label: string; value: string; strong?
   </Row>;
 }
 
-/** The customer's part of a shop order: the actor-named step, the consent card, cancel while free, rating and order again. */
+/** Customer decision and basket on the order detail. */
 export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
   const { palette } = useTheme();
   const { c, language, money, err } = useCopy();
   const s = order.shop!;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const consent = useCountdown(s.change?.expiresAt ?? null, c.shopConsentLeft, c.shopConsentExpired);
+  const consent = useCountdown(s.change?.expiresAt ?? null, c.shopConsentTimer, c.shopConsentExpired);
   async function act(key: string, path: string, body: object = {}) {
     if (busy) return;
     setBusy(key); setError('');
@@ -134,42 +160,58 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
     : order.status === 'on_hold' || order.status === 'returning' || order.status === 'returned' ? statusText(c, order)
     : !s.state ? c.shop_requested : order.status === 'completed' ? c.completed : c[`shop_${s.state}`];
-  return <Card>
-    <Section title={s.merchantName} />
-    {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
-    {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
-    {s.change && <Card tone="warn" style={{ marginTop: 8 }}>
-      <Txt variant="label" header>{c.shopConsentTitle}</Txt>
-      <Txt style={{ marginTop: 4 }}>{s.change.kind === 'weight'
-        ? fill(c.shopConsentWeight, { item: lineName(s.change, language), from: money(s.change.fromAgorot / 100), to: money(s.change.toAgorot / 100) })
-        : fill(c.shopConsentSub, { item: lineName(s.change, language), to: money(s.change.toAgorot / 100) })}</Txt>
-      <Txt style={{ marginTop: 4 }}>{fill(c.shopConsentTotal, { r: money(s.change.goodsAfterAgorot / 100) })}</Txt>
-      <Txt variant="caption" style={{ marginTop: 4 }}>{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: consent.text })}</Txt>
-      <Row style={{ marginTop: 8, flexWrap: 'wrap' }}>
-        <Button title={c.shopApprove} loading={busy === 'approve'} disabled={consent.left === 0} onPress={() => act('approve', `/orders/${order.id}/shop/consent`, { changeId: s.change!.id, decision: 'approve' })} />
-        <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0} onPress={() => act('decline', `/orders/${order.id}/shop/consent`, { changeId: s.change!.id, decision: 'decline' })} />
-        {!s.change.extended && consent.left > 0 && <Button title={c.shopAddTime} variant="ghost" loading={busy === 'extend'} onPress={() => act('extend', `/orders/${order.id}/shop/consent`, { changeId: s.change!.id, extend: true })} />}
+  const change = s.change;
+  const consentPath = `/orders/${order.id}/shop/consent`;
+  return <>
+    {change && <Card tone="warn" style={{ gap: 12, marginBottom: 20 }}>
+      <Txt variant="h2" header>{c.shopConsentTitle}</Txt>
+      <Txt>{change.kind === 'weight'
+        ? fill(c.shopConsentWeight, { item: isolate(lineName(change, language)), from: money(change.fromAgorot / 100), to: money(change.toAgorot / 100) })
+        : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>
+      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
+        <Txt variant="display" style={{ writingDirection: 'ltr' }}>{money(change.goodsAfterAgorot / 100)}</Txt>
       </Row>
+      <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
+      {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
+      <Money label={c.shopCashAtDoor} value={money((change.goodsAfterAgorot + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
+      <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
+        <Txt variant="caption">{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
+        <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
+          {!change.extended && consent.left > 0 && <Button title={shopExtensionLabel(c, change.extensionMinutes)} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
+            onPress={() => act('extend', consentPath, { changeId: change.id, extend: true })} />}
+          <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy}
+            onPress={() => act('decline', consentPath, { changeId: change.id, decision: 'decline' })} />
+        </Row>
+      </View>
+      <ErrorText>{error}</ErrorText>
+      <Button title={c.shopApprove} loading={busy === 'approve'} disabled={consent.left === 0 || !!busy}
+        onPress={() => act('approve', consentPath, { changeId: change.id, decision: 'approve' })} />
     </Card>}
-    <View style={{ marginTop: 8 }}><ShopLines order={order} /></View>
-    {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
-      onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
-    {!s.canCancel && s.state === 'accepted' && <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCancelSupport}</Txt>}
-    {order.status === 'completed' && s.merchantRating == null && <View style={{ marginTop: 8 }}>
-      <Txt variant="label">{fill(c.shopRateMerchant, { shop: s.merchantName })}</Txt>
-      <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={fill(c.shopStars, { n })}
-        onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-        <Ionicons name="star-outline" size={24} color={palette.olive} /></Pressable>)}</Row>
-    </View>}
-    {['completed', 'cancelled', 'returned'].includes(order.status) && <Button title={c.shopOrderAgain} variant="soft" icon="refresh" loading={busy === 'again'} onPress={again} />}
-    <ErrorText>{error}</ErrorText>
-  </Card>;
+    <View style={{ marginBottom: 20 }}>
+      <Section title={isolate(s.merchantName)} />
+      {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
+      {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
+      <ShopLines order={order} />
+      {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
+        onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
+      {!s.canCancel && s.state === 'accepted' && <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCancelSupport}</Txt>}
+      {order.status === 'completed' && s.merchantRating == null && <View style={{ marginTop: 8 }}>
+        <Txt variant="label">{fill(c.shopRateMerchant, { shop: isolate(s.merchantName) })}</Txt>
+        <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={fill(c.shopStars, { n })}
+          onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="star-outline" size={24} color={palette.olive} /></Pressable>)}</Row>
+      </View>}
+      {['completed', 'cancelled', 'returned'].includes(order.status) && <Button title={c.shopOrderAgain} variant="soft" icon="refresh" loading={busy === 'again'} onPress={again} />}
+      {!change && <ErrorText>{error}</ErrorText>}
+    </View>
+  </>;
 }
 
 function AcceptClock({ until }: { until: number }) {
   const { c } = useCopy();
-  const t = useCountdown(until, c.shopAcceptLeft, c.shopAcceptExpired);
-  return <Txt variant="caption">{t.left === 0 ? c.shopAcceptExpired : fill(c.shopAcceptTimer, { t: t.text })}</Txt>;
+  const t = useCountdown(until, c.shopAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout);
+  return <Txt variant="caption">{t.left === 0 ? c.shopAcceptExpired : `${fill(c.shopAcceptTimer, { t: ltr(t.text) })}. ${c.merchantAcceptTimeout}`}</Txt>;
 }
 
 /** The captain at the shop (DLV-13): check the packages and bags, then enter the shop's code, or report what is wrong. */

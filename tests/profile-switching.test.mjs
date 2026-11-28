@@ -34,7 +34,7 @@ legacy.exec(`ALTER TABLE sessions DROP COLUMN captain_offline_reason;
   ALTER TABLE sessions ADD COLUMN captain_offline_reason TEXT CHECK (captain_offline_reason IN ('idle','ride_due'));
   UPDATE sessions SET captain_offline_reason = 'idle' WHERE user_id = 72;`);
 legacy.close();
-const { server, persistence, promote, shopSweep, shutdown } = await import('../server/main.ts');
+const { server, persistence, promote, shopSweep, remindOfficeJobs, shutdown } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const realFetch = globalThis.fetch;
 const notifications = [];
@@ -52,8 +52,10 @@ globalThis.fetch = (url, init) => {
 };
 const pendingPushes = new Set();
 const detach = persistence.detached.bind(persistence);
+let deliveryGate;
 persistence.detached = work => {
-  const delivery = detach(work);
+  const wait = deliveryGate;
+  const delivery = detach(wait ? async () => { await wait; return work(); } : work);
   pendingPushes.add(delivery);
   void delivery.then(() => pendingPushes.delete(delivery), () => pendingPushes.delete(delivery));
   return delivery;
@@ -104,6 +106,7 @@ try {
   await persistence.run('UPDATE users SET phone_verified_at = ? WHERE id = ?', Date.now(), staff.user.id);
   await promote('0599691031');
   const admin = (await login(1)).token;
+  assert.equal((await call('/me', admin)).accountProfile, undefined);
   await call('/admin/users/72', admin, { status: 'blocked' });
   await call('/admin/users/72', admin, { status: 'active' });
   assert.deepEqual({ ...await persistence.one('SELECT status, captain_state, approved_at FROM users WHERE id = 72') },
@@ -167,12 +170,26 @@ try {
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'remove' }], dropoffCity: 'tulkarm',
     dropoffPoint: { latitude: 32.315, longitude: 35.025 }, dropoffNote: 'Door', contact: '0599691033', requestId: randomUUID(),
     expectedGoodsAgorot: 3500, expectedDeliveryFeeAgorot: 1000, expectedServiceFeeAgorot: 0 };
+  const personalOwner = await login(2);
+  const profile = async token => (await call('/me', token)).accountProfile;
+  assert.equal(personalOwner.accountProfile.mode, 'personal');
+  assert.deepEqual(personalOwner.accountProfile.updates, { count: 0, ref: null });
   const shopOrder = await call('/orders', buyer, basket, 0);
   assert.equal(merchant.deliveryFeeAgorot, 1000);
   assert.equal(merchant.serviceFeeAgorot, 0);
   assert.equal(shopOrder.shop.cashAgorot, 4500, 'a local shop order adds only ₪10 to the goods');
+  const { updates } = await profile(personalOwner.token);
+  assert.equal(updates.count, 1, 'a new shop order counts before any push is registered or opened');
+  assert.match(updates.ref, /^[A-Za-z0-9_-]{24}$/);
+  const newShopNotice = `/session/notifications?ref=${updates.ref}`;
+  await call(newShopNotice, buyer, undefined, undefined, 404, 'not_found');
+  assert.deepEqual(await call(newShopNotice, personalOwner.token), { mode: 'shop', path: null });
+  assert.deepEqual((await switchTo(personalOwner.token, 'shop', 0)).updates, { count: 0, ref: null });
+  assert.deepEqual(await call(newShopNotice, personalOwner.token), { mode: 'shop', path: `/merchant/order/${shopOrder.id}` });
+  assert.deepEqual((await switchTo(personalOwner.token, 'personal', 1)).updates, updates, 'the unaccepted order still needs attention');
   const ownBasket = await call('/orders', application.token, { ...basket, requestId: randomUUID(),
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'ask_first' }] }, 0);
+  assert.equal((await profile(personalOwner.token)).updates.count, 2);
   assert.equal((await call('/me', phone)).accountProfile.shopOrdersOpen, 2);
   await call(`/orders/${ownBasket.id}/share`, application.token, {}, 0);
   const shopView = await call(`/orders/${ownBasket.id}`, phone);
@@ -183,12 +200,89 @@ try {
   await call(`/orders/${ownBasket.id}/dispute`, phone, { reason: 'Please review this order' }, 1, 403, 'forbidden');
   await call(`/admin/users/${application.user.id}/shop-review`, admin, { note: 'Reviewed buyer cash outcomes' });
   await call(`/merchant/orders/${shopOrder.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  assert.equal((await profile(personalOwner.token)).updates.count, 1);
+  await call(newShopNotice, personalOwner.token, undefined, undefined, 404, 'not_found');
   await call('/merchant/settings', phone, { paused: true }, 1);
   await call(`/merchant/orders/${ownBasket.id}/accept`, phone, { prepMinutes: 20 }, 1, 409, 'shop_paused');
   await call(`/merchant/orders/${shopOrder.id}/preparing`, phone, {}, 1);
   await call(`/merchant/orders/${shopOrder.id}/ready`, phone, { packages: [{ no: 1, sealed: true, lineIds: [] }] }, 1);
   await call('/merchant/settings', phone, { paused: false }, 1);
   await call(`/merchant/orders/${ownBasket.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  assert.deepEqual((await profile(personalOwner.token)).updates, { count: 0, ref: null });
+  // With push on the owner's Personal phone, the dot follows the order: one piece of work, gone when the work is.
+  const ownerPush = 'ExponentPushToken[qa-shop-owner-personal-01]', ownerDevice = randomUUID();
+  await call('/push/native/register', personalOwner.token, { expoPushToken: ownerPush, deviceId: ownerDevice, platform: 'android', lang: 'en' });
+  const dot = async () => { await settlePushes(); return (await profile(personalOwner.token)).updates.count; };
+  const twoLoaves = { lines: [{ itemId: item.id, qtyMilli: 2000, policy: 'ask_first' }], expectedGoodsAgorot: 7000 };
+  const watched = await call('/orders', buyer, { ...basket, requestId: randomUUID() }, 0);
+  assert.equal(await dot(), 1);
+  await call(`/orders/${watched.id}/shop/edit`, buyer, twoLoaves, 0);
+  assert.equal(await dot(), 1, 'an edited request is still one piece of waiting work');
+  const shopRows = new DatabaseSync(process.env.DB_PATH);
+  const dueAt = shopRows.prepare('SELECT accept_deadline FROM shop_orders WHERE order_id = ?').get(watched.id).accept_deadline;
+  shopRows.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() - 1, watched.id);
+  assert.equal(await dot(), 0, 'past its deadline, before the sweep, an edited request is no longer waiting');
+  shopRows.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(dueAt, watched.id);
+  const delayed = Promise.withResolvers();
+  const beforeEdit = notifications.length;
+  deliveryGate = delayed.promise;
+  try {
+    await call(`/orders/${watched.id}/shop/edit`, buyer, twoLoaves, 0);
+    assert.equal(notifications.length, beforeEdit, 'the edit push is queued');
+    await call(`/merchant/orders/${watched.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  } finally {
+    deliveryGate = undefined;
+    delayed.resolve();
+  }
+  const countAfterDelayedEdit = await dot();
+  assert.ok(notifications.slice(beforeEdit).some(message => message.to === ownerPush), 'the edit push still reaches the owner');
+  await call(`/merchant/orders/${watched.id}/preparing`, phone, {}, 1);
+  const asked = (await call(`/orders/${watched.id}`, phone)).shop.lines.find(line => !line.removed);
+  await call(`/merchant/orders/${watched.id}/lines/${asked.id}`, phone, { substituteItemId: item.id }, 1);
+  const consent = (await call(`/orders/${watched.id}`, buyer)).shop.change;
+  await call(`/orders/${watched.id}/shop/consent`, buyer, { changeId: consent.id, decision: 'approve' }, 0);
+  assert.equal(await dot(), 1, 'the buyer\'s answer on an accepted order is new work');
+  // Returned goods held at the office are work until the shop collects them.
+  shopRows.prepare("UPDATE orders SET status = 'returned' WHERE id = ?").run(watched.id);
+  shopRows.prepare("UPDATE shop_orders SET merchant_state = 'handed_over' WHERE order_id = ?").run(watched.id);
+  assert.equal(await dot(), 0, 'a return handed back at the shop leaves nothing waiting');
+  shopRows.prepare(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at)
+    VALUES ((SELECT id FROM users WHERE role = 'admin' LIMIT 1), ?, 'EXCEPTION_RESOLVED', '{"action":"confirm_return","handoff":"office"}', ?)`).run(watched.id, Date.now());
+  await call(`/admin/orders/${watched.id}/office`, admin, { action: 'received', note: 'Kept on the office shelf' });
+  assert.equal(await dot(), 1, 'goods waiting at the office light the dot');
+  const wallTime = Date.now;
+  const lastOfficePush = notifications.length;
+  let updatesAfterReminder, reminderRef;
+  try {
+    const later = wallTime() + 61 * 60_000;
+    Date.now = () => later; // first `office` reference expired, with the goods still on the shelf
+    assert.equal(await remindOfficeJobs(later + 24 * 3_600_000), 1);
+    await settlePushes();
+    const reminder = notifications.slice(lastOfficePush).find(message => message.to === ownerPush);
+    assert.ok(reminder, 'the reminder sent a new reference for the same goods');
+    reminderRef = new URL(reminder.data.url, 'http://localhost').searchParams.get('notice');
+    updatesAfterReminder = (await profile(personalOwner.token)).updates;
+  } finally {
+    Date.now = wallTime;
+  }
+  await call(`/admin/orders/${watched.id}/office`, admin, { action: 'collected' });
+  assert.equal(await dot(), 0, 'collected goods put it out');
+  shopRows.close();
+  assert.deepEqual({ countAfterDelayedEdit, updatesAfterReminder }, {
+    countAfterDelayedEdit: 0,
+    updatesAfterReminder: { count: 1, ref: reminderRef },
+  }, 'a queued edit cannot revive accepted work, and an older expired reference cannot mask the fresh reminder');
+  const dropped = await call('/orders', buyer, { ...basket, requestId: randomUUID() }, 0);
+  await call(`/orders/${dropped.id}/shop/edit`, buyer, twoLoaves, 0);
+  await settlePushes();
+  const before = notifications.length;
+  await call(`/orders/${dropped.id}/cancel`, buyer, {}, 0);
+  assert.equal(await dot(), 0, 'a cancelled request leaves no work dot');
+  const cancelled = notifications.slice(before).findLast(message => message.to === ownerPush);
+  assert.ok(cancelled, 'the cancellation reaches the Personal phone');
+  const cancelledRef = new URL(cancelled.data.url, 'http://localhost').searchParams.get('notice');
+  assert.equal((await call(`/session/notifications?ref=${cancelledRef}`, personalOwner.token)).mode, 'shop', 'the cancellation notification still opens');
+  await call('/push/native/unregister', personalOwner.token, { deviceId: ownerDevice });
   await call(`/merchant/orders/${ownBasket.id}/preparing`, phone, {}, 1);
   const consentToken = 'ExponentPushToken[qa-shop-consent-notices]';
   await call('/push/native/register', phone, { expoPushToken: consentToken, deviceId: randomUUID(), platform: 'android', lang: 'en' });
@@ -208,7 +302,7 @@ try {
   await call(consentPath, application.token, { changeId: firstConsent.changeId, decision: 'approve' }, 0);
   const nextConsent = await requestConsent();
   assert.notEqual(nextConsent.changeId, firstConsent.changeId);
-  assert.deepEqual((await call('/me', phone)).accountProfile.updates, { count: 0, ref: null });
+  assert.deepEqual((await call('/me', phone)).accountProfile.updates, { count: 1, ref: nextConsent.ref }, 'a new Personal notice counts before the link is opened');
   await call(firstConsent.path, phone, undefined, undefined, 404, 'not_found');
   assert.deepEqual(await call(nextConsent.path, phone), { mode: 'personal', path: null });
   await call(consentPath, application.token, { changeId: nextConsent.changeId, decision: 'approve' }, 0);
@@ -382,6 +476,94 @@ try {
   assert.equal(restarted.captainOfflineReason, 'launch');
   await availability(phone, true, resumed.revision);
 
+  // Pause the launch at the write boundary, then move Captain to a second phone.
+  const replacementPhone = (await login(2)).token;
+  const offerOrder = await call('/orders', buyer, requestOrder('parcel', { option: 'small' }), 0);
+  const launchEntered = Promise.withResolvers(), resumeLaunch = Promise.withResolvers();
+  const execute = persistence.exec;
+  persistence.exec = async function(command) {
+    if (command === 'BEGIN IMMEDIATE') {
+      persistence.exec = execute;
+      launchEntered.resolve();
+      await resumeLaunch.promise;
+    }
+    return execute.call(this, command);
+  };
+  const staleLaunch = request('/me?launch=1', phone);
+  try {
+    await Promise.race([launchEntered.promise, staleLaunch.then(() => { throw new Error('Launch missed the write boundary'); })]);
+    await switchTo(phone, 'personal', resumed.revision);
+    const movedCaptain = await switchTo(replacementPhone, 'captain', 0);
+    await availability(replacementPhone, true, movedCaptain.revision);
+    await persistence.run('INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)',
+      offerOrder.id, application.user.id, 40, Date.now());
+  } finally {
+    persistence.exec = execute;
+    resumeLaunch.resolve();
+  }
+  const launchedMode = (await staleLaunch).body.accountProfile.mode;
+  const currentOnline = (await call('/me', replacementPhone)).accountProfile.captainOnline;
+  const offerKept = !!await persistence.one('SELECT 1 FROM order_offers WHERE order_id=? AND driver_id=?', offerOrder.id, application.user.id);
+  await switchTo(replacementPhone, 'personal', 1);
+
+  // A normal poll can overlap a switch between authentication and profile enrichment.
+  const profileEntered = Promise.withResolvers(), resumeProfile = Promise.withResolvers();
+  persistence.one = async function(sql, ...params) {
+    if (sql.includes('s.active_mode, s.mode_revision, u.role') && params[3] === hash(phone)) {
+      persistence.one = query;
+      profileEntered.resolve();
+      await resumeProfile.promise;
+    }
+    return query.call(this, sql, ...params);
+  };
+  const stalePoll = request('/me', phone);
+  const phoneRevision = resumed.revision + 1;
+  let finalCaptain;
+  try {
+    await Promise.race([profileEntered.promise, stalePoll.then(() => { throw new Error('Poll missed the profile read'); })]);
+    finalCaptain = await switchTo(phone, 'captain', phoneRevision);
+  } finally {
+    persistence.one = query;
+    resumeProfile.resolve();
+  }
+  const { body: polled } = await stalePoll;
+  assert.deepEqual({ launchedMode, currentOnline, offerKept,
+    profileMode: polled.accountProfile.mode, profileRevision: polled.accountProfile.revision, profileRole: polled.accountProfile.role },
+  { launchedMode: 'personal', currentOnline: true, offerKept: true,
+    profileMode: polled.user.accountMode, profileRevision: polled.user.modeRevision, profileRole: polled.user.role });
+
+  // The profile lookup can lose a session, or just stop projecting a profile while its session still exists.
+  for (const revoke of [false, true]) {
+    const reached = Promise.withResolvers(), resume = Promise.withResolvers();
+    persistence.one = async function(sql, ...params) {
+      if (sql.includes('s.active_mode, s.mode_revision, u.role') && params[3] === hash('legacy_applicant')) {
+        reached.resolve();
+        await resume.promise;
+      }
+      return query.call(this, sql, ...params);
+    };
+    const poll = request('/me', 'legacy_applicant');
+    try {
+      await Promise.race([reached.promise, poll.then(() => { throw new Error('Poll missed the profile read'); })]);
+      if (revoke) await call('/auth/logout', 'legacy_applicant', {});
+      else await persistence.run("UPDATE users SET status='blocked' WHERE id=71");
+    } finally {
+      resume.resolve();
+      await poll;
+      persistence.one = query;
+      if (!revoke) await persistence.run("UPDATE users SET status='active' WHERE id=71");
+    }
+    const result = await poll;
+    if (revoke) assert.deepEqual(result, { status: 401, body: { error: 'unauthorized' } });
+    else {
+      assert.equal(result.status, 200);
+      assert.equal(result.body.accountProfile, undefined);
+      assert.equal(result.body.user.status, 'blocked');
+    }
+  }
+  await call(`/orders/${offerOrder.id}/cancel`, buyer, {}, 0);
+  await availability(phone, true, finalCaptain.revision);
+
   const ownParcel = await call('/orders', personal.token, requestOrder('parcel', { option: 'small' }), 0);
   assert.ok(!(await call('/jobs', phone)).some(job => job.id === ownParcel.id));
   await call(`/orders/${ownParcel.id}`, phone, undefined, undefined, 404, 'not_found');
@@ -389,7 +571,7 @@ try {
   const ownRide = await call('/orders', personal.token, requestOrder('ride', { confirmCaptainOffline: true }), 0);
   assert.equal(ownRide.service, 'ride');
   assert.equal((await call('/me', phone)).accountProfile.captainOnline, false);
-  await call('/session/captain/availability', phone, { online: true, expectedRevision: resumed.revision }, undefined, 409, 'captain_ride_due');
+  await call('/session/captain/availability', phone, { online: true, expectedRevision: finalCaptain.revision }, undefined, 409, 'captain_ride_due');
   assert.ok(await persistence.one("SELECT id FROM security_events WHERE actor_id = ? AND action = 'OTHER_SESSIONS_ENDED'", application.user.id));
   assert.ok(await persistence.one("SELECT id FROM security_events WHERE actor_id = ? AND action = 'CAPTAIN_SESSION_ENDED'", application.user.id));
   assert.equal((await call('/me', phone)).user.id, personal.user.id);

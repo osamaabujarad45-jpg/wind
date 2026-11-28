@@ -51,7 +51,16 @@ const apiRoute = pathname => {
   return apiRoutes.get(pathname); // route/unroute share the same matcher identity; `*` is one path segment
 };
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
+async function jobAccept(page, id) {
+  const decision = page.getByTestId(`captain-job-decision-${id}`);
+  const choice = page.getByTestId(`captain-job-choice-${id}`).getByRole('button');
+  await decision.or(choice).waitFor();
+  if (await choice.count()) await choice.click();
+  await decision.waitFor();
+  return button(page, c.accept);
+}
 const field = (page, name) => page.getByLabel(name, { exact: true });
+const bookingField = (page, name) => page.getByRole('textbox', { name, exact: true });
 async function until(read, predicate, message) {
   const end = Date.now() + 20_000;
   while (Date.now() < end) {
@@ -165,14 +174,17 @@ async function atStatus(id, status) { return until(() => state(id), o => o?.stat
 async function booking(page, { service = 'parcel', lostResponse = false, scheduled = false } = {}) {
   await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
   await button(page, c.sheetExpand).click();
-  await field(page, service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
-  await field(page, c.dropoffNote).fill('QA dropoff: office reception');
-  await field(page, c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
+  await bookingField(page, service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
+  await bookingField(page, c.dropoffNote).fill('QA dropoff: office reception');
+  await bookingField(page, c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
   if (service !== 'ride') {
-    await field(page, c.recipientPhone).fill('0599000707');
-    await field(page, c.recipientName).fill('QA Recipient');
+    await bookingField(page, c.recipientPhone).fill('0599000707');
+    await bookingField(page, c.recipientName).fill('QA Recipient');
   }
-  if (scheduled) await page.getByRole('radio', { name: c.later, exact: true }).click();
+  if (scheduled) {
+    await button(page, new RegExp(`^${c.whenTitle}:`)).click();
+    await page.getByRole('radio', { name: c.later, exact: true }).click();
+  }
   if (lostResponse) {
     const loseResponse = async route => {
       if (route.request().method() !== 'POST') return route.continue();
@@ -236,9 +248,14 @@ try {
     // This mock offers no link proof, so the email path sends a code (help.tsx chooses the same way).
     const answers = [text.a_password, text.a_password_code, text.a_password_support];
     const expected = emailReset ? text.a_password_code : text.a_password_support;
+    const passwordQuestion = page.getByRole('button', { name: text.q_password, exact: true });
     await page.getByText(expected, { exact: true }).waitFor();
+    assert.equal(await passwordQuestion.getAttribute('aria-expanded'), 'true', 'the password deep link opens its answer');
     for (const other of answers.filter(answer => answer !== expected))
       assert.equal(await page.getByText(other, { exact: true }).count(), 0, 'Help gives one answer: the email path only where the server can send one');
+    await passwordQuestion.click();
+    assert.equal(await passwordQuestion.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.getByText(expected, { exact: true }).count(), 0);
   }
   pass('recovery guidance matches available methods in Arabic and English');
 
@@ -296,17 +313,19 @@ try {
   try {
     await adminPage.goto(base + '/admin/subscriptions');
     await adminPage.getByText('QA Subscription 18', { exact: false }).waitFor();
-    await button(adminPage, c.activate).last().scrollIntoViewIfNeeded();
+    // Each row's action names its person for screen readers ("Activate: name").
+    const activate = adminPage.getByRole('button', { name: new RegExp(`^${c.activate}: QA Subscription`) });
+    await activate.last().scrollIntoViewIfNeeded();
     assert.ok((await adminPage.getByText('QA Subscription 1', { exact: false }).first().boundingBox()).y < 0, 'Subscription list must be scrolled down');
-    await button(adminPage, c.activate).last().click();
+    await activate.last().click();
     const subError = adminPage.getByText(c.err_route_prohibited, { exact: true });
     await subError.waitFor();
     await until(() => subError.boundingBox(), box => box && box.y >= 0 && box.y + box.height <= adminPage.viewportSize().height, 'Subscription error is off-screen');
 
     await adminPage.goto(base + '/admin/cash');
-    await adminPage.getByText('QA Cash Driver 18', { exact: true }).waitFor();
+    await adminPage.getByText(/QA Cash Driver 18(?!\d)/).waitFor(); // the name is wrapped in direction marks
     await button(adminPage, c.cashRecord).last().scrollIntoViewIfNeeded();
-    assert.ok((await adminPage.getByText('QA Cash Driver 1', { exact: true }).boundingBox()).y < 0, 'Cash list must be scrolled down');
+    assert.ok((await adminPage.getByText(/QA Cash Driver 1(?!\d)/).boundingBox()).y < 0, 'Cash list must be scrolled down');
     await button(adminPage, c.cashRecord).last().click();
     await field(adminPage, c.cashAmount).waitFor();
     await button(adminPage, c.cashRecord).last().click();
@@ -379,7 +398,7 @@ try {
     await route.fulfill({ response });
   }, { times: 1 });
   await driverPage.goto(base + '/driver');
-  await button(driverPage, c.accept).click();
+  await (await jobAccept(driverPage, id)).click();
   await driverPage.waitForURL(new RegExp(`/order/${id}$`));
   await atStatus(id, 'assigned');
   await until(() => call(`/orders/${id}`, { token: customerToken }), o => o.driverLocation?.latitude === 31.9045, 'Latest GPS fix was lost during the previous upload');
@@ -409,12 +428,15 @@ try {
   stage = 'chat and recipient';
   await button(customerPage, c.sheetExpand).click();
   await button(driverPage, c.sheetExpand).click();
+  await button(customerPage, c.messages).and(customerPage.locator('[aria-expanded="false"]')).click();
+  await button(driverPage, c.messages).and(driverPage.locator('[aria-expanded="false"]')).click();
   await field(customerPage, c.chatMessage).fill('Please use the shop entrance.');
   await button(customerPage, c.send).click();
   await driverPage.getByText('Please use the shop entrance.', { exact: true }).waitFor();
   await field(driverPage, c.chatMessage).fill('I am at the entrance.');
   await button(driverPage, c.send).click();
   await customerPage.getByText('I am at the entrance.', { exact: true }).waitFor();
+  await button(customerPage, c.trackingLink).and(customerPage.locator('[aria-expanded="false"]')).click();
   const shareResponse = customerPage.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/orders/${id}/share`) && r.request().method() === 'POST');
   await button(customerPage, c.shareTracking).click();
   const share = await (await shareResponse).json();
@@ -484,7 +506,12 @@ try {
   await until(() => cashPrompts.length, n => n === 1, 'The cash handover was not confirmed exactly once');
   adminPage.off('dialog', notePrompt);
   assert.ok(cashPrompts[0].includes(String(beforeCash.owedCents / 100).split('.')[0]), `The confirm names the amount: ${cashPrompts[0]}`);
+  // The confirm is answered before the entry is saved: wait for it in the ledger.
+  const pendingHandover = cash => cash.entries.find(entry => entry.status === 'pending');
+  const handover = pendingHandover(await until(() => call('/driver/cash', { token: driverToken }), cash => !!pendingHandover(cash)?.reference, 'the cashier created no referenced handover'));
   await driverPage.goto(base + '/driver/earnings');
+  await driverPage.getByText(c.cashPending, { exact: true }).waitFor();
+  await driverPage.getByText(handover.reference, { exact: false }).waitFor();
   await button(driverPage, c.cashConfirm).click();
   await until(() => call('/driver/cash', { token: driverToken }), cash => cash.owedCents === 0, 'Confirmed handover did not settle the ledger');
   pass('admin cash record, driver confirmation and zero reconciled balance');
@@ -513,7 +540,7 @@ try {
   stage = 'failed delivery and return';
   const returnId = await booking(customerPage);
   await driverPage.goto(base + '/driver');
-  await button(driverPage, c.accept).click();
+  await (await jobAccept(driverPage, returnId)).click();
   await driverPage.waitForURL(new RegExp(`/order/${returnId}$`));
   // Far from the pickup by GPS: warned and asked, never blocked (found on the A53, 80 minutes away).
   const prompts = [], farPath = apiRoute(`/api/orders/${returnId}`);
@@ -542,8 +569,10 @@ try {
   pass('a courier far from the pickup is warned and asked, and can still continue');
   await driverPage.unroute(farPath);
   await button(driverPage, c.sheetExpand).click(); // the problem form is on the open sheet, as for a real driver
+  const problemDisclosure = button(driverPage, c.reportProblem).and(driverPage.locator('[aria-expanded="false"]'));
+  await problemDisclosure.click();
   await field(driverPage, c.problemNote).fill('Recipient absent after contact attempts.');
-  await button(driverPage, c.reportProblem).click();
+  await button(driverPage, c.reportProblem).and(driverPage.locator(':not([aria-expanded])')).click();
   await atStatus(returnId, 'on_hold');
   await adminPage.goto(`${base}/order/${returnId}`);
   await button(adminPage, c.sheetExpand).click();
@@ -557,7 +586,7 @@ try {
   stage = 'ride service';
   const rideId = await booking(customerPage, { service: 'ride' });
   await driverPage.goto(base + '/driver');
-  await button(driverPage, /^Accept/).click();
+  await (await jobAccept(driverPage, rideId)).click();
   await driverPage.waitForURL(new RegExp(`/order/${rideId}$`));
   await advance(driverPage, rideId, 'assigned', 'at_pickup');
   await button(driverPage, c.advance_at_pickup_ride).click();
@@ -573,10 +602,11 @@ try {
 
   stage = 'subscription';
   await customerPage.goto(base + '/account');
+  await customerPage.getByRole('button', { name: new RegExp(`^${c.plusTitle}`) }).click(); // the plan's details open from its row
   await button(customerPage, c.subscribe).click();
   await customerPage.getByText(c.subPending, { exact: true }).waitFor();
   await adminPage.goto(base + '/admin/subscriptions');
-  await button(adminPage, c.activate).click();
+  await adminPage.getByRole('button', { name: new RegExp(`^${c.activate}: `) }).click(); // the row's action names its person
   await until(() => call('/me', { token: customerToken }), me => me.plan === 'plus', 'Plan was not activated');
   pass('customer subscription request and admin activation');
 
@@ -589,7 +619,7 @@ try {
   await call('/location', { token: driverToken, body: { latitude: 31.91, longitude: 35.21, accuracy: 10 } });
   const swapShare = await call(`/orders/${swapId}/share`, { token: customerToken, body: {} });
   await customerPage.reload();
-  await customerPage.getByText('QA Driver', { exact: true }).waitFor();
+  await customerPage.getByText(/QA Driver/).first().waitFor();
   const swapRecipient = await newPage();
   await swapRecipient.goto(base + swapShare.path);
   await swapRecipient.getByText(/QA/).first().waitFor();
@@ -599,12 +629,12 @@ try {
   await call(`/orders/${swapId}/release`, { token: driverToken, body: {} });
   await call(`/jobs/${swapId}/accept`, { token: replacement.token, body: {} });
   await call('/location', { token: replacement.token, body: { latitude: 31.92, longitude: 35.22, accuracy: 10 } });
-  await until(() => customerPage.getByText('QA Driver', { exact: true }).count(), n => n === 0, 'Old driver remained on the customer page after release');
+  await until(() => customerPage.getByText(/QA Driver/).count(), n => n === 0, 'Old driver remained on the customer page after release');
   await until(() => swapRecipient.getByText(/QA/).count(), n => n === 0, 'Old driver remained on the public page after release');
   assert.equal(await customerPage.locator('.driver-marker').count(), 0, 'Old map stays hidden when the snapshot refresh fails');
   await customerPage.unroute(apiRoute(`/api/orders/${swapId}`));
   await swapRecipient.unroute(`**/api/track/${swapShare.token}`);
-  await customerPage.getByText('Baker Driver', { exact: true }).waitFor({ timeout: 35_000 });
+  await customerPage.getByText(/Baker Driver/).first().waitFor({ timeout: 35_000 });
   await swapRecipient.getByText(/Baker/).first().waitFor({ timeout: 35_000 });
   await call(`/orders/${swapId}/release`, { token: replacement.token, body: {} });
   await call(`/orders/${swapId}/cancel`, { token: customerToken, body: {} });
@@ -616,7 +646,7 @@ try {
   await call('/location', { token: driverToken, body: { latitude: 31.91, longitude: 35.21, accuracy: 10 } });
   const raceShare = await call(`/orders/${raceId}/share`, { token: customerToken, body: {} });
   await customerPage.reload();
-  await customerPage.getByText('QA Driver', { exact: true }).waitFor();
+  await customerPage.getByText(/QA Driver/).first().waitFor();
   const raceRecipient = await newPage();
   await raceRecipient.goto(base + raceShare.path);
   await raceRecipient.getByText(/QA/).first().waitFor();
@@ -642,7 +672,7 @@ try {
   await call(`/orders/${raceId}/release`, { token: driverToken, body: {} });
   await call(`/jobs/${raceId}/accept`, { token: replacement.token, body: {} });
   allowFresh();
-  await customerPage.getByText('Baker Driver', { exact: true }).waitFor({ timeout: 6_000 });
+  await customerPage.getByText(/Baker Driver/).first().waitFor({ timeout: 6_000 });
   await raceRecipient.getByText(/Baker/).first().waitFor({ timeout: 6_000 });
   let laterPolls = 0;
   const observePoll = request => { if (customerReleased && new URL(request.url()).pathname === `/api/orders/${raceId}`) laterPolls++; };
@@ -651,7 +681,7 @@ try {
   await until(() => customerReleased && recipientReleased, Boolean, 'Held snapshots did not finish');
   await customerPage.unroute(apiRoute(`/api/orders/${raceId}`));
   await raceRecipient.unroute(`**/api/track/${raceShare.token}`);
-  await customerPage.getByText('Baker Driver', { exact: true }).waitFor();
+  await customerPage.getByText(/Baker Driver/).first().waitFor();
   await raceRecipient.getByText(/Baker/).first().waitFor();
   await until(() => laterPolls, n => n > 0, 'A superseded 404 stopped future snapshot polls');
   customerPage.off('request', observePoll);
@@ -670,9 +700,10 @@ try {
     navigator.geolocation.getCurrentPosition = () => {}; // provider never responds
   });
   await login(stalledDriver, '0599000708');
-  await button(stalledDriver, c.accept).click();
+  const retryAccept = await jobAccept(stalledDriver, timeoutId);
+  await retryAccept.click();
   await stalledDriver.getByText(c.locationOff, { exact: true }).waitFor({ timeout: 20_000 });
-  assert.equal(await button(stalledDriver, c.accept).isEnabled(), true, 'The driver can retry after a stalled permission request');
+  assert.equal(await retryAccept.isEnabled(), true, 'The driver can retry after a stalled permission request');
   assert.equal(state(timeoutId).status, 'searching', 'A timed-out location request must not accept the job');
   await call(`/orders/${timeoutId}/cancel`, { token: customerToken, body: {} });
   pass('unresponsive driver location request times out without accepting and can be retried');
@@ -691,7 +722,7 @@ try {
     navigator.geolocation.clearWatch = () => {};
   });
   await login(switching, '0599000710');
-  await button(switching, c.accept).click();
+  await (await jobAccept(switching, switchId)).click();
   await switching.waitForFunction(() => window.pendingPermission.length > 0);
   await switching.getByRole('tab', { name: new RegExp(`^${c.account}(, \\d+)?$`) }).click(); // the name carries a count when one waits
   await button(switching, c.logout).click();
@@ -725,7 +756,9 @@ try {
   const chosen = (await pinQuote).postDataJSON().pickupPoint;
   assert.ok(Math.abs(chosen.latitude - 31.9038) + Math.abs(chosen.longitude - 35.2034) > 0.0001,
     'Confirm immediately after dragging must save the moved pin, not the starting city centre');
-  await button(customerPage, new RegExp(`^${c.request}`)).waitFor();
+  const missingDropoff = button(customerPage, c.dropoffNote);
+  await missingDropoff.click();
+  await bookingField(customerPage, c.dropoffNote).waitFor({ state: 'visible' });
   pass('map picker loads real tiles, pans and confirms an exact pickup');
 
   await customerPage.setViewportSize({ width: 600, height: 320 });
@@ -738,6 +771,16 @@ try {
   await landscapeConfirm.click();
   await customerPage.setViewportSize({ width: 390, height: 844 });
   pass('pin confirmation remains reachable on a short landscape screen');
+
+  await openPickupPin(customerPage);
+  const typedPoint = { latitude: 31.9048, longitude: 35.2044 };
+  await button(customerPage, c.pinTypedLabel).click();
+  await bookingField(customerPage, c.pinTypedLabel).fill(`${typedPoint.latitude}, ${typedPoint.longitude}`);
+  await button(customerPage, c.pinTypedMove).click();
+  const typedQuote = customerPage.waitForRequest(r => new URL(r.url()).pathname === '/api/price' && r.postDataJSON()?.pickupPoint?.latitude === typedPoint.latitude);
+  await confirmPin.click();
+  assert.deepEqual((await typedQuote).postDataJSON().pickupPoint, typedPoint, 'The typed coordinates reach the quote exactly');
+  pass('pin tools allow placement without a drag gesture');
 
   stage = 'map download recovery';
   const recovery = await newPage();
@@ -923,12 +966,14 @@ try {
   });
   const budgetCdp = await budgetCtx.newCDPSession(budgetPage);
   await budgetCdp.send('Network.enable');
-  const measureFirstPartyMap = async cacheDisabled => {
+  const browse = { mode: 'browse', language: 'ar', center: pickup };
+  const measureFirstPartyMap = async (cacheDisabled, config = browse, update = null) => {
     const seen = new Map();
     const onResp = p => {
       if (p.response.url.startsWith(base)) {
         seen.set(p.requestId, {
           path: new URL(p.response.url).pathname,
+          status: p.response.status,
           encoding: p.response.headers['content-encoding'] || p.response.headers['Content-Encoding'] || 'none',
           fromCache: !!(p.response.fromDiskCache || p.response.fromMemoryCache || p.response.status === 304),
           bytes: 0,
@@ -944,8 +989,21 @@ try {
     try {
       await budgetCdp.send('Network.setCacheDisabled', { cacheDisabled });
       await budgetPage.goto('about:blank');
-      await budgetPage.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify({ mode: 'browse', language: 'ar', center: pickup }))}`);
+      await budgetPage.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);
       await budgetPage.waitForFunction(() => window.mapMessages.some(m => m.type === 'drawing'));
+      if (update) {
+        await budgetPage.evaluate(value => window.wind(value), update);
+        // A plain predicate: an async one returns a promise, which Playwright takes as true at once.
+        await budgetPage.waitForFunction(({ pickup, dropoff }) => {
+          const shown = [...document.querySelectorAll('.stop-label:not([hidden])')].map(chip => chip.textContent);
+          return shown.some(text => text.includes(pickup)) && shown.some(text => text.includes(dropoff))
+            && [...document.fonts].some(font => font.family.replaceAll('"', '') === 'Readex Pro' && font.status === 'loaded');
+        }, update.labels, { timeout: 20_000 });
+        // MapLibre's worker fetches its right-to-left plugin out of this session's sight (and only once real Arabic tiles
+        // arrive). A first Arabic route pays for it, so it is counted here, once.
+        if (![...seen.values()].some(r => r.path.endsWith('/mapbox-gl-rtl-text.js')))
+          await budgetPage.evaluate(() => fetch('/vendor/mapbox-gl-rtl-text.js', { cache: 'reload' }).then(r => r.arrayBuffer()));
+      }
       // A request still waiting for headers at the cutoff would be missed: let the page go quiet first.
       // (The worker script reports on the worker's own target, not this page session; it is ~5 KB of the budget.)
       await budgetPage.waitForLoadState('networkidle', { timeout: 20_000 })
@@ -963,6 +1021,7 @@ try {
   const coldAssets = await measureFirstPartyMap(true);
   const coldWire = coldAssets.reduce((sum, a) => sum + a.bytes, 0);
   assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);
+  assert.ok(!coldAssets.some(a => a.path.endsWith('.woff2')), 'The browse map must not download route label fonts');
   assert.ok(coldAssets.every(a => a.encoding === 'br'), `Every first-party map asset must be Brotli-compressed: ${JSON.stringify(coldAssets)}`);
   assert.ok(coldWire > 0 && coldWire <= 330_000, `First-party cold map wire weight ${coldWire} B exceeded 330,000 B budget`);
   const warmAssets = await measureFirstPartyMap(false);
@@ -970,7 +1029,17 @@ try {
   void warmAssets;
   const warmWire = warmAssetsSecond.reduce((sum, a) => sum + a.bytes, 0);
   assert.equal(warmWire, 0, `Warm map open must hit HTTP cache with 0 first-party wire bytes, saw ${warmWire} B: ${JSON.stringify(warmAssetsSecond)}`);
+  // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
+  const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
+    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
+  const routeWire = routeAssets.reduce((sum, a) => sum + a.bytes, 0);
+  const faces = routeAssets.filter(a => a.path.endsWith('.woff2'));
+  assert.deepEqual(faces.map(a => a.path.split('/').pop()), ['ReadexPro-SemiBold.woff2'], 'a labelled route loads one label face');
+  assert.ok(faces[0].status === 200 && !faces[0].fromCache && faces[0].bytes > 10_000, `the label face really downloads: ${JSON.stringify(faces)}`);
+  assert.equal(routeAssets.filter(a => a.path.endsWith('/mapbox-gl-rtl-text.js') && a.bytes > 10_000).length, 1, 'the right-to-left plugin is counted once');
+  assert.ok(routeWire > coldWire && routeWire <= 330_000, `Labelled cold route wire weight ${routeWire} B exceeded the 330,000 B budget (browse ${coldWire} B)`);
   await budgetCtx.close();
+  pass(`labelled cold route wire weight (${routeWire} B <= 330,000 B budget) with one label face`);
   pass(`cold map Brotli wire weight (${coldWire} B <= 330,000 B budget) and 0 B warm cache reuse verified`);
 
   stage = 'map tile failure';
@@ -1051,12 +1120,14 @@ try {
   await pricePage.route(pricePath, route => route.fulfill({ status: 409, json: { error: 'route_prohibited' } }));
   await pricePage.goto(base + '/book?from=ramallah&to=nablus');
   await pricePage.getByText(c.err_route_prohibited, { exact: true }).waitFor();
-  assert.equal(await button(pricePage, c.request).isDisabled(), true, 'A refused route cannot be requested');
+  assert.equal(await button(pricePage, c.request).count(), 0, 'A refused route offers Retry and cannot be requested');
+  assert.equal(await button(pricePage, c.retry).isEnabled(), true);
   await pricePage.unroute(pricePath);
   await pricePage.route(pricePath, route => route.abort());
   await button(pricePage, c.retry).click();
   await pricePage.getByText(c.quote_failed, { exact: true }).waitFor();
-  assert.equal(await button(pricePage, c.request).isDisabled(), true, 'A failed price cannot be requested');
+  assert.equal(await button(pricePage, c.request).count(), 0, 'A failed price offers Retry and cannot be requested');
+  assert.equal(await button(pricePage, c.retry).isEnabled(), true);
   await pricePage.unroute(pricePath);
   for (const status of [401, 408, 429, 500]) {
     await pricePage.route(pricePath, route => route.fulfill({ status, json: { error: 'route_prohibited' } }));
@@ -1066,17 +1137,18 @@ try {
     // 300 ms quote debounce plus a mocked reply, and the sentence was already back (seen at 429 on the test PC).
     await response;
     await pricePage.getByText(c.quote_failed, { exact: true }).waitFor();
-    assert.equal(await button(pricePage, c.request).isDisabled(), true, `${status} must leave Request disabled`);
+    assert.equal(await button(pricePage, c.request).count(), 0, `${status} must leave Request unavailable`);
+    assert.equal(await button(pricePage, c.retry).isEnabled(), true);
     await pricePage.unroute(pricePath);
   }
 
   await pricePage.goto(base + '/book?from=ramallah&to=nablus');
   await button(pricePage, c.sheetExpand).click();
-  await field(pricePage, c.pickupNote).fill('QA pickup: shop entrance');
-  await field(pricePage, c.dropoffNote).fill('QA dropoff: office reception');
-  await field(pricePage, c.parcelDetail).fill('Sealed documents');
-  await field(pricePage, c.recipientPhone).fill('0599000707');
-  await field(pricePage, c.recipientName).fill('QA Recipient');
+  await bookingField(pricePage, c.pickupNote).fill('QA pickup: shop entrance');
+  await bookingField(pricePage, c.dropoffNote).fill('QA dropoff: office reception');
+  await bookingField(pricePage, c.parcelDetail).fill('Sealed documents');
+  await bookingField(pricePage, c.recipientPhone).fill('0599000707');
+  await bookingField(pricePage, c.recipientName).fill('QA Recipient');
   const prohibited = pricePage.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true });
   if (!(await prohibited.isChecked())) await prohibited.click();
   const requestButton = button(pricePage, new RegExp(`^${c.request}`));

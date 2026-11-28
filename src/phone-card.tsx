@@ -1,10 +1,11 @@
 // Profile: the mobile number, proof that you control it, and an explicit change with the current password.
 // Proof of control is not identity and not driver approval; the copy says so. Every disabled control gives its reason.
 // The code and password live in this component only. They are never stored, logged or sent anywhere but the phone route.
-import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { cloneElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { errorCode } from './api';
+import { ltr } from './model';
 import { setAuthNotice } from './phone/notice';
 import { digest, keyValue, newUuid, phoneApi } from './phone/client';
 import { commandSlot, memorySlot, sessionScope, stableDeviceId, storedSlot, type Commands, type Slot } from './phone/command';
@@ -14,9 +15,9 @@ import {
 } from './phone/flow';
 import { issueBody, proveBody, type SelfView } from './phone/requests';
 import { useSession } from './session';
-import { Badge, Button, Card, CodeField, ErrorText, Field, fill, haptic, Row, Txt, useCopy } from './ui';
+import { Button, CodeField, ErrorText, Field, fill, haptic, Row, Txt, useCopy } from './ui';
 import type { CopyKey } from './copy';
-import { themedStyles, useTheme } from './theme-context';
+import { useTheme } from './theme-context';
 import { face } from './theme';
 
 type Purpose = 'verify' | 'change';
@@ -26,9 +27,11 @@ const ISSUE_SLOT = 'wp06.phone.issue.self';
 const POLL_MS = 3000;
 const MAX_POLLS = 20; // about a minute of watching the provider answer; leaving and returning starts again
 
-export function PhoneCard() {
-  const { palette, tones } = useTheme();
-  const styles = useStyles();
+export type ContactAction = ReactElement<ComponentProps<typeof Button>>;
+export type ContactLayout = (content: (inlineAction: ReactNode) => ReactNode, action?: ContactAction, editing?: boolean) => ReactNode;
+
+export function PhoneCard({ layout }: { layout: ContactLayout }) {
+  const { palette } = useTheme();
   const { me, refresh, forget } = useSession();
   const { c, err } = useCopy();
   const userId = me?.user.id;
@@ -201,31 +204,41 @@ export function PhoneCard() {
   if (!user) return null;
 
   const status = gate === 'checking' ? c.phone_status_checking : isVerified ? c.phone_status_verified : c.phone_status_unverified;
-  const badge = gate === 'ready' ? (isVerified ? { label: c.verified, tone: tones.olive } : { label: c.unverified, tone: tones.warn })
-    : gate === 'unavailable' || gate === 'disabled' ? { label: c.phone_unavailable, tone: tones.muted } : null;
   const formValid = !!form && phoneInputOk(form.phone) && form.password.length > 0;
   const formReason = !form ? undefined : changeBlock ? reason(changeBlock) : !phoneInputOk(form.phone) ? c.phone_reason_new_number
     : !form.password ? c.phone_reason_password : busy ? c.wait_busy : undefined;
 
-  return <Card>
-    <Txt variant="label" style={{ marginBottom: 7 }}>{c.phone}</Txt>
-    <Row gap={10} style={styles.locked}>
+  const canVerify = !isVerified && !shown && !form && !featureOff;
+  const canResend = !!shown && (shown.purpose === 'verify' || !!form?.password);
+  const verifyAction = canVerify ? <Button title={c.phone_verify_send} icon="shield-checkmark-outline" onPress={() => issue('verify', user.phone, '')}
+    loading={busy} disabled={!!blockKey || busy} reason={reason(blockKey) ?? c.wait_busy} /> : undefined;
+  const proofAction = shown && !expired ? <Button title={shown.purpose === 'change' ? c.phone_confirm_change : c.phone_confirm}
+    icon="checkmark-outline" onPress={prove} loading={busy} disabled={code.length !== 6 || busy}
+    reason={code.length !== 6 ? c.code_six_digits : c.wait_busy} /> : undefined;
+  const resendAction = shown && canResend ? <Button title={c.phone_resend} icon="mail-outline"
+    onPress={() => issue(shown.purpose, shown.phone, form?.password ?? '')}
+    disabled={left > 0 || busy} reason={left > 0 ? fill(c.phone_resend_wait, { t: clock(left) }) : c.wait_busy} /> : undefined;
+  const changeAction = form && !shown ? <Button title={c.phone_change_send} icon="mail-outline" onPress={() => issue('change', form.phone, form.password)}
+    loading={busy} disabled={!formValid || busy || !!changeBlock} reason={formReason} /> : undefined;
+  const primary = proofAction ?? (expired ? resendAction : undefined) ?? changeAction ?? verifyAction;
+
+  return layout(inlineAction => <View style={{ gap: 4 }}>
+    <Txt variant="label" header>{c.phone}</Txt>
+    <Row gap={10} style={{ minHeight: 44 }}>
       <Ionicons name={isVerified ? 'shield-checkmark' : 'call-outline'} size={16} color={isVerified ? palette.olive : palette.secondary} />
-      <Txt variant="title" selectable style={[styles.ltr, { flex: 1, color: palette.secondary }]}>{user.phone}</Txt>
-      {badge && !featureOff && <View>{/* Badge aligns itself to the top of a row; this keeps it centred */}<Badge label={badge.label} tone={badge.tone} /></View>}
+      <Txt variant="title" selectable style={{ flex: 1 }}>{ltr(user.phone)}</Txt>
     </Row>
     {/* When the gate is closed, each disabled control already says why; repeating it here only adds noise */}
-    {(gate === 'ready' || gate === 'checking') && <Txt variant="caption" style={{ marginTop: 8 }}>{status}</Txt>}
+    {(gate === 'ready' || gate === 'checking') && <Txt variant="caption">{status}</Txt>}
     {verifiedNow && <Txt variant="caption" style={{ marginTop: 6, color: palette.olive, fontFamily: face.semibold }}>{c.phone_done_verified}</Txt>}
 
     {/* Phone codes switched off: one line says so, instead of two disabled buttons around it (UI review 23 Nov) */}
-    {featureOff && <Txt variant="caption" style={{ marginTop: 8 }}>{reason(blockKey)}</Txt>}
+    {featureOff && <Txt variant="caption">{reason(blockKey)}</Txt>}
 
-    {!isVerified && !shown && !form && !featureOff && <View style={{ marginTop: 12 }}>
-      <Txt variant="caption" style={{ marginBottom: 10 }}>{c.phone_verify_body}</Txt>
-      <Button title={c.phone_verify_send} icon="shield-checkmark-outline" onPress={() => issue('verify', user.phone, '')} loading={busy}
-        disabled={!!blockKey || busy} reason={reason(blockKey) ?? c.wait_busy} />
-    </View>}
+    {canVerify && <>
+      <Txt variant="caption">{c.phone_verify_body}</Txt>
+      {inlineAction}
+    </>}
 
     {shown && <View style={{ marginTop: 12 }}>
       <Txt variant="caption" style={{ marginBottom: 2 }}>{expired ? c.phone_code_expired : fill(c.phone_code_recorded, { t: clock(secondsUntil(shown.expiresAt, now)) })}</Txt>
@@ -234,12 +247,9 @@ export function PhoneCard() {
         <CodeField label={c.phone_code_label} value={code} onChangeText={next => setCode(codeInput(next))} disabled={busy}
           onSubmitEditing={code.length === 6 ? prove : undefined} />
         <Txt variant="caption" style={{ marginBottom: 10 }}>{fill(c.phone_attempts, { n: Math.max(0, 5 - shown.attempts) })}</Txt>
-        <Button title={shown.purpose === 'change' ? c.phone_confirm_change : c.phone_confirm} icon="checkmark-outline" onPress={prove} loading={busy}
-          disabled={code.length !== 6 || busy} reason={code.length !== 6 ? c.code_six_digits : c.wait_busy} />
       </>}
-      {(shown.purpose === 'verify' || !!form?.password) && <Button title={c.phone_resend} icon="mail-outline" variant="ghost"
-        onPress={() => issue(shown.purpose, shown.phone, form?.password ?? '')} disabled={left > 0 || busy}
-        reason={left > 0 ? fill(c.phone_resend_wait, { t: clock(left) }) : c.wait_busy} />}
+      {inlineAction}
+      {!expired && resendAction && cloneElement(resendAction, { variant: 'ghost' })}
       {shown.purpose === 'change' && <Button title={c.cancel} variant="ghost" onPress={closeChange} disabled={busy} />}
     </View>}
 
@@ -256,16 +266,10 @@ export function PhoneCard() {
         placeholder={c.phoneHint} maxLength={20} disabled={busy} />
       <Field label={c.phone_current_password} value={form.password} onChangeText={password => setForm({ ...form, password })} secureTextEntry
         autoComplete="password" maxLength={100} disabled={busy} />
-      <Button title={c.phone_change_send} icon="mail-outline" onPress={() => issue('change', form.phone, form.password)} loading={busy}
-        disabled={!formValid || busy || !!changeBlock} reason={formReason} />
+      {inlineAction}
       <Button title={c.cancel} variant="ghost" onPress={closeChange} disabled={busy} />
     </View>}
 
     <ErrorText>{error}</ErrorText>
-  </Card>;
+  </View>, primary, !!form || !!shown);
 }
-
-const useStyles = themedStyles(palette => StyleSheet.create({
-  locked: { minHeight: 44, borderRadius: 12, backgroundColor: palette.muted, paddingHorizontal: 12 },
-  ltr: { writingDirection: 'ltr' },
-}));

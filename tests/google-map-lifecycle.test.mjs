@@ -100,8 +100,17 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
   const render = (nextComponent = component, nextProps = props) => {
     component = nextComponent; props = nextProps; cursor = 0; tree = component(props); attach(tree);
     while (pending.length) pending.shift()();
+    // A device lays the pin sheet out after its first frame, and the map mounts at the measured height: send that event once.
+    const box = file === 'pin-sheet.tsx' && !measured ? laidOut(tree) : undefined;
+    if (box) { measured = true; box({ nativeEvent: { layout: { height: 400 } } }); return render(); }
     return tree;
   };
+  let measured = false;
+  function laidOut(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.props?.onLayout) return node.props.onLayout;
+    for (const child of [node.props?.children].flat()) { const found = laidOut(child); if (found) return found; }
+  }
   return { exports: context.exports, host, maps, lines, overlays, sdk, render,
     frame(time) { now = time; const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(fn => fn(time)); },
     resolveSdk: () => loadResolve(sdk),

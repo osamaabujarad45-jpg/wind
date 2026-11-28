@@ -4068,7 +4068,8 @@
         "safetyReport": {
           "status": "open",
           "kind": "other",
-          "resolution": null
+          "resolution": null,
+          "filedAt": "<server-timestamp>"
         },
         "dispute": null,
         "customerName": "Synthetic customer",

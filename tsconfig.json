@@ -11,5 +11,5 @@
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ],
-  "exclude": ["node_modules", ".artifacts", "android", "ios", "server", ".azure-review-worktree", ".claude/worktrees"]
+  "exclude": ["node_modules", ".artifacts", "android", "ios", "server", ".azure-review-worktree", ".claude/worktrees", "research_notes", ".scratch", "dist", "vendor"]
 }

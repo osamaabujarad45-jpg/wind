@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # Public tracking still says "Returning to sender" after support takes the goods
 
@@ -20,3 +20,5 @@ Also for the server: `server/domain/shop.ts` still sends the shop its return cod
 Server lane.
 
 ## Comments
+
+On 28 Nov, public tracking began using the existing “With support” heading after takeover. The shop detail and inbox stop returning the old code. The route and shop suites cover the change.
