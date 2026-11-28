@@ -1,7 +1,8 @@
 // Public trip page behind a shared link: no account, no personal details — status, cities, driver first name
 // and vehicle, and a live position only while it is fresh. Polls like the order screen.
 import { useEffect, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useApi, useLiveFix } from '../../api';
 import { locationState, newerFix, publicFixAgeMs, publicFixClock, retainedPublicFix } from '../../location-state';
@@ -9,17 +10,18 @@ import { deadlineSeconds } from '../../api-clock';
 import type { JourneyEta } from '../../journey-contracts';
 import { etaRange, fromDriver } from '../../map-math';
 import { city, isolate, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
-import { EtaLine, RouteLine, ServiceIcon, statusText } from '../../parts';
+import { EtaLine, RouteLine, statusText } from '../../parts';
 import RouteMap from '../../route-map';
-import { Button, Card, Empty, fill, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
-import { useTheme } from '../../theme-context';
+import { Button, Empty, fill, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
+import { themedStyles, useTheme } from '../../theme-context';
 
 type Tracking = { orderCode: string; status: OrderStatus; service: Service; pickupCity: CityId; dropoffCity: CityId; updatedAt: number; scheduledFor?: number | null;
   driver: { firstName: string; vehicle: Vehicle | null; ref: string } | null;
   driverLocation: { latitude: number; longitude: number; updatedAt: number; ageSeconds?: number; heading?: number | null } | null };
 
 export default function TrackScreen() {
-  const { palette } = useTheme();
+  const { palette, statusTone } = useTheme();
+  const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const { c, language, rtl } = useCopy();
   const valid = /^[a-f0-9]{64}$/.test(token ?? '');
@@ -61,7 +63,9 @@ export default function TrackScreen() {
   // the last answer stays with a note that the updates are paused.
   if (error === 'not_found') return <Screen><Header title={c.trackTitle} /><Empty icon="link-outline" title={c.trackEnded} /></Screen>;
   if (!data) return <Screen><Header title={c.trackTitle} />
-    {error || !valid ? <Empty icon="link-outline" title={error && error !== 'not_found' ? c.err_network : c.trackEnded} /> : <Loading />}</Screen>;
+    {!valid ? <Empty icon="link-outline" title={c.trackEnded} /> : error
+      ? <Empty icon="cloud-offline-outline" title={c.err_network} action={<Button title={c.retry} onPress={reload} />} />
+      : <Loading />}</Screen>;
 
   const from = city(data.pickupCity), to = city(data.dropoffCity);
   const freshness = locationState(data.driverLocation && { ...data.driverLocation, ageSeconds: Math.floor(fixAge / 1000) }, now);
@@ -69,30 +73,45 @@ export default function TrackScreen() {
   const location = data.driverLocation && freshness ? { ...data.driverLocation, ageSeconds: freshness.ageSeconds } : null;
   // The leg the driver is on: towards the pickup until it is collected, towards the dropoff after that.
   const toPickup = ['assigned', 'at_pickup', 'returning'].includes(data.status);
-  return <Screen>
-    <Header title={c.trackTitle} subtitle={ltr(data.orderCode)} />{/* the card below heads with the status; a header badge only echoed it */}
-    {error && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.updatesPaused}</Txt>}
-    <View style={{ borderRadius: 16, overflow: 'hidden', marginBottom: 12 }}>
+  const showEta = !!location && !freshness?.stale && eta != null;
+  const mapsAction = location && !freshness?.stale ? <Button title={c.navigate} icon="map-outline"
+    onPress={() => { void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}`).catch(() => undefined); }} /> : undefined;
+  return <Screen footer={mapsAction}>
+    <Header title={c.trackTitle} subtitle={ltr(data.orderCode)} />
+    {error && <Txt variant="caption" style={styles.note}>{c.updatesPaused}</Txt>}
+    <View style={styles.summary}>
+      <Row gap={8}>
+        <View style={[styles.mark, { backgroundColor: statusTone[data.status].mark }]} />
+        <Txt variant={showEta ? 'label' : 'h2'} style={{ flex: 1 }}>{statusText(c, data)}</Txt>
+      </Row>
+      {showEta && <EtaLine eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)}
+        now={now} slow={delayed} toPickup={toPickup} />}
+      {showEta && delayed && <Txt variant="caption" style={{ color: palette.warn }}>{c.trackDelayed}</Txt>}
+    </View>
+    <View style={styles.map}>
       {/* Anonymous tracking draws the free baseline only: a Google-keyed build still makes zero paid calls here (T15). */}
       <RouteMap forceBaseline pickup={from} dropoff={to} focus={toPickup ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
         driver={location} driverTitle={data.driver?.firstName} road={etaData?.road} height={location ? 300 : undefined}
         stale={!!freshness?.stale} approach={location && etaCurrent && etaData?.approach ? fromDriver(etaData.approach, location) : null} />
     </View>
-    <Card>
-      <Row gap={10} style={{ marginBottom: 10 }}>
-        <ServiceIcon service={data.service} size={28} />
-        <Txt variant="h2" style={{ flex: 1 }}>{statusText(c, data)}</Txt>
-      </Row>
-      <RouteLine from={from[language]} to={to[language]} ride={data.service === 'ride'} />
-      {data.driver && <Txt style={{ marginTop: 10 }}>{data.driver.vehicle ? `${rtl ? '\u200f' : '\u200e'}${isolate(data.driver.firstName)} · ${c[data.driver.vehicle]}` : data.driver.firstName}</Txt>}
-      {location && !freshness?.stale && eta != null && <View style={{ marginTop: 10 }}><EtaLine eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)} now={now} slow={delayed} toPickup={toPickup} /></View>}
-      {location && etaData?.sharedRun && <Txt variant="caption" style={{ marginTop: 10 }}>{c.courierRun}</Txt>}
-      {location && !freshness?.stale && eta != null && delayed && <Txt variant="caption" style={{ marginTop: 4, color: palette.warn }}>{c.trackDelayed}</Txt>}
-      {location && <Txt variant="caption" style={{ marginTop: 6, marginBottom: 12 }}>{fill(freshness?.stale ? c.lastDriver : c.trackUpdated, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })}</Txt>}
-      {location && !freshness?.stale && <Button title={c.navigate} icon="map-outline" variant="soft"
-        onPress={() => { void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}`).catch(() => undefined); }} />}
-    </Card>
+    {location && <Txt variant="caption" style={[styles.note, freshness?.stale && { color: palette.warn }]}>
+      {fill(freshness?.stale ? c.lastDriver : c.trackUpdated, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })}
+    </Txt>}
+    <RouteLine from={from[language]} to={to[language]} ride={data.service === 'ride'} />
+    {data.driver && <Row gap={8} style={styles.driver}>
+      <Ionicons name="person-outline" size={18} color={palette.secondary} />
+      <Txt variant="label" style={{ flex: 1 }}>{data.driver.vehicle ? `${rtl ? '\u200f' : '\u200e'}${isolate(data.driver.firstName)} · ${c[data.driver.vehicle]}` : isolate(data.driver.firstName)}</Txt>
+    </Row>}
+    {location && etaData?.sharedRun && <Txt variant="caption" style={styles.note}>{c.courierRun}</Txt>}
     {/* The recipient may never have used Wind: say whose page this is (design review D-41). */}
     <Row gap={8} style={{ justifyContent: 'center', marginTop: 16 }}><Logo size={28} decorative /><Txt variant="h2">{c.brand}</Txt></Row>
   </Screen>;
 }
+
+const useStyles = themedStyles(palette => StyleSheet.create({
+  summary: { gap: 4, marginBottom: 12 },
+  mark: { width: 8, height: 8, borderRadius: 4 },
+  map: { borderRadius: 16, overflow: 'hidden', marginBottom: 8 },
+  note: { marginBottom: 12 },
+  driver: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 12, marginTop: 12 },
+}));

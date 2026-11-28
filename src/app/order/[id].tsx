@@ -1,7 +1,6 @@
-// Trip / order screen, Uber pattern: map on top, one status line with a progress bar, the driver card
-// with a call button, the handover code, then the route and receipt details. Same screen for all roles.
+// Live map and order details for the customer, assigned captain and support.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Linking, Platform, Pressable, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion, ZoomIn } from '../../motion';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,7 +12,7 @@ import { localAlert, useChange, useNewIds } from '../../local-alert';
 import { storage } from '../../storage';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason } from '../../model';
+import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason } from '../../model';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { EtaLine, etaShort, RouteLine, ServiceIcon, SlotPicker, statusText, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
@@ -36,7 +35,7 @@ import { registerNativePush } from '../../native-push';
 import { useSession } from '../../session';
 import { journeyState } from '../../theme';
 import {
-  Appear, Avatar, Badge, BoundedFooter, Button, Card, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, Loading, maxScale, Press, Pulse, Radar, Row, Screen, Txt, useCopy,
+  Appear, Avatar, Badge, BoundedFooter, Button, Card, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Pulse, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 
@@ -134,12 +133,14 @@ export default function OrderScreen() {
   const [report, setReport] = useState({ id, open: false }); // keyed like the dispute draft: another order starts closed
   const reportOpen = report.id === id && report.open;
   const [sharedUrl, setSharedUrl] = useState<{ id: string; url: string } | null>(null);
+  const [safety, setSafety] = useState<{ id: string; open: boolean }>();
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
   const [now, setNow] = useState(Date.now);
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
+  const sheetScroll = useRef<ScrollView>(null);
   const side = useSideSheet();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const [peek, setPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
@@ -341,39 +342,41 @@ export default function OrderScreen() {
   const searchMinutes = finding ? Math.max(0, Math.floor((now - Math.max(order.createdAt, order.scheduledFor ?? 0)) / 60_000)) : 0;
   // Help with this order, one tap from the top on every state (it opened only from the foot of a long page): the help page
   // prefills the support message with the order number (product audit, 21 Nov).
+  const showSafety = (isCustomer || mine) && activeStatuses.includes(order.status);
+  const safetyButton = showSafety && <IconButton icon="shield-checkmark-outline" label={c.safety} tone="muted" onPress={() => {
+    setSafety({ id, open: true });
+    setSheetOpen(true);
+    sheetScroll.current?.scrollTo({ y: 0, animated: false });
+  }} />;
   const helpButton = <IconButton icon="help-circle-outline" label={c.helpWithOrder} tone="muted" onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} />;
   // The booked time stays in the closed sheet until pickup, including the last 30 minutes while drivers already see it.
   const booked = order.status === 'searching' && order.scheduledFor && now < order.scheduledFor ? order.scheduledFor : 0;
 
   const nextStop = ['assigned', 'at_pickup', 'returning'].includes(order.status) ? 'pickup' : 'dropoff';
   const maneuver = navigating && !goodsWithSupport && navSteps && navLine && order.driverLocation && !location?.stale ? nextManeuver(navSteps, order.driverLocation, navLine, order.driverLocation.heading) : null;
-  // Near the door the customer needs this at a glance, so it leaves the sheet's body for the header a closed sheet still shows.
   const codeAtDoor = live && ['in_transit', 'on_hold', 'returning'].includes(order.status);
+  const showBoarding = isCustomer && !!boardingPin && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status);
   const codes = <>
-    {isCustomer && order.handoverCode && !order.safetyHold && live && order.status !== 'returning' && order.status !== 'on_hold' && <Appear index={4}>{/* no captain is coming while support decides (H-10) */}
-      <Card tone="muted">{/* a code to give, not a warning: neutral, like the design system HandoverCode */}
-        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <Txt variant="title" style={{ flexGrow: 1 }}>{order.service === 'ride' ? c.tripCode : c.handoverCode}</Txt>
-          <View style={[styles.code, { flexDirection: 'row' /* ltr: code digits read left to right */ }]} accessible accessibilityLabel={`${order.service === 'ride' ? c.tripCode : c.handoverCode} ${order.handoverCode.split('').join(' ')}`}>
-            {order.handoverCode.split('').map((d, i) => <CodeDigit key={i} digit={d} />)}
-          </View>
-        </Row>{/* the digits before the hint: a long line or large text never pushes the code down */}
-        <Txt variant="caption" style={{ marginTop: 6 }}>{order.service === 'ride' ? c.tripCodeHint : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint}</Txt>{/* SHIP-05: the owner passes it to a named recipient */}
-      </Card>
-    </Appear>}
-
-    {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold && <Appear index={4}>
-      <Card tone="muted">
-        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <Txt variant="title" style={{ flexGrow: 1 }}>{c.returnCode}</Txt>
-          <View style={[styles.code, { flexDirection: 'row' /* ltr: code digits read left to right */ }]} accessible accessibilityLabel={`${c.returnCode} ${order.returnCode.split('').join(' ')}`}>
-            {order.returnCode.split('').map((d, i) => <CodeDigit key={i} digit={d} />)}
-          </View>
-        </Row>{/* the digits before the hint: a long line or large text never pushes the code down */}
-        <Txt variant="caption" style={{ marginTop: 6 }}>{c.returnHint}</Txt>
-      </Card>
-    </Appear>}
+    {isCustomer && order.handoverCode && !order.safetyHold && live && order.status !== 'returning' && order.status !== 'on_hold' &&
+      <OrderCode digits={order.handoverCode} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
+        hint={order.service === 'ride' ? c.tripCodeHint : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
+    {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
+      <OrderCode digits={order.returnCode} label={c.returnCode} hint={c.returnHint} />}
   </>;
+  const codeLeads = showBoarding || (codeAtDoor && isCustomer && !order.safetyHold
+    && (order.status === 'in_transit' && !!order.handoverCode || !!order.returnCode && !goodsTaken));
+  const showEta = !!eta && !!location && !location.stale;
+  const etaLeads = showEta && !codeLeads && !mine && !order.safetyHold && !['on_hold', 'returning'].includes(order.status);
+  const isWaiting = (isCustomer || mine) && waitingEndsAt != null && ['assigned', 'at_pickup'].includes(order.status);
+  const waitingLeft = waitingEndsAt == null ? 0 : secondsUntil(waitingEndsAt, now, order.journey);
+  const canExtend = isWaiting && isCustomer && order.ride?.graceExtended === false && order.recovery?.assignmentEpoch != null && waitingLeft > 0;
+  const repeat = canOrderAgain(order, role) ? <Button title={c.orderAgain} icon="refresh-outline"
+    onPress={() => router.push({ pathname: '/book', params: { again: String(order.id) } })} /> : undefined;
+  const toDropoffForMaps = order.status === 'in_transit' || order.status === 'on_hold';
+  const mapPoint = toDropoffForMaps ? order.dropoffPoint : order.pickupPoint;
+  const navigate = () => openMaps(mapPoint ?? null, (toDropoffForMaps ? to : from)[language],
+    toDropoffForMaps ? order.dropoffNote : order.pickupNote, c.mapsRegion).catch(() => setActionError(c.mapUnavailable));
+
   // A waiting job's one action sits in the sheet's footer: in the body, a closed sheet hid it (and made it inert).
   const shortUpright = !side && windowHeight < 640; // split screen and small windows: the map keeps what room there is
   // A shop's total can change whenever its goods are not ready, also after a pickup problem reopens them.
@@ -394,32 +397,25 @@ export default function OrderScreen() {
     onPress={() => act('accept', `/jobs/${order.id}/accept`)} />
   </View> : null;
   const dockAccept = !shortUpright;
-  const sheetShown = sheetOpen ?? (!!accept && !dockAccept);
+  const chooseOffer = isCustomer && finding && !order.dispatch && !!order.offers?.length;
+  const active = activeStatuses.includes(order.status);
+  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || chooseOffer || mine && atPickup && !!order.shop && !order.safetyHold);
   const body = <>
     {!dockAccept && accept}
-    {/* completed: the banner below already says it, with the time; searching and in a trip, the card below heads with the same words; a second badge one line above only echoes */}
-
-    {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE}>
-      <Card tone="olive" style={{ paddingVertical: 12 }}>
-        <Row gap={10}>
-          <Ionicons name="checkmark-circle" size={26} color={palette.olive} />
-          <View style={{ flex: 1 }}>
-            <Txt variant="title">{statusText(c, order, mine)}</Txt>
-            <Txt variant="caption">{time(order.updatedAt)}</Txt>
-          </View>
-        </Row>
-      </Card>
+    {showSafety && <Safety key={order.id} order={order} driver={mine} onChange={setData}
+      open={safety?.id === id && safety.open} onClose={() => setSafety({ id, open: false })} />}
+    {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
+      <Row gap={8}>
+        <Ionicons name="checkmark-circle" size={20} color={palette.olive} />
+        <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
+      </Row>
+      {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
+      <Txt variant="caption">{[!order.shop && (mine ? c.youEarn : isCustomer ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
     </Animated.View>}
 
-    {/* Status stays visible even if native entering animations are interrupted. */}
-    {!!later && <Card tone="olive">
-      <Row gap={10}>
-        <Ionicons name="calendar-outline" size={24} color={palette.olive} />
-        <View style={{ flex: 1 }}>
-          {!live && <Txt variant="title">{fill(c.scheduledFor, { t: time(later) })}</Txt>}{/* over the map the sheet header already says it */}
-          <Txt variant="caption">{c.scheduledHint}</Txt>
-        </View>
-      </Row>
+    {!!later && <View style={styles.section}>
+      {!live && <Txt variant="h1">{fill(c.scheduledFor, { t: time(later) })}</Txt>}
+      <Txt variant="caption">{c.scheduledHint}</Txt>
       {isCustomer && order.service === 'parcel' && (moving === null
         ? <View style={{ marginTop: 10 }}><Button title={c.changeTime} variant="outline" size="sm" icon="time-outline"
           onPress={() => { const slots = scheduleSlots(); setMoving(slots.includes(later) ? later : slots[0] ?? null); }} /></View>
@@ -431,26 +427,29 @@ export default function OrderScreen() {
             <Button title={c.keepTime} variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy} onPress={() => setMoving(null)} />
           </Row>
         </View>)}
-    </Card>}
+    </View>}
+    {order.shop && isCustomer && <ShopCustomerPanel key={order.id} order={order} onChange={setData} />}
+    {order.shop && mine && atPickup && !order.safetyHold &&
+      <ShopHandover key={`${order.id}:${order.shop.readySnapshotId ?? ''}:${order.proofVersion ?? ''}`} order={order} onChange={setData} onReload={reload} />}
     {/* Driver offers (SPEC-driver-offers.md): cheapest first, with what the customer needs to choose a driver. */}
     <FreightDetails order={order} />
-    {isCustomer && order.status === 'searching' && !order.dispatch && order.offers && <Card>
-      <Txt variant="title">{c.driverOffers}</Txt>
+    {isCustomer && order.status === 'searching' && !order.dispatch && order.offers && <View style={styles.section}>
+      <Txt variant="title" header>{c.driverOffers}</Txt>
       {order.offers.length === 0 && <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.noOffers, { p: money(order.price) })}</Txt>}
       {order.offers.map(offer => <Row key={offer.driverId} gap={10} style={styles.divider}>
         <Avatar name={offer.name} />
         <View style={{ flex: 1 }}>
-          <Txt variant="title">{offer.name}</Txt>
+          <Txt variant="title">{isolate(offer.name)}</Txt>
           <Txt variant="caption">{[offer.vehicle && c[offer.vehicle], offer.rating == null ? c.newDriver : `★ ${offer.rating}`,
             offer.priceRating != null && fill(c.priceStars, { r: offer.priceRating }), !!offer.trips && fill(c.tripsCount, { n: offer.trips })].filter(Boolean).join(' · ')}</Txt>
         </View>
         <View style={{ alignItems: 'center', gap: 4 }}>
           <Txt variant="h2">{money(offer.price)}</Txt>
-          <Button title={c.acceptOffer} size="sm" loading={busy === `offer${offer.driverId}`} disabled={!!busy} reason={c.wait_busy}
+          <Button title={c.acceptOffer} size="sm" variant="outline" loading={busy === `offer${offer.driverId}`} disabled={!!busy} reason={c.wait_busy}
             onPress={() => act(`offer${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/accept`, {})} />
         </View>
       </Row>)}
-    </Card>}
+    </View>}
 
     {!live && <Appear index={1}><View style={styles.map}>
         <RouteMap pickup={pickup} dropoff={dropoff} focus={['assigned', 'at_pickup', 'returning'].includes(order.status) ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
@@ -458,27 +457,25 @@ export default function OrderScreen() {
           stale={!!location?.stale} height={live && order.driverLocation ? 300 : undefined} />
       </View></Appear>}
     {live && <>
-        {live && order.driverId && !order.driverTrackingEnded && <Row gap={8} style={{ paddingHorizontal: 12, paddingVertical: 9 }}>
+        {live && order.driverId && !order.driverTrackingEnded && <Row gap={8} style={styles.infoRow}>
           {/* The icon follows the fix, not the poll: a dropped request must not make a live car look stale. */}
           <Ionicons name={!location || location.stale || location.reconnecting ? 'time-outline' : 'locate-outline'} size={16} color={location?.stale || location?.reconnecting ? palette.warn : palette.blue} />
           <Txt variant="caption" style={{ flex: 1 }}>{location
             ? fill(location.stale ? c.lastDriver : location.reconnecting ? c.driverSignalWeak : mine ? c.liveYou : c.liveDriver, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })
             : mine ? c.noYourLocation : c.noDriverLocation}</Txt>
         </Row>}
-        {live && eta && location && !location.stale && <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
-          {/* "the driver arrives" is for the other parties; the driver reads the neutral arrival line */}
-          <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} />
-        </View>}
-        {live && order.sharedRun && location && !location.stale && <Row gap={8} style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+        {showEta && eta && !etaLeads &&
+          <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} />}
+        {live && order.sharedRun && location && !location.stale && <Row gap={8} style={styles.infoRow}>
           <Ionicons name="layers-outline" size={16} color={palette.olive} />
           <Txt variant="caption" style={{ flex: 1 }}>{order.service === 'ride' ? c.sharedRideRun : c.courierRun}</Txt>
         </Row>}
-        {nearby && <Row gap={8} style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+        {nearby && <Row gap={8} style={styles.infoRow}>
           <Ionicons name="walk-outline" size={16} color={palette.olive} />
           <Txt variant="caption" style={{ flex: 1, color: palette.olive }}>{fill(c.driverNearby, { m: 500 })}</Txt>
         </Row>}
         {live && eta && location && !location.stale && alerts.length > 0 && <Press accessibilityRole="link" accessibilityLabel={`${c.roadAlert}: ${c.roads}`}
-          onPress={() => router.push('/roads')} style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+          onPress={() => router.push('/roads')} style={styles.infoRow}>
           <Row gap={8}>
             <Ionicons name="warning-outline" size={16} color={palette.warn} />
             <Txt variant="caption" style={{ flex: 1, color: palette.warn }}>{(rtl ? '\u200f' : '\u200e') + alerts.map(r => `${isolate(r.name)}: ${c[`road_${r.status!}`]}`).join(' · ')}</Txt>
@@ -487,51 +484,32 @@ export default function OrderScreen() {
         {live && <RouteCheckpoints avoids={avoids} through={through} />}
     </>}
 
-    {order.scheduledFor && (order.status === 'assigned' || order.status === 'at_pickup') && <Card tone="olive" style={{ paddingVertical: 10 }}>
-      <Row gap={8}><Ionicons name="calendar-outline" size={18} color={palette.olive} /><Txt variant="title">{fill(c.pickupAt, { t: time(order.scheduledFor) })}</Txt></Row>
-    </Card>}
-    {order.status === 'searching' && order.scheduledFor && !bookedAhead(order, now) && <Txt variant="caption" center>{fill(c.pickupAt, { t: time(order.scheduledFor) })}</Txt>}
+    {order.scheduledFor && (order.status === 'assigned' || order.status === 'at_pickup') && <Row gap={8} style={styles.infoRow}>
+      <Ionicons name="calendar-outline" size={18} color={palette.olive} /><Txt variant="label" style={{ flex: 1 }}>{fill(c.pickupAt, { t: time(order.scheduledFor) })}</Txt>
+    </Row>}
+    {order.status === 'searching' && order.scheduledFor && !booked && <Txt variant="caption" center>{fill(c.pickupAt, { t: time(order.scheduledFor) })}</Txt>}
     {order.status === 'cancelled' && order.exceptionReason && <Card tone="warn" style={{ paddingVertical: 12 }}>
       {/* only a failed pickup cancels with a reason; the status card is gone once cancelled */}
       <Row gap={8}><Ionicons name="alert-circle-outline" size={18} color={palette.warn} />
         <Txt variant="title" style={{ flex: 1, color: palette.warn }}>{reasonLine(c.pickupFailed, `pickup_${order.exceptionReason}`)}</Txt></Row>
       {order.exceptionDetail && <Txt style={{ marginTop: 4 }}>{c[`refusal_${order.exceptionDetail}`]}</Txt>}
     </Card>}
-    {activeStatuses.includes(order.status) && <Appear index={2}>
-      <Card>
-        <View style={[styles.progress, { flexDirection: row }]} accessibilityRole="progressbar" accessibilityLabel={c.tripProgress}
-          accessibilityValue={{ min: 0, max: steps.length, now: step + 1 }}>
-          {steps.map((s, i) => <View key={s} style={[styles.segment, i <= step && { backgroundColor: palette.olive }]} />)}
-        </View>
-        <Row style={{ justifyContent: 'space-between', marginTop: 6 }}>
-          <Txt variant="micro">{order.service === 'ride' ? c.pickup_ride : c.pickup}</Txt>
-          <Txt variant="micro">{order.service === 'ride' ? c.dropoff_ride : c.dropoff}</Txt>
-        </Row>
-        {next && !nearby && <Txt variant="caption" style={{ marginTop: 10 }}>{next}</Txt>}
-        {/* Uber's stage line: the times we actually recorded, nothing inferred. */}
-        {(order.assignedAt || order.pickedUpAt) && <Txt variant="caption" style={{ marginTop: 6 }}>
-          {[`${c.requested} ${time(order.createdAt)}`, order.assignedAt ? `${c.driverAssigned} ${time(order.assignedAt)}` : null,
-            order.pickedUpAt ? `${c.in_transit} ${time(order.pickedUpAt)}` : null].filter(Boolean).join(' · ')}
-        </Txt>}
-        {order.exceptionReason && ['on_hold', 'returning'].includes(order.status) &&
-          <Txt variant="caption" style={{ marginTop: 4, color: palette.warn }}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
-      </Card>
-    </Appear>}
-
-    {(isCustomer || mine) && activeStatuses.includes(order.status) && <View style={{ marginBottom: 12 }}><Safety order={order} driver={mine} onChange={setData} /></View>}
+    {next && !nearby && order.status !== 'on_hold' && <Txt variant="caption" style={styles.infoRow}>{next}</Txt>}
+    {order.exceptionReason && order.status === 'returning' &&
+      <Txt variant="caption" style={[styles.infoRow, { color: palette.warn }]}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
 
     {order.driverName && (isAdmin || (isCustomer && !live && (activeStatuses.includes(order.status) || now - order.updatedAt <= 86_400_000))) ? <Appear index={3}>
-      <Card>
+      <View style={styles.section}>
         <Person title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} phone={order.driverPhone}
           sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
           plate={order.driverPlate ?? undefined} approved={isCustomer} />
-      </Card>
+      </View>
     </Appear> : null}
 
     {/* Over the live map the sheet header already names the customer: only the extra contacts stay here (A53, 8 Nov). */}
     {(isAdmin || (mine && (activeStatuses.includes(order.status) || now - order.updatedAt <= 86_400_000))) && order.contact
       && (isAdmin || !live || (order.pickupContact && order.pickupContact !== order.contact) || !!order.recipientPhone) ? <Appear index={3}>
-      <Card>
+      <View style={styles.section}>
         {(isAdmin || !live) && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} />}
         {order.pickupContact && order.pickupContact !== order.contact && <View style={(isAdmin || !live) && styles.divider}>
           <Person title={c.pickupContact} name={order.pickupContact} phone={order.pickupContact} />
@@ -539,7 +517,7 @@ export default function OrderScreen() {
         {!!order.recipientPhone && <View style={(isAdmin || !live || (order.pickupContact && order.pickupContact !== order.contact)) && styles.divider}>
           <Person title={c.recipient} name={order.recipientName || order.recipientPhone} phone={order.recipientPhone} />
         </View>}
-      </Card>
+      </View>
     </Appear> : null}
 
     {!codeAtDoor && codes}
@@ -552,11 +530,20 @@ export default function OrderScreen() {
       setData(next); if (isDriver) work.update(next);
     }} />
 
-    <Appear index={5}>
-      <Card>
-        <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
-        <View style={styles.divider}>
-          {!!order.detail && <Detail label={c.details} value={order.detail} />}
+    <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
+      <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote && isolate(order.pickupNote)} toNote={order.dropoffNote && isolate(order.dropoffNote)} ride={order.service === 'ride'} />
+      {activeStatuses.includes(order.status) && <View style={styles.divider}>
+        <View style={[styles.progress, { flexDirection: row }]} accessibilityRole="progressbar" accessibilityLabel={c.tripProgress}
+          accessibilityValue={{ min: 0, max: steps.length, now: step + 1 }}>
+          {steps.map((s, i) => <View key={s} style={[styles.segment, i <= step && { backgroundColor: palette.olive }]} />)}
+        </View>
+        {(order.assignedAt || order.pickedUpAt) && <Txt variant="caption" style={{ marginTop: 8 }}>
+          {[`${c.requested} ${time(order.createdAt)}`, order.assignedAt && `${c.driverAssigned} ${time(order.assignedAt)}`,
+            order.pickedUpAt && `${c.in_transit} ${time(order.pickedUpAt)}`].filter(Boolean).join(' · ')}
+        </Txt>}
+      </View>}
+      <View style={styles.divider}>
+          {!!order.detail && <Detail label={c.details} value={isolate(order.detail)} />}
           {order.service === 'ride' && order.shared && <Detail label={c.rideKind} value={c.rideShared} />}
           {order.service !== 'shop' && <Detail label={order.service === 'ride' ? order.shared ? c.seats : c.passengers : c.size} value={order.service === 'ride' ? order.option : c[order.option as 'small']} />}
           {order.service === 'parcel' && <Detail label={c.parcelPriority} value={order.priority === 'same_day' ? c.priority_same_day : c.priority_standard} />}
@@ -565,19 +552,17 @@ export default function OrderScreen() {
           <Detail label={c.issued} value={time(order.createdAt)} />
           {/* a cancelled order was never charged and pays the driver nothing (earnings count finished jobs only) */}
           {/* A shop order's total is the goods plus both fees, collected at the door (its fee lines are in the shop card). */}
-          <Detail label={order.discount > 0 || cancelled || returned ? c.fare : c.total} value={money(order.shop ? order.shop.cashAgorot / 100 : order.price)} strong={!order.discount && !cancelled && !returned} />
+          {!(isCustomer && order.shop) && !(order.status === 'completed' && (!order.discount && isCustomer || isAdmin) && !order.shop) &&
+            <Detail label={order.discount > 0 || cancelled || returned ? c.fare : c.total} value={money(order.shop ? order.shop.cashAgorot / 100 : order.price)} strong={!order.discount && !cancelled && !returned} />}
           {order.discount > 0 && <Detail label={c.promoDiscount} value={money(-order.discount)} />}
-          {order.discount > 0 && !isAdmin && !cancelled && !returned && <Detail label={isDriver ? c.cashToCollect : c.youPayCash} value={money(order.price - order.discount)} strong />}
+          {order.discount > 0 && !isAdmin && !cancelled && !returned && !(isCustomer && order.status === 'completed') && <Detail label={isDriver ? c.cashToCollect : c.youPayCash} value={money(order.price - order.discount)} strong />}
           {isCustomer && returned && !order.shop && <Detail label={c.youPayCash} value={money(0)} strong />}
-          {isDriver && !cancelled && !returned && <Detail label={c.youEarn} value={money(captainShare)} strong />}
+          {isDriver && !cancelled && !returned && !accept && !(mine && order.status === 'completed') && <Detail label={c.youEarn} value={money(captainShare)} strong />}
           {isAdmin && order.commission != null && <Detail label={c.commission} value={money(order.commission)} />}
           {order.collected && (isAdmin || isDriver) && <Detail label={c.doorCollectedShort} value={money(order.collected.cents / 100)} />}
           {order.collected?.reason && (isAdmin || isDriver) && <Detail label={c.doorReasonShort} value={c[`variance_${order.collected.reason}`]} />}
-        </View>
-      </Card>
-    </Appear>
-
-
+      </View>
+    </OrderSection>
 
     {fareChange && (isCustomer || mine) && <Card>
       <Txt variant="title">{c.destinationAcceptedFare}</Txt>
@@ -659,8 +644,6 @@ export default function OrderScreen() {
       </View>}
     </Card>}
 
-    {order.shop && isCustomer && <ShopCustomerPanel order={order} onChange={setData} />}
-    {order.shop && mine && atPickup && !order.safetyHold && <ShopHandover key={`${order.id}:${order.shop.readySnapshotId ?? ''}:${order.proofVersion ?? ''}`} order={order} onChange={setData} onReload={reload} />}
     {order.shop && isAdmin && <ShopAdminPanel order={order} onChange={setData} />}
     {isAdmin && order.pickupPayReview && <PickupPayReviewCard key={order.id} orderId={order.id} fareCents={Math.round(order.price * 100)} review={order.pickupPayReview} onDone={reload} />}
     {isAdmin && order.blockReview && <BlockReviewCard order={order} review={order.blockReview} me={me!.user.id} now={now} onDone={reload} />}
@@ -671,19 +654,13 @@ export default function OrderScreen() {
     <View style={{ gap: 8 }}>
 
       {isCustomer && boarding?.locked && ['assigned','at_pickup'].includes(order.status) && <ErrorText>{c.rideBoardingLocked}</ErrorText>}
-      {/* The PIN itself is in the sheet header, visible with the sheet closed. */}
-      {isCustomer && boardingPin && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && <Txt variant="caption">{c.rideBoardingHint}</Txt>}
-      {(isCustomer || mine) && waitingEndsAt != null && ['assigned', 'at_pickup'].includes(order.status)
-        && <GraceClock left={secondsUntil(waitingEndsAt!, now, order.journey)} extended={!!order.ride?.graceExtended} />}
-      {isCustomer && order.ride?.graceExtended && waitingEndsAt != null && ['assigned', 'at_pickup'].includes(order.status)
-        && secondsUntil(waitingEndsAt, now, order.journey) > 0 && <Txt variant="caption">{c.rideGraceExtended}</Txt>}
-      {/* RIDE-06/A11Y-08: once, while the waiting grace runs; the server owns the new end time. */}
-      {isCustomer && order.ride?.graceExtended === false && waitingEndsAt != null && order.recovery?.assignmentEpoch != null && ['assigned', 'at_pickup'].includes(order.status)
-        && secondsUntil(waitingEndsAt, now, order.journey) > 0 && <Button title={c.rideGraceExtend} icon="time-outline" variant="outline"
-          disabled={!!busy} loading={busy === 'grace'} onPress={() => act('grace', `/orders/${order.id}/ride/grace-extension`, { expectedAssignmentEpoch: order.recovery!.assignmentEpoch })} />}{/* the assignment the rider saw (Sol R2-M2) */}
       {mine && activeStatuses.includes(order.status) && <>
-        {!order.safetyHold && ((order.status === 'at_pickup' && order.service !== 'shop') || order.status === 'in_transit') && order.service !== 'ride' && <Card tone="muted">
-          <Txt variant="title" style={{ marginBottom: 8 }}>{atPickup ? c.pickupProblem : c.reportProblem}</Txt>
+        {order.service === 'ride' && order.status === 'in_transit' && !order.safetyHold && <Button title={c.rideNoCode} variant="ghost" size="sm" disabled={!!busy}
+          onPress={() => confirm(c.rideNoCodeConfirm, () => act('advance', `/orders/${order.id}/advance`, { noCode: true }), c.rideNoCodeAction, c.no)} />}
+        {rideNoShow && <Button title={c.rideNoShow} variant="outline" disabled={!!busy} loading={busy === 'no-show'}
+          onPress={() => confirm(c.rideNoShowConfirm, () => act('no-show', `/orders/${order.id}/ride/no-show`,
+            { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { void work.reload(); }), c.rideNoShow, c.no)} />}
+        {!order.safetyHold && ((order.status === 'at_pickup' && order.service !== 'shop') || order.status === 'in_transit') && order.service !== 'ride' && <OrderSection key={`problem-${order.id}-${order.status}`} label={atPickup ? c.pickupProblem : c.reportProblem} icon="alert-circle-outline">
           {/* SHIP-17: at the pickup check a damaged parcel is a refusal with its own sub-reason, so `damaged` is not offered there */}
           <FilterChips items={(order.service === 'shop' ? [...shopExceptionReasons] : atPickup ? [...exceptionReasons.filter(k => k !== 'damaged'), pickupRefusal] : exceptionReasons)
             .map(key => ({ key, label: atPickup ? c[`pickup_${key}` as keyof typeof c] : c[`reason_${key}` as keyof typeof c] }))} value={problem.reason}
@@ -696,7 +673,7 @@ export default function OrderScreen() {
             reason={busy ? c.wait_busy : problem.reason === pickupRefusal && !problem.detail ? c.refusalPick : c.shopSealsNeeded}
             onPress={() => confirm(atPickup ? c.pickupConfirm : c.reportConfirm, () => act('problem', `/orders/${order.id}/exception`,
               { reason: problem.reason, ...(problem.reason === pickupRefusal && { detail: problem.detail }), note: problem.note.trim(), ...shopProof }, () => setProblem({ reason: 'absent', note: '' })), atPickup ? c.pickupProblem : c.reportProblem, c.no)} />
-        </Card>}
+        </OrderSection>}
         {!order.safetyHold && (order.status === 'assigned' || atPickup) && <Button title={c.release} variant="ghost" size="sm" loading={busy === 'release'}
           onPress={() => confirm(c.releaseConfirm, () => act('release', `/orders/${order.id}/release`, {}, () => router.back()), c.release, c.no)} />}
       </>}
@@ -704,23 +681,19 @@ export default function OrderScreen() {
       {isCustomer && order.status === 'completed' && <RateDriver order={order} onRate={body => act('rate', `/orders/${order.id}/rate`, body)} />}
       {isDriver && mine && order.status === 'completed' && <RateCustomer order={order} onRate={n => act('rate', `/orders/${order.id}/rate`, { customerRating: n })} />}
 
-      {canSendAnother(order, role) && <Button title={c.sendAnother} icon="add-circle-outline" variant="soft"
-        onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup' } })} />}
-
-      {/* one primary on a finished order: repeating it is the likely next step; receipt and send-another stay quieter */}
-      {canOrderAgain(order, role) && <Button title={c.orderAgain} icon="refresh-outline" variant="primary"
-        onPress={() => router.push({ pathname: '/book', params: { again: String(order.id) } })} />}
-
-      {/* the quiet links follow the two booking actions, so the one filled button is not sandwiched (UI review 23 Nov) */}
       {order.status === 'completed' && (isCustomer || mine || isAdmin) &&
-        <Button title={c.viewReceipt} icon="receipt-outline" variant="ghost" onPress={() => router.push(`/receipt/${order.id}`)} />}
+        <ListRow label={c.viewReceipt} icon="receipt-outline" onPress={() => router.push(`/receipt/${order.id}`)} />}
+
+      {canSendAnother(order, role) && <ListRow label={c.sendAnother} icon="add-circle-outline"
+        onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup' } })} />}
 
       {(isCustomer || isAdmin) && (order.service === 'parcel' || order.service === 'freight') && <CustodyChain orderId={order.id} />}
 
-      {isCustomer && (live || order.sharing) && <Card style={{ gap: 8 }}>
+      {isCustomer && (live || order.sharing) && <OrderSection key={`sharing-${order.id}`} label={c.trackingLink} icon="link-outline">
+        <View style={{ gap: 8 }}>
         <Txt variant="caption">{c.shareHint}</Txt>
         {sharedUrl?.id === id && <Txt variant="caption" selectable>{sharedUrl.url}</Txt>}
-        {live && <Button title={c.shareTracking} icon="share-social-outline" variant="soft" loading={busy === 'share'} disabled={!!busy} reason={c.wait_busy}
+        {live && <Button title={c.shareTracking} icon="share-social-outline" variant="outline" loading={busy === 'share'} disabled={!!busy} reason={c.wait_busy}
           onPress={async () => {
             setBusy('share'); setActionError('');
             try {
@@ -729,7 +702,7 @@ export default function OrderScreen() {
               await Share.share({ message: fill(c.shareMessage, { url }) }).catch(() => undefined); // the link stays visible to copy
             } catch (e) { setActionError(err(e)); } finally { setBusy(null); }
           }} />}
-        {live && !!order.recipientPhone && <Button title={c.shareRecipient} icon="logo-whatsapp" variant="soft" loading={busy === 'share-wa'} disabled={!!busy} reason={c.wait_busy}
+        {live && !!order.recipientPhone && <Button title={c.shareRecipient} icon="logo-whatsapp" variant="ghost" loading={busy === 'share-wa'} disabled={!!busy} reason={c.wait_busy}
           onPress={async () => { // the recipient gets the live link on WhatsApp, no SMS provider (SPEC-parcel-recipient.md)
             setBusy('share-wa'); setActionError('');
             try {
@@ -740,29 +713,30 @@ export default function OrderScreen() {
           }} />}
         {order.sharing && <Button title={c.stopSharing} variant="ghost" size="sm" loading={busy === 'unshare'}
           onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); setData({ ...order, sharing: false }); })} />}
-      </Card>}
+        </View>
+      </OrderSection>}
 
       {isCustomer && order.dispute && <Card tone={order.dispute.status === 'open' ? 'warn' : 'olive'}>
         <Txt variant="title">{order.dispute.status === 'open' ? c.disputeOpen : c.disputeResolved}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.resolution ?? order.dispute.reason}</Txt>
         {order.dispute.credit && <Txt variant="label" selectable style={{ marginTop: 6 }}>{fill(c.disputeCredit, { r: money(order.dispute.credit.amount), code: order.dispute.credit.code })}</Txt>}
       </Card>}
-      {/* Behind one button until asked for: an open, empty complaint box under a good delivery read as a warning (product audit, 21 Nov).
-          A started draft keeps it open. */}
-      {canDispute && !order.dispute && !reportOpen && !disputeReason && <Button title={c.disputeTitle} variant="ghost" size="sm" icon="flag-outline" onPress={() => setReport({ id, open: true })} />}
-      {canDispute && !order.dispute && (reportOpen || !!disputeReason) && <Card>
-        <Txt variant="title">{c.disputeTitle}</Txt>
-        <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{c.disputeHint}</Txt>
-        <Field label={c.disputeReason} value={disputeReason} multiline maxLength={1000} disabled={!!busy}
-          onChangeText={reason => setDispute({ id, reason })} />
-        <Button title={c.disputeSend} variant="outline" icon="flag-outline" loading={busy === 'dispute'} disabled={!!busy || disputeReason.trim().length < 10} reason={busy ? c.wait_busy : c.reason_min10}
-          onPress={() => act('dispute', `/orders/${order.id}/dispute`, { reason: disputeReason.trim() }, () => setDispute({ id, reason: '' }))} />
-      </Card>}
+      {canDispute && !order.dispute && <View style={styles.section}>
+        {!reportOpen && !disputeReason && <ListRow label={c.disputeTitle} icon="flag-outline" expanded={false} onPress={() => setReport({ id, open: true })} />}
+        <Txt variant="caption" style={{ marginBottom: 8 }}>{c.disputeHint}</Txt>
+        {(reportOpen || !!disputeReason) && <>
+          <Field label={c.disputeReason} value={disputeReason} multiline maxLength={1000} disabled={!!busy}
+            onChangeText={reason => setDispute({ id, reason })} />
+          <Button title={c.disputeSend} variant="outline" icon="flag-outline" loading={busy === 'dispute'} disabled={!!busy || disputeReason.trim().length < 10} reason={busy ? c.wait_busy : c.reason_min10}
+            onPress={() => act('dispute', `/orders/${order.id}/dispute`, { reason: disputeReason.trim() }, () => setDispute({ id, reason: '' }))} />
+        </>}
+      </View>}
 
       {((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding) && // the searching card already carries it
         <Button title={c.cancelOrder} variant="danger" size="sm" icon="close-circle-outline" loading={busy === 'cancel'}
           onPress={() => confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />}
-      <Button title={c.help} variant="ghost" icon="help-circle-outline" onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} />
+      {maneuver && <ListRow label={c.helpWithOrder} icon="help-circle-outline"
+        onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} />}
     </View>
   </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
@@ -780,27 +754,30 @@ export default function OrderScreen() {
           {/* clamp, not numberOfLines: a plain line cap is dropped past 1.35x, and the driving banner must not grow over the map */}
           <Txt variant="caption" clamp={4} style={{ color: palette.onFill }}>{maneuverText(maneuver.step, c)}</Txt>
         </View>
+        {safetyButton}
       </View> : <View style={[styles.topCard, shadow, { flexDirection: row }]}>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} tone="muted" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <View style={{ flex: 1 }}>
           <Txt variant="title" numberOfLines={1}>{orderCode(order.id)}</Txt>
           {!(shortUpright && accept) && <Txt variant="micro" numberOfLines={1}>{`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`}</Txt>}{/* a short window's Accept block says it instead */}
         </View>
-        {helpButton}{/* no state badge here: the sheet header names a booked time, and a badge left the order number no room at 280 */}
+        {safetyButton}
+        {!(finding && isCustomer && searchMinutes >= 5 && order.dispatch?.state !== 'exhausted') && helpButton}
       </View>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={setSheetOpen} onPeek={setPeek} onRefresh={reload}
+    <MapSheet open={sheetShown} onOpenChange={setSheetOpen} onPeek={setPeek} onRefresh={reload} scrollRef={sheetScroll}
+      scrollHeader={active && (shortUpright || fontScale > 1.35)}
       header={<View style={{ paddingBottom: 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{(rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <ErrorText>{c.updatesPaused}</ErrorText>}
+    {showSafety && order.safetyReport?.status === 'open' && !(safety?.id === id && safety.open) && <Txt variant="label">{c.safetyReported}</Txt>}
     {order.safetyHold && <View accessibilityLiveRegion={Platform.OS === 'web' && order.safetyReport?.status !== 'open' ? 'polite' : 'none'}>{/* native, and the web reporter's card, say it elsewhere */}
       <Row gap={6} style={{ marginBottom: 6 }}>
         <Ionicons name="shield-outline" size={16} color={palette.warn} />
         <Txt variant="caption" style={{ flex: 1, color: palette.warn }}>{c.safetyPaused}</Txt>
       </Row>
     </View>}
-    {codeAtDoor && <View style={{ paddingBottom: 8 }}>{codes}</View>}
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
     {!!booked && <Row gap={8} style={{ marginBottom: 4 }}>
       <Ionicons name="calendar-outline" size={18} color={palette.olive} />
@@ -810,18 +787,16 @@ export default function OrderScreen() {
       {isCustomer && <Radar color={palette.forest} size={64}>
         <ServiceIcon service={order.service} size={28} />
       </Radar>}
-      <Txt variant="title" center style={{ marginTop: 4 }}>{c.findingTitle}</Txt>
+      <Txt variant="h2" center style={{ marginTop: 4 }}>{c.findingTitle}</Txt>
       {/* Addressed to the sender; a driver or admin viewing the same order reads the title only. */}
       {isCustomer && (order.dispatch?.state === 'exhausted' || !!order.scheduledFor && now > order.scheduledFor) && <Txt center variant="caption" style={{ marginTop: 4, maxWidth: 300 }}>{order.dispatch?.state === 'exhausted' ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
-      {/* How long it has been, and past five minutes a way to reach support: a silent wait with a small pilot fleet reads as broken
-          and ends in a cancel (Uber and inDrive show both; product audit, 21 Nov). Counted from the booked time once it passed. */}
+      {/* Count from the booked time once it passes. The Help control moves into the waiting panel after five minutes. */}
       {isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted' && <Txt center variant="micro" style={{ marginTop: 4 }}>{fill(c.searchingFor, { n: searchMinutes })}</Txt>}
       {isCustomer && searchMinutes >= 5 && order.dispatch?.state !== 'exhausted' && <View accessibilityLiveRegion="polite" style={{ marginTop: 10, alignSelf: 'stretch', gap: 6 }}>
-        <Txt center variant="caption">{c.stillLooking}</Txt>
         <Button title={c.helpWithOrder} variant="soft" size="sm" icon="chatbubble-ellipses-outline" onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} />
       </View>}
       {isCustomer && order.dispatch?.state === 'exhausted' && <View style={{ marginTop: 12 }}>
-        <Button title={c.dispatchRetry} variant="soft" disabled={!!busy} loading={busy === 'dispatch-retry'}
+        <Button title={c.dispatchRetry} disabled={!!busy} loading={busy === 'dispatch-retry'}
           onPress={() => act('dispatch-retry', `/orders/${order.id}/dispatch/retry`)} />
       </View>}
       {/* Uber keeps Cancel under the search animation: the bottom of the page is three screens away. */}
@@ -833,32 +808,44 @@ export default function OrderScreen() {
         {activeStatuses.includes(order.status) && <>
           <Row gap={8} style={{ marginBottom: 4 }}>
             {journeyState[order.status] === 'live' ? <Pulse color={statusTone[order.status].mark} size={8} />
-              : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusTone[order.status].mark }} />}{/* the state's colour, as on its badge; only live states pulse */}
+              : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusTone[order.status].mark }} />}
             <View style={{ flex: 1 }} accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'}>
-              <Txt variant="h2" numberOfLines={2}>{statusText(c, order, mine)}</Txt>
+              <Txt variant={codeLeads || etaLeads || mine && !goodsWithSupport && order.status !== 'on_hold' ? 'label' : 'h2'}>{statusText(c, order, mine, now)}</Txt>
             </View>
-            {eta && location && !location.stale && <Txt variant="display" numberOfLines={1} style={{ color: statusTone[order.status].mark, flexShrink: 0 }}>{etaChip(eta)}</Txt>}
           </Row>
-          {isCustomer && boardingPin && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && <Row gap={8} style={{ marginBottom: 6 }}>
-            <Ionicons name="key-outline" size={16} color={palette.olive} />
-            <Txt variant="caption" style={{ flex: 1 }}>{c.rideBoardingCode}</Txt>
-            <Txt variant="h2" selectable accessibilityLabel={`${c.rideBoardingCode} ${boardingPin.split('').join(' ')}`}>{boardingPin}</Txt>
-          </Row>}
+          {codeAtDoor && <View>{codes}</View>}
+          {showBoarding && boardingPin && <OrderCode digits={boardingPin} label={c.rideBoardingCode} hint={c.rideBoardingHint} selectable />}
+          {etaLeads && eta &&
+            <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} />}
+          {order.status === 'on_hold' && <>
+            {next && <Txt variant="caption">{next}</Txt>}
+            {order.exceptionReason && <Txt variant="caption" style={{ color: palette.warn }}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
+          </>}
+          {isWaiting && <View style={{ gap: 4 }}>
+            <GraceClock left={waitingLeft} extended={!!order.ride?.graceExtended} />
+            {isCustomer && order.ride?.graceExtended && waitingLeft > 0 && <Txt variant="caption">{c.rideGraceExtended}</Txt>}
+            {canExtend && <Button title={c.rideGraceExtend} icon="time-outline" variant="outline"
+              disabled={!!busy} loading={busy === 'grace'} onPress={() => act('grace', `/orders/${order.id}/ride/grace-extension`, { expectedAssignmentEpoch: order.recovery!.assignmentEpoch })} />}
+          </View>}
           {isCustomer && order.driverName && <Person title={c.yourDriver} name={order.driverName} phone={order.driverPhone}
           sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
           plate={order.driverPlate ?? undefined} approved />}
           {/* A driver's next stop leads the closed sheet, as in ride-hail driver apps: Open in Maps goes there, so the sheet names it (UI compare, 22 Nov). */}
           {/* Not on hold: the item is kept safe while support decides, so there is no stop to head for yet. */}
-          {mine && order.status !== 'on_hold' && !goodsWithSupport && (() => {
+          {mine && order.status !== 'on_hold' && !goodsWithSupport && !order.safetyHold && (() => {
             const toDropoff = order.status === 'in_transit'; // returning goes back to the sender
             const ride = order.service === 'ride';
             const label = order.status === 'returning' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : toDropoff ? (ride ? c.dropoff_ride : c.dropoff) : (ride ? c.pickup_ride : c.pickup);
-            return <NextStop label={label} place={(toDropoff ? to : from)[language]} note={toDropoff ? order.dropoffNote : order.pickupNote} dropoff={toDropoff} />;
+            return <NextStop label={label} place={(toDropoff ? to : from)[language]} note={toDropoff ? order.dropoffNote : order.pickupNote}
+              dropoff={toDropoff} onNavigate={navigate} />;
           })()}
+          {mine && !goodsWithSupport && (order.status === 'on_hold' || order.safetyHold) && <ListRow label={c.navigate} icon="navigate-outline" onPress={navigate} />}
+          {mine && !goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
           {mine && !!order.contact && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} />}
         </>}
       </View>}
-      footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && activeStatuses.includes(order.status) ? <BoundedFooter><View style={{ gap: 8 }}>
+      footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <View style={{ gap: 8 }}>
+        <ScrollView style={{ flexGrow: 0, maxHeight: windowHeight * 0.25 }} keyboardShouldPersistTaps="handled">
         {order.shop && order.status === 'in_transit' && !order.safetyHold && <SealToggles order={order} value={seals} onChange={setSeals} />}
         {doorStep && <>
           <Field label={fill(c.doorCollected, { p: money(dueCents / 100) })} icon="cash-outline" value={doorText} keyboardType="decimal-pad" maxLength={10}
@@ -881,6 +868,7 @@ export default function OrderScreen() {
         {rideAction === 'arrive' && !order.safetyHold && <Txt variant="caption">{c.rideArrivalHint}</Txt>}
         {parcelFarKm !== null && !order.safetyHold && <Txt variant="caption">{farFill(c.parcelPickupFar, c.parcelPickupFarCity)}</Txt>}
         {rideAction === 'locked' && <ErrorText>{c.rideBoardingLocked}</ErrorText>}{/* announced when it appears; the locked button repeats nothing */}
+        </ScrollView>
         {advanceShown && <Button title={rideAction === 'arrive' ? c.rideArrive : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
           : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
           icon="arrow-forward-circle-outline" variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
@@ -888,22 +876,11 @@ export default function OrderScreen() {
           onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`)
             : parcelFarKm !== null ? confirm(farFill(c.parcelPickupFarConfirm, c.parcelPickupFarCityConfirm), () => act('advance', `/orders/${order.id}/advance`, { code }), c.continue, c.no)
             : act('advance', `/orders/${order.id}/advance`, { code })} />}
-        {order.service === 'ride' && order.status === 'in_transit' && !order.safetyHold && <Button title={c.rideNoCode} variant="ghost" size="sm" disabled={!!busy}
-          onPress={() => confirm(c.rideNoCodeConfirm, () => act('advance', `/orders/${order.id}/advance`, { noCode: true }), c.rideNoCodeAction, c.no)} />}
-        {rideNoShow && <Button title={c.rideNoShow} variant="outline" disabled={!!busy} loading={busy === 'no-show'}
-          onPress={() => confirm(c.rideNoShowConfirm, () => act('no-show', `/orders/${order.id}/ride/no-show`,
-            { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { void work.reload(); }), c.rideNoShow, c.no)} />}
-        {!goodsWithSupport && <Button title={c.navigate} icon="navigate-outline" variant="soft" onPress={() => {
-          const toDropoff = order.status === 'in_transit' || order.status === 'on_hold'; // returning goes back to the sender
-          openMaps(toDropoff ? order.dropoffPoint ?? null : order.pickupPoint, (toDropoff ? to : from)[language], toDropoff ? order.dropoffNote : order.pickupNote, c.mapsRegion)
-            .catch(() => setActionError(c.mapUnavailable));
-        }} />}
-        {!goodsWithSupport && !(order.status === 'in_transit' || order.status === 'on_hold' ? order.dropoffPoint : order.pickupPoint) && <Txt center variant="caption">{c.navigateLandmark}</Txt>}
-      </View></BoundedFooter> : undefined}>
+      </View> : undefined}>
       {body}
     </MapSheet>
   </View>;
-  return <Screen onRefresh={reload}>
+  return <Screen onRefresh={reload} footer={repeat}>
     <Header title={orderCode(order.id)} subtitle={`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`} back right={helpButton} />
     {/* on its own line: beside the title, a long status left the order number no room on narrow screens and at large text */}
     {order.status === 'completed' || finding || activeStatuses.includes(order.status) ? null
@@ -916,10 +893,9 @@ export default function OrderScreen() {
 
 // Uber-style safety toolkit: emergency numbers work without Wind's server; a report reaches Wind's safety team.
 const emergency = [['police', '100', 'shield-outline'], ['ambulance', '101', 'medkit-outline'], ['civilDefence', '102', 'flame-outline']] as const;
-function Safety({ order, driver, onChange }: { order: Order; driver: boolean; onChange: (order: Order) => void }) {
+function Safety({ order, driver, onChange, open, onClose }: { order: Order; driver: boolean; onChange: (order: Order) => void; open: boolean; onClose: () => void }) {
   const { palette } = useTheme();
   const { c, err } = useCopy();
-  const [open, setOpen] = useState(order.safetyReport?.status === 'open');
   // only a ride passenger sits through the driving; nothing is preselected but the neutral "other"
   const kinds = order.service === 'ride' && !driver ? safetyKinds : safetyKinds.filter(key => key !== 'unsafe_driving');
   const [kind, setKind] = useState<SafetyKind>('other');
@@ -935,12 +911,12 @@ function Safety({ order, driver, onChange }: { order: Order; driver: boolean; on
     }
     catch (e) { haptic.error(); setFailure(err(e)); } finally { setBusy(false); }
   }
-  if (!open) return <Button title={c.safety} icon="shield-checkmark-outline" variant="outline" onPress={() => setOpen(true)} />;
+  if (!open) return null;
   return <Card tone="warn">
     <Row gap={8} style={{ marginBottom: 4 }}>
       <Ionicons name="shield-checkmark" size={22} color={palette.warn} />
       <Txt variant="title" style={{ flex: 1 }}>{c.safety}</Txt>
-      <IconButton icon="close" label={c.close} onPress={() => setOpen(false)} />
+      <IconButton icon="close" label={c.close} onPress={onClose} />
     </Row>
     <Txt variant="caption" style={{ marginBottom: 10 }}>{c.safetyEmergencyHint}</Txt>
     <View style={{ gap: 8, marginBottom: 14 }}>
@@ -1027,11 +1003,7 @@ function Chat({ orderId, canWrite, live }: { orderId: number; canWrite: boolean;
   const recent = (data ?? []).slice(-20);
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows
   if (!canWrite && !recent.length && !error && !mineUnsent.length) return null;
-  return <Card>
-    <Row gap={8} style={{ marginBottom: 8 }}>
-      <Ionicons name="chatbubbles-outline" size={20} color={palette.olive} />
-      <Txt variant="title" style={{ flex: 1 }}>{c.messages}</Txt>
-    </Row>
+  return <OrderSection label={c.messages} icon="chatbubbles-outline">
     {error && !data ? <ErrorText>{err(error)}</ErrorText> : recent.length === 0
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
@@ -1075,44 +1047,55 @@ function Chat({ orderId, canWrite, live }: { orderId: number; canWrite: boolean;
       </Row>
     </>}
     <ErrorText>{failure}</ErrorText>
-  </Card>;
+  </OrderSection>;
+}
+
+function OrderSection({ label, icon, children }: {
+  label: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
+}) {
+  const styles = useStyles();
+  const [expanded, setExpanded] = useState(false);
+  return <View style={styles.section}>
+    <ListRow label={label} icon={icon} expanded={expanded} onPress={() => setExpanded(!expanded)} />
+    {expanded && <View style={{ paddingBottom: 12 }}>{children}</View>}
+  </View>;
 }
 
 /** Where the driver goes next, marked like the route line (olive dot = pickup, clay square = drop-off). */
-function NextStop({ label, place, note, dropoff }: { label: string; place: string; note?: string; dropoff: boolean }) {
+function NextStop({ label, place, note, dropoff, onNavigate }: { label: string; place: string; note?: string; dropoff: boolean; onNavigate: () => void }) {
   const { palette } = useTheme();
-  return <View accessible accessibilityLabel={[label, place, note].filter(Boolean).join(', ')} style={{ marginBottom: 10 }}>
-    <Row gap={12} style={{ alignItems: 'flex-start' }}>
-      <View style={{ width: 44, alignItems: 'center', paddingTop: 5 }}>
-        <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />{/* RouteLine's dot and square */}
-      </View>
-      <View style={{ flex: 1 }}>
-        <Txt variant="micro">{label}</Txt>
-        <Txt variant="title" numberOfLines={1}>{place}</Txt>
-        {!!note && <Txt variant="caption" numberOfLines={2}>{note}</Txt>}
-      </View>
-    </Row>
-  </View>;
+  const { c } = useCopy();
+  const styles = useStyles();
+  return <Row gap={10} style={styles.infoRow}>
+    <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />
+    <View accessible accessibilityLabel={[label, place, note].filter(Boolean).join(', ')} style={{ flex: 1 }}>
+      <Txt variant="caption">{label}</Txt>
+      <Txt variant="h2">{place}</Txt>
+      {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
+    </View>
+    <IconButton icon="navigate-outline" label={c.navigate} onPress={onNavigate} />
+  </Row>;
 }
 
 function Person({ title, name, sub, plate, phone, approved }: { title: string; name: string; sub?: string; plate?: string; phone?: string | null; approved?: boolean }) {
   const { palette } = useTheme();
   const { c } = useCopy();
-  return <Row gap={12}>
-    <Avatar name={name} size={44} />
+  const styles = useStyles();
+  return <Row gap={10} style={styles.person}>
+    <Avatar name={name} size={36} />
     <View style={{ flex: 1 }}>
-      <Txt variant="micro">{title}</Txt>
-      <Txt variant="title" numberOfLines={1}>{name}</Txt>
+      <Txt variant="caption">{title}</Txt>
+      <Txt variant="title" numberOfLines={2}>{isolate(name)}</Txt>
       {!!sub && <Txt variant="caption">{sub}</Txt>}
       {/* the plate is what you match at the kerb: its own bold line, not buried in the caption */}
-      {!!plate && <Txt variant="label" style={{ marginTop: 2, letterSpacing: 1 }}>{plate}</Txt>}
+      {!!plate && <Txt variant="label" style={{ marginTop: 2, letterSpacing: 1 }}>{ltr(plate)}</Txt>}
       {/* Only an approved captain can take an order (pending accounts are refused by the server), so this states a real gate. */}
       {approved && <Row gap={4} style={{ marginTop: 4 }}>
         <Ionicons name="shield-checkmark" size={14} color={palette.olive} />
         <Txt variant="micro" style={{ color: palette.olive }}>{c.driverApproved}</Txt>
       </Row>}
     </View>
-    {phone && <IconButton icon="call" tone="forest" label={`${c.call} ${name}`} onPress={() => Linking.openURL(`tel:${phone}`)} />}
+    {phone && <IconButton icon="call" label={`${c.call} ${isolate(name)}`} onPress={() => { void Linking.openURL(`tel:${phone}`); }} />}
   </Row>;
 }
 
@@ -1130,27 +1113,29 @@ function Detail({ label, value, strong }: { label: string; value: string; strong
 // The driver and the price are rated separately (SPEC-driver-offers.md), each once.
 function RateDriver({ order, onRate }: { order: Order; onRate: (body: { rating: number } | { priceRating: number }) => void }) {
   const { c } = useCopy();
-  return <Card tone="olive" style={{ marginTop: 4 }}>
-    <Txt variant="title" center>{order.rating ? c.thanksDriver : c.rateDriver}</Txt>
+  const styles = useStyles();
+  return <View style={styles.section}>
+    <Txt variant="label">{order.rating ? c.thanksDriver : c.rateDriver}</Txt>
     <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
       {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateDriver} on={n <= (order.rating ?? 0)} disabled={!!order.rating} onPress={() => onRate({ rating: n })} />)}
     </Row>
-    <Txt variant="title" center style={{ marginTop: 8 }}>{order.priceRating ? c.thanksPrice : c.ratePrice}</Txt>
+    <Txt variant="label" style={{ marginTop: 8 }}>{order.priceRating ? c.thanksPrice : c.ratePrice}</Txt>
     <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
       {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.ratePrice} on={n <= (order.priceRating ?? 0)} disabled={!!order.priceRating} onPress={() => onRate({ priceRating: n })} />)}
     </Row>
-  </Card>;
+  </View>;
 }
 
 // Drivers rate the customer once (SPEC-customer-rating.md); customers never see it.
 function RateCustomer({ order, onRate }: { order: Order; onRate: (n: number) => void }) {
   const { c } = useCopy();
-  return <Card tone="olive" style={{ marginTop: 4 }}>
-    <Txt variant="title" center>{order.customerRating ? c.thanks : c.rateCustomer}</Txt>
+  const styles = useStyles();
+  return <View style={styles.section}>
+    <Txt variant="label">{order.customerRating ? c.thanks : c.rateCustomer}</Txt>
     <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
       {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateCustomer} on={n <= (order.customerRating ?? 0)} disabled={!!order.customerRating} onPress={() => onRate(n)} />)}
     </Row>
-  </Card>;
+  </View>;
 }
 
 function IconStar({ n, label, on, disabled, onPress }: { n: number; label: string; on: boolean; disabled: boolean; onPress: () => void }) {
@@ -1160,11 +1145,21 @@ function IconStar({ n, label, on, disabled, onPress }: { n: number; label: strin
   </Pressable>;
 }
 
-// Each digit sits in a box that sizes itself and centres the Text, which carries no height: iOS ignores textAlignVertical,
-// so a fixed Text height clipped the digits at larger text sizes. The box grows with the font up to maxScale.
-function CodeDigit({ digit }: { digit: string }) {
+function OrderCode({ digits, label, hint, selectable }: { digits: string; label: string; hint: string; selectable?: boolean }) {
+  const { rtl } = useCopy();
   const styles = useStyles();
-  return <View style={styles.digit}><Text maxFontSizeMultiplier={maxScale} style={styles.digitText}>{digit}</Text></View>;
+  const spoken = `${label} ${digits.split('').join(' ')}`;
+  return <View style={styles.code}>
+    {selectable ? <Text selectable maxFontSizeMultiplier={maxScale} accessibilityLabel={spoken}
+      style={[styles.digitText, { alignSelf: rtl ? 'flex-end' : 'flex-start', letterSpacing: 5, writingDirection: 'ltr' }]}>{digits}</Text>
+      : <View style={[styles.codeDigits, { alignSelf: rtl ? 'flex-end' : 'flex-start' }]} accessible accessibilityLabel={spoken}>
+      {digits.split('').map((digit, i) => <View key={i} style={styles.digit}>
+        <Text maxFontSizeMultiplier={maxScale} style={styles.digitText}>{digit}</Text>
+      </View>)}
+    </View>}
+    <Txt variant="label">{label}</Txt>
+    <Txt variant="caption">{hint}</Txt>
+  </View>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
@@ -1175,9 +1170,13 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   progress: { gap: 4 },
   segment: { flex: 1, height: 5, borderRadius: 3, backgroundColor: palette.muted },
   divider: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },
-  code: { gap: 4, flexWrap: 'wrap' },
-  digit: { minWidth: 30, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2, borderRadius: 8, backgroundColor: palette.card, overflow: 'hidden' },
-  digitText: { fontSize: 22, fontFamily: headingFont.bold, color: palette.ink, textAlign: 'center' },
+  section: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 10 },
+  person: { paddingVertical: 8 },
+  infoRow: { paddingVertical: 8 },
+  code: { alignItems: 'stretch', gap: 4, paddingVertical: 8 },
+  codeDigits: { flexDirection: 'row', direction: 'ltr', gap: 4, flexWrap: 'wrap' },
+  digit: { minWidth: 36, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, borderRadius: 8, backgroundColor: palette.olivePale },
+  digitText: { fontSize: 24, lineHeight: 42, fontFamily: headingFont.bold, fontVariant: ['tabular-nums'], color: palette.ink, textAlign: 'center' },
   detail: { paddingVertical: 6, alignItems: 'flex-start', justifyContent: 'space-between' },
   bubble: { maxWidth: '85%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
   unsent: { backgroundColor: palette.olivePale, marginBottom: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.warn },

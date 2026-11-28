@@ -409,12 +409,15 @@ try {
   stage = 'chat and recipient';
   await button(customerPage, c.sheetExpand).click();
   await button(driverPage, c.sheetExpand).click();
+  await button(customerPage, c.messages).and(customerPage.locator('[aria-expanded="false"]')).click();
+  await button(driverPage, c.messages).and(driverPage.locator('[aria-expanded="false"]')).click();
   await field(customerPage, c.chatMessage).fill('Please use the shop entrance.');
   await button(customerPage, c.send).click();
   await driverPage.getByText('Please use the shop entrance.', { exact: true }).waitFor();
   await field(driverPage, c.chatMessage).fill('I am at the entrance.');
   await button(driverPage, c.send).click();
   await customerPage.getByText('I am at the entrance.', { exact: true }).waitFor();
+  await button(customerPage, c.trackingLink).and(customerPage.locator('[aria-expanded="false"]')).click();
   const shareResponse = customerPage.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/orders/${id}/share`) && r.request().method() === 'POST');
   await button(customerPage, c.shareTracking).click();
   const share = await (await shareResponse).json();
@@ -542,8 +545,10 @@ try {
   pass('a courier far from the pickup is warned and asked, and can still continue');
   await driverPage.unroute(farPath);
   await button(driverPage, c.sheetExpand).click(); // the problem form is on the open sheet, as for a real driver
+  const problemDisclosure = button(driverPage, c.reportProblem).and(driverPage.locator('[aria-expanded="false"]'));
+  await problemDisclosure.click();
   await field(driverPage, c.problemNote).fill('Recipient absent after contact attempts.');
-  await button(driverPage, c.reportProblem).click();
+  await button(driverPage, c.reportProblem).and(driverPage.locator(':not([aria-expanded])')).click();
   await atStatus(returnId, 'on_hold');
   await adminPage.goto(`${base}/order/${returnId}`);
   await button(adminPage, c.sheetExpand).click();
