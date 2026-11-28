@@ -1,5 +1,11 @@
 # CURRENT WORK — read me first
 
+**28 November, evening · Redesign, lower fares and steady maps are live (start here).** Lead: Claude Opus 5.5. The OpenAI session hit its usage limit and Claude took over; reviews used Claude Haiku 5.5 xhigh and Sonnet 5.5.
+- **Live:** release `20261128190420` = master `fa20946d` (PRs #126 hardening, #127 redesign, #128 fares and maps), with APK 1.1.9 vc51 on `/download/wind.apk`. A Tulkarm local parcel quotes ₪10 and an in-town ride ≈ ₪12 on the A53. [Runbook state](operations/deploy.md#production-host-from-21-november-2026-israel-central)
+- **Active branch:** `feat/pilot-hardening-1128` (worktree `C:\w\wind-harden`). It adds double-tap guards (including dispute credits), finance-only admin cash reads, sign-in limits before body reads, exact fare rounding, places contract checks, the seat price on shared-ride destination changes and a local-fare pin hint. It merges to master by PR; its client part reaches phones in the next APK. [Findings status](reviews/2026-11-28-findings-status.md)
+- **Worktrees:** 89 clean worktrees were removed (their branches and commits are kept), and 43 with uncommitted changes remain. The staged email-pilot work was saved as `backup/pilot-email-staged-20261128`. Inventory: `C:\w\wind-tools\worktree-inventory-1128.tsv`.
+- **Next:** [28 November checkpoint](PLAN-2026-11-26-CONTINUE.md#28-november-release-checkpoint).
+
 **27 November · Personal flow and pilot readiness.** Continue in the main checkout on `feature/pilot-personal-flow`, based on PR #122 at `c5951427`. The F0 launch record is `2e78bad7`. The approved ride-capacity fix is `fa66dfdb`. [Continuation plan](PLAN-2026-11-26-CONTINUE.md#27-november-pilot-checkpoint)
 
 1. Complete the F1 release performance comparison on the A53. The reviewed candidate passed the Arabic and English Ride, Send and Shop journeys on the signed QA APK at 200% with TalkBack enabled. Docker verified exact Shop address recovery after reload, visibility of expanded cards, focus exclusion for collapsed cards, and PostgreSQL persistence. [Measurement protocol](design/FLOWS-2026-11-26-one-app-profiles.md#7-speed-plan) · [Screen gallery](screens/README.md)
