@@ -94,8 +94,8 @@ assert.match(book, /\(showFare \|\| pending \|\| quoteStatus\) && <View style=\{
 assert.match(book, /quoteWindow: \{ minHeight: (?:4[89]|[5-9]\d)/, 'the quote region keeps space as its state changes');
 assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !quoting && !quoteFailed && !!smart/, 'a loading or failed quote cannot supply the fare');
 assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
-assert.match(book, /footer=\{<>[\s\S]*?<BoundedFooter share=\{0\.3\}>[\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?<\/BoundedFooter>[\s\S]*?title=\{requestTitle\}/,
-  'the fare, cash terms and route sit directly above Request, which stays outside the scrolling part');
+assert.match(book, /footer=\{<>[\s\S]*?<BoundedFooter>[\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?title=\{requestTitle\}[\s\S]*?<\/BoundedFooter>/,
+  'the fare, cash terms and route precede Request in the same scroll area');
 const ar = copy.slice(copy.indexOf('const ar = {'), copy.indexOf('const en: Copy = {'));
 assert.match(ar, /swapDone: '[^']*[\u0600-\u06ff]/);
 for (const file of ['../src/app/(customer)/index.tsx', '../src/app/order/[id].tsx', '../src/driver-map.tsx']) {

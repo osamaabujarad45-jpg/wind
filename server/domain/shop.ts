@@ -89,11 +89,12 @@ export async function shopTables(db: Persistence) {
 }
 
 export async function pendingShopRequests(db: Persistence, ownerId: number, orderId?: number) {
+  const now = Date.now();
   const pending = (await db.one(`SELECT COUNT(*) AS count, MAX(s.order_id) AS newest FROM shop_orders s
     JOIN orders o ON o.id = s.order_id JOIN merchants m ON m.id = s.merchant_id
     WHERE m.owner_user_id = ? AND m.status = 'active' AND m.paused_new = 0
-      AND o.status = 'requested' AND s.merchant_state IS NULL AND s.accept_deadline > ?
-      ${orderId === undefined ? '' : 'AND s.order_id = ?'}`, ownerId, Date.now(), ...(orderId === undefined ? [] : [orderId])))!;
+      AND m.licence_expires_at > ? AND o.status = 'requested' AND s.merchant_state IS NULL AND s.accept_deadline > ?
+      ${orderId === undefined ? '' : 'AND s.order_id = ?'}`, ownerId, now, now, ...(orderId === undefined ? [] : [orderId])))!;
   return { count: Number(pending.count), newest: pending.newest == null ? null : Number(pending.newest) };
 }
 
@@ -312,7 +313,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!s) return null;
     const role = await roleOn(r, viewer);
     if (!role) return null;
-    const m = (await db.one('SELECT name, lat, lng FROM merchants WHERE id = ?', s.merchant_id))!;
+    const m = (await db.one('SELECT name, lat, lng, status, paused_new, licence_expires_at FROM merchants WHERE id = ?', s.merchant_id))!;
     const lines = await linesOf(r.id);
     const c = s.merchant_state === 'awaiting_approval' ? await db.one("SELECT * FROM shop_changes WHERE order_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", r.id) : null;
     const acceptanceOpen = role === 'merchant' && r.status === 'requested' && !s.merchant_state && !s.accept_extended;
@@ -331,6 +332,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
       merchantPoint: (role === 'customer' && s.merchant_state) || (role === 'driver' && viewer.id === r.driver_id) || role === 'merchant' || role === 'admin'
         ? { latitude: m.lat, longitude: m.lng } : null,
       state: s.merchant_state ?? null, acceptDeadline: Number(s.accept_deadline), acceptExtended: !!s.accept_extended,
+      ...(deps.profileModes && role === 'merchant' && r.status === 'requested' && !s.merchant_state &&
+        { shopAcceptUntil: m.status === 'active' && !m.paused_new ? Number(m.licence_expires_at) : 0 }),
       ...(acceptanceOpen && { acceptExtensionMinutes: (await settings()).shopAcceptMinutes }),
       prepMinutes: s.prep_minutes == null ? null : Number(s.prep_minutes), acceptedAt: s.accepted_at ?? null, readyAt: s.ready_at ?? null, handedOverAt: s.handed_over_at ?? null,
       goodsEstimateAgorot: Number(s.goods_estimate_agorot), goodsCapAgorot: Number(s.goods_cap_agorot), goodsAgorot: goods,

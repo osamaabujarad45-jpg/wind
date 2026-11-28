@@ -137,6 +137,13 @@ try {
   assert.equal(mine.dropoffPoint, null, "the shop does not get the customer's address");
   const pickupCode = mine.shop.pickupCode;
 
+  await persistence.atomic({ purpose: 'test' }, async () => {
+    const saved = await persistence.one('SELECT licence_expires_at FROM merchants WHERE id = ?', merchantId);
+    await persistence.run('UPDATE merchants SET licence_expires_at = ? WHERE id = ?', Date.now() - 1, merchantId);
+    assert.deepEqual(await pendingShopRequests(persistence, owner.user.id), { count: 0, newest: null }, 'expiry hides the badge before the sweep');
+    await persistence.run('UPDATE merchants SET licence_expires_at = ? WHERE id = ?', saved.licence_expires_at, merchantId);
+  });
+
   const rejectClock = Date.now;
   try {
     Date.now = () => order.shop.acceptDeadline + 1;

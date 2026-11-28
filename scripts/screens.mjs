@@ -1201,6 +1201,15 @@ if (!only || only.includes('booking-narrow')) {
       }, scale);
       await page.waitForTimeout(400);
     }
+    if (view.id.startsWith('book-') && view.service) {
+      const terms = page.getByText(t.noChangeBook, { exact: true }).first();
+      await terms.scrollIntoViewIfNeeded();
+      assert.ok(await terms.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).some(hit => hit === el || el.contains(hit));
+      }), where + ': the cash terms can be read before reaching Request');
+      await target.scrollIntoViewIfNeeded();
+    }
     await mapsReady(page, where);
     await page.screenshot({ path: join(narrowDir, `${view.id}-${language}-${Math.round(scale * 100)}.png`) });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

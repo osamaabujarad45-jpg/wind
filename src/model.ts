@@ -528,7 +528,7 @@ export type ShopChange = { id: number; lineId: number; kind: 'weight' | 'substit
   fromAgorot: number; toAgorot: number; goodsAfterAgorot: number; expiresAt: number; extended: boolean; extensionMinutes?: number };
 export type ShopView = {
   merchantId: number; merchantName: string; merchantPoint: Point | null; state: MerchantState | null;
-  acceptDeadline: number; acceptExtended: boolean; acceptExtensionMinutes?: number; prepMinutes: number | null; acceptedAt: number | null; readyAt: number | null; handedOverAt: number | null;
+  acceptDeadline: number; acceptExtended: boolean; shopAcceptUntil?: number; acceptExtensionMinutes?: number; prepMinutes: number | null; acceptedAt: number | null; readyAt: number | null; handedOverAt: number | null;
   goodsEstimateAgorot: number; goodsCapAgorot: number; goodsAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
   /** What the captain collects at the door now: goods so far plus both fees. */
   cashAgorot: number;

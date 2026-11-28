@@ -10,6 +10,7 @@ import { currentCart, replaceCart } from './shop-cart';
 import { newRequestId } from './booking';
 import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
+import { announce } from './announcements';
 import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, maxScale, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
 import { face } from './theme';
@@ -52,7 +53,8 @@ export function QtyControl({ item, qtyMilli, name, onChange }: { item: Pick<Merc
 }
 
 /** Remaining minutes and seconds, announced once a minute and at 60 s and 15 s (A11Y-08). */
-export function useCountdown(until: number | null, label: string, expired?: string, warning?: string) {
+export function useCountdown(until: number | null, label: string, expired?: string, warning?: string, refreshAt?: number) {
+  const [revision] = useState(apiSessionRevision);
   const [now, setNow] = useState(Date.now);
   useLayoutEffect(() => {
     if (until === null) return;
@@ -60,17 +62,19 @@ export function useCountdown(until: number | null, label: string, expired?: stri
     const tick = () => {
       const at = Date.now();
       setNow(at);
-      if (until > at) timer = setTimeout(tick, Math.min(1000, until - at));
+      if (until > at) timer = setTimeout(tick, Math.min(1000, until - at, refreshAt && refreshAt > at ? refreshAt - at : Infinity));
     };
     tick();
     return () => clearTimeout(timer);
-  }, [until]);
+  }, [until, refreshAt]);
   const left = until ? Math.max(0, Math.ceil((until - now) / 1000)) : 0;
   useEffect(() => {
-    if (!until || Platform.OS === 'web') return;
-    if (left > 0 && (left % 60 === 0 || left === 15)) AccessibilityInfo.announceForAccessibility(`${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${warning ? `. ${warning}` : ''}`);
-    else if (left === 0 && expired) AccessibilityInfo.announceForAccessibility(expired); // A11Y-08: say the timer acted, once
-  }, [left, until, label, expired, warning]);
+    if (!until) return;
+    if (left > 0 && (left % 60 === 0 || left === 15)) {
+      const time = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+      announce(label.includes('{t}') ? fill(label, { t: time }) : [label + ' ' + time, warning].filter(Boolean).join('. '), { revision });
+    } else if (left === 0 && expired) announce(expired, { revision });
+  }, [left, until, label, expired, warning, revision]);
   return { now, left, text: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` };
 }
 
@@ -79,7 +83,7 @@ export const shopAcceptDeadline = (order: Order | undefined) =>
 
 export function shopAcceptable(order: Order, now: number) {
   const deadline = shopAcceptDeadline(order);
-  return deadline !== null && deadline > now;
+  return deadline !== null && Math.min(deadline, order.shop?.shopAcceptUntil ?? Infinity) > now;
 }
 
 export function shopExtensionLabel(c: Record<string, string>, minutes?: number) {
@@ -123,7 +127,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   const s = order.shop!;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const consent = useCountdown(s.change?.expiresAt ?? null, c.shopConsentLeft, c.shopConsentExpired);
+  const consent = useCountdown(s.change?.expiresAt ?? null, c.shopConsentTimer, c.shopConsentExpired);
   async function act(key: string, path: string, body: object = {}) {
     if (busy) return;
     setBusy(key); setError('');
@@ -167,6 +171,9 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
         <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
         <Txt variant="display" style={{ writingDirection: 'ltr' }}>{money(change.goodsAfterAgorot / 100)}</Txt>
       </Row>
+      <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
+      {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
+      <Money label={c.shopCashAtDoor} value={money((change.goodsAfterAgorot + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
       <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
         <Txt variant="caption">{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
         <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>

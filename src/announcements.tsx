@@ -9,6 +9,7 @@ const listeners = new Set<() => void>();
 const queue: Notice[] = [];
 const delivered = new Set<string>();
 let current: Notice | undefined;
+let speaking: Notice | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let snapshot = '';
 
@@ -31,6 +32,15 @@ function readNext() {
   update('');
   // Give the browser two distinct updates, even when successive messages use identical words.
   timer = setTimeout(() => {
+    if (Platform.OS === 'ios' && next.revision === apiSessionRevision()) {
+      markDelivered(next.once);
+      // Only this notice crosses the native bridge. Later notices are still cancellable on account changes.
+      speaking = next;
+      AccessibilityInfo.announceForAccessibilityWithOptions(next.text, { queue: false });
+      // VoiceOver can be off or the system can omit a completion event.
+      timer = setTimeout(finishSpeech, Math.max(3000, next.text.length * 120));
+      return;
+    }
     if (next.revision === apiSessionRevision()) {
       markDelivered(next.once);
       // Distinguish the live region from the visible copy for text lookups and still read the same words.
@@ -41,12 +51,17 @@ function readNext() {
   }, 100);
 }
 
+function finishSpeech() {
+  clearTimeout(timer);
+  timer = current = speaking = undefined;
+  readNext();
+}
+
 export function announce(text: string, { revision = apiSessionRevision(), once }: { revision?: number; once?: string } = {}) {
   if (!text || revision !== apiSessionRevision() || once && delivered.has(once)) return;
-  if (Platform.OS !== 'web') {
+  if (Platform.OS !== 'web' && Platform.OS !== 'ios') {
     markDelivered(once);
-    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
-    else AccessibilityInfo.announceForAccessibility(text);
+    AccessibilityInfo.announceForAccessibility(text);
     return;
   }
   if (once && (current?.revision === revision && current.once === once || queue.some(n => n.revision === revision && n.once === once))) return;
@@ -65,14 +80,17 @@ export function useAnnouncement(text: string) {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
+  const speech = Platform.OS === 'ios' ? AccessibilityInfo.addEventListener('announcementFinished', event => {
+    if (speaking && speaking.text === event.announcement && speaking.revision === apiSessionRevision()) finishSpeech();
+  }) : undefined;
   const unsubscribeSession = subscribeApiSessionRevision(() => {
     clearTimeout(timer);
-    timer = current = undefined;
+    timer = current = speaking = undefined;
     queue.length = 0;
     update('');
   });
   readNext();
-  return () => { listeners.delete(listener); unsubscribeSession(); };
+  return () => { listeners.delete(listener); unsubscribeSession(); speech?.remove(); };
 }
 const getSnapshot = () => snapshot;
 const emptySnapshot = () => '';

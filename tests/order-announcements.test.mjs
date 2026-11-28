@@ -46,8 +46,10 @@ function harness(platform = 'web') {
     apiSessionRevision: () => revision,
     subscribeApiSessionRevision(listener) { sessionListeners.add(listener); return () => sessionListeners.delete(listener); },
   };
+  let finished;
   const screenReader = { announceForAccessibility: text => notices.push(text),
-    announceForAccessibilityWithOptions: (text, options) => { assert.equal(options.queue, true); notices.push(text); } };
+    announceForAccessibilityWithOptions: (text, options) => { assert.equal(options.queue, false); notices.push(text); },
+    addEventListener: (_, listener) => { finished = listener; return { remove() {} }; } };
   const modules = {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { View: 'View', Text: 'Text', Platform: { OS: platform }, AccessibilityInfo: screenReader, StyleSheet: { create: value => value } },
@@ -88,7 +90,7 @@ function harness(platform = 'web') {
   const site = regionState.slots[0].current;
   site.subscribe(() => { if (platform === 'web' && text()) notices.push(text()); });
   return {
-    ...root, ...observer, region, text, revision: bridge.apiSessionRevision, notices, requests,
+    ...root, ...observer, region, text, finish: announcement => finished({ announcement }), revision: bridge.apiSessionRevision, notices, requests,
     route(handler) { request = handler; },
     signOut() { revision++; for (const listener of sessionListeners) listener(); },
     observe(snapshot = order, viewer = customer) { render(orderState, () => observer.useOrderAnnouncements(snapshot, viewer, c)); },
@@ -208,12 +210,29 @@ test('switching to Shop while a Personal order stays mounted discards its pause 
   assert.match(source, /<OrderDetail key=\{[^\n]*accountProfile\?\.revision/, 'the detail mounts with a fresh read when the profile revision changes');
 });
 
+test('iOS keeps waiting messages in the current session until dispatch', () => {
+  const m = harness('ios');
+  m.announce('First');
+  m.announce('Private pending message');
+  m.tick(100);
+  assert.deepEqual(m.notices, ['First']);
+  m.signOut();
+  m.announce('First');
+  m.finish('First'); // the previous session's native completion arrives before this post
+  m.tick(100);
+  assert.deepEqual(m.notices, ['First', 'First']);
+  m.finish('First');
+  m.tick(60000);
+  assert.deepEqual(m.notices, ['First', 'First']);
+});
+
 test('a resolved-before-return receipt is new even when its kind and resolution match the previous report', async () => {
   const m = harness('ios');
   m.observe(report('resolved', 100));
   m.route((_path, body) => body ? loss() : Promise.resolve(report('resolved', 101)));
   assert.equal((await send(m, report('resolved', 100))).safetyReport.filedAt, 101);
   m.observe(report('resolved', 101));
+  m.tick(60000);
   assert.deepEqual(m.notices, Array(2).fill(`${c.safetyReported}. ${c.safetyResolved}`));
 });
 

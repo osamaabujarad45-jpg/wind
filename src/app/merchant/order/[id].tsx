@@ -8,7 +8,7 @@ import { api, useApi } from '../../../api';
 import { isolate, latinDigits, ltr, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
 import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, useCountdown } from '../../../shop-ui';
-import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
+import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
 import { useTheme } from '../../../theme-context';
 
 export default function MerchantOrder() {
@@ -22,21 +22,23 @@ export default function MerchantOrder() {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reject, setReject] = useState<(typeof merchantRejects)[number] | null>(null); // never pre-selected: the reason decides DLV-23 money
   const [busy, setBusy] = useState('');
-  const [actionError, setActionError] = useState('');
+  const [failure, setFailure] = useState<{ action: string; message: string } | null>(null);
+  const requestFailure = failure && ['accept', 'extend', 'reject'].includes(failure.action) ? failure : null;
+  const actionError = requestFailure ? undefined : failure?.message;
   const [editing, setEditing] = useState<number | null>(null);
   const [grams, setGrams] = useState('');
   const [substitute, setSubstitute] = useState<string>('');
   const [packing, setPacking] = useState<{ sealed: boolean; lineIds: number[] }[]>([{ sealed: true, lineIds: [] }]);
   const acceptDeadline = shopAcceptDeadline(order);
-  const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout);
+  const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout, order?.shop?.shopAcceptUntil);
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
   async function act(key: string, path: string, body: object = {}) {
     if (busy) return;
-    setBusy(key); setActionError('');
+    setBusy(key); setFailure(null);
     try { setData(await api<Order>(path, body)); setEditing(null); setGrams(''); setSubstitute(''); }
-    catch (e) { setActionError(err(e)); }
+    catch (e) { setFailure({ action: key, message: err(e) }); }
     finally { setBusy(''); }
   }
   const code = `W-${String(order.id).padStart(5, '0')}`;
@@ -49,6 +51,7 @@ export default function MerchantOrder() {
     : s.change ? c.merchantWaitingCustomer : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
   const requested = acceptDeadline !== null;
   const acceptable = shopAcceptable(order, clock.now);
+  const requestOpen = requested && clock.left > 0;
   const footer = s.state === 'accepted' && <>
     <Txt variant="label">{ltr(code)}</Txt>
     <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
@@ -64,8 +67,9 @@ export default function MerchantOrder() {
         ? fill(s.office.closed.action === 'collected' ? c.officeShopCollectedAt : c[`officeClosed_${s.office.closed.action}`], { t: time(s.office.closed.at) })
         : fill(c.officeUntil, { t: time(s.office.until) })}</Txt>
     </Card>}
-    {requested && <View style={{ marginBottom: 20, gap: 8 }}>
-      {!acceptable ? <><ErrorText>{actionError}</ErrorText><Txt>{c.shopAcceptExpired}</Txt></> : <>
+    {(requested || requestFailure?.action === 'extend' || requestFailure?.action === 'reject') && <View style={{ marginBottom: 20, gap: 8 }}>
+      {requested && !requestOpen && <Txt>{c.shopAcceptExpired}</Txt>}
+      {requestOpen &&
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <View style={{ flexGrow: 1, flexBasis: 136 }}>
             <Txt variant="caption">{c.merchantAcceptLeft}</Txt>
@@ -73,13 +77,18 @@ export default function MerchantOrder() {
           </View>
           {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="outline" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
-        </Row>
+        </Row>}
+      {requestFailure?.action === 'extend' && <ErrorText>{requestFailure.message}</ErrorText>}
+      {requestOpen && <>
         <Txt variant="caption">{c.merchantAcceptTimeout}</Txt>
+        {!acceptable && <Reason>{c.err_shop_paused}</Reason>}
         <Row style={{ marginTop: 8, flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <Txt variant="label" style={{ flexShrink: 1 }}>{c.merchantPrepMinutes}</Txt>
           <Stepper value={prep} min={5} max={120} step={5} label={c.merchantPrepMinutes} onChange={setPrep} />
         </Row>
-        <View style={{ borderTopWidth: 1, borderTopColor: palette.line }}>
+      </>}
+      {(requestOpen || requestFailure?.action === 'reject') && <View style={{ borderTopWidth: 1, borderTopColor: palette.line }}>
+        {requestOpen && <>
           <ListRow icon="close-outline" label={rejectOpen ? c.merchantRejectWhy : c.merchantReject} expanded={rejectOpen} onPress={() => setRejectOpen(!rejectOpen)} />
           {rejectOpen && <View style={{ gap: 8 }}>
             <Choices label={c.merchantRejectWhy} value={reject ?? ''} onChange={k => setReject(k || null)}
@@ -87,8 +96,9 @@ export default function MerchantOrder() {
             <Button title={c.merchantReject} variant="danger" loading={busy === 'reject'} disabled={!reject || !!busy} reason={reject ? undefined : c.merchantRejectChoose}
               onPress={() => reject && confirm(c.merchantRejectConfirm, () => act('reject', `/merchant/orders/${order.id}/reject`, { reason: reject }), c.merchantReject, c.cancel)} />
           </View>}
-        </View>
-      </>}
+        </>}
+        {requestFailure?.action === 'reject' && <ErrorText>{requestFailure.message}</ErrorText>}
+      </View>}
     </View>}
     {s.handoverException && s.state === 'preparing' && <Card tone="warn"><Txt>{fill(c.merchantFixHandover, { problem: c[`handover_${s.handoverException}`] })}</Txt></Card>}
     <View style={{ marginBottom: 20 }}>
@@ -141,10 +151,10 @@ export default function MerchantOrder() {
       </View>
     </View>}
     <View style={{ marginBottom: 16 }}><ShopLines order={order} totalsOnly /></View>
-    {acceptable && <View style={{ marginBottom: 16 }}>
-      <ErrorText>{actionError}</ErrorText>
-      <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
-        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />
+    {(acceptable || requestFailure?.action === 'accept') && <View style={{ marginBottom: 16 }}>
+      {requestFailure?.action === 'accept' && <ErrorText>{requestFailure.message}</ErrorText>}
+      {acceptable && <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
+        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />}
     </View>}
     {s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') && <Card tone="olive">
       <Txt variant="label">{c.merchantShowCode}</Txt>

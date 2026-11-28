@@ -26,7 +26,10 @@ export default function MerchantHome() {
   const orders = inbox.data?.orders;
   const [now, setNow] = useState(Date.now);
   useLayoutEffect(() => {
-    const deadlines = orders?.map(shopAcceptDeadline).filter(d => d !== null).sort((a, b) => a - b);
+    const deadlines = orders?.map(order => {
+      const end = shopAcceptDeadline(order);
+      return end === null ? null : Math.min(end, order.shop?.shopAcceptUntil ?? Infinity);
+    }).filter(d => d !== null).sort((a, b) => a - b);
     if (!deadlines?.length) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
