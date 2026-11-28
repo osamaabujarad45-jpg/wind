@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readOrder, readDriverReceipt, readPriceQuote } from '../src/wire-contracts.ts';
+import { readOrder, readDriverReceipt, readPriceQuote, validateApiResponse } from '../src/wire-contracts.ts';
 import { configureApi, request, ApiError } from '../src/api-client.ts';
 const order = { id: 1, customerId: 2, driverId: null, service: 'parcel', status: 'searching', pickupCity: 'ramallah', dropoffCity: 'nablus',
   price: 20, createdAt: 1, updatedAt: 1, pickupNote: '', dropoffNote: '' };
@@ -19,6 +19,23 @@ const quote = { price: 20, km: 1, minutes: 5, delayMinutes: 0, estimated: true, 
 assert.equal(readPriceQuote(quote).price, 20);
 assert.throws(() => readPriceQuote({ ...quote, quoteId: randomUUID(), currency: 'USD', quoteExpiresAt: 1, priceMinor: 2000, commissionMinor: 300 }));
 assert.throws(() => readPriceQuote({ ...quote, quoteId: randomUUID(), currency: 'ILS', quoteExpiresAt: 1, priceMinor: 2**54, commissionMinor: 300 }));
+const cases = [
+  ['/me/places', { saved: [], recent: [], shopDelivery: null }, { saved: [], recent: [{ city: 'nowhere' }] }],
+  ['/track/synthetic', { pickupCity: 'tulkarm', dropoffCity: 'tulkarm' }, { pickupCity: 'tulkarm', dropoffCity: 'nowhere' }],
+  ['/orders/1/destination/quote', { city: 'tulkarm' }, { city: 'nowhere' }, 'POST'],
+  ['/roads', [{ cities: ['tulkarm'] }], [{ cities: ['nowhere'] }]],
+  ['/shop/merchants', { town: 'tulkarm', merchants: [{ city: 'tulkarm' }] }, { town: 'tulkarm', merchants: [{ city: 'nowhere' }] }],
+  ['/shop/merchants/1', { merchant: { city: 'tulkarm' } }, { merchant: { city: 'nowhere' } }],
+  ['/orders/1/shop/again', { merchant: { city: 'tulkarm' } }, { merchant: { city: 'nowhere' } }, 'POST'],
+  ['/admin/merchants', { merchants: [{ city: 'tulkarm' }] }, { merchants: [{ city: 'nowhere' }] }],
+  ['/admin/shop/attention', { orders: [order] }, { orders: [{ ...order, dropoffCity: 'nowhere' }] }],
+];
+for (const [path, valid, invalid, method = 'GET'] of cases) {
+  const url = 'https://fixture.invalid/api' + path;
+  assert.doesNotThrow(() => validateApiResponse(url, valid, method, 0), path);
+  assert.throws(() => validateApiResponse(url, invalid, method, 0), /invalid_response/, path);
+}
+assert.throws(() => readOrder({ ...order, destinationChange: { city: 'nowhere' } }), /invalid_response/);
 const oldFetch = globalThis.fetch;
 try {
   configureApi('synthetic', () => {});

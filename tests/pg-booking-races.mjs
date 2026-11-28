@@ -143,8 +143,20 @@ try {
       return { status: response.status, data: await response.json() };
     };
     const body = { ...input({ phone: '0599769999' }), quotedPrice: 20, externalRef: randomUUID(), scheduledFor: Date.now() + 86_400_000 };
-    const seed = await partnerPost(body);
-    assert.equal(seed.status, 200, JSON.stringify(seed));
+    // Block both first-time inserts after they have seen an empty users table for this phone.
+    await lock.query('BEGIN');
+    await lock.query('LOCK TABLE users IN SHARE MODE');
+    const firstBookings = Promise.all([partnerPost(body), partnerPost({ ...body, externalRef: randomUUID() })]);
+    try {
+      const deadline = Date.now() + 4000;
+      while (Number((await pg.database.one("SELECT count(*) n FROM pg_locks WHERE relation = 'users'::regclass AND mode = 'RowExclusiveLock' AND NOT granted")).n) < 2) {
+        assert.ok(Date.now() < deadline, 'Barrier timeout: both partner account inserts');
+        await delay(10);
+      }
+    } finally { await lock.query('COMMIT'); }
+    const firstResults = await firstBookings;
+    assert.deepEqual(firstResults.map(r => r.status), [200, 200], JSON.stringify(firstResults));
+    assert.notEqual(firstResults[0].data.id, firstResults[1].data.id);
     const owner = await pg.database.one("SELECT id FROM users WHERE phone='partner:souq'");
     const current = { ...body, scheduledFor: null, externalRef: randomUUID() };
     await hold(owner.id);

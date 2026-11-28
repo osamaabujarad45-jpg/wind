@@ -67,7 +67,7 @@ process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}/`;
 process.env.OSRM_TIMEOUT_MS = '3000'; // The fixture's health contract must not inherit operator timeout settings.
 const dir = mkdtempSync(join(tmpdir(), 'wind-route-'));
 process.env.DB_PATH = join(dir, 'test.db');
-process.env.WIND_ENABLED_SERVICES = 'parcel';
+process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
 const { shutdown, server, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
@@ -96,6 +96,11 @@ try {
   await call('/route?from=31.90383,35.20344&to=32.2211,35.2544', { token: customer.token });
   assert.equal(calls, 1, 'a fix a few metres away reuses the cached route');
   assert.match(lastUrl, /overview=full&geometries=geojson&steps=true&alternatives=3$/, 'full geometry (simplified lines cut corners) and alternatives');
+  const ride = await call('/price', { token: customer.token, body: { service: 'ride', pickupCity: 'ramallah', dropoffCity: 'nablus',
+    pickupPoint: { latitude: 31.90381, longitude: 35.20341 }, dropoffPoint: { latitude: 32.2211, longitude: 35.2544 },
+    option: '1', scheduledFor: Date.UTC(2026, 10, 28, 10) } });
+  assert.deepEqual([ride.km, ride.price, ride.estimated], [61.2, 65, false], 'the reduced ride tariff uses kilometres from OSRM');
+  assert.equal(calls, 1, 'the quote prices the same route as the map');
   // A via point is passed through: the driver's banner must not say "arrive" there.
   mode = 'legs';
   const viaSteps = (await call('/route?from=31.71,35.21&to=32.21,35.25&steps=1', { token: customer.token })).steps;

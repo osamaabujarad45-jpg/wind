@@ -13,8 +13,8 @@
     "defaults": {
       "parcelPrice": 20,
       "parcelLarge": 10,
-      "rideBase": 15,
-      "ridePerKm": 1.1,
+      "rideBase": 10,
+      "ridePerKm": 0.9,
       "freightBase": 70,
       "freightPerKm": 2.5,
       "freightLarge": 50,

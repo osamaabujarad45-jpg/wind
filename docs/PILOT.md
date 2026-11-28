@@ -7,8 +7,8 @@ Production: <https://20.217.202.98.sslip.io>. Install page for everyone: <https:
 
 ## Before the first invite
 
-1. Sign in on the admin account and open **Settings**: check the ride price (base and per km), the shared seat discount
-   (70% off the private fare per seat by default), the ₪20 parcel price and the commission.
+1. In **Settings**, check the ride tariff (₪10 base and ₪0.90 per road kilometre by default), the shared-seat discount
+   (70% off the private fare per seat by default), the intercity parcel fare and the commission.
 2. Do one real trip of each kind yourself: a ride with one driver, a parcel, and a shop order from a shop you signed.
 3. Keep a simple record of cash handed over, on paper or in WhatsApp. Backups run every hour and are copied off the server.
 
@@ -34,12 +34,14 @@ screen then shows riders and parcels **along the way** (Anabta, Nablus, Salfit�
 take several shared riders and parcels at once while the car has seats (a car 4, a motorcycle 1). A private ride, a load or
 a shop order is taken alone.
 
-**Parcel.** Fixed price; the sender gives the delivery code to the recipient, who gives it to the driver.
+**Parcel.** ₪10 with both stops pinned in one city, including Tulkarm. The intercity default is ₪20, or ₪30 for a large parcel.
+The sender gives the delivery code to the recipient, who gives it to the driver.
 
 **Shop and restaurant orders (Tulkarm).** A shop owner signs up as a customer, opens **Account → My shop** (محلي) and
 applies (category: restaurant, grocery, bakery or everyday goods). You approve it in **Admin → Approvals**, then set its terms
 in **Admin → Shops**. The owner adds items and prices in merchant mode, accepts each order with a preparation time and marks it
-ready; a captain collects it with the shop's pickup code and the customer pays cash at the door.
+ready. A captain collects it with the shop's pickup code and the customer pays cash at the door. New shops default to ₪10
+for local delivery with no additional service fee. Admin can review the shop's terms before opening it.
 
 ## Drivers
 

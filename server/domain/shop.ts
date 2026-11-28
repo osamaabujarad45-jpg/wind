@@ -14,7 +14,7 @@ import { needStaff, staffActor } from './ops.ts';
 import { officeState, returnCustody } from './office.ts';
 import {
   adminShopCancels, goodsCapFor, handoverExceptions, isCity, lineAgorot, merchantRejects, shopCategories, shopExceptionReasons, shopPolicies,
-  varianceAllowed, doorCashMaxCents, latinDigits,
+  varianceAllowed, doorCashMaxCents, latinDigits, IN_CITY_DELIVERY_FARE, servedCity,
   type CityId, type HandoverException, type Merchant, type MerchantItem, type MerchantState, type Order, type Point, type Role,
   type Settings, type ShopCancelReason, type ShopChange, type ShopFault, type ShopLine, type ShopPolicy, type ShopView, type User, type VarianceReason,
 } from '../../src/model.ts';
@@ -134,11 +134,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
   };
   const hoursOf = (merchantId: number) => db.all('SELECT weekday, open_min, close_min FROM merchant_hours WHERE merchant_id = ? ORDER BY weekday, open_min', merchantId);
   const licenceValid = (m: Row, now = Date.now()) => Number(m.licence_expires_at) > now;
+  const merchantPoint = (m: Row): Point => ({ latitude: Number(m.lat), longitude: Number(m.lng) });
   async function merchantView(m: Row, operator = false, owner = false): Promise<Merchant> {
     const hours = await hoursOf(m.id);
     const stocked = !deps.profileModes || !!await db.one('SELECT 1 FROM merchant_items WHERE merchant_id = ? AND available = 1 LIMIT 1', m.id);
-    return { id: Number(m.id), name: m.name, category: m.category, city: m.city, point: { latitude: m.lat, longitude: m.lng }, phone: m.phone ?? null,
-      status: m.status, pausedNew: !!m.paused_new, open: stocked && m.status === 'active' && !m.paused_new && licenceValid(m) && openAt(hours as never, Date.now()),
+    const point = merchantPoint(m);
+    return { id: Number(m.id), name: m.name, category: m.category, city: m.city, point, phone: m.phone ?? null,
+      status: m.status, pausedNew: !!m.paused_new,
+      open: stocked && m.status === 'active' && !m.paused_new && servedCity(point) === m.city && licenceValid(m) && openAt(hours as never, Date.now()),
       minOrderAgorot: Number(m.min_order_agorot), deliveryFeeAgorot: Number(m.delivery_fee_agorot), serviceFeeAgorot: Number(m.service_fee_agorot),
       prepMinutes: Number(m.prep_minutes),
       hours: hours.map(h => ({ weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min) })),
@@ -174,6 +177,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const category = shopCategories.includes(body.category) ? body.category : fail(409, 'category_closed');
     if (!isCity(body.city)) fail(400, 'invalid_city');
     const point = bookedPoint(body.point, body.city) ?? fail(400, 'invalid_input');
+    if (servedCity(point) !== body.city) fail(409, 'shop_town_closed');
     const phone = normalizePhone(String(body.phone ?? '')) ?? fail(400, 'invalid_phone');
     const licenceNo = text(body.licenceNo, 60);
     const expires = Number.isSafeInteger(body.licenceExpiresAt) && body.licenceExpiresAt > Date.now() ? body.licenceExpiresAt as number : fail(400, 'invalid_input');
@@ -182,7 +186,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const id = Number((await db.run(`INSERT INTO merchants (owner_user_id, name, category, city, lat, lng, phone, status, paused_new, min_order_agorot,
         delivery_fee_agorot, service_fee_agorot, commission_bps, prep_minutes, licence_no, licence_expires_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, user.id, text(body.name, 80), category, body.city, point.latitude, point.longitude,
-        phone, deps.profileModes ? 1 : 0, 3000, 1000, 200, 1000, 20, licenceNo, expires, now, now)).lastInsertRowid);
+        phone, deps.profileModes ? 1 : 0, 3000, IN_CITY_DELIVERY_FARE * 100, 0, 1000, 20, licenceNo, expires, now, now)).lastInsertRowid);
       const hours = hoursInput(body.hours);
       if (hours) await saveHours(id, hours);
       await push(await adminIds(), 'attention', 0, '/admin/merchants');
@@ -391,6 +395,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     // One town per order: the captain drives inside it, which also keeps bicycles in their town (§2.3).
     if (body.dropoffCity !== m.city) fail(409, 'shop_town_closed');
     const dropoff = bookedPoint(body.dropoffPoint, m.city) ?? fail(400, 'invalid_input');
+    if (servedCity(dropoff) !== m.city || servedCity(merchantPoint(m)) !== m.city) fail(409, 'shop_town_closed');
     if (Math.abs(dropoff.latitude - m.lat) < 0.0004 && Math.abs(dropoff.longitude - m.lng) < 0.0004) fail(400, 'same_place');
     const contact = normalizePhone(String(body.contact ?? '')) ?? fail(400, 'invalid_phone');
     if (await cashPaused(user.id, now)) fail(409, 'shop_cash_paused');

@@ -642,7 +642,8 @@ function BookForm() {
   const pickupTitle = !pickupChosen ? '' : located ? c.pickupHere : pickupNote.trim() || city(pickupCity)[language];
   const dropoffTitle = !dropoffChosen ? '' : dropoffNote.trim() || city(dropoffCity)[language];
   const estimate = (s: Service) => s === service ? (smart && !quoting ? smart.price : null)
-    : preview ? smartPrice(settings, { service: s, option: optionsFor(s)[0], km: preview.km, minutes: preview.minutes, delayMinutes: 0, at: slotBucket.at, plus }) : null;
+    : preview ? smartPrice(settings, { service: s, option: optionsFor(s)[0], pickupCity, dropoffCity, pickupPoint, dropoffPoint,
+      km: preview.km, minutes: preview.minutes, delayMinutes: 0, at: slotBucket.at, plus }) : null;
   const minutes = quoteEta ?? (preview ? [preview.minutes, preview.minutes] as [number, number] : null);
   const swapStops = () => { // the landmark belongs to its place, so it travels with it
     haptic.tap(); setPickupCity(dropoffCity); setDropoffCity(pickupCity); setPickupPoint(dropoffPoint); setDropoffPoint(pickupPoint);
@@ -857,12 +858,12 @@ function BookForm() {
             <Txt variant="title">{quoting ? c.quote_calculating : quoteFailed ? '—' : smart ? money(smart.price) : c.quote_calculating}</Txt>
           </View>
         </Row>
-        {smart?.standard
-          ? <Txt variant="caption" style={{ marginTop: 6 }}>{c.standardParcelHint}</Txt>
-          : <>
-            {!!reasons && <Txt variant="caption" style={{ marginTop: 6 }}>{reasons}</Txt>}
-            {!quoteFailed && <Txt variant="caption" style={{ marginTop: 4 }}>{c.offersHint}</Txt>}
-          </>}
+        {smart?.standard && pickupCity === dropoffCity && (!pickupPoint || !dropoffPoint) &&
+          <Txt variant="caption" style={{ marginTop: 6 }}>{c.standardParcelHint}</Txt>}
+        {!smart?.standard && <>
+          {!!reasons && <Txt variant="caption" style={{ marginTop: 6 }}>{reasons}</Txt>}
+          {!quoteFailed && <Txt variant="caption" style={{ marginTop: 4 }}>{c.offersHint}</Txt>}
+        </>}
         {smart?.estimated && !quoting && <Txt variant="caption" style={{ marginTop: 6 }}>{c.destinationEstimated}</Txt>}
       </Card>}
 

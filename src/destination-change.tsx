@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import { api } from './api';
+import { deadlineSeconds } from './api-clock';
 import { cities, city, servedCity, type CityId, type DestinationChange, type Order, type Point } from './model';
 import PinSheet from './pin-sheet';
 import { canPin } from './route-map';
@@ -21,7 +22,7 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
   const [error, setError] = useState('');
   const pending = order.destinationChange;
   const change = pending ?? preview?.quote;
-  const expired = !!change && change.expiresAt <= now;
+  const expired = !!change && deadlineSeconds(change.expiresAt, undefined, now) === 0;
   const stale = !!preview && preview.updatedAt !== order.updatedAt;
   const endpoint = `/orders/${order.id}/destination`;
 

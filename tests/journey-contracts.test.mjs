@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { etaProjection, fareAmounts, acceptedFareChange, validFareChange, offerFailure } from '../server/domain/journey.ts';
 import { readEta, readJourney } from '../src/wire-contracts.ts';
-import { deadlineSeconds, noteResponseClock } from '../src/api-clock.ts';
+import { deadlineSeconds, noteResponseClock, noteServerDate } from '../src/api-clock.ts';
 const eta = etaProjection(120, 1000, 31000, 1001);
 assert.deepEqual([eta.minSeconds,eta.maxSeconds,eta.accuracy], [120,300,'unknown']);
 assert.equal(etaProjection(120,1000,31000,31000), undefined, 'exact validity boundary expires');
@@ -17,6 +17,14 @@ assert.equal(deadlineSeconds(31000,eta,-9999999999,30500),0,'wall clock cannot e
 const jobClock = { serverTime: 1001 };
 noteResponseClock({ jobs: [{ journey: jobClock }] },100,500);
 assert.equal(deadlineSeconds(31000,jobClock,-9999999999,30500),0,'paginated cards retain monotonic validity too');
+const serverNow = Date.UTC(2026, 10, 28, 12);
+for (const skew of [-120_000, 120_000]) {
+  const deviceNow = serverNow + skew;
+  noteServerDate(new Date(serverNow).toUTCString(), deviceNow);
+  assert.equal(deadlineSeconds(serverNow + 30_000, undefined, deviceNow), 30);
+  assert.equal(deadlineSeconds(serverNow + 30_000, undefined, deviceNow + 30_000), 0);
+}
+noteServerDate(new Date(serverNow).toUTCString(), serverNow);
 assert.deepEqual(fareAmounts(20,5),{grossMinor:2000,discountMinor:500,dueMinor:1500});
 for(const args of [[1,2],[-1,0],[Infinity,0],[Number.MAX_SAFE_INTEGER,0]]) assert.throws(()=>fareAmounts(...args));
 const change=acceptedFareChange('11111111-1111-4111-8111-111111111111',1000,fareAmounts(20,5),fareAmounts(20,10));
