@@ -966,8 +966,7 @@ function Chat({ orderId, canWrite, live }: { orderId: number; canWrite: boolean;
     // Every new message from the other side, in order and as one announcement (Android cuts a reading short with the next).
     const since = seen.current;
     const fresh = since === null ? [] : data!.filter(m => m.id > since && !m.mine);
-    if (fresh.length) announce(fresh.map(m => `${c[m.role]}: ${m.body}`).join('
-'), { revision });
+    if (fresh.length) announce(fresh.map(m => `${c[m.role]}: ${m.body}`).join('. '), { revision });
     seen.current = last.id;
   }, [data, c, revision]);
   const [draft, setDraft] = useState('');
