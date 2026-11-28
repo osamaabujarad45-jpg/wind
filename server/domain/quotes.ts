@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { evaluateRoutingEvidence, type EvidenceQuality, type RevisionMetadata, type DirectedCrossing } from './routing-policy.ts';
 import type { DeclaredScopeInput } from './resource-scope.ts';
-import type { ParcelPriority } from '../../src/model.ts';
+import { IN_CITY_DELIVERY_FARE, SERVICE_KM, type ParcelPriority } from '../../src/model.ts';
 
 const QUOTE_TTL_MS = 120_000;
 
@@ -18,6 +18,12 @@ function canonical(value: any): any {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])]));
   return value;
+}
+
+export function tariffSnapshotFor(settings: Record<string, unknown>, service: string) {
+  return service === 'parcel' ? { ...settings, localParcel: {
+    fareILS: IN_CITY_DELIVERY_FARE, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: SERVICE_KM,
+  } } : settings;
 }
 
 export function tariffVersionFor(settings: Record<string, unknown>): string {

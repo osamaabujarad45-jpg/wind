@@ -55,7 +55,8 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
 { // Strict review 8 Nov: the canvas must describe the actual mode, not assume a keyboard or pin placement everywhere.
   assert.doesNotMatch(page, /arrow keys|مفاتيح الأسهم/, 'map canvas label assumes a keyboard');
   assert.match(page, /const canvasLabel = \(\) =>[\s\S]*?!pinning\(\)/, 'canvas label is mode-aware');
-  assert.match(page, /drawnMode = state\.mode;[\s\S]{0,80}canvasLabel\(\);/, 'canvas label follows mode changes');
+  const modeChange = page.slice(page.indexOf('function applyMode()'), page.indexOf("map.once('style.load'"));
+  assert.match(modeChange, /drawnMode = state\.mode;[\s\S]*?canvasLabel\(\);\s*if \(free\(\)\)/, 'both modes refresh the canvas label before their camera updates');
   assert.match(page, /baseTileLoaded = window\.windBaseTile = true/, 'capture readiness requires a real basemap tile');
   assert.match(page, /e\.tile\?\.state === 'errored'\) window\.windTileFailed = true/, 'a later tile error invalidates earlier success');
 }
@@ -75,6 +76,29 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   handlers.sourcedata(tile('errored'));
   handlers.resize();
   assert.equal(context.window.windTileFailed, false, 'resize also starts a new tile verdict');
+}
+{ // A driver update can cache the new DOM width using the old camera before the resize event.
+  const start = page.indexOf("map.on('resize', () => {"), end = page.indexOf('map.resize();', start);
+  let resize;
+  const fits = [];
+  const context = { state: { mode: 'route', driver: {} }, moved: false, sizeStopLabels() {},
+    map: { on: (_, callback) => { resize = callback; } },
+    previousOverview: null, drawnDriver: '', width: 760, cameraWidth: 760,
+    drawDriver() {
+      if (context.drawnDriver === context.width) return;
+      context.drawnDriver = context.width;
+      if (context.previousOverview !== context.width) fits.push(context.cameraWidth);
+      context.previousOverview = context.width;
+    } };
+  runInNewContext(page.slice(start, end), context);
+  context.width = 360;
+  context.drawDriver();
+  context.cameraWidth = 360;
+  resize();
+  assert.deepEqual(fits, [760, 360], 'the resize handler refits using the updated camera dimensions');
+  context.moved = true;
+  resize();
+  assert.deepEqual(fits, [760, 360], 'resizing after a manual pan leaves the camera under user control');
 }
 { // Blank maps and unquoted forms are failed captures, never release evidence.
   const screens = readFileSync(new URL('../scripts/screens.mjs', import.meta.url), 'utf8');

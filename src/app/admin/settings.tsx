@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { AdminActions, AdminFields, AdminLine, AdminStatus } from '../../admin-layout';
 import { api, useApi } from '../../api';
-import { fractionSettings, invalidSetting, typedNumber, type Settings, defaultSettings } from '../../model';
+import { fractionSettings, invalidSetting, tariffNumber, type Settings, defaultSettings } from '../../model';
 import { PasswordCard, useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { Button, Choices, confirm, ErrorText, Field, fill, haptic, Header, IconButton, ListGroup, Loading, Row, Screen, Txt, useCopy } from '../../ui';
@@ -129,7 +129,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     setMessage('');
     // Catch it on the screen that can name the field, instead of letting the server
     // store a 0 or a mistyped 2000 that only shows up on the next customer's quote.
-    const numbers = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim() ? typedNumber(v) : NaN]));
+    const numbers = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, tariffNumber(value)]));
     const invalid = invalidSetting(numbers);
     if (invalid) {
       haptic.error();
@@ -159,7 +159,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
       <Txt variant="h2" header>{c[group.title]}</Txt>
       {group.title === 'discounts' && <Txt variant="caption" style={{ marginBottom: 10 }}>{c.percentNote}</Txt>}
       <AdminFields>{group.keys.filter(key => (key !== 'pickupPayPerKm' || payrollAvailable) && (key !== 'sharedDiscount' || !!me?.capabilities?.pooling)).map(key => <Field key={key} keyboardType="decimal-pad" disabled={busy}
-        label={`${c[`set_${key}`]}${fractionSettings.includes(key) ? ` (${Math.round(typedNumber(values[key]) * 100) || 0}%)` : unitless(key) ? '' : ' ₪'}`}
+        label={`${c[`set_${key}`]}${fractionSettings.includes(key) ? ` (${Math.round(tariffNumber(values[key]) * 100) || 0}%)` : unitless(key) ? '' : ' ₪'}`}
         error={bad === key ? fill(c.set_invalid, { field: c[`set_${key}`] }) : undefined}
         value={values[key]} onChangeText={text => { setValues(v => ({ ...v, [key]: text })); touchedRef.current = { ...touchedRef.current, [key]: true }; setTouched(touchedRef.current); setMessage(''); if (bad === key) setBad(''); }} />)}</AdminFields>
     </AdminLine>)}
@@ -199,7 +199,7 @@ function Promos() {
   async function create() {
     setBusy(true); setError(''); setStopError(null); setMessage('');
     try {
-      await api('/admin/promos', { code: form.code.trim(), amount: typedNumber(form.amount), maxUses: typedNumber(form.maxUses), days: typedNumber(form.days), firstOrderOnly: form.firstOrderOnly });
+      await api('/admin/promos', { code: form.code.trim(), amount: tariffNumber(form.amount), maxUses: tariffNumber(form.maxUses), days: tariffNumber(form.days), firstOrderOnly: form.firstOrderOnly });
       haptic.success(); setForm(blank); setMessage(c.promoCreated); reload();
     } catch (e) { haptic.error(); setError(err(e)); } finally { setBusy(false); }
   }

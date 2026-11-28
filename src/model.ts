@@ -138,14 +138,15 @@ export function optionsFor(service: Service): string[] {
   return service === 'ride' ? ['1', '2', '3', '4'] : service === 'shop' ? ['shop'] : ['small', 'medium', 'large'];
 }
 
+export const IN_CITY_DELIVERY_FARE = 10;
+
 // Admin-editable; stored server-side. Discounts and commissions are fractions.
 export const defaultSettings = {
-  parcelPrice: 20, parcelLarge: 10, // standard parcel, any distance (SPEC-parcel-standard.md)
-  rideBase: 15, ridePerKm: 1.1,
+  parcelPrice: 20, parcelLarge: 10, // intercity parcels (SPEC-parcel-standard.md)
+  rideBase: 10, ridePerKm: 0.9,
   freightBase: 70, freightPerKm: 2.5, freightLarge: 50, loadingHelp: 30,
   pickupPayPerKm: 1, // DRV-18: pre-pickup shipping pay per km, capped at the booked fare
-  // RIDE-13: a shared seat costs (1 − sharedDiscount) of the private fare. 0.7 puts a Tulkarm → Ramallah seat near ₪30, what a
-  // service taxi asks there (Nov 2026), and four shared seats pay the driver a little more than one private trip.
+  // RIDE-13: shared seats use the same distance-based tariff at a discount per seat.
   sharedDiscount: 0.7, plusDiscount: 0.15,
   commission: 0.15, proCommission: 0.05,
   plusPrice: 29, proPrice: 99,
@@ -304,9 +305,18 @@ export function distanceKm(a: Point, b: Point): number {
   return Math.round(crowKm(a, b) * 1.3 * 10) / 10;
 }
 
-/** Parcels cost the standard price wherever they go; a large one adds its extra (SPEC-parcel-standard.md). */
-export function parcelFare(s: Settings, o: { option: string; plus?: boolean }): number {
-  return Math.max(1, Math.round((s.parcelPrice + (o.option === 'large' ? s.parcelLarge : 0)) * (o.plus ? 1 - s.plusDiscount : 1)));
+type ParcelStops = { pickupCity?: CityId; dropoffCity?: CityId; pickupPoint?: Point | null; dropoffPoint?: Point | null };
+
+/** Both stops must have pins in the same declared, served city. */
+export function isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint }: ParcelStops): boolean {
+  return pickupPoint != null && dropoffPoint != null && pickupCity !== undefined && pickupCity === dropoffCity
+    && servedCity(pickupPoint) === pickupCity && servedCity(dropoffPoint) === dropoffCity;
+}
+
+/** Same-city parcels have one fare. The intercity tariff keeps its large-size extra. */
+export function parcelFare(s: Settings, o: ParcelStops & { option: string; plus?: boolean }): number {
+  const fare = isLocalParcel(o) ? IN_CITY_DELIVERY_FARE : s.parcelPrice + (o.option === 'large' ? s.parcelLarge : 0);
+  return Math.max(1, Math.round(fare * (o.plus ? 1 - s.plusDiscount : 1)));
 }
 
 /** Parcels a driver may carry at once; private rides, freight and shop orders are exclusive. */
@@ -358,7 +368,7 @@ export function alongTheWay(from: CityId, to: CityId, job: { pickupCity: CityId;
 export function quote(s: Settings, o: {
   service: Service; pickupCity: CityId; dropoffCity: CityId; option: string;
   loadingHelp?: boolean; shared: boolean; plus?: boolean;
-}): number {
+} & ParcelStops): number {
   if (o.service === 'parcel') return parcelFare(s, o);
   const km = distanceKm(city(o.pickupCity), city(o.dropoffCity));
   const large = o.option === 'large';
@@ -377,7 +387,7 @@ const hebronHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Hebron', h
 export const isNight = (at: number) => { const h = Number(hebronHour.format(at)); return h >= 22 || h < 6; };
 export function smartPrice(s: Settings, o: {
   service: Service; option: string; loadingHelp?: boolean; km: number; minutes: number; delayMinutes: number; at: number; plus?: boolean; shared?: boolean;
-}): number {
+} & ParcelStops): number {
   if (o.service === 'parcel') return parcelFare(s, o);
   const large = o.option === 'large';
   let total = o.service === 'ride' ? s.rideBase + s.ridePerKm * o.km
@@ -408,6 +418,9 @@ export function licenceExpiryFromText(text: string): number {
 }
 /** A number typed in a form: Arabic-Indic digits and the Arabic decimal separator (٫) or a comma are normal input here. */
 export const typedNumber = (text: string) => Number(latinDigits(text.trim()).replace(/[٫,]/, '.'));
+
+/** Tariff input uses a decimal point or Arabic decimal mark. A grouping comma is ambiguous. */
+export const tariffNumber = (text: string) => text.trim() && !text.includes(',') ? typedNumber(text) : NaN;
 /** Shekels typed by a person as exact integer agorot, never through a float: "12.5" → 1250, "٠٫٠٥" → 5, "-3" → -300.
  * Anything else (a third decimal, two separators, letters, empty) is NaN, so the form refuses it instead of rounding. */
 export function minorFromText(text: string): number {

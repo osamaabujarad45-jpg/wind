@@ -15,7 +15,7 @@ try {
   const config = join(directory, 'tsconfig.json');
   writeFileSync(config, JSON.stringify({
     extends: join(root, 'tsconfig.json'),
-    exclude: ['node_modules', '.expo', '.artifacts', 'android', 'ios', 'server', 'expo-env.d.ts', 'research_notes', '.scratch', 'dist', 'vendor'].map(name => join(root, name)),
+    exclude: ['node_modules', '.expo', '.artifacts', 'android', 'ios', 'server', 'expo-env.d.ts', '.azure-review-worktree', '.claude/worktrees', 'research_notes', '.scratch', 'dist', 'vendor'].map(name => join(root, name)),
   }));
   const generatedTypes = join(root, '.expo', 'types');
   mkdirSync(generatedTypes, { recursive: true });

@@ -37,6 +37,7 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-native': { View: 'View', Platform: { OS: 'web' } },
     'expo-router': { router: { push: path => routes.push(path) }, useLocalSearchParams: () => ({ id: order.id }) },
+    'api-clock': { serverNow: () => now },
     model, ui: { fill, confirm: (_, submit) => submit(), ErrorText: 'ErrorText', useCopy: () => ({ c, err: e => e.message }) }, 'theme-context': { useTheme: () => ({ palette: {} }) },
     session: { useSession: () => ({ me: { accountProfile: { mode: 'shop' } } }) },
     announcements: { announce: text => notices.push(text) },

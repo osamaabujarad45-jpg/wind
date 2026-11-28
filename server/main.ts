@@ -58,7 +58,7 @@ import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
 import { registerCustodyRoutes } from './domain/custody.ts';
 import { registerOfficeRoutes, remindOffice, returnCustody } from './domain/office.ts';
 import { bestRoute, checkpointDelaySeconds, expectedMinutes } from './domain/route-quality.ts';
-import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, tariffBasisPoints, tariffVersionFor, minorUnits } from './domain/quotes.ts';
+import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -68,7 +68,7 @@ import { brotliCompress } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, cities, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, SERVICE_KM, services, SLOW_MINUTES, smartPrice, vehicleServices, vehicles,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, SERVICE_KM, services, SLOW_MINUTES, smartPrice, vehicleServices, vehicles,
   type AccountMode, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS } from '../src/booking.ts';
@@ -2287,14 +2287,15 @@ function bookedPoint(p: unknown, id: CityId) {
 
 // Smart recommended price (SPEC-driver-offers.md): the checkpoint-aware road route the map draws, plus Wind's own live
 // road reports (/api/roads). Without routing, straight km × 1.3 at 50 km/h.
-async function recommend(user: User, b: Row) {
+async function recommend(user: User, b: Row, tariff?: Settings) {
   const service = services.includes(b.service) && b.service !== 'shop' ? b.service as Service : fail(400, 'invalid_service');
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
   if (!isCity(b.pickupCity) || !isCity(b.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(b.option)) ? String(b.option) : fail(400, 'invalid_option');
   const shared = sharedRide(service, b.shared);
   const priority = bookingPriority(service, b.priority, fail, b.scheduledFor ?? null);
-  const from = bookedPoint(b.pickupPoint, b.pickupCity) ?? city(b.pickupCity), to = bookedPoint(b.dropoffPoint, b.dropoffCity) ?? city(b.dropoffCity);
+  const pickupPoint = bookedPoint(b.pickupPoint, b.pickupCity), dropoffPoint = bookedPoint(b.dropoffPoint, b.dropoffCity);
+  const from = pickupPoint ?? city(b.pickupCity), to = dropoffPoint ?? city(b.dropoffCity);
   const at = Number.isInteger(b.scheduledFor) ? b.scheduledFor as number : Date.now();
   let trip: RoadRoute | null = null;
   try { trip = await roadRoute(from, to); } catch { /* estimate */ }
@@ -2307,7 +2308,8 @@ async function recommend(user: User, b: Row) {
   // A closed one the route avoids already costs its detour; one it still crosses, or cannot be placed, costs waiting time.
   const closed = [...(trip?.through ?? []), ...reports.filter(r => r.status === 'closed' && (!r.point || !trip) && onTrip(r)).map(r => r.name as string)];
   const delayMinutes = slow.length * SLOW_MINUTES + closed.length * CLOSED_MINUTES;
-  const price = smartPrice((await settings()), { service, option, loadingHelp: service === 'freight' && !!b.loadingHelp, km, minutes, delayMinutes, at,
+  const price = smartPrice(tariff ?? await settings(), { service, option, pickupCity: b.pickupCity, dropoffCity: b.dropoffCity, pickupPoint, dropoffPoint,
+    loadingHelp: service === 'freight' && !!b.loadingHelp, km, minutes, delayMinutes, at,
     plus: (await activePlan(user.id, 'customer')) === 'plus', shared });
   await guardCashCeiling(price); // the price screen and a destination change hear it before anyone commits
   return { price, km, minutes, delayMinutes, night: isNight(at), slow, closed, avoids: trip?.avoids ?? [], estimated: !trip, standard: service === 'parcel', ...(service === 'parcel' && { priority }), ...(shared && { shared }), line: trip?.line ?? null, at };
@@ -2323,7 +2325,8 @@ route('POST', '/api/price', async ({ user, body }) => {
   needActive(user);
   (await limit(identityKey('price', user.id), 120, 10 * 60_000));
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
-  const base = (await recommend(user, body));
+  const tariff = await settings();
+  const base = await recommend(user, body, tariff);
   checkPriorityCutoff(base.priority ?? 'standard', fail);
   if (!(await quotesAvailable(persistence))) return base;
   const service = body.service as Service;
@@ -2339,7 +2342,7 @@ route('POST', '/api/price', async ({ user, body }) => {
   const recipientName = recipientPhone ? String(body.recipientName ?? '').trim().slice(0,60) : '';
   const pickupContact = body.pickupContact == null ? null : normalizePhone(String(body.pickupContact));
   const scheduledFor = Number.isInteger(body.scheduledFor) ? body.scheduledFor as number : null;
-  const tariffSnapshot = settingsResponse(await settings(), false).settings;
+  const tariffSnapshot = tariffSnapshotFor(settingsResponse(tariff, false).settings, service);
   const tariffVersion = tariffVersionFor(tariffSnapshot);
   const tariffBps = tariffBasisPoints(tariffSnapshot);
   const priceMinor = minorUnits(base.price);
@@ -2493,15 +2496,15 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
       if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
       return quoted || supplied;
     };
-    const flatFare = quoted.service === 'parcel'; // a parcel's price does not depend on where its pins are
-    const fillPoint = (quotedLat: unknown, quotedLng: unknown, bodyValue: unknown, cityId: unknown) => {
-      const quoted = quotedLat != null ? { latitude: Number(quotedLat), longitude: Number(quotedLng) } : null;
-      if (bodyValue === undefined || bodyValue === null) return quoted;
-      const supplied = bookedPoint(bodyValue, cityId as CityId);
+    const parcel = quoted.service === 'parcel';
+    const quotePoint = (lat: unknown, lng: unknown) => lat == null ? null : { latitude: Number(lat), longitude: Number(lng) };
+    const fillPoint = (quoted: Point | null, bodyValue: unknown, cityId: CityId) => {
+      if (bodyValue == null) return quoted;
+      const supplied = bookedPoint(bodyValue, cityId);
       if (!supplied) return quoted;
       // A ride or load is priced by distance: a pin its quote never saw would redraw the route at the old fare
       // (a 4 km city-centre quote booked as a 40 km trip). The app always quotes with its pins (release review, 18 Nov).
-      if (!quoted && !flatFare) fail(409, 'itinerary_changed');
+      if (!quoted && !parcel) fail(409, 'itinerary_changed');
       if (quoted && (Math.abs(supplied.latitude - quoted.latitude) > 1e-4 || Math.abs(supplied.longitude - quoted.longitude) > 1e-4)) fail(409, 'itinerary_changed');
       return quoted ?? supplied;
     };
@@ -2520,12 +2523,14 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (quoted.service !== 'ride' && !effDetail) fail(400, 'invalid_input');
     const effContact = fillPhone(quoted.contact, body.contact) ?? fail(400, 'invalid_phone');
     const effPickupContact = fillPhone(quoted.pickup_contact, body.pickupContact);
-    // Pins filled in at booking join the order at the locked quote price; the
-    // quote is immutable, so no reprice runs here (a tariff/graph change inside
-    // the 120s window must not void the fare the customer accepted).
-    const effPoint = fillPoint(quoted.pickup_lat, quoted.pickup_lng, body.pickupPoint, quoted.pickup_city);
-    const effDropoffPoint = fillPoint(quoted.dropoff_lat, quoted.dropoff_lng, body.dropoffPoint, quoted.dropoff_city);
+    // Added parcel pins can keep the immutable quote only within the same tariff category.
+    const pickupCity = quoted.pickup_city as CityId, dropoffCity = quoted.dropoff_city as CityId;
+    const pickupPoint = quotePoint(quoted.pickup_lat, quoted.pickup_lng), dropoffPoint = quotePoint(quoted.dropoff_lat, quoted.dropoff_lng);
+    const effPoint = fillPoint(pickupPoint, body.pickupPoint, pickupCity);
+    const effDropoffPoint = fillPoint(dropoffPoint, body.dropoffPoint, dropoffCity);
     apartPins(effPoint, effDropoffPoint);
+    if (parcel && quoted.tariff_snapshot.localParcel && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint })
+      !== isLocalParcel({ pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint })) fail(409, 'itinerary_changed');
     if (quoted.service === 'ride' && body.recipientPhone != null && body.recipientPhone !== '') fail(400, 'invalid_input');
     const effRecipientPhone = fillPhone(quoted.recipient_phone, body.recipientPhone);
     const effRecipientName = effRecipientPhone ? fillText(quoted.recipient_name, body.recipientName, 60, false) : '';
@@ -2616,7 +2621,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   const recipientName = recipientPhone ? text(body.recipientName ?? '', 60, false) : '';
   // Smart orders arrive with their recommendation; Souq and apps before 1.0.8 keep the fixed tariff.
   const priority = bookingPriority(service, body.priority, fail, body.scheduledFor ?? null);
-  const price = recommended ?? quote((await settings()), { service, pickupCity: body.pickupCity, dropoffCity: body.dropoffCity, option, loadingHelp, shared,
+  const price = recommended ?? quote((await settings()), { service, pickupCity: body.pickupCity, dropoffCity: body.dropoffCity,
+    pickupPoint: point, dropoffPoint: dropoff, option, loadingHelp, shared,
     plus: (await activePlan(user.id, 'customer')) === 'plus' });
   // The app shows a price before commitment; if tariffs or the plan changed since, make the customer re-confirm.
   if (body.quotedPrice != null && Number(body.quotedPrice) !== price) fail(409, 'price_changed');
@@ -2774,9 +2780,10 @@ async function partnerUser(): Promise<User> {
   const phone = 'partner:souq'; // cannot log in through phone authentication
   let row = (await one('SELECT * FROM users WHERE phone = ?', phone));
   if (!row) {
-    const id = Number((await run("INSERT INTO users (phone, name, password, role, status, vehicle, created_at) VALUES (?, 'سوقنا', ?, 'customer', 'active', NULL, ?)",
-      phone, await hashPassword(randomBytes(32).toString('hex')), Date.now())).lastInsertRowid);
-    row = (await one('SELECT * FROM users WHERE id = ?', id));
+    await run(`INSERT INTO users (phone, name, password, role, status, vehicle, created_at)
+      VALUES (?, 'سوقنا', ?, 'customer', 'active', NULL, ?) ON CONFLICT(phone) DO NOTHING`,
+      phone, await hashPassword(randomBytes(32).toString('hex')), Date.now());
+    row = await one('SELECT * FROM users WHERE phone = ?', phone);
   }
   return (await toUser(row!));
 }
@@ -2792,11 +2799,12 @@ route('POST', '/api/partner/quotes', async ({ req, body }) => {
   if (body.shared !== false && body.shared != null) fail(409, 'pooling_unavailable');
   if (!isCity(body.pickupCity) || !isCity(body.dropoffCity) || !['small', 'medium', 'large'].includes(String(body.option))) fail(400, 'invalid_input');
   // Optional pins are refused here, before the seller agrees, rather than at booking where the buyer can no longer fix them.
-  bookedPoint(body.pickupPoint, body.pickupCity); bookedPoint(body.dropoffPoint, body.dropoffCity); apartPins(body.pickupPoint, body.dropoffPoint);
+  const pickupPoint = bookedPoint(body.pickupPoint, body.pickupCity), dropoffPoint = bookedPoint(body.dropoffPoint, body.dropoffCity);
+  apartPins(pickupPoint, dropoffPoint);
   const priority = bookingPriority('parcel', body.priority, fail);
   checkPriorityCutoff(priority, fail);
   const price = quote((await settings()), { service: 'parcel', pickupCity: body.pickupCity, dropoffCity: body.dropoffCity,
-    option: body.option, shared: body.shared === true });
+    pickupPoint, dropoffPoint, option: body.option, shared: body.shared === true });
   await guardCashCeiling(price); // the seller hears it before the buyer agrees
   return { currency: 'ILS', priority, price };
 }, true);
@@ -5325,9 +5333,11 @@ server.on('listening', () => {
 });
 
 export async function pruneExpired() {
-  (await run('DELETE FROM sessions WHERE created_at < ? OR COALESCE(last_seen_at, created_at) < ?', Date.now() - SESSION_DAYS * DAY, Date.now() - SESSION_IDLE_DAYS * DAY));
+  const now = Date.now();
+  (await run('DELETE FROM sessions WHERE created_at < ? OR COALESCE(last_seen_at, created_at) < ?', now - SESSION_DAYS * DAY, now - SESSION_IDLE_DAYS * DAY));
   (await run('DELETE FROM push_subscriptions WHERE user_id NOT IN (SELECT user_id FROM sessions)')); // the last session gone, no browser should keep alerting
-  (await run('DELETE FROM request_limits WHERE until < ?', Date.now()));
+  (await run('DELETE FROM request_limits WHERE until < ?', now));
+  await run('DELETE FROM checkpoint_reports WHERE created_at < ?', now - 30 * DAY); // only the last two hours are shown
 }
 
 async function rollbackSqliteProfiles() {
@@ -5469,7 +5479,6 @@ if (import.meta.main) {
     catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
     finally { db.close(); }
   } else {
-    (await run('DELETE FROM checkpoint_reports WHERE created_at < ?', Date.now() - 30 * DAY)); // only the last two hours are ever shown
     (await pruneExpired());
     const maintenance = async () => { try { (await pruneExpired()); (await alertMissedBackup()); } catch (error) { logServerError('maintenance_failed', error); } };
     // Five minutes after start too, so a restart does not wait an hour to notice a stale backup (and a stale alert allowance is

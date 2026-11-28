@@ -5,6 +5,7 @@ import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { api, ApiError, apiSessionRevision } from './api';
+import { serverNow } from './api-clock';
 import { handoverExceptions, hhmm, isolate, latinDigits, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine, type ShopPolicy } from './model';
 import { currentCart, replaceCart } from './shop-cart';
 import { newRequestId } from './booking';
@@ -55,12 +56,12 @@ export function QtyControl({ item, qtyMilli, name, onChange }: { item: Pick<Merc
 /** Remaining minutes and seconds, announced once a minute and at 60 s and 15 s (A11Y-08). */
 export function useCountdown(until: number | null, label: string, expired?: string, warning?: string, refreshAt?: number) {
   const [revision] = useState(apiSessionRevision);
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(serverNow);
   useLayoutEffect(() => {
     if (until === null) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
-      const at = Date.now();
+      const at = serverNow();
       setNow(at);
       if (until > at) timer = setTimeout(tick, Math.min(1000, until - at, refreshAt && refreshAt > at ? refreshAt - at : Infinity));
     };
@@ -138,14 +139,14 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   async function again() {
     setBusy('again'); setError('');
     try {
-      const r = await api<{ merchant: { id: number; name: string; city: string; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number };
+      const r = await api<{ merchant: Pick<Merchant, 'id' | 'name' | 'city' | 'minOrderAgorot' | 'deliveryFeeAgorot' | 'serviceFeeAgorot'>;
         lines: { itemId: number; qtyMilli: number; policy: ShopPolicy }[]; changes: { itemId: number; nameAr: string; nameEn: string; kind: string; toAgorot: number | null }[] }>(`/orders/${order.id}/shop/again`, {});
       const items = await api<{ items: MerchantItem[] }>(`/shop/merchants/${r.merchant.id}`);
       const rebuilt = { merchantId: r.merchant.id, merchantName: r.merchant.name, city: r.merchant.city, minOrderAgorot: r.merchant.minOrderAgorot,
         deliveryFeeAgorot: r.merchant.deliveryFeeAgorot, serviceFeeAgorot: r.merchant.serviceFeeAgorot,
         lines: r.lines.flatMap(l => { const i = items.items.find(x => x.id === l.itemId); return i ? [{ itemId: i.id, nameAr: i.nameAr, nameEn: i.nameEn, unitAgorot: i.priceAgorot, byWeight: i.byWeight, qtyMilli: l.qtyMilli, policy: l.policy }] : []; }) };
       const openCart = () => {
-        replaceCart(rebuilt);
+        if (!replaceCart(rebuilt)) { setError(err(new ApiError('invalid_response', 502))); return; }
         router.push({ pathname: '/shop/cart', params: r.changes.length ? { changes: r.changes.map(x => `${language === 'ar' ? x.nameAr : x.nameEn}: ${x.kind === 'unavailable' ? c.shopNowUnavailable : money((x.toAgorot ?? 0) / 100)}`).join('\n') } : {} });
       };
       if (!rebuilt.lines.length) { setError(c.shopNoItems); return; }

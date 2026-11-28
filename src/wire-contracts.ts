@@ -10,6 +10,8 @@ const nullableTime = (n: unknown) => n === null || integer(n);
 const uuid = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
 const statuses = ['requested','searching','assigned','at_pickup','in_transit','completed','cancelled','on_hold','returning','returned'];
 const requireContract = (condition: unknown) => { if (!condition) throw new Error('invalid_response'); };
+const hasCity = (value: unknown) => object(value) && isCity(value.city);
+const cityList = (value: unknown) => Array.isArray(value) && value.every(hasCity);
 
 export function readEta(value: unknown): JourneyEta {
   requireContract(object(value)); const e = value as RecordValue;
@@ -66,6 +68,7 @@ export function readOrder(value: unknown): Order {
   if (o.ride != null) requireContract(object(o.ride) && nullableTime(o.ride.arrivedAt) && nullableTime(o.ride.graceUntil)
     && typeof o.ride.boardingRequired === 'boolean' && typeof o.ride.boardingLocked === 'boolean'
     && (o.ride.boardingCode === undefined || typeof o.ride.boardingCode === 'string' && /^\d{4}$/.test(o.ride.boardingCode)));
+  if (o.destinationChange != null) requireContract(hasCity(o.destinationChange));
   if (o.journey !== undefined) readJourney(o.journey);
   if (o.collected !== undefined) requireContract(object(o.collected) && integer(o.collected.cents) && (o.collected.reason === null || varianceReasons.includes(o.collected.reason)));
   if (o.protocol !== undefined) {
@@ -106,6 +109,32 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     return;
   }
   if (path.endsWith('/api/price')) { readPriceQuote(value); return; }
+  if (method === 'GET' && path.endsWith('/api/me/places')) {
+    requireContract(object(value) && cityList(value.saved) && cityList(value.recent) && (value.shopDelivery == null || hasCity(value.shopDelivery)));
+    return;
+  }
+  if (method === 'GET' && /\/api\/track\/[^/]+$/.test(path)) {
+    requireContract(object(value) && isCity(value.pickupCity) && isCity(value.dropoffCity));
+    return;
+  }
+  if (path.endsWith('/api/roads')) {
+    requireContract(Array.isArray(value) && value.every(road => object(road) && Array.isArray(road.cities) && road.cities.length > 0 && road.cities.every(isCity)));
+    return;
+  }
+  if (/\/api\/orders\/\d+\/destination\/quote$/.test(path)) { requireContract(hasCity(value)); return; }
+  if (/\/api\/(?:shop|admin)\/merchants$/.test(path)) {
+    requireContract(object(value) && cityList(value.merchants) && (value.town == null || isCity(value.town)));
+    return;
+  }
+  if (/\/api\/(?:shop\/merchants\/\d+|orders\/\d+\/shop\/again)$/.test(path)) {
+    requireContract(object(value) && hasCity(value.merchant));
+    return;
+  }
+  if (path.endsWith('/api/admin/shop/attention')) {
+    requireContract(object(value) && Array.isArray(value.orders));
+    (value as RecordValue).orders.forEach(readOrder);
+    return;
+  }
   if (path.endsWith('/api/me')) {
     requireContract(object(value) && object(value.user) && integer(value.user.id,1) && ['customer','driver','admin'].includes(value.user.role)
       && ['active','pending','blocked'].includes(value.user.status) && object(value.settings));

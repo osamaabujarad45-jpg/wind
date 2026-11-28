@@ -169,12 +169,15 @@ try {
   const basket = { service: 'shop', merchantId: merchant.id,
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'remove' }], dropoffCity: 'tulkarm',
     dropoffPoint: { latitude: 32.315, longitude: 35.025 }, dropoffNote: 'Door', contact: '0599691033', requestId: randomUUID(),
-    expectedGoodsAgorot: 3500, expectedDeliveryFeeAgorot: 1000, expectedServiceFeeAgorot: 200 };
+    expectedGoodsAgorot: 3500, expectedDeliveryFeeAgorot: 1000, expectedServiceFeeAgorot: 0 };
   const personalOwner = await login(2);
   const profile = async token => (await call('/me', token)).accountProfile;
   assert.equal(personalOwner.accountProfile.mode, 'personal');
   assert.deepEqual(personalOwner.accountProfile.updates, { count: 0, ref: null });
   const shopOrder = await call('/orders', buyer, basket, 0);
+  assert.equal(merchant.deliveryFeeAgorot, 1000);
+  assert.equal(merchant.serviceFeeAgorot, 0);
+  assert.equal(shopOrder.shop.cashAgorot, 4500, 'a local shop order adds only ₪10 to the goods');
   const { updates } = await profile(personalOwner.token);
   assert.equal(updates.count, 1, 'a new shop order counts before any push is registered or opened');
   assert.match(updates.ref, /^[A-Za-z0-9_-]{24}$/);

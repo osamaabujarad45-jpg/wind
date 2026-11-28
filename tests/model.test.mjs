@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate } from '../src/model.ts';
+import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate } from '../src/model.ts';
 // Free text is isolated and cannot carry its own marks: a stray PDI or override would close or flip the line around it.
 assert.equal(isolate('سائق'), '\u2068سائق\u2069');
 assert.equal(isolate('a\u2069\u202eb\u200f'), '\u2068ab\u2069');
@@ -14,7 +14,7 @@ for (const bad of ['+972541234567', '+9725971275470', '+971597127547']) assert.e
 const km = distanceKm(city('ramallah'), city('nablus'));
 assert.ok(km > 40 && km < 50, `ramallah-nablus ${km}km`);
 const trip = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false };
-// SPEC-parcel-standard.md: ₪20 a parcel to any city, ₪30 large, Plus 15 % off.
+// SPEC-parcel-standard.md: ₪20 intercity, ₪30 intercity large, Plus 15% off.
 assert.equal(quote(s, trip), 20);
 assert.equal(quote(s, { ...trip, pickupCity: 'hebron', dropoffCity: 'jenin' }), 20);
 assert.equal(quote(s, { ...trip, option: 'large' }), 30);
@@ -63,6 +63,9 @@ assert.deepEqual(vehicles, ['motorcycle', 'bicycle', 'car', 'van', 'truck']);
 assert.deepEqual(vehicleServices.motorcycle, ['parcel', 'ride', 'shop']);
 assert.deepEqual(vehicleServices.bicycle, ['parcel', 'shop'], 'bicycles never carry passengers; shop orders stay in one town');
 assert.deepEqual(vehicleServices.truck, ['freight'], 'no shop delivery by truck (SRS §2.3)');
+assert.ok(Number.isNaN(tariffNumber('4,500')), 'a grouped amount must not silently become 4.5');
+assert.equal(tariffNumber('0.9'), 0.9);
+assert.equal(tariffNumber('٠٫٩'), 0.9);
 console.log('Model checks passed');
 
 // Delivery exceptions: a held order waits for an admin; a return ends in `returned`; no state is both active and finished.

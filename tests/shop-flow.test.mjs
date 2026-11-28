@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pendingShopRequests } from '../server/domain/shop.ts';
 import { copy, statusText } from '../src/copy.ts';
-import { commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
+import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
@@ -50,11 +50,15 @@ try {
 
   // ---- merchant application (ACC-06) and approval (MER-08) ----
   const shopPoint = { latitude: 32.3120, longitude: 35.0290 }, home = { latitude: 32.3150, longitude: 35.0250 };
+  await err('/merchant/apply', { token: owner.token, body: { name: 'Bakery', category: 'bakery', city: 'tulkarm', point: city('qalqilya'),
+    phone: '0599510002', licenceNo: 'TL-2', licenceExpiresAt: Date.now() + 365 * 86_400_000 } }, 409, 'shop_town_closed');
   await err('/merchant/apply', { token: owner.token, body: { name: 'Pharmacy', category: 'pharmacy', city: 'tulkarm', point: shopPoint, phone: '0599510002',
     licenceNo: 'TL-1', licenceExpiresAt: Date.now() + 365 * 86_400_000 } }, 409, 'category_closed'); // DLV-19
   const applied = await call('/merchant/apply', { token: owner.token, body: { name: 'Fresh Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint,
     phone: '0599510002', licenceNo: 'TL-2', licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
   assert.equal(applied.merchant.status, 'pending');
+  assert.equal(applied.merchant.deliveryFeeAgorot, 1000, 'new shops charge ₪10 for delivery');
+  assert.equal(applied.merchant.serviceFeeAgorot, 0, 'new shops have no extra service fee by default');
   await err('/merchant/apply', { token: owner.token, body: { name: 'Again', category: 'bakery', city: 'tulkarm', point: shopPoint, phone: '0599510002',
     licenceNo: 'TL-3', licenceExpiresAt: Date.now() + 365 * 86_400_000 } }, 409, 'merchant_exists');
   await err('/merchant/catalogue', { token: owner.token }, 403, 'not_merchant');
@@ -98,11 +102,25 @@ try {
   await err('/orders', { token: customer.token, body: { ...placeBody, promoCode: 'WELCOME' } }, 409, 'promo_wrong_service');
   await err('/orders', { token: customer.token, body: { ...placeBody, lines: [{ itemId: hidden.id, qtyMilli: 1000, policy: 'remove' }] } }, 409, 'unavailable_item');
   await err('/orders', { token: customer.token, body: { ...placeBody, dropoffCity: 'nablus' } }, 409, 'shop_town_closed');
+  await err('/orders', { token: customer.token, body: { ...placeBody, dropoffPoint: city('qalqilya') } }, 409, 'shop_town_closed');
   const requestId = randomUUID();
   sends.length = 0;
   const commandExpiresAt = Date.now() + 60_000;
   const placement = { ...placeBody, requestId, commandExpiresAt };
   let order = await call('/orders', { token: customer.token, body: placement });
+  // Older releases accepted this pickup within 20 km of Tulkarm. It resolves to Qalqilya.
+  const setStoredPin = (lat, lng) => persistence.atomic({ purpose: 'test' }, () =>
+    persistence.run('UPDATE merchants SET lat = ?, lng = ? WHERE id = ?', lat, lng, merchantId));
+  await setStoredPin(32.2500, 35.0080);
+  const legacyShop = (await call('/shop/merchants?city=tulkarm', { token: customer.token })).merchants.find(m => m.id === merchantId);
+  assert.equal(legacyShop.status, 'active');
+  assert.equal(legacyShop.open, false);
+  await err('/orders', { token: customer.token, body: { ...placement, requestId: randomUUID() } }, 409, 'shop_town_closed');
+  const booked = await call('/orders', { token: customer.token, body: placement });
+  assert.equal(booked.id, order.id);
+  assert.deepEqual(booked.pickupPoint, shopPoint);
+  assert.equal(booked.shop.cashAgorot, estimate + 1200);
+  await setStoredPin(shopPoint.latitude, shopPoint.longitude);
   assert.deepEqual(await call(`/orders/commands/${requestId}`, { token: customer.token }), { orderId: order.id }, 'a restarted cart recovers the committed order without posting again');
   await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { deliveryFeeAgorot: 1100 } });
   const replayed = await call('/orders', { token: customer.token, body: placement });

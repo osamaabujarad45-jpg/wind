@@ -2,10 +2,10 @@
 // The server prices the basket again at placing; this copy only shows the estimate and remembers the choices.
 import { useSyncExternalStore } from 'react';
 import { storage } from './storage';
-import { isCity, lineAgorot, shopPolicies, type Merchant, type MerchantItem, type ShopPolicy } from './model';
+import { isCity, lineAgorot, shopPolicies, type CityId, type Merchant, type MerchantItem, type ShopPolicy } from './model';
 
 export type CartLine = { itemId: number; nameAr: string; nameEn: string; unitAgorot: number; byWeight: boolean; qtyMilli: number; policy: ShopPolicy };
-export type Cart = { merchantId: number; merchantName: string; city: string; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
+export type Cart = { merchantId: number; merchantName: string; city: CityId; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
   lines: CartLine[] };
 
 const KEY = 'wind.shopCart.v1';
@@ -80,7 +80,12 @@ export function setPolicy(itemId: number, policy: ShopPolicy) {
 }
 export const clearCart = (required = false) => save(null, required);
 /** "Order again" (DLV-18): the server's rebuilt lines replace the cart. */
-export const replaceCart = (next: Cart) => save(next);
+export function replaceCart(next: Cart): boolean {
+  const valid = readCart(next);
+  if (!valid) return false;
+  void save(valid);
+  return true;
+}
 export const qtyOf = (c: Cart | null, itemId: number) => c?.lines.find(l => l.itemId === itemId)?.qtyMilli ?? 0;
 
 export async function refreshCart(merchant: Merchant, items: MerchantItem[], current: () => boolean) {

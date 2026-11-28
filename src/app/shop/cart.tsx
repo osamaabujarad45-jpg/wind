@@ -8,7 +8,7 @@ import { api, ApiError, errorCode, storage, useApi } from '../../api';
 import { apiSessionRevision, serverOffset } from '../../api-client';
 import { pendingOutcome } from '../../booking';
 import { basketIdentity, newShopCheckout, readShopCheckout, readShopDelivery, shopCheckoutBody, shopCheckoutKey, shopCheckoutLimits as limits, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
-import { city, crowKm, goodsCapFor, isCity, isolate, normalizePhone, SERVICE_KM, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
+import { city, goodsCapFor, isolate, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
 import { readHomeDestination, shopAddressForOrder } from '../../personal-services';
 import PinSheet from '../../pin-sheet';
 import { recoveryStorage } from '../../recovery-storage';
@@ -40,7 +40,7 @@ export default function ShopCart() {
     ? `/orders/${destinationOrder}` : null;
   const { data: selectedOrder, error: selectedError, reload: reloadSelectedOrder } = useApi<Order>(exactPath);
   const selectedAddress = remembered ?? shopAddressForOrder(selectedOrder, accountId);
-  const preferred = selectedAddress?.point && selectedAddress.city === cart?.city && crowKm(city(selectedAddress.city), selectedAddress.point) <= SERVICE_KM
+  const preferred = selectedAddress?.point && selectedAddress.city === cart?.city && servedCity(selectedAddress.point) === selectedAddress.city
     ? selectedAddress : null;
   const [edit, setEdit] = useState<AccountDelivery | null>(null);
   const deliveryAddress = edit?.accountId === accountId ? edit.address : null;
@@ -187,7 +187,9 @@ export default function ShopCart() {
   const weighed = cart.lines.some(l => l.byWeight);
   const deliveryContact = normalizePhone(contact);
   const shortage = short > 0 ? fill(c.shopBelowMinimum, { r: money(short / 100) }) : '';
-  const reason = shortage || (note.trim().length < 3 ? c.shopNoteNeeded : !deliveryContact ? c.err_invalid_phone : '');
+  const townRule = fill(c.shopSameTown, { town: city(cart.city)[language] });
+  const outsideTown = !!point && servedCity(point) !== cart.city;
+  const reason = shortage || (outsideTown ? townRule : '') || (note.trim().length < 3 ? c.shopNoteNeeded : !deliveryContact ? c.err_invalid_phone : '');
   const openPin = () => setPinSelection({ accountId, address: { point, note } });
   const shopInfo = { merchantId: cart.merchantId, merchantName: cart.merchantName, city: cart.city, minOrderAgorot: cart.minOrderAgorot,
     deliveryFeeAgorot: cart.deliveryFeeAgorot, serviceFeeAgorot: cart.serviceFeeAgorot };
@@ -210,7 +212,6 @@ export default function ShopCart() {
   async function place() {
     if (!key || !cart || !point || !deliveryContact || placing.current || reason) return;
     const dropoffCity = cart.city;
-    if (!isCity(dropoffCity)) return;
     const revision = apiSessionRevision(), current = () => revision === apiSessionRevision();
     placing.current = true;
     setBusy(true); setError('');
@@ -275,12 +276,12 @@ export default function ShopCart() {
     </View>}
     <View style={{ marginBottom: 20 }}>
       <Section title={c.shopDeliverTo} />
-      <Txt variant="caption">{fill(c.shopSameTown, { town: city(cart.city as never)[language] })}</Txt>
+      {(!outsideTown || reason !== townRule) && <Txt variant="caption">{townRule}</Txt>}
       {!!destinationOrder && !preferred && !deliveryAddress && (retrySelection ? <>
         <ErrorText>{err(selectedError)}</ErrorText>
         <Button title={c.retry} variant="ghost" onPress={() => void reloadSelectedOrder()} />
       </> : (!exactPath || selectedOrder || selectedError) && <Txt variant="caption">{c.placeUnavailable}</Txt>)}
-      {!destinationOrder && !point && !note && isCity(cart.city) && <ShopAddressSuggestion key={key} town={cart.city} onSelect={setDeliveryAddress} />}
+      {!destinationOrder && !point && !note && <ShopAddressSuggestion key={key} town={cart.city} onSelect={setDeliveryAddress} />}
       {point && <Button title={c.shopPinChange} variant="outline" icon="location-outline" onPress={openPin} />}
       <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} />
       <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" />
@@ -300,7 +301,7 @@ export default function ShopCart() {
         <Button title={c.shopPlace} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />
       </>}
     </View>
-    {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city as never)} onClose={() => setPinSelection(null)}
+    {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city)} onClose={() => setPinSelection(null)}
       onConfirm={p => { setDeliveryAddress({ point: p, note: pinAddress.note }); setPinSelection(null); }} />}
   </Screen>;
 }
@@ -310,6 +311,6 @@ function ShopAddressSuggestion({ town, onSelect }: { town: CityId; onSelect: (ad
   const { data } = useApi<Places>(`/me/places?shopDelivery=1&town=${town}`);
   const address = data?.shopDelivery;
   // the margin keeps it from touching the map-pin button below
-  return address ? <View style={{ marginVertical: 8 }}><Button title={fill(c.shopUseLastAddress, { address: isolate(address.note) })} variant="outline"
+  return address?.point && servedCity(address.point) === town ? <View style={{ marginVertical: 8 }}><Button title={fill(c.shopUseLastAddress, { address: isolate(address.note) })} variant="outline"
     icon="time-outline" onPress={() => onSelect(address)} /></View> : null;
 }

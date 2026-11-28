@@ -15,6 +15,22 @@ export function metersPerPixelAtCoordinate(latitude: number, zoom: number, densi
   return resolution;
 }
 
+export type OverviewFrame = { key: string; driver: Point };
+export function overviewFrame(previous: OverviewFrame | null, key: string, driver: Point, stop: Point): OverviewFrame {
+  if (!previous || previous.key !== key) return { key, driver };
+  const origin = previous.driver;
+  const scale = Math.cos(stop.latitude * Math.PI / 180);
+  const dx = (origin.longitude - stop.longitude) * scale;
+  const dy = origin.latitude - stop.latitude;
+  const x = (driver.longitude - stop.longitude) * scale;
+  const y = driver.latitude - stop.latitude;
+  // Both renderers fitted these bounds, including the minimum width of a north-south route.
+  const [[west, south], [east, north]] = fitBounds([origin, stop]);
+  const inside = driver.longitude >= west && driver.longitude <= east && driver.latitude >= south && driver.latitude <= north;
+  const muchCloser = Math.hypot(dx, dy) > 0.001 && Math.hypot(x, y) < Math.hypot(dx, dy) / 2;
+  return inside && !muchCloser ? previous : { key, driver };
+}
+
 /** Compass bearing in degrees (0 = north) from a to b; used when a device reports no heading. */
 export function bearing(a: Point, b: Point): number {
   const y = Math.sin(rad(b.longitude - a.longitude)) * Math.cos(rad(b.latitude));

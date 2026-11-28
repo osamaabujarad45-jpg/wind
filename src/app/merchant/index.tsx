@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import { ApiError, api, useApi } from '../../api';
+import { serverNow } from '../../api-clock';
 import { MerchantControls, MerchantHours, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { cities, isOpen, isolate, licenceExpiryFromText, ltr, shopCategories, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
@@ -24,7 +25,7 @@ export default function MerchantHome() {
   const inbox = useApi<{ merchant: Merchant; orders: Order[] }>(working ? '/merchant/orders' : null, 10_000);
   const statement = useMerchantStatement(working && !shopProfile);
   const orders = inbox.data?.orders;
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(serverNow);
   useLayoutEffect(() => {
     const deadlines = orders?.map(order => {
       const end = shopAcceptDeadline(order);
@@ -33,7 +34,7 @@ export default function MerchantHome() {
     if (!deadlines?.length) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
-      const at = Date.now();
+      const at = serverNow();
       setNow(at);
       const next = deadlines.find(deadline => deadline > at);
       if (next !== undefined) timer = setTimeout(refresh, next - at);
@@ -56,7 +57,7 @@ export default function MerchantHome() {
 
   const footer = fresh.length > 0
     ? <Button title={freshLabel} icon="receipt-outline" onPress={() => {
-      const at = Date.now();
+      const at = serverNow();
       const next = fresh.find(order => shopAcceptable(order, at));
       if (next) router.push(`/merchant/order/${next.id}`);
     }} />

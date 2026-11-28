@@ -35,8 +35,9 @@ only minutes **beyond** 50 km/h (town traffic, checkpoint delays).
 
 `price = (base + perKm × roadKm + large + loadingHelp + perMinute × extraMinutes) × (1 + nightExtra if night) × (1 − plus)`
 
-- **Distance**: road km of the route the driver would take (`roadRoute()`, the same checkpoint-aware route the map
-  draws), between the pins when set, else city centres. Without routing: straight km × 1.3 (today's estimate).
+- **Distance**: road km from pickup to drop-off (`roadRoute()`, the checkpoint-aware route the map draws). The
+  default ride tariff from 28 Nov is ₪10 plus ₪0.90 per road kilometre. Use the pins when set, or city centres.
+  If routing is unavailable, the estimate uses straight-line kilometres × 1.3.
 - **Time**: `extraMinutes = max(0, routeMinutes − roadKm × 1.2) + delayMinutes`.
 - **Road state** (Wind's own live API, `/api/roads`: driver reports, fresh for 2 hours): each checkpoint reported
   **slow** on the route adds 15 min; each **closed** checkpoint the route still has to cross adds 30 min. A closed one

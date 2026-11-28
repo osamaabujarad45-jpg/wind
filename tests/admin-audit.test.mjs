@@ -160,7 +160,14 @@ try {
   const idle = await register(), lively = await register();
   subscribe(idle); subscribe(lively);
   db.prepare('UPDATE sessions SET created_at = 1, last_seen_at = 1 WHERE user_id = ?').run(idle.user.id);
+  const routes = await call('/admin/roads', { token: admin.token, body: { name: 'Synthetic report cleanup', cities: ['tulkarm'] } });
+  const checkpoint = routes.find(road => road.name === 'Synthetic report cleanup');
+  const insertReport = db.prepare('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, created_at) VALUES (?, ?, ?, ?)');
+  const old = insertReport.run(checkpoint.id, lively.user.id, 'slow', Date.now() - 31 * 86_400_000).lastInsertRowid;
+  const latest = insertReport.run(checkpoint.id, lively.user.id, 'open', Date.now()).lastInsertRowid;
   await pruneExpired();
+  const reports = db.prepare('SELECT id FROM checkpoint_reports WHERE checkpoint_id = ? ORDER BY id').all(checkpoint.id);
+  assert.deepEqual(reports.map(report => report.id), [latest], `expired checkpoint report ${old} is removed by maintenance`);
   assert.equal(subscriptions(idle), 0, 'the browser of an expired last session stops alerting');
   assert.equal(subscriptions(lively), 1, 'a live session keeps its browser');
 

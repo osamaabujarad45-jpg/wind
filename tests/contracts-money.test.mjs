@@ -9,7 +9,7 @@ assert.deepEqual(defaultSettings, read('config.json').tariffs.defaults);
 for (const item of fixture.parcelCases) {
   const settings = { ...defaultSettings, ...item.settings };
   assert.equal(parcelFare(settings, item.input), item.ils, item.id);
-  assert.equal(quote(settings, { ...item.input, service: 'parcel', pickupCity: 'hebron', dropoffCity: 'jenin', shared: false }), item.ils, `${item.id}: intercity compatibility`);
+  assert.equal(quote(settings, { pickupCity: 'hebron', dropoffCity: 'jenin', ...item.input, service: 'parcel', shared: false }), item.ils, `${item.id}: booking quote`);
   assert.equal(item.ils * 100, item.minor, item.id);
 }
 for (const item of fixture.smartCases) assert.equal(smartPrice(defaultSettings, { ...item.input, at: Date.parse(item.input.at) }), item.ils, item.id);

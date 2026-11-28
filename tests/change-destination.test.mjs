@@ -3,7 +3,7 @@ import { createDecipheriv, createECDH, createHmac, randomUUID } from 'node:crypt
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaultSettings, quote } from '../src/model.ts';
+import { city, defaultSettings, quote } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid'; // T37: web push requires a configured operator subject
 
@@ -51,7 +51,10 @@ try {
   const spot = { latitude: 31.905, longitude: 35.205 };
   const homeward = await call('/orders', { token: customer.token, body: { ...input, pickupPoint: spot, quotedPrice: quote(defaultSettings, input) } });
   await call(`/jobs/${homeward.id}/accept`, { token: other.token, body: {} });
-  await post(homeward.id, 'quote', customer.token, { city: 'ramallah', note: 'Back where it started', point: spot });
+  const local = await post(homeward.id, 'quote', customer.token, { city: 'ramallah', note: 'Back where it started', point: spot });
+  assert.equal(local.price, 10);
+  const intercity = await post(homeward.id, 'quote', customer.token, { city: 'ramallah', note: 'Across town', point: city('bireh') });
+  assert.equal(intercity.price, 20, 'the destination pin also has to be in the pickup city for the local fare');
   await call(`/orders/${homeward.id}/cancel`, { token: customer.token, body: {} });
   await call('/admin/settings', { token: admin.token, body: { parcelPrice: 34, commission: 0.3 } });
   const request = { city: 'hebron', note: 'New address', point: { latitude: 31.5326, longitude: 35.0998 } };

@@ -1,10 +1,11 @@
-// SPEC-parcel-standard.md: ₪20 standard parcels, couriers carry many, rides and freight stay exclusive.
+// SPEC-parcel-standard.md: local and intercity parcels stay fixed-price and stack for couriers.
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apiCaller } from './support/api.mjs';
+import { city } from '../src/model.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-parcels-'));
 process.env.DB_PATH = join(dir, 'test.db');
@@ -42,18 +43,43 @@ try {
   const courier = await driver('0599300003', 'Courier'), taxi = await driver('0599300004', 'Taxi');
   for (const [d, name] of [[courier, 'courier'], [taxi, 'taxi']]) await call('/push/subscribe', { token: d.token, body: { endpoint: fcm(name), ...browserKeys() } });
 
-  // ---- one standard price for every parcel, wherever it goes ----
+  // ---- the same flat tariff in customer and partner flows ----
   const parcel = { service: 'parcel', option: 'small', shared: false, pickupNote: 'Shop', dropoffNote: 'Home', contact: '0599300002', detail: 'Box' };
   const far = { ...parcel, pickupCity: 'hebron', dropoffCity: 'jenin' }, near = { ...parcel, pickupCity: 'ramallah', dropoffCity: 'bireh' };
+  const local = { ...parcel, pickupCity: 'tulkarm', dropoffCity: 'tulkarm',
+    pickupPoint: { latitude: 32.312, longitude: 35.029 }, dropoffPoint: { latitude: 32.315, longitude: 35.025 } };
   const quoteFar = await call('/price', { token: customer.token, body: far });
   assert.equal(quoteFar.price, 20);
   assert.equal(quoteFar.standard, true);
   assert.equal((await call('/price', { token: customer.token, body: { ...near, option: 'large' } })).price, 30);
   const partnerKey = process.env.SOUQ_PARTNER_KEY;
   assert.equal((await call('/partner/quotes', { partnerKey, body: { pickupCity: 'hebron', dropoffCity: 'jenin', option: 'small', shared: false } })).price, 20);
-  const book = input => call('/orders', { token: customer.token, body: { ...input, pricing: 'smart', quotedPrice: 20, requestId: randomUUID() } });
-  const orders = [await book(far), await book(near), await book(near)];
-  for (const o of orders) { assert.equal(o.price, 20); assert.equal(o.recommendedPrice, null); }
+  for (const option of ['small', 'medium', 'large']) {
+    const price = await call('/price', { token: customer.token, body: { ...local, option } });
+    assert.equal(price.price, 10);
+    assert.equal(price.standard, true);
+  }
+  assert.equal((await call('/partner/quotes', { partnerKey, body: { ...local, option: 'large' } })).price, 10);
+  for (const missing of [{ pickupPoint: null }, { dropoffPoint: null }, { pickupPoint: null, dropoffPoint: null }]) {
+    const unconfirmed = { ...local, ...missing, option: 'large' };
+    assert.equal((await call('/price', { token: customer.token, body: unconfirmed })).price, 30);
+    assert.equal((await call('/partner/quotes', { partnerKey, body: unconfirmed })).price, 30);
+  }
+  const book = (input, quotedPrice, pricing) => call('/orders', { token: customer.token, body: { ...input, pricing, quotedPrice, requestId: randomUUID() } });
+  const intercityPins = { ...local, option: 'large', pickupPoint: city('tulkarm'), dropoffPoint: city('qalqilya') };
+  assert.equal((await call('/price', { token: customer.token, body: intercityPins })).price, 30);
+  assert.equal((await call('/partner/quotes', { partnerKey, body: intercityPins })).price, 30);
+  for (const input of [intercityPins, { ...local, option: 'large', pickupPoint: null, dropoffPoint: null }]) {
+    for (const pricing of ['smart', undefined]) {
+      const refused = await call('/orders', { token: customer.token, body: { ...input, pricing, quotedPrice: 10, requestId: randomUUID() }, expect: 409 });
+      assert.equal(refused.error, 'price_changed');
+    }
+    const refused = await call('/partner/orders', { partnerKey, body: { ...input, externalRef: randomUUID(), quotedPrice: 10 }, expect: 409 });
+    assert.equal(refused.error, 'price_changed');
+  }
+  const orders = [await book(far, 20, 'smart'), await book(local, 10, 'smart'), await book({ ...local, option: 'large' }, 10)];
+  assert.deepEqual(orders.map(order => order.price), [20, 10, 10]);
+  for (const o of orders) assert.equal(o.recommendedPrice, null);
   await call(`/jobs/${orders[0].id}/offer`, { token: courier.token, body: { price: 25 }, expect: 409 }); // fixed price: Accept only
 
   // ---- a courier stacks parcels and keeps sharing one location ----

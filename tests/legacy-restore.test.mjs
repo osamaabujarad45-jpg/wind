@@ -67,5 +67,8 @@ try {
   const fresh = await import('../src/shop-cart.ts?current');
   fresh.useCart(); await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(fresh.useCart(), cart, 'a complete saved cart comes back');
+  assert.equal(fresh.replaceCart({ ...cart, merchantId: 2, city: 'nowhere' }), false);
+  assert.deepEqual(fresh.useCart(), cart, 'an invalid repeat order leaves the current cart intact');
+  assert.deepEqual(JSON.parse(saved.get('wind.shopCart.v1')), cart);
 } finally { hooks.deregister(); delete globalThis.__legacyCart; }
 console.log('PASS: blobs saved by earlier versions are dropped, defaulted or read as optional at the load boundary');

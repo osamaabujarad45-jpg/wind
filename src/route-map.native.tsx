@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import MapView, { Circle, Marker, Polyline } from 'react-native-maps';
-import { bearing, glider, routeFramePoints } from './map-math';
+import { bearing, glider, fitBounds, overviewFrame, routeFramePoints, type OverviewFrame } from './map-math';
 import GoogleRouteMap, { PinMap as GooglePinMap } from './google-map.native';
 import { MapProviderBoundary } from './map-provider-boundary';
 import { useReducedMotion } from './motion';
@@ -49,20 +49,28 @@ function AppleRouteMap(props: RouteMapProps) {
   useEffect(() => { if (failed) failureCallback.current?.(); }, [failed]);
   const still = useReducedMotion();
   const key = JSON.stringify(region);
+  const [layout, setLayout] = useState('');
+  const overview = useRef<OverviewFrame | null>(null);
+  const stop = props.focus === 'pickup' ? pickup : props.focus === 'dropoff' ? dropoff : undefined;
   // A physical touch, including pinch, stops follow; programmatic animations never do.
   useEffect(() => { if (!moved && !driver && !failed) view.current?.animateToRegion(region, still ? 0 : 800); }, [key, moved, driver, failed, still]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!driver || moved || failed) return;
-    // Only the person driving rides with the car. Anyone else sees the car with where it is heading, as on web and Android.
-    const stop = props.focus === 'pickup' ? pickup : props.focus === 'dropoff' ? dropoff : undefined;
+    if (!driver || moved || failed || !layout || !ready) { overview.current = null; return; }
     if (!props.follow && stop) {
-      view.current?.fitToCoordinates([driver, stop], { animated: !still,
-        edgePadding: { top: 72 + (props.insets?.top ?? 0), right: 72 + (props.insets?.right ?? 0), bottom: 72 + (props.insets?.bottom ?? 0), left: 72 + (props.insets?.left ?? 0) } });
+      const frameKey = JSON.stringify([props.focus, stop.latitude, stop.longitude, props.insets, layout]);
+      const next = overviewFrame(overview.current, frameKey, driver, stop);
+      if (next !== overview.current) {
+        const corners = fitBounds([driver, stop]).map(([longitude, latitude]) => ({ longitude, latitude }));
+        view.current?.fitToCoordinates(corners, { animated: !still,
+          edgePadding: { top: 72 + (props.insets?.top ?? 0), right: 72 + (props.insets?.right ?? 0), bottom: 72 + (props.insets?.bottom ?? 0), left: 72 + (props.insets?.left ?? 0) } });
+        overview.current = next;
+      }
       return;
     }
+    overview.current = null;
     view.current?.animateToRegion({ latitude: driver.latitude, longitude: driver.longitude,
       latitudeDelta: FOLLOW_DELTA, longitudeDelta: FOLLOW_DELTA }, still ? 0 : 800);
-  }, [driver?.latitude, driver?.longitude, props.follow, props.focus, props.insets?.top, props.insets?.bottom, props.insets?.left, props.insets?.right, moved, failed, still]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [driver?.latitude, driver?.longitude, props.follow, props.focus, stop?.latitude, stop?.longitude, props.insets?.top, props.insets?.bottom, props.insets?.left, props.insets?.right, moved, failed, ready, layout, still]); // eslint-disable-line react-hooks/exhaustive-deps
   // Returning to the foreground after a tunnel outage retries a failed map once, like web's online recovery.
   useEffect(() => {
     if (!failed) return;
@@ -85,7 +93,10 @@ function AppleRouteMap(props: RouteMapProps) {
     </View>}
   </View>;
   return <View style={props.fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
-  <MapView key={attempt} ref={view} style={StyleSheet.absoluteFill} initialRegion={region} pitchEnabled={false} rotateEnabled={false}
+  <MapView key={attempt} onLayout={event => {
+      const { width, height } = event.nativeEvent.layout;
+      setLayout(width > 0 && height > 0 ? [width, height].join('x') : '');
+    }} ref={view} style={StyleSheet.absoluteFill} initialRegion={region} pitchEnabled={false} rotateEnabled={false}
     accessibilityLabel={`${c.routeOnMap}: ${pickupTitle} ${rtl ? '←' : '→'} ${dropoffTitle}${driver ? ` · ${driverTitle ?? ''}` : ''}`}
     onMapReady={() => setReady(true)} onTouchStart={() => setMoved(true)} onPanDrag={() => setMoved(true)}>
     {/* Lines follow roads only (OSRM geometry); never a straight pickup→dropoff line. */}

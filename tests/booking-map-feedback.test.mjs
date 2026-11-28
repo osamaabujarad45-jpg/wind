@@ -12,7 +12,9 @@ const segment = (from, to) => {
 };
 const state = { labels: { pickup: 'Pickup' }, eta: null, insets: { top: 60, bottom: 100, left: 340, right: 0 } };
 const styles = new Map();
-const context = { state, padding: 40, document: { documentElement: { style: { setProperty: (key, value) => styles.set(key, value) } } } };
+const style = { setProperty: (key, value) => styles.set(key, value) };
+const mapEl = { clientWidth: 844, style, classList: { toggle() {} } };
+const context = { state, padding: 40, mapEl, document: { documentElement: { style } } };
 runInNewContext(`${segment('const hasStopLabel =', 'insetCss();')} globalThis.fit = fitPadding; globalThis.free = freePadding; globalThis.insetCss = insetCss;`, context);
 assert.equal(context.fit().left, 430, 'Arabic landscape framing reserves the left sheet');
 assert.equal(context.fit().right, 90);
@@ -20,6 +22,11 @@ assert.equal(context.fit().top, 144, 'the chip can clear the top edge without co
 assert.equal(context.free().left, 340, 'pin camera and the visible pin reserve the same side');
 context.insetCss();
 assert.equal(styles.get('--inset-left'), '340px');
+mapEl.clientWidth = 516;
+context.insetCss();
+assert.equal(styles.get('--stop-chip-width'), '128px');
+assert.equal(516 - context.fit().left - context.fit().right, 40);
+mapEl.clientWidth = 844;
 runInNewContext(`${segment('const followOffset =', 'let drawnLines')} globalThis.follow = followOffset;`, context);
 assert.equal(context.follow()[0], 170, 'follow camera shifts away from a left sheet');
 state.insets = { top: 0, bottom: 0, left: 0, right: 340 };

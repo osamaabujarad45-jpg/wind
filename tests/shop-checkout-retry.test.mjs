@@ -15,7 +15,7 @@ const seededCart = { merchantId: 1, merchantName: 'Market', city: 'ramallah', mi
   lines: [{ itemId: 10, qtyMilli: 1000, policy: 'remove', unitAgorot: 2000, nameEn: 'Bread' }] };
 let cart = seededCart, latestMerchant, quoteRefusal;
 const shopSelection = { id: 23, customerId: 17, service: 'shop', status: 'completed',
-  dropoffCity: 'ramallah', dropoffPoint: { latitude: 31.91, longitude: 35.21 }, dropoffNote: 'Saved directions' };
+  dropoffCity: 'ramallah', dropoffPoint: { latitude: 31.904, longitude: 35.204 }, dropoffNote: 'Saved directions' };
 const state = [], references = [], posts = [], navigation = [];
 const store = new Map();
 const protectedStore = new Map();
@@ -280,6 +280,8 @@ const closeFreshCheckout = focus();
 try {
   await flush();
   assert.equal(addressField().value, 'Saved directions', 'the exact selection works on a fresh checkout');
+  selectedOrder = { ...shopSelection, dropoffPoint: { latitude: 31.91, longitude: 35.21 } };
+  assert.equal(addressField().value, '', 'an old address outside the shop town must be pinned again');
   selectedOrder = { ...shopSelection, customerId: 19 };
   assert.equal(addressField().value, '', 'checkout never displays a different customer’s address');
 } finally { closeFreshCheckout(); }

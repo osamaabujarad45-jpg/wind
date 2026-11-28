@@ -1,7 +1,9 @@
-# SPEC: parcel-standard (₪20 standard parcel, drivers carry many parcels)
+# SPEC: parcel-standard (fixed local and intercity parcel prices)
 
 Status: owner instruction, 6 Oct 2026: "for طرود the driver may have 100 or more, for example, and every one can cost the
 customer 20 ILS, the standard price for it. Fill any gaps or wrong logic in the app."
+
+On 28 Nov the owner set the same-city fare to ₪10, including Tulkarm.
 
 ## Wrong logic found (measured in code, 6 Oct 2026)
 
@@ -17,9 +19,11 @@ customer 20 ILS, the standard price for it. Fill any gaps or wrong logic in the 
 
 ## Design
 
-- Settings: `parcelPrice` ₪20 (admin, Settings → Pricing) replaces `parcelBase` and `parcelPerKm`; `parcelLarge` stays
-  (large parcels cost ₪20 + ₪10 by default). Plus still takes its discount. No distance, minutes, night or road terms
-  for parcels. Same price in `quote()` (Souq partner orders, old apps) and `smartPrice()` (booking, `/api/price`).
+- Same-city parcels cost ₪10 before discounts when both stops are pinned and both pins resolve to the same declared
+  served city. The intercity tariff applies when either pin is missing or the cities differ. It defaults to
+  `parcelPrice` ₪20 and `parcelLarge` ₪10 extra for a large parcel.
+  Plus still applies. Both `quote()` (Souq partner orders, old apps) and `smartPrice()` (booking, `/api/price`) use the
+  same tariff and size rules.
 - Parcel orders are fixed-price: `recommended_price` stays null, so drivers Accept (no offers); the road km is still
   stored for the job card.
 - `canTake(active, service)` in `src/model.ts`, shared by server and app:
@@ -34,15 +38,17 @@ customer 20 ILS, the standard price for it. Fill any gaps or wrong logic in the 
 
 ## Acceptance criteria
 
-1. Any parcel trip (Ramallah→Nablus, Hebron→Jenin, same city) is ₪20 small/medium, ₪30 large, Plus 15 % off; booking
-   and Souq quotes agree.
+1. Same-city parcels pinned at both ends are ₪10 in every supported size. The intercity defaults are ₪20 small/medium
+   and ₪30 large. Plus is 15% off by default. Booking and Souq quotes agree. Adding both pins to an unpinned quote
+   requires a fresh quote if the fare category changes.
 2. A driver with 3 active parcels can accept a 4th; with an active ride can accept nothing; with active parcels cannot
    accept a ride; at 200 parcels cannot accept a 201st.
 3. Parcel orders have no driver offers (`fixed_price`); rides and freight keep offers.
 4. Accepting a second parcel keeps the driver's live location on the first one.
 5. Job alerts reach a driver carrying parcels for a new parcel job, not for a ride.
 6. Tests: model unit tests for the price and `canTake`; API test for multi-accept, limits, offers refused, location
-   kept, alerts; mutation-checked. Phone check: driver accepts two parcels, both in Trips, customer sees ₪20.
+   kept, alerts; mutation-checked. Phone check: driver accepts two parcels and both appear in Trips. The customer sees
+   the price that was shown at booking.
 
 ## Compatibility
 

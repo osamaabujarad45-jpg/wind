@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { defaultSettings, quote } from '../src/model.ts';
-import { arrivingNow, backtracks, bearing, ease, etaBucket, etaRange, fitBounds, kmLabel, fromDriver, glideMs, glider, labelField, metersPerPixelAtCoordinate, nearLine, onRoad, roadPath, routeFramePoints, shownApproach, turn } from '../src/map-math.ts';
+import { arrivingNow, backtracks, bearing, ease, etaBucket, etaRange, fitBounds, kmLabel, fromDriver, glideMs, glider, labelField, metersPerPixelAtCoordinate, nearLine, onRoad, overviewFrame, roadPath, routeFramePoints, shownApproach, turn } from '../src/map-math.ts';
 import { SIGNIFICANT_MOVEMENT_METRES, approachKey, canShowOnRenderer, googleApproachPath, googlePreviewPath, resolveMapProvider, routeProvider, selectRenderer } from '../src/map-provider.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -404,7 +404,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.ok(sceneMap.includes("${rtl ? '←' : '→'}"), 'the baseline route arrow follows the selected language direction');
   assert.ok(mapPage.includes('right: calc(var(--inset-right) + 10px)') && mapPage.includes('.maplibregl-ctrl-bottom-right { right: var(--inset-right)'), 'map controls clear a side sheet, or recenter is unreachable under it');
   const appleSource = readFileSync(new URL('../src/route-map.native.tsx', import.meta.url), 'utf8');
-  assert.ok(appleSource.includes('!props.follow && stop') && appleSource.includes('fitToCoordinates([driver, stop]'), 'iOS frames the car with its next stop for anyone not driving');
+  assert.ok(appleSource.includes('!props.follow && stop') && appleSource.includes('fitBounds([driver, stop])') && appleSource.includes('fitToCoordinates(corners'), 'iOS frames the car with its next stop for anyone not driving');
   assert.ok(mapPage.includes("mapEl.setAttribute('aria-label', update.label)") && mapPage.indexOf('id="recenter"') > mapPage.indexOf('<div id="map"></div>'), 'map.html labels the map; Recenter is outside it');
   // Apple reports no isGesture: a touch (pinch included) must stop the route camera following, like every other renderer.
   assert.ok(readFileSync(new URL('../src/route-map.native.tsx', import.meta.url), 'utf8').includes('onTouchStart={() => setMoved(true)}'), 'an Apple pinch stops follow');
@@ -436,7 +436,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   const page = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   assert.equal(page.match(/\/vendor\/maplibre-[\d.]+\//g).filter(p => p !== `/vendor/maplibre-${version}/`).length, 0, `map.html must point at /vendor/maplibre-${version}`);
   const helpers = page.slice(page.indexOf('// Same helpers'), page.indexOf('// End of helpers.'));
-  const copy = new Function(`${helpers}; return { bearing, ease, fitBounds, glideMs, labelField, metersPerPixelAtCoordinate, onRoad, routeFramePoints, turn };`)();
+  const copy = new Function(`${helpers}; return { bearing, ease, fitBounds, glideMs, labelField, metersPerPixelAtCoordinate, onRoad, overviewFrame, routeFramePoints, turn };`)();
   assert.deepEqual(copy.onRoad({ latitude: 32.0002, longitude: 35.215 }, way), onRoad({ latitude: 32.0002, longitude: 35.215 }, way), 'map.html and map-math agree on road projection');
   assert.deepEqual(copy.onRoad({ latitude: 32.0005, longitude: 35.215 }, way), onRoad({ latitude: 32.0005, longitude: 35.215 }, way), 'map.html and map-math agree on wrong-turn threshold');
   assert.ok(page.includes("map.addLayer({ id: 'stop-guard', type: 'symbol'") && page.includes("map.getSource('stop-guard')?.setData("), 'stop markers reserve collision space over base place labels');
@@ -462,6 +462,18 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
     assert.throws(() => copy.metersPerPixelAtCoordinate(...args), /invalid_map_resolution/);
   }
   const a = { latitude: 31.9, longitude: 35.2 }, b = { latitude: 32.22, longitude: 35.26 };
+  for (const frame of [overviewFrame, copy.overviewFrame]) {
+    const initial = frame(null, 'pickup', a, b);
+    assert.equal(frame(initial, 'pickup', { latitude: 31.91, longitude: 35.21 }, b), initial);
+    const stopNorth = { latitude: 32.32, longitude: 35.02 }, car = { latitude: 32.30, longitude: 35.02 };
+    const northFrame = frame(null, 'north', car, stopNorth);
+    for (let i = 1; i <= 10; i++) assert.equal(frame(northFrame, 'north', {
+      latitude: car.latitude + i * 0.0001, longitude: car.longitude + i * 0.0002,
+    }, stopNorth), northFrame, 'ordinary lateral travel stays inside the fitted viewport');
+    assert.notEqual(frame(initial, 'dropoff', a, b), initial, 'a different stop or visible area needs a fresh overview');
+    assert.notEqual(frame(initial, 'pickup', b, b), initial, 'close to the stop the old wide overview can zoom in');
+    assert.notEqual(frame(initial, 'pickup', { latitude: 31.89, longitude: 35.2 }, b), initial, 'a detour leaves the old frame');
+  }
   assert.equal(copy.bearing(a, b), bearing(a, b));
   assert.deepEqual(copy.ease(a, b, 0.3), ease(a, b, 0.3));
   assert.deepEqual(copy.ease(a, b, 3), ease(a, b, 3));

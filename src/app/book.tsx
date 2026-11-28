@@ -651,7 +651,9 @@ function BookForm() {
   const promoReason = promoBlocked ? requestReason ?? lockedReason : undefined;
   const pickupTitle = !pickupChosen ? '' : located ? c.pickupHere : pickupNote.trim() || city(pickupCity)[language];
   const dropoffTitle = !dropoffChosen ? '' : dropoffNote.trim() || city(dropoffCity)[language];
-  const estimate = (s: Service) => preview ? smartPrice(settings, { service: s, option: optionsFor(s)[0], km: preview.km, minutes: preview.minutes, delayMinutes: 0, at: slotBucket.at, plus }) : null;
+  const estimate = (s: Service) => s === service ? (smart && !quoting ? smart.price : null)
+    : preview ? smartPrice(settings, { service: s, option: optionsFor(s)[0], pickupCity, dropoffCity, pickupPoint, dropoffPoint,
+      km: preview.km, minutes: preview.minutes, delayMinutes: 0, at: slotBucket.at, plus }) : null;
   const minutes = quoteEta ?? (preview ? [preview.minutes, preview.minutes] as [number, number] : null);
   const eta = minutes !== null ? etaShort(c, minutes, slowRoute) : null;
   const swapStops = () => { // the landmark belongs to its place, so it travels with it
@@ -938,7 +940,7 @@ function BookForm() {
 
       <View style={styles.section}>
         {hasQuote && <View style={styles.tariff}>
-          {smart.standard ? <Txt variant="caption">{c.standardParcelHint}</Txt> : !!reasons && <Txt variant="caption">{reasons}</Txt>}
+          {smart.standard ? pickupCity === dropoffCity && (!pickupPoint || !dropoffPoint) && <Txt variant="caption">{c.standardParcelHint}</Txt> : !!reasons && <Txt variant="caption">{reasons}</Txt>}
           {preview && <Txt variant="caption">{`${preview.km} ${c.km}`}</Txt>}
           {plus && <Txt variant="caption">{c.plusApplied}</Txt>}
         </View>}

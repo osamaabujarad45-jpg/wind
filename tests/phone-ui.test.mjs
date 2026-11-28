@@ -98,7 +98,8 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   assert.match(map, /document\.documentElement\.lang = config\.language === 'ar' \? 'ar' : 'en'/);
   const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
-  assert.match(scene, /const config = \{ mode, language,/);
+  const config = scene.slice(scene.indexOf('const config = {'), scene.indexOf('const update ='));
+  assert.match(config, /(?:\{|,)\s*language\s*,/, 'the map page receives the selected language');
   assert.match(scene, /const run = `\$\{language\}:\$\{night \? 'night' : 'day'\}:\$\{attempt\}`/); // a language or theme change redraws the page
 }
 for (const [input, expected] of [
