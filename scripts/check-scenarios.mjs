@@ -52,6 +52,7 @@ const apiRoute = pathname => {
 };
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
 const field = (page, name) => page.getByLabel(name, { exact: true });
+const bookingField = (page, name) => page.getByRole('textbox', { name, exact: true });
 async function until(read, predicate, message) {
   const end = Date.now() + 20_000;
   while (Date.now() < end) {
@@ -165,14 +166,17 @@ async function atStatus(id, status) { return until(() => state(id), o => o?.stat
 async function booking(page, { service = 'parcel', lostResponse = false, scheduled = false } = {}) {
   await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
   await button(page, c.sheetExpand).click();
-  await field(page, service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
-  await field(page, c.dropoffNote).fill('QA dropoff: office reception');
-  await field(page, c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
+  await bookingField(page, service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
+  await bookingField(page, c.dropoffNote).fill('QA dropoff: office reception');
+  await bookingField(page, c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
   if (service !== 'ride') {
-    await field(page, c.recipientPhone).fill('0599000707');
-    await field(page, c.recipientName).fill('QA Recipient');
+    await bookingField(page, c.recipientPhone).fill('0599000707');
+    await bookingField(page, c.recipientName).fill('QA Recipient');
   }
-  if (scheduled) await page.getByRole('radio', { name: c.later, exact: true }).click();
+  if (scheduled) {
+    await button(page, new RegExp(`^${c.whenTitle}:`)).click();
+    await page.getByRole('radio', { name: c.later, exact: true }).click();
+  }
   if (lostResponse) {
     const loseResponse = async route => {
       if (route.request().method() !== 'POST') return route.continue();
@@ -725,7 +729,9 @@ try {
   const chosen = (await pinQuote).postDataJSON().pickupPoint;
   assert.ok(Math.abs(chosen.latitude - 31.9038) + Math.abs(chosen.longitude - 35.2034) > 0.0001,
     'Confirm immediately after dragging must save the moved pin, not the starting city centre');
-  await button(customerPage, new RegExp(`^${c.request}`)).waitFor();
+  const missingDropoff = button(customerPage, c.dropoffNote);
+  await missingDropoff.click();
+  await bookingField(customerPage, c.dropoffNote).waitFor({ state: 'visible' });
   pass('map picker loads real tiles, pans and confirms an exact pickup');
 
   await customerPage.setViewportSize({ width: 600, height: 320 });
@@ -738,6 +744,16 @@ try {
   await landscapeConfirm.click();
   await customerPage.setViewportSize({ width: 390, height: 844 });
   pass('pin confirmation remains reachable on a short landscape screen');
+
+  await openPickupPin(customerPage);
+  const typedPoint = { latitude: 31.9048, longitude: 35.2044 };
+  await button(customerPage, c.pinTypedLabel).click();
+  await bookingField(customerPage, c.pinTypedLabel).fill(`${typedPoint.latitude}, ${typedPoint.longitude}`);
+  await button(customerPage, c.pinTypedMove).click();
+  const typedQuote = customerPage.waitForRequest(r => new URL(r.url()).pathname === '/api/price' && r.postDataJSON()?.pickupPoint?.latitude === typedPoint.latitude);
+  await confirmPin.click();
+  assert.deepEqual((await typedQuote).postDataJSON().pickupPoint, typedPoint, 'The typed coordinates reach the quote exactly');
+  pass('pin tools allow placement without a drag gesture');
 
   stage = 'map download recovery';
   const recovery = await newPage();
@@ -1051,12 +1067,14 @@ try {
   await pricePage.route(pricePath, route => route.fulfill({ status: 409, json: { error: 'route_prohibited' } }));
   await pricePage.goto(base + '/book?from=ramallah&to=nablus');
   await pricePage.getByText(c.err_route_prohibited, { exact: true }).waitFor();
-  assert.equal(await button(pricePage, c.request).isDisabled(), true, 'A refused route cannot be requested');
+  assert.equal(await button(pricePage, c.request).count(), 0, 'A refused route offers Retry and cannot be requested');
+  assert.equal(await button(pricePage, c.retry).isEnabled(), true);
   await pricePage.unroute(pricePath);
   await pricePage.route(pricePath, route => route.abort());
   await button(pricePage, c.retry).click();
   await pricePage.getByText(c.quote_failed, { exact: true }).waitFor();
-  assert.equal(await button(pricePage, c.request).isDisabled(), true, 'A failed price cannot be requested');
+  assert.equal(await button(pricePage, c.request).count(), 0, 'A failed price offers Retry and cannot be requested');
+  assert.equal(await button(pricePage, c.retry).isEnabled(), true);
   await pricePage.unroute(pricePath);
   for (const status of [401, 408, 429, 500]) {
     await pricePage.route(pricePath, route => route.fulfill({ status, json: { error: 'route_prohibited' } }));
@@ -1066,17 +1084,18 @@ try {
     // 300 ms quote debounce plus a mocked reply, and the sentence was already back (seen at 429 on the test PC).
     await response;
     await pricePage.getByText(c.quote_failed, { exact: true }).waitFor();
-    assert.equal(await button(pricePage, c.request).isDisabled(), true, `${status} must leave Request disabled`);
+    assert.equal(await button(pricePage, c.request).count(), 0, `${status} must leave Request unavailable`);
+    assert.equal(await button(pricePage, c.retry).isEnabled(), true);
     await pricePage.unroute(pricePath);
   }
 
   await pricePage.goto(base + '/book?from=ramallah&to=nablus');
   await button(pricePage, c.sheetExpand).click();
-  await field(pricePage, c.pickupNote).fill('QA pickup: shop entrance');
-  await field(pricePage, c.dropoffNote).fill('QA dropoff: office reception');
-  await field(pricePage, c.parcelDetail).fill('Sealed documents');
-  await field(pricePage, c.recipientPhone).fill('0599000707');
-  await field(pricePage, c.recipientName).fill('QA Recipient');
+  await bookingField(pricePage, c.pickupNote).fill('QA pickup: shop entrance');
+  await bookingField(pricePage, c.dropoffNote).fill('QA dropoff: office reception');
+  await bookingField(pricePage, c.parcelDetail).fill('Sealed documents');
+  await bookingField(pricePage, c.recipientPhone).fill('0599000707');
+  await bookingField(pricePage, c.recipientName).fill('QA Recipient');
   const prohibited = pricePage.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true });
   if (!(await prohibited.isChecked())) await prohibited.click();
   const requestButton = button(pricePage, new RegExp(`^${c.request}`));

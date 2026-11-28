@@ -288,6 +288,7 @@ const screens = [
   { id: 'book-parcel', group: 'Customer', name: 'Book a parcel', route: '/book?service=parcel', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-ride', group: 'Customer', name: 'Book a ride', route: '/book?service=ride', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-calculating', group: 'Customer', name: 'Book a ride · price being calculated (Request disabled, reason shown)', route: '/book?service=ride&from=ramallah&to=nablus', file: 'src/app/book.tsx', role: 'customer', state: 'calculating' },
+  { id: 'book-pin', group: 'Customer', name: 'Book a parcel · confirm pickup pin', route: '/book?service=parcel&from=ramallah&to=nablus', file: 'src/app/book.tsx', role: 'customer', state: 'pin' },
   { id: 'book-freight', group: 'Customer', name: 'Book a load', route: '/book?service=freight', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-again', group: 'Customer', name: 'Order again (form copied from a delivered order)', route: `/book?again=${completed.id}`, file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-send-another', group: 'Customer', name: 'Send another parcel (pickup copied, new recipient)', route: `/book?again=${proofRecovery.id}&keep=pickup`, file: 'src/app/book.tsx', role: 'customer' },
@@ -713,7 +714,7 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   } finally { delete process.env.WIND_DRIVER_PRESENCE; } // back to the fixture's presence-on mode, even after a failed check
 }
 // ---------- 4b. interactive states: a held quote and an offer price outside its band ----------
-if (!only || only.some(id => id === 'book-calculating' || id === 'driver-offer-range')) {
+if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || id === 'driver-offer-range')) {
   const base = `http://localhost:${WEB_PORT}`;
   const stateShot = async (screen, language, token, { setup, run }) => {
     const context = await browser.newContext({ viewport: phone, deviceScaleFactor: 2, locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
@@ -740,6 +741,7 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'driver-offer-r
     await context.close();
   };
   const calculating = screens.find(s => s.id === 'book-calculating');
+  const bookingPin = screens.find(s => s.id === 'book-pin');
   const offerRange = screens.find(s => s.id === 'driver-offer-range');
   // A smart-priced ride no driver has taken yet, and a fresh approved driver with no custody, so the offer form opens.
   // Its own rider: Omar already has a ride open, and one rider holds one active ride. Seeded only when that shot runs.
@@ -754,6 +756,19 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'driver-offer-r
     // The quote request is held for 9 s, so the footer shows the calculating reason and a disabled Request.
     if (calculating) await stateShot(calculating, language, layla.token, {
       setup: page => page.route(/\/api\/price(?:\?|$)/, async route => { await new Promise(r => setTimeout(r, 9000)); await route.continue(); }),
+      run: async page => {
+        const t = copy[language];
+        await page.getByText(t.quote_calculating, { exact: true }).waitFor();
+        assert.equal(await page.getByRole('button', { name: t.request, exact: true }).isDisabled(), true);
+      },
+    });
+    if (bookingPin) await stateShot(bookingPin, language, layla.token, {
+      run: async page => {
+        const t = copy[language];
+        await page.getByRole('button', { name: new RegExp(`^${t.pickup}: `) }).click();
+        await page.getByRole('button', { name: t.setOnMap, exact: true }).click();
+        await page.getByRole('button', { name: t.confirmPickupSpot, exact: true }).click({ trial: true });
+      },
     });
     if (offerRange) await stateShot(offerRange, language, fresh.token, {
       run: async page => {
@@ -1005,18 +1020,20 @@ if (!only || only.includes('booking-narrow')) {
   const waiting = await smartOrder(narrowRider, { service: 'ride', option: '1', pickupCity: 'bireh', dropoffCity: 'tulkarm',
     pickupNote: 'مكتبة الجامعة', dropoffNote: 'مدخل السوق' });
   const views = [
-    { id: 'book-parcel', path: `/book?service=parcel&${route}`, ready: t => new RegExp(t.request) },
-    { id: 'book-ride', path: `/book?service=ride&${route}`, ready: t => new RegExp(t.request) },
-    { id: 'book-freight', path: `/book?service=freight&${route}`, ready: t => new RegExp(t.request) },
+    { id: 'book-parcel', path: `/book?service=parcel&${route}`, ready: t => t.pickupNote },
+    { id: 'book-ride', path: `/book?service=ride&${route}`, ready: t => t.pickupNote_ride },
+    { id: 'book-freight', path: `/book?service=freight&${route}`, ready: t => t.pickupNote },
     { id: 'order-searching', path: `/order/${waiting.id}`, who: narrowRider, ready: t => t.cancelOrder },
-    { id: 'book-parcel-form', path: `/book?service=parcel&${route}`, ready: t => new RegExp(t.scheduleRequest), open: t => [t.sheetExpand, t.later] },
-    { id: 'book-ride-form', path: `/book?service=ride&${route}`, ready: t => new RegExp(t.scheduleRequest), open: t => [t.sheetExpand, t.later] },
-    { id: 'book-freight-form', path: `/book?service=freight&${route}`, ready: t => new RegExp(t.scheduleRequest), open: t => [t.sheetExpand, t.later] },
+    { id: 'book-parcel-form', path: `/book?service=parcel&${route}`, service: 'parcel', ready: t => t.scheduleRequest },
+    { id: 'book-ride-form', path: `/book?service=ride&${route}`, service: 'ride', ready: t => t.scheduleRequest },
+    { id: 'book-freight-form', path: `/book?service=freight&${route}`, service: 'freight', ready: t => t.scheduleRequest },
     { id: 'order-scheduled', path: `/order/${scheduled.id}`, ready: t => t.saveTime, open: t => [t.sheetExpand, t.changeTime] },
   ];
-  for (const language of ['ar', 'en']) for (const scale of [1, 1.3]) for (const view of views) {
-    const t = copy[language], where = `${view.id} ${language} at 360px scale ${scale}`;
-    const context = await browser.newContext({ viewport: { width: 360, height: 780 }, deviceScaleFactor: 2,
+  for (const language of ['ar', 'en']) for (const scale of [1, 1.3, 2]) for (const view of views) {
+    if (scale === 2 && !view.id.startsWith('book-')) continue;
+    const width = scale === 2 ? 320 : 360;
+    const t = copy[language], where = `${view.id} ${language} at ${width}px scale ${scale}`;
+    const context = await browser.newContext({ viewport: { width, height: 780 }, deviceScaleFactor: 2,
       locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
     await context.addInitScript(({ token, language }) => {
       if (sessionStorage.getItem('seeded')) return;
@@ -1030,6 +1047,17 @@ if (!only || only.includes('booking-narrow')) {
     // A live order holds a long-poll open, so network idle may never come; the ready-button wait below decides.
     await page.goto(`http://localhost:${WEB_PORT}${view.path}`, { waitUntil: 'load' });
     for (const name of view.open?.(t) ?? []) await page.getByRole('button', { name, exact: true }).or(page.getByRole('radio', { name, exact: true })).first().click();
+    if (view.service) {
+      await page.getByRole('button', { name: new RegExp(`^${t.whenTitle}:`) }).click();
+      await page.getByRole('radio', { name: t.later, exact: true }).click();
+      const textbox = name => page.getByRole('textbox', { name, exact: true });
+      await textbox(view.service === 'ride' ? t.pickupNote_ride : t.pickupNote).fill('مدخل المبنى');
+      await textbox(view.service === 'ride' ? t.dropoffNote_ride : t.dropoffNote).fill('الباب الرئيسي');
+      if (view.service !== 'ride') {
+        await textbox(t[`${view.service}Detail`]).fill('صندوق مغلق');
+        await page.getByRole('checkbox', { name: t.prohibitedConfirm, exact: true }).check();
+      }
+    }
     const ready = view.ready(t);
     const target = page.getByRole('button', typeof ready === 'string' ? { name: ready, exact: true } : { name: ready }).first();
     await target.waitFor({ timeout: 15000 }).catch(async error => { await page.screenshot({ path: join(narrowDir, `debug-${view.id}-${language}.png`) }); throw error; });
@@ -1049,7 +1077,7 @@ if (!only || only.includes('booking-narrow')) {
       await page.waitForTimeout(400);
     }
     await mapsReady(page, where);
-    await page.screenshot({ path: join(narrowDir, `${view.id}-${language}-${scale === 1 ? '100' : '130'}.png`) });
+    await page.screenshot({ path: join(narrowDir, `${view.id}-${language}-${Math.round(scale * 100)}.png`) });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `${where}: horizontal overflow ${overflow}px`);
     const clipped = await page.evaluate(() => [...document.querySelectorAll('[role="button"]')]
@@ -1064,10 +1092,10 @@ if (!only || only.includes('booking-narrow')) {
       .map(b => b.textContent.trim()));
     assert.deepEqual(atEdge, [], `${where}: buttons past the screen gutter`);
     const box = await target.boundingBox();
-    assert.ok(box && box.x >= 0 && box.x + box.width <= 360, `${where}: main action inside 360px: ${JSON.stringify(box)}`);
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 780, `${where}: main action inside viewport: ${JSON.stringify(box)}`);
     await context.close();
   }
-  console.log('Booking at 360 px, 100% and 130% text, Arabic and English: no horizontal overflow, no clipped button, main action inside the screen');
+  console.log('Booking at 360 px (100% and 130% text) and 320 px (200% text), Arabic and English: no horizontal overflow, no clipped button, main action inside the screen');
 }
 await browser.close();
 await Promise.all([

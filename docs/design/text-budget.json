@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15505,
+    "copyWords": 15512,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -97,7 +97,7 @@
     },
     "src/app/book.tsx": {
       "explanations": 43,
-      "words": 915,
+      "words": 908,
       "reasons": 3
     },
     "src/app/driver/_layout.tsx": {

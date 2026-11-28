@@ -59,10 +59,12 @@ async function register(phone, name, role = 'customer') {
 }
 async function form(page, service = 'parcel') {
   await page.goto(`${base}/book?from=ramallah&to=nablus&service=${service}`);
-  await field(page, c.pickupNote).fill('Readiness pickup shop');
-  await field(page, c.dropoffNote).fill('Readiness destination office');
+  await button(page, c.sheetExpand).click();
+  const textbox = name => page.getByRole('textbox', { name, exact: true });
+  await textbox(service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('Readiness pickup shop');
+  await textbox(c.dropoffNote).fill('Readiness destination office');
   if (service !== 'ride') {
-    await field(page, c[`${service}Detail`]).fill('Sealed test box');
+    await textbox(c[`${service}Detail`]).fill('Sealed test box');
     await page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true }).check();
   }
 }
@@ -125,7 +127,8 @@ try {
   await customerPage.goto(base + '/book?service=parcel&from=ramallah&pick=to'); // with a pickup, the saved place completes the trip
   await button(customerPage, `${c.place_home}, ${c.placeNoPin} · Ramallah · Readiness pickup shop`).click();
   await button(customerPage, c.confirmDropoffSpot).click(); // a saved place with no pin is confirmed on the map first
-  assert.equal(await field(customerPage, c.dropoffNote).inputValue(), 'Readiness pickup shop');
+  await button(customerPage, c.sheetExpand).click();
+  assert.equal(await customerPage.getByRole('textbox', { name: c.dropoffNote, exact: true }).inputValue(), 'Readiness pickup shop');
   pass('save a Home landmark, reuse it from search, apply promo and preserve server fare/discount');
 
   stage = 'road reports';

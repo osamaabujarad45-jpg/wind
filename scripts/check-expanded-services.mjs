@@ -151,13 +151,13 @@ try {
   await click(c.sheetExpand);
   for (const [label, value] of [[c.pickupNote, 'Synthetic depot'], [c.dropoffNote, 'Synthetic receiver'], [c.freightDetail, 'Two equal-sized sealed boxes'],
     [c.freightPieces, '2'], [c.freightLength, '10'], [c.freightWidth, '20'], [c.freightHeight, '30'], [c.freightMass, '2'], [c.freightCrew, '1']])
-    await page.getByLabel(label, { exact: true }).fill(value);
+    await page.getByRole('textbox', { name: label, exact: true }).fill(value);
   await page.getByLabel(c.freightCrew, { exact: true }).evaluate(input => input.blur());
   await page.getByRole('checkbox', { name: c.freightStraps, exact: true }).click();
   assert.equal(await page.getByRole('checkbox', { name: c.freightStraps, exact: true }).isChecked(), true);
   const request = page.getByRole('button', { name: /^Request/ });
-  await until(() => request.isEnabled(), 'freight quote');
   await page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true }).click();
+  await until(() => request.isEnabled(), 'freight quote');
   await request.click();
   await page.waitForURL(/\/order\/\d+$/);
   const freightId = Number(new URL(page.url()).pathname.split('/').at(-1));

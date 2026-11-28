@@ -85,9 +85,11 @@ assert.match(book, /side && \(rtl \? \{ left: SIDE_SHEET, right: 0 \} : \{ right
 assert.match(book, /<Button title=\{c.searchLabel\}[^\n]*setField\(pinFor\)[^\n]*setStep\('search'\)/, 'search stays reachable from pin placement, including a failed map');
 assert.match(book, /setSwapNotice\(fill\(c.swapDone/);
 assert.match(book, /<View accessibilityLiveRegion="polite"[^\n]*<Txt[^\n]*swapNotice/, 'swap feedback uses a native live-region host, not an unsupported Txt prop');
-assert.match(book, /!pending && routeChosen && !scopeIncomplete && <Card style=\{\{ paddingVertical: 10, minHeight: 112 \}\}/, 'quote space survives loading, failure and success');
-// The failure sentence lives once, under the Request button; the card keeps its space with a dash.
-assert.match(book, /quoting \? c.quote_calculating : quoteFailed \? '—' : smart \? money\(smart.price\)/, 'loading cannot display an old price');
+assert.match(book, /\(showFare \|\| pending \|\| quoteStatus\) && <ScrollView style=\{\[styles.quoteWindow/, 'loading, failure and a settled quote share the same region');
+assert.match(book, /quoteWindow: \{ minHeight: (?:4[89]|[5-9]\d)/, 'the quote region keeps space as its state changes');
+assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !quoting && !quoteFailed && !!smart/, 'a loading or failed quote cannot supply the fare');
+assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
+assert.match(book, /bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?title=\{requestTitle\}/, 'cash terms and the change warning precede Request in the footer');
 const ar = copy.slice(copy.indexOf('const ar = {'), copy.indexOf('const en: Copy = {'));
 assert.match(ar, /swapDone: '[^']*[\u0600-\u06ff]/);
 for (const file of ['../src/app/(customer)/index.tsx', '../src/app/order/[id].tsx', '../src/driver-map.tsx']) {
