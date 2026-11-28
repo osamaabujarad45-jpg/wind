@@ -21,6 +21,8 @@ assert.throws(() => readPriceQuote({ ...quote, quoteId: randomUUID(), currency: 
 assert.throws(() => readPriceQuote({ ...quote, quoteId: randomUUID(), currency: 'ILS', quoteExpiresAt: 1, priceMinor: 2**54, commissionMinor: 300 }));
 const cases = [
   ['/me/places', { saved: [], recent: [], shopDelivery: null }, { saved: [], recent: [{ city: 'nowhere' }] }],
+  ['/me/places', { saved: [{ city: 'tulkarm' }], recent: [] }, { saved: [{ city: 'nowhere' }], recent: [] }, 'POST'],
+  ['/me/places/7', { saved: [], recent: [] }, { saved: [], recent: [{ city: 'nowhere' }] }, 'DELETE'],
   ['/track/synthetic', { pickupCity: 'tulkarm', dropoffCity: 'tulkarm' }, { pickupCity: 'tulkarm', dropoffCity: 'nowhere' }],
   ['/orders/1/destination/quote', { city: 'tulkarm' }, { city: 'nowhere' }, 'POST'],
   ['/roads', [{ cities: ['tulkarm'] }], [{ cities: ['nowhere'] }]],

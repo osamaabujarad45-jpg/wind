@@ -109,7 +109,7 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     return;
   }
   if (path.endsWith('/api/price')) { readPriceQuote(value); return; }
-  if (method === 'GET' && path.endsWith('/api/me/places')) {
+  if (/\/api\/me\/places(?:\/\d+)?$/.test(path)) { // saving and forgetting answer with the same lists as reading
     requireContract(object(value) && cityList(value.saved) && cityList(value.recent) && (value.shopDelivery == null || hasCity(value.shopDelivery)));
     return;
   }

@@ -1,6 +1,27 @@
 # Continue Fastship from one feature branch
 
-Prepared 26 November 2026. The 27 November pilot checkpoint below supersedes the original starting point.
+Prepared 26 November 2026. The 28 November release checkpoint below supersedes the earlier starting points.
+
+## 28 November release checkpoint
+
+**State.** Production runs master `fa20946d` (release `20261128190420`, APK 1.1.9 vc51). The redesign (#127), the verified-review hardening (#126) and the fares and map work (#128) are live. Feature work continues on `feat/pilot-hardening-1128` (`C:\w\wind-harden`), based on `b7f617cf`, whose tree equals master's. Rollback: the code-only rollback to `20261128031941` in the runbook, with APK 1.1.8 vc49 kept in `/root/wind-rollout-S0XoR7tE`.
+
+Work in this order. Each item names its acceptance.
+
+1. **Land the hardening branch.** Open the PR from `feat/pilot-hardening-1128`, get an independent review (money: two reviewers; the dispute-credit guard and the finance-scoped cash reads count as money), merge after CI. Server-side items (sign-in limit order, seat-priced destination change) take effect on the next release. The finance-only cash reads change nothing in production: the SQLite pilot has no staff roles, so they apply only where PostgreSQL runs (the test suites today; no PostgreSQL staging is documented as deployed). The client guards, chat announcement and pin hint need APK vc52 or later. *Acceptance:* green cloud gate on the exact head, two APPROVED verdicts, CI green, merged.
+2. **Two-role trip on production with the new fares.** The QA captain and push customer are blocked since 26 November. Enroll a fresh QA captain with the operator CLI (runbook, "QA accounts"), approve them, then run a Tulkarm local parcel trip on the A53 end to end. Check ₪10 at booking, the same price at delivery, the 15% commission (₪1.50) on the captain's cash ledger, and every status push. Block the QA accounts afterwards. *Acceptance:* recorded order id, ledger row and push receipts.
+3. **Next release (server + APK vc52).** After item 1, package master in Docker, run the old/new/old rehearsal, then follow `docs/operations/deploy.md` and the integrated procedure used on 28 November (protected root copies, merchant and tariff read under the stopped API). *Acceptance:* `check-deployment.mjs` 10/10, public APK bytes match, A53 smoke.
+4. **Owner decisions** (only the owner can make these; implementation is small once decided):
+   - Staff scoping: "finance for money, support for identity, dispatcher for dispatch". It is one mechanical batch over `shop.ts` payouts, refunds, fees, promo credits, return codes, admin settings and eligibility. Also wire or delete `driver_reviewer`. Findings §6.1.
+   - Whether plans should follow the stored role or the active profile.
+   - COD vs card exclusivity, before any real payment provider.
+   - The merchant town picker shows 13 of 16 towns: Khan Younis, Rafah and Deir al-Balah are hidden (`src/app/merchant/index.tsx`). Pilot scope or a bug?
+   - A `due` cash receipt on a cancelled or no-show order never closes. Cancel it, or leave it inert?
+5. **Retention for protocol tables.** `domain_events`, `outbox`, `consumer_inbox`, `order_commands` and `assignment_history` grow without bound. Add a bounded, delivered-only sweep to hourly maintenance with SQLite and PostgreSQL tests. *Acceptance:* sweep tests on both backends; backup size measured before and after.
+6. **Product pilot items still open from 27 November:** the F1 release comparison on the A53 (item 1 of the 27 November checkpoint), the Birzeit → Sinjil five-rider gate (item 2), verified email (item 3; the staged work is now on `backup/pilot-email-staged-20261128`, base `a9757534`) and F2 one map host (item 5).
+7. **Remaining worktrees.** 43 worktrees with uncommitted changes remain (`C:\w\wind-tools\worktree-inventory-1128.tsv`). About 17 hold only line-ending noise. For each of the rest, save real changes to a `backup/*` branch or confirm they are in master, then remove the worktree. Before removing, delete the `node_modules` junction with a non-recursive call (`[IO.Directory]::Delete(path, $false)`). Never use a recursive delete on these folders: the junction points at the main checkout's `node_modules`. *Acceptance:* only the main checkout and the active feature worktree remain.
+
+**Lessons from 28 November.** Haiku found two REQUIRED items on #128 that were sound by design: answer with code evidence and get a fresh recheck rather than churning a gated tree. A merge commit of a branch that already contains master keeps the tested tree, so the APK and package can be built before the merge. Under `set -e`, `! cmd && test …` never aborts: write stop checks as explicit `if` blocks.
 
 ## 27 November pilot checkpoint
 

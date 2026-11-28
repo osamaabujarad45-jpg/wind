@@ -4379,6 +4379,7 @@ route('POST', '/api/driver/cash/:id/confirm', async ({ user, params, body }) => 
 
 route('GET', '/api/admin/cash', async ({ user }) => {
   need(user, 'admin');
+  await needCashFinance(user); // every driver's phone and cash exposure: finance staff only, like the writes
   return (await cashBalances('1 = 1')).sort((a, b) => b.owedCents - a.owedCents || a.driverId - b.driverId);
 });
 
@@ -5123,11 +5124,12 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');
     if (!match.isPublic && !(await authenticate(req))) fail(401, 'unauthorized');
+    // Count the address before reading a body: a flood of large sign-in bodies is refused before it is buffered.
+    const perAddress = publicAuthLimits[url.pathname];
+    if (perAddress) (await limit(identityKey(url.pathname, clientAddress(req)), perAddress, 10 * 60_000));
     const body = req.method === 'POST' || req.method === 'PATCH' ? await readBody(req) : {};
     let user = (await authenticate(req)); // a slow body cannot retain authority revoked while it was uploading
     if (!match.isPublic && !user) fail(401, 'unauthorized');
-    const perAddress = publicAuthLimits[url.pathname];
-    if (perAddress) (await limit(identityKey(url.pathname, clientAddress(req)), perAddress, 10 * 60_000));
 
     const invoke = async () => {
       const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(url.pathname);

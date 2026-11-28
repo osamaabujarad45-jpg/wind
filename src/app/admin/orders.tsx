@@ -1,4 +1,5 @@
 import { useRef, useState, type RefObject } from 'react';
+import { useOnce } from '../../use-once';
 import { Linking, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
@@ -87,11 +88,12 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
   const fail = (message: string) => { setFailure(message); list.current?.scrollTo({ y: 0 }); };
   // Open first, then what was already closed: a resolved report stays readable, it does not vanish.
   const rows = (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
-  async function resolve(id: number) {
+  const once = useOnce();
+  const resolve = (id: number) => once(async () => {
     setBusy(id); setFailure('');
     try { await api(`/admin/incidents/${id}/resolve`, { resolution: drafts[id].trim() }); reload(); }
     catch (e) { fail(err(e)); } finally { setBusy(null); }
-  }
+  });
   const call = (phone: string) => () => { Linking.openURL(`tel:${phone}`).catch(() => fail(c.callUnavailable)); };
   return <>
     <ErrorText>{failure || (error && err(error))}</ErrorText>
@@ -147,7 +149,8 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
   const [failure, setFailure] = useState('');
   const fail = (message: string) => { setFailure(message); list.current?.scrollTo({ y: 0 }); };
   const rows = (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
-  async function resolve(id: number) {
+  const once = useOnce();
+  const resolve = (id: number) => once(async () => {
     setBusy(id);
     setFailure('');
     try {
@@ -155,7 +158,7 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
       await api(`/admin/disputes/${id}/resolve`, { resolution: drafts[id].trim(), ...(credit != null && { creditShekels: credit }) });
       reload();
     } catch (e) { fail(err(e)); } finally { setBusy(null); }
-  }
+  });
   return <>
     <ErrorText>{failure || (error && err(error))}</ErrorText>
     {!data ? <Loading failed={!!error} onRetry={reload} /> : rows.length === 0 ? <Empty icon="flag-outline" title={c.noDisputes} /> : rows.map(d => <AdminLine key={d.id}>

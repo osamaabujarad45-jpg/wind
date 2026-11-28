@@ -70,6 +70,8 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
         disabled={!!busy} onChange={value => { setSelected(value); setPoint(null); edit(); }} />
       <Field label={c.destinationLandmark} value={note} onChangeText={value => { setNote(value); edit(); }} maxLength={200} disabled={!!busy} />
       {canPin && <Button title={point ? c.destinationPinSet : c.destinationPin} variant="outline" disabled={!!busy} reason={c.wait_busy} onPress={() => setPin(true)} />}
+      {/* A new landmark is a new place: an unpinned one prices as city to city, so say how to keep the local fare. */}
+      {canPin && order.service === 'parcel' && !!order.pickupPoint && selected === order.pickupCity && !point && <Txt variant="caption">{c.standardParcelHint}</Txt>}
       <Button title={c.destinationQuote} variant="outline" loading={busy === 'quote'} disabled={!!busy || !note.trim()} reason={busy ? c.wait_busy : c.fieldRequired} onPress={requestQuote} />
       {preview && <Button title={c.destinationRequest} loading={busy === 'propose'} disabled={!!busy || expired || stale} reason={busy ? c.wait_busy : c.destinationExpired}
         onPress={() => command('propose', preview.quote.id)} />}

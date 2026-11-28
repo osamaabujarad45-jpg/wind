@@ -96,7 +96,8 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
     const pricing = await settings();
     const tariff = tariffVersionFor(tariffSnapshotFor(pricing, before.service));
     const plan = await activePlan(user.id);
-    const proposal = await recommend(user, { service: before.service, option: before.option, loadingHelp: !!before.loading_help,
+    // A shared seat keeps its seat price when the drop-off moves: the quote is priced as the order was booked.
+    const proposal = await recommend(user, { service: before.service, option: before.option, loadingHelp: !!before.loading_help, shared: !!before.shared,
       pickupCity: before.pickup_city, dropoffCity: body.city,
       pickupPoint: before.pickup_lat == null ? null : { latitude: before.pickup_lat, longitude: before.pickup_lng }, dropoffPoint: point }, pricing);
     // ADM-12: the door collects the new fare plus any goods COD, so the quote refuses a sum above the ceiling.

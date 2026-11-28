@@ -687,21 +687,23 @@ function OrderDetail({ me }: { me: Me | null }) {
         {sharedUrl?.id === id && <Txt variant="caption" selectable>{sharedUrl.url}</Txt>}
         {live && <Button title={c.shareTracking} icon="share-social-outline" variant="outline" loading={busy === 'share'} disabled={!!busy} reason={c.wait_busy}
           onPress={async () => {
-            setBusy('share'); setActionError('');
+            if (acting.current) return; // a second tap before the re-render would mint and share twice
+            acting.current = true; setBusy('share'); setActionError('');
             try {
               const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
               if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); setData({ ...order, sharing: true }); }
               await Share.share({ message: fill(c.shareMessage, { url }) }).catch(() => undefined); // the link stays visible to copy
-            } catch (e) { setActionError(err(e)); } finally { setBusy(null); }
+            } catch (e) { setActionError(err(e)); } finally { acting.current = false; setBusy(null); }
           }} />}
         {live && !!order.recipientPhone && <Button title={c.shareRecipient} icon="logo-whatsapp" variant="ghost" loading={busy === 'share-wa'} disabled={!!busy} reason={c.wait_busy}
           onPress={async () => { // the recipient gets the live link on WhatsApp, no SMS provider (SPEC-parcel-recipient.md)
-            setBusy('share-wa'); setActionError('');
+            if (acting.current) return;
+            acting.current = true; setBusy('share-wa'); setActionError('');
             try {
               const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
               if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); setData({ ...order, sharing: true }); }
               await Linking.openURL(`https://wa.me/970${order.recipientPhone!.slice(1)}?text=${encodeURIComponent(fill(c.shareMessage, { url }))}`);
-            } catch (e) { setActionError(err(e)); } finally { setBusy(null); }
+            } catch (e) { setActionError(err(e)); } finally { acting.current = false; setBusy(null); }
           }} />}
         {order.sharing && <Button title={c.stopSharing} variant="ghost" size="sm" loading={busy === 'unshare'}
           onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); setData({ ...order, sharing: false }); })} />}
@@ -961,7 +963,10 @@ function Chat({ orderId, canWrite, live }: { orderId: number; canWrite: boolean;
   useEffect(() => {
     const last = data?.at(-1);
     if (!last) return;
-    if (seen.current !== null && last.id > seen.current && !last.mine) announce(`${c[last.role]}: ${last.body}`, { revision });
+    // Every new message from the other side, in order and as one announcement (Android cuts a reading short with the next).
+    const since = seen.current;
+    const fresh = since === null ? [] : data!.filter(m => m.id > since && !m.mine);
+    if (fresh.length) announce(fresh.map(m => `${c[m.role]}: ${m.body}`).join('. '), { revision });
     seen.current = last.id;
   }, [data, c, revision]);
   const [draft, setDraft] = useState('');

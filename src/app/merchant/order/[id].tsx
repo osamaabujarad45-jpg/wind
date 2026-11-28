@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
+import { useOnce } from '../../../use-once';
 import { isolate, latinDigits, ltr, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
 import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, useCountdown } from '../../../shop-ui';
@@ -29,17 +30,20 @@ export default function MerchantOrder() {
   const [grams, setGrams] = useState('');
   const [substitute, setSubstitute] = useState<string>('');
   const [packing, setPacking] = useState<{ sealed: boolean; lineIds: number[] }[]>([{ sealed: true, lineIds: [] }]);
+  const once = useOnce();
   const acceptDeadline = shopAcceptDeadline(order);
   const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout, order?.shop?.shopAcceptUntil);
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
-  async function act(key: string, path: string, body: object = {}) {
+  function act(key: string, path: string, body: object = {}) {
     if (busy) return;
-    setBusy(key); setFailure(null);
-    try { setData(await api<Order>(path, body)); setEditing(null); setGrams(''); setSubstitute(''); }
-    catch (e) { setFailure({ action: key, message: err(e) }); }
-    finally { setBusy(''); }
+    return once(async () => {
+      setBusy(key); setFailure(null);
+      try { setData(await api<Order>(path, body)); setEditing(null); setGrams(''); setSubstitute(''); }
+      catch (e) { setFailure({ action: key, message: err(e) }); }
+      finally { setBusy(''); }
+    });
   }
   const code = `W-${String(order.id).padStart(5, '0')}`;
   const name = (l: Pick<ShopLine, 'nameAr' | 'nameEn'>) => language === 'ar' ? l.nameAr : l.nameEn;
