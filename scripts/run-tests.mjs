@@ -84,6 +84,7 @@ const suites = [
   "routing-policy.test.mjs",
   "route-quality.test.mjs",
   "safety.test.mjs",
+  "order-announcements.test.mjs",
   "places.test.mjs",
   "schedule.test.mjs",
   "cancel-race.test.mjs",

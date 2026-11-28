@@ -183,6 +183,7 @@ try {
   await button(adminPage, c.resolveDispute).click();
   await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => !o.safetyHold, 'Safety hold did not clear');
   await customerPage.reload();
+  await button(customerPage, c.sheetExpand).click();
   await button(customerPage, c.cancelOrder).click();
   await state(freightId, 'cancelled');
   pass('customer safety report holds the job; admin resolution restores actions');
