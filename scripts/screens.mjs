@@ -472,7 +472,11 @@ for (const language of ['ar', 'en']) {
     await page.goto(base + screen.route, { waitUntil: 'load' });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => console.log(`no network idle on ${screen.route}, capturing anyway`)); // a live screen holds a long-poll open
     await page.waitForTimeout(screen.motion ? 2600 : 1200); // allow the first data and map render
-    if (screen.tap) { await page.getByText(screen.tap, { exact: true }).first().click(); await page.waitForTimeout(900); } // literal text, e.g. a seeded name
+    if (screen.tap) {
+      // The inbox button announces the seeded name, waiting state and preview together.
+      await page.getByRole('button', { name: new RegExp(`^${screen.tap}(?:\\.|$)`) }).click();
+      await page.getByRole('heading').filter({ hasText: screen.tap }).waitFor();
+    }
     // A collapsed map sheet keeps its body off screen and inert (since 209c4ca4), so open it before using a control in it.
     if (screen.expand) { await page.getByRole('button', { name: copy[language].sheetExpand, exact: true }).first().click(); await page.waitForTimeout(700); }
     for (const click of screen.clicks ?? []) {

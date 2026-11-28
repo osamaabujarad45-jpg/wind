@@ -1,0 +1,83 @@
+import { Children, useContext, useState, type ReactNode } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { Pressable, StyleSheet, useWindowDimensions, View, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
+import { useTheme } from './theme-context';
+import { Press, Rail, Row, Txt, WideContext } from './ui';
+
+/** Use desktop columns only when there is room for the text as well as the controls. */
+export function useAdminColumns() {
+  const wide = useContext(WideContext);
+  const { fontScale } = useWindowDimensions();
+  return wide && fontScale <= 1.25;
+}
+
+export function AdminLine({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const { palette } = useTheme();
+  return <View style={[styles.line, { borderBottomColor: palette.line }, style]}>{children}</View>;
+}
+
+export function AdminActions({ children }: { children: ReactNode }) {
+  return <Row gap={8} style={styles.actions}>
+    {Children.map(children, action => action && <View style={styles.action}>{action}</View>)}
+  </Row>;
+}
+
+export function AdminFields({ children, pairs = false }: { children: ReactNode; pairs?: boolean }) {
+  const columns = useAdminColumns();
+  if (!columns) return <>{children}</>;
+  return <Row gap={16} style={styles.fields}>
+    {Children.map(children, field => field && <View style={{ flexBasis: pairs ? '46%' : '30%' }}>{field}</View>)}
+  </Row>;
+}
+
+export function AdminStatus({ children, tone = 'quiet' }: { children: ReactNode; tone?: 'quiet' | 'good' | 'wait' | 'error' }) {
+  const { palette } = useTheme();
+  const color = { quiet: palette.secondary, good: palette.olive, wait: palette.warn, error: palette.error }[tone];
+  return <Row gap={6} style={{ flexShrink: 1 }}>
+    <View style={[styles.dot, { backgroundColor: color }]} />
+    <Txt variant="micro" style={{ color, flexShrink: 1 }}>{children}</Txt>
+  </Row>;
+}
+
+export function AdminDisclosure({ label, open, onPress, accessibilityLabel = label }: {
+  label: string; open: boolean; onPress: () => void; accessibilityLabel?: string;
+}) {
+  const { palette } = useTheme();
+  return <Press accessibilityLabel={accessibilityLabel} accessibilityState={{ expanded: open }} onPress={onPress} style={styles.disclosure}>
+    <Row gap={6}>
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={palette.olive} />
+      <Txt variant="label" style={{ color: palette.olive, flexShrink: 1 }}>{label}</Txt>
+    </Row>
+  </Press>;
+}
+
+export function AdminTabs<K extends string>({ items, value, onChange, label }: {
+  items: { key: K; label: string }[]; value: K; onChange: (value: K) => void; label: string;
+}) {
+  const { palette } = useTheme();
+  const [box, setBox] = useState<{ key: K; layout: LayoutRectangle }>();
+  return <View accessibilityRole="radiogroup" accessibilityLabel={label}
+    style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.hair, marginBottom: 8 }}>
+    <Rail gap={16} reveal={box?.key === value ? box.layout : undefined}>
+      {items.map(item => {
+        const selected = item.key === value;
+        return <Pressable key={item.key} onPress={() => onChange(item.key)} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+          accessibilityLabel={item.label} aria-checked={selected}
+          onLayout={e => { if (selected) setBox({ key: item.key, layout: e.nativeEvent.layout }); }}
+          style={[styles.tab, { borderColor: selected ? palette.olive : 'transparent' }]}>
+          <Txt variant="label" style={{ color: selected ? palette.ink : palette.secondary }}>{item.label}</Txt>
+        </Pressable>;
+      })}
+    </Rail>
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  line: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 12, gap: 8 },
+  actions: { flexWrap: 'wrap', alignItems: 'flex-start' },
+  action: { maxWidth: '100%' },
+  fields: { flexWrap: 'wrap', alignItems: 'flex-start' },
+  dot: { width: 6, height: 6, borderRadius: 3 },
+  disclosure: { minHeight: 44, justifyContent: 'center' },
+  tab: { minHeight: 44, paddingHorizontal: 6, justifyContent: 'center', borderBottomWidth: 2 },
+});

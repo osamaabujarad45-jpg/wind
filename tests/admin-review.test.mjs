@@ -94,6 +94,11 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
     '../../admin-cash-command': cashCommand,
     '../../storage': { storage: { exclusive: run => run(), get: async key => store.get(key) ?? null, set: async (key, value) => { if (value === null) store.delete(key); else store.set(key, value); } } },
     '../../booking': { newRequestId: () => randomUUID() }, // a real UUID: a saved cash command with any other id is refused
+    '../../admin-layout': {
+      useAdminColumns: () => false,
+      AdminLine: 'AdminLine', AdminActions: 'AdminActions', AdminFields: 'AdminFields',
+      AdminDisclosure: 'AdminDisclosure', AdminStatus: 'AdminStatus', AdminTabs: 'AdminTabs',
+    },
     '../../ui': ui,
     ...themeModules('../../'),
     'expo-router': { router: {} },
@@ -125,7 +130,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
 
 function nodes(node, type) {
   if (!node || typeof node !== 'object') return [];
-  return [...(node.type === type ? [node.props] : []), ...[node.props?.children].flat(Infinity).flatMap(child => nodes(child, type))];
+  return [...(node.type === type ? [node.props] : []), ...[node.props?.children, node.props?.footer].flat(Infinity).flatMap(child => nodes(child, type))];
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const shows = (tree, text) => JSON.stringify(tree).includes(text);
@@ -486,7 +491,8 @@ for (const language of ['ar', 'en']) {
   assert.ok(shows(tree, c.cashUncertain), `${language}: the restored entry says it may be recorded`);
   assert.equal(field(tree, c.cashAmount).disabled, true, `${language}: the restored amount is locked`);
   assert.equal(button(tree, c.cancel).length, 0, `${language}: an unconfirmed entry cannot be dismissed`);
-  assert.ok(button(tree, c.cashAdjust).every(props => props.disabled), `${language}: no new entry while one is unconfirmed`);
+  const adjustments = button(tree, c.cashAdjust);
+  assert.ok(adjustments.length === cashData['/admin/cash'].length && adjustments.every(props => props.disabled), `${language}: no new entry while one is unconfirmed`);
   assert.ok(unknown.calls.every(call => call.path !== '/admin/cash/remittance'), `${language}: the lookup never records`);
   assert.equal(store.size, 1);
 
@@ -759,6 +765,9 @@ for (const language of ['ar', 'en']) {
   const view = screen('cash', language, { data, me: cashAdmin, effects: true, store, receipt: () => held });
   view.render(); await flush();
   let tree = view.render();
+  const controls = nodes(tree, 'Button').map(props => props.title);
+  assert.ok(controls.includes(c.cashRecord) && controls.indexOf(c.cashMarkConfirmed) < controls.indexOf(c.cashRecord),
+    `${language}: the handover decision leads the balance list`);
   for (const title of [c.cashMarkConfirmed, c.cashMarkDisputed])
     assert.ok(button(tree, title).length === 1 && button(tree, title)[0].disabled, `${language}: ${title} waits for the recovery`);
   release({ id: 71, kind: 'remittance', reference: 'R-71', amountCents: 100, note: '' }); await flush(); await flush();

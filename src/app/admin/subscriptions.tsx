@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
+import { AdminActions, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
-import type { Subscription } from '../../model';
+import { isolate, ltr, type Subscription } from '../../model';
 import { useFormat } from '../../parts';
-import { Appear, Badge, Button, Card, confirm, Empty, ErrorText, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
-import { useTheme } from '../../theme-context';
+import { Button, confirm, Empty, ErrorText, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 
 export default function Subscriptions() {
-  const { tones } = useTheme();
+  const columns = useAdminColumns();
   const { c, money, err } = useCopy();
   const { date } = useFormat();
   const { data, error, reload } = useApi<Subscription[]>('/admin/subscriptions', 30_000);
@@ -39,26 +39,27 @@ export default function Subscriptions() {
   return <Screen onRefresh={reload} scrollRef={list}>
     <Header title={c.subscriptions} />
     <ErrorText>{actionError || (error && err(error))}</ErrorText>
+    {data?.some(sub => sub.status === 'pending') && <Txt variant="h2" header>{c.pendingSubs}</Txt>}
     {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="sparkles-outline" title={c.noSubscriptions} />
-      : data.map((sub, i) => {
-        return <Appear key={sub.id} index={i}>
-          <Card>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Txt variant="title">{sub.userName} · {sub.plan === 'plus' ? c.plusTitle : c.proTitle}</Txt>
-                <Txt variant="caption">{sub.userPhone} · {money(sub.price)} · {date(sub.createdAt)}</Txt>
-                {sub.status === 'active' && sub.endsAt && <Txt variant="caption">{fill(c.subActive, { date: date(sub.endsAt) })}</Txt>}
-              </View>
-              {!(sub.status === 'active' && sub.endsAt) && <Badge label={c[sub.status]} tone={sub.status === 'active' ? tones.olive : sub.status === 'pending' ? tones.warn : tones.muted} />}{/* "active until" below already says it */}
-            </Row>
-            {sub.status === 'pending' && <Row gap={8} style={{ marginTop: 12 }}>
-              {/* T22: while any decision is in flight both controls wait — the server CAS makes the loser
-                  a 409 anyway, and the UI never invites the second tap. */}
-              <View style={{ flex: 1 }}><Button title={c.activate} loading={busy === `${sub.id}activate`} disabled={busy !== null} onPress={() => review(sub, 'activate')} /></View>
-              <View style={{ flex: 1 }}><Button title={c.reject} variant="danger" loading={busy === `${sub.id}reject`} disabled={busy !== null} onPress={() => review(sub, 'reject')} /></View>
-            </Row>}
-          </Card>
-        </Appear>;
-      })}
+      : [...data].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending')).map(sub => <AdminLine key={sub.id}>
+        <Row gap={12} style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
+          <View style={{ flex: 1, minWidth: 130 }}>
+            <Txt variant="title">{isolate(sub.userName ?? '')}</Txt>
+            <Txt variant="caption">{sub.userPhone && ltr(sub.userPhone)}</Txt>
+          </View>
+          <View style={{ flex: columns ? 1 : undefined, flexShrink: 1 }}>
+            <Txt variant="label">{sub.plan === 'plus' ? c.plusTitle : c.proTitle} · {money(sub.price)}</Txt>
+            <Txt variant="caption">{date(sub.createdAt)}</Txt>
+          </View>
+          <View style={columns ? { flex: 1.7 } : { width: '100%' }}>
+            {sub.status === 'pending' ? <AdminActions>
+              <Button title={c.activate} size="sm" label={`${c.activate}: ${sub.userName ?? ''}`} loading={busy === `${sub.id}activate`} disabled={busy !== null} onPress={() => review(sub, 'activate')} />
+              <Button title={c.reject} size="sm" label={`${c.reject}: ${sub.userName ?? ''}`} variant="danger" loading={busy === `${sub.id}reject`} disabled={busy !== null} onPress={() => review(sub, 'reject')} />
+            </AdminActions> : <AdminStatus tone={sub.status === 'active' ? 'good' : 'quiet'}>
+              {sub.status === 'active' && sub.endsAt ? fill(c.subActive, { date: date(sub.endsAt) }) : c[sub.status]}
+            </AdminStatus>}
+          </View>
+        </Row>
+      </AdminLine>)}
   </Screen>;
 }
