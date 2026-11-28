@@ -17,24 +17,27 @@ the redesign (PR #125) did not change them. `tests/type-face.test.mjs` reads `sr
 
 The shared page uses Readex Pro Semibold for stop names and the ETA, at 12px/21px. The 6px gap above each marker
 stays fixed, and route framing reserves room for the taller chip. Expo copies the font from `public/vendor/readex-pro-v1/`
-into the web export, and the Wind server serves the same versioned URL to the Android WebView.
+into the web export, and the Wind server serves the same versioned URL to the Android WebView. The versioned URL uses the
+server's one-week immutable cache; the browser asks for the face only when a label uses it, and system fonts remain
+available during a slow or failed download. Map readiness depends on the basemap.
 
-The WOFF2 file comes from `assets/fonts/ReadexPro-SemiBold.ttf` using FontTools 4.63.0: printable ASCII, Latin-1
-punctuation and letters, the Arabic block, general punctuation and the minus sign
-(`U+0020-007E,U+00A0-00BF,U+0600-06FF,U+2000-206F,U+2212`), with the shaping features and license retained. Other
-characters in a user-written place name fall back to the system font. The versioned URL uses the server's one-week
-immutable cache; the browser asks for the face only when a label uses it, and system fonts remain available during a
-slow or failed download. Map readiness depends on the basemap.
+The WOFF2 file (17,200 bytes) is built from `assets/fonts/ReadexPro-SemiBold.ttf` with FontTools 4.63.0, without
+hinting, keeping the source font's characters within:
 
-An earlier version loaded two faces (57,788 bytes), which put a labelled cold route at 333,232 bytes, over the
-330,000-byte budget that the gate only measured on the label-free browse map. The gate now measures a labelled cold
-route too. With one face the route adds about 19 kB, and stays under the budget even when MapLibre also fetches its lazy
-right-to-left text plugin.
+    pyftsubset assets/fonts/ReadexPro-SemiBold.ttf --flavor=woff2 --no-hinting --desubroutinize \
+      --unicodes=U+0020-007E,U+00A0,U+00AB,U+00B0,U+00B7,U+00BB,U+060C,U+061B,U+061F,U+0621-063A,U+0640-0655,U+0660-066C,U+0670-0671,U+067E,U+0686,U+0698,U+06A4,U+06A9,U+06AF,U+06CC,U+06F0-06F9,U+200C-200F,U+2013-2014,U+2018-2019,U+201C-201D,U+2022,U+2026,U+202A-202E,U+2066-2069,U+2212
 
-Focused Node suites passed, including the served font bytes and cache headers. In desktop Chromium, the browse
-map fetched no fonts, Arabic route labels rendered with both custom faces, and the chips kept their 6px gap and
-horizontal centering in both languages. With font requests aborted or answered with HTTP 404, fallback text rendered
-and the basemap still reported ready.
+The default shaping features (Arabic joining forms, ligatures, mark positioning) and the license are retained. Any other
+character in a user-written place name falls back to the system font.
+
+Budget: two faces put a first labelled route over the 330,000-byte cold budget, which the gate measured only on the
+label-free browse map. A review then found that the gate also missed MapLibre's right-to-left plugin, fetched by its
+worker. The gate now measures a labelled Arabic route including that plugin and checks that the face really downloads.
+
+Verification: the focused Node suites run on the PC; the labelled-route byte count is the sandbox gate's
+`labelled cold route wire weight` line. Desktop Chromium rendering checks (label offsets in both languages, fallback with
+the font aborted or answered 404) were made on the earlier two-face revision; the final subset is checked from the new
+screen captures.
 
 Lead acceptance on the deployed web export and SM-A5360 WebView should check the Arabic dots under final ي, Arabic and
 English ellipsis with long stop names, both ETA directions, and the marker gap beside the sheet in landscape. Check a

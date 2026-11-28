@@ -969,6 +969,7 @@ try {
       if (p.response.url.startsWith(base)) {
         seen.set(p.requestId, {
           path: new URL(p.response.url).pathname,
+          status: p.response.status,
           encoding: p.response.headers['content-encoding'] || p.response.headers['Content-Encoding'] || 'none',
           fromCache: !!(p.response.fromDiskCache || p.response.fromMemoryCache || p.response.status === 304),
           bytes: 0,
@@ -988,7 +989,16 @@ try {
       await budgetPage.waitForFunction(() => window.mapMessages.some(m => m.type === 'drawing'));
       if (update) {
         await budgetPage.evaluate(value => window.wind(value), update);
-        await budgetPage.waitForFunction(async () => { await document.fonts.ready; return document.querySelector('.stop-label') && document.fonts.check('600 12px "Readex Pro"', 'محطة'); });
+        // A plain predicate: an async one returns a promise, which Playwright takes as true at once.
+        await budgetPage.waitForFunction(({ pickup, dropoff }) => {
+          const shown = [...document.querySelectorAll('.stop-label:not([hidden])')].map(chip => chip.textContent);
+          return shown.some(text => text.includes(pickup)) && shown.some(text => text.includes(dropoff))
+            && [...document.fonts].some(font => font.family.replaceAll('"', '') === 'Readex Pro' && font.status === 'loaded');
+        }, update.labels, { timeout: 20_000 });
+        // MapLibre's worker fetches its right-to-left plugin out of this session's sight (and only once real Arabic tiles
+        // arrive). A first Arabic route pays for it, so it is counted here, once.
+        if (![...seen.values()].some(r => r.path.endsWith('/mapbox-gl-rtl-text.js')))
+          await budgetPage.evaluate(() => fetch('/vendor/mapbox-gl-rtl-text.js', { cache: 'reload' }).then(r => r.arrayBuffer()));
       }
       // A request still waiting for headers at the cutoff would be missed: let the page go quiet first.
       // (The worker script reports on the worker's own target, not this page session; it is ~5 KB of the budget.)
@@ -1019,7 +1029,10 @@ try {
   const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
     { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
   const routeWire = routeAssets.reduce((sum, a) => sum + a.bytes, 0);
-  assert.deepEqual(routeAssets.filter(a => a.path.endsWith('.woff2')).map(a => a.path.split('/').pop()), ['ReadexPro-SemiBold.woff2'], 'a labelled route loads one label face');
+  const faces = routeAssets.filter(a => a.path.endsWith('.woff2'));
+  assert.deepEqual(faces.map(a => a.path.split('/').pop()), ['ReadexPro-SemiBold.woff2'], 'a labelled route loads one label face');
+  assert.ok(faces[0].status === 200 && !faces[0].fromCache && faces[0].bytes > 10_000, `the label face really downloads: ${JSON.stringify(faces)}`);
+  assert.equal(routeAssets.filter(a => a.path.endsWith('/mapbox-gl-rtl-text.js') && a.bytes > 10_000).length, 1, 'the right-to-left plugin is counted once');
   assert.ok(routeWire > coldWire && routeWire <= 330_000, `Labelled cold route wire weight ${routeWire} B exceeded the 330,000 B budget (browse ${coldWire} B)`);
   await budgetCtx.close();
   pass(`labelled cold route wire weight (${routeWire} B <= 330,000 B budget) with one label face`);
