@@ -32,7 +32,7 @@ try {
   assert.equal(legacy.headers.get('cache-control'), 'no-cache');
   const compressed = await get(undefined, { 'Accept-Encoding': 'br' });
   assert.equal(compressed.headers.get('content-encoding'), 'br'); assert.equal(await compressed.text(), page);
-  for (const file of ['ReadexPro-SemiBold.woff2', 'ReadexPro-Bold.woff2']) {
+  for (const file of ['ReadexPro-SemiBold.woff2']) {
     const font = await get(`/${fonts}/${file}`, { 'Accept-Encoding': 'br' });
     assert.equal(font.status, 200);
     assert.equal(font.headers.get('content-type'), 'font/woff2');

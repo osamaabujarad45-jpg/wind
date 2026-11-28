@@ -21,9 +21,8 @@
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl-worker.mjs">
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <style>
-  /* From assets/fonts. Fetch each face only when a visible route label uses it. */
+  /* One face from assets/fonts, cut to Latin and Arabic (other scripts use the system font). Fetched only by a labelled route. */
   @font-face { font-family: "Readex Pro"; font-weight: 600; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2") format("woff2"); }
-  @font-face { font-family: "Readex Pro"; font-weight: 700; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-Bold.woff2") format("woff2"); }
   :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; }
   html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; }
   /* The pin's point sits at the centre of the map area the app's chrome leaves visible. */
@@ -44,7 +43,7 @@
     background: #fff; color: #12342A; font: 600 12px/1.75 "Readex Pro", system-ui, sans-serif; padding: 3px 10px; border-radius: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.22); pointer-events: none; }
   .stop-label[hidden] { display: none; }
   .stop-label span { overflow: hidden; text-overflow: ellipsis; }
-  .stop-label b { flex: none; background: #12342A; color: #fff; border-radius: 9px; padding: 0 7px; font-weight: 700; }
+  .stop-label b { flex: none; background: #12342A; color: #fff; border-radius: 9px; padding: 0 7px; font-weight: 600; }
   /* Night (design system v2): surface, ink and the lime accent from the Night tokens */
   .night #recenter { background: #121F1A; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
   .night .stop-label { background: #121F1A; color: #EEF1EA; box-shadow: 0 1px 6px rgba(0,0,0,.5); }

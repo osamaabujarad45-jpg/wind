@@ -27,11 +27,12 @@ assert.ok(stopFont, 'pickup and dropoff chips use Readex Pro with a system fallb
 assert.ok(Number(stopFont[3]) >= 1.7, 'map stop line height is at least 1.7x');
 const eta = /\n\s*\.stop-label b\s*\{([^{}]+)\}/.exec(mapCss)?.[1] ?? '';
 const etaWeight = /\bfont-weight:\s*(\d+);/.exec(eta)?.[1];
-assert.equal(etaWeight, '700', 'ETA uses Bold and inherits the stop font and line height');
+assert.equal(etaWeight, '600', 'ETA shares the one downloaded face and inherits the stop font and line height');
 assert.doesNotMatch(eta, /\b(?:font|font-family|font-size|line-height):/);
 assert.equal(stopFont[1], '600', 'stop names use Semibold');
 const mapFaces = [...mapCss.matchAll(/@font-face\s*\{([^{}]+)\}/g)].map(([, declarations]) => declarations);
-for (const [weight, file] of [[stopFont[1], 'ReadexPro-SemiBold'], [etaWeight, 'ReadexPro-Bold']]) {
+assert.equal(mapFaces.length, 1, 'a labelled route downloads one face: two went over the cold map budget');
+for (const [weight, file] of [[stopFont[1], 'ReadexPro-SemiBold']]) {
   const declarations = mapFaces.find(rule => rule.includes(`font-weight: ${weight};`)) ?? '';
   assert.match(declarations, /font-family:\s*"Readex Pro";/);
   assert.match(declarations, /font-display:\s*swap;/, 'map text remains readable while the font loads');

@@ -15,21 +15,21 @@ the redesign (PR #125) did not change them. `tests/type-face.test.mjs` reads `sr
 
 ## Implementation and verification
 
-The shared page uses Readex Pro Semibold for stop names and Bold for ETA, at 12px/21px. The 6px gap above each marker
-stays fixed, and route framing reserves room for the taller chip. Expo copies the fonts from `public/vendor/readex-pro-v1/`
-into the web export, and the Wind server serves the same versioned URLs to the Android WebView.
+The shared page uses Readex Pro Semibold for stop names and the ETA, at 12px/21px. The 6px gap above each marker
+stays fixed, and route framing reserves room for the taller chip. Expo copies the font from `public/vendor/readex-pro-v1/`
+into the web export, and the Wind server serves the same versioned URL to the Android WebView.
 
-The WOFF2 files come from the matching TTFs in `assets/fonts` using FontTools 4.63.0. Semibold keeps the full character map.
-Bold keeps printable ASCII, nonbreaking space, the Arabic block, general punctuation and the minus sign
-(`U+0020-007E,U+00A0,U+0600-06FF,U+2000-206F,U+2212`), with the shaping features and license retained.
-The versioned URLs use the server's one-week immutable cache. The browser requests the faces only as the labels use
-them. System fonts remain available during a slow or failed download, and map readiness depends on the basemap.
+The WOFF2 file comes from `assets/fonts/ReadexPro-SemiBold.ttf` using FontTools 4.63.0: printable ASCII, Latin-1
+punctuation and letters, the Arabic block, general punctuation and the minus sign
+(`U+0020-007E,U+00A0-00BF,U+0600-06FF,U+2000-206F,U+2212`), with the shaping features and license retained. Other
+characters in a user-written place name fall back to the system font. The versioned URL uses the server's one-week
+immutable cache; the browser asks for the face only when a label uses it, and system fonts remain available during a
+slow or failed download. Map readiness depends on the basemap.
 
-The HTML adds 132 Brotli payload bytes. A cold route rendering both faces adds another 57,788 WOFF2 payload bytes
-(38,916 Semibold and 18,872 Bold), before headers. Browse and pin modes incur zero font requests. The browse gate's
-330,000-byte cold ceiling and zero-byte warm target remain in place. The computed browse payload is 275,444 bytes,
-or 308,439 bytes if MapLibre requests its lazy RTL plugin. A route using both faces has a computed 333,232-byte
-payload before the lazy RTL plugin and HTTP headers.
+An earlier version loaded two faces (57,788 bytes), which put a labelled cold route at 333,232 bytes, over the
+330,000-byte budget that the gate only measured on the label-free browse map. The gate now measures a labelled cold
+route too. With one face the route adds about 19 kB, and stays under the budget even when MapLibre also fetches its lazy
+right-to-left text plugin.
 
 Focused Node suites passed, including the served font bytes and cache headers. In desktop Chromium, the browse
 map fetched no fonts, Arabic route labels rendered with both custom faces, and the chips kept their 6px gap and
