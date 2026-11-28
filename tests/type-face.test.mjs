@@ -1,7 +1,7 @@
 // Type (wind-design skill §5): one Readex Pro family for Arabic and Latin. A Text without a family falls back to the system
 // font, which is a book Naskh face in Arabic, and fontWeight on a named file makes Android fake a second bold.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { face } from '../src/theme.ts';
@@ -32,6 +32,8 @@ assert.doesNotMatch(eta, /\b(?:font|font-family|font-size|line-height):/);
 assert.equal(stopFont[1], '600', 'stop names use Semibold');
 const mapFaces = [...mapCss.matchAll(/@font-face\s*\{([^{}]+)\}/g)].map(([, declarations]) => declarations);
 assert.equal(mapFaces.length, 1, 'a labelled route downloads one face: two went over the cold map budget');
+assert.ok(statSync(join(root, 'public/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2')).size <= 17_500,
+  'the label face stays a place-name subset (see .scratch/map-label-type)');
 for (const [weight, file] of [[stopFont[1], 'ReadexPro-SemiBold']]) {
   const declarations = mapFaces.find(rule => rule.includes(`font-weight: ${weight};`)) ?? '';
   assert.match(declarations, /font-family:\s*"Readex Pro";/);
