@@ -89,12 +89,13 @@ export async function shopTables(db: Persistence) {
 }
 
 export async function pendingShopRequests(db: Persistence, ownerId: number, orderId?: number) {
-  const pending = (await db.one(`SELECT COUNT(*) AS count, MAX(s.order_id) AS newest FROM shop_orders s
+  const ids = (await db.all(`SELECT s.order_id FROM shop_orders s
     JOIN orders o ON o.id = s.order_id JOIN merchants m ON m.id = s.merchant_id
     WHERE m.owner_user_id = ? AND m.status = 'active' AND m.paused_new = 0
       AND o.status = 'requested' AND s.merchant_state IS NULL AND s.accept_deadline > ?
-      ${orderId === undefined ? '' : 'AND s.order_id = ?'}`, ownerId, Date.now(), ...(orderId === undefined ? [] : [orderId])))!;
-  return { count: Number(pending.count), newest: pending.newest == null ? null : Number(pending.newest) };
+      ${orderId === undefined ? '' : 'AND s.order_id = ?'}`, ownerId, Date.now(), ...(orderId === undefined ? [] : [orderId])))
+    .map(row => Number(row.order_id));
+  return { count: ids.length, newest: ids.length ? Math.max(...ids) : null, ids: new Set(ids) };
 }
 
 const lineView = (l: Row): ShopLine => ({ id: Number(l.id), itemId: l.item_id == null ? null : Number(l.item_id), nameAr: l.name_ar, nameEn: l.name_en,

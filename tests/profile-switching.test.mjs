@@ -203,6 +203,24 @@ try {
   await call('/merchant/settings', phone, { paused: false }, 1);
   await call(`/merchant/orders/${ownBasket.id}/accept`, phone, { prepMinutes: 20 }, 1);
   assert.deepEqual((await profile(personalOwner.token)).updates, { count: 0, ref: null });
+  // With push on the owner's Personal phone: one request counts once through a basket edit, and not at all once cancelled.
+  const ownerPush = 'ExponentPushToken[qa-shop-owner-personal-01]', ownerDevice = randomUUID();
+  await call('/push/native/register', personalOwner.token, { expoPushToken: ownerPush, deviceId: ownerDevice, platform: 'android', lang: 'en' });
+  const watched = await call('/orders', buyer, { ...basket, requestId: randomUUID() }, 0);
+  await settlePushes();
+  assert.equal((await profile(personalOwner.token)).updates.count, 1);
+  await call(`/orders/${watched.id}/shop/edit`, buyer, { lines: [{ itemId: item.id, qtyMilli: 2000, policy: 'remove' }], expectedGoodsAgorot: 7000 }, 0);
+  await settlePushes();
+  assert.equal((await profile(personalOwner.token)).updates.count, 1, 'an edited request is still one piece of waiting work');
+  await call(`/orders/${watched.id}/cancel`, buyer, {}, 0);
+  await settlePushes();
+  assert.deepEqual((await profile(personalOwner.token)).updates, { count: 0, ref: null }, 'a cancelled request leaves no work dot');
+  const cancelled = notifications.findLast(message => message.to === ownerPush);
+  assert.ok(cancelled, 'the cancellation reaches the Personal phone'); {
+    const cancelledRef = new URL(cancelled.data.url, 'http://localhost').searchParams.get('notice');
+    assert.equal((await call(`/session/notifications?ref=${cancelledRef}`, personalOwner.token)).mode, 'shop', 'the cancellation notification still opens');
+  }
+  await call('/push/native/unregister', personalOwner.token, { deviceId: ownerDevice });
   await call(`/merchant/orders/${ownBasket.id}/preparing`, phone, {}, 1);
   const consentToken = 'ExponentPushToken[qa-shop-consent-notices]';
   await call('/push/native/register', phone, { expoPushToken: consentToken, deviceId: randomUUID(), platform: 'android', lang: 'en' });

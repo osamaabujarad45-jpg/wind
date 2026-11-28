@@ -1868,14 +1868,18 @@ async function waitingProfileUpdates(userId: number, mode: AccountMode, hasShop:
   const updates = new Set<string>();
   for (const [key, notice] of [...profileNotices]) {
     if (notice.userId !== userId || notice.mode === mode) continue;
-    if (notice.kind === 'merchant_order') {
-      if (notice.orderId === pending?.newest && notice.expiresAt > now) shopRef = key;
-      continue; // already counted from the inbox, even if the push link was opened
-    }
+    if (notice.kind === 'merchant_order' && notice.orderId === pending?.newest && notice.expiresAt > now) shopRef = key;
+    // The inbox count already holds new requests, whatever a later notice says about them (the buyer edited the basket).
+    if (notice.kind === 'merchant_order' || (notice.mode === 'shop' && pending?.ids.has(notice.orderId))) continue;
     if (!notice.waiting) continue;
+    const update = `${notice.mode}:${notice.orderId}:${notice.kind}:${notice.changeId ?? 0}`;
+    if (updates.has(update)) { ref = key; continue; } // another device's copy of a notice already checked
     if (!await profileNoticeCurrent(notice)) { profileNotices.delete(key); continue; }
+    // A finished or cancelled order is news, not waiting work: its notification still opens, the dot does not stay on.
+    if (notice.mode === 'shop' && notice.orderId
+      && await one("SELECT id FROM orders WHERE id = ? AND status IN ('completed', 'cancelled', 'returned')", notice.orderId)) continue;
     ref = key;
-    updates.add(`${notice.mode}:${notice.orderId}:${notice.kind}:${notice.changeId ?? 0}`);
+    updates.add(update);
   }
   if (ref === null && pending?.newest != null)
     ref = shopRef ?? profileNoticeRef({ userId, mode: 'shop', kind: 'merchant_order', orderId: pending.newest });
