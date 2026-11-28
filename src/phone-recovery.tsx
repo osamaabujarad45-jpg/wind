@@ -1,6 +1,6 @@
 // Sign-in: reset the password with a code sent to a mobile number. The replies are generic on purpose: nothing says whether the
 // number belongs to an account, and a valid code only sets a password. It never signs anyone in; the sign-in screen takes over.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { errorCode } from './api';
 import { keyValue, newUuid, phoneApi } from './phone/client';
 import { commandSlot, memorySlot, stableDeviceId, storedSlot, type Commands, type Slot } from './phone/command';
@@ -13,7 +13,10 @@ import { face } from './theme';
 
 const RECOVERY_SLOT = 'wp06.phone.issue.recovery';
 
-export function PhoneRecovery({ gate, onBack, onDone }: { gate: Gate; onBack: () => void; onDone: (notice: string) => void }) {
+export function PhoneRecovery({ gate, onBack, onDone, layout }: {
+  gate: Gate; onBack: () => void; onDone: (notice: string) => void;
+  layout: (content: ReactNode, primary?: ReactNode) => ReactNode;
+}) {
   const { palette } = useTheme();
   const { c, err } = useCopy();
   const alive = useRef(true);
@@ -106,30 +109,31 @@ export function PhoneRecovery({ gate, onBack, onDone }: { gate: Gate; onBack: ()
   const sendReason = !phoneInputOk(phone) ? c.phone_reason_new_number : busy ? c.wait_busy : undefined;
   const saveReason = code.length !== 6 ? c.code_six_digits : !passwordOk ? c.password_rule : busy ? c.wait_busy : undefined;
 
-  return <>
-    <Txt variant="h2" style={{ marginBottom: 4 }}>{c.phone_recovery_title}</Txt>
+  const primary = notReady ? undefined : step === 'phone'
+    ? <Button title={c.phone_recovery_send} icon="mail-outline" onPress={send} loading={busy} disabled={!open || !phoneInputOk(phone) || busy}
+        reason={!open ? c.wait_busy : sendReason} />
+    : <Button title={c.phone_recovery_save} icon="key-outline" onPress={save} loading={busy} disabled={!open || code.length !== 6 || !passwordOk || busy}
+        reason={saveReason} />;
+  return layout(<>
+    <Txt variant="display" header style={{ marginBottom: 4 }}>{c.phone_recovery_title}</Txt>
     {notReady ? <Txt variant="caption" style={{ marginBottom: 12 }}>{c[notReady as CopyKey]}</Txt> : <>
       <Txt variant="caption" style={{ marginBottom: 12 }}>{step === 'phone' ? c.phone_recovery_body : c.phone_recovery_proof}</Txt>
-      {step === 'phone' ? <>
+      {step === 'phone' ?
         <Field label={c.phone} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" maxLength={20} disabled={busy} />
-        <Button title={c.phone_recovery_send} icon="mail-outline" onPress={send} loading={busy} disabled={!open || !phoneInputOk(phone) || busy}
-          reason={!open ? c.wait_busy : sendReason} />
-      </> : <>
+      : <>
         {/* Shown for every reply: the request is recorded, and whether a code goes out is not disclosed */}
         <Txt variant="caption" style={{ marginBottom: 12, color: palette.olive, fontFamily: face.semibold }}>{c.phone_recovery_recorded}</Txt>
         <Field label={c.phone_code_label} value={code} onChangeText={next => setCode(codeInput(next))} keyboardType="number-pad" autoComplete="one-time-code"
           maxLength={6} disabled={busy} />
         <Field label={c.newPassword} value={password} onChangeText={setPassword} hint={c.passwordMinimum} secureTextEntry maxLength={100}
           autoComplete="new-password" disabled={busy} />
-        <Button title={c.phone_recovery_save} icon="key-outline" onPress={save} loading={busy} disabled={!open || code.length !== 6 || !passwordOk || busy}
-          reason={saveReason} />
         <Button title={c.phone_recovery_send} icon="mail-outline" variant="ghost" onPress={send} disabled={left > 0 || busy || !open}
           reason={left > 0 ? fill(c.phone_resend_wait, { t: clock(left) }) : c.wait_busy} />
       </>}
     </>}
     <ErrorText>{error}</ErrorText>
-    <Press accessibilityRole="link" accessibilityLabel={c.backToSignIn} onPress={onBack}>
-      <Txt variant="caption" center style={{ paddingVertical: 6, color: palette.olive, fontFamily: face.semibold }}>{c.backToSignIn}</Txt>
+    <Press accessibilityRole="link" accessibilityLabel={c.backToSignIn} onPress={onBack} style={{ minHeight: 44, justifyContent: 'center' }}>
+      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.backToSignIn}</Txt>
     </Press>
-  </>;
+  </>, primary);
 }

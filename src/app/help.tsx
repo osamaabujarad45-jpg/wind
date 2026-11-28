@@ -1,23 +1,21 @@
 // Help & support: FAQ, contact, privacy. Open to everyone, signed in or not (store requirement).
 // /help?topic=password opens that answer directly (linked from "Forgot password?" on sign-in).
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
-import Animated, { FadeIn, LinearTransition } from '../motion';
+import { Linking, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, privacyUrl, SUPPORT_URL } from '../api';
 import { ltr } from '../model';
 import { InstallLink } from '../install-link';
 import { useSession } from '../session';
-import { Appear, Button, Card, Header, Row, Screen, Txt, useCopy } from '../ui';
-import { themedStyles, useTheme } from '../theme-context';
+import { Button, Header, ListGroup, ListRow, Press, Row, Screen, Txt, useCopy } from '../ui';
+import { useTheme } from '../theme-context';
 
 const topics = ['price', 'code', 'recipient', 'cancel', 'pay', 'password', 'driver', 'delete'] as const;
 type Topic = typeof topics[number];
 
 export default function Help() {
   const { palette } = useTheme();
-  const styles = useStyles();
   const { topic, order } = useLocalSearchParams<{ topic?: string; order?: string }>();
   const { c, language } = useCopy();
   const { me } = useSession();
@@ -35,54 +33,43 @@ export default function Help() {
   }, []);
   const passwordAnswer = resetOptions.emailResetLinkProof ? c.a_password : resetOptions.emailReset ? c.a_password_code : c.a_password_support;
 
-  return <Screen>
+  const supportUrl = SUPPORT_URL;
+  const contact = supportUrl && (() => Linking.openURL(orderRef && supportUrl.startsWith('https://wa.me/')
+    ? `${supportUrl}?text=${encodeURIComponent(`${c.brand} · ${orderRef}`)}` : supportUrl));
+  const contactIcon = SUPPORT_URL?.startsWith('mailto:') ? 'mail-outline' : 'chatbubble-outline';
+  const footer = me ? <Button title={c.supportMessage} icon="chatbubbles-outline"
+    onPress={() => router.push({ pathname: '/support', params: orderRef ? { order: String(Number(orderRef.slice(2))) } : {} })} />
+    : contact ? <Button title={c.support} icon={contactIcon} onPress={contact} /> : undefined;
+  return <Screen footer={footer}>
     <Header title={c.help} back />
     {orderRef && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.receiptNo}: {ltr(orderRef)}</Txt>}
 
-    {/* the button already says "contact support"; the titled card only frames the no-line note */}
-    {/* In-app support first for anyone signed in (SPEC-support-inbox.md); WhatsApp or email stays as the other way. */}
-    {me && <Appear><View style={{ marginBottom: 10 }}><Button title={c.supportMessage} icon="chatbubbles-outline"
-      onPress={() => router.push({ pathname: '/support', params: orderRef ? { order: String(Number(orderRef.slice(2))) } : {} })} /></View></Appear>}
-    <Appear>
-      {SUPPORT_URL
-        ? <Button title={c.support} variant={me ? 'outline' : 'primary'} icon={SUPPORT_URL.startsWith('mailto:') ? 'mail-outline' : 'chatbubble-outline'} onPress={() => Linking.openURL(orderRef && SUPPORT_URL!.startsWith('https://wa.me/') ? `${SUPPORT_URL}?text=${encodeURIComponent(`${c.brand} · ${orderRef}`)}` : SUPPORT_URL!)} />
-        : <Card tone="olive">
-          <Row gap={12} style={{ marginBottom: 12 }}>
-            <View style={styles.icon}><Ionicons name="chatbubbles-outline" size={22} color={palette.olive} /></View>
-            <Txt variant="title" style={{ flex: 1 }}>{c.contactUs}</Txt>
-          </Row>
-          <Txt variant="caption">{c.noSupportLine}</Txt>
-        </Card>}
-      {SUPPORT_URL?.startsWith('https://wa.me/') && <View style={{ marginTop: 10 }}>
-        <Button title={c.sendFeedback} icon="create-outline" variant="soft" onPress={() => { void Linking.openURL(`${SUPPORT_URL}?text=${encodeURIComponent(c.feedbackMessage)}`); }} />
-      </View>}
-    </Appear>
-
-    <Txt variant="h2" style={{ marginVertical: 12 }}>{c.faq}</Txt>
-    <Card style={{ paddingVertical: 4 }}>
+    <Txt variant="label" header style={{ marginVertical: 12 }}>{c.faq}</Txt>
+    <View style={{ borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, marginBottom: 20 }}>
       {shown.map((key, i) => {
         const expanded = open === key;
-        return <Animated.View key={key} layout={LinearTransition.duration(200)} style={[styles.item, i === shown.length - 1 && { borderBottomWidth: 0 }]}>
-          <Pressable accessibilityRole="button" aria-expanded={expanded} accessibilityLabel={c[`q_${key}`]}
+        return <View key={key} style={i < shown.length - 1 && { borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+          <Press accessibilityState={{ expanded }} accessibilityLabel={c[`q_${key}`]}
             onPress={() => setOpen(expanded ? null : key)}>
-            <Row gap={10} style={{ minHeight: 52 }}>
-              <Txt variant="title" style={{ flex: 1, fontSize: 15 }}>{c[`q_${key}`]}</Txt>
-              <Ionicons name={expanded ? 'remove' : 'add'} size={20} color={palette.olive} />
+            <Row gap={12} style={{ minHeight: 52, paddingVertical: 8 }}>
+              <Txt variant="title" style={{ flex: 1 }}>{c[`q_${key}`]}</Txt>
+              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={palette.olive} />
             </Row>
-          </Pressable>
-          {expanded && <Animated.View entering={FadeIn.duration(220)} style={{ paddingBottom: 14 }}>
+          </Press>
+          {expanded && <View style={{ paddingBottom: 14 }}>
             <Txt>{key === 'password' ? passwordAnswer : c[`a_${key}`]}</Txt>
-          </Animated.View>}
-        </Animated.View>;
+          </View>}
+        </View>;
       })}
-    </Card>
+    </View>
 
-    <Button title={c.privacy} icon="shield-checkmark-outline" variant="soft" onPress={() => Linking.openURL(privacyUrl(language))} />
+    {!contact && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.noSupportLine}</Txt>}
+    <ListGroup bare>
+      {me && contact && <ListRow label={c.support} multiline icon={contactIcon} onPress={contact} />}
+      {SUPPORT_URL?.startsWith('https://wa.me/') && <ListRow label={c.sendFeedback} multiline icon="create-outline"
+        onPress={() => { void Linking.openURL(`${SUPPORT_URL}?text=${encodeURIComponent(c.feedbackMessage)}`); }} />}
+      <ListRow label={c.privacy} icon="shield-checkmark-outline" onPress={() => Linking.openURL(privacyUrl(language))} />
+    </ListGroup>
     <InstallLink />
   </Screen>;
 }
-
-const useStyles = themedStyles(palette => StyleSheet.create({
-  icon: { width: 42, height: 42, borderRadius: 14, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
-  item: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
-}));

@@ -29,11 +29,11 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
       useCallback: f => f,
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' }, StyleSheet: { create: x => x }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
+    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' }, StyleSheet: { create: x => x, hairlineWidth: 1 }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: () => {} },
     'react-native-safe-area-context': passthrough,
     '@expo/vector-icons': passthrough,
-    'src/ui.tsx': { ...Object.fromEntries(['Appear', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Txt'].map(name => [name, name])),
+    'src/ui.tsx': { ...Object.fromEntries(['Appear', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name])),
       iconSize: {}, headingFont: {}, haptic: { tap() {} }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]), useLines: n => n,
       useCopy: () => ({ c: load('src/copy.ts').copy.en, row: 'row', language: 'en', rtl: false }) },
     'src/theme-context.tsx': { useTheme: () => ({ palette: {} }), themedStyles: make => () => make({}, {}) },
@@ -141,6 +141,7 @@ test('Orders filters current and past work by service, including old loads under
   ] });
   const initial = await h.render(ordersTab);
   assert.deepEqual(visibleOrderIds(initial), [4, 3]);
+  assert.ok(nodes(initial).filter(n => n.type === 'OrderRow').every(n => n.props.grounded), 'the list uses grounded rows');
   choices(initial)[1].onChange('ride');
   const rides = await h.render(ordersTab);
   assert.deepEqual(visibleOrderIds(rides), [3]);
@@ -149,6 +150,17 @@ test('Orders filters current and past work by service, including old loads under
   assert.deepEqual(visibleOrderIds(past), [1]);
   choices(past)[1].onChange('send');
   assert.deepEqual(visibleOrderIds(await h.render(ordersTab)), [2]);
+});
+
+test('Empty current Orders offers Home in the footer and past history has no primary action', async () => {
+  const h = harness();
+  const current = await h.render(ordersTab);
+  assert.equal(current.props.footer.type, 'Button');
+  assert.equal(current.props.footer.props.title, 'Home');
+  current.props.footer.props.onPress();
+  assert.equal(h.pushes.at(-1), '/');
+  choices(current)[0].onChange('past');
+  assert.equal((await h.render(ordersTab)).props.footer, undefined);
 });
 
 test('Orders hides unavailable filters and keeps orders from disabled services reachable', async () => {

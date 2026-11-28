@@ -362,21 +362,24 @@ export function Reason({ children }: { children: string }) {
 // never an English literal); without it the group stays unnamed, as it was.
 export function Choices<K extends string>({ items, value, onChange, disabled, label, tabs }: {
   items: { key: K; label: string; disabled?: boolean }[]; value: K; onChange: (key: K) => void; disabled?: boolean; label?: string;
-  /** A mode switch (sign in / new account): a sunken track with the chosen side raised, so it never looks like the form's own
-   *  filled button below it (UI review 23 Nov: two forest "Sign in" buttons on one card). Value choices keep the outlined look. */
-  tabs?: boolean;
+  /** Use an underline for view tabs on the page. Legacy segmented controls keep the recessed track. */
+  tabs?: boolean | 'underline';
 }) {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
   const choiceMotion = useChoiceMotion();
   const wraps = items.length > 3; // five vehicles in one row split words: "Motorc/ycle"
-  return <View style={[styles.choices, { flexDirection: row }, wraps && { flexWrap: 'wrap' }, tabs && styles.tabTrack]} accessibilityRole="radiogroup" accessibilityLabel={label}>
+  const underline = tabs === 'underline';
+  return <View style={[styles.choices, { flexDirection: row }, wraps && { flexWrap: 'wrap' }, underline ? styles.tabUnderline : tabs && styles.tabTrack]}
+    accessibilityRole="radiogroup" accessibilityLabel={label}>
     {items.map(item => {
       const on = item.key === value, off = !!disabled || !!item.disabled;
       return <Pressable key={item.key} accessibilityRole="radio" accessibilityLabel={item.label} accessibilityState={{ checked: on, disabled: off }} disabled={off} aria-checked={on}
         onPress={() => onChange(item.key)} style={wraps ? { flexGrow: 1, flexBasis: '30%' } : { flex: 1 }}>
-        <Animated.View style={tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]] : [choiceMotion.choice, on && choiceMotion.choiceOn]}>
+        <Animated.View style={underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
+          : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
+          : [choiceMotion.choice, on && choiceMotion.choiceOn]}>
           <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{item.label}</Text>
         </Animated.View>
       </Pressable>;
@@ -573,20 +576,21 @@ export function Badge({ label, status, tone, icon }: { label: string; status?: O
 export const tones = themeKits.day.tones;
 
 // Settings list: one card per group, hairline between rows. Destructive rows go in their own group at the end.
-export function ListGroup({ children }: { children: React.ReactNode }) {
+export function ListGroup({ children, bare }: { children: React.ReactNode; bare?: boolean }) {
   const { shadow } = useTheme();
   const styles = useStyles();
   const items = React.Children.toArray(children);
-  return <View style={[styles.group, shadow]}>
+  return <View style={bare ? styles.bareGroup : [styles.group, shadow]}>
     {items.map((child, i) => <View key={i} style={i > 0 && styles.groupDivider}>{child}</View>)}
   </View>;
 }
 
-export function ListRow({ icon, label, value, onPress, danger, action, below, expanded }: {
+export function ListRow({ icon, label, value, onPress, danger, action, below, expanded, multiline }: {
   icon: IconName; label: string; value?: string; onPress: () => void; tone?: keyof typeof tones; danger?: boolean;
   action?: boolean; // does something here (sign out) instead of opening a page: no chevron
   below?: boolean; // the value is a state line ("Current · Online · Open orders: 3"): it sits under the label
   expanded?: boolean; // the row opens and closes something under the list
+  multiline?: boolean;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -597,11 +601,12 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
     <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
-      <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={linesFor(1, fontScale)}
+      <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(1, fontScale)}
         style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{label}</Text>
       {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{value}</Text>}
     </View>
-    {!danger && !action && <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={16} color={palette.faint} />}
+    {!danger && !action && <Ionicons name={expanded === undefined ? rtl ? 'chevron-back' : 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'}
+      size={16} color={palette.faint} />}
   </Press>;
 }
 
@@ -781,6 +786,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   choices: { gap: 8, marginBottom: 6 },
   tabTrack: { backgroundColor: palette.muted, borderRadius: 14, padding: 4, gap: 4 }, // Choices tabs: the sunken track
   tab: { borderWidth: 0, backgroundColor: 'transparent', minHeight: 44 },
+  tabUnderline: { gap: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
+  underlineChoice: { minHeight: 48, flex: 1, justifyContent: 'center', paddingVertical: 6, paddingHorizontal: 8, borderBottomWidth: 3, borderBottomColor: 'transparent' },
   choiceText: { color: palette.ink, fontSize: 14, lineHeight: 24, fontFamily: face.semibold, textAlign: 'center' },
   stepper: { alignItems: 'center', gap: 4, backgroundColor: palette.muted, borderRadius: 12, padding: 3, alignSelf: 'flex-start' }, // hugs its keys instead of a full-width bar
   stepperKey: { width: size.control, height: size.control, borderRadius: 12, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
@@ -804,6 +811,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   badgeQuiet: { paddingHorizontal: 0 },
   badgeText: { fontSize: 12, lineHeight: 21, fontFamily: face.semibold, flexShrink: 1 }, // a long English status wraps inside its card instead of running past it
   group: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden', marginBottom: 12 },
+  bareGroup: { borderTopWidth: 1, borderTopColor: palette.hair, marginBottom: 20 },
   groupDivider: { borderTopWidth: 1, borderTopColor: palette.hair },
   listRow: { alignItems: 'center', gap: 12, minHeight: size.row, paddingHorizontal: 14, paddingVertical: 6 },
   listIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
