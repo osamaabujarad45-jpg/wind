@@ -203,23 +203,49 @@ try {
   await call('/merchant/settings', phone, { paused: false }, 1);
   await call(`/merchant/orders/${ownBasket.id}/accept`, phone, { prepMinutes: 20 }, 1);
   assert.deepEqual((await profile(personalOwner.token)).updates, { count: 0, ref: null });
-  // With push on the owner's Personal phone: one request counts once through a basket edit, and not at all once cancelled.
+  // With push on the owner's Personal phone, the dot follows the order: one piece of work, gone when the work is.
   const ownerPush = 'ExponentPushToken[qa-shop-owner-personal-01]', ownerDevice = randomUUID();
   await call('/push/native/register', personalOwner.token, { expoPushToken: ownerPush, deviceId: ownerDevice, platform: 'android', lang: 'en' });
+  const dot = async () => { await settlePushes(); return (await profile(personalOwner.token)).updates.count; };
+  const twoLoaves = { lines: [{ itemId: item.id, qtyMilli: 2000, policy: 'ask_first' }], expectedGoodsAgorot: 7000 };
   const watched = await call('/orders', buyer, { ...basket, requestId: randomUUID() }, 0);
+  assert.equal(await dot(), 1);
+  await call(`/orders/${watched.id}/shop/edit`, buyer, twoLoaves, 0);
+  assert.equal(await dot(), 1, 'an edited request is still one piece of waiting work');
+  const shopRows = new DatabaseSync(process.env.DB_PATH);
+  const dueAt = shopRows.prepare('SELECT accept_deadline FROM shop_orders WHERE order_id = ?').get(watched.id).accept_deadline;
+  shopRows.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() - 1, watched.id);
+  assert.equal(await dot(), 0, 'past its deadline, before the sweep, an edited request is no longer waiting');
+  shopRows.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(dueAt, watched.id);
+  await call(`/merchant/orders/${watched.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  assert.equal(await dot(), 0, 'accepting on the shop phone answers the edit notice too');
+  await call(`/merchant/orders/${watched.id}/preparing`, phone, {}, 1);
+  const asked = (await call(`/orders/${watched.id}`, phone)).shop.lines.find(line => !line.removed);
+  await call(`/merchant/orders/${watched.id}/lines/${asked.id}`, phone, { substituteItemId: item.id }, 1);
+  const consent = (await call(`/orders/${watched.id}`, buyer)).shop.change;
+  await call(`/orders/${watched.id}/shop/consent`, buyer, { changeId: consent.id, decision: 'approve' }, 0);
+  assert.equal(await dot(), 1, 'the buyer\'s answer on an accepted order is new work');
+  // Returned goods held at the office are work until the shop collects them.
+  shopRows.prepare("UPDATE orders SET status = 'returned' WHERE id = ?").run(watched.id);
+  shopRows.prepare("UPDATE shop_orders SET merchant_state = 'handed_over' WHERE order_id = ?").run(watched.id);
+  assert.equal(await dot(), 0, 'a return handed back at the shop leaves nothing waiting');
+  shopRows.prepare(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at)
+    VALUES ((SELECT id FROM users WHERE role = 'admin' LIMIT 1), ?, 'EXCEPTION_RESOLVED', '{"action":"confirm_return","handoff":"office"}', ?)`).run(watched.id, Date.now());
+  await call(`/admin/orders/${watched.id}/office`, admin, { action: 'received', note: 'Kept on the office shelf' });
+  assert.equal(await dot(), 1, 'goods waiting at the office light the dot');
+  await call(`/admin/orders/${watched.id}/office`, admin, { action: 'collected' });
+  assert.equal(await dot(), 0, 'collected goods put it out');
+  shopRows.close();
+  const dropped = await call('/orders', buyer, { ...basket, requestId: randomUUID() }, 0);
+  await call(`/orders/${dropped.id}/shop/edit`, buyer, twoLoaves, 0);
   await settlePushes();
-  assert.equal((await profile(personalOwner.token)).updates.count, 1);
-  await call(`/orders/${watched.id}/shop/edit`, buyer, { lines: [{ itemId: item.id, qtyMilli: 2000, policy: 'remove' }], expectedGoodsAgorot: 7000 }, 0);
-  await settlePushes();
-  assert.equal((await profile(personalOwner.token)).updates.count, 1, 'an edited request is still one piece of waiting work');
-  await call(`/orders/${watched.id}/cancel`, buyer, {}, 0);
-  await settlePushes();
-  assert.deepEqual((await profile(personalOwner.token)).updates, { count: 0, ref: null }, 'a cancelled request leaves no work dot');
-  const cancelled = notifications.findLast(message => message.to === ownerPush);
-  assert.ok(cancelled, 'the cancellation reaches the Personal phone'); {
-    const cancelledRef = new URL(cancelled.data.url, 'http://localhost').searchParams.get('notice');
-    assert.equal((await call(`/session/notifications?ref=${cancelledRef}`, personalOwner.token)).mode, 'shop', 'the cancellation notification still opens');
-  }
+  const before = notifications.length;
+  await call(`/orders/${dropped.id}/cancel`, buyer, {}, 0);
+  assert.equal(await dot(), 0, 'a cancelled request leaves no work dot');
+  const cancelled = notifications.slice(before).findLast(message => message.to === ownerPush);
+  assert.ok(cancelled, 'the cancellation reaches the Personal phone');
+  const cancelledRef = new URL(cancelled.data.url, 'http://localhost').searchParams.get('notice');
+  assert.equal((await call(`/session/notifications?ref=${cancelledRef}`, personalOwner.token)).mode, 'shop', 'the cancellation notification still opens');
   await call('/push/native/unregister', personalOwner.token, { deviceId: ownerDevice });
   await call(`/merchant/orders/${ownBasket.id}/preparing`, phone, {}, 1);
   const consentToken = 'ExponentPushToken[qa-shop-consent-notices]';
