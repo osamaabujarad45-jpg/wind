@@ -10,7 +10,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
 <!-- The script hash permits the map module in this file. tests/map-security.test.mjs checks the hash when the module changes. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CV3wafgTUjfEf9y/fdnWFw39VzMN9bbJQ1QGfzVCgj8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/H7F9UznXyVBtHp5iNfUAEEuMJbK8RNSExi9M8tszxw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,"><!-- the WebView never shows a favicon; without this it downloads the 14 kB /favicon.ico on cold opens -->
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 <!-- Fetch every MapLibre module this page uses at parse time: otherwise each waits for the previous to download and run,
@@ -88,6 +88,20 @@ function metersPerPixelAtCoordinate(latitude, zoom, density = 1) {
   const resolution = Math.cos(rad(clamped)) * 2 * Math.PI * 6378137 / (2 ** zoom * 512 * density);
   if (!Number.isFinite(resolution) || resolution <= 0) throw new RangeError('invalid_map_resolution');
   return resolution;
+}
+function overviewFrame(previous, key, driver, stop) {
+  if (!previous || previous.key !== key) return { key, driver };
+  const origin = previous.driver;
+  const scale = Math.cos(stop.latitude * Math.PI / 180);
+  const dx = (origin.longitude - stop.longitude) * scale;
+  const dy = origin.latitude - stop.latitude;
+  const x = (driver.longitude - stop.longitude) * scale;
+  const y = driver.latitude - stop.latitude;
+  // Both renderers fitted these bounds, including the minimum width of a north-south route.
+  const [[west, south], [east, north]] = fitBounds([origin, stop]);
+  const inside = driver.longitude >= west && driver.longitude <= east && driver.latitude >= south && driver.latitude <= north;
+  const muchCloser = Math.hypot(dx, dy) > 0.001 && Math.hypot(x, y) < Math.hypot(dx, dy) / 2;
+  return inside && !muchCloser ? previous : { key, driver };
 }
 function bearing(a, b) {
   const y = Math.sin(rad(b.longitude - a.longitude)) * Math.cos(rad(b.latitude));
@@ -420,12 +434,21 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
     moved = false; recenter.style.display = 'none';
     const car = shown ?? state.driver;
     drawnDriver = ''; // the next draw reframes
+    previousOverview = null;
     if (car && state.follow) map.easeTo({ center: [car.longitude, car.latitude], zoom: FOLLOW_ZOOM + 1, offset: followOffset(), duration: still() ? 0 : 800 });
     else if (car) drawDriver();
     else refit(still() ? 0 : 800);
   };
   // The WebView can lay out after the map is created (a 150 px booking preview framed nothing): frame again at real size.
-  addEventListener('resize', () => { if (state.mode === 'route' && !moved) refit(0); });
+  map.on('resize', () => {
+    // A GPS update can read the new DOM size before MapLibre resizes its camera.
+    previousOverview = null;
+    if (state.mode !== 'route' || moved) return;
+    if (state.driver) {
+      drawnDriver = '';
+      drawDriver();
+    } else refit(0);
+  });
   map.resize();
   applyMode();
   if (pinning()) { const p = map.getCenter(); send({ type: 'center', latitude: p.lat, longitude: p.lng }); }
@@ -433,6 +456,7 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
 });
 
 const followOffset = () => [((state.insets.left ?? 0) - (state.insets.right ?? 0)) / 2, (state.insets.top - state.insets.bottom) / 2 - 40];
+let previousOverview = null;
 let drawnLines = '', drawnDriver = '', drawnClosed = '', framed = '', closedMarkers = [];
 // Live: driver, next stop and the road to it. Otherwise both pins and the whole road route (it can bend outside them).
 const framePoints = () => routeFramePoints(state);
@@ -467,7 +491,7 @@ function draw(insetsChanged = false) {
   }
   drawStops();
   drawDriver();
-  if (!moved && (insetsChanged || JSON.stringify(framePoints()) !== framed)) refit(still() ? 0 : 800);
+  if (!state.driver && !moved && (insetsChanged || JSON.stringify(framePoints()) !== framed)) refit(still() ? 0 : 800);
 }
 // Nearby cars (RIDE-14): unnamed, at a rounded spot, only on a plain map (browse or pin), never over a live trip.
 let carMarkers = [];
@@ -505,13 +529,16 @@ function drawUser() {
 function drawDriver() {
   const driver = !free() ? state.driver : null;
   const target = driver ? (!state.stale && state.approach?.length ? onRoad(driver, state.approach) : { latitude: driver.latitude, longitude: driver.longitude }) : null;
-  const key = driver ? `${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${state.focus}` : '';
+  const stop = !state.follow && (state.focus === 'pickup' ? state.pickup : state.focus === 'dropoff' ? state.dropoff : null);
+  const frameKey = JSON.stringify([state.follow, state.focus, stop?.latitude, stop?.longitude, state.insets, mapEl.clientWidth, mapEl.clientHeight]);
+  const key = driver ? `${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${frameKey}` : '';
   if (key === drawnDriver) return;
   drawnDriver = key;
   const source = map.getSource('accuracy');
   if (!driver) {
     if (frame) cancelAnimationFrame(frame); // a glide still running would bring back the old position
     marker?.remove(); marker = undefined; shown = undefined; at = undefined; turned = undefined;
+    previousOverview = null;
     source.setData(empty);
     return;
   }
@@ -538,13 +565,23 @@ function drawDriver() {
   // The camera rides along with the car over the same span. Someone waiting sees the car and the next stop together;
   // a driver sees the street ahead (`follow`), and a car close to its stop never zooms in past street level.
   if (!moved) {
-    const stop = state.focus === 'pickup' ? state.pickup : state.focus === 'dropoff' ? state.dropoff : null;
-    if (!state.follow && validPoint(stop)) {
-      map.fitBounds(fitBounds([target, stop]), { padding: { ...fitPadding(), top: state.insets.top + Math.max(padding, 70), bottom: state.insets.bottom + Math.max(padding, 40) }, maxZoom: FOLLOW_ZOOM + 1, duration: instant ? 0 : span, easing: t => t });
-    } else map.easeTo({ center: [target.longitude, target.latitude], zoom: FOLLOW_ZOOM + 1, offset: followOffset(), duration: instant ? 0 : span, easing: t => t });
+    if (validPoint(stop)) {
+      const next = overviewFrame(previousOverview, frameKey, target, stop);
+      if (next !== previousOverview) {
+        const bounds = fitBounds([target, stop]);
+        const options = { padding: { ...fitPadding(), top: state.insets.top + Math.max(padding, 70), bottom: state.insets.bottom + Math.max(padding, 40) }, maxZoom: FOLLOW_ZOOM + 1 };
+        if (map.cameraForBounds(bounds, options)) {
+          map.fitBounds(bounds, { ...options, duration: instant ? 0 : Math.min(span, 650), linear: true });
+          previousOverview = next;
+        }
+      }
+    } else {
+      previousOverview = null;
+      map.easeTo({ center: [target.longitude, target.latitude], zoom: FOLLOW_ZOOM + 1, offset: followOffset(), duration: instant ? 0 : span, easing: t => t });
+    }
   }
   const step = t => {
-    const k = instant ? 1 : (t - start) / span;
+    const k = instant || span === 0 ? 1 : (t - start) / span;
     const p = ease(origin, target, k);
     marker?.setLngLat([p.longitude, p.latitude]);
     if (rotation !== null) marker?.setRotation(turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));

@@ -76,6 +76,29 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   handlers.resize();
   assert.equal(context.window.windTileFailed, false, 'resize also starts a new tile verdict');
 }
+{ // A driver update can cache the new DOM width using the old camera before the resize event.
+  const start = page.indexOf("map.on('resize', () => {"), end = page.indexOf('map.resize();', start);
+  let resize;
+  const fits = [];
+  const context = { state: { mode: 'route', driver: {} }, moved: false,
+    map: { on: (_, callback) => { resize = callback; } },
+    previousOverview: null, drawnDriver: '', width: 760, cameraWidth: 760,
+    drawDriver() {
+      if (context.drawnDriver === context.width) return;
+      context.drawnDriver = context.width;
+      if (context.previousOverview !== context.width) fits.push(context.cameraWidth);
+      context.previousOverview = context.width;
+    } };
+  runInNewContext(page.slice(start, end), context);
+  context.width = 360;
+  context.drawDriver();
+  context.cameraWidth = 360;
+  resize();
+  assert.deepEqual(fits, [760, 360], 'the resize handler refits using the updated camera dimensions');
+  context.moved = true;
+  resize();
+  assert.deepEqual(fits, [760, 360], 'resizing after a manual pan leaves the camera under user control');
+}
 { // Blank maps and unquoted forms are failed captures, never release evidence.
   const screens = readFileSync(new URL('../scripts/screens.mjs', import.meta.url), 'utf8');
   assert.match(screens, /async function mapsReady\(page, where\)/, 'captures wait for map frames');

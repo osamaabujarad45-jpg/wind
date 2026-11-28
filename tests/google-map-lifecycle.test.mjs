@@ -483,13 +483,25 @@ for (const times of [[10, 100, 600], [400, 600]]) {
   failures.retryMapProviders();
 }
 
-{
-  const h = harness('route-map.native.tsx', false, { still: true });
+for (const file of ['route-map.native.tsx', 'google-map.native.tsx']) {
+  const h = harness(file, false, { still: true });
   const props = { pickup: first, dropoff: latest, driver: first, focus: 'dropoff', insets: { top: 80, bottom: 220, right: 340 } };
-  h.render(h.exports.TestRoute, props);
+  h.render(file === 'google-map.native.tsx' ? h.exports.default : h.exports.TestRoute, props);
+  assert.equal(h.host.fits.length, 0, 'no fit before native layout and readiness');
+  const nativeMap = find(h.tree, 'MapView');
+  (nativeMap.onMapReady ?? nativeMap.onMapLoaded)(); h.render();
+  assert.equal(h.host.fits.length, 0, 'a ready but unsized view cannot fit coordinates');
+  nativeMap.onLayout({ nativeEvent: { layout: { width: 760, height: 500 } } }); h.render();
   assert.deepEqual(plain(h.host.fits.at(-1)), { points: [first, latest], options: {
     animated: false, edgePadding: { top: 152, bottom: 292, right: 412, left: 72 },
   } });
+  for (let i = 1; i <= 10; i++) {
+    h.render(undefined, { ...props, driver: { latitude: first.latitude + i * 0.001, longitude: first.longitude + i * 0.001 } });
+  }
+  assert.equal(h.host.fits.length, 1, 'ten fixes inside the visible approach keep the passenger overview steady');
+  assert.equal(h.host.regions.length, 0, 'the passenger camera never switches to captain follow between fixes');
+  h.render(undefined, { ...props, driver: { latitude: first.latitude - 0.02, longitude: first.longitude } });
+  assert.equal(h.host.fits.length, 2, 'a detour outside the original frame brings the driver and stop back into view');
   h.render(undefined, { ...props, insets: { top: 80, bottom: 0, left: 340 } });
   assert.deepEqual(plain(h.host.fits.at(-1).options.edgePadding), { top: 152, bottom: 72, right: 72, left: 412 },
     'Apple route framing must reapply a left sheet inset without waiting for a new driver fix');
