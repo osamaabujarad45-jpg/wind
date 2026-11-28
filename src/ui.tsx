@@ -223,9 +223,9 @@ export function useLines(n?: number) { return linesFor(n, useWindowDimensions().
 
 // Sheet footer (MapSheet renders it outside the scroll body). Capped at 45% of the window and scrollable past that, so at 200%
 // text the advance button is reached by scrolling the footer instead of being cut off.
-export function BoundedFooter({ children }: { children: React.ReactNode }) {
+export function BoundedFooter({ children, share = 0.45 }: { children: React.ReactNode; share?: number }) {
   const { height } = useWindowDimensions();
-  return <ScrollView style={{ maxHeight: height * 0.45, flexGrow: 0 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
+  return <ScrollView style={{ maxHeight: height * share, flexGrow: 0 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 
 export function Txt({ children, variant = 'body', style, center, numberOfLines, clamp, selectable, header, accessibilityLabel }: {

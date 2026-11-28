@@ -807,7 +807,9 @@ function BookForm() {
           value={scheduledFor !== null ? time(scheduledFor) : c.now} expanded={sheetOpen && scheduleOpen}
           onPress={() => { if (sheetOpen && scheduleOpen) setScheduleOpen(false); else reveal('schedule'); }} />}
       </View>}
-      footer={<BoundedFooter>
+      footer={<>
+        {/* The fare, the cash terms, then the route and time scroll above the button; the button itself never leaves the screen. */}
+        <BoundedFooter share={0.3}>
         {(showFare || pending || quoteStatus) && <View style={[styles.quoteWindow, styles.quote]}>
           {quoteStatus ? <View accessibilityLiveRegion="polite"><Reason>{quoteStatus}</Reason></View> : <>
             <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
@@ -821,12 +823,13 @@ function BookForm() {
           </>}
         </View>}
         {showCash && <View style={styles.cashTerms}>
+          <Txt variant="label">{c.bookingCashTerms}</Txt>
+          <Txt variant="caption">{c.noChangeBook}</Txt>
           <RouteLine from={isolate(pickupTitle)} to={isolate(dropoffTitle)} ride={service === 'ride'} />
           <Txt variant="label">{[c[service], scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })].join(' · ')}</Txt>
           {declaredScope && <Txt variant="caption">{fill(c.freightWindow, { from: time(declaredScope.loadingAfter), to: time(declaredScope.loadingBefore) })}</Txt>}
-          <Txt variant="label">{c.bookingCashTerms}</Txt>
-          <Txt variant="caption">{c.noChangeBook}</Txt>
         </View>}
+        </BoundedFooter>
         {askCaptainOffline && <Reason>{c.err_captain_confirm_offline}</Reason>}
         {pending ? <Button title={c.retry} onPress={submit} loading={busy} disabled={submitBlocked} />
           : !ready && error ? <Button title={c.retry} onPress={retryStorage} />
@@ -838,7 +841,7 @@ function BookForm() {
           : keyboardInset > 0 && reviewing && !submitBlocked && !busy ? <Button title={c.bookingReviewFare} onPress={Keyboard.dismiss} />
           : <Button title={requestTitle} onPress={submit} loading={busy} disabled={submitBlocked || scopeIncomplete} />}
         {holdReason && !quoteStatus && <Reason>{holdReason}</Reason>}
-      </BoundedFooter>}>
+      </>}>
       <RouteCheckpoints avoids={preview?.avoids ?? []} through={preview?.through ?? []} />
       {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}
       {routeChosen && alerts.length > 0 && <View accessibilityLiveRegion="polite"><Card tone="warn">

@@ -323,9 +323,9 @@ try {
     await until(() => subError.boundingBox(), box => box && box.y >= 0 && box.y + box.height <= adminPage.viewportSize().height, 'Subscription error is off-screen');
 
     await adminPage.goto(base + '/admin/cash');
-    await adminPage.getByText('QA Cash Driver 18', { exact: true }).waitFor();
+    await adminPage.getByText(/QA Cash Driver 18(?!\d)/).waitFor(); // the name is wrapped in direction marks
     await button(adminPage, c.cashRecord).last().scrollIntoViewIfNeeded();
-    assert.ok((await adminPage.getByText('QA Cash Driver 1', { exact: true }).boundingBox()).y < 0, 'Cash list must be scrolled down');
+    assert.ok((await adminPage.getByText(/QA Cash Driver 1(?!\d)/).boundingBox()).y < 0, 'Cash list must be scrolled down');
     await button(adminPage, c.cashRecord).last().click();
     await field(adminPage, c.cashAmount).waitFor();
     await button(adminPage, c.cashRecord).last().click();
@@ -506,8 +506,9 @@ try {
   await until(() => cashPrompts.length, n => n === 1, 'The cash handover was not confirmed exactly once');
   adminPage.off('dialog', notePrompt);
   assert.ok(cashPrompts[0].includes(String(beforeCash.owedCents / 100).split('.')[0]), `The confirm names the amount: ${cashPrompts[0]}`);
-  const handover = (await call('/driver/cash', { token: driverToken })).entries.find(entry => entry.status === 'pending');
-  assert.ok(handover?.reference, 'the cashier created a referenced handover');
+  // The confirm is answered before the entry is saved: wait for it in the ledger.
+  const pendingHandover = cash => cash.entries.find(entry => entry.status === 'pending');
+  const handover = pendingHandover(await until(() => call('/driver/cash', { token: driverToken }), cash => !!pendingHandover(cash)?.reference, 'the cashier created no referenced handover'));
   await driverPage.goto(base + '/driver/earnings');
   await driverPage.getByText(c.cashPending, { exact: true }).waitFor();
   await driverPage.getByText(handover.reference, { exact: false }).waitFor();
@@ -601,10 +602,11 @@ try {
 
   stage = 'subscription';
   await customerPage.goto(base + '/account');
+  await customerPage.getByRole('button', { name: new RegExp(`^${c.plusTitle}`) }).click(); // the plan's details open from its row
   await button(customerPage, c.subscribe).click();
   await customerPage.getByText(c.subPending, { exact: true }).waitFor();
   await adminPage.goto(base + '/admin/subscriptions');
-  await button(adminPage, c.activate).click();
+  await adminPage.getByRole('button', { name: new RegExp(`^${c.activate}: `) }).click(); // the row's action names its person
   await until(() => call('/me', { token: customerToken }), me => me.plan === 'plus', 'Plan was not activated');
   pass('customer subscription request and admin activation');
 
@@ -617,7 +619,7 @@ try {
   await call('/location', { token: driverToken, body: { latitude: 31.91, longitude: 35.21, accuracy: 10 } });
   const swapShare = await call(`/orders/${swapId}/share`, { token: customerToken, body: {} });
   await customerPage.reload();
-  await customerPage.getByText('QA Driver', { exact: true }).waitFor();
+  await customerPage.getByText(/QA Driver/).first().waitFor();
   const swapRecipient = await newPage();
   await swapRecipient.goto(base + swapShare.path);
   await swapRecipient.getByText(/QA/).first().waitFor();
@@ -627,12 +629,12 @@ try {
   await call(`/orders/${swapId}/release`, { token: driverToken, body: {} });
   await call(`/jobs/${swapId}/accept`, { token: replacement.token, body: {} });
   await call('/location', { token: replacement.token, body: { latitude: 31.92, longitude: 35.22, accuracy: 10 } });
-  await until(() => customerPage.getByText('QA Driver', { exact: true }).count(), n => n === 0, 'Old driver remained on the customer page after release');
+  await until(() => customerPage.getByText(/QA Driver/).count(), n => n === 0, 'Old driver remained on the customer page after release');
   await until(() => swapRecipient.getByText(/QA/).count(), n => n === 0, 'Old driver remained on the public page after release');
   assert.equal(await customerPage.locator('.driver-marker').count(), 0, 'Old map stays hidden when the snapshot refresh fails');
   await customerPage.unroute(apiRoute(`/api/orders/${swapId}`));
   await swapRecipient.unroute(`**/api/track/${swapShare.token}`);
-  await customerPage.getByText('Baker Driver', { exact: true }).waitFor({ timeout: 35_000 });
+  await customerPage.getByText(/Baker Driver/).first().waitFor({ timeout: 35_000 });
   await swapRecipient.getByText(/Baker/).first().waitFor({ timeout: 35_000 });
   await call(`/orders/${swapId}/release`, { token: replacement.token, body: {} });
   await call(`/orders/${swapId}/cancel`, { token: customerToken, body: {} });
@@ -644,7 +646,7 @@ try {
   await call('/location', { token: driverToken, body: { latitude: 31.91, longitude: 35.21, accuracy: 10 } });
   const raceShare = await call(`/orders/${raceId}/share`, { token: customerToken, body: {} });
   await customerPage.reload();
-  await customerPage.getByText('QA Driver', { exact: true }).waitFor();
+  await customerPage.getByText(/QA Driver/).first().waitFor();
   const raceRecipient = await newPage();
   await raceRecipient.goto(base + raceShare.path);
   await raceRecipient.getByText(/QA/).first().waitFor();
@@ -670,7 +672,7 @@ try {
   await call(`/orders/${raceId}/release`, { token: driverToken, body: {} });
   await call(`/jobs/${raceId}/accept`, { token: replacement.token, body: {} });
   allowFresh();
-  await customerPage.getByText('Baker Driver', { exact: true }).waitFor({ timeout: 6_000 });
+  await customerPage.getByText(/Baker Driver/).first().waitFor({ timeout: 6_000 });
   await raceRecipient.getByText(/Baker/).first().waitFor({ timeout: 6_000 });
   let laterPolls = 0;
   const observePoll = request => { if (customerReleased && new URL(request.url()).pathname === `/api/orders/${raceId}`) laterPolls++; };
@@ -679,7 +681,7 @@ try {
   await until(() => customerReleased && recipientReleased, Boolean, 'Held snapshots did not finish');
   await customerPage.unroute(apiRoute(`/api/orders/${raceId}`));
   await raceRecipient.unroute(`**/api/track/${raceShare.token}`);
-  await customerPage.getByText('Baker Driver', { exact: true }).waitFor();
+  await customerPage.getByText(/Baker Driver/).first().waitFor();
   await raceRecipient.getByText(/Baker/).first().waitFor();
   await until(() => laterPolls, n => n > 0, 'A superseded 404 stopped future snapshot polls');
   customerPage.off('request', observePoll);

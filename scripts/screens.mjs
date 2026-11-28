@@ -365,8 +365,9 @@ async function waitForMaps(targetPage, where = 'map') {
     await frame.waitForFunction(() => {
       const m = window.windMap;
       if (!m?.loaded()) return false;
-      // A finished order shows its two stops without a route: require the line only when the app sent one.
-      return !(window.windState?.road?.length >= 2) || m.getSource('road')?.serialize()?.data?.geometry?.type === 'LineString';
+      // A finished order shows its two stops without a route: require the line only when the app sent one, to a route map
+      // (a map placing a pin draws no route).
+      return window.windState?.mode !== 'route' || !(window.windState?.road?.length >= 2) || m.getSource('road')?.serialize()?.data?.geometry?.type === 'LineString';
     }, null, { timeout: 12_000 }).catch(() => { throw new Error(`${where}: the app sent a route but the line never drew`); });
   }
   if (targetPage.frames().some(f => f.url().includes('/map.html'))) await targetPage.waitForTimeout(450);
@@ -491,7 +492,8 @@ for (const language of ['ar', 'en']) {
     if (screen.id === 'shop-consent') {
       assert.equal(await page.getByRole('button', { name: words.shopApprove, exact: true }).isEnabled(), true);
       assert.equal(await page.getByRole('button', { name: words.shopDecline, exact: true }).isEnabled(), true);
-      await page.getByRole('button', { name: words.shopAddTime, exact: true }).waitFor();
+      // The label states the server's interval, with the number kept left to right between invisible marks.
+      await page.getByRole('button', { name: new RegExp(`^${words.shopAddMinutes.replace('{n}', '\\W*\\d+\\W*')}$`) }).waitFor();
     }
     if (screen.id === 'merchant-settings') {
       await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
