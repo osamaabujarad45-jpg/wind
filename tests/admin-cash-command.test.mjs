@@ -445,7 +445,7 @@ assert.match(screen, /inFlight\.current \|\| storageBroken\.current\) return;/);
 assert.equal(parseCashSlot(null), null);
 assert.deepEqual(parseCashSlot(JSON.stringify(command)), command);
 assert.match(screen, /setOpen\(o => formAfter\(o, outcome\)\)/);
-assert.match(screen, /!open\.uncertain && <Button title=\{c\.cancel\}/);
+assert.match(screen, /open\?\.id === row\.driverId && !open\.uncertain && <Card[\s\S]*?<Button title=\{c\.cancel\}[^\n]*setOpen\(null\)/);
 // A53 walk 18 Nov: resolving a waiting handover is an action (Confirm/Dispute handover), not a status word, and the form
 // names its decision, driver and amount; the save button is not a question.
 assert.doesNotMatch(screen, /title=\{c\.entry_(confirmed|disputed)\}/);

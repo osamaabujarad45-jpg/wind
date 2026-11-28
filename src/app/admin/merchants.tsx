@@ -4,11 +4,11 @@
 import { useState } from 'react';
 import { router } from 'expo-router';
 import { View } from 'react-native';
+import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
 import { newRequestId } from '../../booking';
-import { city, licenceExpiryFromText, minorFromText, orderCode, type Merchant, type Order } from '../../model';
-import { Badge, Button, Card, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
-import { useTheme } from '../../theme-context';
+import { city, isolate, licenceExpiryFromText, ltr, minorFromText, orderCode, type Merchant, type Order } from '../../model';
+import { Button, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
 
 type AdminMerchant = Merchant & { balanceAgorot: number; payableAgorot: number };
 
@@ -24,24 +24,24 @@ export default function AdminMerchants() {
     <Header title={c.adminShops} />
     {!!attention.data?.orders.length && <>
       <Section title={c.adminShopAttention} />
-      {/* the reason gets its own line: in a one-line row it truncated the order number */}
       {attention.data.orders.map(o => <Press key={o.id} onPress={() => router.push(`/order/${o.id}`)} accessibilityLabel={[orderCode(o.id), o.shop?.merchantName, why(o)].filter(Boolean).join('، ')}>
-        <Card tone="warn">
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Txt variant="label" style={{ writingDirection: 'ltr' }}>{orderCode(o.id)}</Txt>
-            <Txt variant="caption" style={{ flex: 1, marginHorizontal: 8 }} numberOfLines={1}>{o.shop?.merchantName}</Txt>
+        <AdminLine>
+          <Row gap={8} style={{ flexWrap: 'wrap' }}>
+            <Txt variant="label">{ltr(orderCode(o.id))}</Txt>
+            <Txt variant="caption" style={{ flex: 1, minWidth: 100 }}>{o.shop?.merchantName && isolate(o.shop.merchantName)}</Txt>
           </Row>
-          <Txt style={{ marginTop: 4 }}>{why(o)}</Txt>
-        </Card>
+          <AdminStatus tone="wait">{why(o)}</AdminStatus>
+        </AdminLine>
       </Press>)}
     </>}
     {!data.merchants.length && <Empty icon="storefront-outline" title={c.adminNoShops} />}
-    {data.merchants.map(m => <MerchantCard key={m.id} merchant={m} onChange={reload} />)}
+    {[...data.merchants].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'))
+      .map(m => <MerchantRow key={m.id} merchant={m} onChange={reload} />)}
   </Screen>;
 }
 
-function MerchantCard({ merchant: m, onChange }: { merchant: AdminMerchant; onChange: () => void }) {
-  const { tones } = useTheme();
+function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onChange: () => void }) {
+  const columns = useAdminColumns();
   const { c, language, money, err } = useCopy();
   const [open, setOpen] = useState(m.status === 'pending');
   const [min, setMin] = useState(String(m.minOrderAgorot / 100));
@@ -67,23 +67,33 @@ function MerchantCard({ merchant: m, onChange }: { merchant: AdminMerchant; onCh
     return Object.values(values).every(v => Number.isSafeInteger(v) && v >= 0) && expiresAt > today ? { ...values, licenceExpiresAt: expiresAt } : null;
   };
   const payoutAgorot = minorFromText(payout);
-  const statusTone = m.status === 'active' ? tones.olive : m.status === 'pending' ? tones.warn : tones.muted;
-  return <Card>
-    <Row style={{ justifyContent: 'space-between' }}>
-      <Txt variant="title" style={{ flex: 1 }}>{m.name}</Txt>
-      <Badge label={c[`merchantStatus_${m.status}`]} tone={statusTone} />
+  const statusTone = m.status === 'active' ? 'good' : m.status === 'pending' ? 'wait' : 'quiet';
+  return <AdminLine>
+    <Row gap={12} style={{ flexWrap: 'wrap' }}>
+      <View style={{ flex: 1, minWidth: 160 }}>
+        <Txt variant="title">{isolate(m.name)}</Txt>
+        <Txt variant="caption">{c[`shopCat_${m.category}`]} · {city(m.city)[language]}</Txt>
+      </View>
+      {!open && <Txt variant="caption" style={columns ? { flex: 1 } : { width: '100%' }}>
+        {fill(c.adminShopMoney, { b: money(m.balanceAgorot / 100), p: money(m.payableAgorot / 100) })}
+      </Txt>}
+      <AdminStatus tone={statusTone}>{c[`merchantStatus_${m.status}`]}</AdminStatus>
+      <AdminDisclosure label={open ? c.hide : c.manage} accessibilityLabel={`${open ? c.hide : c.manage} · ${m.name}`} open={open} onPress={() => setOpen(!open)} />
     </Row>
-    <Txt variant="caption">{`${c[`shopCat_${m.category}`]} · ${city(m.city)[language]} · ${m.ownerPhone ?? ''} · ${m.licenceNo ?? ''}`}</Txt>
-    <Txt variant="caption">{fill(c.adminShopMoney, { b: money(m.balanceAgorot / 100), p: money(m.payableAgorot / 100) })}</Txt>
-    <Button title={open ? c.hide : c.manage} size="sm" variant="ghost" onPress={() => setOpen(!open)} />
-    {open && <View>
+    {open && <View style={{ gap: 8 }}>
+      <Txt variant="caption" selectable>{[m.ownerPhone, m.licenceNo].filter((value): value is string => !!value).map(ltr).join(' · ')}</Txt>
+      <Txt variant="caption">{m.status === 'pending'
+        ? fill(c.adminShopMoney, { b: money(m.balanceAgorot / 100), p: money(m.payableAgorot / 100) })
+        : `${c.merchantBalance} · ${money(m.balanceAgorot / 100)}`}</Txt>
       <Section title={c.adminShopTerms} />
-      <Field label={c.adminShopMin} value={min} onChangeText={setMin} keyboardType="decimal-pad" />
-      <Field label={c.adminShopFee} value={fee} onChangeText={setFee} keyboardType="decimal-pad" />
-      <Field label={c.adminShopService} value={service} onChangeText={setService} keyboardType="decimal-pad" />
-      <Field label={c.adminShopCommission} value={commission} onChangeText={setCommission} keyboardType="decimal-pad" />
-      <Field label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="2027-12-31" maxLength={10} />
-      <Row style={{ flexWrap: 'wrap' }}>
+      <AdminFields>
+        <Field label={c.adminShopMin} value={min} onChangeText={setMin} keyboardType="decimal-pad" />
+        <Field label={c.adminShopFee} value={fee} onChangeText={setFee} keyboardType="decimal-pad" />
+        <Field label={c.adminShopService} value={service} onChangeText={setService} keyboardType="decimal-pad" />
+        <Field label={c.adminShopCommission} value={commission} onChangeText={setCommission} keyboardType="decimal-pad" />
+        <Field label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="2027-12-31" maxLength={10} />
+      </AdminFields>
+      <AdminActions>
         {m.status === 'pending' && <Button title={c.adminShopApprove} loading={busy === 'approve'} disabled={!terms()} reason={terms() ? undefined : c.adminShopTermsNeeded}
           onPress={() => save('approve', { status: 'active', ...terms() })} />}
         {m.status !== 'pending' && <Button title={c.save} loading={busy === 'save'} disabled={!terms()} reason={terms() ? undefined : c.adminShopTermsNeeded}
@@ -91,16 +101,18 @@ function MerchantCard({ merchant: m, onChange }: { merchant: AdminMerchant; onCh
         {m.status === 'active' && <Button title={c.adminShopPause} variant="outline" loading={busy === 'pause'} onPress={() => save('pause', { status: 'paused' })} />}
         {m.status === 'paused' && <Button title={c.adminShopActivate} variant="soft" loading={busy === 'activate'} disabled={!terms()} reason={terms() ? undefined : c.adminShopTermsNeeded}
           onPress={() => save('activate', { status: 'active', ...terms() })} />}
-      </Row>
-      {m.status !== 'pending' && <>
-        <Section title={c.adminShopPayout} />
+      </AdminActions>
+      {m.status !== 'pending' && <AdminLine style={{ borderBottomWidth: 0, paddingBottom: 0 }}>
+        <Txt variant="title" header>{c.adminShopPayout}</Txt>
         <Txt variant="caption">{fill(c.adminShopPayable, { r: money(m.payableAgorot / 100) })}</Txt>
-        <Field label={c.amount} value={payout} onChangeText={setPayout} keyboardType="decimal-pad" />
-        <Field label={c.adminShopReference} value={reference} onChangeText={setReference} maxLength={80} />
-        <Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || reference.trim().length < 2}
-          onPress={() => save('payout', { amountAgorot: payoutAgorot, reference: reference.trim(), requestId: payoutId })} />
-      </>}
+        <AdminFields pairs>
+          <Field label={c.amount} value={payout} onChangeText={setPayout} keyboardType="decimal-pad" />
+          <Field label={c.adminShopReference} value={reference} onChangeText={setReference} maxLength={80} />
+        </AdminFields>
+        <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || reference.trim().length < 2}
+          onPress={() => save('payout', { amountAgorot: payoutAgorot, reference: reference.trim(), requestId: payoutId })} /></AdminActions>
+      </AdminLine>}
     </View>}
     <ErrorText>{error}</ErrorText>
-  </Card>;
+  </AdminLine>;
 }

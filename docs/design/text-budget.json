@@ -8,7 +8,12 @@
     "src/admin-assign.tsx": {
       "explanations": 8,
       "words": 147,
-      "reasons": 2
+      "reasons": 1
+    },
+    "src/admin-layout.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
     },
     "src/app/_layout.tsx": {
       "explanations": 5,
@@ -48,7 +53,7 @@
     "src/app/admin/cash.tsx": {
       "explanations": 21,
       "words": 511,
-      "reasons": 11
+      "reasons": 8
     },
     "src/app/admin/index.tsx": {
       "explanations": 3,
@@ -81,8 +86,8 @@
       "reasons": 0
     },
     "src/app/admin/support.tsx": {
-      "explanations": 4,
-      "words": 88,
+      "explanations": 3,
+      "words": 67,
       "reasons": 0
     },
     "src/app/admin/users.tsx": {

@@ -1,10 +1,13 @@
 import { useRef, useState, type RefObject } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
-import { latinDigits, ltr, orderCode, type OrderStatus, type SafetyKind } from '../../model';
-import { MoreOrders, OrderRow, useFormat, useOrders } from '../../parts';
-import { Button, Card, Empty, ErrorText, Field, FilterChips, Header, Loading, Screen, Txt, useCopy, confirm } from '../../ui';
+import { fill, statusText } from '../../copy';
+import { useTheme } from '../../theme-context';
+import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus, type SafetyKind } from '../../model';
+import { MoreOrders, ServiceIcon, tripTitle, useFormat, useOrders } from '../../parts';
+import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, Txt, useCopy, confirm } from '../../ui';
 
 type Filter = 'all' | 'disputes' | 'safety' | OrderStatus;
 const filters: Filter[] = ['all', 'safety', 'on_hold', 'disputes', 'searching', 'assigned', 'at_pickup', 'in_transit', 'returning', 'completed', 'returned', 'cancelled'];
@@ -12,6 +15,7 @@ type DisputeRow = { id: number; orderId: number; reason: string; status: 'open' 
 
 export default function AdminOrders() {
   const { c, err } = useCopy();
+  const columns = useAdminColumns();
   const list = useRef<ScrollView>(null);
   const { filter } = useLocalSearchParams<{ filter?: string }>();
   // Tabs stay mounted: use the current URL so dashboard alerts still select Safety on later visits.
@@ -19,15 +23,52 @@ export default function AdminOrders() {
   const { data, error, reload, more } = useOrders(status === 'disputes' || status === 'safety' ? null : status === 'all' ? '/orders' : `/orders?status=${status}`, 15_000);
   return <Screen onRefresh={reload} scrollRef={list}>
     <Header title={c.allOrders} />
-    {/* FilterChips is its own Rail; a ScrollView around it kept the Rail from scrolling, so Arabic opened on the list's far end with 'all' hidden */}
-    <FilterChips items={filters.map(key => ({ key, label: key === 'all' ? c.all : key === 'safety' ? c.safety : c[key] }))} value={status} onChange={filter => router.setParams({ filter })} />
+    <AdminTabs label={c.allOrders} items={filters.map(key => ({ key, label: key === 'all' ? c.all : key === 'safety' ? c.safety : c[key] }))} value={status} onChange={filter => router.setParams({ filter })} />
     {status === 'safety' ? <Incidents list={list} /> : status === 'disputes' ? <Disputes list={list} /> : <>
       <ErrorText>{error && err(error)}</ErrorText>
       {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0
         ? <Empty icon="receipt-outline" title={c.noOrdersFilter} />
-        : <>{data.map((order, i) => <OrderRow key={order.id} order={order} index={i} />)}<MoreOrders more={more} /></>}
+        : <>{data.map(order => <DispatchRow key={order.id} order={order} columns={columns} />)}<MoreOrders more={more} /></>}
     </>}
   </Screen>;
+}
+
+function DispatchRow({ order, columns }: { order: Order; columns: boolean }) {
+  const { palette, statusTone } = useTheme();
+  const { c, language, money, rtl } = useCopy();
+  const { time } = useFormat();
+  const route = tripTitle(order, language, rtl);
+  const state = statusText(c, order);
+  const code = orderCode(order.id);
+  const service = order.shared ? `${c[order.service]} · ${c.shared}` : c[order.service];
+  const total = money(order.shop ? order.shop.cashAgorot / 100 : order.price);
+  const stamp = order.scheduledFor && ['searching', 'assigned'].includes(order.status)
+    ? fill(c.scheduledFor, { t: time(order.scheduledFor) }) : time(order.createdAt);
+  return <AdminLine style={{ paddingVertical: 0 }}>
+    <Press accessibilityRole="link" accessibilityLabel={[route, service, state, total, stamp, code].join(', ')} onPress={() => router.push(`/order/${order.id}`)}
+      style={{ paddingVertical: 10, minHeight: 48 }}>
+      <Row gap={12} style={{ flexWrap: 'wrap', alignItems: columns ? 'center' : 'flex-start' }}>
+        <Row gap={8} style={{ flex: columns ? 2.4 : 1, minWidth: 140, alignItems: 'flex-start' }}>
+          <ServiceIcon service={order.service} size={28} />
+          <View style={{ flex: 1 }}>
+            <Txt variant="label" numberOfLines={2}>{route}</Txt>
+            <Txt variant="caption">{service}</Txt>
+          </View>
+        </Row>
+        {!columns && <Txt variant="label" style={order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }}>{total}</Txt>}
+        <Row gap={12} style={{ ...(columns ? { flex: 3 } : { width: '100%', paddingLeft: rtl ? 0 : 36, paddingRight: rtl ? 36 : 0 }), flexWrap: 'wrap' }}>
+          <View style={columns ? { flex: 1.35, minWidth: 120 } : { maxWidth: '100%' }}>
+            <Badge label={state} status={order.status} {...order.shop?.state === 'awaiting_approval' && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} />
+          </View>
+          <View style={columns ? { flex: 1, minWidth: 92 } : undefined}>
+            <Txt variant="micro">{ltr(code)}</Txt>
+            <Txt variant="caption">{stamp}</Txt>
+          </View>
+          {columns && <Txt variant="label" style={[{ flex: 0.65, fontVariant: ['tabular-nums'] }, order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }]}>{total}</Txt>}
+        </Row>
+      </Row>
+    </Press>
+  </AdminLine>;
 }
 
 type IncidentRow = { id: number; orderId: number; kind: SafetyKind; note: string; status: 'open' | 'resolved'; resolution: string | null;
@@ -40,6 +81,7 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
   const { time } = useFormat();
   const { data, error, reload } = useApi<IncidentRow[]>('/admin/incidents', 10_000);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [historyId, setHistoryId] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
   const fail = (message: string) => { setFailure(message); list.current?.scrollTo({ y: 0 }); };
@@ -53,28 +95,37 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
   const call = (phone: string) => () => { Linking.openURL(`tel:${phone}`).catch(() => fail(c.callUnavailable)); };
   return <>
     <ErrorText>{failure || (error && err(error))}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : rows.length === 0 ? <Empty icon="shield-checkmark-outline" title={c.noIncidents} /> : rows.map(d => <Card key={d.id} tone={d.status === 'open' ? 'warn' : undefined}>
-      <Txt variant="title">{`${c[`safety_${d.kind}`]} · ${time(d.createdAt)}`}</Txt>
-      <Txt variant="caption" style={{ marginBottom: 6 }}>{`${c.reporter}: ${c[d.reporterRole]} · ${d.reporterName}`}</Txt>
-      {!!d.note && <Txt variant="body" style={{ marginBottom: 8 }}>{d.note}</Txt>}
+    {!data ? <Loading failed={!!error} onRetry={reload} /> : rows.length === 0 ? <Empty icon="shield-checkmark-outline" title={c.noIncidents} /> : rows.map(d => <AdminLine key={d.id}>
+      <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <Txt variant="title" style={{ flexShrink: 1 }}>{`${c[`safety_${d.kind}`]} · ${time(d.createdAt)}`}</Txt>
+        {d.status === 'resolved' && <AdminStatus>{c.safetyResolved}</AdminStatus>}
+      </Row>
+      {(d.status === 'open' || historyId === d.id) && <>
+        <Txt variant="caption">{`${c.reporter}: ${c[d.reporterRole]} · ${isolate(d.reporterName)}`}</Txt>
+        {!!d.note && <Txt variant="body">{isolate(d.note)}</Txt>}
+      </>}
       {d.status === 'resolved'
-        ? <Txt variant="body" style={{ marginBottom: 8 }}>{`${c.safetyResolved}: ${d.resolution ?? ''}`}</Txt>
+        ? <>
+          <AdminDisclosure label={c.details} accessibilityLabel={`${c.details} · ${orderCode(d.orderId)}`} open={historyId === d.id}
+            onPress={() => setHistoryId(historyId === d.id ? null : d.id)} />
+          {historyId === d.id && <Txt>{d.resolution && isolate(d.resolution)}</Txt>}
+        </>
         : <>
-          <View style={{ gap: 6, marginBottom: 10 }}>
-            <Button title={`${c.call} ${c.customer} · ${d.customerName}`} trailing={ltr(d.customerPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.customerPhone)} />
+          <AdminActions>
+            <Button title={`${c.call} ${c.customer} · ${isolate(d.customerName)}`} trailing={ltr(d.customerPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.customerPhone)} />
             {d.orderContact && d.orderContact !== d.customerPhone && <Button title={`${c.call} · ${c.contact}`} trailing={ltr(d.orderContact)} icon="call-outline" variant="soft" size="sm" onPress={call(d.orderContact)} />}
-            {d.driverPhone && <Button title={`${c.call} ${c.driver} · ${d.driverName}`} trailing={ltr(d.driverPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.driverPhone)} />}
+            {d.driverPhone && <Button title={`${c.call} ${c.driver} · ${isolate(d.driverName ?? '')}`} trailing={ltr(d.driverPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.driverPhone)} />}
             {d.latitude != null && <Button title={c.openLocation} icon="location-outline" variant="ghost" size="sm"
               onPress={() => { Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${d.latitude},${d.longitude}`).catch(() => undefined); }} />}
             <Button title={ltr(orderCode(d.orderId))} variant="ghost" size="sm" icon="receipt-outline" onPress={() => router.push(`/order/${d.orderId}`)} />
-          </View>
+          </AdminActions>
           <Field label={c.resolution} value={drafts[d.id] ?? ''} multiline maxLength={1000} disabled={busy !== null}
             onChangeText={text => setDrafts(v => ({ ...v, [d.id]: text }))} />
           <Txt variant="caption" style={{ marginBottom: 8 }}>{c.resolutionVisible}</Txt>
-          <Button title={c.resolveDispute} variant="outline" icon="checkmark-done-outline" loading={busy === d.id}
+          <Button title={c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
             disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => resolve(d.id)} />
         </>}
-    </Card>)}
+    </AdminLine>)}
   </>;
 }
 
@@ -91,6 +142,7 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
   const { data, error, reload } = useApi<DisputeRow[]>('/admin/disputes', 15_000);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [credits, setCredits] = useState<Record<number, string>>({});
+  const [historyId, setHistoryId] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
   const fail = (message: string) => { setFailure(message); list.current?.scrollTo({ y: 0 }); };
@@ -106,24 +158,31 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
   }
   return <>
     <ErrorText>{failure || (error && err(error))}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : rows.length === 0 ? <Empty icon="flag-outline" title={c.noDisputes} /> : rows.map(d => <Card key={d.id}>
-      <Button title={`${ltr(orderCode(d.orderId))} · ${d.customerName}`} variant="ghost" size="sm" icon="receipt-outline"
-        onPress={() => router.push(`/order/${d.orderId}`)} />
-      <Txt variant="body" style={{ marginBottom: 10 }}>{d.reason}</Txt>
+    {!data ? <Loading failed={!!error} onRetry={reload} /> : rows.length === 0 ? <Empty icon="flag-outline" title={c.noDisputes} /> : rows.map(d => <AdminLine key={d.id}>
+      <AdminActions>
+        <Button title={`${ltr(orderCode(d.orderId))} · ${isolate(d.customerName)}`} variant="ghost" size="sm" icon="receipt-outline"
+          onPress={() => router.push(`/order/${d.orderId}`)} />
+        {d.status === 'resolved' && <AdminStatus>{c.disputeResolved}</AdminStatus>}
+      </AdminActions>
       {d.status === 'resolved'
-        ? <Txt variant="body" style={{ marginBottom: 10 }}>{`${c.disputeResolved}: ${d.resolution ?? ''}`}</Txt>
+        ? <>
+          <AdminDisclosure label={c.details} accessibilityLabel={`${c.details} · ${orderCode(d.orderId)}`} open={historyId === d.id}
+            onPress={() => setHistoryId(historyId === d.id ? null : d.id)} />
+          {historyId === d.id && <><Txt>{isolate(d.reason)}</Txt><Txt>{d.resolution && isolate(d.resolution)}</Txt></>}
+        </>
         : <>
+          <Txt variant="body">{isolate(d.reason)}</Txt>
           <Field label={c.resolution} value={drafts[d.id] ?? ''} multiline maxLength={1000} disabled={busy !== null}
             onChangeText={text => setDrafts(v => ({ ...v, [d.id]: text }))} />
           <Field label={c.creditField} value={credits[d.id] ?? ''} keyboardType="number-pad" maxLength={2} disabled={busy !== null}
             error={creditOf(credits[d.id]) === undefined ? c.creditInvalid : undefined} onChangeText={text => setCredits(v => ({ ...v, [d.id]: text }))} />
           <Txt variant="caption" style={{ marginTop: -6, marginBottom: 10 }}>{c.creditHint}</Txt>
           <View>
-            <Button title={creditOf(credits[d.id]) ? `${c.resolveDispute} + ${money(creditOf(credits[d.id])!)}` : c.resolveDispute} variant="outline" icon="checkmark-done-outline" loading={busy === d.id}
+            <Button title={creditOf(credits[d.id]) ? `${c.resolveDispute} + ${money(creditOf(credits[d.id])!)}` : c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
               disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5 || creditOf(credits[d.id]) === undefined}
               reason={busy !== null ? c.wait_busy : (drafts[d.id] ?? '').trim().length < 5 ? c.reason_min5 : c.creditInvalid} onPress={() => confirm(`${c.resolveDispute}: ${orderCode(d.orderId)}${creditOf(credits[d.id]) ? ` + ${money(creditOf(credits[d.id])!)}` : ''}?`, () => resolve(d.id), c.resolveDispute, c.cancel)} />
           </View>
         </>}
-    </Card>)}
+    </AdminLine>)}
   </>;
 }

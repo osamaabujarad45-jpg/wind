@@ -1,25 +1,23 @@
 // Wind Control · Approvals: every decision waiting on staff in one place (owner brief 22 Nov: a desktop admin view to manage
 // the app, support messages and user approvals). Captains and plan requests are decided here with the same calls and
 // confirmations as the Users and Plans tabs; a shop needs its fees and commission set first, so its row opens the Shops tab.
-import { useContext, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { ScrollView, View } from 'react-native';
+import { AdminActions, AdminLine, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
-import { city, isCity, type Merchant, type Subscription, type User } from '../../model';
+import { city, isCity, isolate, ltr, type Merchant, type Subscription, type User } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
-import { Badge, Button, Card, confirm, Empty, ErrorText, fill, haptic, Header, Loading, Row, Screen, Section, Txt, useCopy, WideContext } from '../../ui';
-import { useTheme } from '../../theme-context';
+import { Button, confirm, Empty, ErrorText, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 
 export default function Approvals() {
-  const { tones } = useTheme();
   const { c, err, money, language } = useCopy();
   const { date } = useFormat();
   const { me } = useSession();
   const shop = !!me?.capabilities?.enabledServices?.includes('shop');
-  // On a desktop the decision buttons keep a readable width instead of spanning the page.
-  const wide = useContext(WideContext);
-  const actions = wide ? { marginTop: 12, maxWidth: 520 } : { marginTop: 12 };
+  const columns = useAdminColumns();
+  const decisionRow = { flexWrap: 'wrap', alignItems: columns ? 'center' : 'flex-start' } as const;
   const drivers = useApi<User[]>('/admin/users?q=&role=driver', 30_000);
   const plans = useApi<Subscription[]>('/admin/subscriptions', 30_000);
   const shops = useApi<{ merchants: Merchant[] }>(shop ? '/admin/merchants?status=pending' : null, 30_000);
@@ -63,48 +61,63 @@ export default function Approvals() {
   const total = waitingDrivers.length + waitingPlans.length + waitingShops.length;
   return <Screen onRefresh={reload} scrollRef={list}>
     {/* Plans has no phone tab: its link stays here whatever is pending */}
-    <Header title={c.approvalsTitle} right={<Button title={c.approvalsAllPlans} variant="ghost" size="sm" onPress={() => router.navigate('/admin/subscriptions')} />} />
+    <Header title={c.approvalsTitle} />
+    <AdminActions><Button title={c.approvalsAllPlans} variant="ghost" size="sm" onPress={() => router.navigate('/admin/subscriptions')} /></AdminActions>
     <ErrorText>{failure || (loadError ? err(loadError) : shopError ? err(shopError) : '')}</ErrorText>
     {!ready || (total === 0 && !shopSettled) ? <Loading failed={!!loadError} onRetry={reload} /> : total === 0 && !shopError ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
       {waitingDrivers.length > 0 && <>
-        <Section title={`${c.pendingDrivers} · ${waitingDrivers.length}`} action={c.approvalsAllUsers} onAction={() => router.navigate('/admin/users')} />
+        <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <Txt variant="h2" header style={{ flexShrink: 1 }}>{c.pendingDrivers} · {waitingDrivers.length}</Txt>
+          <Button title={c.approvalsAllUsers} variant="ghost" size="sm" onPress={() => router.navigate('/admin/users')} />
+        </Row>
         {moreDrivers > 0 && <Txt variant="caption">{fill(c.approvalsMore, { n: moreDrivers })}</Txt>}
-        {waitingDrivers.map(u => <Card key={`d${u.id}`}>
-          <Row gap={8} style={{ justifyContent: 'space-between' }}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Txt variant="title">{u.name}</Txt>
-              <Txt variant="caption" style={{ writingDirection: 'ltr' }}>{[u.phone, u.plate].filter(Boolean).join(' · ')}</Txt>
+        {waitingDrivers.map(u => <AdminLine key={`d${u.id}`}>
+          <Row gap={12} style={decisionRow}>
+            <View style={{ flex: 1, minWidth: 130 }}>
+              <Txt variant="title">{isolate(u.name)}</Txt>
+              <Txt variant="caption">{[u.phone, u.plate].filter((value): value is string => !!value).map(ltr).join(' · ')}</Txt>
+            </View>
+            <View style={columns ? { flex: 1 } : { width: '100%' }}>
+              {u.vehicle && <Txt variant="label">{c[u.vehicle]}</Txt>}
               {u.createdAt != null && <Txt variant="caption">{fill(c.approvalsSince, { date: date(u.createdAt) })}</Txt>}
             </View>
-            {u.vehicle && <Badge label={c[u.vehicle]} tone={tones.muted} />}
+            <Button title={c.approve} size="sm" label={`${c.approve}: ${u.name}`} loading={busy === `driver${u.id}`} disabled={!!busy} onPress={() => approveDriver(u)} />
           </Row>
-          <Row gap={8} style={actions}>
-            <View style={{ flex: 1 }}><Button title={c.approve} label={`${c.approve}: ${u.name}`} loading={busy === `driver${u.id}`} disabled={!!busy} onPress={() => approveDriver(u)} /></View>
-          </Row>
-        </Card>)}
+        </AdminLine>)}
       </>}
       {waitingPlans.length > 0 && <>
-        <Section title={`${c.pendingSubs} · ${waitingPlans.length}`} />
+        <Txt variant="h2" header style={{ marginTop: 16 }}>{c.pendingSubs} · {waitingPlans.length}</Txt>
         {morePlans > 0 && <Txt variant="caption">{fill(c.approvalsMore, { n: morePlans })}</Txt>}
-        {waitingPlans.map(s => <Card key={`p${s.id}`}>
-          <Txt variant="title">{s.userName} · {s.plan === 'plus' ? c.plusTitle : c.proTitle}</Txt>
-          <Txt variant="caption" style={{ writingDirection: 'ltr' }}>{s.userPhone}</Txt>
-          <Txt variant="caption">{`${money(s.price)} · ${fill(c.approvalsSince, { date: date(s.createdAt) })}`}</Txt>
-          <Row gap={8} style={actions}>
-            <View style={{ flex: 1 }}><Button title={c.activate} label={`${c.activate}: ${s.userName ?? ''}`} loading={busy === `plan${s.id}activate`} disabled={!!busy} onPress={() => decidePlan(s, 'activate')} /></View>
-            <View style={{ flex: 1 }}><Button title={c.reject} label={`${c.reject}: ${s.userName ?? ''}`} variant="danger" loading={busy === `plan${s.id}reject`} disabled={!!busy} onPress={() => decidePlan(s, 'reject')} /></View>
+        {waitingPlans.map(s => <AdminLine key={`p${s.id}`}>
+          <Row gap={12} style={decisionRow}>
+            <View style={{ flex: 1, minWidth: 140 }}>
+              <Txt variant="title">{isolate(s.userName ?? '')}</Txt>
+              <Txt variant="caption">{s.userPhone && ltr(s.userPhone)}</Txt>
+            </View>
+            <View style={columns ? { flex: 1 } : { flexShrink: 1 }}>
+              <Txt variant="label">{s.plan === 'plus' ? c.plusTitle : c.proTitle} · {money(s.price)}</Txt>
+              <Txt variant="caption">{fill(c.approvalsSince, { date: date(s.createdAt) })}</Txt>
+            </View>
+            <View style={columns ? { flex: 1.3 } : { width: '100%' }}>
+              <AdminActions>
+                <Button title={c.activate} size="sm" label={`${c.activate}: ${s.userName ?? ''}`} loading={busy === `plan${s.id}activate`} disabled={!!busy} onPress={() => decidePlan(s, 'activate')} />
+                <Button title={c.reject} size="sm" label={`${c.reject}: ${s.userName ?? ''}`} variant="danger" loading={busy === `plan${s.id}reject`} disabled={!!busy} onPress={() => decidePlan(s, 'reject')} />
+              </AdminActions>
+            </View>
           </Row>
-        </Card>)}
+        </AdminLine>)}
       </>}
       {waitingShops.length > 0 && <>
-        <Section title={`${c.approvalsShops} · ${waitingShops.length}`} />
-        {waitingShops.map(m => <Card key={`s${m.id}`}>
-          <Txt variant="title">{m.name}</Txt>
-          <Txt variant="caption">{town(m.city)}</Txt>
-          <Row gap={8} style={actions}>
-            <View style={{ flex: 1 }}><Button title={c.approvalsShopTerms} label={`${c.approvalsShopTerms}: ${m.name}`} variant="outline" icon="storefront-outline" onPress={() => router.navigate('/admin/merchants')} /></View>
+        <Txt variant="h2" header style={{ marginTop: 16 }}>{c.approvalsShops} · {waitingShops.length}</Txt>
+        {waitingShops.map(m => <AdminLine key={`s${m.id}`}>
+          <Row gap={12} style={decisionRow}>
+            <View style={{ flex: 1, minWidth: 130 }}>
+              <Txt variant="title">{isolate(m.name)}</Txt>
+              <Txt variant="caption">{town(m.city)}</Txt>
+            </View>
+            <Button title={c.approvalsShopTerms} size="sm" label={`${c.approvalsShopTerms}: ${m.name}`} variant="outline" icon="storefront-outline" onPress={() => router.navigate('/admin/merchants')} />
           </Row>
-        </Card>)}
+        </AdminLine>)}
       </>}
     </View>}
   </Screen>;

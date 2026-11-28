@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
+import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
 import { api, apiSessionRevision, useApi } from '../../api';
 import { ambiguousLegacy, cashCommandBody, cashCommandKey, formAfter, legacyCashCommandKey, parseCashSlot, readCashCommand, newCashCommand, recoverCashCommand, sendCashCommand, type CashCommand, type CashEntry, type CashIO, type CashKind, type CashOutcome } from '../../admin-cash-command';
 import { newRequestId } from '../../booking';
@@ -7,8 +8,7 @@ import { isolate, ltr, minorFromText } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
-import { Appear, Badge, Button, Card, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
-import { useTheme } from '../../theme-context';
+import { Button, Card, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 
 type Balance = { driverId: number; name: string; phone: string; owedCents: number; pendingCents: number; lastRemittanceAt: number | null };
 // A-01: the form is saved in the admin's own secure slot before it is sent (it outlives a forced sign-out, like a pending
@@ -33,7 +33,7 @@ type PendingEntry = { id: number; amountCents: number; createdAt: number; userNa
 // Cashier view: every driver's cash balance, highest debt first. Handovers wait for the driver's confirmation;
 // one a driver cannot confirm (blocked, gone, dispute deadlock) is resolved here with a recorded reason (T25).
 export default function AdminCash() {
-  const { tones } = useTheme();
+  const columns = useAdminColumns();
   const { c, money, err, rtl } = useCopy();
   const { date } = useFormat();
   const { me } = useSession();
@@ -46,6 +46,8 @@ export default function AdminCash() {
   const [recovering, setRecovering] = useState(true); // no new entry until a saved one has been looked up
   const [resolving, setResolving] = useState<{ id: number; decision: 'confirm' | 'dispute'; reason: string; evidenceRef: string; entry: PendingEntry } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showBreakdown, setShowBreakdown] = useState(false);
+  const [detailsId, setDetailsId] = useState<number | null>(null);
   const [message, setMessage] = useState<Notice[]>([]);
   const [failure, setFailure] = useState<Notice[]>([]);
   const list = useRef<ScrollView>(null);
@@ -224,105 +226,129 @@ export default function AdminCash() {
 
   // A new entry would replace the one form and the one saved command: wait for the lookup, the send, or the unconfirmed entry.
   const blocked = busy || recovering || !!open?.uncertain || storageFailed;
-  const blockedReason = storageFailed ? (lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed) : open?.uncertain ? c.cashSettleFirst : c.wait_busy;
+  const blockedReason = open?.uncertain ? c.cashSettleFirst : c.wait_busy;
 
   // The Mark card keeps the handover it was opened for (name, phone, amount, reference), kept from the press and formatted in the current language: the waiting list is
   // bounded and polled, so a still-pending entry can drop out of it. The server's compare-and-set decides, and the confirmation
   // names the decision and whose handover it is (Haiku r23 F6, Sol R26-L2).
   const markWho = (entry: PendingEntry) => `${rtl ? '\u200f' : '\u200e'}${isolate(entry.userName)} · ${ltr(entry.userPhone)} · ${money(entry.amountCents / 100)}${entry.reference ? ` · ${ltr(entry.reference)}` : ''}`;
+  const savedBalance = open?.uncertain ? data?.find(row => row.driverId === open.id) : undefined;
+  const resolutionForm = resolving && <Card>
+    {/* Which decision, for whom and how much: a dispute and a confirmation must not look alike. */}
+    <Txt variant="title">{resolving.decision === 'confirm' ? c.cashMarkConfirmed : c.cashMarkDisputed}</Txt>
+    {/* captured at the Mark press; the screen's direction leads and the name is isolated (A53 walk) */}
+    <Txt variant="caption" style={{ marginBottom: 8 }}>{markWho(resolving.entry)}</Txt>
+    <AdminFields pairs>
+      <Field label={c.cashResolutionReason} value={resolving.reason} maxLength={500} disabled={busy} onChangeText={reason => setResolving({ ...resolving, reason })} />
+      <Field label={c.cashEvidence} value={resolving.evidenceRef} maxLength={200} disabled={busy} onChangeText={evidenceRef => setResolving({ ...resolving, evidenceRef })} />
+    </AdminFields>
+    <AdminActions>
+      <Button title={c.cashResolveSave} icon="checkmark-done-outline" loading={busy} disabled={busy || resolving.reason.trim().length < 5}
+        reason={busy ? c.wait_busy : c.reason_min5}
+        onPress={() => confirm(`${c.cashResolveConfirm}\n${resolving.decision === 'confirm' ? c.cashMarkConfirmed : c.cashMarkDisputed}\n${markWho(resolving.entry)}`, () => void resolveEntry(), c.cashResolveSave, c.cancel)} />
+      <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} reason={c.wait_busy} onPress={() => setResolving(null)} />
+    </AdminActions>
+  </Card>;
   return <Screen onRefresh={() => { setMessage(drained); reloadPending(); return reload(); }} scrollRef={list}>
     <Header title={c.cashTab} />
-    <Txt variant="caption" style={{ marginBottom: 12 }}>{c.cashOwedHint}</Txt>
     {storageFailed && <ErrorText>{lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed}</ErrorText>}
     {/* the balance list's own error shows beside any kept instruction, never hidden by it (Opus R24-L2) */}
     <ErrorText>{[lines(failure), error && err(error)].filter(Boolean).join('\n')}</ErrorText>
     {message.length > 0 && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 10 }}>{lines(message)}</Txt></View>}
-    {/* The saved entry has its own Retry even when the balance feed is unavailable or omits this captain. */}
-    {open?.uncertain && (data ? !data.some(row => row.driverId === open.id) : !!error) && <Card style={{ marginBottom: 12 }}>{/* not while the list loads: its captain row may hold the form (Haiku sol-lead L2) */}
-      <Txt variant="title">{fill(c.cashPendingElsewhere, { a: money(cents(open.amount) / 100) })}</Txt>
-      {!!open.note && <Txt variant="caption">{open.note}</Txt>}
-      <Txt variant="caption" style={{ marginTop: 8 }}>{open.origin?.refused ? c.cashRefusedCheck : open.origin && ambiguousLegacy(open.origin) ? c.cashAmbiguousCheck : c.cashUncertain}</Txt>
-      <Button title={open.origin && (open.origin.refused || ambiguousLegacy(open.origin)) ? c.cashCheckRecord : c.cashRetrySame} icon="refresh" variant="soft" loading={busy} disabled={busy || storageFailed} reason={storageFailed ? (lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed) : c.wait_busy} onPress={() => void submit()} />
-    </Card>}
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="cash-outline" title={c.cashNoDrivers} />
-      : data.map((row, i) => <Appear key={row.driverId} index={i}>
-        <Card>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Txt variant="title">{row.name}</Txt>
-              <Txt variant="caption" selectable>{row.phone}</Txt>
-              {row.lastRemittanceAt != null && <Txt variant="micro">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              {row.owedCents < 0 && <Txt variant="micro">{c.cashWindOwes}</Txt>}
-              <Txt variant="h2">{money(Math.abs(row.owedCents) / 100)}</Txt>
-              {row.pendingCents > 0 && <Txt variant="micro">{`${c.entry_pending}: ${money(row.pendingCents / 100)}`}</Txt>}
-            </View>
-          </Row>
-          {open?.id === row.driverId ? <View style={{ marginTop: 12 }}>
-            <Field label={open.kind === 'remittance' ? c.cashAmount : c.cashAdjustAmount} value={open.amount} keyboardType="decimal-pad"
-              onChangeText={amount => setOpen({ ...open, amount })} disabled={busy || !!open.uncertain} />
-            <Field label={open.kind === 'remittance' ? c.problemNote : c.cashReason} value={open.note} maxLength={open.kind === 'remittance' ? 200 : 500}
-              onChangeText={text => setOpen({ ...open, note: text })} disabled={busy || !!open.uncertain} />
-            {!open.uncertain && <Button title={open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust} icon="checkmark-done-outline" loading={busy}
-              disabled={busy || storageFailed || !!amountProblem(open.kind, open.amount, row) || (open.kind !== 'remittance' && open.note.trim().length < 5)}
-              reason={busy ? c.wait_busy : storageFailed ? (lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed) : amountProblem(open.kind, open.amount, row) ?? c.reason_min5}
-              onPress={() => confirm(fill(open.kind === 'payout' ? c.cashReviewPayout : open.kind === 'remittance' ? c.cashReviewRecord : c.cashReviewAdjust, { a: money(cents(open.amount) / 100), n: row.name }),
-                () => void submit(), open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust, c.cancel)} />}
-            {open.uncertain && <>
-              {/* The balance already counts this entry's own pending copy, so the same-id resend is the one way to settle it. */}
-              <Txt variant="caption" style={{ marginTop: 8 }}>{open.origin?.refused ? c.cashRefusedCheck : open.origin && ambiguousLegacy(open.origin) ? c.cashAmbiguousCheck : c.cashUncertain}</Txt>
-              <Button title={open.origin && (open.origin.refused || ambiguousLegacy(open.origin)) ? c.cashCheckRecord : c.cashRetrySame} icon="refresh" variant="soft" loading={busy} disabled={busy || storageFailed} reason={storageFailed ? (lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed) : c.wait_busy} onPress={() => void submit()} />
-            </>}
-            {/* An unconfirmed entry is never dismissed: only its receipt or a same-id resend settles it. */}
-            {!open.uncertain && <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} reason={c.wait_busy} onPress={() => setOpen(null)} />}
-          </View> : <Row gap={8} style={{ marginTop: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <Button title={c.cashRecord} size="sm" icon="cash-outline" disabled={blocked || row.owedCents - row.pendingCents <= 0} reason={blocked ? blockedReason : c.cash_none_owed}
-              onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'remittance', amount: String((row.owedCents - row.pendingCents) / 100), note: '', requestId: newRequestId() }); }} />
-            {row.owedCents < 0 && <Button title={c.cashPayDriver} size="sm" icon="wallet-outline" variant="soft" disabled={blocked || row.pendingCents > 0} reason={blocked ? blockedReason : c.err_remittance_pending}
-              onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'payout', amount: String(-row.owedCents / 100), note: c.cashPayoutNote, requestId: newRequestId() }); }} />}
-            <Button title={c.cashAdjust} size="sm" variant="outline" disabled={blocked} reason={blockedReason} onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'adjustment', amount: '', note: '', requestId: newRequestId() }); }} />
-          </Row>}
-        </Card>
-      </Appear>)}
-      {resolving && <Card>
-        {/* Which decision, for whom and how much: a dispute and a confirmation must not look alike. */}
-        <Txt variant="title">{resolving.decision === 'confirm' ? c.cashMarkConfirmed : c.cashMarkDisputed}</Txt>
-        {/* captured at the Mark press; the screen's direction leads and the name is isolated (A53 walk) */}
-        <Txt variant="caption" style={{ marginBottom: 8 }}>{markWho(resolving.entry)}</Txt>
-        <Field label={c.cashResolutionReason} value={resolving.reason} maxLength={500} disabled={busy} onChangeText={reason => setResolving({ ...resolving, reason })} />
-        <Field label={c.cashEvidence} value={resolving.evidenceRef} maxLength={200} disabled={busy} onChangeText={evidenceRef => setResolving({ ...resolving, evidenceRef })} />
-        <Row gap={8} style={{ marginTop: 10 }}>
-          <Button title={c.cashResolveSave} icon="checkmark-done-outline" loading={busy} disabled={busy || resolving.reason.trim().length < 5}
-            reason={busy ? c.wait_busy : c.reason_min5}
-            onPress={() => confirm(`${c.cashResolveConfirm}\n${resolving.decision === 'confirm' ? c.cashMarkConfirmed : c.cashMarkDisputed}\n${markWho(resolving.entry)}`, () => void resolveEntry(), c.cashResolveSave, c.cancel)} />
-          <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} reason={c.wait_busy} onPress={() => setResolving(null)} />
+    {open?.uncertain && (data || error) && <Card style={{ marginBottom: 16, gap: 8 }}>
+      <Txt variant="title">{savedBalance ? c.cashSettlement : fill(c.cashPendingElsewhere, { a: money(cents(open.amount) / 100) })}</Txt>
+      {savedBalance ? <>
+        <Row gap={8} style={{ flexWrap: 'wrap' }}>
+          <Txt variant="label">{isolate(savedBalance.name)}</Txt>
+          <Txt variant="caption" selectable>{ltr(savedBalance.phone)}</Txt>
         </Row>
-      </Card>}
-      {!!pending?.length && <>
-        <Txt variant="h2" style={{ marginTop: 16, marginBottom: 8 }}>{c.cashPendingTitle}</Txt>
-        {pending.map(entry => <Appear key={entry.id} index={entry.id}>
-          <Card>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Txt variant="title">{entry.userName}</Txt>
-                <Txt variant="caption" selectable>{entry.userPhone}</Txt>
-                <Txt variant="micro">{date(entry.createdAt)}</Txt>
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                <Txt variant="h2">{money(entry.amountCents / 100)}</Txt>
-                {entry.userStatus !== 'active' && <Badge label={c[entry.userStatus as 'blocked' | 'pending']} tone={tones.muted} />}
-              </View>
-            </Row>
-            {/* Actions, not statuses: the entry is still waiting until one of these is saved. */}
-            <Row gap={8} style={{ marginTop: 10, flexWrap: 'wrap' }}>
-              <Button title={c.cashMarkConfirmed} size="sm" variant="soft" disabled={busy || recovering} reason={c.wait_busy}
+        <AdminFields pairs>
+          <Field label={open.kind === 'remittance' ? c.cashAmount : c.cashAdjustAmount} value={open.amount} keyboardType="decimal-pad"
+            onChangeText={amount => setOpen({ ...open, amount })} disabled />
+          <Field label={open.kind === 'remittance' ? c.problemNote : c.cashReason} value={open.note} maxLength={open.kind === 'remittance' ? 200 : 500}
+            onChangeText={text => setOpen({ ...open, note: text })} disabled />
+        </AdminFields>
+      </> : !!open.note && <Txt variant="caption">{open.note}</Txt>}
+      <Txt variant="caption" style={{ marginTop: 8 }}>{open.origin?.refused ? c.cashRefusedCheck : open.origin && ambiguousLegacy(open.origin) ? c.cashAmbiguousCheck : c.cashUncertain}</Txt>
+      <Button title={open.origin && (open.origin.refused || ambiguousLegacy(open.origin)) ? c.cashCheckRecord : c.cashRetrySame} icon="refresh" loading={busy} disabled={busy || storageFailed} reason={storageFailed ? (lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed) : c.wait_busy} onPress={() => void submit()} />
+    </Card>}
+    {resolving && !pending?.some(entry => entry.id === resolving.id) && resolutionForm}
+    {!!pending?.length && <>
+      <Txt variant="h2" header style={{ marginTop: 16 }}>{c.cashPendingTitle}</Txt>
+      {pending.map(entry => <AdminLine key={entry.id}>
+        <Row style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
+          <View style={{ flex: 1, minWidth: columns ? 140 : 118 }}>
+            <Txt variant="title">{isolate(entry.userName)}</Txt>
+            <Txt variant="caption" selectable>{ltr(entry.userPhone)}</Txt>
+          </View>
+          <View style={{ flex: columns ? 0.7 : undefined, flexShrink: 1 }}>
+            <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(entry.amountCents / 100)}</Txt>
+            {entry.userStatus !== 'active' && <AdminStatus tone="wait">{c[entry.userStatus as 'blocked' | 'pending']}</AdminStatus>}
+          </View>
+          <Txt variant="caption" style={columns ? { flex: 1 } : { width: '100%' }}>{date(entry.createdAt)}</Txt>
+          <View style={columns ? { flex: 2 } : { width: '100%' }}>
+            <AdminActions>
+              <Button title={c.cashMarkConfirmed} size="sm" disabled={busy || recovering} reason={c.wait_busy}
                 onPress={() => { setMessage(drained); setFailure(drained); setResolving({ id: entry.id, decision: 'confirm', reason: '', evidenceRef: '', entry }); }} />
               <Button title={c.cashMarkDisputed} size="sm" variant="outline" disabled={busy || recovering} reason={c.wait_busy}
                 onPress={() => { setMessage(drained); setFailure(drained); setResolving({ id: entry.id, decision: 'dispute', reason: '', evidenceRef: '', entry }); }} />
-            </Row>
-          </Card>
-        </Appear>)}
-      </>}
+            </AdminActions>
+          </View>
+        </Row>
+        {resolving?.id === entry.id && resolutionForm}
+      </AdminLine>)}
+    </>}
+    <Row gap={12} style={{ marginTop: 24, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+      <Txt variant="h2" header>{c.cashSettlement}</Txt>
+      <AdminDisclosure label={c.details} open={showBreakdown} onPress={() => setShowBreakdown(o => !o)} />
+    </Row>
+    {showBreakdown && <Txt variant="caption">{c.cashOwedHint}</Txt>}
+    {blocked && !storageFailed && <Txt variant="caption">{blockedReason}</Txt>}
+    {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="cash-outline" title={c.cashNoDrivers} />
+      : data.map(row => <AdminLine key={row.driverId}>
+        <Row style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
+          <View style={{ flex: 1, minWidth: 118 }}>
+            <Txt variant="title">{isolate(row.name)}</Txt>
+            <Txt variant="caption" selectable>{ltr(row.phone)}</Txt>
+          </View>
+          <View style={{ flex: columns ? 0.85 : undefined, flexShrink: 1 }}>
+            <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(Math.abs(row.owedCents) / 100)}</Txt>
+            {row.owedCents < 0 && <AdminStatus tone="wait">{c.cashWindOwes}</AdminStatus>}
+            {row.pendingCents > 0 && <Txt variant="caption">{`${c.entry_pending}: ${money(row.pendingCents / 100)}`}</Txt>}
+          </View>
+          {columns && <View style={{ flex: 1 }}>
+            {row.lastRemittanceAt != null && <Txt variant="caption">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
+          </View>}
+          {!(open?.id === row.driverId && !open.uncertain) && <View style={columns ? { flex: 2.5 } : { width: '100%' }}>
+            <AdminActions>
+              <Button title={c.cashRecord} size="sm" icon="cash-outline" variant={row.owedCents < 0 ? 'ghost' : 'primary'} disabled={blocked || row.owedCents - row.pendingCents <= 0} reason={!blocked ? c.cash_none_owed : undefined}
+                onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'remittance', amount: String((row.owedCents - row.pendingCents) / 100), note: '', requestId: newRequestId() }); }} />
+              {row.owedCents < 0 && <Button title={c.cashPayDriver} size="sm" icon="wallet-outline" disabled={blocked || row.pendingCents > 0} reason={!blocked ? c.err_remittance_pending : undefined}
+                onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'payout', amount: String(-row.owedCents / 100), note: c.cashPayoutNote, requestId: newRequestId() }); }} />}
+              <Button title={c.cashAdjust} size="sm" variant="ghost" disabled={blocked} onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'adjustment', amount: '', note: '', requestId: newRequestId() }); }} />
+            </AdminActions>
+          </View>}
+        </Row>
+        {!columns && row.lastRemittanceAt != null && <>
+          <AdminDisclosure label={c.details} accessibilityLabel={`${c.details} · ${row.name}`} open={detailsId === row.driverId} onPress={() => setDetailsId(detailsId === row.driverId ? null : row.driverId)} />
+          {detailsId === row.driverId && <Txt variant="caption">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
+        </>}
+        {open?.id === row.driverId && !open.uncertain && <Card style={{ marginBottom: 0 }}>
+          <AdminFields pairs>
+            <Field label={open.kind === 'remittance' ? c.cashAmount : c.cashAdjustAmount} value={open.amount} keyboardType="decimal-pad"
+              onChangeText={amount => setOpen({ ...open, amount })} disabled={busy} />
+            <Field label={open.kind === 'remittance' ? c.problemNote : c.cashReason} value={open.note} maxLength={open.kind === 'remittance' ? 200 : 500}
+              onChangeText={text => setOpen({ ...open, note: text })} disabled={busy} />
+          </AdminFields>
+          <AdminActions>
+            <Button title={open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust} icon="checkmark-done-outline" loading={busy}
+              disabled={busy || storageFailed || !!amountProblem(open.kind, open.amount, row) || (open.kind !== 'remittance' && open.note.trim().length < 5)}
+              reason={busy ? c.wait_busy : storageFailed ? (lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed) : amountProblem(open.kind, open.amount, row) ?? c.reason_min5}
+              onPress={() => confirm(fill(open.kind === 'payout' ? c.cashReviewPayout : open.kind === 'remittance' ? c.cashReviewRecord : c.cashReviewAdjust, { a: money(cents(open.amount) / 100), n: row.name }),
+                () => void submit(), open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust, c.cancel)} />
+            <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} onPress={() => setOpen(null)} />
+          </AdminActions>
+        </Card>}
+      </AdminLine>)}
   </Screen>;
 }
