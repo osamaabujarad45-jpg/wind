@@ -405,7 +405,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
     ...(viewer.role === 'admin' && r.status === 'cancelled' && shippingOrder(r)
       && await (async () => { const review = await pickupReview(r.id); return review && currentPickupReview(r, review) ? { pickupPayReview: review } : {}; })()),
     safetyReport: r.safety_latest != null && viewer.role !== 'admin' && (owner || assigned)
-      ? (await one('SELECT status, kind, resolution FROM safety_incidents WHERE order_id = ? AND reporter_id = ? ORDER BY id DESC LIMIT 1', r.id, viewer.id)) as Order['safetyReport'] ?? null
+      ? (await one('SELECT status, kind, resolution, created_at AS "filedAt" FROM safety_incidents WHERE order_id = ? AND reporter_id = ? ORDER BY id DESC LIMIT 1', r.id, viewer.id)) as Order['safetyReport'] ?? null
       : null,
     dispute: owner && r.dispute_status ? { status: r.dispute_status, reason: r.dispute_reason, resolution: r.dispute_resolution ?? null,
       credit: r.dispute_credit_code ? { code: r.dispute_credit_code as string, amount: r.dispute_credit_amount as number } : null } : null,
