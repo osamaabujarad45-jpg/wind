@@ -30,6 +30,7 @@ type Deps = {
 export function registerCashOpsRoutes(route: Register, deps: Deps): void {
   route('GET', '/api/admin/cash/pending', async ({ user }) => {
     deps.need(user, 'admin');
+    await deps.needCashFinance(user);
     return (await deps.all(`SELECT c.*, u.name user_name, u.phone user_phone, u.status user_status FROM cash_entries c JOIN users u ON u.id = c.driver_id
       WHERE c.kind = 'remittance' AND c.status = 'pending' ORDER BY c.id DESC LIMIT 100`))
       .map(r => ({ ...deps.cashEntry(r), userName: r.user_name, userPhone: r.user_phone, userStatus: r.user_status }));

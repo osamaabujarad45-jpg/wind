@@ -1,6 +1,7 @@
 // Shop delivery pieces shared by the order screen, the cart and merchant mode. Prices and codes stay left-to-right in Arabic;
 // every timer is announced in words (A11Y-08) and every state names its actor (DLV-09).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useOnce } from './use-once';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -129,14 +130,18 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const consent = useCountdown(s.change?.expiresAt ?? null, c.shopConsentTimer, c.shopConsentExpired);
-  async function act(key: string, path: string, body: object = {}) {
+  const once = useOnce();
+  function act(key: string, path: string, body: object = {}) {
     if (busy) return;
-    setBusy(key); setError('');
-    try { onChange(await api<Order>(path, body)); haptic.success(); }
-    catch (e) { setError(err(e)); }
-    finally { setBusy(''); }
+    return once(async () => {
+      setBusy(key); setError('');
+      try { onChange(await api<Order>(path, body)); haptic.success(); }
+      catch (e) { setError(err(e)); }
+      finally { setBusy(''); }
+    });
   }
-  async function again() {
+  function again() { if (!busy) return once(rebuildCart); }
+  async function rebuildCart() {
     setBusy('again'); setError('');
     try {
       const r = await api<{ merchant: Pick<Merchant, 'id' | 'name' | 'city' | 'minOrderAgorot' | 'deliveryFeeAgorot' | 'serviceFeeAgorot'>;
@@ -225,8 +230,12 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
   const [reporting, setReporting] = useState(false);
   // One request id per distinct attempt: a lost acknowledgement replays it instead of applying the handover twice.
   const attempt = useRef<{ key: string; id: string } | null>(null);
-  async function send(check: { result: 'ok' } | { result: 'exception'; exception: (typeof handoverExceptions)[number] }) {
+  const once = useOnce();
+  function send(check: { result: 'ok' } | { result: 'exception'; exception: (typeof handoverExceptions)[number] }) {
     if (busy) return;
+    return once(() => submit(check));
+  }
+  async function submit(check: { result: 'ok' } | { result: 'exception'; exception: (typeof handoverExceptions)[number] }) {
     setBusy(check.result); setError('');
     try {
       const input = { check, ...(check.result === 'ok' && { code: latinDigits(code) }),
@@ -303,12 +312,15 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
   const [refundId, setRefundId] = useState(newRequestId); // one id per refund, so a retry after a lost response pays once
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  async function act(key: string, path: string, body: object) {
+  const once = useOnce();
+  function act(key: string, path: string, body: object) {
     if (busy) return;
-    setBusy(key); setError('');
-    try { onChange(await api<Order>(path, body)); setNote(''); if (key === 'refund') { setRefund(''); setRefundId(newRequestId()); } }
-    catch (e) { setError(err(e)); }
-    finally { setBusy(''); }
+    return once(async () => {
+      setBusy(key); setError('');
+      try { onChange(await api<Order>(path, body)); setNote(''); if (key === 'refund') { setRefund(''); setRefundId(newRequestId()); } }
+      catch (e) { setError(err(e)); }
+      finally { setBusy(''); }
+    });
   }
   const noteOk = note.trim().length >= 5;
   const refundMinor = minorFromText(refund), refundOk = refundMinor > 0;

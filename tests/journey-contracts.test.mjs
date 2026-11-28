@@ -26,6 +26,7 @@ for (const skew of [-120_000, 120_000]) {
 }
 noteServerDate(new Date(serverNow).toUTCString(), serverNow);
 assert.deepEqual(fareAmounts(20,5),{grossMinor:2000,discountMinor:500,dueMinor:1500});
+for(const [value,minor] of [[2.135,214],[4.015,402],[0.29,29],[19.99,1999],[8.5,850]]) assert.equal(fareAmounts(value,0).grossMinor,minor,`${value}`);
 for(const args of [[1,2],[-1,0],[Infinity,0],[Number.MAX_SAFE_INTEGER,0]]) assert.throws(()=>fareAmounts(...args));
 const change=acceptedFareChange('11111111-1111-4111-8111-111111111111',1000,fareAmounts(20,5),fareAmounts(20,10));
 assert.equal(validFareChange(change),true,'discount-only change is a fare event');

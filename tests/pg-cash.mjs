@@ -160,6 +160,13 @@ try {
   await call('/admin/cash/remittance', { token: approver.token, body: officeHandover, expect: 403 });
   await call('/admin/cash/remittance', { token: approver.token, body: handoverCommand, expect: 403 });
   await call(handoverPath, { token: approver.token, body: resolution, expect: 403 });
+  // Driver phones and cash exposure are finance reads too.
+  await call('/admin/cash', { token: approver.token, expect: 403 });
+  await call('/admin/cash/pending', { token: approver.token, expect: 403 });
+  await persistence.run("UPDATE users SET staff_role='finance' WHERE id=?", approver.user.id);
+  assert.ok(Array.isArray(await call('/admin/cash', { token: approver.token })));
+  assert.ok((await call('/admin/cash/pending', { token: approver.token })).some(e => e.id === pendingHandover.id));
+  await persistence.run("UPDATE users SET staff_role='support' WHERE id=?", approver.user.id);
   assert.deepEqual(await call(`/admin/cash/commands/${officeHandover.requestId}`, { token: approver.token }), { entry: pendingHandover });
   // DRV-17: Wind pays two legs for a captain's return, including an office handback.
   await call('/admin/promos', { token: admin.token, body: { code: 'RETURN5', amount: 5, maxUses: 5, days: 7 } });
