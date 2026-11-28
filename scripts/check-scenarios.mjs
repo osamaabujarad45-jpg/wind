@@ -236,9 +236,14 @@ try {
     // This mock offers no link proof, so the email path sends a code (help.tsx chooses the same way).
     const answers = [text.a_password, text.a_password_code, text.a_password_support];
     const expected = emailReset ? text.a_password_code : text.a_password_support;
+    const passwordQuestion = page.getByRole('button', { name: text.q_password, exact: true });
     await page.getByText(expected, { exact: true }).waitFor();
+    assert.equal(await passwordQuestion.getAttribute('aria-expanded'), 'true', 'the password deep link opens its answer');
     for (const other of answers.filter(answer => answer !== expected))
       assert.equal(await page.getByText(other, { exact: true }).count(), 0, 'Help gives one answer: the email path only where the server can send one');
+    await passwordQuestion.click();
+    assert.equal(await passwordQuestion.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.getByText(expected, { exact: true }).count(), 0);
   }
   pass('recovery guidance matches available methods in Arabic and English');
 

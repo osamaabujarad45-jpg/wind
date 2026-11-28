@@ -300,7 +300,8 @@ const screens = [
   { id: 'order-done', group: 'Customer', name: 'Order · delivered', route: `/order/${completed.id}`, file: 'src/app/order/[id].tsx', role: 'customer' },
   { id: 'receipt', group: 'Customer', name: 'Receipt', route: `/receipt/${completed.id}`, file: 'src/app/receipt/[id].tsx', role: 'customer' },
   { id: 'account', group: 'Customer', name: 'Account', route: '/account', file: 'src/parts.tsx (AccountScreen)', role: 'customer' },
-  { id: 'account-night', group: 'Customer', name: 'Account · Night theme (Appearance: Automatic stays Day for customers)', route: '/account', file: 'src/parts.tsx (ThemeCard)', role: 'customer', theme: 'night' },
+  { id: 'profiles', group: 'Customer', name: 'Profile switcher · a captain application is under review', route: '/profiles', file: 'src/app/profiles.tsx', role: 'customer', state: 'profiles' },
+  { id: 'account-night', group: 'Customer', name: 'Account · Night theme (Appearance: Automatic stays Day for customers)', route: '/account', file: 'src/parts.tsx (ThemeRow)', role: 'customer', theme: 'night', clicks: ['themeTitle'] },
   { id: 'orders-night', group: 'Customer', name: 'My orders · Night theme', route: '/orders', file: 'src/app/(customer)/orders.tsx', role: 'customer', theme: 'night' },
   { id: 'profile', group: 'Customer', name: 'Edit profile', route: '/profile', file: 'src/app/profile.tsx', role: 'customer' },
   { id: 'profile-phone-ready', group: 'Customer', name: 'Edit profile · phone verification available (synthetic reply, Verify live)', route: '/profile', file: 'src/phone-card.tsx', role: 'customer', state: 'phone-ready' },
@@ -330,7 +331,7 @@ const screens = [
   { id: 'driver-jobs-night', group: 'Driver', name: 'Jobs · Night theme', route: '/driver', file: 'src/app/driver/index.tsx', role: 'driver', theme: 'night' },
   { id: 'driver-order-night', group: 'Driver', name: 'Active trip · Night theme', route: `/order/${inTransit.id}`, file: 'src/app/order/[id].tsx', role: 'driver', theme: 'night' },
   { id: 'driver-earnings-night', group: 'Driver', name: 'Earnings · Night theme', route: '/driver/earnings', file: 'src/app/driver/earnings.tsx', role: 'driver', theme: 'night' },
-  { id: 'driver-account-night', group: 'Driver', name: 'Account · Night theme (Appearance: Automatic, Day, Night)', route: '/driver/account', file: 'src/parts.tsx (ThemeCard)', role: 'driver', theme: 'night' },
+  { id: 'driver-account-night', group: 'Driver', name: 'Account · Night theme (Appearance: Automatic, Day, Night)', route: '/driver/account', file: 'src/parts.tsx (ThemeRow)', role: 'driver', theme: 'night', clicks: ['themeTitle'] },
   { id: 'driver-offer-range', group: 'Driver', name: 'Jobs · offer price outside the band (Send offer disabled, band shown)', route: '/driver', file: 'src/app/driver/index.tsx', role: 'freshDriver', state: 'offer-range' },
 
   { id: 'support', group: 'Customer', name: 'Message Wind support (in-app conversation)', route: '/support', file: 'src/app/support.tsx', role: 'customer' },
@@ -432,7 +433,10 @@ for (const language of ['ar', 'en']) {
     // A collapsed map sheet keeps its body off screen and inert (since 209c4ca4), so open it before using a control in it.
     if (screen.expand) { await page.getByRole('button', { name: copy[language].sheetExpand, exact: true }).first().click(); await page.waitForTimeout(700); }
     for (const click of screen.clicks ?? []) {
-      await page.getByText(copy[language][click], { exact: true }).first().click();
+      const label = copy[language][click];
+      if (click === 'signUp' || screen.id === 'sign-up' && click === 'driver')
+        await page.getByRole('radio', { name: label, exact: true }).click();
+      else await page.getByText(label, { exact: true }).first().click();
       await page.waitForTimeout(700);
     }
     if (screen.motion) await page.waitForTimeout(900); // mid-ripple
@@ -772,7 +776,7 @@ const readyCaps = { available: true, enabled: true, provider: 'ooredoo_communica
   supportedMobilePrefixes: ['56', '59'], legacyLoginPreserved: true };
 const selfView = challenges => ({ identityRevision: 1, legacyPhone: '0599000001', profile: null,
   mappings: [{ canonical_group: '+970599000001', routing_e164: '+970599000001', state: 'reviewed', version: 1, country_context: 'PS' }], challenges, capabilities: readyCaps });
-const phoneShot = async (screen, language, token, { setup, run }) => {
+const scenarioShot = async (screen, language, token, { setup, run, tall = false }) => {
   const context = await browser.newContext({ viewport: phone, deviceScaleFactor: 2, locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
   await context.addInitScript(({ token, language }) => {
     if (sessionStorage.getItem('seeded')) return;
@@ -788,7 +792,7 @@ const phoneShot = async (screen, language, token, { setup, run }) => {
   await page.goto(`http://localhost:${WEB_PORT}${screen.route}`, { waitUntil: 'load' });
   await page.waitForTimeout(2500); // intro + first data load
   await run(page);
-  await page.setViewportSize({ width: phone.width, height: 1300 }); // the card sits low on the profile and sign-in pages
+  if (tall) await page.setViewportSize({ width: phone.width, height: 1040 }); // include the verification instructions and the footer
   await page.waitForTimeout(600);
   mkdirSync(join(outDir, language), { recursive: true });
   const file = join(outDir, language, `${screen.id}.png`);
@@ -798,19 +802,42 @@ const phoneShot = async (screen, language, token, { setup, run }) => {
 };
 for (const language of ['ar', 'en']) {
   const t = copy[language];
+  const profiles = pickScreen('profiles');
+  if (profiles) await scenarioShot(profiles, language, layla.token, {
+    setup: async page => {
+      await page.route(url => url.pathname === '/api/me', async route => {
+        const response = await route.fetch();
+        const me = await response.json();
+        await route.fulfill({ response, json: { ...me, accountProfile: {
+          mode: 'personal', revision: 1, role: 'customer', captainOnline: false, workInHand: false,
+          captain: { state: 'under_review', available: false }, shop: null,
+        } } });
+      });
+    },
+    run: async page => {
+      await page.getByRole('button', { name: `${t.profilePersonal}: ${t.profileInUse}`, exact: true }).waitFor();
+      const captain = page.getByRole('button', { name: `${t.profileCaptain}: ${t.profileState_under_review}`, exact: true });
+      assert.equal(await captain.getAttribute('aria-expanded'), 'false');
+      await captain.click();
+      assert.equal(await captain.getAttribute('aria-expanded'), 'true');
+    },
+  });
   const ready = pickScreen('profile-phone-ready');
-  if (ready) await phoneShot(ready, language, layla.token, {
+  if (ready) await scenarioShot(ready, language, layla.token, {
     setup: async page => {
       await page.route('**/api/phone/capabilities', route => route.fulfill({ json: readyCaps }));
       await page.route('**/api/me/phone', route => route.fulfill({ json: selfView([]) }));
     },
-    run: async () => {},
+    run: async page => {
+      await page.getByRole('button', { name: t.phone_verify_send, exact: true, disabled: false }).waitFor();
+    },
   });
   const code = pickScreen('profile-phone-code');
   if (code) {
     let challenges = [];
     const challengeId = '00000000-0000-4000-8000-0000000000c1';
-    await phoneShot(code, language, layla.token, {
+    await scenarioShot(code, language, layla.token, {
+      tall: true,
       setup: async page => {
         await page.route('**/api/phone/capabilities', route => route.fulfill({ json: readyCaps }));
         await page.route('**/api/me/phone', route => route.fulfill({ json: selfView(challenges) }));
@@ -827,7 +854,8 @@ for (const language of ['ar', 'en']) {
     });
   }
   const change = pickScreen('profile-phone-change');
-  if (change) await phoneShot(change, language, layla.token, {
+  if (change) await scenarioShot(change, language, layla.token, {
+    tall: true,
     setup: async page => {
       await page.route('**/api/phone/capabilities', route => route.fulfill({ json: readyCaps }));
       await page.route('**/api/me/phone', route => route.fulfill({ json: selfView([]) }));
@@ -838,7 +866,7 @@ for (const language of ['ar', 'en']) {
     },
   });
   const recovery = pickScreen('sign-in-phone-recovery');
-  if (recovery) await phoneShot(recovery, language, null, {
+  if (recovery) await scenarioShot(recovery, language, null, {
     setup: async page => {
       await page.route('**/api/phone/capabilities', route => route.fulfill({ json: readyCaps }));
       await page.route('**/api/auth/phone/recovery/challenges', route => route.fulfill({ json: { challengeId: '00000000-0000-4000-8000-0000000000d1',

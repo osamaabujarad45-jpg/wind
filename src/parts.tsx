@@ -6,12 +6,13 @@ import { router } from 'expo-router';
 import { api, apiSessionRevision, errorCode, privacyUrl, SUPPORT_URL, useApi } from './api';
 import { disablePush, enablePush, pushState, pushSupported, type PushState } from './push';
 import { NativePushRow } from './native-push-row';
-import { city, HISTORY_PAGE, isOpen, isolate, keepOlder, orderCode, withOlder, type Order, type Referral, type Service } from './model';
+import { city, HISTORY_PAGE, isOpen, isolate, keepOlder, ltr, orderCode, withOlder, type Order, type Referral, type Service } from './model';
 import { dayKey, HEBRON } from './booking';
 import { arrivingNow, etaBucket, kmLabel } from './map-math';
 import { useSession } from './session';
 import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraRequest } from './entra-auth';
 import { statusText, type Copy } from './copy';
+import { openProfiles, ProfileDot, profilesLabel } from './profile-switch';
 import {
   Appear, Avatar, Badge, Button, Card, Choices, confirm, ErrorText, Field, FilterChips, fill, Header, haptic, iconSize, ListGroup, ListRow, Press, Row, Screen, Txt, useCopy, type IconName,
 } from './ui';
@@ -187,8 +188,10 @@ export function tripTitle(order: Pick<Order, 'pickupCity' | 'dropoffCity' | 'pic
   return `${rtl ? '\u200f' : '\u200e'}${place(here ? order.pickupNote! : city(order.pickupCity)[language])} ${rtl ? '←' : '→'} ${place(here ? order.dropoffNote! : city(order.dropoffCity)[language])}`;
 }
 
-export function OrderRow({ order, index = 0, status = true, compact = false }: { order: Order; index?: number; status?: boolean; compact?: boolean }) {
-  const { palette, statusTone } = useTheme();
+export function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
+  order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean;
+}) {
+  const { lines, palette, statusTone } = useTheme();
   const { c, language, money, rtl } = useCopy();
   const { time } = useFormat();
   const { me } = useSession();
@@ -203,6 +206,29 @@ export function OrderRow({ order, index = 0, status = true, compact = false }: {
     ? fill(c.scheduledFor, { t: time(order.scheduledFor) }) : undefined;
   const label = [orderCode(order.id), c[order.service], route, money(total), state, scheduled].filter(Boolean).join(', ');
   const open = () => router.push(`/order/${order.id}`);
+  if (grounded) {
+    const service = c[order.service] + (order.shared ? `, ${c.shared}` : '');
+    const when = state === c.searching_booked && order.scheduledFor ? time(order.scheduledFor) : scheduled ?? time(order.createdAt);
+    return <Press accessibilityLabel={[orderCode(order.id), service, route, money(total), state, when].join(', ')}
+      onPress={open} style={{ paddingVertical: 12, minHeight: 48 }}>
+      <Row gap={12} style={{ alignItems: 'flex-start' }}>
+        <Ionicons name={serviceMeta[order.service].icon} size={22} color={lines[lineOf[order.service]].color} style={{ marginTop: 4 }} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Txt variant="title">{route}</Txt>
+          <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+            <Txt variant="caption" style={{ flexShrink: 1 }}>{service}</Txt>
+            <Txt variant="label" style={order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }}>{money(total)}</Txt>
+          </Row>
+          <Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} />
+          <Row gap={8} style={{ flexWrap: 'wrap' }}>
+            <Txt variant="micro" style={{ flexShrink: 1 }}>{when}</Txt>
+            <Txt variant="micro">{ltr(orderCode(order.id))}</Txt>
+          </Row>
+        </View>
+        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={16} color={palette.faint} style={{ marginTop: 6 }} />
+      </Row>
+    </Press>;
+  }
   if (compact) return <Card style={{ padding: 0, marginBottom: 8 }}>
     <Press accessibilityLabel={label} onPress={open} style={{ minHeight: 44, justifyContent: 'center', padding: 10 }}>
       <Row gap={8}>
@@ -280,25 +306,22 @@ export function PushRow() {
 
 // Invite friends (SPEC-referral.md): the code, a share sheet where one exists, progress and ready reward codes.
 const canShare = Platform.OS !== 'web' || (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
-function InviteCard() {
-  const { palette } = useTheme();
+function InviteRow() {
   const { c, money } = useCopy();
   const { date } = useFormat();
   const { data } = useApi<Referral>('/me/referral');
+  const [open, setOpen] = useState(false);
   if (!data) return null;
   const r = money(data.reward);
   const share = () => Share.share({ message: fill(c.inviteMessage, { code: data.code, r }) }).catch(() => undefined); // dismissed or unsupported
-  return <Appear>
-    <Card>
-      <Row gap={8} style={{ marginBottom: 6 }}>
-        <Ionicons name="gift-outline" size={18} color={palette.olive} />
-        <Txt variant="title" style={{ flex: 1 }}>{fill(c.inviteTitle, { r })}</Txt>
-      </Row>
+  return <View>
+    <ListRow icon="gift-outline" label={c.inviteTitle} multiline expanded={open} onPress={() => setOpen(v => !v)} />
+    {open && <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
       <Txt variant="caption">{fill(c.inviteBody, { r })}</Txt>
-      <Row gap={10} style={{ marginTop: 10, justifyContent: 'space-between' }}>
+      <Row gap={10} style={{ marginTop: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <View accessible accessibilityLabel={`${c.inviteCodeLabel}: ${data.code.split('').join(' ')}`}>
           <Txt variant="micro">{c.inviteCodeLabel}</Txt>
-          <Txt variant="h2" selectable style={{ letterSpacing: 2 }}>{data.code}</Txt>
+          <Txt variant="title" selectable style={{ letterSpacing: 2 }}>{ltr(data.code)}</Txt>
         </View>
         {canShare && <Button title={c.inviteShare} size="sm" icon="share-social-outline" variant="soft" onPress={share} />}
       </Row>
@@ -307,19 +330,20 @@ function InviteCard() {
       {data.credits.length > 0 && <View style={{ marginTop: 8 }}>
         <Txt variant="label">{c.inviteCredits}</Txt>
         {data.credits.map(cr => <View key={cr.code} accessible accessibilityLabel={fill(c.inviteCredit, { code: cr.code.split('').join(' '), r: money(cr.amount), t: date(cr.expiresAt) })}>
-          <Txt selectable>{fill(c.inviteCredit, { code: cr.code, r: money(cr.amount), t: date(cr.expiresAt) })}</Txt></View>)}
+          <Txt selectable>{fill(c.inviteCredit, { code: ltr(cr.code), r: money(cr.amount), t: date(cr.expiresAt) })}</Txt></View>)}
       </View>}
-    </Card>
-  </Appear>;
+    </View>}
+  </View>;
 }
 
-export function PlanCard() {
+export function PlanCard({ disclosure = false }: { disclosure?: boolean } = {}) {
   const { palette, tones } = useTheme();
   const { me, refresh } = useSession();
   const { c, err } = useCopy();
   const { date } = useFormat();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
   if (!me || me.user.role === 'admin' || me.accountProfile?.mode === 'shop') return null;
   const s = me.settings;
   const isPlus = me.user.role === 'customer';
@@ -340,17 +364,38 @@ export function PlanCard() {
     setBusy(false);
   }
 
+  const title = isPlus ? c.plusTitle : c.proTitle;
+  const expiry = sub?.status === 'active' && sub.endsAt ? fill(c.subActive, { date: date(sub.endsAt) }) : undefined;
+  const nextStep = c.subPending;
+  const action = !sub && <View style={{ marginTop: 10, alignSelf: 'flex-start' }}><Button title={c.subscribe} size="sm" icon="sparkles-outline"
+    variant={disclosure ? 'outline' : 'primary'} onPress={subscribe} loading={busy} /></View>;
+  if (disclosure) return sub ? <Row gap={12} style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 8 }}>
+    <Ionicons name="sparkles-outline" size={iconSize.lg} color={palette.secondary} />
+    <View style={{ flex: 1, gap: 2 }}>
+      <Txt variant="label">{title}</Txt>
+      <Txt variant="caption" style={{ color: sub.status === 'active' ? palette.olive : palette.warn }}>{expiry ?? c[sub.status]}</Txt>
+      {!expiry && <Txt variant="caption">{nextStep}</Txt>}
+      <ErrorText>{error}</ErrorText>
+    </View>
+  </Row> : <View>
+    <ListRow icon="sparkles-outline" label={title} expanded={open} onPress={() => setOpen(v => !v)} />
+    {open && <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
+      <Txt>{pitch}</Txt>
+      {action}
+      <ErrorText>{error}</ErrorText>
+    </View>}
+  </View>;
   return <Appear>
     <Card tone={sub?.status === 'active' ? 'olive' : sub ? 'card' : 'muted'}>{/* waiting on support is not a call to action; the badge carries it */}
       <Row style={{ justifyContent: 'space-between', marginBottom: 6 }}>
         <Row gap={8}>
           <Ionicons name="sparkles" size={18} color={palette.olive} />{/* clay is the logo dot and destinations only (design system v2) */}
-          <Txt variant="title">{isPlus ? c.plusTitle : c.proTitle}</Txt>
+          <Txt variant="title">{title}</Txt>
         </Row>
         {sub && !(sub.status === 'active' && sub.endsAt) && <Badge label={c[sub.status]} tone={sub.status === 'active' ? tones.olive : tones.warn} />}{/* "active until" below already says it */}
       </Row>
-      <Txt>{sub?.status === 'active' && sub.endsAt ? fill(c.subActive, { date: date(sub.endsAt) }) : sub ? c.subPending : pitch}</Txt>
-      {!sub && <View style={{ marginTop: 10, alignSelf: 'flex-start' }}><Button title={c.subscribe} size="sm" icon="sparkles-outline" onPress={subscribe} loading={busy} /></View>}
+      <Txt>{sub ? expiry ?? nextStep : pitch}</Txt>
+      {action}
       <ErrorText>{error}</ErrorText>
     </Card>
   </Appear>;
@@ -377,7 +422,7 @@ export function useEntraReauth(challengePath: string, open: boolean) {
   return { request, failed, revision, retry: () => { setRequest(null); setAttempt(n => n + 1); }, reset: () => { setRequest(null); setFailed(false); } };
 }
 
-export function PasswordCard() {
+export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
   const { palette } = useTheme();
   const { c, err } = useCopy();
   const [open, setOpen] = useState(false);
@@ -419,7 +464,8 @@ export function PasswordCard() {
     <Field label={c.newPassword} value={next} onChangeText={setNext} placeholder={c.passwordHint} secureTextEntry autoComplete="new-password" />
     <ErrorText>{error}</ErrorText>
     <Row gap={8} style={{ alignItems: 'flex-start' }}>{/* a disabled Save carries its reason below; Cancel stays level with Save */}
-      <View style={{ flex: 1 }}><Button title={c.save} onPress={() => { void save(); }} loading={busy} disabled={!current || next.length < 12 || next.length > 100} reason={c.password_rule} /></View>
+      <View style={{ flex: 1 }}><Button title={c.save} variant={inline ? 'outline' : 'primary'} onPress={() => { void save(); }}
+        loading={busy} disabled={!current || next.length < 12 || next.length > 100} reason={c.password_rule} /></View>
       <View style={{ flex: 1 }}><Button title={c.cancel} variant="ghost" onPress={() => setOpen(false)} /></View>
     </Row>
     {/* An account made with Microsoft never had a password to type here. */}
@@ -428,7 +474,7 @@ export function PasswordCard() {
   </Appear>;
 }
 
-export function VerifyEmailNudge({ allowAdd = false }: { allowAdd?: boolean }) {
+export function VerifyEmailNudge({ allowAdd = false, inline = false }: { allowAdd?: boolean; inline?: boolean }) {
   const { palette } = useTheme();
   const { me } = useSession();
   const { c } = useCopy();
@@ -437,13 +483,15 @@ export function VerifyEmailNudge({ allowAdd = false }: { allowAdd?: boolean }) {
     && (me.capabilities?.emailVerification || me.capabilities?.emailResetLinkProof);
   if (!offerAdd && !offerVerify) return null;
   const title = offerAdd ? c.emailAdd : c.emailVerifyTitle;
+  const guidance = offerAdd ? c.emailRecoveryNudge : c.emailVerifyForRecovery;
+  if (inline) return <Txt variant="caption" style={{ paddingHorizontal: 14, paddingBottom: 8 }}>{guidance}</Txt>;
   return <Press accessibilityLabel={title} onPress={() => router.push('/profile')} style={{ marginBottom: 12 }}>
     <Card tone="warn" style={{ marginBottom: 0 }}>
       <Row gap={10}>
         <Ionicons name="mail-unread-outline" size={22} color={palette.warn} />
         <View style={{ flex: 1 }}>
           <Txt variant="title">{title}</Txt>
-          <Txt variant="caption">{offerAdd ? c.emailRecoveryNudge : c.emailVerifyForRecovery}</Txt>
+          <Txt variant="caption">{guidance}</Txt>
         </View>
       </Row>
     </Card>
@@ -451,14 +499,14 @@ export function VerifyEmailNudge({ allowAdd = false }: { allowAdd?: boolean }) {
 }
 
 // Support and privacy policy: needed by both app stores and reachable before sign-in.
-export function HelpLinks({ help = true, privacy = true }: { help?: boolean; privacy?: boolean }) {
+export function HelpLinks({ help = true, privacy = true, support = true }: { help?: boolean; privacy?: boolean; support?: boolean }) {
   const styles = useStyles();
   const { c, language } = useCopy();
   return <Row gap={16} style={{ justifyContent: 'center', flexWrap: 'wrap', marginTop: 6 }}>
     {help && <Press accessibilityRole="link" accessibilityLabel={c.help} style={styles.helpLinkTarget} onPress={() => router.push('/help')}>
       <Txt variant="caption" style={styles.link}>{c.help}</Txt>
     </Press>}
-    {SUPPORT_URL && <Press accessibilityRole="link" accessibilityLabel={c.support} style={styles.helpLinkTarget} onPress={() => Linking.openURL(SUPPORT_URL!)}>
+    {support && SUPPORT_URL && <Press accessibilityRole="link" accessibilityLabel={c.support} style={styles.helpLinkTarget} onPress={() => Linking.openURL(SUPPORT_URL!)}>
       <Txt variant="caption" style={styles.link}>{c.support}</Txt>
     </Press>}
     {privacy && <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={styles.helpLinkTarget} onPress={() => Linking.openURL(privacyUrl(language))}>
@@ -468,19 +516,23 @@ export function HelpLinks({ help = true, privacy = true }: { help?: boolean; pri
 }
 
 // Day, Night or Automatic, saved on this device (design system v2). Automatic is Night after sunset for captains.
-function ThemeCard({ captain }: { captain: boolean }) {
+function ThemeRow({ captain }: { captain: boolean }) {
   const { c } = useCopy();
   const { choice, setChoice } = useTheme();
-  return <Card>
-    <Txt variant="title" header style={{ marginBottom: 8 }}>{c.themeTitle}</Txt>
-    <Choices label={c.themeTitle} value={choice} onChange={setChoice}
-      items={themeChoices.map(key => ({ key, label: c[key === 'auto' ? 'themeAuto' : key === 'day' ? 'themeDay' : 'themeNight'] }))} />
-    <Txt variant="caption">{captain ? c.themeAutoCaptain : c.themeAutoOthers}</Txt>
-  </Card>;
+  const [open, setOpen] = useState(false);
+  const items = themeChoices.map(key => ({ key, label: c[key === 'auto' ? 'themeAuto' : key === 'day' ? 'themeDay' : 'themeNight'] }));
+  return <View>
+    <ListRow icon="contrast-outline" label={c.themeTitle} value={items.find(item => item.key === choice)?.label}
+      expanded={open} onPress={() => setOpen(v => !v)} />
+    {open && <View style={{ paddingHorizontal: 14, paddingBottom: 10 }}>
+      <Choices label={c.themeTitle} value={choice} onChange={setChoice} items={items} />
+      <Txt variant="caption">{captain ? c.themeAutoCaptain : c.themeAutoOthers}</Txt>
+    </View>}
+  </View>;
 }
 
 export function AccountScreen() {
-  const { palette, tones } = useTheme();
+  const { palette } = useTheme();
   const { me, signOut, forget, language, setLanguage } = useSession();
   const { c, err } = useCopy();
   const [deleteError, setDeleteError] = useState('');
@@ -507,50 +559,54 @@ export function AccountScreen() {
       setDeleteError(err(e));
     } finally { pending.current = false; setBusy(false); if (microsoft) entra.retry(); }
   }
-  return <Screen>
+  const profile = me.accountProfile;
+  const mode = profile?.mode === 'captain' ? c.profileCaptain : profile?.mode === 'shop' ? profile.shop?.name ?? c.profileShop : c.profilePersonal;
+  const updates = profile?.updates?.count ?? 0;
+  const details = [
+    user.role === 'admin' && c[user.role],
+    user.vehicle && c[user.vehicle],
+    user.rating != null && `★ ${user.rating}`,
+    user.priceRating != null && fill(c.priceStars, { r: user.priceRating }),
+    user.role === 'driver' && !!user.trips && fill(c.tripsCount, { n: user.trips }),
+  ].filter(Boolean).join(' · ');
+  const identity = <Row gap={12} style={{ paddingVertical: 12 }}>
+    <View>
+      <Avatar name={user.name} size={52} />
+      {updates > 0 && <ProfileDot />}
+    </View>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Txt variant="display" header>{isolate(user.name)}</Txt>
+      <Txt variant="caption">{profile ? isolate(mode) + ' · ' : ''}{ltr(user.phone)}</Txt>
+      {!!details && <Txt variant="caption">{details}</Txt>}
+    </View>
+    {profile && <Ionicons name="swap-horizontal-outline" size={iconSize.lg} color={palette.olive} />}
+  </Row>;
+  return <Screen footer={deleteOpen && <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy}
+    onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(); }, c.deleteAccount, c.no)} />}>
     <Header title={c.account} />
-    <Appear>
-      <Card>
-        <Press accessibilityLabel={c.editProfile} onPress={() => router.push('/profile')}>
-          <Row gap={12}>
-            <Avatar name={user.name} size={52} />
-            <View style={{ flex: 1, gap: 2 }}>
-              <Txt variant="h2" numberOfLines={1}>{user.name}</Txt>
-              <Txt variant="caption">{user.phone}</Txt>
-              <Row gap={6} style={{ marginTop: 4 }}>
-                {/* each role has its own app, so its own account restating 'customer' or 'driver' (beside the vehicle chip) said nothing; only admin is marked */}
-                {user.role === 'admin' &&<Badge label={c[user.role]} tone={tones.blue} />}
-                {user.vehicle && <Badge label={c[user.vehicle]} tone={tones.muted} />}
-                {user.rating != null && <Badge label={`★ ${user.rating}`} tone={tones.muted} />}
-                {user.priceRating != null && <Badge label={fill(c.priceStars, { r: user.priceRating })} tone={tones.muted} />}
-                {user.role === 'driver' && !!user.trips && <Badge label={fill(c.tripsCount, { n: user.trips })} tone={tones.olive} />}
-              </Row>
-            </View>
-            <Ionicons name="create-outline" size={iconSize.lg} color={palette.olive} />
-          </Row>
-        </Press>
-      </Card>
-    </Appear>
-    {me.accountProfile && <ListGroup>
-      <ListRow icon="swap-horizontal-outline" label={c.profiles}
-        value={me.accountProfile.updates?.count ? fill(c.profileUpdatesWaiting, { n: me.accountProfile.updates.count })
-          : me.accountProfile.mode === 'captain' ? c.profileCaptain : me.accountProfile.mode === 'shop' ? c.profileShop : c.profilePersonal}
-        onPress={() => router.push('/profiles')} />
-    </ListGroup>}
-    <VerifyEmailNudge allowAdd />
-    {me.accountProfile?.mode !== 'shop' && <>
-      <PlanCard />
-      {user.role === 'customer' && <InviteCard />}
-    </>}
-    <ListGroup>
-      <ListRow icon="mail-outline" label={c.email} value={user.email ? user.emailVerifiedAt ? c.verified : c.unverified : c.emailNotAdded}
-        tone="muted" onPress={() => router.push('/profile')} />
-      <ListRow icon="language-outline" label={c.languageTitle} value={c.language} tone="muted" onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
-      <PasswordCard />
+    <View style={{ marginBottom: 12 }}>
+      {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(', ')}
+        onPress={openProfiles}>{identity}</Press> : identity}
+    </View>
+    <ListGroup bare>
+      <ListRow icon="create-outline" label={c.editProfile} onPress={() => router.push('/profile')} />
+      <View>
+        <ListRow icon="mail-outline" label={c.email} value={user.email ? user.emailVerifiedAt ? c.verified : c.unverified : c.emailNotAdded}
+          onPress={() => router.push('/profile')} />
+        <VerifyEmailNudge allowAdd inline />
+      </View>
+      <PasswordCard inline />
+    </ListGroup>
+    <ListGroup bare>
+      <ListRow icon="language-outline" label={c.languageTitle} value={c.language} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
+      <ThemeRow captain={user.role === 'driver'} />
       {pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
     </ListGroup>
-    <ThemeCard captain={user.role === 'driver'} />
-    <ListGroup>
+    {profile?.mode !== 'shop' && user.role !== 'admin' && <ListGroup bare>
+      <PlanCard disclosure />
+      {user.role === 'customer' && <InviteRow />}
+    </ListGroup>}
+    <ListGroup bare>
       {user.role === 'customer'
         ? <ListRow icon="shield-checkmark-outline" label={c.promoSafe} tone="muted" onPress={() => router.push({ pathname: '/help', params: { topic: 'code' } })} />
         : <ListRow icon="trail-sign-outline" label={c.roads} tone="muted" onPress={() => router.push('/roads')} />}
@@ -562,15 +618,13 @@ export function AccountScreen() {
       <ListRow icon="shield-checkmark-outline" label={c.privacy} tone="muted" onPress={() => Linking.openURL(privacyUrl(language))} />
     </ListGroup>
     <ErrorText>{deleteError}</ErrorText>
-    <ListGroup>
+    <ListGroup bare>
       {/* Signing out is undone by signing in, so it is neutral; deleting the account cannot be undone, so it carries the danger tone. */}
       <ListRow icon="log-out-outline" label={c.logout} tone="muted" action onPress={() => confirm(c.logoutConfirm, () => { void signOut().catch(e => setDeleteError(err(e))); }, c.logout, c.no)} />
       {!deleteOpen ? <ListRow icon="trash-outline" label={c.deleteAccount} danger onPress={() => setDeleteOpen(true)} />
         : <View style={{ padding: 16, gap: 8 }}>
           <Txt>{c.deleteReauth}</Txt>
           <Field label={c.currentPassword} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" disabled={busy} maxLength={100} />
-          <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy}
-            onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(); }, c.deleteAccount, c.no)} />
           {!!entra.request && <Button title={c.deleteMicrosoft} variant="soft" disabled={busy}
             onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(true); }, c.deleteAccount, c.no)} />}
           {entra.failed && <Button title={c.retry} variant="soft" disabled={busy} onPress={entra.retry} />}

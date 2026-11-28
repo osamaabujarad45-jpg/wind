@@ -118,19 +118,18 @@ for (const [input, expected] of [
   let slots = [], cursor = 0, first = true;
   const calls = []; let c = copy.en, language = 'en', linkMode = false, profileLinkMode = false, inboxConfirmed = false;
   const react = {
+    cloneElement: (node, props) => ({ ...node, props: { ...node.props, ...props } }),
     useState(value) { const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value };
       return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useEffect(fn) { if (first) fn(); },
   };
-  const ui = Object.fromEntries(['Appear', 'Avatar', 'Badge', 'Button', 'Card', 'Check', 'Choices', 'ErrorText', 'Field', 'Header', 'Loading', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name]));
+  const ui = Object.fromEntries(['Appear', 'Avatar', 'BoundedFooter', 'Button', 'Check', 'Choices', 'ErrorText', 'Field', 'Header', 'Loading', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name]));
   const user = { id: 1, name: 'Test', email: 'test@example.com', emailVerifiedAt: null, createdAt: 0 };
-  const fade = { duration: () => ({ delay: () => ({}) }) };
   const modules = {
     react, 'react/jsx-runtime': { Fragment: 'Fragment', jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: {}, Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View' },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {} },
-    '../motion': { default: { View: 'Animated.View' }, FadeInDown: fade, FadeInUp: fade, useReducedMotion: () => false },
     '../api': { apiSessionRevision: () => 0, api: async (path, body) => {
       calls.push({ path, body });
       if (path === '/auth/options') return { registrationOpen: true, emailReset: !linkMode, ...(linkMode && { emailResetLinkProof: true }) };
@@ -156,7 +155,7 @@ for (const [input, expected] of [
   const find = (node, predicate) => {
     if (!node || typeof node !== 'object') return;
     if (predicate(node)) return node;
-    for (const child of [node.props?.children].flat(Infinity)) { const found = find(child, predicate); if (found) return found; }
+    for (const child of [node.props?.children, node.props?.footer].flat(Infinity)) { const found = find(child, predicate); if (found) return found; }
   };
   const field = tree => find(tree, node => node.type === 'Field' && node.props.label === c.emailCodeLabel)?.props;
   const button = (tree, title) => find(tree, node => node.type === 'Button' && node.props.title === title)?.props;
@@ -201,9 +200,12 @@ for (const [input, expected] of [
 
   slots = []; cursor = 0;
   const Profile = load('profile');
-  const emailCard = find(Profile(), node => typeof node.type === 'function' && node.type.name === 'EmailCard').type;
+  const profile = Profile();
+  assert.equal(profile.type, 'PhoneCard');
+  const emailCard = profile.props.layout(() => null);
+  assert.equal(emailCard.type.name, 'EmailCard');
   slots = [];
-  const renderEmail = () => { cursor = 0; return emailCard(); };
+  const renderEmail = () => { cursor = 0; return emailCard.type(emailCard.props); };
   exercise(renderEmail);
   const prove = async () => {
     find(renderEmail(), node => node.type === 'Field' && node.props.label === c.currentPassword).props.onChangeText('Synthetic-password-123');
@@ -246,7 +248,7 @@ for (const [input, expected] of [
       const confirmation = calls.find(call => call.path === '/me/email/link/confirm');
       assert.equal(confirmation.body.mailboxProof, 'A'.repeat(32));
       assert.equal(confirmation.body.current, 'Synthetic-password-123');
-      assert.ok(find(renderEmail(), node => node.type === 'Badge' && node.props.label === c.verified));
+      assert.ok(find(renderEmail(), node => node.type === 'Txt' && node.props.children === c.verified));
     }
   });
 }
