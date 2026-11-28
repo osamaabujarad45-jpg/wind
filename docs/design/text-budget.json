@@ -10,6 +10,11 @@
       "words": 147,
       "reasons": 2
     },
+    "src/announcements.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
     "src/app/_layout.tsx": {
       "explanations": 5,
       "words": 96,
@@ -161,8 +166,8 @@
       "reasons": 0
     },
     "src/app/order/[id].tsx": {
-      "explanations": 96,
-      "words": 2107,
+      "explanations": 94,
+      "words": 2070,
       "reasons": 16
     },
     "src/app/profile.tsx": {

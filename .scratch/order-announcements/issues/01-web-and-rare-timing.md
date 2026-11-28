@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: implemented, pending independent review and browser/device acceptance
 
 # Order-screen announcements: web, lost replies and leaving mid-send
 
@@ -26,3 +26,9 @@ matching drops zero-width spaces, so the web region's text must differ visibly f
 works).
 
 ## Comments
+
+- The root owns the web region and delivers native announcements. Order snapshots and the send callback share a
+  receipt identity from the reporter-only filing time. The app briefly checks an uncertain send with reads and can
+  recover the receipt from a later signed-in order snapshot, including when the report has already been resolved.
+- The session revision clears queued web announcements at sign-out. New client builds retain successful-send
+  announcements on servers that have yet to supply the filing time.

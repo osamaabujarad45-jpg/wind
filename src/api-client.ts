@@ -26,9 +26,17 @@ let modeRevision: number | undefined;
 /** Internal protected-storage scope; never serialize or log this credential. */
 export const apiSessionCredential = () => token;
 let sessionRevision = 0;
+const sessionListeners = new Set<() => void>();
 // A pending UI action must not resume under a different account, or after sign-out starts.
 export const apiSessionRevision = () => sessionRevision;
-export function invalidateApiSessionActions() { sessionRevision++; }
+export function subscribeApiSessionRevision(listener: () => void) {
+  sessionListeners.add(listener);
+  return () => { sessionListeners.delete(listener); };
+}
+export function invalidateApiSessionActions() {
+  sessionRevision++;
+  for (const listener of sessionListeners) listener();
+}
 export const apiModeRevision = () => modeRevision;
 export function configureApiModeRevision(revision: number | undefined) {
   if (revision !== modeRevision) invalidateApiSessionActions();

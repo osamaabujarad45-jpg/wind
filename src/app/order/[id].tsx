@@ -1,6 +1,6 @@
 // Live map and order details for the customer, assigned captain and support.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion, ZoomIn } from '../../motion';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,7 +32,9 @@ import { RouteCheckpoints, useRoad } from '../../road';
 import { CustodyChain } from '../../custody';
 import { OfficePanel } from '../../office-ui';
 import { registerNativePush } from '../../native-push';
-import { useSession } from '../../session';
+import { useSession, type Me } from '../../session';
+import { announce, useAnnouncement } from '../../announcements';
+import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../order-announcements';
 import { journeyState } from '../../theme';
 import {
   Appear, Avatar, Badge, BoundedFooter, Button, Card, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Pulse, Radar, Row, Screen, Txt, useCopy,
@@ -59,10 +61,14 @@ const tapTime = () => Date.now();
 const allowedReasons = (collected: number, due: number) => varianceReasons.filter(reason => varianceAllowed(collected, due, reason));
 
 export default function OrderScreen() {
+  const { me } = useSession();
+  return <OrderDetail key={`${me?.user.id}:${me?.user.role}`} me={me} />;
+}
+
+function OrderDetail({ me }: { me: Me | null }) {
   const { palette, shadow, statusTone } = useTheme();
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { me } = useSession();
   const work = useDriverWork();
   const { c, language, money, err, row, rtl } = useCopy();
   // A reason this build has no words for (a newer build's, or support's own holds) shows the title alone, never "undefined".
@@ -71,7 +77,7 @@ export default function OrderScreen() {
     return label ? `${title}: ${label}` : title;
   };
   const { time } = useFormat();
-  const { data: polled, error, reload, setData } = useApi<Order>(`/orders/${id}?capacityProtocol=1&recoveryProtocol=1&liveProtocol=1`, effectiveRuntime().values.orderRefreshMs);
+  const { data: polled, error, reload, setData } = useApi<Order>(orderDetailPath(id), effectiveRuntime().values.orderRefreshMs);
   // The driver's position comes over the live push as soon as it is stored; the 4 s poll carries everything else.
   const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(polled?.driverId && !polled.driverTrackingEnded && activeStatuses.includes(polled.status) ? `/orders/${id}/live?driver=${polled.driverId}${polled.assignmentEpoch == null ? '' : `&assignment=${polled.assignmentEpoch}`}` : null); // A→B→A restarts the watch (Sol R3-M3)
   // The server stops sending a fix after 120 s; keep the last one seen for this order and assignment so the map shows
@@ -88,23 +94,7 @@ export default function OrderScreen() {
     : { driverLocation: shown }) }, [polled, shown, pushed.driverChanged]);
   // The server's attempt ceiling wins over the reason's suggestion (SHIP-08, Sol R2-M6): one recommendation, one primary action.
   const suggested = order?.reattemptAllowed === false ? 'return' : suggestedNextAction(order ? order.exceptionReason : null);
-  const announced = useRef<{ orderId: number; viewerId: number; status: string; held: boolean; proposalId?: string } | null>(null);
-  useEffect(() => {
-    if (!order || !me) return;
-    const driver = me.user.role === 'driver' && order.driverId === me.user.id;
-    const proposal = (me.user.role === 'customer' || driver) && ['assigned', 'at_pickup', 'in_transit'].includes(order.status) ? order.destinationChange?.id : undefined;
-    const before = announced.current;
-    // The words can change while the status does not: a recorded arrival, or support taking the goods (A11Y-04).
-    const phase = `${order.status}${order.ride?.arrivedAt != null ? ':arrived' : ''}${order.supportHasGoods || order.driverTrackingEnded ? ':support' : ''}`;
-    const held = !!order.safetyHold;
-    announced.current = { orderId: order.id, viewerId: me.user.id, status: phase, held, proposalId: proposal };
-    if (!before || before.orderId !== order.id || before.viewerId !== me.user.id) return;
-    const status = before.status !== phase ? statusText(c, order, driver) : '';
-    const destination = proposal && before.proposalId !== proposal ? driver ? c.destinationDriverRequest : c.destinationWaiting : '';
-    const reporter = order.safetyReport?.status === 'open'; // they hear it with the receipt, when they send
-    const message = [status, held && !before.held && !reporter ? c.safetyPaused : '', destination].filter(Boolean).join(' ');
-    if (message && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(message);
-  }, [order, me, c]);
+  useOrderAnnouncements(polled, me?.user, c);
   const [busy, setBusy] = useState<string | null>(null);
   const acting = useRef(false); // two taps before a re-render both saw busy === null; accept, cancel and arrive carry no request id
   const focusRevision = useRef(0);
@@ -402,7 +392,7 @@ export default function OrderScreen() {
   const sheetShown = sheetOpen ?? (!!accept && !dockAccept || chooseOffer || mine && atPickup && !!order.shop && !order.safetyHold);
   const body = <>
     {!dockAccept && accept}
-    {showSafety && <Safety key={order.id} order={order} driver={mine} onChange={setData}
+    {showSafety && <Safety key={order.id} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
       open={safety?.id === id && safety.open} onClose={() => setSafety({ id, open: false })} />}
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
       <Row gap={8}>
@@ -524,7 +514,7 @@ export default function OrderScreen() {
 
     {/* Codes sit above the chat: they are what the customer needs at the door. */}
     {(isAdmin || ((isCustomer || mine) && (activeStatuses.includes(order.status) || (order.driverId && now - order.updatedAt <= 86_400_000)))) && order.driverId &&
-      <Chat key={me?.user.id ?? 0} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)} />}
+      <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)} />}
 
     <DestinationChangeCard key={order.id} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
       setData(next); if (isDriver) work.update(next);
@@ -772,12 +762,10 @@ export default function OrderScreen() {
     <ErrorText>{(rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <ErrorText>{c.updatesPaused}</ErrorText>}
     {showSafety && order.safetyReport?.status === 'open' && !(safety?.id === id && safety.open) && <Txt variant="label">{c.safetyReported}</Txt>}
-    {order.safetyHold && <View accessibilityLiveRegion={Platform.OS === 'web' && order.safetyReport?.status !== 'open' ? 'polite' : 'none'}>{/* native, and the web reporter's card, say it elsewhere */}
-      <Row gap={6} style={{ marginBottom: 6 }}>
+    {order.safetyHold && <Row gap={6} style={{ marginBottom: 6 }}>
         <Ionicons name="shield-outline" size={16} color={palette.warn} />
         <Txt variant="caption" style={{ flex: 1, color: palette.warn }}>{c.safetyPaused}</Txt>
-      </Row>
-    </View>}
+    </Row>}
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
     {!!booked && <Row gap={8} style={{ marginBottom: 4 }}>
       <Ionicons name="calendar-outline" size={18} color={palette.olive} />
@@ -809,7 +797,7 @@ export default function OrderScreen() {
           <Row gap={8} style={{ marginBottom: 4 }}>
             {journeyState[order.status] === 'live' ? <Pulse color={statusTone[order.status].mark} size={8} />
               : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: statusTone[order.status].mark }} />}
-            <View style={{ flex: 1 }} accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : 'none'}>
+            <View style={{ flex: 1 }}>
               <Txt variant={codeLeads || etaLeads || mine && !goodsWithSupport && order.status !== 'on_hold' ? 'label' : 'h2'}>{statusText(c, order, mine, now)}</Txt>
             </View>
           </Row>
@@ -893,7 +881,9 @@ export default function OrderScreen() {
 
 // Uber-style safety toolkit: emergency numbers work without Wind's server; a report reaches Wind's safety team.
 const emergency = [['police', '100', 'shield-outline'], ['ambulance', '101', 'medkit-outline'], ['civilDefence', '102', 'flame-outline']] as const;
-function Safety({ order, driver, onChange, open, onClose }: { order: Order; driver: boolean; onChange: (order: Order) => void; open: boolean; onClose: () => void }) {
+function Safety({ order, viewerId, driver, onChange, open, onClose }: {
+  order: Order; viewerId: number; driver: boolean; onChange: (order: Order) => void; open: boolean; onClose: () => void;
+}) {
   const { palette } = useTheme();
   const { c, err } = useCopy();
   // only a ride passenger sits through the driving; nothing is preselected but the neutral "other"
@@ -901,15 +891,28 @@ function Safety({ order, driver, onChange, open, onClose }: { order: Order; driv
   const [kind, setKind] = useState<SafetyKind>('other');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState('');
+  const [callFailure, setCallFailure] = useState('');
+  const [sendFailure, setSendFailure] = useState<{ text: string; filedAt?: number }>();
+  const sending = useRef(false);
   const report = order.safetyReport;
-  async function send() {
-    setBusy(true); setFailure('');
+  const latestReport = useRef(report);
+  useEffect(() => { latestReport.current = report; }, [report]);
+
+  async function send(revision: number) {
+    if (sending.current || revision !== apiSessionRevision()) return;
+    sending.current = true;
+    setBusy(true); setSendFailure(undefined);
     try {
-      onChange(await api<Order>(`/orders/${order.id}/sos`, { kind, note: note.trim() })); haptic.success(); setNote('');
-      AccessibilityInfo.announceForAccessibility(`${c.safetyReported}. ${c.safetyPaused}`); // live regions alone are silent on iOS
-    }
-    catch (e) { haptic.error(); setFailure(err(e)); } finally { setBusy(false); }
+      const next = await sendSafetyReport(order, viewerId, c, revision, { kind, note: note.trim() });
+      if (!next || revision !== apiSessionRevision()) return;
+      const recent = latestReport.current, filedAt = next.safetyReport?.filedAt;
+      // An old POST reply can arrive after the poll saw the same report resolved, or a later report.
+      if (filedAt === undefined || recent?.filedAt === undefined || recent.filedAt < filedAt
+        || recent.filedAt === filedAt && (recent.status === 'open' || next.safetyReport?.status === 'resolved')) onChange(next);
+      haptic.success(); setNote('');
+    } catch (e) {
+      if (revision === apiSessionRevision()) { haptic.error(); setSendFailure({ text: err(e), filedAt: report?.filedAt }); }
+    } finally { sending.current = false; setBusy(false); }
   }
   if (!open) return null;
   return <Card tone="warn">
@@ -921,9 +924,9 @@ function Safety({ order, driver, onChange, open, onClose }: { order: Order; driv
     <Txt variant="caption" style={{ marginBottom: 10 }}>{c.safetyEmergencyHint}</Txt>
     <View style={{ gap: 8, marginBottom: 14 }}>
       {emergency.map(([key, number, icon]) => <Button key={key} title={c[key]} trailing={number} icon={icon} variant="danger"
-        onPress={() => { Linking.openURL(`tel:${number}`).catch(() => setFailure(c.callUnavailable)); }} />)}
+        onPress={() => { Linking.openURL(`tel:${number}`).catch(() => setCallFailure(c.callUnavailable)); }} />)}
     </View>
-    {report?.status === 'open' ? <View accessibilityLiveRegion={Platform.OS === 'web' ? 'assertive' : 'none'}>{/* native hears the announcement in send() */}
+    {report?.status === 'open' ? <View>
       <Txt variant="title">{c.safetyReported}</Txt>
       <Txt variant="caption" style={{ marginTop: 4 }}>{c.safetyReportedHint}</Txt>
     </View> : <>
@@ -932,9 +935,12 @@ function Safety({ order, driver, onChange, open, onClose }: { order: Order; driv
       <FilterChips items={kinds.map(key => ({ key, label: c[`safety_${key}`] }))} value={kind} onChange={setKind} />
       <Field label={c.problemNote} value={note} maxLength={300} multiline disabled={busy} onChangeText={setNote} />
       <Button title={c.safetySend} icon="alert-circle-outline" variant="outline" loading={busy} disabled={busy} reason={c.wait_busy}
-        onPress={() => confirm(c.safetyConfirm, send, c.safetySend, c.no)} />
+        onPress={() => {
+          const revision = apiSessionRevision();
+          confirm(c.safetyConfirm, () => { void send(revision); }, c.safetySend, c.no);
+        }} />
     </>}
-    <ErrorText>{failure}</ErrorText>
+    <ErrorText>{callFailure || (report?.status !== 'open' && sendFailure?.filedAt === report?.filedAt ? sendFailure?.text : '')}</ErrorText>
   </Card>;
 }
 
@@ -950,12 +956,13 @@ function Chat({ orderId, canWrite, live }: { orderId: number; canWrite: boolean;
   const { data, error, reload, setData } = useApi<Message[]>(`/orders/${orderId}/messages`, live ? 5000 : undefined);
   // Announce only new messages from the other side; a live region around the list would re-read it every poll.
   const seen = useRef<number | null>(null);
+  const revision = apiSessionRevision();
   useEffect(() => {
     const last = data?.at(-1);
     if (!last) return;
-    if (seen.current !== null && last.id > seen.current && !last.mine) AccessibilityInfo.announceForAccessibility(`${c[last.role]}: ${last.body}`);
+    if (seen.current !== null && last.id > seen.current && !last.mine) announce(`${c[last.role]}: ${last.body}`, { revision });
     seen.current = last.id;
-  }, [data, c]);
+  }, [data, c, revision]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
@@ -1265,24 +1272,15 @@ function BlockReviewCard({ order, review, me, now, onDone }: { order: Order; rev
   </Card>;
 }
 
-/** Speaks a line once, when it appears or changes: a live region on the web (mounted before the text), an announcement
- * on the phone (announceForAccessibility does nothing on react-native-web). Empty text says nothing. */
-function SayWhenShown({ text }: { text: string }) {
-  useEffect(() => { if (text && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(text); }, [text]);
-  return Platform.OS === 'web' ? <View accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden' }}><Txt>{text}</Txt></View> : null;
-}
+function SayWhenShown({ text }: { text: string }) { useAnnouncement(text); return null; }
 
 /** A11Y-08 (Sol R2-M2): the waiting clock speaks when it crosses 2 min, 1 min and 30 s, at the end, and when an extension lands. */
 function GraceClock({ left, extended }: { left: number; extended: boolean }) {
   const { c } = useCopy();
   const text = left > 0 ? fill(c.rideGrace, { n: left }) : c.rideGraceEnded;
   const step = left > 120 ? 4 : left > 60 ? 3 : left > 30 ? 2 : left > 0 ? 1 : 0;
-  // What is spoken changes only at a step or an extension: native announces it, the web reads it from a polite live region
-  // (announceForAccessibility is a no-op on react-native-web; Sol R3-M5), the same pattern as the captain's offer clock.
+  // Update the app's announcement only at a step or an extension.
   const spoken = step === 0 ? c.rideGraceEnded : `${extended ? `${c.rideGraceExtended} ` : ''}${fill(c.rideGrace, { n: [0, 30, 60, 120, Math.ceil(left / 60) * 60][step] })}`;
-  useEffect(() => { if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(spoken); }, [spoken]);
-  return <View>
-    <Txt variant="caption">{text}</Txt>
-    {Platform.OS === 'web' && <View accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden' }}><Txt>{spoken}</Txt></View>}
-  </View>;
+  useAnnouncement(spoken);
+  return <Txt variant="caption">{text}</Txt>;
 }

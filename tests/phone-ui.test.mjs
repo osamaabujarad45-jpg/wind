@@ -46,29 +46,8 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
     'the selectable PIN reads as separate digits');
   assert.match(ui.slice(ui.indexOf('export function Txt'), ui.indexOf('// Section heading')), /<Text[^>]*accessibilityLabel=\{accessibilityLabel\}/);
 
-  // Exercise the actual effect with successive snapshots, including a first load, unchanged polls and another order.
-  const start = screen.indexOf('  useEffect(() => {', screen.indexOf('const announced = useRef'));
-  const end = screen.indexOf('  }, [order, me, c]);', start);
-  assert.ok(start >= 0 && end > start, 'order announcement effect exists');
-  const effect = new Function('order', 'me', 'c', 'announced', 'statusText', 'AccessibilityInfo', 'Platform',
-    screen.slice(start + '  useEffect(() => {'.length, end));
-  const announced = { current: null }, spoken = [];
-  const reader = { announceForAccessibility: text => spoken.push(text) };
-  const customer = { user: { id: 1, role: 'customer' } }, driver = { user: { id: 2, role: 'driver' } };
-  const run = (order, viewer = customer) => effect(order, viewer, copy.en, announced, (_c, o, mine) => `${o.status}:${mine}`, reader, { OS: 'android' });
-  const order = { id: 1, status: 'assigned', driverId: 2, destinationChange: null };
-  run(order); run({ ...order });
-  assert.deepEqual(spoken, [], 'first load and unchanged polls stay silent');
-  run({ ...order, status: 'at_pickup' });
-  assert.deepEqual(spoken, ['at_pickup:false'], 'a changed status uses the customer text');
-  const proposed = { ...order, status: 'at_pickup', destinationChange: { id: 'p1' } };
-  run(proposed); run({ ...proposed });
-  assert.deepEqual(spoken, ['at_pickup:false', copy.en.destinationWaiting], 'a proposal is announced once');
-  run({ ...proposed, id: 2 });
-  assert.equal(spoken.length, 2, 'a new order starts silently, even with a proposal');
-  run({ ...proposed, id: 2 }, driver);
-  run({ ...proposed, id: 2, status: 'in_transit', destinationChange: { id: 'p2' } }, driver);
-  assert.equal(spoken[2], `in_transit:true ${copy.en.destinationDriverRequest}`, 'driver status and proposal speak together');
+  // Status and receipt effects are exercised with the permanent root in order-announcements.test.mjs.
+  assert.match(screen, /useOrderAnnouncements\(polled, me\?\.user, c\)/);
 }
 
 // The map is hidden as a sibling, not an ancestor of the search overlay.
