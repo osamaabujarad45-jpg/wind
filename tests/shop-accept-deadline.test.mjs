@@ -28,6 +28,11 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
   const stubs = {
     react: {
       useEffect, useLayoutEffect: useEffect,
+      useRef(initial) {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = { current: initial };
+        return slots[index];
+      },
       useState(initial) {
         const index = cursor++;
         if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
@@ -47,7 +52,7 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
     api: { api: send, apiSessionRevision: () => 1, useApi: path => ({ data: path === '/merchant' ? { merchant: { name: 'Shop', status: 'active' } }
       : path === '/merchant/orders' ? { orders: feed } : path.startsWith('/orders/') ? order : undefined }) },
   };
-  const files = { 'shop-ui': 'src/shop-ui.tsx' };
+  const files = { 'shop-ui': 'src/shop-ui.tsx', 'use-once': 'src/use-once.ts' };
   const add = (run, delay, repeat) => { timers.set(++id, { run, at: now + delay, repeat }); return id; };
   function load(path) {
     if (modules.has(path)) return modules.get(path);
