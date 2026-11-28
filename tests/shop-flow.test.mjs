@@ -108,6 +108,19 @@ try {
   const commandExpiresAt = Date.now() + 60_000;
   const placement = { ...placeBody, requestId, commandExpiresAt };
   let order = await call('/orders', { token: customer.token, body: placement });
+  // Older releases accepted this pickup within 20 km of Tulkarm. It resolves to Qalqilya.
+  const setStoredPin = (lat, lng) => persistence.atomic({ purpose: 'test' }, () =>
+    persistence.run('UPDATE merchants SET lat = ?, lng = ? WHERE id = ?', lat, lng, merchantId));
+  await setStoredPin(32.2500, 35.0080);
+  const legacyShop = (await call('/shop/merchants?city=tulkarm', { token: customer.token })).merchants.find(m => m.id === merchantId);
+  assert.equal(legacyShop.status, 'active');
+  assert.equal(legacyShop.open, false);
+  await err('/orders', { token: customer.token, body: { ...placement, requestId: randomUUID() } }, 409, 'shop_town_closed');
+  const booked = await call('/orders', { token: customer.token, body: placement });
+  assert.equal(booked.id, order.id);
+  assert.deepEqual(booked.pickupPoint, shopPoint);
+  assert.equal(booked.shop.cashAgorot, estimate + 1200);
+  await setStoredPin(shopPoint.latitude, shopPoint.longitude);
   assert.deepEqual(await call(`/orders/commands/${requestId}`, { token: customer.token }), { orderId: order.id }, 'a restarted cart recovers the committed order without posting again');
   await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { deliveryFeeAgorot: 1100 } });
   const replayed = await call('/orders', { token: customer.token, body: placement });

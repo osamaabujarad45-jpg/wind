@@ -5,6 +5,7 @@ import type { Persistence, Row } from '../db/persistence.ts';
 import type { CityId, Order, Plan, Point, Role, Settings, User } from '../../src/model.ts';
 import { overCashCeiling } from '../../src/model.ts';
 import { codGoodsMinor } from './payments.ts';
+import { tariffSnapshotFor } from './quotes.ts';
 
 // SPEC-change-destination.md: a proposal binds the whole agreement and assignment, not merely an order id.
 type Register = (method: string, path: string, handler: (ctx: { user: User; params: string[]; body: Row }) => Promise<unknown>) => unknown;
@@ -26,7 +27,7 @@ export type DestinationDeps = {
   safetyFree: (orderId: number) => Promise<unknown>;
   queuePush: (userIds: number[], kind: 'destination_request' | 'destination_accepted' | 'destination_declined', order: number) => Promise<unknown>;
   getOrder: (id: number, viewer: User) => Promise<Order>;
-  recommend: (user: User, body: Row) => Promise<{ price: number; km: number; minutes: number;
+  recommend: (user: User, body: Row, tariff?: Settings) => Promise<{ price: number; km: number; minutes: number;
     slow: string[]; closed: string[]; avoids: string[]; estimated: boolean }>;
   restoredDiscount: (orderId: number, price: number, current: number | null) => Promise<number | null>;
   commissionOn: (price: number, rate: number) => number;
@@ -92,11 +93,12 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
     const point = bookedPoint(body.point, body.city);
     if (body.city === before.dropoff_city && note === before.dropoff_note &&
       (point?.latitude ?? null) === before.dropoff_lat && (point?.longitude ?? null) === before.dropoff_lng) fail(400, 'destination_unchanged');
-    const tariff = tariffVersionFor(await settings() as Record<string, unknown>);
+    const pricing = await settings();
+    const tariff = tariffVersionFor(tariffSnapshotFor(pricing, before.service));
     const plan = await activePlan(user.id);
     const proposal = await recommend(user, { service: before.service, option: before.option, loadingHelp: !!before.loading_help,
       pickupCity: before.pickup_city, dropoffCity: body.city,
-      pickupPoint: before.pickup_lat == null ? null : { latitude: before.pickup_lat, longitude: before.pickup_lng }, dropoffPoint: point });
+      pickupPoint: before.pickup_lat == null ? null : { latitude: before.pickup_lat, longitude: before.pickup_lng }, dropoffPoint: point }, pricing);
     // ADM-12: the door collects the new fare plus any goods COD, so the quote refuses a sum above the ceiling.
     if (overCashCeiling(await settings(), proposal.price + await codGoodsMinor(db, id) / 100)) fail(409, 'over_cash_ceiling');
     const discount = await restoredDiscount(id, proposal.price, before.discount);
@@ -105,7 +107,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       const current = await db.one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', id, user.id) ?? fail(404, 'not_found');
       if (!destinationEligible(current) || destinationOriginal(current) !== destinationOriginal(before)) fail(409, 'order_changed');
       if (await pendingDestination(db, current)) fail(409, 'destination_pending');
-      if (tariffVersionFor(await settings() as Record<string, unknown>) !== tariff || await activePlan(user.id) !== plan) fail(409, 'price_changed');
+      if (tariffVersionFor(tariffSnapshotFor(await settings(), current.service)) !== tariff || await activePlan(user.id) !== plan) fail(409, 'price_changed');
       await db.run("DELETE FROM destination_changes WHERE order_id = ? AND state IN ('quote', 'pending') AND expires_at < ?", id, now - 86_400_000);
       const road = { slow: proposal.slow, closed: proposal.closed, avoids: proposal.avoids, estimated: proposal.estimated, minutes: proposal.minutes };
       await db.run(`INSERT INTO destination_changes (id, order_id, customer_id, driver_id, original, dropoff_city, dropoff_lat, dropoff_lng,
@@ -129,7 +131,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       if (p.state !== 'quote' || p.expires_at <= Date.now()) fail(409, 'destination_expired');
       if (!destinationEligible(r) || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
       if (await pendingDestination(db, r)) fail(409, 'destination_pending');
-      if (tariffVersionFor(await settings() as Record<string, unknown>) !== p.tariff_version || await activePlan(user.id) !== p.customer_plan) fail(409, 'price_changed');
+      if (tariffVersionFor(tariffSnapshotFor(await settings(), r.service)) !== p.tariff_version || await activePlan(user.id) !== p.customer_plan) fail(409, 'price_changed');
       await safetyFree(id);
       // Uber parity: the polled in-app pending card is the authoritative channel; push only nudges, so it never gates a proposal.
       await db.run("UPDATE destination_changes SET state = 'pending', expires_at = ? WHERE id = ? AND state = 'quote'", Date.now() + 10 * 60_000, p.id);

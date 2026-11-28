@@ -956,6 +956,76 @@ try {
   await until(() => androidMap.locator('.maplibregl-marker').count(), n => n === 2, 'Android bridge did not remove ended GPS');
   pass('Android map waits for tiles, restores stale approach, recenters immediately, and updates driver marker');
 
+  stage = 'live map beside a landscape sheet';
+  const nearbyCar = { latitude: 32.309, longitude: 35.025, heading: 90 };
+  const jerichoCar = { latitude: 31.8611, longitude: 35.4618, heading: 300 };
+  const stop = { latitude: 32.311, longitude: 35.034 };
+  for (const [language, theme] of [['ar', 'night'], ['en', 'day'], ['ar', 'day'], ['en', 'night']]) {
+    const passengerMap = await newPage(language);
+    const rtl = language === 'ar';
+    const name = rtl ? 'المدخل الرئيسي لمستشفى طولكرم' : 'Tulkarm hospital main entrance';
+    const eta = rtl ? '٧ دقائق' : '7 min';
+    const driver = theme === 'night' ? jerichoCar : nearbyCar;
+    const config = { mode: 'route', language, theme, driver, pickup: stop, dropoff, padding: 40 };
+    await passengerMap.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);
+    await passengerMap.waitForFunction(() => !!window.windMap?.getSource('accuracy'));
+    await passengerMap.evaluate(({ name, eta }) => window.wind({ focus: 'pickup', labels: { pickup: name, dropoff: 'B' }, eta }), { name, eta });
+    const checkFrame = (left, right, expectedEta = eta) => passengerMap.waitForFunction(({ left, right, name, eta }) => {
+      const chips = [...document.querySelectorAll('.stop-label')].filter(el => el.getClientRects().length);
+      const chip = chips.find(el => el.querySelector('b'));
+      if (innerWidth === 516 && chips.length !== 1) return false;
+      if (!chip || chip.querySelector('span')?.textContent !== name || chip.querySelector('b')?.textContent !== eta) return false;
+      const badge = chip.querySelector('b');
+      const box = chip.getBoundingClientRect();
+      if (innerWidth === 516 && (box.width > 128 || badge.getBoundingClientRect().height > 42)) return false;
+      const range = document.createRange();
+      range.selectNodeContents(badge);
+      if (![...range.getClientRects()].every(r => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)) return false;
+      const nodes = [chip, chip.parentElement, badge, document.querySelector('.driver-marker')];
+      return !window.windMap.isMoving() && nodes.every(node => {
+        const rect = node?.getBoundingClientRect();
+        return rect && rect.width > 0 && rect.left >= left + 3 && rect.right <= right - 3 && rect.top >= 0 && rect.bottom <= innerHeight;
+      });
+    }, { left, right, name, eta: expectedEta }, { timeout: 10_000 });
+    await checkFrame(0, 390);
+    await passengerMap.evaluate(() => document.fonts.ready.then(() => true));
+    for (const status of [eta, copy[language].minutesShort.replace('{m}', '8–12'), copy[language].etaLessShort.replace('{n}', '5'), copy[language].arrivingPickup, copy[language].arrivingDropoff]) {
+      await passengerMap.setViewportSize({ width: 390, height: 844 });
+      await passengerMap.evaluate(eta => window.wind({ eta, insets: { top: 0, bottom: 0, left: 0, right: 0 } }), status);
+      await checkFrame(0, 390, status);
+      await passengerMap.setViewportSize({ width: 516, height: 420 });
+      await passengerMap.evaluate(rtl => window.wind({ insets: { top: 0, bottom: 0, left: rtl ? 340 : 0, right: rtl ? 0 : 340 } }), rtl);
+      await checkFrame(rtl ? 340 : 0, rtl ? 516 : 176, status);
+      await passengerMap.evaluate(() => {
+        window.windMap.fire('dragstart');
+        window.windMap.jumpTo({ center: [35.3, 32.0] });
+      });
+      await passengerMap.locator('#recenter').click();
+      await checkFrame(rtl ? 340 : 0, rtl ? 516 : 176, status);
+    }
+    if (theme === 'night') {
+      // Booking reuses this instance for the pin picker and the intercity preview.
+      for (const mode of ['browse', 'pin']) {
+        const freeZoom = await passengerMap.evaluate(({ mode, center }) => {
+          window.wind({ mode, center, driver: null });
+          window.windMap.jumpTo({ zoom: 6 });
+          return window.windMap.getZoom();
+        }, { mode, center: stop });
+        assert.equal(freeZoom, 7);
+        await passengerMap.evaluate(({ pickup, dropoff }) => window.wind({
+          mode: 'route', pickup, dropoff, focus: null, eta: null,
+        }), { pickup: stop, dropoff: jerichoCar });
+        await passengerMap.waitForFunction(({ left, right }) => {
+          const markers = [...document.querySelectorAll('.maplibregl-marker')];
+          return !window.windMap.isMoving() && window.windMap.getZoom() < 7 && markers.length === 2
+            && markers.every(el => { const r = el.getBoundingClientRect(); return r.left >= left && r.right <= right && r.top >= 0 && r.bottom <= innerHeight; });
+        }, { left: rtl ? 340 : 0, right: rtl ? 516 : 176 }, { timeout: 10_000 });
+      }
+    }
+    await passengerMap.context().close();
+  }
+  pass('Nearby and intercity cars, next stop and ETA stay visible after landscape rotation and Recenter on either side of the sheet');
+
   stage = 'cold map weight budget and warm HTTP cache';
   // Maps Item 2: enforce cold Brotli wire ceiling (<= 330 KB first-party, measured 276,316 B on SM-A5360) and zero-wire warm cache reuse.
   const budgetCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });

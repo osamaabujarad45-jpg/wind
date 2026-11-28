@@ -58,7 +58,7 @@ import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
 import { registerCustodyRoutes } from './domain/custody.ts';
 import { registerOfficeRoutes, remindOffice, returnCustody } from './domain/office.ts';
 import { bestRoute, checkpointDelaySeconds, expectedMinutes } from './domain/route-quality.ts';
-import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, tariffBasisPoints, tariffVersionFor, minorUnits } from './domain/quotes.ts';
+import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -2287,7 +2287,7 @@ function bookedPoint(p: unknown, id: CityId) {
 
 // Smart recommended price (SPEC-driver-offers.md): the checkpoint-aware road route the map draws, plus Wind's own live
 // road reports (/api/roads). Without routing, straight km × 1.3 at 50 km/h.
-async function recommend(user: User, b: Row) {
+async function recommend(user: User, b: Row, tariff?: Settings) {
   const service = services.includes(b.service) && b.service !== 'shop' ? b.service as Service : fail(400, 'invalid_service');
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
   if (!isCity(b.pickupCity) || !isCity(b.dropoffCity)) fail(400, 'invalid_city');
@@ -2308,7 +2308,7 @@ async function recommend(user: User, b: Row) {
   // A closed one the route avoids already costs its detour; one it still crosses, or cannot be placed, costs waiting time.
   const closed = [...(trip?.through ?? []), ...reports.filter(r => r.status === 'closed' && (!r.point || !trip) && onTrip(r)).map(r => r.name as string)];
   const delayMinutes = slow.length * SLOW_MINUTES + closed.length * CLOSED_MINUTES;
-  const price = smartPrice((await settings()), { service, option, pickupCity: b.pickupCity, dropoffCity: b.dropoffCity, pickupPoint, dropoffPoint,
+  const price = smartPrice(tariff ?? await settings(), { service, option, pickupCity: b.pickupCity, dropoffCity: b.dropoffCity, pickupPoint, dropoffPoint,
     loadingHelp: service === 'freight' && !!b.loadingHelp, km, minutes, delayMinutes, at,
     plus: (await activePlan(user.id, 'customer')) === 'plus', shared });
   await guardCashCeiling(price); // the price screen and a destination change hear it before anyone commits
@@ -2325,7 +2325,8 @@ route('POST', '/api/price', async ({ user, body }) => {
   needActive(user);
   (await limit(identityKey('price', user.id), 120, 10 * 60_000));
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
-  const base = (await recommend(user, body));
+  const tariff = await settings();
+  const base = await recommend(user, body, tariff);
   checkPriorityCutoff(base.priority ?? 'standard', fail);
   if (!(await quotesAvailable(persistence))) return base;
   const service = body.service as Service;
@@ -2341,7 +2342,7 @@ route('POST', '/api/price', async ({ user, body }) => {
   const recipientName = recipientPhone ? String(body.recipientName ?? '').trim().slice(0,60) : '';
   const pickupContact = body.pickupContact == null ? null : normalizePhone(String(body.pickupContact));
   const scheduledFor = Number.isInteger(body.scheduledFor) ? body.scheduledFor as number : null;
-  const tariffSnapshot = settingsResponse(await settings(), false).settings;
+  const tariffSnapshot = tariffSnapshotFor(settingsResponse(tariff, false).settings, service);
   const tariffVersion = tariffVersionFor(tariffSnapshot);
   const tariffBps = tariffBasisPoints(tariffSnapshot);
   const priceMinor = minorUnits(base.price);
@@ -2528,7 +2529,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const effPoint = fillPoint(pickupPoint, body.pickupPoint, pickupCity);
     const effDropoffPoint = fillPoint(dropoffPoint, body.dropoffPoint, dropoffCity);
     apartPins(effPoint, effDropoffPoint);
-    if (parcel && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint })
+    if (parcel && quoted.tariff_snapshot.localParcel && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint })
       !== isLocalParcel({ pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint })) fail(409, 'itinerary_changed');
     if (quoted.service === 'ride' && body.recipientPhone != null && body.recipientPhone !== '') fail(400, 'invalid_input');
     const effRecipientPhone = fillPhone(quoted.recipient_phone, body.recipientPhone);

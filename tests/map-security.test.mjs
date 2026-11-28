@@ -55,7 +55,8 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
 { // Strict review 8 Nov: the canvas must describe the actual mode, not assume a keyboard or pin placement everywhere.
   assert.doesNotMatch(page, /arrow keys|مفاتيح الأسهم/, 'map canvas label assumes a keyboard');
   assert.match(page, /const canvasLabel = \(\) =>[\s\S]*?!pinning\(\)/, 'canvas label is mode-aware');
-  assert.match(page, /drawnMode = state\.mode;[\s\S]{0,80}canvasLabel\(\);/, 'canvas label follows mode changes');
+  const modeChange = page.slice(page.indexOf('function applyMode()'), page.indexOf("map.once('style.load'"));
+  assert.match(modeChange, /drawnMode = state\.mode;[\s\S]*?canvasLabel\(\);\s*if \(free\(\)\)/, 'both modes refresh the canvas label before their camera updates');
   assert.match(page, /baseTileLoaded = window\.windBaseTile = true/, 'capture readiness requires a real basemap tile');
   assert.match(page, /e\.tile\?\.state === 'errored'\) window\.windTileFailed = true/, 'a later tile error invalidates earlier success');
 }
@@ -80,7 +81,7 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   const start = page.indexOf("map.on('resize', () => {"), end = page.indexOf('map.resize();', start);
   let resize;
   const fits = [];
-  const context = { state: { mode: 'route', driver: {} }, moved: false,
+  const context = { state: { mode: 'route', driver: {} }, moved: false, sizeStopLabels() {},
     map: { on: (_, callback) => { resize = callback; } },
     previousOverview: null, drawnDriver: '', width: 760, cameraWidth: 760,
     drawDriver() {
