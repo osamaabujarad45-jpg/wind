@@ -84,13 +84,18 @@ assert.match(copy.en.presence_bg_not_on, /Job sharing works while Wind is open/)
 // Driver screen wiring: the presence card replaces the false strip, starts only from its own presses, background is its own tap.
 const screen = readFileSync(new URL('../src/app/driver/index.tsx', import.meta.url), 'utf8');
 assert.ok(!/c\.online\b|c\.onlineNote|Pulse/.test(screen), 'the false ready strip and its pulse are gone');
-assert.ok(/<DriverPresenceCard/.test(screen) && /requestsOn=\{work.presenceState === 'online' && matching.data\?\.eligibleForMatching === true\}/.test(screen),
+assert.ok(/useDriverPresencePanel\(\{/.test(screen) && /requestsOn: work.presenceState === 'online' && matching.data\?\.eligibleForMatching === true/.test(screen),
   'requests require an online state and explicit server eligibility; unknown capability stays off');
 assert.ok(!/useEffect/.test(screen), 'the driver screen runs nothing on mount');
 const enableLines = screen.split('\n').filter(line => line.includes('enablePresence()'));
 assert.equal(enableLines.length, 1, 'enablePresence is called from one place');
-assert.ok(/onConsentAndEnable=/.test(enableLines[0]), 'enablePresence only from the card consent/go-online callback');
-assert.ok(/startDisabled=\{!work\.known/.test(screen), 'going online waits while job status is unknown');
+assert.ok(/onConsentAndEnable:/.test(enableLines[0]), 'enablePresence only from the card consent/go-online callback');
+assert.ok(/startDisabled: !work\.known/.test(screen), 'going online waits while job status is unknown');
+assert.match(screen, /const open = consentOpen \|\|/, 'the disclosure stays reachable while the Agree button is available');
+for (const key of ['before_body', 'job_body', 'foreground', 'background'])
+  assert.match(source, new RegExp(`\\{c\\.presence_consent_${key}\\}`), `${key} stays visible in full before consent`);
+assert.match(source, /state === 'permission_denied' && onOpenSettings\s*\? <Button title=\{c\.presence_open_settings\}/,
+  'denied permission offers Settings as the way through');
 const backgroundLines = screen.split('\n').filter(line => line.includes('requestBackgroundTracking'));
 assert.equal(backgroundLines.length, 1, 'background permission is requested from one place');
 assert.ok(/onRequest=/.test(backgroundLines[0]), 'background permission only from the optional action');
@@ -98,5 +103,6 @@ assert.ok(/<BackgroundLocationAction/.test(screen), 'optional background action 
 
 // The card's component rules also cover the new background action.
 assert.ok(/export function BackgroundLocationAction/.test(source), 'background action is exported from the card module');
+assert.match(source, /\{open && <View[\s\S]*c\.presence_bg_body[\s\S]*c\.presence_bg_action/, 'purpose text is shown before the separate permission button');
 assert.ok(/startDisabled/.test(source) && /startReason/.test(source), 'card accepts the parent hold and reason');
 console.log('Driver presence card copy and rule checks passed');

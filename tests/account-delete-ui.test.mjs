@@ -12,7 +12,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const find = (node, type, property, value) => {
   if (!node || typeof node !== 'object') return;
   if (node.type === type && node.props[property] === value) return node.props;
-  for (const child of [node.props?.children].flat(Infinity)) { const found = find(child, type, property, value); if (found) return found; }
+  for (const child of [node.props?.children, node.props?.footer].flat(Infinity)) { const found = find(child, type, property, value); if (found) return found; }
 };
 function account({ linked = true } = {}) {
   let revision = 1, cursor = 0, effects = [], calls = [], forgot = 0, resolveMicrosoft, refreshChallenge, challengeFails = false, challengeCount = 0;
@@ -31,7 +31,8 @@ function account({ linked = true } = {}) {
     './api': { api: async (path, body) => { calls.push({ path, body });
       if (path.endsWith('/challenge')) { if (!linked) throw new Error('entra_unavailable'); if (challengeFails) throw new Error('offline'); return { nonce: `nonce-${++challengeCount}` }; }
       return {}; }, apiSessionRevision: () => revision, errorCode: e => e.message },
-    './push': { pushSupported: () => false }, './native-push-row': { NativePushRow: 'NativePushRow' }, './session': { useSession: () => ({ me: { user: { id: 1, role: 'customer', name: 'Test', phone: '0599000000' } }, forget: async () => { forgot++; }, signOut: async () => {}, language: 'en', setLanguage() {} }) },
+    './push': { pushSupported: () => false }, './native-push-row': { NativePushRow: 'NativePushRow' }, './profile-switch': {},
+    './session': { useSession: () => ({ me: { user: { id: 1, role: 'customer', name: 'Test', phone: '0599000000' } }, forget: async () => { forgot++; }, signOut: async () => {}, language: 'en', setLanguage() {} }) },
     './entra-auth': { entraConfigured: true, prepareEntraRequest: async nonce => ({ nonce }), signInWithEntra: async () => new Promise(resolve => { resolveMicrosoft = resolve; }) },
     ...themeModules('./'),
     './ui': { ...ui, iconSize: { xs: 14, sm: 16, md: 18, lg: 20, xl: 22 }, confirm: (_text, yes) => yes(), useCopy: () => ({ c, err: e => e.message }), haptic: { error() {}, success() {} } },
@@ -47,8 +48,10 @@ function account({ linked = true } = {}) {
   find(h.render(), 'ListRow', 'label', h.c.deleteAccount).onPress();
   let tree = h.render();
   assert.equal(h.calls.some(call => call.path === '/me/delete'), false, 'opening the form cannot delete');
+  assert.equal(find(tree, 'Button', 'title', h.c.deleteAccount).disabled, true, 'the inline action requires the current password');
   find(tree, 'Field', 'label', h.c.currentPassword).onChangeText('secret1');
-  tree = h.render(); find(tree, 'Button', 'title', h.c.deleteAccount).onPress(); await flush();
+  tree = h.render(); assert.equal(tree.props.footer, undefined, 'Delete stays with its reauthentication form');
+  find(tree, 'Button', 'title', h.c.deleteAccount).onPress(); await flush();
   assert.equal(h.calls.find(call => call.path === '/me/delete').body.password, 'secret1');
   assert.equal(h.forgot, 1);
 }

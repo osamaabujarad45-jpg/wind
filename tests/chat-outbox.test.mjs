@@ -71,7 +71,7 @@ for (const language of ['ar', 'en']) for (const key of ['chatNotSent', 'chatRese
 // The screen wires the module: one slot per account (cleared on chosen sign-out), confirmed discard, no grouped bubble.
 const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
 assert.match(screen, /sendText\(\{ list: outbox\.current/);
-assert.match(screen, /<Chat key=\{me\?\.user\.id \?\? 0\}/);
+assert.match(screen, /<Chat key=\{`\$\{me\.user\.id\}:\$\{order\.id\}`\}/); // another account or order starts its own chat
 assert.match(screen, /confirm\(c\.chatDiscardConfirm/);
 assert.doesNotMatch(screen, /styles\.unsent[^>]*accessible/, 'Resend and Discard stay reachable by screen readers');
 assert.match(readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8'), /if \(revoke && signedInUser\.current\) await storage\.set\(outboxKey/);

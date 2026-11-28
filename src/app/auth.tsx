@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, TextInput, View } from 'react-native';
-import Animated, { FadeInDown, FadeInUp, useReducedMotion } from '../motion';
 import { router } from 'expo-router';
 import { api, errorCode, privacyUrl, SUPPORT_URL, TERMS_URL } from '../api';
 import { isValidPhone, normalizeEmail, vehicles, type Vehicle } from '../model';
@@ -12,18 +11,14 @@ import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraReques
 import { phoneApi } from '../phone/client';
 import { codeInput, gateOf, type Capabilities } from '../phone/flow';
 import { takeAuthNotice } from '../phone/notice';
-import { Appear, Button, Card, Check, Choices, ErrorText, Field, haptic, Loading, Logo, Press, Row, Screen, Txt, useCopy } from '../ui';
+import { Appear, BoundedFooter, Button, Check, Choices, ErrorText, Field, haptic, Loading, Logo, Press, Row, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
 import { face } from '../theme';
-
-const HERO = FadeInUp.duration(400);
-const FORM = FadeInDown.duration(300).delay(120);
 
 export default function Auth() {
   const { palette } = useTheme();
   const { signIn, language, setLanguage } = useSession();
   const { c, err } = useCopy();
-  const still = useReducedMotion(); // reduced motion: render the auth card without entrance movement
   const [mode, setMode] = useState<'in' | 'up' | 'reset' | 'phone'>('in');
   // Forgot password by email (server has email): ask for a code, then code + new password.
   const [emailReset, setEmailReset] = useState(false);
@@ -178,109 +173,113 @@ export default function Auth() {
       setEntraTry(n => n + 1); // never reuse a nonce, state, or PKCE verifier
     }
   }
-  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <Screen>
-      <Row style={{ justifyContent: 'flex-end', marginBottom: 8 }}>
-        <Press accessibilityLabel={c.language} hitSlop={4} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
-          style={{ paddingHorizontal: 14, minHeight: 36, borderRadius: 18, justifyContent: 'center', backgroundColor: palette.card }}>
-          <Txt variant="label">{c.language}</Txt>
+  const authBlocked = blocked && !!error && !!SUPPORT_URL;
+  const supportUrl = SUPPORT_URL;
+  const submitButton = <Button title={mode === 'in' ? c.signIn : c.createAccount} onPress={submit}
+    variant={authBlocked ? 'outline' : 'primary'} loading={busy} disabled={!!upMissing} reason={upMissing ? err(upMissing) : undefined} />;
+  const supportButton = supportUrl && <Button title={c.support} icon="mail-outline" onPress={() => Linking.openURL(supportUrl)} />;
+  const renderScreen = (content: ReactNode, primary?: ReactNode) => <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <Screen footer={primary ? <BoundedFooter>{primary}</BoundedFooter> : undefined}>
+      <Row style={{ justifyContent: 'space-between', marginBottom: 20 }}>
+        <Row gap={12} style={{ flex: 1, minWidth: 0 }}>
+          <Logo size={40} decorative={mode === 'in' || mode === 'up'} />
+          {(mode === 'in' || mode === 'up') && <Txt variant="display" header style={{ flexShrink: 1 }}>{c.brand}</Txt>}
+        </Row>
+        <Press accessibilityLabel={c.language} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
+          style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}>
+          <Txt variant="label" style={{ color: palette.olive }}>{c.language}</Txt>
         </Press>
       </Row>
-      <Animated.View entering={still ? undefined : HERO} style={{ alignItems: 'center', marginTop: 8, marginBottom: 20, gap: 8 }}>
-        <Logo size={60} />
-        <Txt variant="h1" center style={{ fontSize: 26, lineHeight: 45 }}>{c.brand}</Txt>
-        <Txt center>{c.tagline}</Txt>
-      </Animated.View>
-      <Animated.View entering={still ? undefined : FORM}>
-        <Card>
-          {mode === 'phone' ? <PhoneRecovery gate={phoneGate} onBack={() => { setMode('in'); setError(''); }}
-            onDone={text => { setMode('in'); setPassword(''); setError(''); setNotice(text); }} /> : mode === 'reset' ? <>
-            <Txt variant="h2" style={{ marginBottom: 4 }}>{c.resetTitle}</Txt>
-            <Txt variant="caption" style={{ marginBottom: 12 }}>{emailResetLink ? (resetSent ? c.resetLinkSent : c.resetLinkBody) : resetSent ? c.resetSent : c.resetBody}</Txt>
-            <Field label={c.identifier} value={phone} onChangeText={next => { setPhone(next); setResetSent(false); setCode(''); }} autoComplete="username"
-              maxLength={254} disabled={busy} onSubmitEditing={resetSent ? undefined : submit} />
-            {resetSent && <Appear>
-              <Field label={emailResetLink ? c.emailLinkProof : c.emailCodeLabel} value={code}
-                onChangeText={next => setCode(emailResetLink ? next.trim() : codeInput(next))} keyboardType={emailResetLink ? "default" : "number-pad"}
-                autoCorrect={false} autoComplete={emailResetLink ? undefined : "one-time-code"} maxLength={emailResetLink ? 32 : 6} disabled={busy} returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()} />
-              <Field label={c.newPassword} inputRef={passwordRef} value={password} onChangeText={setPassword} hint={c.passwordMinimum} secureTextEntry
-                maxLength={100} disabled={busy} autoComplete="new-password" onSubmitEditing={submit} />
-            </Appear>}
-            <ErrorText>{error}</ErrorText>
-            <Button title={resetSent ? c.resetSave : c.resetSend} icon={resetSent ? 'key-outline' : 'mail-outline'} onPress={submit} loading={busy} />
-            {resetSent && <Button title={c.emailResend} variant="ghost" disabled={busy} reason={c.wait_busy} onPress={() => { setResetSent(false); setCode(''); }} />}
-            <Press accessibilityRole="link" accessibilityLabel={c.resetNoEmail} hitSlop={8} onPress={() => router.push({ pathname: '/help', params: { topic: 'password' } })}>
-              <Txt variant="caption" center style={{ marginTop: 10, paddingVertical: 6, color: palette.olive, fontFamily: face.semibold }}>{c.resetNoEmail}</Txt>
-            </Press>
-            <Press accessibilityRole="link" accessibilityLabel={c.backToSignIn} hitSlop={8} onPress={() => { setMode('in'); setError(''); setPassword(''); setCode(''); setResetSent(false); }}>
-              <Txt variant="caption" center style={{ paddingVertical: 6, color: palette.olive, fontFamily: face.semibold }}>{c.backToSignIn}</Txt>
-            </Press>
-          </> : <>
-          <Choices tabs label={c.authMode} items={[{ key: 'in', label: c.signIn }, { key: 'up', label: c.signUp }]} value={mode}
-            onChange={next => { setMode(next); setError(''); }} />
-          <View style={{ height: 10 }} />
-          {mode === 'up' && registration === null ? <Loading />
-          : mode === 'up' && registration === 'failed' ? <>
-            <Txt center>{c.err_registration_check}</Txt>
-            <Loading failed onRetry={() => { setRegistration(null); setPolicyTry(n => n + 1); }} />
-          </> : mode === 'up' && registration === 'closed' ? <>
-            <Txt center style={{ marginBottom: 12 }}>{c.err_registration_closed}</Txt>
-            {SUPPORT_URL && <Button title={c.support} icon="mail-outline" onPress={() => Linking.openURL(SUPPORT_URL!)} />}
-          </> : <>
-          {mode === 'up' && <Appear>
-            <Field label={c.name} value={name} onChangeText={setName} autoComplete="name" maxLength={60} disabled={busy}
-              returnKeyType="next" onSubmitEditing={() => emailRef.current?.focus()} />
-            <Field label={c.recoveryEmailOptional} inputRef={emailRef} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" maxLength={254} disabled={busy}
-              returnKeyType="next" onSubmitEditing={() => phoneRef.current?.focus()} />
-          </Appear>}
-          <Field label={mode === 'in' ? c.identifier : c.phone} inputRef={phoneRef} value={phone} onChangeText={setPhone}
-            placeholder={mode === 'up' ? c.phoneHint : undefined} keyboardType={mode === 'up' ? 'phone-pad' : 'default'}
-            autoComplete={mode === 'up' ? 'tel' : 'username'} maxLength={254} disabled={busy}
-            returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()} />
-          <Field label={c.password} inputRef={passwordRef} value={password} onChangeText={setPassword} hint={mode === 'up' ? c.passwordMinimum : undefined} secureTextEntry maxLength={100} disabled={busy}
-            autoComplete={mode === 'in' ? 'password' : 'new-password'} onSubmitEditing={submit} />
-          {mode === 'up' && <Appear>
-            {!profileSignup && <>
-              <Txt variant="label" style={{ marginBottom: 7 }}>{c.iAm}</Txt>
-              <Choices items={[{ key: 'customer', label: c.customer }, { key: 'driver', label: c.driver }]} value={role} onChange={setRole} disabled={busy} />
-            </>}
-            {!profileSignup && role === 'driver' && <Appear>
-              <Txt variant="label" style={{ marginVertical: 7 }}>{c.vehicle}</Txt>
-              <Choices items={vehicles.map(v => ({ key: v, label: c[v] }))} value={vehicle} onChange={setVehicle} disabled={busy} />
-              {vehicle !== 'bicycle' && <View style={{ marginTop: 12 }}>
-                <Field label={c.plate} value={plate} onChangeText={setPlate} placeholder={c.plateHint} maxLength={12} disabled={busy} />
-              </View>}
-            </Appear>}
-            <View style={{ height: 8 }} />
-            <Check checked={consent} onChange={setConsent} label={c.consent} disabled={busy} />
-            <Row gap={16} style={{ paddingStart: 32, flexWrap: 'wrap', marginBottom: 8 }}>
-              <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => Linking.openURL(privacyUrl(language))}><Txt variant="caption" style={{ color: palette.olive }}>{c.privacy}</Txt></Press>
-              <Press accessibilityRole="link" accessibilityLabel={c.terms} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => Linking.openURL(TERMS_URL)}><Txt variant="caption" style={{ color: palette.olive }}>{c.terms}</Txt></Press>
-            </Row>
-          </Appear>}
-          {mode === 'in' && !!notice && <Txt variant="caption" center style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 8 }}>{notice}</Txt>}
-          <ErrorText>{error}</ErrorText>
-          {blocked && !!error && SUPPORT_URL && <Button title={c.support} icon="mail-outline" variant="soft" onPress={() => Linking.openURL(SUPPORT_URL!)} />}
-          <Button title={mode === 'in' ? c.signIn : c.createAccount} onPress={submit} loading={busy} disabled={!!upMissing} reason={upMissing ? err(upMissing) : undefined} />
-          {entraConfigured && <Button title={entraPrepareFailed ? c.entraRetry : c.entraSignIn} variant="ghost"
-            disabled={busy || (!entraRequest && !entraPrepareFailed)} reason={c.wait_busy}
-            onPress={entraPrepareFailed ? () => { setError(''); setEntraPrepareFailed(false); setEntraTry(n => n + 1); } : entraSignIn} />}
-          {mode === 'in' && <Press accessibilityRole="link" accessibilityLabel={emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword} hitSlop={8}
-            onPress={() => { if (emailReset || emailResetLink) { setMode('reset'); setError(''); setPassword(''); } else router.push({ pathname: '/help', params: { topic: 'password' } }); }}>
-            <Txt variant="caption" center style={{ marginTop: 10, paddingVertical: 6, color: palette.olive, fontFamily: face.semibold }}>{emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword}</Txt>
-          </Press>}
-          {mode === 'in' && phoneGate === 'ready' && <Press accessibilityRole="link" accessibilityLabel={c.phone_recovery_open} hitSlop={8} onPress={() => { setMode('phone'); setError(''); setPassword(''); }}>
-            <Txt variant="caption" center style={{ paddingVertical: 6, color: palette.olive, fontFamily: face.semibold }}>{c.phone_recovery_open}</Txt>
-          </Press>}
-          {mode === 'in' && !!phoneNote && <Txt variant="caption" center style={{ paddingVertical: 6 }}>{phoneNote}</Txt>}
-          {mode === 'in' && phoneGate === 'failed' && <Button title={c.retry} variant="ghost" disabled={busy} reason={c.wait_busy}
-            onPress={() => { setPhoneCapsFailed(false); setPhoneCapsTry(n => n + 1); }} />}
-          </>}
-          </>}
-        </Card>
-        <HelpLinks privacy={!(mode === 'up' && registration === 'open')} />{/* sign-up links privacy beside its consent box */}
+      {content}
+      <View style={{ marginTop: 20 }}>
+        <HelpLinks privacy={!(mode === 'up' && registration === 'open')}
+          support={!(mode === 'up' && registration === 'closed') && !((mode === 'in' || mode === 'up') && authBlocked)} />
         <InstallLink />
-      </Animated.View>
+      </View>
     </Screen>
   </KeyboardAvoidingView>;
+  if (mode === 'phone') return <PhoneRecovery gate={phoneGate} onBack={() => { setMode('in'); setError(''); }}
+    onDone={text => { setMode('in'); setPassword(''); setError(''); setNotice(text); }} layout={(content, action) => renderScreen(<>{content}{action}</>)} />;
+  if (mode === 'reset') return renderScreen(<>
+    <Txt variant="display" header style={{ marginBottom: 4 }}>{c.resetTitle}</Txt>
+    <Txt variant="caption" style={{ marginBottom: 12 }}>{emailResetLink ? (resetSent ? c.resetLinkSent : c.resetLinkBody) : resetSent ? c.resetSent : c.resetBody}</Txt>
+    <Field label={c.identifier} value={phone} onChangeText={next => { setPhone(next); setResetSent(false); setCode(''); }} autoComplete="username"
+      maxLength={254} disabled={busy} onSubmitEditing={resetSent ? undefined : submit} />
+    {resetSent && <Appear>
+      <Field label={emailResetLink ? c.emailLinkProof : c.emailCodeLabel} value={code}
+        onChangeText={next => setCode(emailResetLink ? next.trim() : codeInput(next))} keyboardType={emailResetLink ? "default" : "number-pad"}
+        autoCorrect={false} autoComplete={emailResetLink ? undefined : "one-time-code"} maxLength={emailResetLink ? 32 : 6} disabled={busy} returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()} />
+      <Field label={c.newPassword} inputRef={passwordRef} value={password} onChangeText={setPassword} hint={c.passwordMinimum} secureTextEntry
+        maxLength={100} disabled={busy} autoComplete="new-password" onSubmitEditing={submit} />
+    </Appear>}
+    <ErrorText>{error}</ErrorText>
+    <Button title={resetSent ? c.resetSave : c.resetSend} icon={resetSent ? 'key-outline' : 'mail-outline'} onPress={submit} loading={busy} />
+    {resetSent && <Button title={c.emailResend} variant="ghost" disabled={busy} reason={c.wait_busy} onPress={() => { setResetSent(false); setCode(''); }} />}
+    <Press accessibilityRole="link" accessibilityLabel={c.resetNoEmail} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => router.push({ pathname: '/help', params: { topic: 'password' } })}>
+      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.resetNoEmail}</Txt>
+    </Press>
+    <Press accessibilityRole="link" accessibilityLabel={c.backToSignIn} style={{ minHeight: 44, justifyContent: 'center' }}
+      onPress={() => { setMode('in'); setError(''); setPassword(''); setCode(''); setResetSent(false); }}>
+      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.backToSignIn}</Txt>
+    </Press>
+  </>);
+  const primary = mode === 'up' && registration === 'failed' ? <Button title={c.retry} onPress={() => { setRegistration(null); setPolicyTry(n => n + 1); }} />
+    : authBlocked || mode === 'up' && registration === 'closed' ? supportButton : undefined;
+  return renderScreen(<>
+    <Choices tabs="underline" label={c.authMode} items={[{ key: 'in', label: c.signIn }, { key: 'up', label: c.signUp }]} value={mode}
+      onChange={next => { setMode(next); setError(''); }} />
+    <View style={{ height: 10 }} />
+    {mode === 'up' && registration === null ? <Loading />
+    : mode === 'up' && registration === 'failed' ? <ErrorText>{c.err_registration_check}</ErrorText>
+    : mode === 'up' && registration === 'closed' ? <Txt style={{ marginBottom: 12 }}>{c.err_registration_closed}</Txt>
+    : <>
+    {mode === 'up' && <Appear>
+      <Field label={c.name} value={name} onChangeText={setName} autoComplete="name" maxLength={60} disabled={busy}
+        returnKeyType="next" onSubmitEditing={() => emailRef.current?.focus()} />
+      <Field label={c.recoveryEmailOptional} inputRef={emailRef} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" maxLength={254} disabled={busy}
+        returnKeyType="next" onSubmitEditing={() => phoneRef.current?.focus()} />
+    </Appear>}
+    <Field label={mode === 'in' ? c.identifier : c.phone} inputRef={phoneRef} value={phone} onChangeText={setPhone}
+      placeholder={mode === 'up' ? c.phoneHint : undefined} keyboardType={mode === 'up' ? 'phone-pad' : 'default'}
+      autoComplete={mode === 'up' ? 'tel' : 'username'} maxLength={254} disabled={busy}
+      returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()} />
+    <Field label={c.password} inputRef={passwordRef} value={password} onChangeText={setPassword} hint={mode === 'up' ? c.passwordMinimum : undefined} secureTextEntry maxLength={100} disabled={busy}
+      autoComplete={mode === 'in' ? 'password' : 'new-password'} onSubmitEditing={submit} />
+    {mode === 'up' && <Appear>
+      {!profileSignup && <>
+        <Txt variant="label" style={{ marginBottom: 7 }}>{c.iAm}</Txt>
+        <Choices items={[{ key: 'customer', label: c.customer }, { key: 'driver', label: c.driver }]} value={role} onChange={setRole} disabled={busy} />
+      </>}
+      {!profileSignup && role === 'driver' && <Appear>
+        <Txt variant="label" style={{ marginVertical: 7 }}>{c.vehicle}</Txt>
+        <Choices items={vehicles.map(v => ({ key: v, label: c[v] }))} value={vehicle} onChange={setVehicle} disabled={busy} />
+        {vehicle !== 'bicycle' && <View style={{ marginTop: 12 }}>
+          <Field label={c.plate} value={plate} onChangeText={setPlate} placeholder={c.plateHint} maxLength={12} disabled={busy} />
+        </View>}
+      </Appear>}
+      <View style={{ height: 8 }} />
+      <Check checked={consent} onChange={setConsent} label={c.consent} disabled={busy} />
+      <Row gap={16} style={{ paddingStart: 32, flexWrap: 'wrap', marginBottom: 8 }}>
+        <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => Linking.openURL(privacyUrl(language))}><Txt variant="caption" style={{ color: palette.olive }}>{c.privacy}</Txt></Press>
+        <Press accessibilityRole="link" accessibilityLabel={c.terms} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => Linking.openURL(TERMS_URL)}><Txt variant="caption" style={{ color: palette.olive }}>{c.terms}</Txt></Press>
+      </Row>
+    </Appear>}
+    {mode === 'in' && !!notice && <Txt variant="caption" center style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 8 }}>{notice}</Txt>}
+    <ErrorText>{error}</ErrorText>
+    {submitButton}
+    {entraConfigured && <Button title={entraPrepareFailed ? c.entraRetry : c.entraSignIn} variant="ghost"
+      disabled={busy || (!entraRequest && !entraPrepareFailed)} reason={c.wait_busy}
+      onPress={entraPrepareFailed ? () => { setError(''); setEntraPrepareFailed(false); setEntraTry(n => n + 1); } : entraSignIn} />}
+    {mode === 'in' && <Press accessibilityRole="link" accessibilityLabel={emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword} style={{ minHeight: 44, justifyContent: 'center' }}
+      onPress={() => { if (emailReset || emailResetLink) { setMode('reset'); setError(''); setPassword(''); } else router.push({ pathname: '/help', params: { topic: 'password' } }); }}>
+      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword}</Txt>
+    </Press>}
+    {mode === 'in' && phoneGate === 'ready' && <Press accessibilityRole="link" accessibilityLabel={c.phone_recovery_open} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => { setMode('phone'); setError(''); setPassword(''); }}>
+      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.phone_recovery_open}</Txt>
+    </Press>}
+    {mode === 'in' && !!phoneNote && <Txt variant="caption" style={{ paddingVertical: 6 }}>{phoneNote}</Txt>}
+    {mode === 'in' && phoneGate === 'failed' && <Button title={c.retry} variant="ghost" disabled={busy} reason={c.wait_busy}
+      onPress={() => { setPhoneCapsFailed(false); setPhoneCapsTry(n => n + 1); }} />}
+    </>}
+  </>, primary);
 }

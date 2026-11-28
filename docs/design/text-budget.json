@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15505,
+    "copyWords": 15493,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -8,7 +8,12 @@
     "src/admin-assign.tsx": {
       "explanations": 8,
       "words": 147,
-      "reasons": 2
+      "reasons": 1
+    },
+    "src/admin-layout.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
     },
     "src/app/_layout.tsx": {
       "explanations": 5,
@@ -46,9 +51,9 @@
       "reasons": 0
     },
     "src/app/admin/cash.tsx": {
-      "explanations": 21,
-      "words": 511,
-      "reasons": 11
+      "explanations": 23,
+      "words": 542,
+      "reasons": 8
     },
     "src/app/admin/index.tsx": {
       "explanations": 3,
@@ -81,8 +86,8 @@
       "reasons": 0
     },
     "src/app/admin/support.tsx": {
-      "explanations": 4,
-      "words": 88,
+      "explanations": 3,
+      "words": 67,
       "reasons": 0
     },
     "src/app/admin/users.tsx": {
@@ -91,13 +96,13 @@
       "reasons": 7
     },
     "src/app/auth.tsx": {
-      "explanations": 13,
-      "words": 264,
+      "explanations": 12,
+      "words": 253,
       "reasons": 4
     },
     "src/app/book.tsx": {
       "explanations": 43,
-      "words": 915,
+      "words": 908,
       "reasons": 3
     },
     "src/app/driver/_layout.tsx": {
@@ -111,14 +116,14 @@
       "reasons": 0
     },
     "src/app/driver/earnings.tsx": {
-      "explanations": 6,
-      "words": 119,
-      "reasons": 2
+      "explanations": 5,
+      "words": 106,
+      "reasons": 0
     },
     "src/app/driver/index.tsx": {
-      "explanations": 27,
-      "words": 504,
-      "reasons": 1
+      "explanations": 26,
+      "words": 484,
+      "reasons": 0
     },
     "src/app/driver/trips.tsx": {
       "explanations": 1,
@@ -146,13 +151,13 @@
       "reasons": 1
     },
     "src/app/merchant/index.tsx": {
-      "explanations": 9,
-      "words": 136,
+      "explanations": 8,
+      "words": 122,
       "reasons": 1
     },
     "src/app/merchant/order/[id].tsx": {
-      "explanations": 9,
-      "words": 154,
+      "explanations": 8,
+      "words": 145,
       "reasons": 2
     },
     "src/app/merchant/shop.tsx": {
@@ -161,8 +166,8 @@
       "reasons": 0
     },
     "src/app/order/[id].tsx": {
-      "explanations": 97,
-      "words": 2111,
+      "explanations": 94,
+      "words": 2070,
       "reasons": 16
     },
     "src/app/profile.tsx": {
@@ -187,12 +192,12 @@
     },
     "src/app/shop/[id].tsx": {
       "explanations": 2,
-      "words": 55,
+      "words": 47,
       "reasons": 0
     },
     "src/app/shop/cart.tsx": {
       "explanations": 11,
-      "words": 225,
+      "words": 216,
       "reasons": 1
     },
     "src/app/shop/index.tsx": {
@@ -213,6 +218,16 @@
     "src/app/welcome.tsx": {
       "explanations": 1,
       "words": 25,
+      "reasons": 0
+    },
+    "src/captain-disclosure.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
+    "src/captain-next-stop.tsx": {
+      "explanations": 0,
+      "words": 0,
       "reasons": 0
     },
     "src/custody.tsx": {
@@ -238,7 +253,7 @@
     "src/driver-presence-card.tsx": {
       "explanations": 11,
       "words": 483,
-      "reasons": 3
+      "reasons": 1
     },
     "src/driver-support-card.tsx": {
       "explanations": 2,
@@ -376,8 +391,8 @@
       "reasons": 0
     },
     "src/shop-ui.tsx": {
-      "explanations": 16,
-      "words": 291,
+      "explanations": 17,
+      "words": 309,
       "reasons": 4
     },
     "src/theme-context.tsx": {
@@ -391,6 +406,11 @@
       "reasons": 0
     },
     "src/ui.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
+    "src/announcements.tsx": {
       "explanations": 0,
       "words": 0,
       "reasons": 0

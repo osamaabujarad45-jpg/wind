@@ -17,6 +17,7 @@ import { city, orderCode } from '../model';
 import { statusText } from '../copy';
 import type { OfflineSummary } from '../offline-summary';
 import { ThemeProvider, useTheme } from '../theme-context';
+import { AnnouncementRegion } from '../announcements';
 
 SplashScreen.preventAutoHideAsync();
 // Native builds embed the heading fonts (expo-font plugin in app.json); the web loads them separately.
@@ -29,6 +30,7 @@ if (Platform.OS === 'web') Font.loadAsync({
 
 export default function RootLayout() {
   return <SessionProvider><ThemeProvider>
+    <AnnouncementRegion />
     <ThemedStatusBar />
     <DriverWorkProvider><Routes /></DriverWorkProvider>
     <IntroOverlay />

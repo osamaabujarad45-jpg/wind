@@ -1,8 +1,8 @@
-import { Pressable } from 'react-native';
+import { Pressable, View } from 'react-native';
 import type { DriverLocationDiagnostics } from './driver-location-diagnostics';
 import { useFormat } from './parts';
 import { useTheme } from './theme-context';
-import { Card, Row, Txt, useCopy } from './ui';
+import { Row, Txt, useCopy } from './ui';
 
 // Presentation only: opening support cannot start tracking, request permission or send a location.
 // Collapsed by default: the facts are for a support call, not for the driver's everyday job list.
@@ -22,10 +22,10 @@ export function DriverSupportCard({ diagnostics, open, onToggle }: { diagnostics
     [c.locSupport_service, diagnostics.foregroundService === 'unknown' ? c.locSupport_serviceUnknown : c.locSupport_notApplicable],
     [c.locSupport_retry, retry],
   ];
-  return <Card>
+  return <View>
     <Row style={{ justifyContent: 'space-between', minHeight: 44 }}>
       {/* the title stays a heading for screen-reader navigation; only the action is the button */}
-      <Txt variant="title" header style={{ flex: 1 }}>{c.locSupport_title}</Txt>
+      <Txt variant="label" header style={{ flex: 1 }}>{c.locSupport_title}</Txt>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? c.locSupport_hide : c.locSupport_show}: ${c.locSupport_title}`}
         onPress={onToggle} hitSlop={13} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
         {/* label is ~18px tall; 13px slop each side brings the target to 44pt */}
@@ -33,5 +33,5 @@ export function DriverSupportCard({ diagnostics, open, onToggle }: { diagnostics
       </Pressable>
     </Row>
     {open && rows.map(([label, value]) => <Txt key={label} variant="body" style={{ marginTop: 8 }}>{label}: {value}</Txt>)}
-  </Card>;
+  </View>;
 }

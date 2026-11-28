@@ -9,6 +9,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pendingShopRequests } from '../server/domain/shop.ts';
+import { copy, statusText } from '../src/copy.ts';
 import { commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
@@ -16,6 +18,7 @@ process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 const dir = mkdtempSync(join(tmpdir(), 'wind-shop-flow-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,shop';
+process.env.WIND_PROFILE_SWITCHING = '0';
 delete process.env.WIND_SHOP_TOWN;
 delete process.env.OSRM_URL;
 const { persistence, shutdown, server, promote, shopSweep, remindOfficeJobs, recoverBlockReviews } = await import('../server/main.ts');
@@ -126,19 +129,32 @@ try {
   const inbox = await call('/merchant/orders', { token: owner.token });
   const mine = inbox.orders.find(o => o.id === order.id);
   assert.match(mine.shop.pickupCode, /^\d{4}$/);
+  const ownerMe = await call('/me', { token: owner.token });
+  assert.equal(ownerMe.accountProfile, undefined, 'the legacy shop inbox works with profile switching off');
+  const pendingRequests = () => persistence.atomic({ purpose: 'test' }, () => pendingShopRequests(persistence, owner.user.id));
+  assert.deepEqual(await pendingRequests(), { count: 1, newest: order.id }, 'the badge query finds the request on either backend without push registration');
   assert.equal(mine.handoverCode, null, 'the shop never sees the delivery code');
   assert.equal(mine.dropoffPoint, null, "the shop does not get the customer's address");
   const pickupCode = mine.shop.pickupCode;
 
+  await persistence.atomic({ purpose: 'test' }, async () => {
+    const saved = await persistence.one('SELECT licence_expires_at FROM merchants WHERE id = ?', merchantId);
+    await persistence.run('UPDATE merchants SET licence_expires_at = ? WHERE id = ?', Date.now() - 1, merchantId);
+    assert.deepEqual(await pendingShopRequests(persistence, owner.user.id), { count: 0, newest: null }, 'expiry hides the badge before the sweep');
+    await persistence.run('UPDATE merchants SET licence_expires_at = ? WHERE id = ?', saved.licence_expires_at, merchantId);
+  });
+
   const rejectClock = Date.now;
   try {
     Date.now = () => order.shop.acceptDeadline + 1;
+    assert.deepEqual(await pendingRequests(), { count: 0, newest: null });
     await err(`/merchant/orders/${order.id}/reject`, { token: owner.token, body: { reason: 'out_of_stock' } }, 409, 'accept_expired');
   } finally { Date.now = rejectClock; }
 
   // ---- accept and prepare (DLV-07, DLV-08); free cancel ends at acceptance (D-2) ----
   order = await call(`/merchant/orders/${order.id}/accept`, { token: owner.token, body: { prepMinutes: 30 } });
   assert.equal(order.shop.state, 'accepted');
+  assert.deepEqual(await pendingRequests(), { count: 0, newest: null });
   await err(`/orders/${order.id}/cancel`, { token: customer.token, body: {} }, 409, 'cancel_refused');
   await err(`/orders/${order.id}/shop/edit`, { token: customer.token, body: { lines: basket } }, 409, 'edit_closed');
   order = await call(`/merchant/orders/${order.id}/preparing`, { token: owner.token, body: {} });
@@ -424,6 +440,7 @@ try {
   await call(resolveReturn, { token: admin.token, body: { action: 'reattempt', reason: 'Customer approved another delivery time' } });
   await doorFailure('absent');
   await call(resolveReturn, { token: admin.token, body: { action: 'return', reason: 'Recipient absent' } });
+  assert.match((await call(`/orders/${officeId}`, { token: owner.token })).shop.returnCode, /^\d{4}$/);
   await call(resolveReturn, { token: admin.token, body: { action: 'confirm_office_return', carrier: 'captain', reason: 'Shop closed, brought to office' } });
   const trip = await one("SELECT amount_agorot FROM shop_ledger WHERE business_ref = ?", `shop-trip-${officeId}`);
   assert.equal(trip.amount_agorot, 4000, 'captain gets both attempts, the return and the office leg');
@@ -459,11 +476,20 @@ try {
 
   const carried = await shopInTransit();
   const carriedId = carried.id;
+  const { token: shared } = await call(`/orders/${carriedId}/share`, { token: customer.token, body: {} });
   const reviewPath = `/admin/orders/${carriedId}/block-review`;
   await call(`/admin/users/${captain.user.id}`, { token: admin.token, method: 'PATCH', body: { status: 'blocked', recovery: 'return' } });
   const carriedResolve = `/admin/orders/${carriedId}/resolve`;
   await err(carriedResolve, { token: admin.token,
     body: { action: 'confirm_office_return', carrier: 'staff', reason: 'Wrong carrier' } }, 409, 'cannot_resolve');
+  assert.equal(statusText(copy.en, await call(`/track/${shared}`)), copy.en.returning_shop);
+  await call(carriedResolve, { token: admin.token, body: { action: 'support_takeover', reason: 'Support collected the goods' } });
+  assert.equal(statusText(copy.en, await call(`/track/${shared}`)), copy.en.returning_support);
+  const afterTakeover = await call(`/orders/${carriedId}`, { token: owner.token });
+  assert.deepEqual([afterTakeover.status, afterTakeover.driverTrackingEnded, afterTakeover.shop.returnCode], ['returning', true, null]);
+  const afterTakeoverInbox = await call('/merchant/orders', { token: owner.token });
+  assert.equal(afterTakeoverInbox.orders.find(o => o.id === carriedId).shop.returnCode, null);
+  assert.match((await call(`/orders/${carriedId}`, { token: admin.token })).shop.returnCode, /^\d{4}$/, 'support retains its shop return-code view');
   const returned = await call(carriedResolve, { token: admin.token,
     body: { action: 'confirm_office_return', carrier: 'support', reason: 'Support delivered the recovered goods' } });
   assert.equal(returned.blockReview.tripPayCents, 1000, 'the block opens a one-leg review on both databases');

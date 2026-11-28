@@ -41,32 +41,13 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   assert.match(errorText, /useEffect\(\(\) => \{ if \(children && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(children\); \}, \[children\]\)/);
   assert.match(errorText, /accessibilityRole="alert"/);
   const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
-  assert.equal(screen.match(/accessibilityLabel=\{`\$\{c\.rideBoardingCode\} \$\{boardingPin\.split\(''\)\.join\(' '\)\}`\}/g)?.length, 1, 'the PIN shows once, and reads as separate digits');
+  assert.equal(screen.match(/<OrderCode digits=\{boardingPin\} label=\{c\.rideBoardingCode\}[^>]*selectable/g)?.length, 1, 'the PIN shows once and can be copied');
+  assert.match(screen, /const spoken = `\$\{label\} \$\{digits\.split\(''\)\.join\(' '\)\}`;[\s\S]*?<Text selectable[^>]*accessibilityLabel=\{spoken\}/,
+    'the selectable PIN reads as separate digits');
   assert.match(ui.slice(ui.indexOf('export function Txt'), ui.indexOf('// Section heading')), /<Text[^>]*accessibilityLabel=\{accessibilityLabel\}/);
 
-  // Exercise the actual effect with successive snapshots, including a first load, unchanged polls and another order.
-  const start = screen.indexOf('  useEffect(() => {', screen.indexOf('const announced = useRef'));
-  const end = screen.indexOf('  }, [order, me, c]);', start);
-  assert.ok(start >= 0 && end > start, 'order announcement effect exists');
-  const effect = new Function('order', 'me', 'c', 'announced', 'statusText', 'AccessibilityInfo', 'Platform',
-    screen.slice(start + '  useEffect(() => {'.length, end));
-  const announced = { current: null }, spoken = [];
-  const reader = { announceForAccessibility: text => spoken.push(text) };
-  const customer = { user: { id: 1, role: 'customer' } }, driver = { user: { id: 2, role: 'driver' } };
-  const run = (order, viewer = customer) => effect(order, viewer, copy.en, announced, (_c, o, mine) => `${o.status}:${mine}`, reader, { OS: 'android' });
-  const order = { id: 1, status: 'assigned', driverId: 2, destinationChange: null };
-  run(order); run({ ...order });
-  assert.deepEqual(spoken, [], 'first load and unchanged polls stay silent');
-  run({ ...order, status: 'at_pickup' });
-  assert.deepEqual(spoken, ['at_pickup:false'], 'a changed status uses the customer text');
-  const proposed = { ...order, status: 'at_pickup', destinationChange: { id: 'p1' } };
-  run(proposed); run({ ...proposed });
-  assert.deepEqual(spoken, ['at_pickup:false', copy.en.destinationWaiting], 'a proposal is announced once');
-  run({ ...proposed, id: 2 });
-  assert.equal(spoken.length, 2, 'a new order starts silently, even with a proposal');
-  run({ ...proposed, id: 2 }, driver);
-  run({ ...proposed, id: 2, status: 'in_transit', destinationChange: { id: 'p2' } }, driver);
-  assert.equal(spoken[2], `in_transit:true ${copy.en.destinationDriverRequest}`, 'driver status and proposal speak together');
+  // Status and receipt effects are exercised with the permanent root in order-announcements.test.mjs.
+  assert.match(screen, /useOrderAnnouncements\(polled, me\?\.user, c\)/);
 }
 
 // The map is hidden as a sibling, not an ancestor of the search overlay.
@@ -107,6 +88,13 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   assert.match(catalogue, /setEditing\(current => current === editing \? null : current\)/); // a late save closes only its own form
   assert.match(catalogue, /available=\{data\.items\.find\(.*editing\.item\?\.id\)\?\.available\}/); // use the current catalogue snapshot
   assert.match(catalogue, /priceAgorot, byWeight, available: item \? available : true,/); // include stock for older servers
+  const apply = readFileSync(new URL('../src/app/merchant/index.tsx', import.meta.url), 'utf8').split('function Apply(')[1];
+  assert.ok(apply.indexOf('title={c.merchantApply}') > apply.indexOf('label={c.merchantExpiry}'), 'the shop application is submitted below its licence fields, not from a pinned footer');
+  assert.doesNotMatch(apply, /<Screen footer=/);
+  // Siblings that share a key are not an error to React: it keeps a stale copy on every update (a shop approval card piled up,
+  // 28 Nov). Each part of an order screen keys its reset on the order with its own name in front.
+  for (const file of ['../src/app/order/[id].tsx', '../src/app/merchant/order/[id].tsx', '../src/shop-ui.tsx', '../src/app/track/[token].tsx'])
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), 'utf8'), /key=\{(order\??\.id|id)\}/, `${file}: a bare order id as a key collides with a sibling`);
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   assert.match(map, /document\.documentElement\.lang = config\.language === 'ar' \? 'ar' : 'en'/);
   const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
@@ -123,19 +111,18 @@ for (const [input, expected] of [
   let slots = [], cursor = 0, first = true;
   const calls = []; let c = copy.en, language = 'en', linkMode = false, profileLinkMode = false, inboxConfirmed = false;
   const react = {
+    cloneElement: (node, props) => ({ ...node, props: { ...node.props, ...props } }),
     useState(value) { const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value };
       return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useEffect(fn) { if (first) fn(); },
   };
-  const ui = Object.fromEntries(['Appear', 'Avatar', 'Badge', 'Button', 'Card', 'Check', 'Choices', 'ErrorText', 'Field', 'Header', 'Loading', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name]));
+  const ui = Object.fromEntries(['Appear', 'Avatar', 'BoundedFooter', 'Button', 'Check', 'Choices', 'ErrorText', 'Field', 'Header', 'Loading', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name]));
   const user = { id: 1, name: 'Test', email: 'test@example.com', emailVerifiedAt: null, createdAt: 0 };
-  const fade = { duration: () => ({ delay: () => ({}) }) };
   const modules = {
     react, 'react/jsx-runtime': { Fragment: 'Fragment', jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: {}, Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View' },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {} },
-    '../motion': { default: { View: 'Animated.View' }, FadeInDown: fade, FadeInUp: fade, useReducedMotion: () => false },
     '../api': { apiSessionRevision: () => 0, api: async (path, body) => {
       calls.push({ path, body });
       if (path === '/auth/options') return { registrationOpen: true, emailReset: !linkMode, ...(linkMode && { emailResetLinkProof: true }) };
@@ -161,7 +148,7 @@ for (const [input, expected] of [
   const find = (node, predicate) => {
     if (!node || typeof node !== 'object') return;
     if (predicate(node)) return node;
-    for (const child of [node.props?.children].flat(Infinity)) { const found = find(child, predicate); if (found) return found; }
+    for (const child of [node.props?.children, node.props?.footer].flat(Infinity)) { const found = find(child, predicate); if (found) return found; }
   };
   const field = tree => find(tree, node => node.type === 'Field' && node.props.label === c.emailCodeLabel)?.props;
   const button = (tree, title) => find(tree, node => node.type === 'Button' && node.props.title === title)?.props;
@@ -206,9 +193,12 @@ for (const [input, expected] of [
 
   slots = []; cursor = 0;
   const Profile = load('profile');
-  const emailCard = find(Profile(), node => typeof node.type === 'function' && node.type.name === 'EmailCard').type;
+  const profile = Profile();
+  assert.equal(profile.type, 'PhoneCard');
+  const emailCard = profile.props.layout(() => null);
+  assert.equal(emailCard.type.name, 'EmailCard');
   slots = [];
-  const renderEmail = () => { cursor = 0; return emailCard(); };
+  const renderEmail = () => { cursor = 0; return emailCard.type(emailCard.props); };
   exercise(renderEmail);
   const prove = async () => {
     find(renderEmail(), node => node.type === 'Field' && node.props.label === c.currentPassword).props.onChangeText('Synthetic-password-123');
@@ -251,7 +241,7 @@ for (const [input, expected] of [
       const confirmation = calls.find(call => call.path === '/me/email/link/confirm');
       assert.equal(confirmation.body.mailboxProof, 'A'.repeat(32));
       assert.equal(confirmation.body.current, 'Synthetic-password-123');
-      assert.ok(find(renderEmail(), node => node.type === 'Badge' && node.props.label === c.verified));
+      assert.ok(find(renderEmail(), node => node.type === 'Txt' && node.props.children === c.verified));
     }
   });
 

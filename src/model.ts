@@ -236,7 +236,7 @@ export type Order = {
     driverId: number; assignmentEpoch: number; decision: { granted: boolean; km: number; reason: string; paidCents: number; decidedBy: number; decidedAt: number } | null };
   assignmentEpoch?: number; // negotiated live tracking
   blockReview?: { dueAt: number; tripPayCents: number; decidedAt: number | null; cleared: boolean | null; paidCents: number | null; blockedBy: number }; // DRV-17, admin only
-  safetyHold: boolean; safetyReport: { status: 'open' | 'resolved'; kind: SafetyKind; resolution: string | null } | null;
+  safetyHold: boolean; safetyReport: { status: 'open' | 'resolved'; kind: SafetyKind; resolution: string | null; filedAt?: number } | null;
   proofVersion?: number; // assigned Captain's proof version after a safety hold resolves
   createdAt: number; updatedAt: number;
   assignedAt?: number | null; pickedUpAt?: number | null; completedAt?: number | null; // status timeline
@@ -525,10 +525,10 @@ export type Merchant = {
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;
   qtyMilli: number; unitAgorot: number; estimateAgorot: number; finalAgorot: number | null; removed: boolean; substituteFor: number | null };
 export type ShopChange = { id: number; lineId: number; kind: 'weight' | 'substitution'; nameAr: string; nameEn: string;
-  fromAgorot: number; toAgorot: number; goodsAfterAgorot: number; expiresAt: number; extended: boolean };
+  fromAgorot: number; toAgorot: number; goodsAfterAgorot: number; expiresAt: number; extended: boolean; extensionMinutes?: number };
 export type ShopView = {
   merchantId: number; merchantName: string; merchantPoint: Point | null; state: MerchantState | null;
-  acceptDeadline: number; acceptExtended: boolean; prepMinutes: number | null; acceptedAt: number | null; readyAt: number | null; handedOverAt: number | null;
+  acceptDeadline: number; acceptExtended: boolean; shopAcceptUntil?: number; acceptExtensionMinutes?: number; prepMinutes: number | null; acceptedAt: number | null; readyAt: number | null; handedOverAt: number | null;
   goodsEstimateAgorot: number; goodsCapAgorot: number; goodsAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
   /** What the captain collects at the door now: goods so far plus both fees. */
   cashAgorot: number;

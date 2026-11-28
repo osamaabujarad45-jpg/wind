@@ -217,6 +217,8 @@ await call(`/merchant/orders/${shopConsent.id}/preparing`, baker.token, {});
 const consentView = await call(`/orders/${shopConsent.id}`, baker.token);
 await call(`/merchant/orders/${shopConsent.id}/lines/${consentView.shop.lines.find(l => l.itemId === cheese.id).id}`, baker.token, { weightGrams: 550 });
 await call(`/merchant/orders/${shopConsent.id}/lines/${consentView.shop.lines.find(l => l.itemId === kaak.id).id}`, baker.token, { substituteItemId: labneh.id, qtyMilli: 1000 });
+// Keep both language captures inside the consent window, as with the pending accept capture below.
+db.prepare("UPDATE shop_changes SET expires_at = ? WHERE order_id = ? AND status = 'pending'").run(Date.now() + 3_600_000, shopConsent.id);
 const shopNew = await shopOrder(omar, [{ itemId: kaak.id, qtyMilli: 6000, policy: 'remove' }, { itemId: labneh.id, qtyMilli: 1000, policy: 'ask_first' }]);
 // The accept screen hides its controls once the five minutes are up; give this order an hour so its capture shows them.
 db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 3_600_000, shopNew.id);
@@ -288,6 +290,7 @@ const screens = [
   { id: 'book-parcel', group: 'Customer', name: 'Book a parcel', route: '/book?service=parcel', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-ride', group: 'Customer', name: 'Book a ride', route: '/book?service=ride', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-calculating', group: 'Customer', name: 'Book a ride · price being calculated (Request disabled, reason shown)', route: '/book?service=ride&from=ramallah&to=nablus', file: 'src/app/book.tsx', role: 'customer', state: 'calculating' },
+  { id: 'book-pin', group: 'Customer', name: 'Book a parcel · confirm pickup pin', route: '/book?service=parcel&from=ramallah&to=nablus', file: 'src/app/book.tsx', role: 'customer', state: 'pin' },
   { id: 'book-freight', group: 'Customer', name: 'Book a load', route: '/book?service=freight', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-again', group: 'Customer', name: 'Order again (form copied from a delivered order)', route: `/book?again=${completed.id}`, file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-send-another', group: 'Customer', name: 'Send another parcel (pickup copied, new recipient)', route: `/book?again=${proofRecovery.id}&keep=pickup`, file: 'src/app/book.tsx', role: 'customer' },
@@ -300,7 +303,8 @@ const screens = [
   { id: 'order-done', group: 'Customer', name: 'Order · delivered', route: `/order/${completed.id}`, file: 'src/app/order/[id].tsx', role: 'customer' },
   { id: 'receipt', group: 'Customer', name: 'Receipt', route: `/receipt/${completed.id}`, file: 'src/app/receipt/[id].tsx', role: 'customer' },
   { id: 'account', group: 'Customer', name: 'Account', route: '/account', file: 'src/parts.tsx (AccountScreen)', role: 'customer' },
-  { id: 'account-night', group: 'Customer', name: 'Account · Night theme (Appearance: Automatic stays Day for customers)', route: '/account', file: 'src/parts.tsx (ThemeCard)', role: 'customer', theme: 'night' },
+  { id: 'profiles', group: 'Customer', name: 'Profile switcher · a captain application is under review', route: '/profiles', file: 'src/app/profiles.tsx', role: 'customer', state: 'profiles' },
+  { id: 'account-night', group: 'Customer', name: 'Account · Night theme (Appearance: Automatic stays Day for customers)', route: '/account', file: 'src/parts.tsx (ThemeRow)', role: 'customer', theme: 'night', clicks: ['themeTitle'] },
   { id: 'orders-night', group: 'Customer', name: 'My orders · Night theme', route: '/orders', file: 'src/app/(customer)/orders.tsx', role: 'customer', theme: 'night' },
   { id: 'profile', group: 'Customer', name: 'Edit profile', route: '/profile', file: 'src/app/profile.tsx', role: 'customer' },
   { id: 'profile-phone-ready', group: 'Customer', name: 'Edit profile · phone verification available (synthetic reply, Verify live)', route: '/profile', file: 'src/phone-card.tsx', role: 'customer', state: 'phone-ready' },
@@ -316,6 +320,7 @@ const screens = [
   { id: 'merchant-new-order', group: 'Merchant', name: 'Merchant · accept with preparation minutes or decline with a reason', route: `/merchant/order/${shopNew.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
   { id: 'merchant-preparing', group: 'Merchant', name: 'Merchant · preparing: weights, substitutes and the packing record', route: `/merchant/order/${shopReady.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
   { id: 'merchant-catalogue', group: 'Merchant', name: 'Merchant · items, prices and out-of-stock switch', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant' },
+  { id: 'merchant-settings', group: 'Merchant', name: 'Merchant · shop status, hours and balance', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx, src/merchant-settings.tsx', role: 'merchant', shopProfile: true },
   { id: 'admin-shops', group: 'Admin', name: 'Shops · orders that need attention, terms, licence, payouts', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
   { id: 'driver-pending', group: 'Driver', name: 'Awaiting approval', route: '/driver', file: 'src/app/driver/index.tsx', role: 'pending' },
   { id: 'driver-jobs', group: 'Driver', name: 'Jobs', route: '/driver', file: 'src/app/driver/index.tsx', role: 'driver' },
@@ -330,7 +335,7 @@ const screens = [
   { id: 'driver-jobs-night', group: 'Driver', name: 'Jobs · Night theme', route: '/driver', file: 'src/app/driver/index.tsx', role: 'driver', theme: 'night' },
   { id: 'driver-order-night', group: 'Driver', name: 'Active trip · Night theme', route: `/order/${inTransit.id}`, file: 'src/app/order/[id].tsx', role: 'driver', theme: 'night' },
   { id: 'driver-earnings-night', group: 'Driver', name: 'Earnings · Night theme', route: '/driver/earnings', file: 'src/app/driver/earnings.tsx', role: 'driver', theme: 'night' },
-  { id: 'driver-account-night', group: 'Driver', name: 'Account · Night theme (Appearance: Automatic, Day, Night)', route: '/driver/account', file: 'src/parts.tsx (ThemeCard)', role: 'driver', theme: 'night' },
+  { id: 'driver-account-night', group: 'Driver', name: 'Account · Night theme (Appearance: Automatic, Day, Night)', route: '/driver/account', file: 'src/parts.tsx (ThemeRow)', role: 'driver', theme: 'night', clicks: ['themeTitle'] },
   { id: 'driver-offer-range', group: 'Driver', name: 'Jobs · offer price outside the band (Send offer disabled, band shown)', route: '/driver', file: 'src/app/driver/index.tsx', role: 'freshDriver', state: 'offer-range' },
 
   { id: 'support', group: 'Customer', name: 'Message Wind support (in-app conversation)', route: '/support', file: 'src/app/support.tsx', role: 'customer' },
@@ -360,8 +365,9 @@ async function waitForMaps(targetPage, where = 'map') {
     await frame.waitForFunction(() => {
       const m = window.windMap;
       if (!m?.loaded()) return false;
-      // A finished order shows its two stops without a route: require the line only when the app sent one.
-      return !(window.windState?.road?.length >= 2) || m.getSource('road')?.serialize()?.data?.geometry?.type === 'LineString';
+      // A finished order shows its two stops without a route: require the line only when the app sent one, to a route map
+      // (a map placing a pin draws no route).
+      return window.windState?.mode !== 'route' || !(window.windState?.road?.length >= 2) || m.getSource('road')?.serialize()?.data?.geometry?.type === 'LineString';
     }, null, { timeout: 12_000 }).catch(() => { throw new Error(`${where}: the app sent a route but the line never drew`); });
   }
   if (targetPage.frames().some(f => f.url().includes('/map.html'))) await targetPage.waitForTimeout(450);
@@ -390,6 +396,33 @@ async function mapsReady(page, where) {
       .catch(() => { throw new Error(`${where}: map tiles failed or changed after they were checked`); });
 }
 
+// Only the selected offer has decision controls. Check each offer on the board, then restore the capture's first offer.
+async function unavailableJobAccepts(page, c) {
+  const decisions = '[data-testid^="captain-job-decision-"]';
+  const choices = '[data-testid^="captain-job-choice-"]';
+  const initialChoice = page.locator(choices).first();
+  await page.locator(decisions).or(initialChoice).first().waitFor();
+  if (!await page.locator(decisions).count()) await initialChoice.getByRole('button').click();
+  const first = await page.locator(decisions).getAttribute('data-testid');
+  const ids = await page.locator(choices).evaluateAll(rows => rows.map(row => row.getAttribute('data-testid')));
+  const check = async () => {
+    for (const accept of await page.getByRole('button', { name: c.accept, exact: true, includeHidden: true }).all())
+      assert.equal(await accept.isDisabled(), true, 'a blocked job must never expose enabled Accept');
+  };
+  await check();
+  for (const id of ids) {
+    await page.getByTestId(id).getByRole('button').click();
+    await page.getByTestId(id.replace('choice-', 'decision-')).waitFor();
+    await check();
+  }
+  if (ids.length) await page.getByTestId(first.replace('decision-', 'choice-')).getByRole('button').click();
+  await page.getByTestId(first).waitFor();
+  await page.locator(decisions).evaluate(element => {
+    for (let parent = element.parentElement; parent; parent = parent.parentElement)
+      if (parent.scrollTop) parent.scrollTop = 0;
+  });
+}
+
 for (const language of ['ar', 'en']) {
   mkdirSync(join(outDir, language), { recursive: true });
   for (const screen of screens) {
@@ -410,6 +443,18 @@ for (const language of ['ar', 'en']) {
       cart: screen.id === 'shop-cart' ? exampleCart : null });
     const page = await context.newPage();
     const base = `http://localhost:${WEB_PORT}`;
+    if (screen.shopProfile) {
+      // The main screenshot fixture still exercises legacy merchant access. This view uses the same
+      // seeded merchant and endpoints with the Shop profile presented to the app.
+      await page.route(url => url.pathname === '/api/me', async route => {
+        const response = await route.fetch();
+        const me = await response.json();
+        await route.fulfill({ response, json: { ...me, accountProfile: {
+          mode: 'shop', revision: 1, role: 'customer', captain: null, captainOnline: false, workInHand: false,
+          shop: { id: bakery.id, name: bakery.name, state: 'active' },
+        } } });
+      });
+    }
 
     if (screen.holdSession) {
       // Capture the startup frame with a pending session request. The app itself does not wait to show it.
@@ -428,14 +473,33 @@ for (const language of ['ar', 'en']) {
     await page.goto(base + screen.route, { waitUntil: 'load' });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => console.log(`no network idle on ${screen.route}, capturing anyway`)); // a live screen holds a long-poll open
     await page.waitForTimeout(screen.motion ? 2600 : 1200); // allow the first data and map render
-    if (screen.tap) { await page.getByText(screen.tap, { exact: true }).first().click(); await page.waitForTimeout(900); } // literal text, e.g. a seeded name
+    if (screen.tap) {
+      // The inbox button announces the seeded name, waiting state and preview together.
+      await page.getByRole('button', { name: new RegExp(`^${screen.tap}(?:\\.|$)`) }).click();
+      await page.getByRole('heading').filter({ hasText: screen.tap }).waitFor();
+    }
     // A collapsed map sheet keeps its body off screen and inert (since 209c4ca4), so open it before using a control in it.
     if (screen.expand) { await page.getByRole('button', { name: copy[language].sheetExpand, exact: true }).first().click(); await page.waitForTimeout(700); }
     for (const click of screen.clicks ?? []) {
-      await page.getByText(copy[language][click], { exact: true }).first().click();
+      const label = copy[language][click];
+      if (click === 'signUp' || screen.id === 'sign-up' && click === 'driver')
+        await page.getByRole('radio', { name: label, exact: true }).click();
+      else await page.getByText(label, { exact: true }).first().click();
       await page.waitForTimeout(700);
     }
     if (screen.motion) await page.waitForTimeout(900); // mid-ripple
+    const words = copy[language];
+    if (screen.id === 'shop-consent') {
+      assert.equal(await page.getByRole('button', { name: words.shopApprove, exact: true }).isEnabled(), true);
+      assert.equal(await page.getByRole('button', { name: words.shopDecline, exact: true }).isEnabled(), true);
+      // The label states the server's interval, with the number kept left to right between invisible marks.
+      await page.getByRole('button', { name: new RegExp(`^${words.shopAddMinutes.replace('{n}', '\\W*\\d+\\W*')}$`) }).waitFor();
+    }
+    if (screen.id === 'merchant-settings') {
+      await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
+      await page.getByRole('button', { name: words.merchantSaveHours, exact: true }).waitFor();
+      await page.getByText(words.merchantBalance, { exact: true }).waitFor();
+    }
     await waitForMaps(page, `${screen.id} ${language}`);
     // Full-screen map+sheet screens stay at one phone viewport (as on the device); card/form screens grow to their full scroll height.
     const fullScreenMap = screen.id === 'home' || await page.evaluate(() => [...document.querySelectorAll('iframe[title="map"]')]
@@ -448,11 +512,30 @@ for (const language of ['ar', 'en']) {
     const file = join(outDir, language, `${screen.id}.png`);
     await page.screenshot({ path: file });
     shots.push({ ...screen, language, file });
+    if (screen.id === 'merchant-new-order') {
+      await page.getByRole('button', { name: words.merchantAccept, exact: true }).waitFor();
+      const decline = page.getByRole('button', { name: words.merchantReject, exact: true });
+      await decline.click();
+      assert.equal(await decline.isEnabled(), false, 'the decline form requires an explicit reason');
+      await page.getByRole('radio', { name: words.merchantReject_out_of_stock, exact: true }).click();
+      assert.equal(await decline.isEnabled(), true);
+    }
+    if (screen.id === 'merchant-preparing') {
+      const ready = page.getByRole('button', { name: words.merchantReady, exact: true });
+      await page.getByRole('radio', { name: words.merchantOpenBag.replace('{n}', '1'), exact: true }).click();
+      assert.equal(await ready.isEnabled(), false, 'an empty open bag cannot be marked ready');
+      const item = page.getByRole('checkbox', { name: new RegExp(language === 'ar' ? bread.nameAr : bread.nameEn) });
+      await item.click();
+      assert.equal(await item.getAttribute('aria-checked'), 'true');
+      assert.equal(await ready.isEnabled(), true, 'the packing record unlocks the pinned ready action');
+    }
     if (screen.id === 'shop-cart') {
-      const words = copy[language];
       const note = 'Synthetic shop delivery, green door';
       await page.getByLabel(words.shopLandmark, { exact: true }).fill(note);
-      await page.getByRole('button', { name: words.shopPinSet, exact: true }).click();
+      const pin = page.getByRole('button', { name: words.shopPinSet, exact: true });
+      assert.equal(await pin.count(), 1, 'the pinned action is the only way to set the missing pin');
+      assert.equal(await pin.isEnabled(), true, 'the pinned action can open the map before checkout');
+      await pin.click();
       await page.getByRole('button', { name: words.confirmPin, exact: true }).click();
       const sends = [];
       await page.route(/\/api\/orders(?:\?.*)?$/, async route => {
@@ -460,7 +543,7 @@ for (const language of ['ar', 'en']) {
         sends.push(route.request().postData());
         return sends.length === 1 ? route.abort() : route.continue();
       });
-      await page.getByRole('button', { name: words.shopPlace.split('{r}')[0].trim() }).click();
+      await page.getByRole('button', { name: words.shopPlace, exact: true }).click();
       await page.getByText(words.bookingPending, { exact: true }).waitFor();
       const persisted = await page.evaluate(() => Object.entries(localStorage));
       assert.ok(persisted.some(([key]) => key.startsWith('wind.recovery.v1.') && key.endsWith('.shop-checkout')));
@@ -490,18 +573,21 @@ for (const language of ['ar', 'en']) {
       assert.ok(bottoms.length > 0 && bottoms.every(b => b < viewport.height - 80), `${language}: no tab sits in a bottom bar`);
     }
     if (screen.id === 'driver-jobs') {
-      await page.getByRole('button', { name: copy[language].activeOrder, exact: true }).waitFor();
-      assert.equal(await page.getByRole('button', { name: copy[language].accept, exact: true }).count() > 0, true);
-      for (const button of await page.getByRole('button', { name: copy[language].accept, exact: true }).all()) assert.equal(await button.isDisabled(), true);
+      const t = copy[language];
+      await page.getByRole('button', { name: t.activeOrder, exact: true }).waitFor();
+      await page.getByText(t.noChangeDriver, { exact: true }).waitFor();
+      await unavailableJobAccepts(page, t);
     }
     if (screen.id === 'driver-idle') {
       assert.equal(await page.getByRole('button', { name: copy[language].locationOff, exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: copy[language].sharingLocation, exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: copy[language].activeOrder, exact: true }).count(), 0);
-      assert.equal(await page.getByRole('button', { name: copy[language].accept, exact: true }).count() > 0, true);
-      // Offline (Go online not pressed): no surface accepts a job, and each card says how to take one.
-      for (const button of await page.getByRole('button', { name: copy[language].accept, exact: true }).all()) assert.equal(await button.isDisabled(), true);
-      assert.ok(await page.getByText(copy[language].accept_go_online, { exact: true }).count() > 0);
+      const t = copy[language];
+      assert.equal(await page.getByText(t.locationOff, { exact: true }).count(), 0);
+      assert.equal(await page.getByText(t.sharingLocation, { exact: true }).count(), 0);
+      await page.getByRole('button', { name: t.presence_go_online, exact: true }).waitFor();
+      await page.getByText(t.accept_go_online, { exact: true }).waitFor();
+      await unavailableJobAccepts(page, t);
     }
     // A closed sheet's body is inert: includeHidden keeps this "never offered to a customer" check from passing for that reason alone.
     if (screen.id === 'order-parcel-live')
@@ -576,15 +662,19 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
     if (request.method() === 'POST' && request.url().endsWith('/api/location')) { publications++; lastLocation = request.postDataJSON(); }
   });
   await page.goto(`http://localhost:${WEB_PORT}/driver`, { waitUntil: 'networkidle' });
-  // Skip the destination chips (role radio), which carry the same city names (SPEC-driver-destination.md).
-  const offer = (from, to) => page.locator(`xpath=//*[normalize-space(text())="${from}" and not(ancestor-or-self::*[@role="radio"])]`)
-    .locator(`xpath=ancestor::div[.//*[@role="button" and @aria-label="${copy.ar.accept}"]][1]`)
-    .filter({ has: page.getByText(to, { exact: true }) }).getByRole('button', { name: copy.ar.accept, exact: true });
-  await offer('رام الله', 'البيرة').waitFor();
+  const acceptJob = page.getByRole('button', { name: copy.ar.accept, exact: true });
+  async function selectJob(id) {
+    const decision = page.getByTestId(`captain-job-decision-${id}`);
+    const select = page.getByTestId(`captain-job-choice-${id}`).getByRole('button');
+    await decision.or(select).waitFor();
+    if (await select.count()) await select.click();
+    await decision.waitFor();
+  }
+  await selectJob(testOrder.id);
   assert.equal(await page.evaluate(() => window.trackingCheck.active.size), 0);
   assert.equal(publications, 0);
   assert.equal(await page.getByRole('button', { name: copy.ar.sharingLocation, exact: true }).count(), 0);
-  await offer('رام الله', 'البيرة').click();
+  await acceptJob.click();
   await page.waitForURL(`**/order/${testOrder.id}`);
   await page.waitForFunction(() => window.trackingCheck.active.size === 1, null, { timeout: 3000 });
   await page.getByRole('button', { name: copy.ar.advance_assigned, exact: true }).waitFor(); // the captain's own step…
@@ -670,7 +760,7 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   assert.equal(await page.getByText(copy.ar.shareHint, { exact: true }).count(), 0); // the customer's share card is not the captain's
   await page.getByRole('button', { name: 'رجوع', exact: true }).click();
   await page.getByRole('button', { name: copy.ar.activeOrder, exact: true }).waitFor();
-  for (const button of await page.getByRole('button', { name: copy.ar.accept, exact: true }).all()) assert.equal(await button.isDisabled(), true);
+  await unavailableJobAccepts(page, copy.ar);
   await page.getByRole('button', { name: copy.ar.activeOrder, exact: true }).click();
   await page.getByRole('textbox', { name: copy.ar.codeFromCustomer, exact: true }).fill(testOrder.handoverCode);
   await page.getByRole('button', { name: copy.ar.advance_in_transit, exact: true }).click();
@@ -682,8 +772,8 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   await page.waitForTimeout(200);
   assert.equal(publications, stoppedPublications); // a late GPS callback cannot publish after completion
   await page.getByRole('button', { name: 'رجوع', exact: true }).click();
-  await offer('البيرة', 'طولكرم').waitFor();
-  assert.equal(await offer('البيرة', 'طولكرم').isDisabled(), false);
+  await selectJob(searching.id);
+  assert.equal(await acceptJob.isEnabled(), true);
   assert.equal(await page.getByRole('button', { name: copy.ar.sharingLocation, exact: true }).count(), 0);
   // An order screen holds a long-poll open, so network idle may never come; the click below waits for Accept itself.
   // As from a job notification: the order opens with its sheet closed, and Accept must be reachable without opening it.
@@ -713,7 +803,7 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   } finally { delete process.env.WIND_DRIVER_PRESENCE; } // back to the fixture's presence-on mode, even after a failed check
 }
 // ---------- 4b. interactive states: a held quote and an offer price outside its band ----------
-if (!only || only.some(id => id === 'book-calculating' || id === 'driver-offer-range')) {
+if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || id === 'driver-offer-range')) {
   const base = `http://localhost:${WEB_PORT}`;
   const stateShot = async (screen, language, token, { setup, run }) => {
     const context = await browser.newContext({ viewport: phone, deviceScaleFactor: 2, locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
@@ -740,13 +830,14 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'driver-offer-r
     await context.close();
   };
   const calculating = screens.find(s => s.id === 'book-calculating');
+  const bookingPin = screens.find(s => s.id === 'book-pin');
   const offerRange = screens.find(s => s.id === 'driver-offer-range');
   // A smart-priced ride no driver has taken yet, and a fresh approved driver with no custody, so the offer form opens.
   // Its own rider: Omar already has a ride open, and one rider holds one active ride. Seeded only when that shot runs.
-  let fresh;
+  let fresh, rangedJob;
   if (offerRange) {
     const rider = await register('0599000013', 'رهف عمر');
-    await smartOrder(rider, { service: 'ride', option: '1', pickupCity: 'ramallah', dropoffCity: 'bireh', pickupNote: 'دوار المنارة', dropoffNote: 'البلدية', detail: '' });
+    rangedJob = await smartOrder(rider, { service: 'ride', option: '1', pickupCity: 'ramallah', dropoffCity: 'bireh', pickupNote: 'دوار المنارة', dropoffNote: 'البلدية', detail: '' });
     fresh = await register('0599000011', 'سائق اختبار', { role: 'driver', vehicle: 'car' });
     await call(`/admin/users/${fresh.user.id}/approve`, boss.token, {});
   }
@@ -754,12 +845,33 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'driver-offer-r
     // The quote request is held for 9 s, so the footer shows the calculating reason and a disabled Request.
     if (calculating) await stateShot(calculating, language, layla.token, {
       setup: page => page.route(/\/api\/price(?:\?|$)/, async route => { await new Promise(r => setTimeout(r, 9000)); await route.continue(); }),
+      run: async page => {
+        const t = copy[language];
+        await page.getByText(t.quote_calculating, { exact: true }).waitFor();
+        assert.equal(await page.getByRole('button', { name: t.request, exact: true }).isDisabled(), true);
+      },
+    });
+    if (bookingPin) await stateShot(bookingPin, language, layla.token, {
+      run: async page => {
+        const t = copy[language];
+        await page.getByRole('button', { name: new RegExp(`^${t.pickup}: `) }).click();
+        await page.getByRole('button', { name: t.setOnMap, exact: true }).click();
+        await page.getByRole('button', { name: t.confirmPickupSpot, exact: true }).click({ trial: true });
+      },
     });
     if (offerRange) await stateShot(offerRange, language, fresh.token, {
       run: async page => {
-        await page.getByRole('button', { name: copy[language].offerPrice, exact: true }).first().click();
-        await page.getByLabel(`${copy[language].offerPrice} (₪)`).first().fill('5');
-        await page.mouse.wheel(0, 420); // bring the send button and its reason into view
+        const t = copy[language];
+        const decision = page.getByTestId(`captain-job-decision-${rangedJob.id}`);
+        const choice = page.getByTestId(`captain-job-choice-${rangedJob.id}`).getByRole('button');
+        await decision.or(choice).waitFor();
+        if (await choice.count()) await choice.click();
+        await decision.getByRole('button', { name: t.offerPrice, exact: true }).click();
+        await decision.getByLabel(`${t.offerPrice} (₪)`).fill('5');
+        const range = decision.getByText(t.offerRange.split('{lo}')[0], { exact: false });
+        await range.scrollIntoViewIfNeeded();
+        await range.waitFor();
+        assert.equal(await page.getByRole('button', { name: t.sendOffer.replace('{p}', '').trim(), exact: true }).isDisabled(), true);
       },
     });
   }
@@ -772,7 +884,7 @@ const readyCaps = { available: true, enabled: true, provider: 'ooredoo_communica
   supportedMobilePrefixes: ['56', '59'], legacyLoginPreserved: true };
 const selfView = challenges => ({ identityRevision: 1, legacyPhone: '0599000001', profile: null,
   mappings: [{ canonical_group: '+970599000001', routing_e164: '+970599000001', state: 'reviewed', version: 1, country_context: 'PS' }], challenges, capabilities: readyCaps });
-const phoneShot = async (screen, language, token, { setup, run }) => {
+const scenarioShot = async (screen, language, token, { setup, run, tall = false }) => {
   const context = await browser.newContext({ viewport: phone, deviceScaleFactor: 2, locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
   await context.addInitScript(({ token, language }) => {
     if (sessionStorage.getItem('seeded')) return;
@@ -788,7 +900,7 @@ const phoneShot = async (screen, language, token, { setup, run }) => {
   await page.goto(`http://localhost:${WEB_PORT}${screen.route}`, { waitUntil: 'load' });
   await page.waitForTimeout(2500); // intro + first data load
   await run(page);
-  await page.setViewportSize({ width: phone.width, height: 1300 }); // the card sits low on the profile and sign-in pages
+  if (tall) await page.setViewportSize({ width: phone.width, height: 1040 }); // include the verification instructions and the footer
   await page.waitForTimeout(600);
   mkdirSync(join(outDir, language), { recursive: true });
   const file = join(outDir, language, `${screen.id}.png`);
@@ -798,19 +910,42 @@ const phoneShot = async (screen, language, token, { setup, run }) => {
 };
 for (const language of ['ar', 'en']) {
   const t = copy[language];
+  const profiles = pickScreen('profiles');
+  if (profiles) await scenarioShot(profiles, language, layla.token, {
+    setup: async page => {
+      await page.route(url => url.pathname === '/api/me', async route => {
+        const response = await route.fetch();
+        const me = await response.json();
+        await route.fulfill({ response, json: { ...me, accountProfile: {
+          mode: 'personal', revision: 1, role: 'customer', captainOnline: false, workInHand: false,
+          captain: { state: 'under_review', available: false }, shop: null,
+        } } });
+      });
+    },
+    run: async page => {
+      await page.getByRole('button', { name: `${t.profilePersonal}: ${t.profileInUse}`, exact: true }).waitFor();
+      const captain = page.getByRole('button', { name: `${t.profileCaptain}: ${t.profileState_under_review}`, exact: true });
+      assert.equal(await captain.getAttribute('aria-expanded'), 'false');
+      await captain.click();
+      assert.equal(await captain.getAttribute('aria-expanded'), 'true');
+    },
+  });
   const ready = pickScreen('profile-phone-ready');
-  if (ready) await phoneShot(ready, language, layla.token, {
+  if (ready) await scenarioShot(ready, language, layla.token, {
     setup: async page => {
       await page.route('**/api/phone/capabilities', route => route.fulfill({ json: readyCaps }));
       await page.route('**/api/me/phone', route => route.fulfill({ json: selfView([]) }));
     },
-    run: async () => {},
+    run: async page => {
+      await page.getByRole('button', { name: t.phone_verify_send, exact: true, disabled: false }).waitFor();
+    },
   });
   const code = pickScreen('profile-phone-code');
   if (code) {
     let challenges = [];
     const challengeId = '00000000-0000-4000-8000-0000000000c1';
-    await phoneShot(code, language, layla.token, {
+    await scenarioShot(code, language, layla.token, {
+      tall: true,
       setup: async page => {
         await page.route('**/api/phone/capabilities', route => route.fulfill({ json: readyCaps }));
         await page.route('**/api/me/phone', route => route.fulfill({ json: selfView(challenges) }));
@@ -827,7 +962,8 @@ for (const language of ['ar', 'en']) {
     });
   }
   const change = pickScreen('profile-phone-change');
-  if (change) await phoneShot(change, language, layla.token, {
+  if (change) await scenarioShot(change, language, layla.token, {
+    tall: true,
     setup: async page => {
       await page.route('**/api/phone/capabilities', route => route.fulfill({ json: readyCaps }));
       await page.route('**/api/me/phone', route => route.fulfill({ json: selfView([]) }));
@@ -838,7 +974,7 @@ for (const language of ['ar', 'en']) {
     },
   });
   const recovery = pickScreen('sign-in-phone-recovery');
-  if (recovery) await phoneShot(recovery, language, null, {
+  if (recovery) await scenarioShot(recovery, language, null, {
     setup: async page => {
       await page.route('**/api/phone/capabilities', route => route.fulfill({ json: readyCaps }));
       await page.route('**/api/auth/phone/recovery/challenges', route => route.fulfill({ json: { challengeId: '00000000-0000-4000-8000-0000000000d1',
@@ -852,7 +988,7 @@ for (const language of ['ar', 'en']) {
     },
   });
 }
-// ---------- 4c. 360 px and large text: the presence card must not overflow, clip or push Go online out of reach ----------
+// ---------- 4c. Narrow phones and large text: Go online stays in reach ----------
 // Captures go to .screens/narrow (not docs/screens). Font scale multiplies every text node's computed size, which approximates
 // the OS text setting on web; it does not prove a device's font-scale behaviour.
 if (!only || only.some(id => id.startsWith('driver-'))) {
@@ -862,8 +998,8 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   // A fresh approved driver: the idle driver above logs out in an earlier step, which revokes its session.
   const narrowDriver = await register('0599000012', 'سمير نصار', { role: 'driver', vehicle: 'car' });
   await call(`/admin/users/${narrowDriver.user.id}/approve`, boss.token, {});
-  for (const language of ['ar', 'en']) for (const scale of [1, 1.3]) {
-    const context = await browser.newContext({ viewport: { width: 360, height: 780 }, deviceScaleFactor: 2,
+  for (const language of ['ar', 'en']) for (const [width, scale] of [[360, 1], [360, 1.3], [320, 2], [390, 1]]) {
+    const context = await browser.newContext({ viewport: { width, height: 780 }, deviceScaleFactor: 2,
       locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
     await context.addInitScript(({ token, language }) => {
       if (sessionStorage.getItem('seeded')) return;
@@ -889,20 +1025,24 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
       await page.waitForTimeout(400);
     }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    assert.ok(overflow <= 0, `${language} at 360px scale ${scale}: horizontal overflow ${overflow}px`);
+    assert.ok(overflow <= 0, `${language} at ${width}px scale ${scale}: horizontal overflow ${overflow}px`);
     // A button whose label wraps is clipped by its fixed height: every visible button in the view must fit its own text.
     const clipped = await page.evaluate(() => [...document.querySelectorAll('[role="button"]')]
       .filter(b => b.getBoundingClientRect().bottom > 0 && b.getBoundingClientRect().top < innerHeight)
       .filter(b => b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
       .map(b => b.textContent.trim()));
-    assert.deepEqual(clipped, [], `${language} at 360px scale ${scale}: clipped buttons`);
+    assert.deepEqual(clipped, [], `${language} at ${width}px scale ${scale}: clipped buttons`);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true, 'reduced motion is active');
-    const goOnline = await page.getByRole('button', { name: copy[language].presence_go_online, exact: true }).boundingBox();
-    assert.ok(goOnline && goOnline.x >= 0 && goOnline.x + goOnline.width <= 360, `${language} scale ${scale}: Go online inside 360px: ${JSON.stringify(goOnline)}`);
-    await page.screenshot({ path: join(narrowDir, `driver-idle-${language}-${scale === 1 ? '100' : '130'}.png`) });
+    const goOnline = page.getByRole('button', { name: copy[language].presence_go_online, exact: true });
+    const box = await goOnline.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 780,
+      `${language} scale ${scale}: Go online inside ${width}px: ${JSON.stringify(box)}`);
+    await goOnline.click({ trial: true });
+    const suffix = width === 360 ? `${Math.round(scale * 100)}` : `${width}-${Math.round(scale * 100)}`;
+    await page.screenshot({ path: join(narrowDir, `driver-idle-${language}-${suffix}.png`) });
     await context.close();
   }
-  console.log('Driver presence at 360 px, 100% and 130% text: no horizontal overflow, Go online reachable, reduced motion active');
+  console.log('Driver presence at 320, 360, and 390 px with up to 200% text: no horizontal overflow, Go online reachable, reduced motion active');
 }
 // ---------- 4d. Personal home address and sheet controls at 200% text ----------
 if (!only || only.includes('personal-home-narrow')) {
@@ -983,7 +1123,7 @@ if (!only || only.includes('personal-home-narrow')) {
     await page.route(url => url.pathname === '/api/orders', route => route.request().method() === 'POST'
       ? route.fulfill({ status: 409, json: { error: 'price_changed' } }) : route.fallback());
     const sent = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders');
-    await page.getByRole('button', { name: t.shopPlace.split('{r}')[0].trim() }).click();
+    await page.getByRole('button', { name: t.shopPlace, exact: true }).click();
     const body = (await sent).postDataJSON();
     assert.equal(body.dropoffCity, 'tulkarm');
     assert.deepEqual(body.dropoffPoint, pin, 'checkout carries the exact Home pin');
@@ -1005,18 +1145,20 @@ if (!only || only.includes('booking-narrow')) {
   const waiting = await smartOrder(narrowRider, { service: 'ride', option: '1', pickupCity: 'bireh', dropoffCity: 'tulkarm',
     pickupNote: 'مكتبة الجامعة', dropoffNote: 'مدخل السوق' });
   const views = [
-    { id: 'book-parcel', path: `/book?service=parcel&${route}`, ready: t => new RegExp(t.request) },
-    { id: 'book-ride', path: `/book?service=ride&${route}`, ready: t => new RegExp(t.request) },
-    { id: 'book-freight', path: `/book?service=freight&${route}`, ready: t => new RegExp(t.request) },
+    { id: 'book-parcel', path: `/book?service=parcel&${route}`, ready: t => t.pickupNote },
+    { id: 'book-ride', path: `/book?service=ride&${route}`, ready: t => t.pickupNote_ride },
+    { id: 'book-freight', path: `/book?service=freight&${route}`, ready: t => t.pickupNote },
     { id: 'order-searching', path: `/order/${waiting.id}`, who: narrowRider, ready: t => t.cancelOrder },
-    { id: 'book-parcel-form', path: `/book?service=parcel&${route}`, ready: t => new RegExp(t.scheduleRequest), open: t => [t.sheetExpand, t.later] },
-    { id: 'book-ride-form', path: `/book?service=ride&${route}`, ready: t => new RegExp(t.scheduleRequest), open: t => [t.sheetExpand, t.later] },
-    { id: 'book-freight-form', path: `/book?service=freight&${route}`, ready: t => new RegExp(t.scheduleRequest), open: t => [t.sheetExpand, t.later] },
+    { id: 'book-parcel-form', path: `/book?service=parcel&${route}`, service: 'parcel', ready: t => t.scheduleRequest },
+    { id: 'book-ride-form', path: `/book?service=ride&${route}`, service: 'ride', ready: t => t.scheduleRequest },
+    { id: 'book-freight-form', path: `/book?service=freight&${route}`, service: 'freight', ready: t => t.scheduleRequest },
     { id: 'order-scheduled', path: `/order/${scheduled.id}`, ready: t => t.saveTime, open: t => [t.sheetExpand, t.changeTime] },
   ];
-  for (const language of ['ar', 'en']) for (const scale of [1, 1.3]) for (const view of views) {
-    const t = copy[language], where = `${view.id} ${language} at 360px scale ${scale}`;
-    const context = await browser.newContext({ viewport: { width: 360, height: 780 }, deviceScaleFactor: 2,
+  for (const language of ['ar', 'en']) for (const scale of [1, 1.3, 2]) for (const view of views) {
+    if (scale === 2 && !view.id.startsWith('book-')) continue;
+    const width = scale === 2 ? 320 : 360;
+    const t = copy[language], where = `${view.id} ${language} at ${width}px scale ${scale}`;
+    const context = await browser.newContext({ viewport: { width, height: 780 }, deviceScaleFactor: 2,
       locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
     await context.addInitScript(({ token, language }) => {
       if (sessionStorage.getItem('seeded')) return;
@@ -1030,6 +1172,17 @@ if (!only || only.includes('booking-narrow')) {
     // A live order holds a long-poll open, so network idle may never come; the ready-button wait below decides.
     await page.goto(`http://localhost:${WEB_PORT}${view.path}`, { waitUntil: 'load' });
     for (const name of view.open?.(t) ?? []) await page.getByRole('button', { name, exact: true }).or(page.getByRole('radio', { name, exact: true })).first().click();
+    if (view.service) {
+      await page.getByRole('button', { name: new RegExp(`^${t.whenTitle}:`) }).click();
+      await page.getByRole('radio', { name: t.later, exact: true }).click();
+      const textbox = name => page.getByRole('textbox', { name, exact: true });
+      await textbox(view.service === 'ride' ? t.pickupNote_ride : t.pickupNote).fill('مدخل المبنى');
+      await textbox(view.service === 'ride' ? t.dropoffNote_ride : t.dropoffNote).fill('الباب الرئيسي');
+      if (view.service !== 'ride') {
+        await textbox(t[`${view.service}Detail`]).fill('صندوق مغلق');
+        await page.getByRole('checkbox', { name: t.prohibitedConfirm, exact: true }).check();
+      }
+    }
     const ready = view.ready(t);
     const target = page.getByRole('button', typeof ready === 'string' ? { name: ready, exact: true } : { name: ready }).first();
     await target.waitFor({ timeout: 15000 }).catch(async error => { await page.screenshot({ path: join(narrowDir, `debug-${view.id}-${language}.png`) }); throw error; });
@@ -1048,8 +1201,17 @@ if (!only || only.includes('booking-narrow')) {
       }, scale);
       await page.waitForTimeout(400);
     }
+    if (view.id.startsWith('book-') && view.service) {
+      const terms = page.getByText(t.noChangeBook, { exact: true }).first();
+      await terms.scrollIntoViewIfNeeded();
+      assert.ok(await terms.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).some(hit => hit === el || el.contains(hit));
+      }), where + ': the cash terms can be read before reaching Request');
+      await target.scrollIntoViewIfNeeded();
+    }
     await mapsReady(page, where);
-    await page.screenshot({ path: join(narrowDir, `${view.id}-${language}-${scale === 1 ? '100' : '130'}.png`) });
+    await page.screenshot({ path: join(narrowDir, `${view.id}-${language}-${Math.round(scale * 100)}.png`) });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `${where}: horizontal overflow ${overflow}px`);
     const clipped = await page.evaluate(() => [...document.querySelectorAll('[role="button"]')]
@@ -1064,10 +1226,10 @@ if (!only || only.includes('booking-narrow')) {
       .map(b => b.textContent.trim()));
     assert.deepEqual(atEdge, [], `${where}: buttons past the screen gutter`);
     const box = await target.boundingBox();
-    assert.ok(box && box.x >= 0 && box.x + box.width <= 360, `${where}: main action inside 360px: ${JSON.stringify(box)}`);
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 780, `${where}: main action inside viewport: ${JSON.stringify(box)}`);
     await context.close();
   }
-  console.log('Booking at 360 px, 100% and 130% text, Arabic and English: no horizontal overflow, no clipped button, main action inside the screen');
+  console.log('Booking at 360 px (100% and 130% text) and 320 px (200% text), Arabic and English: no horizontal overflow, no clipped button, main action inside the screen');
 }
 await browser.close();
 await Promise.all([

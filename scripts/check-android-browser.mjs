@@ -110,7 +110,7 @@ try {
   checks.push('physical GPU renders web map and exact pickup picker');
   await page.getByRole('button', { name: c.sheetExpand, exact: true }).click();
   for (const [label, value] of [[c.pickupNote, 'Phone test pickup'], [c.dropoffNote, 'Phone test destination'], [c.parcelDetail, 'Documents']])
-    await page.getByLabel(label, { exact: true }).fill(value);
+    await page.getByRole('textbox', { name: label, exact: true }).fill(value);
   // Dismiss the keyboard before CDP clicks: a shifted visual viewport hits the sheet handle instead.
   await page.evaluate(() => document.activeElement?.blur());
   await page.waitForFunction(() => visualViewport.height >= innerHeight - 1 && Math.abs(visualViewport.offsetTop) < 1);

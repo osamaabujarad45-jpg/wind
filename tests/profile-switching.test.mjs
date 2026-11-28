@@ -34,7 +34,7 @@ legacy.exec(`ALTER TABLE sessions DROP COLUMN captain_offline_reason;
   ALTER TABLE sessions ADD COLUMN captain_offline_reason TEXT CHECK (captain_offline_reason IN ('idle','ride_due'));
   UPDATE sessions SET captain_offline_reason = 'idle' WHERE user_id = 72;`);
 legacy.close();
-const { server, persistence, promote, shopSweep, shutdown } = await import('../server/main.ts');
+const { server, persistence, promote, shopSweep, remindOfficeJobs, shutdown } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const realFetch = globalThis.fetch;
 const notifications = [];
@@ -52,8 +52,10 @@ globalThis.fetch = (url, init) => {
 };
 const pendingPushes = new Set();
 const detach = persistence.detached.bind(persistence);
+let deliveryGate;
 persistence.detached = work => {
-  const delivery = detach(work);
+  const wait = deliveryGate;
+  const delivery = detach(wait ? async () => { await wait; return work(); } : work);
   pendingPushes.add(delivery);
   void delivery.then(() => pendingPushes.delete(delivery), () => pendingPushes.delete(delivery));
   return delivery;
@@ -168,9 +170,23 @@ try {
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'remove' }], dropoffCity: 'tulkarm',
     dropoffPoint: { latitude: 32.315, longitude: 35.025 }, dropoffNote: 'Door', contact: '0599691033', requestId: randomUUID(),
     expectedGoodsAgorot: 3500, expectedDeliveryFeeAgorot: 1000, expectedServiceFeeAgorot: 200 };
+  const personalOwner = await login(2);
+  const profile = async token => (await call('/me', token)).accountProfile;
+  assert.equal(personalOwner.accountProfile.mode, 'personal');
+  assert.deepEqual(personalOwner.accountProfile.updates, { count: 0, ref: null });
   const shopOrder = await call('/orders', buyer, basket, 0);
+  const { updates } = await profile(personalOwner.token);
+  assert.equal(updates.count, 1, 'a new shop order counts before any push is registered or opened');
+  assert.match(updates.ref, /^[A-Za-z0-9_-]{24}$/);
+  const newShopNotice = `/session/notifications?ref=${updates.ref}`;
+  await call(newShopNotice, buyer, undefined, undefined, 404, 'not_found');
+  assert.deepEqual(await call(newShopNotice, personalOwner.token), { mode: 'shop', path: null });
+  assert.deepEqual((await switchTo(personalOwner.token, 'shop', 0)).updates, { count: 0, ref: null });
+  assert.deepEqual(await call(newShopNotice, personalOwner.token), { mode: 'shop', path: `/merchant/order/${shopOrder.id}` });
+  assert.deepEqual((await switchTo(personalOwner.token, 'personal', 1)).updates, updates, 'the unaccepted order still needs attention');
   const ownBasket = await call('/orders', application.token, { ...basket, requestId: randomUUID(),
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'ask_first' }] }, 0);
+  assert.equal((await profile(personalOwner.token)).updates.count, 2);
   assert.equal((await call('/me', phone)).accountProfile.shopOrdersOpen, 2);
   await call(`/orders/${ownBasket.id}/share`, application.token, {}, 0);
   const shopView = await call(`/orders/${ownBasket.id}`, phone);
@@ -181,12 +197,89 @@ try {
   await call(`/orders/${ownBasket.id}/dispute`, phone, { reason: 'Please review this order' }, 1, 403, 'forbidden');
   await call(`/admin/users/${application.user.id}/shop-review`, admin, { note: 'Reviewed buyer cash outcomes' });
   await call(`/merchant/orders/${shopOrder.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  assert.equal((await profile(personalOwner.token)).updates.count, 1);
+  await call(newShopNotice, personalOwner.token, undefined, undefined, 404, 'not_found');
   await call('/merchant/settings', phone, { paused: true }, 1);
   await call(`/merchant/orders/${ownBasket.id}/accept`, phone, { prepMinutes: 20 }, 1, 409, 'shop_paused');
   await call(`/merchant/orders/${shopOrder.id}/preparing`, phone, {}, 1);
   await call(`/merchant/orders/${shopOrder.id}/ready`, phone, { packages: [{ no: 1, sealed: true, lineIds: [] }] }, 1);
   await call('/merchant/settings', phone, { paused: false }, 1);
   await call(`/merchant/orders/${ownBasket.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  assert.deepEqual((await profile(personalOwner.token)).updates, { count: 0, ref: null });
+  // With push on the owner's Personal phone, the dot follows the order: one piece of work, gone when the work is.
+  const ownerPush = 'ExponentPushToken[qa-shop-owner-personal-01]', ownerDevice = randomUUID();
+  await call('/push/native/register', personalOwner.token, { expoPushToken: ownerPush, deviceId: ownerDevice, platform: 'android', lang: 'en' });
+  const dot = async () => { await settlePushes(); return (await profile(personalOwner.token)).updates.count; };
+  const twoLoaves = { lines: [{ itemId: item.id, qtyMilli: 2000, policy: 'ask_first' }], expectedGoodsAgorot: 7000 };
+  const watched = await call('/orders', buyer, { ...basket, requestId: randomUUID() }, 0);
+  assert.equal(await dot(), 1);
+  await call(`/orders/${watched.id}/shop/edit`, buyer, twoLoaves, 0);
+  assert.equal(await dot(), 1, 'an edited request is still one piece of waiting work');
+  const shopRows = new DatabaseSync(process.env.DB_PATH);
+  const dueAt = shopRows.prepare('SELECT accept_deadline FROM shop_orders WHERE order_id = ?').get(watched.id).accept_deadline;
+  shopRows.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() - 1, watched.id);
+  assert.equal(await dot(), 0, 'past its deadline, before the sweep, an edited request is no longer waiting');
+  shopRows.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(dueAt, watched.id);
+  const delayed = Promise.withResolvers();
+  const beforeEdit = notifications.length;
+  deliveryGate = delayed.promise;
+  try {
+    await call(`/orders/${watched.id}/shop/edit`, buyer, twoLoaves, 0);
+    assert.equal(notifications.length, beforeEdit, 'the edit push is queued');
+    await call(`/merchant/orders/${watched.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  } finally {
+    deliveryGate = undefined;
+    delayed.resolve();
+  }
+  const countAfterDelayedEdit = await dot();
+  assert.ok(notifications.slice(beforeEdit).some(message => message.to === ownerPush), 'the edit push still reaches the owner');
+  await call(`/merchant/orders/${watched.id}/preparing`, phone, {}, 1);
+  const asked = (await call(`/orders/${watched.id}`, phone)).shop.lines.find(line => !line.removed);
+  await call(`/merchant/orders/${watched.id}/lines/${asked.id}`, phone, { substituteItemId: item.id }, 1);
+  const consent = (await call(`/orders/${watched.id}`, buyer)).shop.change;
+  await call(`/orders/${watched.id}/shop/consent`, buyer, { changeId: consent.id, decision: 'approve' }, 0);
+  assert.equal(await dot(), 1, 'the buyer\'s answer on an accepted order is new work');
+  // Returned goods held at the office are work until the shop collects them.
+  shopRows.prepare("UPDATE orders SET status = 'returned' WHERE id = ?").run(watched.id);
+  shopRows.prepare("UPDATE shop_orders SET merchant_state = 'handed_over' WHERE order_id = ?").run(watched.id);
+  assert.equal(await dot(), 0, 'a return handed back at the shop leaves nothing waiting');
+  shopRows.prepare(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at)
+    VALUES ((SELECT id FROM users WHERE role = 'admin' LIMIT 1), ?, 'EXCEPTION_RESOLVED', '{"action":"confirm_return","handoff":"office"}', ?)`).run(watched.id, Date.now());
+  await call(`/admin/orders/${watched.id}/office`, admin, { action: 'received', note: 'Kept on the office shelf' });
+  assert.equal(await dot(), 1, 'goods waiting at the office light the dot');
+  const wallTime = Date.now;
+  const lastOfficePush = notifications.length;
+  let updatesAfterReminder, reminderRef;
+  try {
+    const later = wallTime() + 61 * 60_000;
+    Date.now = () => later; // first `office` reference expired, with the goods still on the shelf
+    assert.equal(await remindOfficeJobs(later + 24 * 3_600_000), 1);
+    await settlePushes();
+    const reminder = notifications.slice(lastOfficePush).find(message => message.to === ownerPush);
+    assert.ok(reminder, 'the reminder sent a new reference for the same goods');
+    reminderRef = new URL(reminder.data.url, 'http://localhost').searchParams.get('notice');
+    updatesAfterReminder = (await profile(personalOwner.token)).updates;
+  } finally {
+    Date.now = wallTime;
+  }
+  await call(`/admin/orders/${watched.id}/office`, admin, { action: 'collected' });
+  assert.equal(await dot(), 0, 'collected goods put it out');
+  shopRows.close();
+  assert.deepEqual({ countAfterDelayedEdit, updatesAfterReminder }, {
+    countAfterDelayedEdit: 0,
+    updatesAfterReminder: { count: 1, ref: reminderRef },
+  }, 'a queued edit cannot revive accepted work, and an older expired reference cannot mask the fresh reminder');
+  const dropped = await call('/orders', buyer, { ...basket, requestId: randomUUID() }, 0);
+  await call(`/orders/${dropped.id}/shop/edit`, buyer, twoLoaves, 0);
+  await settlePushes();
+  const before = notifications.length;
+  await call(`/orders/${dropped.id}/cancel`, buyer, {}, 0);
+  assert.equal(await dot(), 0, 'a cancelled request leaves no work dot');
+  const cancelled = notifications.slice(before).findLast(message => message.to === ownerPush);
+  assert.ok(cancelled, 'the cancellation reaches the Personal phone');
+  const cancelledRef = new URL(cancelled.data.url, 'http://localhost').searchParams.get('notice');
+  assert.equal((await call(`/session/notifications?ref=${cancelledRef}`, personalOwner.token)).mode, 'shop', 'the cancellation notification still opens');
+  await call('/push/native/unregister', personalOwner.token, { deviceId: ownerDevice });
   await call(`/merchant/orders/${ownBasket.id}/preparing`, phone, {}, 1);
   const consentToken = 'ExponentPushToken[qa-shop-consent-notices]';
   await call('/push/native/register', phone, { expoPushToken: consentToken, deviceId: randomUUID(), platform: 'android', lang: 'en' });
@@ -206,7 +299,7 @@ try {
   await call(consentPath, application.token, { changeId: firstConsent.changeId, decision: 'approve' }, 0);
   const nextConsent = await requestConsent();
   assert.notEqual(nextConsent.changeId, firstConsent.changeId);
-  assert.deepEqual((await call('/me', phone)).accountProfile.updates, { count: 0, ref: null });
+  assert.deepEqual((await call('/me', phone)).accountProfile.updates, { count: 1, ref: nextConsent.ref }, 'a new Personal notice counts before the link is opened');
   await call(firstConsent.path, phone, undefined, undefined, 404, 'not_found');
   assert.deepEqual(await call(nextConsent.path, phone), { mode: 'personal', path: null });
   await call(consentPath, application.token, { changeId: nextConsent.changeId, decision: 'approve' }, 0);

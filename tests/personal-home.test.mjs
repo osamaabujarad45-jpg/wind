@@ -29,15 +29,15 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
       useCallback: f => f,
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' }, StyleSheet: { create: x => x }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
+    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' }, StyleSheet: { create: x => x, hairlineWidth: 1 }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: () => {} },
     'react-native-safe-area-context': passthrough,
     '@expo/vector-icons': passthrough,
-    'src/ui.tsx': { ...Object.fromEntries(['Appear', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Txt'].map(name => [name, name])),
+    'src/ui.tsx': { ...Object.fromEntries(['Appear', 'BoundedFooter', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name])),
       iconSize: {}, headingFont: {}, haptic: { tap() {} }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]), useLines: n => n,
       useCopy: () => ({ c: load('src/copy.ts').copy.en, row: 'row', language: 'en', rtl: false }) },
     'src/theme-context.tsx': { useTheme: () => ({ palette: {} }), themedStyles: make => () => make({}, {}) },
-    'src/parts.tsx': { OrderRow: 'OrderRow', useOrders: () => ({ data: orders }), tripTitle: () => 'Route' },
+    'src/parts.tsx': { OrderRow: 'OrderRow', ServiceIcon: 'ServiceIcon', useOrders: () => ({ data: orders }), tripTitle: () => 'Route' },
     'src/api.ts': { useApi: path => ({ data: path === '/orders' ? orders : undefined }) },
     'src/session.tsx': { useSession: () => ({ me: { user: { id: 1, name: 'Layla' }, settings: {}, capabilities: { enabledServices: enabled } }, language: 'en', finishOnboarding: () => { continued++; } }) },
     'src/storage.ts': { storage: {
@@ -85,26 +85,28 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
 function nodes(tree) {
   if (Array.isArray(tree)) return tree.flatMap(nodes);
   if (!tree?.props) return [];
-  return [tree, ...nodes(tree.props.header), ...nodes(tree.props.children)];
+  return [tree, ...nodes(tree.props.header), ...nodes(tree.props.children), ...nodes(tree.props.footer)];
 }
 const home = '(customer)/index';
 const ordersTab = '(customer)/orders';
 const choices = tree => nodes(tree).filter(n => n.type === 'Choices' || n.type === 'FilterChips').map(n => n.props);
+const radios = tree => nodes(tree).filter(n => n.props.accessibilityRole === 'radio').map(n => n.props);
+const selected = tree => radios(tree).find(p => p.accessibilityState.checked)?.accessibilityLabel;
 const labels = tree => nodes(tree).map(n => n.props.accessibilityLabel);
 const visibleOrderIds = tree => nodes(tree).filter(n => n.type === 'OrderRow').map(n => n.props.order.id);
 
 test('Personal home remembers the chosen service across mounts and opens its booking flow', async () => {
   const h = harness();
-  const [services] = choices(await h.render(home));
-  assert.equal(services?.value, 'ride', 'Ride is the first available service');
+  const tree = await h.render(home);
+  assert.equal(selected(tree), 'Ride', 'Ride is the first available service');
   const completeWrite = h.holdWrites();
-  services.onChange('send');
-  assert.equal(choices(await h.render(home))[0].value, 'send', 'the tap changes the current input before storage completes');
+  radios(tree).find(p => p.accessibilityLabel === 'Send').onPress();
+  assert.equal(selected(await h.render(home)), 'Send', 'the tap changes the current input before storage completes');
   h.remount();
   await h.render(home); // this new mount starts its read while the last write is still pending
   completeWrite();
   const reopened = await h.render(home);
-  assert.equal(choices(reopened)[0]?.value, 'send');
+  assert.equal(selected(reopened), 'Send');
   nodes(reopened).find(n => n.props.accessibilityLabel === 'Where are you sending it?').props.onPress();
   assert.equal(h.pushes.at(-1).params.service, 'parcel');
 });
@@ -112,13 +114,13 @@ test('Personal home remembers the chosen service across mounts and opens its boo
 test('Personal home only shows enabled lines and sends freight through Send', async () => {
   const h = harness({ enabled: ['freight', 'shop'], initial: { 'wind.homeService': 'ride' } });
   const tree = await h.render(home);
-  assert.deepEqual(Array.from(choices(tree)[0]?.items ?? [], item => item.label), ['Send', 'Shop']);
-  assert.equal(choices(tree)[0].value, 'send');
+  assert.deepEqual(radios(tree).map(p => p.accessibilityLabel), ['Send', 'Shop']);
+  assert.equal(selected(tree), 'Send');
   assert.ok(!labels(tree).includes('Large load'));
   nodes(tree).find(n => n.props.accessibilityLabel === 'Where are you sending it?').props.onPress();
   assert.equal(h.pushes.at(-1).params.service, 'freight');
   const disabled = await harness({ enabled: [] }).render(home);
-  assert.deepEqual(choices(disabled), []);
+  assert.deepEqual(radios(disabled), []);
   assert.ok(!labels(disabled).includes('Where to?'));
   assert.ok(labels(tree).includes('Roads'), 'the Roads button has the visible label in its accessible name');
 });
@@ -130,8 +132,13 @@ test('Personal home puts a live ride first, then orders that need the customer',
   const ride = { ...trip, id: 1, service: 'ride', status: 'in_transit' };
   const search = { ...trip, id: 4, service: 'parcel', status: 'searching' };
   const later = { ...trip, id: 5, service: 'parcel', status: 'searching', scheduledFor: Date.now() + 3_600_000 };
-  assert.deepEqual(visibleOrderIds(await harness({ orders: [later, search, parcel, shop, ride] }).render(home)), [1, 2, 3, 4, 5]);
-  assert.deepEqual(visibleOrderIds(await harness({ orders: [parcel, shop] }).render(home)), [2, 3]);
+  const rowIds = tree => nodes(tree).filter(n => typeof n.type === 'function' && n.type.name === 'ActiveRow').map(n => n.props.order.id);
+  const first = await harness({ orders: [later, search, parcel, shop, ride] }).render(home);
+  assert.deepEqual(visibleOrderIds(first), [1], 'one active card leads');
+  assert.deepEqual(rowIds(first), [2, 3, 4, 5], 'secondary orders keep their priority in flat rows');
+  const second = await harness({ orders: [parcel, shop] }).render(home);
+  assert.deepEqual(visibleOrderIds(second), [2]);
+  assert.deepEqual(rowIds(second), [3]);
 });
 
 test('Orders filters current and past work by service, including old loads under Send', async () => {
@@ -141,6 +148,7 @@ test('Orders filters current and past work by service, including old loads under
   ] });
   const initial = await h.render(ordersTab);
   assert.deepEqual(visibleOrderIds(initial), [4, 3]);
+  assert.ok(nodes(initial).filter(n => n.type === 'OrderRow').every(n => n.props.grounded), 'the list uses grounded rows');
   choices(initial)[1].onChange('ride');
   const rides = await h.render(ordersTab);
   assert.deepEqual(visibleOrderIds(rides), [3]);
@@ -149,6 +157,17 @@ test('Orders filters current and past work by service, including old loads under
   assert.deepEqual(visibleOrderIds(past), [1]);
   choices(past)[1].onChange('send');
   assert.deepEqual(visibleOrderIds(await h.render(ordersTab)), [2]);
+});
+
+test('Empty current Orders offers Home in the footer and past history has no primary action', async () => {
+  const h = harness();
+  const current = await h.render(ordersTab);
+  assert.equal(current.props.footer.type, 'Button');
+  assert.equal(current.props.footer.props.title, 'Home');
+  current.props.footer.props.onPress();
+  assert.equal(h.pushes.at(-1), '/');
+  choices(current)[0].onChange('past');
+  assert.equal((await h.render(ordersTab)).props.footer, undefined);
 });
 
 test('Orders hides unavailable filters and keeps orders from disabled services reachable', async () => {

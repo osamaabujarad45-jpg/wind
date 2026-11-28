@@ -2,17 +2,19 @@ import { useRef, useState } from 'react';
 import { useSession } from '../../session';
 import { ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { AdminActions, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, ApiError, useApi } from '../../api';
 import { isolate, ltr, vehicles, type Role, type User, type Vehicle } from '../../model';
 import { useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import {
-  Appear, Badge, Button, Card, Choices, confirm, Empty, ErrorText, Field, fill, FilterChips, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy,
+  Button, Card, Choices, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy,
 } from '../../ui';
 import { useTheme } from '../../theme-context';
 
 export default function Users() {
-  const { palette, tones } = useTheme();
+  const { palette } = useTheme();
+  const columns = useAdminColumns();
   const { c, err } = useCopy();
   const { date, time } = useFormat();
   const { me } = useSession();
@@ -94,32 +96,39 @@ export default function Users() {
     <Header title={c.users} />
     <Field label={c.search} value={q} onChangeText={setQ} placeholder={c.usersSearch} />
     <View style={{ marginBottom: 12 }}>
-      <FilterChips items={(['all', 'customer', 'driver', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : c[key] }))} value={role} onChange={setRole} />
+      <AdminTabs label={c.users} items={(['all', 'customer', 'driver', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : c[key] }))} value={role} onChange={setRole} />
     </View>
     <ErrorText>{actionError || (error && err(error))}</ErrorText>
     {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="people-outline" title={c.noUsers} />
-      : data.map((user, i) => <Appear key={user.id} index={i}>
-        <Card>
-          <Press onPress={() => setOpenId(openId === user.id ? null : user.id)} accessibilityState={{ expanded: openId === user.id }}
-            accessibilityLabel={`${user.name}، ${c[user.role]}، ${c[user.status]}`}>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Txt variant="title">{user.name}</Txt>
-              <Txt variant="caption" selectable>{user.email || user.phone}</Txt>
-              {user.email && <Txt variant="caption" selectable>{user.phone}</Txt>}
-              <Txt variant="micro">{date(user.createdAt)}</Txt>
+      : data.map(user => <AdminLine key={user.id}>
+        <Press onPress={() => setOpenId(openId === user.id ? null : user.id)} accessibilityState={{ expanded: openId === user.id }}
+          accessibilityLabel={[user.name, user.phone && ltr(user.phone), c[user.role], c[user.status], user.vehicle && c[user.vehicle], user.permanentlyApprovedAt && c.permanentlyApproved].filter(Boolean).join('، ')}
+          style={{ minHeight: 44, justifyContent: 'center' }}>
+          <Row gap={12} style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
+            <View style={{ flex: 1, minWidth: 130 }}>
+              <Txt variant="title">{isolate(user.name)}</Txt>
+              <Txt variant="caption" selectable>{user.phone && ltr(user.phone)}</Txt>
             </View>
-            <Badge label={c[user.status]} tone={user.status === 'active' ? tones.olive : user.status === 'pending' ? tones.warn : tones.error} />
+            {columns && <Row gap={8} style={{ flex: 1, flexWrap: 'wrap' }}>
+              <Txt variant="label">{c[user.role]}</Txt>
+              {user.vehicle && <Txt variant="caption">{c[user.vehicle]}</Txt>}
+              {!!user.permanentlyApprovedAt && <Txt variant="caption">{c.permanentlyApproved}</Txt>}
+            </Row>}
+            <AdminStatus tone={user.status === 'active' ? 'good' : user.status === 'pending' ? 'wait' : 'error'}>{c[user.status]}</AdminStatus>
             <Ionicons name={openId === user.id ? 'chevron-up' : 'chevron-down'} size={18} color={palette.secondary} />
+            {!columns && <Row gap={8} style={{ width: '100%', flexWrap: 'wrap' }}>
+              <Txt variant="label">{c[user.role]}</Txt>
+              {user.vehicle && <Txt variant="caption">{c[user.vehicle]}</Txt>}
+              {!!user.permanentlyApprovedAt && <Txt variant="caption">{c.permanentlyApproved}</Txt>}
+            </Row>}
           </Row>
-          <Row gap={6} style={{ marginTop: 8, flexWrap: 'wrap' }}>
-            <Badge label={c[user.role]} tone={tones.blue} />
-            {user.vehicle && <Badge label={c[user.vehicle]} tone={tones.muted} />}
-            {user.plate && <Badge label={user.plate} tone={tones.muted} />}
-            {user.permanentlyApprovedAt && <Badge label={c.permanentlyApproved} tone={tones.olive} />}
-          </Row>
-          </Press>
-          {openId === user.id && <Txt variant="micro" style={{ marginTop: 8 }}>{c.phone}: {user.phoneVerifiedAt ? c.verified : c.unverified}{user.email ? ` · ${c.email}: ${user.emailVerifiedAt ? c.verified : c.unverified}` : ''}</Txt>}
+        </Press>
+          {openId === user.id && <View style={{ gap: 4 }}>
+            <Txt variant="caption">{c.phone} · {user.phoneVerifiedAt ? c.verified : c.unverified}</Txt>
+            {!!user.email && <Txt variant="caption" selectable>{ltr(user.email)} · {user.emailVerifiedAt ? c.verified : c.unverified}</Txt>}
+            {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
+            <Txt variant="micro">{date(user.createdAt)}</Txt>
+          </View>}
           {openId === user.id && user.role !== 'admin' && me?.capabilities?.emailVerification && user.email && user.emailVerifiedAt && <View style={{ marginTop: 12 }}>
             <Txt variant="label">{c.identityTitle}</Txt>
             {identity?.id === user.id && identity.confirmedAt
@@ -132,19 +141,19 @@ export default function Users() {
                   loading={busy === user.id} disabled={busy !== null || (identity?.id === user.id && identity.code.length !== 6)} reason={busy !== null ? c.wait_busy : c.code_six_digits} onPress={() => identityStep(user)} />
               </>}
           </View>}
-          {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ marginTop: 12, gap: 8 }}>
+          {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ gap: 8 }}>
             {/* only drivers wait on approval (server needActive); on a customer it was the loudest button doing nothing */}
-            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy}
+            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy}
               onPress={() => confirm(fill(c.approvalConfirm, { name: user.name }), () => action(user, '/approve', user.captainApproval
                 ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel)} />}
-            {openId === user.id && <><Row gap={8}>{/* a pending driver's Approve stays on the closed row; the rest opens with it */}
-              <View style={{ flex: 1 }}><Button title={c.editUser} variant="soft" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} /></View>
-              <View style={{ flex: 1 }}><Button title={user.status === 'blocked' ? c.unblock : c.block} variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
+            {openId === user.id && <><AdminActions>
+              <Button title={c.editUser} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
+              <Button title={user.status === 'blocked' ? c.unblock : c.block} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
                 onPress={() => user.status === 'blocked'
                   ? action(user, '', { status: !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt ? 'pending' : 'active' }, 'PATCH')
-                  : confirm(fill(c.blockConfirm, { name: user.name }), () => action(user, '', { status: 'blocked' }, 'PATCH'), c.block, c.cancel)} /></View>
-            </Row>
-            {editing?.id === user.id && <View>
+                  : confirm(fill(c.blockConfirm, { name: user.name }), () => action(user, '', { status: 'blocked' }, 'PATCH'), c.block, c.cancel)} />
+            </AdminActions>
+            {editing?.id === user.id && <Card style={{ marginBottom: 0 }}>
               <Field label={c.name} value={editing.name} onChangeText={name => setEditing({ ...editing, name })} maxLength={60} disabled={busy !== null} />
               <Field label={c.email} value={editing.email} onChangeText={email => setEditing({ ...editing, email })} keyboardType="email-address" maxLength={254} disabled={busy !== null} />
               <Field label={c.phone} value={editing.phone} onChangeText={phone => setEditing({ ...editing, phone })} keyboardType="phone-pad" disabled={busy !== null} />
@@ -166,12 +175,11 @@ export default function Users() {
                   <Button title={c.resetPassword} icon="key-outline" variant="ghost" disabled={busy !== null || resetBlocked(user)} reason={busy !== null ? c.wait_busy : resetByEmail(user) ? c.resetNeedsIdentity : c.resetNeedsAttestation}
                     onPress={() => confirm(fill(c.resetConfirm, { name: user.name }), () => resetPassword(user), c.resetPassword, c.cancel)} />
                 </>}
-            </View>}
+            </Card>}
             <Button title={c.deleteAccount} icon="trash-outline" variant="danger" size="sm" disabled={busy !== null} reason={c.wait_busy}
               onPress={() => confirm(fill(c.deleteUserConfirm, { name: user.name }), () => action(user, '', undefined, 'DELETE'), c.deleteAccount, c.cancel)} />
             </>}
           </View>}
-        </Card>
-      </Appear>)}
+      </AdminLine>)}
   </Screen>;
 }

@@ -50,7 +50,9 @@ try {
   const reported = await call(`/orders/${order.id}/sos`, { token: customer.token, body: { kind: 'harassment', note: ' Rude messages ' } });
   const opened = await captainView();
   assert.equal(reported.safetyHold, true);
-  assert.deepEqual(reported.safetyReport, { status: 'open', kind: 'harassment', resolution: null });
+  const customerFiledAt = db.prepare('SELECT created_at FROM safety_incidents WHERE order_id = ? AND reporter_id = ?')
+    .get(order.id, customer.user.id).created_at;
+  assert.deepEqual(reported.safetyReport, { status: 'open', kind: 'harassment', resolution: null, filedAt: customerFiledAt });
   const again = await call(`/orders/${order.id}/sos`, { token: customer.token, body: { kind: 'threat' } });
   assert.equal(again.safetyReport.kind, 'harassment'); // repeat returns the open report
   assert.equal(db.prepare('SELECT COUNT(*) n FROM safety_incidents').get().n, 1);
@@ -60,6 +62,9 @@ try {
   const driverView = await call(`/orders/${order.id}`, { token: driver.token });
   assert.equal(driverView.safetyHold, true);
   assert.equal(driverView.safetyReport, null);
+  assert.equal((await call(`/orders/${order.id}`, { token: admin.token })).safetyReport, null);
+  const shared = await call(`/orders/${order.id}/share`, { token: customer.token, body: {} });
+  assert.equal(Object.hasOwn(await call(shared.path), 'safetyReport'), false, 'anonymous tracking never exposes a report');
   assert.ok(!JSON.stringify(driverView).includes('Rude'));
   const held = await advance(driver.token, order, {}, 409);
   assert.equal(held.error, 'safety_hold');
@@ -81,15 +86,19 @@ try {
 
   // The driver can report too, separately.
   const byDriver = await call(`/orders/${order.id}/sos`, { token: driver.token, body: { kind: 'threat' } });
-  assert.equal(byDriver.safetyReport.kind, 'threat');
-  assert.equal((await call(`/orders/${order.id}`, { token: customer.token })).safetyReport.kind, 'harassment');
+  const captainFiledAt = db.prepare('SELECT created_at FROM safety_incidents WHERE order_id = ? AND reporter_id = ?')
+    .get(order.id, driver.user.id).created_at;
+  assert.deepEqual(byDriver.safetyReport, { status: 'open', kind: 'threat', resolution: null, filedAt: captainFiledAt });
+  assert.deepEqual((await captainView()).safetyReport, byDriver.safetyReport);
+  assert.deepEqual((await call(`/orders/${order.id}`, { token: customer.token })).safetyReport, reported.safetyReport);
+  assert.equal(Object.hasOwn(await call(shared.path), 'safetyReport'), false);
 
   await call(`/admin/incidents/${incident.id}/resolve`, { token: admin.token, body: { resolution: 'no' }, expect: 400 });
   await call(`/admin/incidents/${incident.id}/resolve`, { token: driver.token, body: { resolution: 'Called both' }, expect: 403 });
   await call(`/admin/incidents/${incident.id}/resolve`, { token: admin.token, body: { resolution: 'Called both sides' } });
   await call(`/admin/incidents/${incident.id}/resolve`, { token: admin.token, body: { resolution: 'Called both sides' }, expect: 409 });
   const after = await call(`/orders/${order.id}`, { token: customer.token });
-  assert.deepEqual(after.safetyReport, { status: 'resolved', kind: 'harassment', resolution: 'Called both sides' });
+  assert.deepEqual(after.safetyReport, { status: 'resolved', kind: 'harassment', resolution: 'Called both sides', filedAt: customerFiledAt });
   assert.equal(after.safetyHold, true); // the driver's report is still open
   const list = await call('/admin/incidents', { token: admin.token });
   assert.equal(list[0].status, 'open'); // open first

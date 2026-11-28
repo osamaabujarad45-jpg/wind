@@ -3,10 +3,10 @@
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Switch, View } from 'react-native';
 import { api, ApiError, useApi } from '../../api';
-import { minorFromText, type MerchantItem } from '../../model';
+import { isolate, minorFromText, type MerchantItem } from '../../model';
 import { newRequestId } from '../../command-id';
 import { useSession } from '../../session';
-import { Button, Card, Choices, Empty, ErrorText, Field, fill, Header, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { Button, Choices, Empty, ErrorText, Field, fill, Header, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 
 export default function MerchantCatalogue() {
@@ -27,41 +27,44 @@ export default function MerchantCatalogue() {
     finally { setBusy(null); }
   }
   const sections = [...new Set(data.items.map(i => i.section))];
-  // The form gets a fresh scroll view: opened from low in a long list, it must start at its top.
-  return <Screen key={editing ? 'form' : 'list'} onRefresh={reload} footer={!editing ? <Button title={c.merchantAddItem} icon="add" onPress={() => setEditing({ item: null })} /> : undefined}>
+  // The form is its own screen. Each opening is its own object, so a save that answers late closes only the form that sent it.
+  if (editing) return <ItemForm item={editing.item} available={data.items.find(i => i.id === editing.item?.id)?.available}
+    onRefresh={reload} onCancel={() => setEditing(null)}
+    onDone={async () => { setEditing(current => current === editing ? null : current); await reload(); }} />;
+  return <Screen onRefresh={reload} footer={<Button title={c.merchantAddItem} icon="add" onPress={() => setEditing({ item: null })} />}>
     <Header title={c.merchantCatalogue} back={back} />
-    {editing && <ItemForm item={editing.item} available={data.items.find(i => i.id === editing.item?.id)?.available}
-      onDone={async () => { setEditing(current => current === editing ? null : current); await reload(); }} />}
-    {!data.items.length && !editing && <Empty icon="pricetags-outline" title={c.merchantNoItems} body={c.merchantNoItemsBody} />}
+    {!data.items.length && <Empty icon="pricetags-outline" title={c.merchantNoItems} body={c.merchantNoItemsBody} />}
+    {!!error && <ErrorText>{err(error)}</ErrorText>}
     <ErrorText>{actionError}</ErrorText>
-    {/* The form is the whole screen while it is open. */}
-    {!editing && sections.map(section => <Card key={section}>
-      <Section title={section} />
+    {sections.map(section => <View key={section} style={{ marginBottom: 20 }}>
+      <Section title={isolate(section)} />
       {data.items.filter(i => i.section === section).map(i => <View key={i.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 8 }}>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <Txt style={{ flex: 1, opacity: i.available ? 1 : 0.6 }}>{language === 'ar' ? i.nameAr : i.nameEn}</Txt>
-          <Txt style={{ writingDirection: 'ltr' }}>{i.byWeight ? fill(c.shopPerKg, { r: money(i.priceAgorot / 100) }) : money(i.priceAgorot / 100)}</Txt>
+        <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <View style={{ flexGrow: 1, flexBasis: 132, minWidth: 0 }}>
+            <Txt variant="title">{isolate(language === 'ar' ? i.nameAr : i.nameEn)}</Txt>
+            <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{i.byWeight ? fill(c.shopPerKg, { r: money(i.priceAgorot / 100) }) : money(i.priceAgorot / 100)}</Txt>
+          </View>
+          <Button size="sm" variant="ghost" title={c.edit} label={`${c.edit} ${language === 'ar' ? i.nameAr : i.nameEn}`} onPress={() => setEditing({ item: i })} />
         </Row>
         {/* The state, as a switch: a button labelled "Out of stock" on an item in stock read as the item's state (design review 17 Nov). */}
-        <Row style={{ marginTop: 4, justifyContent: 'space-between' }}>
-          <Row gap={8} style={{ minHeight: 44 }}>
-            <Switch value={i.available} onValueChange={() => toggle(i)} disabled={busy === i.id} hitSlop={8}
-              accessibilityLabel={fill(c.merchantStockOf, { item: language === 'ar' ? i.nameAr : i.nameEn })} accessibilityState={{ busy: busy === i.id }}
-              trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}
-              // react-native-web ignores thumbColor while the switch is on and paints its own teal
-              {...(Platform.OS === 'web' && { activeThumbColor: palette.card })} />
-            {busy === i.id && <ActivityIndicator size="small" color={palette.olive} />}
-            <Txt variant="label" style={{ color: i.available ? palette.olive : palette.secondary }}>{i.available ? c.merchantInStock : c.merchantNotInStock}</Txt>
-          </Row>
-          <Button size="sm" variant="ghost" title={c.edit} onPress={() => setEditing({ item: i })} />
+        <Row gap={8} style={{ minHeight: 44 }}>
+          <Switch value={i.available} onValueChange={() => toggle(i)} disabled={busy === i.id} hitSlop={8}
+            accessibilityLabel={fill(c.merchantStockOf, { item: language === 'ar' ? i.nameAr : i.nameEn })} accessibilityState={{ busy: busy === i.id }}
+            trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}
+            // react-native-web ignores thumbColor while the switch is on and paints its own teal
+            {...(Platform.OS === 'web' && { activeThumbColor: palette.card })} />
+          {busy === i.id && <ActivityIndicator size="small" color={palette.olive} />}
+          <Txt variant="label" style={{ flexShrink: 1, color: i.available ? palette.olive : palette.secondary }}>{i.available ? c.merchantInStock : c.merchantNotInStock}</Txt>
         </Row>
         {!i.available && <Txt variant="caption">{c.merchantOutOfStock}</Txt>}
       </View>)}
-    </Card>)}
+    </View>)}
   </Screen>;
 }
 
-function ItemForm({ item, available, onDone }: { item: MerchantItem | null; available?: boolean; onDone: () => void }) {
+function ItemForm({ item, available, onRefresh, onCancel, onDone }: {
+  item: MerchantItem | null; available?: boolean; onRefresh: () => Promise<unknown>; onCancel: () => void; onDone: () => void;
+}) {
   const { c, err } = useCopy();
   const [section, setSection] = useState(item?.section ?? '');
   const [nameAr, setNameAr] = useState(item?.nameAr ?? '');
@@ -86,17 +89,14 @@ function ItemForm({ item, available, onDone }: { item: MerchantItem | null; avai
     } catch (e) { setError(err(e)); }
     finally { setBusy(false); }
   }
-  return <Card>
-    <Section title={item ? c.merchantEditItem : c.merchantAddItem} />
+  return <Screen onRefresh={onRefresh}>
+    <Header title={item ? c.merchantEditItem : c.merchantAddItem} right={<Button title={c.cancel} variant="ghost" onPress={onCancel} />} />
     <Field label={c.merchantSection} value={section} onChangeText={setSection} maxLength={40} />
     <Field label={c.merchantNameAr} value={nameAr} onChangeText={setNameAr} maxLength={80} />
     <Field label={c.merchantNameEn} value={nameEn} onChangeText={setNameEn} maxLength={80} />
     <Choices label={c.merchantSoldBy} value={byWeight ? 'kg' : 'each'} onChange={k => setByWeight(k === 'kg')} items={[{ key: 'each', label: c.merchantSoldEach }, { key: 'kg', label: c.merchantSoldKg }]} />
     <Field label={byWeight ? c.merchantPricePerKg : c.merchantPrice} value={price} onChangeText={setPrice} keyboardType="decimal-pad" />
-    <Row>
-      <Button title={c.save} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={save} />
-      <Button title={c.cancel} variant="ghost" onPress={onDone} />
-    </Row>
     <ErrorText>{error}</ErrorText>
-  </Card>;
+    <Button title={c.save} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={save} />
+  </Screen>;
 }

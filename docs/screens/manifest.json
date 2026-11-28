@@ -156,6 +156,21 @@
     "session": "customer"
   },
   {
+    "id": "book-pin",
+    "group": "Customer",
+    "name": "Book a parcel · confirm pickup pin",
+    "route": "/book?service=parcel&from=ramallah&to=nablus",
+    "file": "src/app/book.tsx",
+    "state": "pin",
+    "ar": [
+      "ar/book-pin.png"
+    ],
+    "en": [
+      "en/book-pin.png"
+    ],
+    "session": "customer"
+  },
+  {
     "id": "book-freight",
     "group": "Customer",
     "name": "Book a load",
@@ -326,11 +341,26 @@
     "session": "customer"
   },
   {
+    "id": "profiles",
+    "group": "Customer",
+    "name": "Profile switcher · a captain application is under review",
+    "route": "/profiles",
+    "file": "src/app/profiles.tsx",
+    "state": "profiles",
+    "ar": [
+      "ar/profiles.png"
+    ],
+    "en": [
+      "en/profiles.png"
+    ],
+    "session": "customer"
+  },
+  {
     "id": "account-night",
     "group": "Customer",
     "name": "Account · Night theme (Appearance: Automatic stays Day for customers)",
     "route": "/account",
-    "file": "src/parts.tsx (ThemeCard)",
+    "file": "src/parts.tsx (ThemeRow)",
     "theme": "night",
     "ar": [
       "ar/account-night.png"
@@ -541,6 +571,21 @@
     "session": "merchant"
   },
   {
+    "id": "merchant-settings",
+    "group": "Merchant",
+    "name": "Merchant · shop status, hours and balance",
+    "route": "/merchant/shop",
+    "file": "src/app/merchant/shop.tsx, src/merchant-settings.tsx",
+    "shopProfile": true,
+    "ar": [
+      "ar/merchant-settings.png"
+    ],
+    "en": [
+      "en/merchant-settings.png"
+    ],
+    "session": "merchant"
+  },
+  {
     "id": "admin-shops",
     "group": "Admin",
     "name": "Shops · orders that need attention, terms, licence, payouts",
@@ -730,7 +775,7 @@
     "group": "Driver",
     "name": "Account · Night theme (Appearance: Automatic, Day, Night)",
     "route": "/driver/account",
-    "file": "src/parts.tsx (ThemeCard)",
+    "file": "src/parts.tsx (ThemeRow)",
     "theme": "night",
     "ar": [
       "ar/driver-account-night.png"

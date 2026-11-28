@@ -52,7 +52,7 @@ assert.ok(!JSON.stringify(accepted).includes('private-token'));
 let language = 'en';
 const jsx = (type, props) => ({ type, props });
 const modules = { 'react/jsx-runtime': { jsx, jsxs: jsx },
-  'react-native': { Pressable: 'Pressable' }, './ui': { Card: 'Card', Row: 'Row', Txt: 'Txt', useCopy: () => ({ language, c: copy[language] }) },
+  'react-native': { Pressable: 'Pressable', View: 'View' }, './ui': { Row: 'Row', Txt: 'Txt', useCopy: () => ({ language, c: copy[language] }) },
   './parts': { useFormat: () => ({ time: value => `${language} time ${value}` }) },
   ...themeModules('./') };
 const contextForCard = { exports: {}, require: name => { assert.ok(name in modules, `unexpected support side effect: ${name}`); return modules[name]; } };
@@ -72,7 +72,7 @@ for (language of ['ar', 'en']) {
   assert.equal(hidden, false, 'collapsed by default: the job list is not pushed down by support facts');
   toggle.props.onPress();
   const card = render();
-  assert.equal(card.type, 'Card');
+  assert.equal(card.type, 'View', 'support is a flat row');
   const [header, rows] = card.props.children;
   assert.equal(header.props.children[1].props.accessibilityState.expanded, true, 'a tap opens it');
   header.props.children[1].props.onPress();

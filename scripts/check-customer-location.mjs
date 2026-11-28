@@ -63,8 +63,8 @@ try {
   assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n, 0);
   await page.getByPlaceholder(c.whereTo).fill('Nablus');
   await page.getByRole('button', { name: /^Nablus/ }).first().click();
-  const requestButton = page.getByRole('button', { name: /^Request/ });
-  await requestButton.waitFor();
+  const detailButton = page.getByRole('button', { name: c.parcelDetail, exact: true });
+  await detailButton.waitFor();
   await page.screenshot({ path: '.expo/location-review/trip.png' });
 
   // An explicit choice of pickup is never moved by a later GPS fix.

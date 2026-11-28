@@ -198,18 +198,17 @@ try {
   clearInterval(gps);
   ok('fixes keep moving the car');
 
-  // ---- a parcel: what it is cannot be guessed, so Request opens the sheet at the field that is missing
+  // ---- a parcel: what it is cannot be guessed, so the main action names the missing detail and opens it
   await page.goto(`${base}/book?service=parcel`);
   await page.getByPlaceholder(c.whereTo).fill(language === 'ar' ? 'مستشفى' : 'hospital');
   await page.getByRole('button', { name: language === 'ar' ? /مستشفى/ : /hospital/i }).first().click();
-  const send = page.getByRole('button', { name: new RegExp(`^${c.request}`) }).first();
-  await send.waitFor();
-  await page.waitForTimeout(1200);
-  await send.click();
-  await page.getByText(c.fixMarked, { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: c.parcelDetail, exact: true }).click();
+  await page.getByText(c.fieldRequired, { exact: true }).waitFor();
+  const parcelDetail = page.getByRole('textbox', { name: c.parcelDetail, exact: true });
+  await parcelDetail.waitFor({ state: 'visible' });
   await page.waitForTimeout(600);
   await shot(page, '9-parcel-details');
-  await page.getByLabel(c.parcelDetail, { exact: true }).fill(language === 'ar' ? 'أوراق' : 'Documents');
+  await parcelDetail.fill(language === 'ar' ? 'أوراق' : 'Documents');
   await page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true }).click();
   await page.getByRole('button', { name: new RegExp(`^${c.request}`) }).first().click();
   await page.waitForURL(/\/order\/\d+$/, { timeout: 20_000 });

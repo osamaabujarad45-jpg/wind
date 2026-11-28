@@ -1,7 +1,7 @@
 import { deadlineMilliseconds, serverOffset } from '../api-clock';
 // Route, service details, payment and one confirm action; uncertain submissions keep their identity.
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, AppState, BackHandler, Keyboard, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, BackHandler, Keyboard, Linking, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -22,8 +22,10 @@ import { useSession } from '../session';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
 import { bookingService, readHomeDestination } from '../personal-services';
-import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, Loading, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
+import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
+
+type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'contact' | 'scope' | 'schedule';
 
 export default function Book() {
   const { me } = useSession();
@@ -39,6 +41,7 @@ function BookForm() {
   const { me, refresh } = useSession();
   const { c, language, money, err, row, rtl } = useCopy();
   const { time } = useFormat();
+  const { height } = useWindowDimensions();
   const [service, setService] = useState<Service>(params.service === 'ride' || params.service === 'freight' ? params.service : 'parcel');
   const [freight, setFreight] = useState(emptyFreightDraft);
   const [loadingHours, setLoadingHours] = useState(2);
@@ -66,6 +69,7 @@ function BookForm() {
   const [pinZoom, setPinZoom] = useState(15);
   const [pinTyped, setPinTyped] = useState('');
   const [pinTypedError, setPinTypedError] = useState('');
+  const [pinTools, setPinTools] = useState(false);
   // The pin panel sits on the map's bottom edge; the window does not resize under it (A53, 1.1.1 QA), so the keyboard would
   // cover the coordinate field and its Move button. Lift the panel and the map buttons by the keyboard's height instead.
   const [keyboardInset, setKeyboardInset] = useState(0);
@@ -174,6 +178,9 @@ function BookForm() {
   // Per-field problems, shown under each field; cleared as soon as that field is edited.
   const [invalid, setInvalid] = useState<Partial<Record<'pickupNote' | 'dropoffNote' | 'detail' | 'contact' | 'recipientPhone' | 'goods', string>>>({});
   const scrollRef = useRef<ScrollView>(null);
+  const offsets = useRef<Partial<Record<FormSection, number>>>({});
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(params.when === 'later');
   const [promo, setPromo] = useState<{ code: string; discount: number; price: number } | null>(null);
   const [promoOpen, setPromoOpen] = useState(false);
   const [promoInput, setPromoInput] = useState('');
@@ -270,7 +277,7 @@ function BookForm() {
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
-      setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setStep('pin');
+      setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinTools(false); setStep('pin');
       return;
     }
     if (which === 'pickup') {
@@ -289,7 +296,7 @@ function BookForm() {
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
     const start = shared ?? chosen ?? here ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
     const at = { latitude: start.latitude, longitude: start.longitude };
-    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setLocationError(''); setStep('pin');
+    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setLocationError(''); setPinTools(false); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
   useEffect(() => {
@@ -492,7 +499,7 @@ function BookForm() {
   const slowRoute = !!smart && (smart.slow.length > 0 || smart.closed.length > 0);
 
   const price = pending?.payload.quotedPrice ?? smart?.price ?? quote(settings, { service, pickupCity, dropoffCity, option, loadingHelp, shared: sharedSeats, plus });
-  const reasons = smart && [quoteEta !== null && `${smart.estimated ? '≈ ' : ''}${etaShort(c, quoteEta, slowRoute)}` /* the km sits in the route card above */, smart.night && c.nightRate,
+  const reasons = smart && [smart.night && c.nightRate,
     ...smart.slow.map(name => fill(c.slowDelay, { name, m: SLOW_MINUTES })), ...smart.closed.map(name => fill(c.closedDelay, { name, m: CLOSED_MINUTES }))]
     .filter(Boolean).join(' · ');
   // A checked code holds for the fare it was checked against; the server re-checks it on booking.
@@ -535,7 +542,7 @@ function BookForm() {
     if (!pending && scheduledFor !== null && scheduledFor < Date.now() + 60 * 60_000) { // the form sat open past the slot
       const at = Date.now();
       haptic.error(); setSlot(null); setSlotBucket({ bucket: Math.floor(at / (30 * 60_000)), at });
-      setError(c.err_invalid_schedule); setSheetOpen(true); return;
+      setError(c.err_invalid_schedule); setScheduleOpen(true); setSheetOpen(true); return;
     }
     const problems = {
       pickupNote: pickupNote.trim() ? undefined : c.fieldRequired,
@@ -551,8 +558,8 @@ function BookForm() {
       if (error === c.fixMarked && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(c.fixMarked); // the same text again changes nothing for ErrorText to announce
       setError(c.fixMarked); fixMarked.current = true;
       setSheetOpen(true);
-      // The details sit near the top; the contact field is right above the button.
-      if (problems.pickupNote || problems.dropoffNote || problems.detail || problems.recipientPhone || problems.goods) scrollRef.current?.scrollTo({ y: 0, animated: true });
+      // The pinned action brings the first incomplete section into view.
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
     if (!pending && service === 'parcel' && priority === 'same_day' && !sameDayOpen) { setPriority('standard'); haptic.error(); setError(c.err_priority_cutoff); setSheetOpen(true); return; } // the next Request sends standard
@@ -634,16 +641,19 @@ function BookForm() {
 
   const located = !!pickupPoint && pickupPoint === gpsPoint;
   // Why Request waits, or what to do first (design §5, §10). Price shows only once it is quoted for this form: never dots or a guess.
-  const requestReason = !ready ? c.form_loading : locating ? c.locating : !routeChosen ? c.quote_pick_route : freightPinsMissing ? c.err_freight_pins_required : scopeInvalid ? c.freightScopeInvalid : quoting ? c.quote_calculating : quoteFailed ? (quoted?.error instanceof ApiError && quoted.error.status !== undefined && quoted.error.status >= 400 && quoted.error.status < 500 && ![401, 408, 429].includes(quoted.error.status) ? err(quoted.error) : c.quote_failed)
-    : checking ? c.promo_checking : !available && !pending ? c.serviceUnavailable : null;
+  const quoteFailure = quoted?.error instanceof ApiError && quoted.error.status !== undefined && quoted.error.status >= 400 && quoted.error.status < 500 && ![401, 408, 429].includes(quoted.error.status)
+    ? err(quoted.error) : c.quote_failed;
+  const requestReason = !ready ? c.form_loading : locating ? c.locating : !available && !pending ? c.serviceUnavailable
+    : !routeChosen ? c.quote_pick_route : freightPinsMissing ? c.err_freight_pins_required : scopeInvalid ? c.freightScopeInvalid
+    : quoting ? c.quote_calculating : quoteFailed ? quoteFailure : checking ? c.promo_checking : null;
   // The form-wide lock (promo and checks wait on it): the same sentence as the Request button, never a silent grey control.
   const lockedReason = !available ? c.serviceUnavailable : locating ? c.locating : busy || !!pending ? c.wait_busy : c.form_loading;
   const promoReason = promoBlocked ? requestReason ?? lockedReason : undefined;
   const pickupTitle = !pickupChosen ? '' : located ? c.pickupHere : pickupNote.trim() || city(pickupCity)[language];
   const dropoffTitle = !dropoffChosen ? '' : dropoffNote.trim() || city(dropoffCity)[language];
-  const estimate = (s: Service) => s === service ? (smart && !quoting ? smart.price : null)
-    : preview ? smartPrice(settings, { service: s, option: optionsFor(s)[0], km: preview.km, minutes: preview.minutes, delayMinutes: 0, at: slotBucket.at, plus }) : null;
+  const estimate = (s: Service) => preview ? smartPrice(settings, { service: s, option: optionsFor(s)[0], km: preview.km, minutes: preview.minutes, delayMinutes: 0, at: slotBucket.at, plus }) : null;
   const minutes = quoteEta ?? (preview ? [preview.minutes, preview.minutes] as [number, number] : null);
+  const eta = minutes !== null ? etaShort(c, minutes, slowRoute) : null;
   const swapStops = () => { // the landmark belongs to its place, so it travels with it
     haptic.tap(); setPickupCity(dropoffCity); setDropoffCity(pickupCity); setPickupPoint(dropoffPoint); setDropoffPoint(pickupPoint);
     setPickupChosen(dropoffChosen); setDropoffChosen(pickupChosen); pickupTouched.current = true;
@@ -653,6 +663,30 @@ function BookForm() {
   const edit_ = (which: TripField) => { if (locked) return; haptic.tap(); setSwapNotice(''); setField(which); setStep('search'); };
   const camera = step === 'pin' ? pinCenter ?? previewFrom : here ?? previewFrom;
   const side = useSideSheet();
+  function reveal(section: FormSection) {
+    setSheetOpen(true);
+    if (section === 'schedule') setScheduleOpen(true);
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: offsets.current[section] ?? 0, animated: false }));
+  }
+  const missingStop = !routeChosen ? pickupChosen ? 'dropoff' : 'pickup'
+    : freightPinsMissing ? pickupPoint ? 'dropoff' : 'pickup' : null;
+  const missingField: { section: FormSection; label: string; reason: string } | null =
+    scopeInvalid ? { section: 'scope', label: c.freightScopeTitle, reason: c.freightScopeInvalid }
+      : !pickupNote.trim() ? { section: 'pickup', label: word('pickupNote'), reason: c.fieldRequired }
+      : !dropoffNote.trim() ? { section: 'dropoff', label: word('dropoffNote'), reason: c.fieldRequired }
+      : service !== 'ride' && !detail.trim() ? { section: 'detail', label: c[`${service}Detail`], reason: c.fieldRequired }
+      : service !== 'ride' && !goodsOk ? { section: 'goods', label: c.prohibitedTitle, reason: c.prohibitedNeeded }
+      : service !== 'ride' && !!recipientPhone.trim() && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
+      : !isValidPhone(contact) ? { section: 'contact', label: c.contact, reason: err('invalid_phone') }
+      : null;
+  const requestTitle = askCaptainOffline ? c.bookAndGoOffline : scheduledFor !== null ? c.scheduleRequest : c.request;
+  const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !quoting && !quoteFailed && !!smart;
+  const reviewing = hasQuote && !missingField && !missingStop;
+  const showFare = hasQuote && (!sheetOpen || reviewing) && !keyboardInset;
+  const showCash = !!pending || (reviewing && !keyboardInset);
+  const quoteStatus = ready && available && !pending && (quoting || quoteFailed) ? requestReason : null;
+  const serviceControlsLocked = busy || !!pending || !ready || locating;
+  const holdReason = pending ? undefined : requestReason ?? (!missingStop ? missingField?.reason : undefined);
   if (!ready && homeDestination) return <Screen>
     <Header title={service === 'ride' ? c.whereTo : c.personalSendWhere} back />
     <ErrorText>{error}</ErrorText>
@@ -660,22 +694,23 @@ function BookForm() {
   </Screen>;
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
     <View style={StyleSheet.absoluteFill} accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
-    <SceneMap fill mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
-      pickup={routeChosen ? previewFrom : null} dropoff={routeChosen ? previewTo : null} road={preview?.line} closed={preview?.closed} user={here}
-      insets={step === 'pin' ? { bottom: pinPanel + keyboardInset } : { top: topBar, bottom: sheetPeek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={40}
-      labels={step === 'trip' && routeChosen ? { pickup: pickupTitle, dropoff: dropoffTitle } : null}
-      eta={step === 'trip' && routeChosen && minutes !== null ? etaShort(c, minutes, slowRoute) : null}
-      label={step === 'pin' ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinHint}` : routeChosen ? `${c.routeOnMap}: ${pickupTitle} → ${dropoffTitle}` : c.pinHint}
-      onMoving={() => { setPinMoving(true); setPinLabel(null); }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
-      onCenter={point => { setPinPoint(point); setPinMoving(false); }}
-      onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); }} />
+      <SceneMap fill mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
+        pickup={routeChosen ? previewFrom : null} dropoff={routeChosen ? previewTo : null} road={preview?.line} closed={preview?.closed} user={here}
+        insets={step === 'pin' ? { bottom: pinPanel + keyboardInset } : { top: topBar, bottom: sheetPeek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={40}
+        labels={step === 'trip' && routeChosen ? { pickup: pickupTitle, dropoff: dropoffTitle } : null}
+        eta={step === 'trip' && routeChosen ? eta : null}
+        label={step === 'pin' ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinSheetHint}` : routeChosen
+          ? [`${c.routeOnMap}: ${isolate(pickupTitle)} → ${isolate(dropoffTitle)}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
+        onMoving={() => { setPinMoving(true); setPinLabel(null); }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
+        onCenter={point => { setPinPoint(point); setPinMoving(false); }}
+        onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); }} />
     </View>
 
     {step === 'trip' && <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.topBar, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={[styles.topCard, shadow, { flexDirection: row }]}>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} tone="muted" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <View style={{ flex: 1 }}>
-          <RouteLine from={pickupTitle || c.whereFrom} to={dropoffTitle || c.whereTo} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
+          <RouteLine from={isolate(pickupTitle || c.whereFrom)} to={isolate(dropoffTitle || c.whereTo)} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
         </View>
         <IconButton icon="swap-vertical" label={c.swap} tone="muted" disabled={locked} onPress={swapStops} />
       </View>
@@ -683,48 +718,60 @@ function BookForm() {
 
     {step === 'pin' && <>
       <SafeAreaView edges={['top']} pointerEvents="box-none" style={styles.pinTop}>
-        <View style={{ flexDirection: row }}><IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => setStep(routeChosen ? 'trip' : 'search')} /></View>
+        <Row gap={8} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }}>
+          <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => setStep(routeChosen ? 'trip' : 'search')} />
+          <Txt variant="label" style={styles.pinStop}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
+        </Row>
       </SafeAreaView>
-      <View style={[styles.locate, rtl ? { left: 16 } : { right: 16 }, { bottom: pinPanel + keyboardInset + 14 }]}>
+        <View style={[styles.locate, rtl ? { left: 16 } : { right: 16 }, { bottom: pinPanel + keyboardInset + 8 }, height < 520 && { flexDirection: row }]}>
         <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
         <IconButton icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 18} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(18, z + 1)); }} />
         <IconButton icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, z - 1)); }} />
       </View>
-      <SafeAreaView edges={keyboardInset ? [] : ['bottom']} style={[styles.pinPanel, { bottom: keyboardInset }]} onLayout={e => setPinPanel(Math.ceil(e.nativeEvent.layout.height))}>
-        <Txt variant="micro">{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
-        <View accessibilityLiveRegion="polite" style={{ minHeight: 50, justifyContent: 'center', marginBottom: 8 }}>
-          {pinMoving ? <ActivityIndicator color={palette.olive} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
-            : !pinServed ? <Txt variant="title">{c.pinOutsideArea}</Txt>
-            : <>
-              <Txt variant="h2" numberOfLines={1}>{pinNote || pinLabel?.name || city(pinServed)[language]}</Txt>
-              {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={1}>{pinNote ? pinLabel?.name : pinLabel?.detail}</Txt>}
-            </>}
+      <SafeAreaView edges={keyboardInset ? [] : ['bottom']} style={[styles.pinPanel, { bottom: keyboardInset, maxHeight: Math.max(144, Math.min(height * 0.66, height - keyboardInset - 72)) }]} onLayout={e => setPinPanel(Math.ceil(e.nativeEvent.layout.height))}>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={false}>
+          <View accessibilityLiveRegion="polite" style={styles.pinAddress}>
+            {pinMoving ? <ActivityIndicator color={palette.olive} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
+              : !pinServed ? <Txt variant="h1" header>{c.pinOutsideArea}</Txt>
+              : <>
+                <Txt variant="h1" header numberOfLines={2}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
+                {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={2}>{isolate((pinNote ? pinLabel?.name : pinLabel?.detail) ?? '')}</Txt>}
+              </>}
+          </View>
+          {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}
+          {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
+            <Button title={c.presence_open_settings} variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
+          {mapFailed ? <Txt variant="caption">{c.pinUnavailable}</Txt>
+            : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} reason={locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : undefined} onPress={confirmPinSpot} />}
+          <ListRow icon="navigate-outline" label={pinTools ? c.details : c.pinTypedLabel} expanded={pinTools} onPress={() => { if (pinTools) Keyboard.dismiss(); setPinTools(!pinTools); }} />
+          {pinTools && <View style={{ paddingBottom: 8 }}>
+            {pinPoint && !pinMoving && <Txt variant="micro" selectable accessibilityLabel={fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })}>
+              {isolate(`${pinPoint.latitude.toFixed(5)}, ${pinPoint.longitude.toFixed(5)}`)}</Txt>}
+            <Field label={c.pinTypedLabel} value={pinTyped} onChangeText={text => { setPinTyped(text); setPinTypedError(''); }}
+              onSubmitEditing={() => { void movePinTo(pinTyped); }} error={pinTypedError || undefined} />
+            <Button title={c.pinTypedMove} variant="outline" disabled={!pinTyped.trim()} onPress={() => { void movePinTo(pinTyped); }} />
+          </View>}
+        </ScrollView>
+        <View style={styles.pinFooter}>
+          <Button title={c.searchLabel} variant="ghost" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
         </View>
-        {pinPoint && !pinMoving && <Txt variant="micro" selectable accessibilityLabel={fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })} style={{ marginBottom: 6 }}>
-          {`${pinPoint.latitude.toFixed(5)}, ${pinPoint.longitude.toFixed(5)}`}</Txt>}
-        <Field label={c.pinTypedLabel} value={pinTyped} onChangeText={text => { setPinTyped(text); setPinTypedError(''); }}
-          onSubmitEditing={() => { void movePinTo(pinTyped); }} error={pinTypedError || undefined} />
-        <Button title={c.pinTypedMove} variant="soft" disabled={!pinTyped.trim()} onPress={() => { void movePinTo(pinTyped); }} />
-        {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}
-        {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
-          <Button title={c.presence_open_settings} variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
-        {mapFailed ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.pinUnavailable}</Txt>
-          : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} reason={!mapReady ? c.pin_wait : undefined} onPress={confirmPinSpot} />}
-        <Button title={c.searchLabel} variant="ghost" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
       </SafeAreaView>
     </>}
 
-    {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={setSheetOpen} onPeek={setSheetPeek} scrollRef={scrollRef}
-      header={<View style={{ paddingBottom: 8 }}>
+    {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={setSheetOpen} onPeek={setSheetPeek} scrollRef={scrollRef} scrollHeader
+      header={<View style={{ paddingBottom: 4 }}>
         {!!swapNotice && <View accessibilityLiveRegion="polite" style={{ marginBottom: 8 }}><Txt variant="caption">{swapNotice}</Txt></View>}
         {pending && <Card tone="warn">
           <Txt variant="title">{c.bookingPending}</Txt>
           <Txt variant="caption">{c.bookingRetryHint}</Txt>
           <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 4 }}>{resolving ? c.bookingRecoveryChecking : releasable ? c.bookingRecoveryAbsent : settlesAt !== null ? fill(c.bookingRecoveryUntil, { t: time(settlesAt) }) : c.bookingRecoveryUnknown}</Txt></View>
-          {!!pending.payload.scheduledFor && <Txt variant="label" style={{ marginTop: 4 }}>{fill(c.scheduledFor, { t: time(pending.payload.scheduledFor) })}</Txt>}
+          <Row gap={8} style={{ marginTop: 4, flexWrap: 'wrap' }}>
+            <ServiceIcon service={pending.payload.service} size={24} />
+            <Txt variant="label">{c[pending.payload.service]}</Txt>
+            <Txt variant="label">{scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })}</Txt>
+          </Row>
           <Row gap={8} style={{ marginTop: 10, flexWrap: 'wrap' }}>
-            <Button title={c.retry} size="sm" variant="soft" onPress={submit} loading={busy} disabled={submitBlocked} />
-            <Button title={c.bookingEdit} size="sm" variant="soft" disabled={!releasable || busy || resolving} onPress={() => { void release(true); }} />
+            <Button title={c.bookingEdit} size="sm" variant="ghost" disabled={!releasable || busy || resolving} onPress={() => { void release(true); }} />
             <Button title={c.bookingDiscard} size="sm" variant="ghost" disabled={!releasable || busy || resolving} onPress={() => { void release(false); }} />
           </Row>
           {!releasable && !resolving && <Reason>{c.bookingRecoveryWait}</Reason>}
@@ -733,42 +780,66 @@ function BookForm() {
         <ErrorText>{error}</ErrorText>
         {!available && !pending && <Card tone="warn">
           <Txt variant="title">{c.serviceUnavailable}</Txt>
-          <Button title={c.retry} variant="soft" loading={refreshingAvailability} onPress={retryAvailability} />
           <Button title={c.help} variant="ghost" onPress={() => router.push('/help')} />
         </Card>}
-        {copyFailed && !pending && <Button title={c.retry} variant="soft" onPress={retryStorage} />}
-        {!ready && error && <Button title={c.retry} variant="soft" onPress={retryStorage} />}
+        {copyFailed && !pending && ready && <Button title={c.retry} variant="ghost" onPress={retryStorage} />}
         {!ready && error && <Button title={c.help} variant="ghost" onPress={() => router.push('/help')} />}
         {copiedFrom !== null && !pending && <Txt variant="caption" style={{ marginBottom: 12 }}>{fill(sameFrom ? c.sendAnotherFrom : c.orderAgainFrom, { code: orderCode(copiedFrom) })}</Txt>}
 
-        {([enabledServices.includes('ride') ? 'ride' : undefined, send] as const).map(line => {
-          if (!line) return null;
-          const s = line === 'parcel' && service === 'freight' && canChangeSendSize ? 'freight' : line;
-          const label = line === 'ride' ? c.ride : c.personalSend;
-          const on = s === service, value = estimate(s), approx = on || s === 'parcel' ? '' : '≈ '; // TalkBack hears the estimate mark too
-          return <Press key={line} disabled={busy || !!pending || !ready || locating} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={value !== null ? `${label}, ${approx}${money(value)}` : label} onPress={() => { if (!on) switchService(line); }}
-            style={[styles.service, { flexDirection: row }, on && styles.serviceOn]}>
-            <ServiceIcon service={s} size={36} />
-            <View style={{ flex: 1 }}>
-              <Txt variant="title">{label}</Txt>
-              {on && minutes !== null && <Txt variant="micro" numberOfLines={1}>{`${smart?.estimated ? '≈ ' : ''}${etaShort(c, minutes, slowRoute)}${preview ? ` · ${preview.km} ${c.km}` : ''}`}</Txt>}
-            </View>
-            {on && quoting ? <ActivityIndicator size="small" color={palette.olive} /> : value !== null && <Txt variant="title">{`${approx}${money(value)}`}</Txt>}
-          </Press>;
-        })}
-        {scheduledFor !== null && <Press accessibilityLabel={`${c.whenTitle}: ${time(scheduledFor)}`} onPress={() => setSheetOpen(true)}>
-          <Row gap={8} style={{ minHeight: 48 }}>
-            <Ionicons name="calendar-outline" size={16} color={palette.olive} />
-            <Txt variant="label" style={{ flex: 1 }}>{fill(c.scheduledFor, { t: time(scheduledFor) })}</Txt>
-          </Row>
-        </Press>}
+        {!pending && <View accessibilityRole="radiogroup" accessibilityLabel={c.personalServices}>
+          {([enabledServices.includes('ride') ? 'ride' : undefined, send] as const).map(line => {
+            if (!line) return null;
+            const s = line === 'parcel' && service === 'freight' && canChangeSendSize ? 'freight' : line;
+            const label = line === 'ride' ? c.ride : c.personalSend;
+            const on = s === service, value = on ? null : estimate(s), approx = s === 'parcel' ? '' : '≈ ';
+            return <Press key={line} disabled={serviceControlsLocked} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={value !== null ? `${label}, ${approx}${money(value)}` : label} onPress={() => { if (!on) switchService(line); }}
+              style={[styles.service, { flexDirection: row }, on && styles.serviceOn]}>
+              <ServiceIcon service={s} size={36} />
+              <View style={{ flex: 1 }}>
+                <Txt variant="label">{label}</Txt>
+              </View>
+              {value !== null && <Txt variant="label">{`${approx}${money(value)}`}</Txt>}
+              {on && <Ionicons name="checkmark" size={18} color={palette.olive} />}
+            </Press>;
+          })}
+        </View>}
+        {!pending && <ListRow icon="calendar-outline" label={c.whenTitle}
+          value={scheduledFor !== null ? time(scheduledFor) : c.now} expanded={sheetOpen && scheduleOpen}
+          onPress={() => { if (sheetOpen && scheduleOpen) setScheduleOpen(false); else reveal('schedule'); }} />}
       </View>}
-      footer={pending ? undefined : <>
+      footer={<>
+        <BoundedFooter>
+        {(showFare || pending || quoteStatus) && <View style={[styles.quoteWindow, styles.quote]}>
+          {quoteStatus ? <View accessibilityLiveRegion="polite"><Reason>{quoteStatus}</Reason></View> : <>
+            <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+              <Txt variant="label" style={{ flexShrink: 1 }}>{pending || applied ? c.total
+                : smart?.standard ? c.standardParcel : sharedSeats ? fill(c.sharedPriceLabel, { n: option }) : c.recommendedPrice}</Txt>
+              <Txt variant="display" header>{money(pay)}</Txt>
+            </Row>
+            {applied && <Txt variant="caption">{`${c.fare} ${money(price)} · ${fill(c.promoApplied, { code: isolate(applied.code), d: money(applied.discount) })}`}</Txt>}
+            {hasQuote && !smart.standard && <Txt variant="caption">{c.offersHint}</Txt>}
+            {hasQuote && smart.estimated && <Txt variant="caption">{c.destinationEstimated}</Txt>}
+          </>}
+        </View>}
+        {showCash && <View style={styles.cashTerms}>
+          <Txt variant="label">{c.bookingCashTerms}</Txt>
+          <Txt variant="caption">{c.noChangeBook}</Txt>
+          <RouteLine from={isolate(pickupTitle)} to={isolate(dropoffTitle)} ride={service === 'ride'} />
+          <Txt variant="label">{[c[service], scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })].join(' · ')}</Txt>
+          {declaredScope && <Txt variant="caption">{fill(c.freightWindow, { from: time(declaredScope.loadingAfter), to: time(declaredScope.loadingBefore) })}</Txt>}
+        </View>}
         {askCaptainOffline && <Reason>{c.err_captain_confirm_offline}</Reason>}
-        <Button title={askCaptainOffline ? c.bookAndGoOffline : scheduledFor !== null ? c.scheduleRequest : c.request} trailing={routeChosen && !quoting && !quoteFailed && !scopeIncomplete ? money(pay) : undefined}
-          onPress={submit} loading={busy} disabled={submitBlocked || scopeIncomplete} />
-        {requestReason && <Reason>{requestReason}</Reason>}
-        {quoteFailed && <Button title={c.retry} variant="ghost" onPress={requote} />}
+        {pending ? <Button title={c.retry} onPress={submit} loading={busy} disabled={submitBlocked} />
+          : !ready && error ? <Button title={c.retry} onPress={retryStorage} />
+          : !available ? <Button title={c.retry} onPress={retryAvailability} loading={refreshingAvailability} />
+          : quoteFailed ? <Button title={c.retry} onPress={requote} />
+          : missingStop && !locked ? <Button title={freightPinsMissing ? word(missingStop === 'pickup' ? 'pickupOnMap' : 'dropoffOnMap') : missingStop === 'pickup' ? c.whereFrom : c.whereTo}
+            onPress={() => freightPinsMissing ? openPin(missingStop) : edit_(missingStop)} />
+          : missingField && !submitBlocked && !busy ? <Button title={missingField.label} onPress={() => reveal(missingField.section)} />
+          : keyboardInset > 0 && reviewing && !submitBlocked && !busy ? <Button title={c.bookingReviewFare} onPress={Keyboard.dismiss} />
+          : <Button title={requestTitle} onPress={submit} loading={busy} disabled={submitBlocked || scopeIncomplete} />}
+        {holdReason && !quoteStatus && <Reason>{holdReason}</Reason>}
+        </BoundedFooter>
       </>}>
       <RouteCheckpoints avoids={preview?.avoids ?? []} through={preview?.through ?? []} />
       {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}
@@ -779,109 +850,103 @@ function BookForm() {
       </Card></View>}
 
 
-      <Card>
-        {/* What it is comes first: it is the one thing a map cannot fill in. */}
+      <View style={styles.group} onLayout={e => { offsets.current.detail = e.nativeEvent.layout.y; }}>
         <Field label={c[`${service}Detail`]} value={detail} onChangeText={edit('detail', setDetail)} placeholder={c[`${service}Hint`]} multiline error={invalid.detail} disabled={locked} maxLength={500} />
-        {service !== 'ride' && !locked && <View style={{ gap: 4, marginBottom: 8 }}>
+      </View>
+      <View style={styles.group} onLayout={e => { offsets.current.pickup = e.nativeEvent.layout.y; }}>
+        <Field label={word('pickupNote')} icon="flag-outline" value={pickupNote} onChangeText={edit('pickupNote', setPickupNote)} placeholder={c.pickupHint} error={invalid.pickupNote} disabled={locked} maxLength={200} />
+        {isCustomer && pickupChosen && !locked && <SavePlace city={pickupCity} note={pickupNote} point={pickupPoint} saved={places.saved} onSave={savePlace} />}
+      </View>
+      <View style={styles.group} onLayout={e => { offsets.current.dropoff = e.nativeEvent.layout.y; }}>
+        <Field label={word('dropoffNote')} icon="location-outline" value={dropoffNote} onChangeText={edit('dropoffNote', setDropoffNote)} placeholder={c.dropoffHint} error={invalid.dropoffNote} disabled={locked} maxLength={200} />
+        {isCustomer && dropoffChosen && !locked && <SavePlace city={dropoffCity} note={dropoffNote} point={dropoffPoint} saved={places.saved} onSave={savePlace} />}
+      </View>
+      {service !== 'ride' && <>
+        <View style={styles.group} onLayout={e => { offsets.current.recipient = e.nativeEvent.layout.y; }}>
+          <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={edit('recipientPhone', setRecipientPhone)} placeholder={c.recipientPhoneHint}
+            keyboardType="phone-pad" error={invalid.recipientPhone} disabled={locked} maxLength={20} />
+          <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} disabled={locked} maxLength={60} />
+        </View>
+        {!locked && <View style={styles.group} onLayout={e => { offsets.current.goods = e.nativeEvent.layout.y; }}>
           <Txt variant="label">{c.prohibitedTitle}</Txt>
           <Txt variant="caption">{c.prohibitedList}</Txt>
           <Check checked={goodsOk} label={c.prohibitedConfirm} error={invalid.goods}
             onChange={v => { setGoodsOk(v); if (v) setInvalid(i => ({ ...i, goods: undefined })); }} />
         </View>}
-        <Field label={word('pickupNote')} icon="flag-outline" value={pickupNote} onChangeText={edit('pickupNote', setPickupNote)} placeholder={c.pickupHint} error={invalid.pickupNote} disabled={locked} maxLength={200} />
-        {isCustomer && pickupChosen && !locked && <SavePlace city={pickupCity} note={pickupNote} point={pickupPoint} saved={places.saved} onSave={savePlace} />}
-        <Field label={word('dropoffNote')} icon="location-outline" value={dropoffNote} onChangeText={edit('dropoffNote', setDropoffNote)} placeholder={c.dropoffHint} error={invalid.dropoffNote} disabled={locked} maxLength={200} />
-        {isCustomer && dropoffChosen && !locked && <SavePlace city={dropoffCity} note={dropoffNote} point={dropoffPoint} saved={places.saved} onSave={savePlace} />}
-        {service !== 'ride' && <>
-          <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={edit('recipientPhone', setRecipientPhone)} placeholder={c.recipientPhoneHint}
-            keyboardType="phone-pad" error={invalid.recipientPhone} disabled={locked} maxLength={20} />
-          <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} disabled={locked} maxLength={60} />
-        </>}
-        {service === 'ride'
-          ? <>
-            {pooling && <>
-              <Txt variant="label" style={{ marginBottom: 6 }}>{c.rideKind}</Txt>
-              <Choices label={c.rideKind} items={[{ key: 'private', label: c.ridePrivate }, { key: 'shared', label: c.rideShared }]}
-                value={(pending ? pending.payload.shared : shared) ? 'shared' : 'private'} onChange={k => setShared(k === 'shared')} disabled={locked} />
-              <Txt variant="caption" style={{ marginBottom: 8 }}>{sharedSeats ? c.rideSharedHint : c.ridePrivateHint}</Txt>
+      </>}
+      <View style={styles.group} onLayout={e => { offsets.current.contact = e.nativeEvent.layout.y; }}>
+        <Field label={c.contact} icon="call-outline" value={contact} onChangeText={edit('contact', setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32} onSubmitEditing={Keyboard.dismiss} />
+      </View>
+      {wantsScope && !pending && <View style={styles.group} onLayout={e => { offsets.current.scope = e.nativeEvent.layout.y; }}>
+        <FreightScopeForm draft={freight} onChange={setFreight} disabled={locked} invalid={scopeInvalid} />
+      </View>}
+      {!pending && <View style={styles.section}>
+        <ListRow icon="options-outline" label={c.bookingOptions} expanded={optionsOpen} onPress={() => setOptionsOpen(!optionsOpen)} />
+        {optionsOpen && <View style={styles.disclosure}>
+          {service === 'ride'
+            ? <>
+              {pooling && <>
+                <Txt variant="label" style={{ marginBottom: 6 }}>{c.rideKind}</Txt>
+                <Choices label={c.rideKind} items={[{ key: 'private', label: c.ridePrivate }, { key: 'shared', label: c.rideShared }]}
+                  value={shared ? 'shared' : 'private'} onChange={k => setShared(k === 'shared')} disabled={locked} />
+                {sharedSeats && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.rideSharedHint}</Txt>}
+              </>}
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Txt variant="label">{sharedSeats ? c.seats : c.passengers}</Txt>
+                <Stepper label={sharedSeats ? c.seats : c.passengers} value={Number(option)} min={1} max={4} onChange={n => setOption(String(n))} disabled={locked} />
+              </Row>
+            </>
+            : <>
+              <Txt variant="label" style={{ marginBottom: 6 }}>{c.size}</Txt>
+              {service === 'freight' && canChangeSendSize && <Choices label={c.size} items={[{ key: 'parcel', label: c.parcel }, { key: 'freight', label: c.freight }]}
+                value={service} onChange={next => { if (next !== service) switchService(next); }} disabled={locked} />}
+              <Choices label={service === 'freight' && canChangeSendSize ? c.freight : c.size}
+                items={[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
+                  ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])]}
+                value={option} onChange={next => next === 'freight' ? switchService('freight') : setOption(next)} disabled={locked} />
+              {service === 'parcel' && !enabledServices.includes('freight') && <Txt variant="caption">{c.personalFreightUnavailable}</Txt>}
             </>}
-            <Row style={{ justifyContent: 'space-between' }}>
-              <Txt variant="label">{sharedSeats ? c.seats : c.passengers}</Txt>
-              <Stepper label={sharedSeats ? c.seats : c.passengers} value={Number(option)} min={1} max={4} onChange={n => setOption(String(n))} disabled={locked} />
-            </Row>
-          </>
-          : <>
-            <Txt variant="label" style={{ marginBottom: 6 }}>{c.size}</Txt>
-            {service === 'freight' && canChangeSendSize && <Choices label={c.size} items={[{ key: 'parcel', label: c.parcel }, { key: 'freight', label: c.freight }]}
-              value={service} onChange={next => { if (next !== service) switchService(next); }} disabled={locked} />}
-            <Choices label={service === 'freight' && canChangeSendSize ? c.freight : c.size}
-              items={[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
-                ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])]}
-              value={option} onChange={next => next === 'freight' ? switchService('freight') : setOption(next)} disabled={locked} />
-            {service === 'parcel' && !enabledServices.includes('freight') && <Txt variant="caption">{c.personalFreightUnavailable}</Txt>}
+          {service === 'parcel' && <>
+            <Txt variant="label" style={{ marginVertical: 6 }}>{c.parcelPriority}</Txt>
+            <Choices label={c.parcelPriority} disabled={locked}
+              items={[{ key: 'standard', label: c.priority_standard }, { key: 'same_day', label: c.priority_same_day, disabled: !sameDayAllowed }]}
+              value={sameDayAllowed ? priority : 'standard'} onChange={k => setPriority(k === 'same_day' ? 'same_day' : 'standard')} />
+            <Txt variant="caption">{sameDayOpen ? c.priorityPolicy : c.priorityClosed}</Txt>
           </>}
-        {service === 'parcel' && <>
-          <Txt variant="label" style={{ marginVertical: 6 }}>{c.parcelPriority}</Txt>
-          <Choices label={c.parcelPriority} disabled={locked}
-            items={[{ key: 'standard', label: c.priority_standard }, { key: 'same_day', label: c.priority_same_day, disabled: !sameDayAllowed }]}
-            value={pending ? pending.payload.priority ?? 'standard' : sameDayAllowed ? priority : 'standard'} onChange={k => setPriority(k === 'same_day' ? 'same_day' : 'standard')} />
-          <Txt variant="caption">{sameDayOpen ? c.priorityPolicy : c.priorityClosed}</Txt>
-        </>}
-        {service === 'freight' && <>
-          <Txt variant="label" style={{ marginVertical: 6 }}>{c.loadingHelp}</Txt>
-          <Choices label={c.loadingHelp} items={[{ key: 'no', label: c.no }, { key: 'yes', label: c.yes }]} value={loadingHelp ? 'yes' : 'no'} onChange={k => setLoadingHelp(k === 'yes')} disabled={locked} />
-          {wantsScope && !pending && <FreightScopeForm draft={freight} onChange={setFreight} disabled={locked} invalid={scopeInvalid} />}
-        </>}
-      </Card>
-
-      <Card>
-        <Txt variant="label" style={{ marginBottom: 6 }}>{c.whenTitle}</Txt>
-        {wantsScope && !pending && <View style={{ gap: 8, marginBottom: 10 }}>
-          <Txt variant="label">{c.freightWindowHours}</Txt>
-          <Stepper label={c.freightWindowHours} value={loadingHours} min={1} max={8} onChange={setLoadingHours} disabled={locked} />
-          <Txt variant="caption">{fill(c.freightWindow, { from: time(windowStart), to: time(windowStart + loadingHours * 3_600_000) })}</Txt>
-        </View>}
-        <Choices label={c.whenTitle} items={[{ key: 'now', label: c.now }, { key: 'later', label: c.later }]} value={pending ? pending.payload.scheduledFor ? 'later' : 'now' : when}
-          onChange={setWhen} disabled={locked} />
-        {when === 'later' && !pending && chosen !== null && <View style={{ marginTop: 10 }}>
-          <SlotPicker slots={slots} value={chosen} onChange={setSlot} />
-          <Txt variant="caption">{c.scheduledHint}</Txt>
-        </View>}
-      </Card>
-
-      {!pending && routeChosen && !scopeIncomplete && <Card style={{ paddingVertical: 10, minHeight: 112 }}>
-        <Row gap={12}>
-          <View style={styles.cash}><Ionicons name="sparkles-outline" size={18} color={palette.olive} /></View>
-          <View style={{ flex: 1 }}>
-            <Txt variant="micro">{smart?.standard ? c.standardParcel : sharedSeats ? fill(c.sharedPriceLabel, { n: option }) : c.recommendedPrice}</Txt>
-            <Txt variant="title">{quoting ? c.quote_calculating : quoteFailed ? '—' : smart ? money(smart.price) : c.quote_calculating}</Txt>
-          </View>
-        </Row>
-        {smart?.standard
-          ? <Txt variant="caption" style={{ marginTop: 6 }}>{c.standardParcelHint}</Txt>
-          : <>
-            {!!reasons && <Txt variant="caption" style={{ marginTop: 6 }}>{reasons}</Txt>}
-            {!quoteFailed && <Txt variant="caption" style={{ marginTop: 4 }}>{c.offersHint}</Txt>}
+          {service === 'freight' && <>
+            <Txt variant="label" style={{ marginVertical: 6 }}>{c.loadingHelp}</Txt>
+            <Choices label={c.loadingHelp} items={[{ key: 'no', label: c.no }, { key: 'yes', label: c.yes }]} value={loadingHelp ? 'yes' : 'no'} onChange={k => setLoadingHelp(k === 'yes')} disabled={locked} />
           </>}
-        {smart?.estimated && !quoting && <Txt variant="caption" style={{ marginTop: 6 }}>{c.destinationEstimated}</Txt>}
-      </Card>}
+        </View>}
+      </View>}
 
-      <Card style={{ paddingVertical: 10 }}>
-        <Row gap={12}>
-          <View style={styles.cash}><Ionicons name="cash-outline" size={18} color={palette.olive} /></View>
-          <View style={{ flex: 1 }}>
-            <Txt variant="micro">{c.payWith}</Txt>
-            <Txt variant="title">{c.cash}</Txt>
-            <Txt variant="caption">{c.noChangeBook}</Txt>
-          </View>
-          {plus && <Txt variant="label" style={{ color: palette.olive }}>{c.plusApplied}</Txt>}
-        </Row>
+      {!pending && <View style={styles.section} onLayout={e => { offsets.current.schedule = e.nativeEvent.layout.y; }}>
+        {scheduleOpen && <View style={styles.disclosure}>
+          {wantsScope && !pending && <View style={{ gap: 8, marginBottom: 10 }}>
+            <Txt variant="label">{c.freightWindowHours}</Txt>
+            <Stepper label={c.freightWindowHours} value={loadingHours} min={1} max={8} onChange={setLoadingHours} disabled={locked} />
+            <Txt variant="caption">{fill(c.freightWindow, { from: time(windowStart), to: time(windowStart + loadingHours * 3_600_000) })}</Txt>
+          </View>}
+          <Choices label={c.whenTitle} items={[{ key: 'now', label: c.now }, { key: 'later', label: c.later }]} value={when}
+            onChange={setWhen} disabled={locked} />
+          {when === 'later' && !pending && chosen !== null && <View style={{ marginTop: 10 }}>
+            <SlotPicker slots={slots} value={chosen} onChange={setSlot} />
+            <Txt variant="caption">{c.scheduledHint}</Txt>
+          </View>}
+        </View>}
+      </View>}
+
+      <View style={styles.section}>
+        {hasQuote && <View style={styles.tariff}>
+          {smart.standard ? <Txt variant="caption">{c.standardParcelHint}</Txt> : !!reasons && <Txt variant="caption">{reasons}</Txt>}
+          {preview && <Txt variant="caption">{`${preview.km} ${c.km}`}</Txt>}
+          {plus && <Txt variant="caption">{c.plusApplied}</Txt>}
+        </View>}
         {isCustomer && <View style={styles.promo}>
           {applied ? <Row gap={8}>
             <Ionicons name="pricetag" size={16} color={palette.olive} />
             <View style={{ flex: 1 }}>
-              <Txt variant="title">{fill(c.promoApplied, { code: applied.code, d: money(applied.discount) })}</Txt>
-              <Txt variant="caption">{`${c.fare} ${money(price)} · ${c.youPayCash} ${money(pay)}`}</Txt>
+              <Txt variant="label">{pending ? fill(c.promoApplied, { code: isolate(applied.code), d: money(applied.discount) }) : c.promoCode}</Txt>
             </View>
             {!pending && <IconButton icon="close" tone="muted" label={c.promoRemove} disabled={locked} onPress={() => { haptic.tap(); setPromo(null); AccessibilityInfo.announceForAccessibility(fill(c.promoRemoved, { p: money(price) })); }} />}
           </Row>
@@ -893,23 +958,16 @@ function BookForm() {
             <Field label={c.promoCode} icon="pricetag-outline" value={promoInput} onChangeText={v => { setPromoInput(v); setPromoError(''); }}
               error={promoError} disabled={promoBlocked || checking} maxLength={16} returnKeyType="go" onSubmitEditing={() => applyPromo(promoInput)} />
             <Button title={c.promoApply} size="sm" variant="soft" loading={checking} disabled={promoBlocked || !promoInput.trim()} reason={promoInput.trim() ? promoReason : c.promo_need_code} onPress={() => applyPromo(promoInput)} />
-          </> : <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8 }}>
+          </> : <View>
             {/* Every credit the customer holds is offered: the first one alone hid the rest. */}
             {price >= 2 && credits.map(credit => <Press key={credit.code} accessibilityLabel={fill(c.useCredit, { r: money(credit.amount), code: credit.code })} onPress={() => applyPromo(credit.code)} disabled={promoBlocked || checking}>
-              <Row gap={6} style={styles.chip}><Ionicons name="gift-outline" size={14} color={palette.olive} /><Txt variant="label" style={{ color: palette.olive, fontSize: 12 }}>{fill(c.useCredit, { r: money(credit.amount), code: credit.code })}</Txt></Row>
+              <Row gap={8} style={styles.textAction}><Ionicons name="gift-outline" size={16} color={palette.olive} /><Txt variant="label" style={{ flex: 1 }}>{fill(c.useCredit, { r: money(credit.amount), code: credit.code })}</Txt></Row>
             </Press>)}
-            <Press accessibilityLabel={c.promoAdd} onPress={() => setPromoOpen(true)} disabled={locked}>
-              <Row gap={6} style={styles.chip}><Ionicons name="pricetag-outline" size={14} color={palette.olive} /><Txt variant="label" style={{ color: palette.olive, fontSize: 12 }}>{c.promoAdd}</Txt></Row>
-            </Press>
+            {!locked && <ListRow icon="pricetag-outline" label={c.promoAdd} onPress={() => setPromoOpen(true)} expanded={false} />}
           </View>)}
           {!promoOpen && !!promoError && <ErrorText>{promoError}</ErrorText>}
         </View>}
-      </Card>
-
-      <Card style={{ paddingBottom: 2 }}>{/* Field's own 12px bottom margin completes the 14px card padding */}
-        <Field label={c.contact} icon="call-outline" value={contact} onChangeText={edit('contact', setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32}
-          onSubmitEditing={submit} />
-      </Card>
+      </View>
     </MapSheet>}
 
     {step === 'search' && <TripSearch service={service} field={field} onField={setField} pickupText={pickupTitle} dropoffText={dropoffTitle} near={pickupChosen ? previewFrom : here} places={places}
@@ -934,29 +992,38 @@ function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: City
   if (!trimmed || (existing && (existing.pinSaved || !point || lent))) return null;
   // One action that adds this pin and keeps the place's label.
   if (existing) return <Press accessibilityLabel={c.savePin} onPress={() => void onSave(existing.label, placeCity, trimmed, point, true)} style={{ alignSelf: 'flex-start', marginTop: -6, marginBottom: 8 }}>
-    <Row gap={6} style={styles.chip}><Ionicons name="pin-outline" size={14} color={palette.olive} /><Txt variant="label" style={{ color: palette.olive, fontSize: 12 }}>{c.savePin}</Txt></Row>
+    <Row gap={6} style={styles.textAction}><Ionicons name="pin-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePin}</Txt></Row>
   </Press>;
   if (!open) return <Press accessibilityLabel={c.savePlace} onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start', marginTop: -6, marginBottom: 8 }}>
-    <Row gap={6} style={styles.chip}><Ionicons name="bookmark-outline" size={14} color={palette.olive} /><Txt variant="label" style={{ color: palette.olive, fontSize: 12 }}>{c.savePlace}</Txt></Row>
+    <Row gap={6} style={styles.textAction}><Ionicons name="bookmark-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePlace}</Txt></Row>
   </Press>;
   return <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginTop: -6, marginBottom: 8 }}>
     {(['home', 'work', 'other'] as const).map(label => <Press key={label} accessibilityLabel={`${c.savePlace}: ${c[`place_${label}`]}`}
       onPress={() => { setOpen(false); void onSave(label, placeCity, trimmed, point); }}>
-      <Row gap={6} style={styles.chip}><Ionicons name={placeIcons[label]} size={14} color={palette.olive} /><Txt variant="label" style={{ color: palette.olive, fontSize: 12 }}>{c[`place_${label}`]}</Txt></Row>
+      <Row gap={6} style={styles.textAction}><Ionicons name={placeIcons[label]} size={16} color={palette.olive} /><Txt variant="label">{c[`place_${label}`]}</Txt></Row>
     </Press>)}
   </View>;
 }
 
 const useStyles = themedStyles((palette, { sheetShadow }) => StyleSheet.create({
-  service: { alignItems: 'center', gap: 12, minHeight: 58, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 6, borderWidth: 2, borderColor: 'transparent' },
-  serviceOn: { backgroundColor: palette.card, borderColor: palette.forest },
-  chip: { backgroundColor: palette.olivePale, borderRadius: 99, paddingHorizontal: 12, minHeight: 48 },
-  promo: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },
-  cash: { width: 36, height: 36, borderRadius: 11, backgroundColor: palette.olivePale, alignItems: 'center', justifyContent: 'center' },
+  service: { alignItems: 'center', gap: 12, minHeight: 48, paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: palette.hair },
+  serviceOn: { borderBottomColor: palette.olive },
+  textAction: { minHeight: 48, paddingHorizontal: 8 },
+  promo: { paddingVertical: 8 },
+  group: { paddingTop: 12, borderTopWidth: 1, borderTopColor: palette.hair },
+  section: { borderTopWidth: 1, borderTopColor: palette.hair },
+  disclosure: { paddingBottom: 16 },
+  tariff: { paddingVertical: 8, gap: 4 },
+  quoteWindow: { minHeight: 48, flexGrow: 0 },
+  quote: { justifyContent: 'center', flexGrow: 1 },
+  cashTerms: { paddingBottom: 8 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8 },
   topCard: { alignItems: 'center', gap: 8, backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 },
   pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8 },
+  pinStop: { flexShrink: 1, backgroundColor: palette.paper, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4 },
   locate: { position: 'absolute', gap: 8 },
+  pinAddress: { minHeight: 48, justifyContent: 'center' },
+  pinFooter: { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: 8, gap: 4 },
   pinPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: palette.paper, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 12, borderTopLeftRadius: 20, borderTopRightRadius: 20,
     ...sheetShadow },
 }));

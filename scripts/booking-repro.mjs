@@ -123,14 +123,18 @@ async function atStatus(id, status) { return until(() => state(id), o => o?.stat
 async function booking(page, { service = 'parcel', lostResponse = false, scheduled = false } = {}) {
   await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
   await button(page, c.sheetExpand).click();
-  await field(page, service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
-  await field(page, c.dropoffNote).fill('QA dropoff: office reception');
-  await field(page, c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
+  const textbox = name => page.getByRole('textbox', { name, exact: true });
+  await textbox(service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
+  await textbox(c.dropoffNote).fill('QA dropoff: office reception');
+  await textbox(c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
   if (service !== 'ride') {
-    await field(page, c.recipientPhone).fill('0599000707');
-    await field(page, c.recipientName).fill('QA Recipient');
+    await textbox(c.recipientPhone).fill('0599000707');
+    await textbox(c.recipientName).fill('QA Recipient');
   }
-  if (scheduled) await page.getByRole('radio', { name: c.later, exact: true }).click();
+  if (scheduled) {
+    await button(page, new RegExp(`^${c.whenTitle}:`)).click();
+    await page.getByRole('radio', { name: c.later, exact: true }).click();
+  }
   if (lostResponse) {
     const loseResponse = async route => {
       if (route.request().method() !== 'POST') return route.continue();

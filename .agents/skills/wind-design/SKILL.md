@@ -63,7 +63,7 @@ Done when you can name the reason for every sentence left on screen, in Arabic a
 ## 3. Compose
 
 - **One hero per screen**: the ETA, the fare or share, the decision, or the question ("Where to?"). It is visibly larger than everything else.
-- **One primary button**, pinned at the bottom. Second choices are outline or text.
+- **One primary button**, pinned at the bottom when its footer carries the amount, target and required terms it confirms. When confirmation depends on content in the scroll, put the button after that content. Second choices are outline or text.
 - **Map screens**: the map is the screen, with one sheet over it.
 - **Lists are rows on the ground** separated by hairlines. A **card** marks the single live or decision object. Never a card inside a card, or a gray panel on a gray ground.
 - **Shape means something.** Pill: the primary button and controls floating on the map. Underline tabs: switching a view. Rounded 12: fields and selectable values. A state is a dot or icon plus its word; a filled badge is reserved for live and problem.

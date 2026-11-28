@@ -1,20 +1,20 @@
 // Edit profile: display name (POST /api/me). The phone card proves control with a code and changes the number only with the current password.
-import { useState } from 'react';
+import { cloneElement, useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api, apiSessionRevision } from '../api';
-import { normalizeEmail } from '../model';
+import { ltr, normalizeEmail } from '../model';
 import { useEntraReauth, useFormat } from '../parts';
 import { signInWithEntra } from '../entra-auth';
-import { PhoneCard } from '../phone-card';
+import { PhoneCard, type ContactAction, type ContactLayout } from '../phone-card';
 import { codeInput } from '../phone/flow';
 import { useSession, type Me } from '../session';
-import { Appear, Avatar, Badge, Button, Card, ErrorText, Field, FilterChips, fill, haptic, Header, Row, Screen, Txt, useCopy } from '../ui';
-import { themedStyles, useTheme } from '../theme-context';
+import { Avatar, Button, ErrorText, Field, FilterChips, fill, haptic, Header, Row, Screen, Txt, useCopy } from '../ui';
+import { useTheme } from '../theme-context';
 import { face } from '../theme';
 
 export default function Profile() {
-  const { palette, tones } = useTheme();
+  const { palette } = useTheme();
   const { me, refresh } = useSession();
   const { c, err } = useCopy();
   const { date } = useFormat();
@@ -56,50 +56,49 @@ export default function Profile() {
     } finally { setSavingOffer(false); }
   }
 
-  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <Screen>
-      <Header title={c.profile} back />
-      <Appear>
-        <View style={{ alignItems: 'center', gap: 10, marginBottom: 18 }}>
-          <Avatar name={name.trim() || user.name} size={72} />
-          <Row gap={6} style={{ justifyContent: 'center' }}>
-            {user.role !== 'customer' && <Badge label={c[user.role]} tone={tones.blue} />}
-            {user.vehicle && <Badge label={c[user.vehicle]} tone={tones.muted} />}
-          </Row>
-        </View>
-      </Appear>
-      <Appear index={1}>
-        <Card>
-          <Field label={c.name} value={name} onChangeText={next => { setName(next); setSaved(false); }} placeholder={c.nameHint} autoComplete="name"
-            onSubmitEditing={changed ? save : undefined} />
-        </Card>
-      </Appear>
-      <Appear index={2}><PhoneCard key={user.id} /></Appear>
-      <Appear index={3}><EmailCard key={user.id} /></Appear>
-      {me.rideOfferSeconds !== undefined && <Card>
-        <Txt variant="title" header>{c.dispatchOfferSettings}</Txt>
-        <FilterChips label={c.dispatchOfferSettings} disabled={savingOffer}
-          items={(['20', '30', '40'] as const).map(key => ({ key, label: fill(c.dispatchOfferSeconds, { n: key }) }))}
-          value={String(me.rideOfferSeconds) as '20' | '30' | '40'} onChange={seconds => { void saveOffer(seconds); }} />
-      </Card>}
-      <Appear index={4}>
-        <Card tone="muted">
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Txt>{c.memberSince}</Txt>
-            <Txt variant="title">{date(user.createdAt)}</Txt>
-          </Row>
-        </Card>
-      </Appear>
-      <ErrorText>{error}</ErrorText>
-      {saved && !changed && <Txt center variant="caption" style={{ color: palette.forest, fontFamily: face.semibold, marginBottom: 10 }}>{c.nameSaved}</Txt>}
-      <Button title={c.save} icon="checkmark-outline" onPress={save} loading={busy} disabled={!changed} />
-    </Screen>
-  </KeyboardAvoidingView>;
+  const section = { borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 16 };
+  return <PhoneCard key={user.id} layout={(phoneContent, phoneAction, phoneEditing) =>
+    <EmailCard key={user.id} layout={(emailContent, emailAction, emailEditing) => {
+      const saveName = <Button title={c.save} icon="checkmark-outline" onPress={save} loading={busy} disabled={!changed} />;
+      const primary = (phoneEditing && phoneAction) || (emailEditing && emailAction)
+        || (changed && saveName) || phoneAction || emailAction || saveName;
+      const inline = (action?: ContactAction) => action && (action === primary ? action : cloneElement(action, { variant: 'outline' }));
+      return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Screen>
+            <Header title={c.profile} back />
+            <Row gap={12} style={{ paddingVertical: 12 }}>
+              <Avatar name={name.trim() || user.name} size={48} />
+              <View style={{ flex: 1 }}>
+                <Field label={c.name} value={name} onChangeText={next => { setName(next); setSaved(false); }} placeholder={c.nameHint} autoComplete="name"
+                  onSubmitEditing={changed ? save : undefined} />
+                {(user.role !== 'customer' || user.vehicle) && <Txt variant="caption">
+                  {[user.role !== 'customer' && c[user.role], user.vehicle && c[user.vehicle]].filter(Boolean).join(' · ')}
+                </Txt>}
+              </View>
+            </Row>
+            <ErrorText>{error}</ErrorText>
+            {saved && !changed && <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 10 }}>{c.nameSaved}</Txt>}
+            {(changed || primary === saveName) && inline(saveName)}
+            <View style={section}>{phoneContent(inline(phoneAction))}</View>
+            <View style={section}>{emailContent(inline(emailAction))}</View>
+            {me.rideOfferSeconds !== undefined && <View style={section}>
+              <Txt variant="title" header>{c.dispatchOfferSettings}</Txt>
+              <FilterChips label={c.dispatchOfferSettings} disabled={savingOffer}
+                items={(['20', '30', '40'] as const).map(key => ({ key, label: fill(c.dispatchOfferSeconds, { n: key }) }))}
+                value={String(me.rideOfferSeconds) as '20' | '30' | '40'} onChange={seconds => { void saveOffer(seconds); }} />
+            </View>}
+            <Row style={{ ...section, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <Txt variant="caption">{c.memberSince}</Txt>
+              <Txt variant="caption">{date(user.createdAt)}</Txt>
+            </Row>
+          </Screen>
+        </KeyboardAvoidingView>;
+    }} />
+  } />;
 }
 
-function EmailCard() {
-  const { palette, tones } = useTheme();
-  const styles = useStyles();
+function EmailCard({ layout }: { layout: ContactLayout }) {
+  const { palette } = useTheme();
   const { me, refresh, language } = useSession();
   const { c, err } = useCopy();
   const [code, setCode] = useState('');
@@ -147,55 +146,65 @@ function EmailCard() {
     }
   }
   const choose = (next: typeof action) => { setAction(next); setCurrent(''); setError(''); };
+  const canVerify = !!email && !emailVerifiedAt && changing === null && !action && (codeMode || linkMode);
+  const codeConfirm = <Button title={c.emailConfirm} icon="checkmark-outline" onPress={() => choose('confirm')}
+    disabled={code.length !== 6} reason={c.code_six_digits} />;
+  const linkConfirm = <Button title={c.emailConfirm} icon="checkmark-outline" onPress={() => choose('confirm')}
+    disabled={!/^[A-Za-z0-9_-]{32}$/.test(code)} reason={c.emailLinkProof} />;
+  const codeRequest = <Button title={sent ? c.emailResend : c.emailSendCode} icon="mail-outline"
+    onPress={() => choose('send')} disabled={busy} reason={c.wait_busy} />;
+  const linkRequest = <Button title={sent ? c.emailResendLink : c.emailSendLink} icon="mail-outline" onPress={() => choose('send')} />;
+  const requestFirst = canVerify && !sent && !code;
+  let primary: ContactAction | undefined;
+  if (action) primary = <Button title={c.continue} onPress={() => submit()} loading={busy} disabled={!current} reason={c.currentPassword} />;
+  else if (changing !== null) primary = <Button title={c.emailChangeSave} icon="checkmark-outline" onPress={() => choose('change')}
+    disabled={!nextEmail || nextEmail === email} reason={err(nextEmail === email && nextEmail ? 'email_unchanged' : 'invalid_email')} />;
+  else if (canVerify) primary = requestFirst ? linkMode ? linkRequest : codeRequest : linkMode ? linkConfirm : codeConfirm;
 
-  return <Card>
-    <Txt variant="label" style={{ marginBottom: 7 }}>{c.email}</Txt>
-    <Row gap={10} style={[styles.locked, { flexWrap: 'wrap' }]}>
+  return layout(inlineAction => <View>
+    <Txt variant="label" header>{c.email}</Txt>
+    <Row gap={10} style={{ minHeight: 44, flexWrap: 'wrap' }}>
       {/* One unit, so the icon never sits alone. minWidth 0: on the web a flex text will not shrink below an unbreakable
           address, which pushed the badge past the field edge. The row wraps, so the badge moves down before the address
           splits mid-word; only an address wider than the field wraps. */}
       <Row gap={10} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: '100%' }}>
         <Ionicons name={emailVerifiedAt ? 'checkmark-circle' : 'mail-outline'} size={16} color={emailVerifiedAt ? palette.olive : palette.secondary} />
-        <Txt variant="title" selectable={!!email} style={{ flexShrink: 1, minWidth: 0, color: palette.secondary }}>{email ?? c.emailNotAdded}</Txt>
+        <Txt variant="title" selectable={!!email} style={{ flexShrink: 1, minWidth: 0 }}>{email ? ltr(email) : c.emailNotAdded}</Txt>
       </Row>
-      {!!email && <View><Badge label={emailVerifiedAt ? c.verified : c.unverified} tone={emailVerifiedAt ? tones.olive : tones.warn} /></View>}
+      {!!email && <Txt variant="caption" style={{ color: emailVerifiedAt ? palette.olive : palette.warn }}>{emailVerifiedAt ? c.verified : c.unverified}</Txt>}
     </Row>
-    {!!email && !emailVerifiedAt && changing === null && !action && codeMode && <View style={{ marginTop: 12 }}>
+    {canVerify && codeMode && <View style={{ marginTop: 12 }}>
       <Txt variant="caption" style={{ marginBottom: 10 }}>{fill(sent ? c.emailCodeSent : c.emailVerifyBody, { email })}</Txt>
       <Field label={c.emailCodeLabel} value={code} onChangeText={next => setCode(codeInput(next))} keyboardType="number-pad"
         autoComplete="one-time-code" maxLength={6} disabled={busy} onSubmitEditing={code.length === 6 ? () => choose('confirm') : undefined} />
-      <Button title={c.emailConfirm} icon="checkmark-outline" onPress={() => choose('confirm')} disabled={code.length !== 6} reason={c.code_six_digits} />
-      <Button title={sent ? c.emailResend : c.emailSendCode} icon="mail-outline" variant="ghost" onPress={() => choose('send')} disabled={busy} reason={c.wait_busy} />
+      {linkMode || requestFirst ? cloneElement(codeConfirm, { variant: 'outline' }) : inlineAction}
+      {!linkMode && requestFirst ? inlineAction : cloneElement(codeRequest, { variant: 'ghost' })}
     </View>}
-    {!!email && !emailVerifiedAt && changing === null && !action && linkMode && <View style={{ marginTop: 12 }}>
+    {canVerify && linkMode && <View style={{ marginTop: 12 }}>
       {sent && <View accessibilityLiveRegion="polite"><Txt variant="caption">{fill(c.emailLinkSent, { email })}</Txt></View>}
       <Field label={c.emailLinkProof} value={code} onChangeText={next => setCode(next.trim())}
         autoCorrect={false} maxLength={32} disabled={busy} />
-      <Button title={c.emailConfirm} icon="checkmark-outline" onPress={() => choose('confirm')}
-        disabled={!/^[A-Za-z0-9_-]{32}$/.test(code)} reason={c.emailLinkProof} />
-      <Button title={sent ? c.emailResendLink : c.emailSendLink} icon="mail-outline" variant="ghost" onPress={() => choose('send')} />
+      {requestFirst && cloneElement(linkConfirm, { variant: 'outline' })}
+      {inlineAction}
+      {!requestFirst && cloneElement(linkRequest, { variant: 'ghost' })}
     </View>}
     {!action && !emailVerifiedAt && (!!email || codeMode || linkMode) && <View style={{ marginTop: 8 }}>
       {changing === null
         ? <Button title={email ? c.emailChange : c.emailAdd} icon="create-outline" variant={email ? 'ghost' : 'soft'} onPress={() => setChanging(email ?? '')} disabled={busy} reason={c.wait_busy} />
         : <>
           <Field label={c.email} value={changing} onChangeText={setChanging} keyboardType="email-address" autoComplete="email" maxLength={254} disabled={busy} onSubmitEditing={nextEmail && nextEmail !== email ? () => choose('change') : undefined} />
-          <Button title={c.emailChangeSave} icon="checkmark-outline" variant="soft" onPress={() => choose('change')} disabled={!nextEmail || nextEmail === email} reason={err(nextEmail === email && nextEmail ? 'email_unchanged' : 'invalid_email')} />
+          {inlineAction}
           <Button title={c.cancel} variant="ghost" onPress={() => { setChanging(null); setError(''); }} disabled={busy} reason={c.wait_busy} />
         </>}
     </View>}
     {!!action && <View style={{ marginTop: 12 }}>
       <Field label={c.currentPassword} value={current} onChangeText={setCurrent} secureTextEntry autoComplete="password"
         maxLength={100} disabled={busy} onSubmitEditing={current ? () => void submit() : undefined} />
-      <Button title={c.continue} onPress={() => submit()} loading={busy} disabled={!current} reason={c.currentPassword} />
+      {inlineAction}
       {!!entra.request && <Button title={c.deleteMicrosoft} variant="soft" disabled={busy} onPress={() => submit(true)} />}
       {entra.failed && <Button title={c.retry} variant="soft" disabled={busy} onPress={entra.retry} />}
       <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => choose(null)} />
     </View>}
     <ErrorText>{error}</ErrorText>
-  </Card>;
+  </View>, primary, !!action || changing !== null || !!code);
 }
-
-const useStyles = themedStyles(palette => StyleSheet.create({
-  locked: { minHeight: 44, borderRadius: 12, backgroundColor: palette.muted, paddingHorizontal: 12 },
-}));
