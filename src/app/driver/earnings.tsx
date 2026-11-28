@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { api, useApi } from '../../api';
 import { type CashBalance, cashLines } from '../../cash-lines';
+import { CaptainDisclosure } from '../../captain-disclosure';
+import { ltr } from '../../model';
 import { PlanCard, useFormat } from '../../parts';
-import { Badge, Button, Card, confirm, ErrorText, fill, haptic, Header, Loading, Row, Screen, Stat, Txt, useCopy } from '../../ui';
-import { useTheme } from '../../theme-context';
+import { BoundedFooter, Button, confirm, ErrorText, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { themedStyles, useTheme } from '../../theme-context';
 
 type Bucket = { jobs: number; gross: number; commission: number; net: number; earnedNet?: number; tripPayCents?: number };
 type CashEntry = { id: number; kind: 'remittance' | 'adjustment'; amountCents: number; note: string; source?: 'trip_pay' | 'pickup_pay' | 'payout';
@@ -13,96 +16,144 @@ type Cash = CashBalance & { pendingCents: number; capCents?: number; exposureCen
 const entryTone = { pending: 'warn', confirmed: 'olive', disputed: 'error' } as const;
 
 export default function Earnings() {
+  const { palette, tones } = useTheme();
+  const styles = useStyles();
   const { c, money, err } = useCopy();
+  const { time } = useFormat();
   const { data, error, reload } = useApi<{ today: Bucket; week: Bucket; all: Bucket }>('/driver/earnings');
-  return <Screen onRefresh={reload}>
+  const cash = useApi<Cash>('/driver/cash', 15_000);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [failure, setFailure] = useState('');
+  const [selected, setSelected] = useState<number | null>(null);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [entriesOpen, setEntriesOpen] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [shown, setShown] = useState(10);
+
+  const balance = cash.data;
+  const lines = balance ? cashLines(c, balance) : [];
+  const remaining = balance?.capCents !== undefined && balance.exposureCents !== undefined ? balance.capCents - balance.exposureCents : undefined;
+  const pending = balance?.entries.filter(entry => entry.status === 'pending') ?? [];
+  // Bind the footer to one entry, including across polls. A confirmed or removed row must not turn a repeat tap into a different handover.
+  if (selected === null && pending.length === 1) setSelected(pending[0]!.id);
+  const handover = pending.find(entry => entry.id === (busy ?? selected));
+  const reference = (entry: CashEntry) => entry.reference ? ltr(entry.reference) : undefined;
+  const handoverValue = (entry: CashEntry) => [money(entry.amountCents / 100), reference(entry)].filter(Boolean).join(' · ');
+
+  async function decide(entry: CashEntry, decision: 'confirm' | 'dispute') {
+    if (busy !== null) return;
+    setBusy(entry.id); setFailure('');
+    try { await api(`/driver/cash/${entry.id}/confirm`, { decision }); haptic.success(); await cash.reload(); }
+    catch (e) { setFailure(err(e)); } finally { setBusy(null); }
+  }
+
+  const footer = handover && <BoundedFooter>
+    <View style={styles.actions}>
+      <Txt variant="label">{c.cashPending}</Txt>
+      <Txt variant="title" style={styles.amount}>{handoverValue(handover)}</Txt>
+      <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>
+      <Button title={c.cashConfirm} icon="checkmark-circle-outline" loading={busy === handover.id} disabled={busy !== null}
+        onPress={() => decide(handover, 'confirm')} />
+      <Button title={c.cashDispute} variant="ghost" disabled={busy !== null}
+        onPress={() => confirm(c.cashDisputeConfirm, () => decide(handover, 'dispute'), c.cashDispute, c.no)} />
+    </View>
+  </BoundedFooter>;
+
+  return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.earnings} />
-    <Txt variant="caption" style={{ marginBottom: 12 }}>{c.earningsNote}</Txt>
     <ErrorText>{error && err(error)}</ErrorText>
-    {/* What a captain opens this for is today's pay: it leads, large, with how it was made under it. The week and all time
-        follow as two tiles with the same figure, instead of three identical tables (UI review 23 Nov). */}
     {!data ? <Loading failed={!!error} onRetry={reload} /> : <>
-      <Card tone="olive">
-        <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-          <Txt variant="title">{c.today}</Txt>
-          <Txt variant="micro">{fill(c.tripsCount, { n: data.today.jobs })}</Txt>
-        </Row>
-        <Txt variant="caption" style={{ marginTop: 8 }}>{c.earnedPay}</Txt>
-        <Txt variant="display" style={{ fontVariant: ['tabular-nums'] }}>{money(data.today.earnedNet ?? data.today.net)}</Txt>
-        <View style={{ marginTop: 8 }}>
-          {([[c.gross, data.today.gross], [c.commission, -data.today.commission], [c.tripPay, (data.today.tripPayCents ?? 0) / 100]] as [string, number][])
-            .filter(([label, value]) => value !== 0 || label === c.gross) // a zero line of pay only adds a row to read past
-            .map(([label, value]) => <Row key={label} gap={8} style={{ justifyContent: 'space-between', paddingVertical: 4 }}>
-              <Txt variant="caption" style={{ flex: 1 }}>{label}</Txt>
-              <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{money(value)}</Txt>
-            </Row>)}
-        </View>
-      </Card>
-      <Row gap={10} style={{ flexWrap: 'wrap', marginBottom: 12 }}>
-        {([[c.week, data.week, 1], [c.allTime, data.all, 2]] as const).map(([title, bucket, index]) =>
-          <Stat key={title} index={index} label={title} value={money(bucket.earnedNet ?? bucket.net)}
+      <View style={styles.hero}>
+        <Txt variant="label">{c.today} · {c.earnedPay}</Txt>
+        <Txt variant="display" header style={{ color: palette.olive }}>{money(data.today.earnedNet ?? data.today.net)}</Txt>
+        <Txt variant="caption">{fill(c.tripsCount, { n: data.today.jobs })}</Txt>
+      </View>
+      <Txt variant="caption" style={styles.note}>{c.earningsNote}</Txt>
+      <View>
+        {([[c.gross, data.today.gross], [c.commission, -data.today.commission], [c.tripPay, (data.today.tripPayCents ?? 0) / 100]] as const)
+          .filter(([label, value]) => value !== 0 || label === c.gross)
+          .map(([label, value]) => <LedgerLine key={label} label={label} amount={money(value)} />)}
+      </View>
+      <View style={styles.section}>
+        {([[c.week, data.week], [c.allTime, data.all]] as const).map(([title, bucket]) =>
+          <LedgerLine key={title} label={title} amount={money(bucket.earnedNet ?? bucket.net)}
             detail={`${fill(c.tripsCount, { n: bucket.jobs })} · ${c.commission} ${money(-bucket.commission)}`} />)}
-      </Row>
+      </View>
     </>}
-    <CashCard />
-    <View style={{ marginTop: 4 }}><PlanCard /></View>
+
+    <View style={styles.section}>
+      <Txt variant="h2" header style={styles.heading}>{c.cashSettlement}</Txt>
+      {!balance ? <Loading failed={!!cash.error} onRetry={cash.reload} /> : <>
+        <LedgerLine label={balance.owedCents < 0 ? c.windOwesYou : c.cashOwed} amount={money(Math.abs(balance.owedCents) / 100)} />
+        {remaining !== undefined && (remaining > 0
+          ? <LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />
+          : <Txt variant="label" style={[styles.note, { color: tones.error.fg }]}>{c.cashCapReached}</Txt>)}
+        {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
+        {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
+        {pending.length > 1 || (!handover && pending.length > 0) ? <View accessibilityRole="radiogroup" accessibilityLabel={c.cashAwaitingYou}>
+          <Txt variant="label" style={styles.heading}>{c.cashAwaitingYou}</Txt>
+          {pending.map(entry => {
+            const checked = handover?.id === entry.id;
+            return <Press key={entry.id} style={[styles.rule, styles.choice]} accessibilityRole="radio" accessibilityLabel={handoverValue(entry)}
+              accessibilityState={{ checked }} disabled={busy !== null} onPress={() => { setSelected(entry.id); setFailure(''); }}>
+              <Row gap={8}>
+                <Ionicons name={checked ? 'radio-button-on-outline' : 'radio-button-off-outline'} size={20} color={checked ? palette.olive : palette.secondary} />
+                <Txt variant="label" style={{ flex: 1 }}>{handoverValue(entry)}</Txt>
+              </Row>
+            </Press>;
+          })}
+        </View> : null}
+        {lines.length > 0 && <View style={styles.rule}>
+          <CaptainDisclosure icon="list-outline" label={c.details} expanded={breakdownOpen} onPress={() => setBreakdownOpen(value => !value)} />
+          <Txt variant="caption" style={styles.note}>{c.cashBreakdownHint}</Txt>
+          {breakdownOpen && lines.map(([label, cents]) => <LedgerLine key={label} label={label} amount={money(cents / 100)} />)}
+        </View>}
+        {balance.entries.length > 0 && <View style={styles.rule}>
+          <CaptainDisclosure icon="time-outline" label={c.cashEntries} expanded={entriesOpen} onPress={() => setEntriesOpen(value => !value)} />
+          {entriesOpen && balance.entries.slice(0, shown).map(entry => {
+            const note = entry.source === 'trip_pay' ? c.tripPayEntry
+              : entry.source === 'pickup_pay' ? c.pickupTripPayEntry
+              : entry.source === 'payout' ? c.officePayoutEntry : entry.note;
+            return <LedgerLine key={entry.id} label={[c[`entry_${entry.kind}`], reference(entry)].filter(Boolean).join(' · ')}
+              detail={note ? `${time(entry.createdAt)} · ${note}` : time(entry.createdAt)}
+              amount={money((entry.kind === 'remittance' ? -entry.amountCents : entry.amountCents) / 100)}
+              status={{ label: entry.status === 'pending' ? c.cashAwaitingYou : c[`entry_${entry.status}`], color: tones[entryTone[entry.status]].fg }} />;
+          })}
+          {entriesOpen && balance.entries.length > shown && <Button title={c.showMore} variant="ghost" onPress={() => setShown(n => n + 20)} />}
+        </View>}
+      </>}
+    </View>
+    <View style={styles.rule}>
+      <CaptainDisclosure icon="sparkles-outline" label={c.proTitle} expanded={planOpen} onPress={() => setPlanOpen(value => !value)} />
+      <View style={planOpen ? undefined : { display: 'none' }}><PlanCard /></View>
+    </View>
   </Screen>;
 }
 
-// What the driver owes Wind in cash, and the cashier's handovers waiting for the driver's confirmation.
-function CashCard() {
-  const { tones } = useTheme();
-  const { c, money, err } = useCopy();
-  const { time } = useFormat();
-  const { data, error, reload } = useApi<Cash>('/driver/cash', 15_000); // a handover recorded at the cashier shows up while the driver waits
-  const [busy, setBusy] = useState<number | null>(null);
-  const [failure, setFailure] = useState('');
-  const [shown, setShown] = useState(10); // the ledger is longer than the screen: it grows on request
-  if (!data) return <Loading failed={!!error} onRetry={reload} />;
-  const lines = cashLines(c, data);
-  async function decide(entry: CashEntry, decision: 'confirm' | 'dispute') {
-    setBusy(entry.id); setFailure('');
-    try { await api(`/driver/cash/${entry.id}/confirm`, { decision }); haptic.success(); reload(); }
-    catch (e) { setFailure(err(e)); } finally { setBusy(null); }
-  }
-  return <Card tone={data.owedCents > 0 ? 'warn' : 'card'}>
-    <Txt variant="micro">{c.cashSettlement}</Txt>
-    <Row style={{ justifyContent: 'space-between' }}>
-      <Txt variant="title">{data.owedCents < 0 ? c.windOwesYou : c.cashOwed}</Txt>
-      <Txt variant="h2">{money(Math.abs(data.owedCents) / 100)}</Txt>
+function LedgerLine({ label, amount, detail, status }: { label: string; amount: string; detail?: string; status?: { label: string; color: string } }) {
+  const styles = useStyles();
+  return <View style={[styles.rule, styles.line]}>
+    <Row gap={8} style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <Txt variant="label" style={{ flex: 1 }}>{label}</Txt>
+      <Txt variant="title" style={styles.amount}>{amount}</Txt>
     </Row>
-    {lines.length > 0 && <Txt variant="caption" style={{ marginTop: 4, marginBottom: 4 }}>{c.cashBreakdownHint}</Txt>}
-    {lines.map(([label, cents]) => <Row key={label} gap={8} style={{ justifyContent: 'space-between', paddingVertical: 2 }}>
-      <Txt style={{ flex: 1 }}>{label}</Txt>
-      <Txt>{money(cents / 100)}</Txt>
-    </Row>)}
-    {data.pendingCents > 0 && <Txt variant="caption" style={{ marginTop: 4 }}>{`${c.cashPendingTotal}: ${money(data.pendingCents / 100)}`}</Txt>}
-    {data.capCents !== undefined && data.exposureCents !== undefined && (data.capCents - data.exposureCents > 0
-      ? <Txt variant="label" style={{ marginTop: 8 }}>{`${c.cashCapLeft}: ${money((data.capCents - data.exposureCents) / 100)}`}</Txt>
-      : <Txt variant="title" style={{ marginTop: 8, color: tones.error.fg }}>{c.cashCapReached}</Txt>)}
-    <ErrorText>{failure || (error && err(error))}</ErrorText>{/* a failed poll keeps the last balance: say so */}
-    {data.entries.filter(e => e.status === 'pending').map(entry => <View key={entry.id} style={{ marginTop: 12, gap: 8 }}>
-      <Txt variant="title">{`${c.cashPending}: ${money(entry.amountCents / 100)} · ${entry.reference}`}</Txt>
-      <Button title={c.cashConfirm} icon="checkmark-circle-outline" loading={busy === entry.id} disabled={busy !== null} reason={c.wait_busy} onPress={() => decide(entry, 'confirm')} />
-      <Button title={c.cashDispute} variant="ghost" size="sm" disabled={busy !== null} reason={c.wait_busy}
-        onPress={() => confirm(c.cashDisputeConfirm, () => decide(entry, 'dispute'), c.cashDispute, c.no)} />
-    </View>)}
-    {data.entries.length > 0 && <Txt variant="title" style={{ marginTop: 14, marginBottom: 4 }}>{c.cashEntries}</Txt>}
-    {data.entries.slice(0, shown).map(entry => {
-      const note = entry.source === 'trip_pay' ? c.tripPayEntry
-        : entry.source === 'pickup_pay' ? c.pickupTripPayEntry
-        : entry.source === 'payout' ? c.officePayoutEntry : entry.note;
-      return <Row key={entry.id} gap={8} style={{ justifyContent: 'space-between', paddingVertical: 6 }}>
-        <View style={{ flex: 1 }}>
-          <Txt>{entry.reference ? `${c[`entry_${entry.kind}`]} · ${entry.reference}` : c[`entry_${entry.kind}`]}</Txt>
-          <Txt variant="micro">{note ? `${time(entry.createdAt)} · ${note}` : time(entry.createdAt)}</Txt>
-        </View>
-        <View style={{ alignItems: 'flex-end', gap: 4 }}>
-          <Txt variant="title">{money((entry.kind === 'remittance' ? -entry.amountCents : entry.amountCents) / 100)}</Txt>
-          <Badge label={entry.status === 'pending' ? c.cashAwaitingYou : c[`entry_${entry.status}`]} tone={tones[entryTone[entry.status]]} />
-        </View>
-      </Row>;
-    })}
-    {data.entries.length > shown && <Button title={c.showMore} variant="ghost" size="sm" onPress={() => setShown(n => n + 20)} />}
-  </Card>;
+    {!!detail && <Txt variant="caption">{detail}</Txt>}
+    {status && <Row gap={6}>
+      <View style={[styles.dot, { backgroundColor: status.color }]} />
+      <Txt variant="label" style={{ flex: 1, color: status.color }}>{status.label}</Txt>
+    </Row>}
+  </View>;
 }
+
+const useStyles = themedStyles(palette => StyleSheet.create({
+  hero: { paddingVertical: 12 },
+  note: { marginBottom: 8 },
+  section: { marginTop: 16 },
+  heading: { marginBottom: 8 },
+  rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
+  line: { paddingVertical: 8 },
+  choice: { minHeight: 44, justifyContent: 'center', paddingVertical: 8 },
+  amount: { fontVariant: ['tabular-nums'], flexShrink: 1 },
+  dot: { height: 6, width: 6, borderRadius: 3 },
+  actions: { gap: 4 },
+}));

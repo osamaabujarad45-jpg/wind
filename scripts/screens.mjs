@@ -390,6 +390,33 @@ async function mapsReady(page, where) {
       .catch(() => { throw new Error(`${where}: map tiles failed or changed after they were checked`); });
 }
 
+// Only the selected offer has decision controls. Check each offer on the board, then restore the capture's first offer.
+async function unavailableJobAccepts(page, c) {
+  const decisions = '[data-testid^="captain-job-decision-"]';
+  const choices = '[data-testid^="captain-job-choice-"]';
+  const initialChoice = page.locator(choices).first();
+  await page.locator(decisions).or(initialChoice).first().waitFor();
+  if (!await page.locator(decisions).count()) await initialChoice.getByRole('button').click();
+  const first = await page.locator(decisions).getAttribute('data-testid');
+  const ids = await page.locator(choices).evaluateAll(rows => rows.map(row => row.getAttribute('data-testid')));
+  const check = async () => {
+    for (const accept of await page.getByRole('button', { name: c.accept, exact: true, includeHidden: true }).all())
+      assert.equal(await accept.isDisabled(), true, 'a blocked job must never expose enabled Accept');
+  };
+  await check();
+  for (const id of ids) {
+    await page.getByTestId(id).getByRole('button').click();
+    await page.getByTestId(id.replace('choice-', 'decision-')).waitFor();
+    await check();
+  }
+  if (ids.length) await page.getByTestId(first.replace('decision-', 'choice-')).getByRole('button').click();
+  await page.getByTestId(first).waitFor();
+  await page.locator(decisions).evaluate(element => {
+    for (let parent = element.parentElement; parent; parent = parent.parentElement)
+      if (parent.scrollTop) parent.scrollTop = 0;
+  });
+}
+
 for (const language of ['ar', 'en']) {
   mkdirSync(join(outDir, language), { recursive: true });
   for (const screen of screens) {
@@ -490,18 +517,21 @@ for (const language of ['ar', 'en']) {
       assert.ok(bottoms.length > 0 && bottoms.every(b => b < viewport.height - 80), `${language}: no tab sits in a bottom bar`);
     }
     if (screen.id === 'driver-jobs') {
-      await page.getByRole('button', { name: copy[language].activeOrder, exact: true }).waitFor();
-      assert.equal(await page.getByRole('button', { name: copy[language].accept, exact: true }).count() > 0, true);
-      for (const button of await page.getByRole('button', { name: copy[language].accept, exact: true }).all()) assert.equal(await button.isDisabled(), true);
+      const t = copy[language];
+      await page.getByRole('button', { name: t.activeOrder, exact: true }).waitFor();
+      await page.getByText(t.noChangeDriver, { exact: true }).waitFor();
+      await unavailableJobAccepts(page, t);
     }
     if (screen.id === 'driver-idle') {
       assert.equal(await page.getByRole('button', { name: copy[language].locationOff, exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: copy[language].sharingLocation, exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: copy[language].activeOrder, exact: true }).count(), 0);
-      assert.equal(await page.getByRole('button', { name: copy[language].accept, exact: true }).count() > 0, true);
-      // Offline (Go online not pressed): no surface accepts a job, and each card says how to take one.
-      for (const button of await page.getByRole('button', { name: copy[language].accept, exact: true }).all()) assert.equal(await button.isDisabled(), true);
-      assert.ok(await page.getByText(copy[language].accept_go_online, { exact: true }).count() > 0);
+      const t = copy[language];
+      assert.equal(await page.getByText(t.locationOff, { exact: true }).count(), 0);
+      assert.equal(await page.getByText(t.sharingLocation, { exact: true }).count(), 0);
+      await page.getByRole('button', { name: t.presence_go_online, exact: true }).waitFor();
+      await page.getByText(t.accept_go_online, { exact: true }).waitFor();
+      await unavailableJobAccepts(page, t);
     }
     // A closed sheet's body is inert: includeHidden keeps this "never offered to a customer" check from passing for that reason alone.
     if (screen.id === 'order-parcel-live')
@@ -576,15 +606,19 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
     if (request.method() === 'POST' && request.url().endsWith('/api/location')) { publications++; lastLocation = request.postDataJSON(); }
   });
   await page.goto(`http://localhost:${WEB_PORT}/driver`, { waitUntil: 'networkidle' });
-  // Skip the destination chips (role radio), which carry the same city names (SPEC-driver-destination.md).
-  const offer = (from, to) => page.locator(`xpath=//*[normalize-space(text())="${from}" and not(ancestor-or-self::*[@role="radio"])]`)
-    .locator(`xpath=ancestor::div[.//*[@role="button" and @aria-label="${copy.ar.accept}"]][1]`)
-    .filter({ has: page.getByText(to, { exact: true }) }).getByRole('button', { name: copy.ar.accept, exact: true });
-  await offer('رام الله', 'البيرة').waitFor();
+  const acceptJob = page.getByRole('button', { name: copy.ar.accept, exact: true });
+  async function selectJob(id) {
+    const decision = page.getByTestId(`captain-job-decision-${id}`);
+    const select = page.getByTestId(`captain-job-choice-${id}`).getByRole('button');
+    await decision.or(select).waitFor();
+    if (await select.count()) await select.click();
+    await decision.waitFor();
+  }
+  await selectJob(testOrder.id);
   assert.equal(await page.evaluate(() => window.trackingCheck.active.size), 0);
   assert.equal(publications, 0);
   assert.equal(await page.getByRole('button', { name: copy.ar.sharingLocation, exact: true }).count(), 0);
-  await offer('رام الله', 'البيرة').click();
+  await acceptJob.click();
   await page.waitForURL(`**/order/${testOrder.id}`);
   await page.waitForFunction(() => window.trackingCheck.active.size === 1, null, { timeout: 3000 });
   await page.getByRole('button', { name: copy.ar.advance_assigned, exact: true }).waitFor(); // the captain's own step…
@@ -670,7 +704,7 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   assert.equal(await page.getByText(copy.ar.shareHint, { exact: true }).count(), 0); // the customer's share card is not the captain's
   await page.getByRole('button', { name: 'رجوع', exact: true }).click();
   await page.getByRole('button', { name: copy.ar.activeOrder, exact: true }).waitFor();
-  for (const button of await page.getByRole('button', { name: copy.ar.accept, exact: true }).all()) assert.equal(await button.isDisabled(), true);
+  await unavailableJobAccepts(page, copy.ar);
   await page.getByRole('button', { name: copy.ar.activeOrder, exact: true }).click();
   await page.getByRole('textbox', { name: copy.ar.codeFromCustomer, exact: true }).fill(testOrder.handoverCode);
   await page.getByRole('button', { name: copy.ar.advance_in_transit, exact: true }).click();
@@ -682,8 +716,8 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   await page.waitForTimeout(200);
   assert.equal(publications, stoppedPublications); // a late GPS callback cannot publish after completion
   await page.getByRole('button', { name: 'رجوع', exact: true }).click();
-  await offer('البيرة', 'طولكرم').waitFor();
-  assert.equal(await offer('البيرة', 'طولكرم').isDisabled(), false);
+  await selectJob(searching.id);
+  assert.equal(await acceptJob.isEnabled(), true);
   assert.equal(await page.getByRole('button', { name: copy.ar.sharingLocation, exact: true }).count(), 0);
   // An order screen holds a long-poll open, so network idle may never come; the click below waits for Accept itself.
   // As from a job notification: the order opens with its sheet closed, and Accept must be reachable without opening it.
@@ -743,10 +777,10 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'driver-offer-r
   const offerRange = screens.find(s => s.id === 'driver-offer-range');
   // A smart-priced ride no driver has taken yet, and a fresh approved driver with no custody, so the offer form opens.
   // Its own rider: Omar already has a ride open, and one rider holds one active ride. Seeded only when that shot runs.
-  let fresh;
+  let fresh, rangedJob;
   if (offerRange) {
     const rider = await register('0599000013', 'رهف عمر');
-    await smartOrder(rider, { service: 'ride', option: '1', pickupCity: 'ramallah', dropoffCity: 'bireh', pickupNote: 'دوار المنارة', dropoffNote: 'البلدية', detail: '' });
+    rangedJob = await smartOrder(rider, { service: 'ride', option: '1', pickupCity: 'ramallah', dropoffCity: 'bireh', pickupNote: 'دوار المنارة', dropoffNote: 'البلدية', detail: '' });
     fresh = await register('0599000011', 'سائق اختبار', { role: 'driver', vehicle: 'car' });
     await call(`/admin/users/${fresh.user.id}/approve`, boss.token, {});
   }
@@ -757,9 +791,17 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'driver-offer-r
     });
     if (offerRange) await stateShot(offerRange, language, fresh.token, {
       run: async page => {
-        await page.getByRole('button', { name: copy[language].offerPrice, exact: true }).first().click();
-        await page.getByLabel(`${copy[language].offerPrice} (₪)`).first().fill('5');
-        await page.mouse.wheel(0, 420); // bring the send button and its reason into view
+        const t = copy[language];
+        const decision = page.getByTestId(`captain-job-decision-${rangedJob.id}`);
+        const choice = page.getByTestId(`captain-job-choice-${rangedJob.id}`).getByRole('button');
+        await decision.or(choice).waitFor();
+        if (await choice.count()) await choice.click();
+        await decision.getByRole('button', { name: t.offerPrice, exact: true }).click();
+        await decision.getByLabel(`${t.offerPrice} (₪)`).fill('5');
+        const range = decision.getByText(t.offerRange.split('{lo}')[0], { exact: false });
+        await range.scrollIntoViewIfNeeded();
+        await range.waitFor();
+        assert.equal(await page.getByRole('button', { name: t.sendOffer.replace('{p}', '').trim(), exact: true }).isDisabled(), true);
       },
     });
   }
@@ -852,7 +894,7 @@ for (const language of ['ar', 'en']) {
     },
   });
 }
-// ---------- 4c. 360 px and large text: the presence card must not overflow, clip or push Go online out of reach ----------
+// ---------- 4c. Narrow phones and large text: Go online stays in reach ----------
 // Captures go to .screens/narrow (not docs/screens). Font scale multiplies every text node's computed size, which approximates
 // the OS text setting on web; it does not prove a device's font-scale behaviour.
 if (!only || only.some(id => id.startsWith('driver-'))) {
@@ -862,8 +904,8 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   // A fresh approved driver: the idle driver above logs out in an earlier step, which revokes its session.
   const narrowDriver = await register('0599000012', 'سمير نصار', { role: 'driver', vehicle: 'car' });
   await call(`/admin/users/${narrowDriver.user.id}/approve`, boss.token, {});
-  for (const language of ['ar', 'en']) for (const scale of [1, 1.3]) {
-    const context = await browser.newContext({ viewport: { width: 360, height: 780 }, deviceScaleFactor: 2,
+  for (const language of ['ar', 'en']) for (const [width, scale] of [[360, 1], [360, 1.3], [320, 2], [390, 1]]) {
+    const context = await browser.newContext({ viewport: { width, height: 780 }, deviceScaleFactor: 2,
       locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
     await context.addInitScript(({ token, language }) => {
       if (sessionStorage.getItem('seeded')) return;
@@ -889,20 +931,24 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
       await page.waitForTimeout(400);
     }
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    assert.ok(overflow <= 0, `${language} at 360px scale ${scale}: horizontal overflow ${overflow}px`);
+    assert.ok(overflow <= 0, `${language} at ${width}px scale ${scale}: horizontal overflow ${overflow}px`);
     // A button whose label wraps is clipped by its fixed height: every visible button in the view must fit its own text.
     const clipped = await page.evaluate(() => [...document.querySelectorAll('[role="button"]')]
       .filter(b => b.getBoundingClientRect().bottom > 0 && b.getBoundingClientRect().top < innerHeight)
       .filter(b => b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
       .map(b => b.textContent.trim()));
-    assert.deepEqual(clipped, [], `${language} at 360px scale ${scale}: clipped buttons`);
+    assert.deepEqual(clipped, [], `${language} at ${width}px scale ${scale}: clipped buttons`);
     assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true, 'reduced motion is active');
-    const goOnline = await page.getByRole('button', { name: copy[language].presence_go_online, exact: true }).boundingBox();
-    assert.ok(goOnline && goOnline.x >= 0 && goOnline.x + goOnline.width <= 360, `${language} scale ${scale}: Go online inside 360px: ${JSON.stringify(goOnline)}`);
-    await page.screenshot({ path: join(narrowDir, `driver-idle-${language}-${scale === 1 ? '100' : '130'}.png`) });
+    const goOnline = page.getByRole('button', { name: copy[language].presence_go_online, exact: true });
+    const box = await goOnline.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 780,
+      `${language} scale ${scale}: Go online inside ${width}px: ${JSON.stringify(box)}`);
+    await goOnline.click({ trial: true });
+    const suffix = width === 360 ? `${Math.round(scale * 100)}` : `${width}-${Math.round(scale * 100)}`;
+    await page.screenshot({ path: join(narrowDir, `driver-idle-${language}-${suffix}.png`) });
     await context.close();
   }
-  console.log('Driver presence at 360 px, 100% and 130% text: no horizontal overflow, Go online reachable, reduced motion active');
+  console.log('Driver presence at 320, 360, and 390 px with up to 200% text: no horizontal overflow, Go online reachable, reduced motion active');
 }
 // ---------- 4d. Personal home address and sheet controls at 200% text ----------
 if (!only || only.includes('personal-home-narrow')) {

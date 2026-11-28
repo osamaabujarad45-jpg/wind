@@ -111,14 +111,14 @@
       "reasons": 0
     },
     "src/app/driver/earnings.tsx": {
-      "explanations": 6,
-      "words": 119,
-      "reasons": 2
+      "explanations": 5,
+      "words": 106,
+      "reasons": 0
     },
     "src/app/driver/index.tsx": {
-      "explanations": 27,
-      "words": 504,
-      "reasons": 1
+      "explanations": 26,
+      "words": 484,
+      "reasons": 0
     },
     "src/app/driver/trips.tsx": {
       "explanations": 1,
@@ -215,6 +215,16 @@
       "words": 25,
       "reasons": 0
     },
+    "src/captain-disclosure.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
+    "src/captain-next-stop.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
     "src/custody.tsx": {
       "explanations": 0,
       "words": 0,
@@ -238,7 +248,7 @@
     "src/driver-presence-card.tsx": {
       "explanations": 11,
       "words": 483,
-      "reasons": 3
+      "reasons": 1
     },
     "src/driver-support-card.tsx": {
       "explanations": 2,

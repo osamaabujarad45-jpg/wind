@@ -51,6 +51,14 @@ const apiRoute = pathname => {
   return apiRoutes.get(pathname); // route/unroute share the same matcher identity; `*` is one path segment
 };
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
+async function jobAccept(page, id) {
+  const decision = page.getByTestId(`captain-job-decision-${id}`);
+  const choice = page.getByTestId(`captain-job-choice-${id}`).getByRole('button');
+  await decision.or(choice).waitFor();
+  if (await choice.count()) await choice.click();
+  await decision.waitFor();
+  return button(page, c.accept);
+}
 const field = (page, name) => page.getByLabel(name, { exact: true });
 async function until(read, predicate, message) {
   const end = Date.now() + 20_000;
@@ -379,7 +387,7 @@ try {
     await route.fulfill({ response });
   }, { times: 1 });
   await driverPage.goto(base + '/driver');
-  await button(driverPage, c.accept).click();
+  await (await jobAccept(driverPage, id)).click();
   await driverPage.waitForURL(new RegExp(`/order/${id}$`));
   await atStatus(id, 'assigned');
   await until(() => call(`/orders/${id}`, { token: customerToken }), o => o.driverLocation?.latitude === 31.9045, 'Latest GPS fix was lost during the previous upload');
@@ -484,7 +492,11 @@ try {
   await until(() => cashPrompts.length, n => n === 1, 'The cash handover was not confirmed exactly once');
   adminPage.off('dialog', notePrompt);
   assert.ok(cashPrompts[0].includes(String(beforeCash.owedCents / 100).split('.')[0]), `The confirm names the amount: ${cashPrompts[0]}`);
+  const handover = (await call('/driver/cash', { token: driverToken })).entries.find(entry => entry.status === 'pending');
+  assert.ok(handover?.reference, 'the cashier created a referenced handover');
   await driverPage.goto(base + '/driver/earnings');
+  await driverPage.getByText(c.cashPending, { exact: true }).waitFor();
+  await driverPage.getByText(handover.reference, { exact: false }).waitFor();
   await button(driverPage, c.cashConfirm).click();
   await until(() => call('/driver/cash', { token: driverToken }), cash => cash.owedCents === 0, 'Confirmed handover did not settle the ledger');
   pass('admin cash record, driver confirmation and zero reconciled balance');
@@ -513,7 +525,7 @@ try {
   stage = 'failed delivery and return';
   const returnId = await booking(customerPage);
   await driverPage.goto(base + '/driver');
-  await button(driverPage, c.accept).click();
+  await (await jobAccept(driverPage, returnId)).click();
   await driverPage.waitForURL(new RegExp(`/order/${returnId}$`));
   // Far from the pickup by GPS: warned and asked, never blocked (found on the A53, 80 minutes away).
   const prompts = [], farPath = apiRoute(`/api/orders/${returnId}`);
@@ -557,7 +569,7 @@ try {
   stage = 'ride service';
   const rideId = await booking(customerPage, { service: 'ride' });
   await driverPage.goto(base + '/driver');
-  await button(driverPage, /^Accept/).click();
+  await (await jobAccept(driverPage, rideId)).click();
   await driverPage.waitForURL(new RegExp(`/order/${rideId}$`));
   await advance(driverPage, rideId, 'assigned', 'at_pickup');
   await button(driverPage, c.advance_at_pickup_ride).click();
@@ -670,9 +682,10 @@ try {
     navigator.geolocation.getCurrentPosition = () => {}; // provider never responds
   });
   await login(stalledDriver, '0599000708');
-  await button(stalledDriver, c.accept).click();
+  const retryAccept = await jobAccept(stalledDriver, timeoutId);
+  await retryAccept.click();
   await stalledDriver.getByText(c.locationOff, { exact: true }).waitFor({ timeout: 20_000 });
-  assert.equal(await button(stalledDriver, c.accept).isEnabled(), true, 'The driver can retry after a stalled permission request');
+  assert.equal(await retryAccept.isEnabled(), true, 'The driver can retry after a stalled permission request');
   assert.equal(state(timeoutId).status, 'searching', 'A timed-out location request must not accept the job');
   await call(`/orders/${timeoutId}/cancel`, { token: customerToken, body: {} });
   pass('unresponsive driver location request times out without accepting and can be retried');
@@ -691,7 +704,7 @@ try {
     navigator.geolocation.clearWatch = () => {};
   });
   await login(switching, '0599000710');
-  await button(switching, c.accept).click();
+  await (await jobAccept(switching, switchId)).click();
   await switching.waitForFunction(() => window.pendingPermission.length > 0);
   await switching.getByRole('tab', { name: new RegExp(`^${c.account}(, \\d+)?$`) }).click(); // the name carries a count when one waits
   await button(switching, c.logout).click();
