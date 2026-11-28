@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # The profile dot misses new work until its notification is opened
 
@@ -17,3 +17,5 @@ subscription: notices are created on the push delivery path today. The app alrea
 Server lane (the F5 session under the 27 Nov split).
 
 ## Comments
+
+On 28 Nov, the badge began counting shop requests still waiting for acceptance, even without push registration. Scoped notices sent to a different profile also count before they are opened. The SQLite profile suite checks the badge and link. The shared shop suite checks the query and the inbox with switching disabled.

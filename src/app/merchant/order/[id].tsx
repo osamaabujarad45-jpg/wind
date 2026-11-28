@@ -142,7 +142,7 @@ export default function MerchantOrder() {
       <Txt variant="label">{c.merchantShowCode}</Txt>
       <Txt variant="h1" selectable accessibilityLabel={fill(c.merchantCodeSpoken, { code: s.pickupCode.split('').join(' ') })} style={{ writingDirection: 'ltr', letterSpacing: 8, textAlign: 'center' }}>{s.pickupCode}</Txt>
     </Card>}
-    {s.returnCode && <Card tone="muted">
+    {s.returnCode && !order.driverTrackingEnded && <Card tone="muted">
       <Txt variant="label">{c.merchantReturnCode}</Txt>
       <Txt variant="h1" selectable accessibilityLabel={fill(c.merchantCodeSpoken, { code: s.returnCode.split('').join(' ') })} style={{ writingDirection: 'ltr', letterSpacing: 8, textAlign: 'center' }}>{s.returnCode}</Txt>
     </Card>}
