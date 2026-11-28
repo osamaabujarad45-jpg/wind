@@ -48,9 +48,10 @@ function account({ linked = true } = {}) {
   find(h.render(), 'ListRow', 'label', h.c.deleteAccount).onPress();
   let tree = h.render();
   assert.equal(h.calls.some(call => call.path === '/me/delete'), false, 'opening the form cannot delete');
-  assert.equal(find(tree.props.footer, 'Button', 'title', h.c.deleteAccount).disabled, true, 'the footer requires the current password');
+  assert.equal(find(tree, 'Button', 'title', h.c.deleteAccount).disabled, true, 'the inline action requires the current password');
   find(tree, 'Field', 'label', h.c.currentPassword).onChangeText('secret1');
-  tree = h.render(); find(tree.props.footer, 'Button', 'title', h.c.deleteAccount).onPress(); await flush();
+  tree = h.render(); assert.equal(tree.props.footer, undefined, 'Delete stays with its reauthentication form');
+  find(tree, 'Button', 'title', h.c.deleteAccount).onPress(); await flush();
   assert.equal(h.calls.find(call => call.path === '/me/delete').body.password, 'secret1');
   assert.equal(h.forgot, 1);
 }

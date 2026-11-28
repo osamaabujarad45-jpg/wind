@@ -66,15 +66,20 @@ try {
   assert.equal(db.prepare('SELECT COUNT(*) n FROM shop_ledger WHERE order_id = ?').get(o.id).n, 0, 'a rejection moves no money');
 
   // ---- no answer: the accept timer cancels at no charge, once; one extension is allowed (DLV-07, A11Y-08) ----
+  await call('/admin/settings', { token: admin.token, body: { shopAcceptMinutes: 7, shopConsentMinutes: 8 } });
   o = await place();
-  await call(`/merchant/orders/${o.id}/extend`, { token: owner.token, body: {} });
+  const awaiting = await call(`/orders/${o.id}`, { token: owner.token });
+  assert.equal(awaiting.shop.acceptExtensionMinutes, 7, 'merchant sees the configured extension');
+  const extended = await call(`/merchant/orders/${o.id}/extend`, { token: owner.token, body: {} });
+  assert.equal(extended.shop.acceptDeadline - awaiting.shop.acceptDeadline, 7 * MIN);
   await err(`/merchant/orders/${o.id}/extend`, { token: owner.token, body: {} }, 409, 'already_extended');
-  await shopSweep(Date.now() + 6 * MIN);
+  await shopSweep(Date.now() + 8 * MIN);
   assert.equal(row(o.id).status, 'requested', 'the extension holds');
-  await shopSweep(Date.now() + 11 * MIN);
+  await shopSweep(Date.now() + 15 * MIN);
   assert.equal(row(o.id).status, 'cancelled');
   assert.equal(row(o.id).cancel_reason, 'accept_expired');
-  assert.equal(await shopSweep(Date.now() + 12 * MIN), 0, 'a second pass changes nothing');
+  assert.equal(await shopSweep(Date.now() + 16 * MIN), 0, 'a second pass changes nothing');
+  await call('/admin/settings', { token: admin.token, body: { shopAcceptMinutes: 5 } });
 
   // ---- the customer cancels free before acceptance (D-2) ----
   o = await place();
@@ -93,7 +98,13 @@ try {
   await call(`/merchant/orders/${o.id}/lines/${milkLine.id}`, { token: owner.token, body: { substituteItemId: milk2.id } });
   assert.equal(row(o.id).merchant_state, 'awaiting_approval');
   const dispatchBefore = row(o.id).dispatch_at;
-  await shopSweep(Date.now() + 6 * MIN);
+  const pendingChange = (await call(`/orders/${o.id}`, { token: customer.token })).shop.change;
+  assert.equal(pendingChange.extensionMinutes, 8, 'customer sees the configured extension');
+  const newDeadline = (await call(`/orders/${o.id}/shop/consent`, { token: customer.token,
+    body: { changeId: pendingChange.id, extend: true } })).shop.change.expiresAt;
+  assert.equal(newDeadline - pendingChange.expiresAt, 8 * MIN);
+  await shopSweep(Date.now() + 17 * MIN);
+  await call('/admin/settings', { token: admin.token, body: { shopConsentMinutes: 5 } });
   assert.equal(row(o.id).status, 'cancelled', 'rice alone (₪15) is below the ₪20 minimum, so the expired consent cancels');
   assert.equal(row(o.id).cancel_reason, 'below_minimum');
   assert.ok(dispatchBefore > 0);

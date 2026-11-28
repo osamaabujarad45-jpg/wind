@@ -22,7 +22,7 @@ import { useSession } from '../session';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
 import { bookingService, readHomeDestination } from '../personal-services';
-import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
+import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
 
 type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'contact' | 'scope' | 'schedule';
@@ -741,6 +741,8 @@ function BookForm() {
           {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}
           {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
             <Button title={c.presence_open_settings} variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
+          {mapFailed ? <Txt variant="caption">{c.pinUnavailable}</Txt>
+            : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} reason={locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : undefined} onPress={confirmPinSpot} />}
           <ListRow icon="navigate-outline" label={pinTools ? c.details : c.pinTypedLabel} expanded={pinTools} onPress={() => { if (pinTools) Keyboard.dismiss(); setPinTools(!pinTools); }} />
           {pinTools && <View style={{ paddingBottom: 8 }}>
             {pinPoint && !pinMoving && <Txt variant="micro" selectable accessibilityLabel={fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })}>
@@ -751,8 +753,6 @@ function BookForm() {
           </View>}
         </ScrollView>
         <View style={styles.pinFooter}>
-          {mapFailed ? <Txt variant="caption">{c.pinUnavailable}</Txt>
-            : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} reason={locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : undefined} onPress={confirmPinSpot} />}
           <Button title={c.searchLabel} variant="ghost" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
         </View>
       </SafeAreaView>
@@ -807,8 +807,8 @@ function BookForm() {
           value={scheduledFor !== null ? time(scheduledFor) : c.now} expanded={sheetOpen && scheduleOpen}
           onPress={() => { if (sheetOpen && scheduleOpen) setScheduleOpen(false); else reveal('schedule'); }} />}
       </View>}
-      footer={<>
-        {(showFare || pending || quoteStatus) && <ScrollView style={[styles.quoteWindow, { maxHeight: height * 0.2 }]} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.quote}>
+      footer={<BoundedFooter>
+        {(showFare || pending || quoteStatus) && <View style={[styles.quoteWindow, styles.quote]}>
           {quoteStatus ? <View accessibilityLiveRegion="polite"><Reason>{quoteStatus}</Reason></View> : <>
             <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
               <Txt variant="label" style={{ flexShrink: 1 }}>{pending || applied ? c.total
@@ -819,8 +819,11 @@ function BookForm() {
             {hasQuote && !smart.standard && <Txt variant="caption">{c.offersHint}</Txt>}
             {hasQuote && smart.estimated && <Txt variant="caption">{c.destinationEstimated}</Txt>}
           </>}
-        </ScrollView>}
+        </View>}
         {showCash && <View style={styles.cashTerms}>
+          <RouteLine from={isolate(pickupTitle)} to={isolate(dropoffTitle)} ride={service === 'ride'} />
+          <Txt variant="label">{[c[service], scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })].join(' · ')}</Txt>
+          {declaredScope && <Txt variant="caption">{fill(c.freightWindow, { from: time(declaredScope.loadingAfter), to: time(declaredScope.loadingBefore) })}</Txt>}
           <Txt variant="label">{c.bookingCashTerms}</Txt>
           <Txt variant="caption">{c.noChangeBook}</Txt>
         </View>}
@@ -835,7 +838,7 @@ function BookForm() {
           : keyboardInset > 0 && reviewing && !submitBlocked && !busy ? <Button title={c.bookingReviewFare} onPress={Keyboard.dismiss} />
           : <Button title={requestTitle} onPress={submit} loading={busy} disabled={submitBlocked || scopeIncomplete} />}
         {holdReason && !quoteStatus && <Reason>{holdReason}</Reason>}
-      </>}>
+      </BoundedFooter>}>
       <RouteCheckpoints avoids={preview?.avoids ?? []} through={preview?.through ?? []} />
       {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}
       {routeChosen && alerts.length > 0 && <View accessibilityLiveRegion="polite"><Card tone="warn">

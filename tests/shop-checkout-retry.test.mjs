@@ -119,7 +119,7 @@ for (rejectRetry of [false, true]) {
   try {
     await flush();
     enterDelivery();
-    await render().props.footer.props.onPress();
+    await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
     assert.equal(posts.length, 1);
     assert.ok(![...store.values()][0].includes('Blue door'), 'recovery storage holds no address');
     assert.ok(![...store.values()][0].includes('0599100017'), 'recovery storage holds no contact number');
@@ -151,7 +151,7 @@ for (const receiptState of ['unknown', 'absent', 'present']) {
   const close = focus();
   await flush();
   enterDelivery();
-  await render().props.footer.props.onPress();
+  await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
   assert.equal(posts.length, 1);
   close();
   state.length = references.length = 0; // the app was restarted, only storage survives
@@ -198,7 +198,7 @@ for (const outcome of ['restored', 'restored-on-reentry', 'reenter', 'expired', 
   const closeBeforeRead = focus();
   await flush();
   enterDelivery();
-  await render().props.footer.props.onPress();
+  await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
   closeBeforeRead();
   state.length = references.length = 0;
   protectedReadFails = true;
@@ -242,7 +242,7 @@ const dismiss = focus();
 try {
   await flush();
   enterDelivery();
-  await render().props.footer.props.onPress();
+  await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
   assert.equal(posts.length, 1);
   assert.equal(store.size, 0, 'a first-send 403 releases the cart');
   assert.equal(protectedStore.size, 0);
@@ -256,7 +256,7 @@ const close = focus();
 try {
   await flush();
   enterDelivery();
-  await render().props.footer.props.onPress();
+  await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
   assert.equal(posts.length, 0, 'no order is sent when its encrypted draft cannot be saved');
   assert.equal(store.size, 0, 'no pending marker is created for an unsent order');
   assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, 'Blue door');
@@ -319,14 +319,14 @@ const closeAfterChangedQuote = focus();
 try {
   await flush();
   enterDelivery();
-  await render().props.footer.props.onPress();
+  await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
   assert.equal(posts[0].expectedDeliveryFeeAgorot, 800);
   const review = render().props.footer.props;
   assert.equal(review.title, c.shopCartReview);
   await review.onPress();
   assert.equal(posts.length, 1, 'refreshing the cart does not place an order');
   assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, 'Blue door');
-  await render().props.footer.props.onPress();
+  await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
   assert.equal(posts[1].expectedDeliveryFeeAgorot, 950);
   assert.equal(posts[1].expectedServiceFeeAgorot, 0);
   assert.notEqual(posts[0].requestId, posts[1].requestId);

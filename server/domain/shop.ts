@@ -315,11 +315,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const m = (await db.one('SELECT name, lat, lng FROM merchants WHERE id = ?', s.merchant_id))!;
     const lines = await linesOf(r.id);
     const c = s.merchant_state === 'awaiting_approval' ? await db.one("SELECT * FROM shop_changes WHERE order_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", r.id) : null;
+    const acceptanceOpen = role === 'merchant' && r.status === 'requested' && !s.merchant_state && !s.accept_extended;
     let change: ShopChange | null = null;
     if (c) {
       const p = JSON.parse(c.payload);
       change = { id: Number(c.id), lineId: Number(c.line_id), kind: c.kind, nameAr: p.nameAr, nameEn: p.nameEn, fromAgorot: p.fromAgorot, toAgorot: p.toAgorot,
-        goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended };
+        goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended,
+        ...(role === 'customer' && !c.extended && { extensionMinutes: (await settings()).shopConsentMinutes }) };
     }
     const goods = goodsOf(lines);
     const fault = await db.one('SELECT result FROM shop_faults WHERE order_id = ?', r.id);
@@ -329,6 +331,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       merchantPoint: (role === 'customer' && s.merchant_state) || (role === 'driver' && viewer.id === r.driver_id) || role === 'merchant' || role === 'admin'
         ? { latitude: m.lat, longitude: m.lng } : null,
       state: s.merchant_state ?? null, acceptDeadline: Number(s.accept_deadline), acceptExtended: !!s.accept_extended,
+      ...(acceptanceOpen && { acceptExtensionMinutes: (await settings()).shopAcceptMinutes }),
       prepMinutes: s.prep_minutes == null ? null : Number(s.prep_minutes), acceptedAt: s.accepted_at ?? null, readyAt: s.ready_at ?? null, handedOverAt: s.handed_over_at ?? null,
       goodsEstimateAgorot: Number(s.goods_estimate_agorot), goodsCapAgorot: Number(s.goods_cap_agorot), goodsAgorot: goods,
       deliveryFeeAgorot: Number(s.delivery_fee_agorot), serviceFeeAgorot: Number(s.service_fee_agorot),

@@ -7,7 +7,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
 import { isolate, latinDigits, ltr, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
-import { qtyLabel, ShopLines, useCountdown } from '../../../shop-ui';
+import { qtyLabel, shopExtensionLabel, ShopLines, useCountdown } from '../../../shop-ui';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
 import { useTheme } from '../../../theme-context';
 
@@ -27,7 +27,7 @@ export default function MerchantOrder() {
   const [grams, setGrams] = useState('');
   const [substitute, setSubstitute] = useState<string>('');
   const [packing, setPacking] = useState<{ sealed: boolean; lineIds: number[] }[]>([{ sealed: true, lineIds: [] }]);
-  const clock = useCountdown(order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null, c.merchantAcceptLeft, c.shopAcceptExpired);
+  const clock = useCountdown(order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout);
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
@@ -47,19 +47,15 @@ export default function MerchantOrder() {
     : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
     : s.change ? c.merchantWaitingCustomer : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
   const requested = !s.state && order.status === 'requested';
-  const footer = requested && clock.left > 0
-    ? <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy} onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />
-    : s.state === 'accepted'
-      ? <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
-      : s.state === 'preparing'
-        ? <Button title={c.merchantReady} icon="bag-check-outline" loading={busy === 'ready'} disabled={!!readyReason || !!busy} reason={readyReason || undefined}
-          onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: packing })} />
-        : undefined;
+  const footer = s.state === 'accepted' && <>
+    <Txt variant="label">{ltr(code)}</Txt>
+    <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
+  </>;
   return <Screen onRefresh={reload} footer={footer && <BoundedFooter><ErrorText>{actionError}</ErrorText>{footer}</BoundedFooter>}>
     <Header title={ltr(code)} back />
     <Txt variant="label" style={{ marginBottom: 12 }}>{step}</Txt>
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-    {!footer && <ErrorText>{actionError}</ErrorText>}
+    {!footer && !requested && s.state !== 'preparing' && <ErrorText>{actionError}</ErrorText>}
     {s.office && <Card>
       <Section title={c.officeTitle} />
       <Txt>{s.office.closed
@@ -67,13 +63,13 @@ export default function MerchantOrder() {
         : fill(c.officeUntil, { t: time(s.office.until) })}</Txt>
     </Card>}
     {requested && <View style={{ marginBottom: 20, gap: 8 }}>
-      {clock.left === 0 ? <Txt>{c.shopAcceptExpired}</Txt> : <>
+      {clock.left === 0 ? <><ErrorText>{actionError}</ErrorText><Txt>{c.shopAcceptExpired}</Txt></> : <>
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <View style={{ flexGrow: 1, flexBasis: 136 }}>
             <Txt variant="caption">{c.merchantAcceptLeft}</Txt>
             <Txt variant="display">{ltr(clock.text)}</Txt>
           </View>
-          {!s.acceptExtended && <Button title={c.shopAddTime} variant="outline" loading={busy === 'extend'} disabled={!!busy}
+          {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="outline" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
         </Row>
         <Txt variant="caption">{c.merchantAcceptTimeout}</Txt>
@@ -136,8 +132,18 @@ export default function MerchantOrder() {
         <Button title={c.merchantAddPackage} size="sm" variant="outline" onPress={() => setPacking([...packing, { sealed: true, lineIds: [] }])} />
         {packing.length > 1 && <Button title={c.merchantRemovePackage} size="sm" variant="ghost" onPress={() => setPacking(packing.slice(0, -1))} />}
       </Row>
+      <View style={{ marginTop: 12 }}>
+        <ErrorText>{actionError}</ErrorText>
+        <Button title={c.merchantReady} icon="bag-check-outline" loading={busy === 'ready'} disabled={!!readyReason || !!busy} reason={readyReason || undefined}
+          onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: packing })} />
+      </View>
     </View>}
     <View style={{ marginBottom: 16 }}><ShopLines order={order} totalsOnly /></View>
+    {requested && clock.left > 0 && <View style={{ marginBottom: 16 }}>
+      <ErrorText>{actionError}</ErrorText>
+      <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
+        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />
+    </View>}
     {s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') && <Card tone="olive">
       <Txt variant="label">{c.merchantShowCode}</Txt>
       <Txt variant="h1" selectable accessibilityLabel={fill(c.merchantCodeSpoken, { code: s.pickupCode.split('').join(' ') })} style={{ writingDirection: 'ltr', letterSpacing: 8, textAlign: 'center' }}>{s.pickupCode}</Txt>

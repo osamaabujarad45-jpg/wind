@@ -9,7 +9,7 @@ import { signInWithEntra } from '../entra-auth';
 import { PhoneCard, type ContactAction, type ContactLayout } from '../phone-card';
 import { codeInput } from '../phone/flow';
 import { useSession, type Me } from '../session';
-import { Avatar, BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, Header, Row, Screen, Txt, useCopy } from '../ui';
+import { Avatar, Button, ErrorText, Field, FilterChips, fill, haptic, Header, Row, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
 import { face } from '../theme';
 
@@ -62,9 +62,9 @@ export default function Profile() {
       const saveName = <Button title={c.save} icon="checkmark-outline" onPress={save} loading={busy} disabled={!changed} />;
       const primary = (phoneEditing && phoneAction) || (emailEditing && emailAction)
         || (changed && saveName) || phoneAction || emailAction || saveName;
-      const inline = (action?: ContactAction) => action && action !== primary ? cloneElement(action, { variant: 'outline' }) : undefined;
+      const inline = (action?: ContactAction) => action && (action === primary ? action : cloneElement(action, { variant: 'outline' }));
       return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Screen footer={<BoundedFooter>{primary}</BoundedFooter>}>
+          <Screen>
             <Header title={c.profile} back />
             <Row gap={12} style={{ paddingVertical: 12 }}>
               <Avatar name={name.trim() || user.name} size={48} />
@@ -78,7 +78,7 @@ export default function Profile() {
             </Row>
             <ErrorText>{error}</ErrorText>
             {saved && !changed && <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 10 }}>{c.nameSaved}</Txt>}
-            {changed && inline(saveName)}
+            {(changed || primary === saveName) && inline(saveName)}
             <View style={section}>{phoneContent(inline(phoneAction))}</View>
             <View style={section}>{emailContent(inline(emailAction))}</View>
             {me.rideOfferSeconds !== undefined && <View style={section}>

@@ -8,6 +8,7 @@ const suites = [
   "runtime-config.test.mjs",
   "large-text.test.mjs",
   "design-budget.test.mjs",
+  "confirmation-layout.test.mjs",
   "type-face.test.mjs",
   "design-theme.test.mjs",
   "brand-mark.test.mjs",

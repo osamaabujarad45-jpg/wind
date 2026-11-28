@@ -36,6 +36,7 @@ export function MerchantControls({ merchant, reload, pinned = false }: MerchantS
   }
 
   return <View style={{ gap: 8, marginBottom: pinned ? 0 : 12 }}>
+    {pinned && <Txt variant="label">{isolate(merchant.name)}</Txt>}
     <Txt variant="caption">{c.merchantPauseHint}</Txt>
     <Button title={merchant.pausedNew ? shopProfile ? c.merchantOpenForOrders : c.merchantResume : c.merchantPause}
       variant={pinned && merchant.pausedNew ? 'primary' : 'outline'} loading={busy} onPress={togglePause} />
