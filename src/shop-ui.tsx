@@ -131,6 +131,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   const [error, setError] = useState('');
   const consent = useCountdown(s.change?.expiresAt ?? null, c.shopConsentTimer, c.shopConsentExpired);
   const once = useOnce();
+  const onceAgain = useOnce(); // its own guard: reordering never waited on the other shop actions
   function act(key: string, path: string, body: object = {}) {
     if (busy) return;
     return once(async () => {
@@ -140,7 +141,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
       finally { setBusy(''); }
     });
   }
-  function again() { if (!busy) return once(rebuildCart); }
+  function again() { return onceAgain(rebuildCart); }
   async function rebuildCart() {
     setBusy('again'); setError('');
     try {
