@@ -140,7 +140,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     finally { setBusy(false); }
   }
   const centre = cities.find(x => x.id === town)!;
-  return <Screen footer={<Button title={c.merchantApply} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={apply} />}>
+  return <Screen>
     <Header title={c.merchantApplyTitle} back />
     <Txt style={{ marginBottom: 8 }}>{c.merchantApplyBody}</Txt>
     <Field label={c.merchantName} value={name} onChangeText={setName} maxLength={80} />
@@ -153,6 +153,8 @@ function Apply({ onDone }: { onDone: () => void }) {
     <Field label={c.merchantLicence} value={licence} onChangeText={setLicence} maxLength={60} />
     <Field label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="20271231" keyboardType="number-pad" maxLength={10} />
     <ErrorText>{error}</ErrorText>
+    {/* After every field: it declares the licence and expiry, which must be on screen when it is pressed. */}
+    <Button title={c.merchantApply} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={apply} />
     {picking && <PinSheet title={c.merchantPinSet} start={point ?? centre} onClose={() => setPicking(false)} onConfirm={p => { setPoint(p); setPicking(false); }} />}
   </Screen>;
 }
