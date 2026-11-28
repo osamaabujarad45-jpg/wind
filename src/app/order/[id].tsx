@@ -1181,7 +1181,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   person: { paddingVertical: 8 },
   infoRow: { paddingVertical: 8 },
   code: { alignItems: 'stretch', gap: 4, paddingVertical: 8 },
-  codeDigits: { flexDirection: 'row', direction: 'ltr', gap: 4, flexWrap: 'wrap' },
+  codeDigits: { flexDirection: 'row', direction: 'ltr', gap: 4, flexWrap: 'wrap' }, // ltr: a code's digits read left to right in both languages
   digit: { minWidth: 36, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, borderRadius: 8, backgroundColor: palette.olivePale },
   digitText: { fontSize: 24, lineHeight: 42, fontFamily: headingFont.bold, fontVariant: ['tabular-nums'], color: palette.ink, textAlign: 'center' },
   detail: { paddingVertical: 6, alignItems: 'flex-start', justifyContent: 'space-between' },
