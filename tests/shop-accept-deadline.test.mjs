@@ -89,6 +89,14 @@ function harness(feed, order = feed[0]) {
   };
 }
 
+/** Accept sits after what it confirms (the basket and preparation time), so it is looked for anywhere on the screen. */
+function accept(node) {
+  if (!node || typeof node !== 'object') return undefined;
+  if (Array.isArray(node)) return node.map(accept).find(Boolean);
+  if (node.props?.title === c.merchantAccept && node.props.onPress) return node.props;
+  return accept(node.props?.children) ?? accept(node.props?.footer);
+}
+
 test('the Shop inbox skips expired requests and switches to the next one without a poll', () => {
   const h = harness([request(1, 999), request(2, 2500), request(3, 4100)]);
   let footer = h.render().props.footer;
@@ -105,7 +113,8 @@ test('the Shop inbox skips expired requests and switches to the next one without
 
 test('Shop detail accepts up to the deadline and removes the action at the deadline', () => {
   const h = harness([request(1, 1200)]);
-  assert.ok(h.render('order/[id]').props.footer, 'a request with less than half a second left is still acceptable');
+  assert.ok(accept(h.render('order/[id]')), 'a request with less than half a second left is still acceptable');
+  assert.ok(!h.render('order/[id]').props.footer, 'Accept is not pinned over a basket that may be off screen');
   h.advance(1200);
-  assert.equal(h.render('order/[id]').props.footer, undefined);
+  assert.equal(accept(h.render('order/[id]')), undefined, 'the action is gone at the deadline');
 });

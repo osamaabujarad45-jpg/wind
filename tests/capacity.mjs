@@ -40,7 +40,8 @@ try {
   await recover('hold');assert.equal((await db.one('SELECT failures FROM proof_attempts WHERE order_id=?',winner.id)).failures,2);
   await recover('return');const returning=await db.one('SELECT * FROM orders WHERE id=?',winner.id);
   assert.equal(returning.driver_id,snapshot.driver_id);assert.equal(returning.price,snapshot.price);assert.ok(returning.return_code);
-  assert.equal((await call(`/orders/${winner.id}`,{token:f.customer.token})).returnCode,returning.return_code);
+  // Support holds the goods from here: the sender is no longer shown a code that closes nothing (the order keeps it).
+  assert.equal((await call(`/orders/${winner.id}`,{token:f.customer.token})).returnCode,null);
   // Support took the goods in this recovery's return: neither the captain nor staff can be named as the office carrier (G-PG).
   for(const wrong of ['captain','staff']){const version=(await db.one('SELECT version FROM orders WHERE id=?',winner.id)).version;assert.equal((await f.post(`/orders/${winner.id}/recovery`,{action:'confirm_return',carrier:wrong,expectedVersion:version},409)).error,'cannot_resolve');}
   await recover('confirm_return');const returned=await db.one('SELECT * FROM orders WHERE id=?',winner.id);

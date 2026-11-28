@@ -394,7 +394,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const sheetShown = sheetOpen ?? (!!accept && !dockAccept || chooseOffer || mine && atPickup && !!order.shop && !order.safetyHold);
   const body = <>
     {!dockAccept && accept}
-    {showSafety && <Safety key={order.id} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
+    {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
       open={safety?.id === id && safety.open} onClose={() => setSafety({ id, open: false })} />}
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
       <Row gap={8}>
@@ -420,7 +420,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           </Row>
         </View>)}
     </View>}
-    {order.shop && isCustomer && <ShopCustomerPanel key={order.id} order={order} onChange={setData} />}
+    {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onChange={setData} />}
     {order.shop && mine && atPickup && !order.safetyHold &&
       <ShopHandover key={`${order.id}:${order.shop.readySnapshotId ?? ''}:${order.proofVersion ?? ''}`} order={order} onChange={setData} onReload={reload} />}
     {/* Driver offers (SPEC-driver-offers.md): cheapest first, with what the customer needs to choose a driver. */}
@@ -518,7 +518,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {(isAdmin || ((isCustomer || mine) && (activeStatuses.includes(order.status) || (order.driverId && now - order.updatedAt <= 86_400_000)))) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)} />}
 
-    <DestinationChangeCard key={order.id} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
+    <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
       setData(next); if (isDriver) work.update(next);
     }} />
 
@@ -637,7 +637,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </Card>}
 
     {order.shop && isAdmin && <ShopAdminPanel order={order} onChange={setData} />}
-    {isAdmin && order.pickupPayReview && <PickupPayReviewCard key={order.id} orderId={order.id} fareCents={Math.round(order.price * 100)} review={order.pickupPayReview} onDone={reload} />}
+    {isAdmin && order.pickupPayReview && <PickupPayReviewCard key={`pickup-pay-${order.id}`} orderId={order.id} fareCents={Math.round(order.price * 100)} review={order.pickupPayReview} onDone={reload} />}
     {isAdmin && order.blockReview && <BlockReviewCard order={order} review={order.blockReview} me={me!.user.id} now={now} onDone={reload} />}
     {isAdmin && order.status === 'returned' && order.service !== 'ride' && <OfficePanel orderId={order.id} shop={order.service === 'shop'} />}
 

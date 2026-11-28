@@ -91,6 +91,10 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const apply = readFileSync(new URL('../src/app/merchant/index.tsx', import.meta.url), 'utf8').split('function Apply(')[1];
   assert.ok(apply.indexOf('title={c.merchantApply}') > apply.indexOf('label={c.merchantExpiry}'), 'the shop application is submitted below its licence fields, not from a pinned footer');
   assert.doesNotMatch(apply, /<Screen footer=/);
+  // Siblings that share a key are not an error to React: it keeps a stale copy on every update (a shop approval card piled up,
+  // 28 Nov). Each part of an order screen keys its reset on the order with its own name in front.
+  for (const file of ['../src/app/order/[id].tsx', '../src/app/merchant/order/[id].tsx', '../src/shop-ui.tsx', '../src/app/track/[token].tsx'])
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), 'utf8'), /key=\{(order\??\.id|id)\}/, `${file}: a bare order id as a key collides with a sibling`);
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   assert.match(map, /document\.documentElement\.lang = config\.language === 'ar' \? 'ar' : 'en'/);
   const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');

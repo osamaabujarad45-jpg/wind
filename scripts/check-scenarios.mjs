@@ -313,9 +313,11 @@ try {
   try {
     await adminPage.goto(base + '/admin/subscriptions');
     await adminPage.getByText('QA Subscription 18', { exact: false }).waitFor();
-    await button(adminPage, c.activate).last().scrollIntoViewIfNeeded();
+    // Each row's action names its person for screen readers ("Activate: name").
+    const activate = adminPage.getByRole('button', { name: new RegExp(`^${c.activate}: QA Subscription`) });
+    await activate.last().scrollIntoViewIfNeeded();
     assert.ok((await adminPage.getByText('QA Subscription 1', { exact: false }).first().boundingBox()).y < 0, 'Subscription list must be scrolled down');
-    await button(adminPage, c.activate).last().click();
+    await activate.last().click();
     const subError = adminPage.getByText(c.err_route_prohibited, { exact: true });
     await subError.waitFor();
     await until(() => subError.boundingBox(), box => box && box.y >= 0 && box.y + box.height <= adminPage.viewportSize().height, 'Subscription error is off-screen');

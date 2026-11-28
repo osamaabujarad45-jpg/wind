@@ -16,7 +16,7 @@ const modules = {
   'react-native': { View: 'View', Platform: { OS: 'android' }, StyleSheet: { create: x => x, absoluteFill: {} } },
   'expo-router': { Stack: { Protected: 'Protected', Screen: 'Route' }, ThemeProvider: 'NavigationTheme', DefaultTheme: { colors: {} }, DarkTheme: { colors: {} }, useRootNavigationState: () => ({ key: 'test-root' }) },
   'expo-status-bar': {}, 'expo-splash-screen': { preventAutoHideAsync() {} }, 'expo-font': { loadAsync: async () => {} },
-  '../motion': {}, '../intro': {}, '../driver-work': {}, '../session': { useSession: () => session }, '../api': {}, '../api-client': {},
+  '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../driver-work': {}, '../session': { useSession: () => session }, '../api': {}, '../api-client': {},
   '../native-push': { syncNativePushNavigation: ready => { navigationReady = ready; } },
   '../model': model, '../parts': { useFormat: () => ({ time: () => 'saved-time' }) }, '../copy': copy, '../ui': ui, ...themeModules('../'),
 };
