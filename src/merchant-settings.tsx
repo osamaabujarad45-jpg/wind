@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { AccessibilityInfo, Platform } from 'react-native';
+import { AccessibilityInfo, Platform, View } from 'react-native';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
-import { hhmm, minuteFromText, type Merchant } from './model';
+import { hhmm, isolate, minuteFromText, type Merchant } from './model';
 import { useSession } from './session';
-import { Button, Card, ErrorText, Field, fill, Loading, Row, Section, Stat, Txt, useCopy } from './ui';
+import { Button, ErrorText, Field, fill, Loading, Row, Section, Txt, useCopy } from './ui';
+import { useTheme } from './theme-context';
 
 type Statement = {
   balanceAgorot: number;
@@ -20,7 +21,7 @@ export function merchantStatus(merchant: Merchant, c: Copy) {
   return merchant.open ? c.shopOpen : c.shopClosed;
 }
 
-export function MerchantControls({ merchant, reload }: MerchantSettingsProps) {
+export function MerchantControls({ merchant, reload, pinned = false }: MerchantSettingsProps & { pinned?: boolean }) {
   const { me } = useSession();
   const { c, err } = useCopy();
   const [busy, setBusy] = useState(false);
@@ -34,12 +35,12 @@ export function MerchantControls({ merchant, reload }: MerchantSettingsProps) {
     finally { setBusy(false); }
   }
 
-  return <>
+  return <View style={{ gap: 8, marginBottom: pinned ? 0 : 12 }}>
+    <Txt variant="caption">{c.merchantPauseHint}</Txt>
     <Button title={merchant.pausedNew ? shopProfile ? c.merchantOpenForOrders : c.merchantResume : c.merchantPause}
-      variant={merchant.pausedNew ? 'primary' : 'outline'} loading={busy} onPress={togglePause} />
-    <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{c.merchantPauseHint}</Txt>
+      variant={pinned && merchant.pausedNew ? 'primary' : 'outline'} loading={busy} onPress={togglePause} />
     <ErrorText>{error}</ErrorText>
-  </>;
+  </View>;
 }
 
 export function MerchantHours({ merchant, reload }: MerchantSettingsProps) {
@@ -76,16 +77,24 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
   }
 
   const edit = (set: (value: string) => void) => (value: string) => { set(value); if (saved) onSaved(false); };
-  return <Card>
+  return <View style={{ marginBottom: 24 }}>
     <Section title={c.merchantHours} />
-    <Field label={c.merchantOpens} value={opens} onChangeText={edit(setOpens)} keyboardType="decimal-pad" maxLength={5} />
-    <Field label={c.merchantCloses} value={closes} onChangeText={edit(setCloses)} keyboardType="decimal-pad" maxLength={5} onSubmitEditing={ok && !busy ? save : undefined} />
+    <Row gap={12} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+      <View style={{ flexGrow: 1, flexBasis: 138 }}>
+        <Field label={c.merchantOpens} value={opens} onChangeText={edit(setOpens)} keyboardType="decimal-pad" maxLength={5} />
+      </View>
+      <View style={{ flexGrow: 1, flexBasis: 138 }}>
+        <Field label={c.merchantCloses} value={closes} onChangeText={edit(setCloses)} keyboardType="decimal-pad" maxLength={5} onSubmitEditing={ok && !busy ? save : undefined} />
+      </View>
+    </Row>
     <Txt variant="caption">{shopProfile ? c.merchantProfileHoursHint : c.merchantHoursHint}</Txt>
     {!uniform && <Txt variant="caption" style={{ marginTop: 4 }}>{c.merchantHoursReplace}</Txt>}
-    <Button title={c.merchantSaveHours} size="sm" variant="outline" loading={busy} disabled={!ok} reason={ok ? undefined : c.merchantHoursBad} onPress={save} />
-    {saved && <Txt variant="caption" center style={{ marginTop: 6 }}>{c.saved}</Txt>}
+    <View style={{ marginTop: 8, alignItems: 'flex-start' }}>
+      <Button title={c.merchantSaveHours} size="sm" variant="outline" loading={busy} disabled={!ok} reason={ok ? undefined : c.merchantHoursBad} onPress={save} />
+    </View>
+    {saved && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 6 }}>{c.saved}</Txt></View>}
     <ErrorText>{error}</ErrorText>
-  </Card>;
+  </View>;
 }
 
 export function useMerchantStatement(enabled: boolean) {
@@ -93,20 +102,24 @@ export function useMerchantStatement(enabled: boolean) {
 }
 
 export function MerchantStatement({ data, error, reload }: ReturnType<typeof useMerchantStatement>) {
+  const { palette } = useTheme();
   const { c, money, err } = useCopy();
   if (!data) return <Loading failed={!!error} onRetry={reload} />;
   return <>
-    <Stat label={c.merchantBalance} value={money(data.balanceAgorot / 100)} index={1}
-      detail={fill(c.merchantPayable, { r: money(data.payableAgorot / 100) })} />
+    <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 12 }}>
+      <Txt variant="title" header>{c.merchantBalance}</Txt>
+      <Txt variant="display">{money(data.balanceAgorot / 100)}</Txt>
+      <Txt variant="caption">{fill(c.merchantPayable, { r: money(data.payableAgorot / 100) })}</Txt>
+    </View>
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-    {!!data.entries.length && <Card>
+    {!!data.entries.length && <View style={{ marginTop: 16 }}>
       <Section title={c.merchantStatement} />
-      {data.entries.slice(0, 20).map(e => <Row key={e.id} style={{ justifyContent: 'space-between', paddingVertical: 3 }}>
+      {data.entries.slice(0, 20).map(e => <Row key={e.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, justifyContent: 'space-between', paddingVertical: 8 }}>
         <Txt variant="caption" style={{ flex: 1 }}>{[
-          (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind, e.orderId && `W-${String(e.orderId).padStart(5, '0')}`, e.reference,
+          (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind, e.orderId && `W-${String(e.orderId).padStart(5, '0')}`, e.reference && isolate(e.reference),
         ].filter(Boolean).join(' · ')}</Txt>
         <Txt variant="caption" style={{ writingDirection: 'ltr' }}>{money(e.amountAgorot / 100)}</Txt>
       </Row>)}
-    </Card>}
+    </View>}
   </>;
 }

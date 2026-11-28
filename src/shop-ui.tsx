@@ -94,7 +94,7 @@ function Money({ label, value, strong }: { label: string; value: string; strong?
   </Row>;
 }
 
-/** The customer's part of a shop order: the actor-named step, the consent card, cancel while free, rating and order again. */
+/** Customer decision and basket on the order detail. */
 export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
   const { palette } = useTheme();
   const { c, language, money, err } = useCopy();
@@ -133,36 +133,49 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
     : order.status === 'on_hold' || order.status === 'returning' || order.status === 'returned' ? statusText(c, order)
     : !s.state ? c.shop_requested : order.status === 'completed' ? c.completed : c[`shop_${s.state}`];
-  return <Card>
-    <Section title={s.merchantName} />
-    {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
-    {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
-    {s.change && <Card tone="warn" style={{ marginTop: 8 }}>
-      <Txt variant="label" header>{c.shopConsentTitle}</Txt>
-      <Txt style={{ marginTop: 4 }}>{s.change.kind === 'weight'
-        ? fill(c.shopConsentWeight, { item: lineName(s.change, language), from: money(s.change.fromAgorot / 100), to: money(s.change.toAgorot / 100) })
-        : fill(c.shopConsentSub, { item: lineName(s.change, language), to: money(s.change.toAgorot / 100) })}</Txt>
-      <Txt style={{ marginTop: 4 }}>{fill(c.shopConsentTotal, { r: money(s.change.goodsAfterAgorot / 100) })}</Txt>
-      <Txt variant="caption" style={{ marginTop: 4 }}>{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: consent.text })}</Txt>
-      <Row style={{ marginTop: 8, flexWrap: 'wrap' }}>
-        <Button title={c.shopApprove} loading={busy === 'approve'} disabled={consent.left === 0} onPress={() => act('approve', `/orders/${order.id}/shop/consent`, { changeId: s.change!.id, decision: 'approve' })} />
-        <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0} onPress={() => act('decline', `/orders/${order.id}/shop/consent`, { changeId: s.change!.id, decision: 'decline' })} />
-        {!s.change.extended && consent.left > 0 && <Button title={c.shopAddTime} variant="ghost" loading={busy === 'extend'} onPress={() => act('extend', `/orders/${order.id}/shop/consent`, { changeId: s.change!.id, extend: true })} />}
+  const change = s.change;
+  const consentPath = `/orders/${order.id}/shop/consent`;
+  return <>
+    {change && <Card tone="warn" style={{ gap: 12, marginBottom: 20 }}>
+      <Txt variant="h2" header>{c.shopConsentTitle}</Txt>
+      <Txt>{change.kind === 'weight'
+        ? fill(c.shopConsentWeight, { item: isolate(lineName(change, language)), from: money(change.fromAgorot / 100), to: money(change.toAgorot / 100) })
+        : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>
+      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
+        <Txt variant="display" style={{ writingDirection: 'ltr' }}>{money(change.goodsAfterAgorot / 100)}</Txt>
       </Row>
+      <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
+        <Txt variant="caption">{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
+        <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
+          {!change.extended && consent.left > 0 && <Button title={c.shopAddTime} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
+            onPress={() => act('extend', consentPath, { changeId: change.id, extend: true })} />}
+          <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy}
+            onPress={() => act('decline', consentPath, { changeId: change.id, decision: 'decline' })} />
+        </Row>
+      </View>
+      <ErrorText>{error}</ErrorText>
+      <Button title={c.shopApprove} loading={busy === 'approve'} disabled={consent.left === 0 || !!busy}
+        onPress={() => act('approve', consentPath, { changeId: change.id, decision: 'approve' })} />
     </Card>}
-    <View style={{ marginTop: 8 }}><ShopLines order={order} /></View>
-    {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
-      onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
-    {!s.canCancel && s.state === 'accepted' && <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCancelSupport}</Txt>}
-    {order.status === 'completed' && s.merchantRating == null && <View style={{ marginTop: 8 }}>
-      <Txt variant="label">{fill(c.shopRateMerchant, { shop: s.merchantName })}</Txt>
-      <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={fill(c.shopStars, { n })}
-        onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-        <Ionicons name="star-outline" size={24} color={palette.olive} /></Pressable>)}</Row>
-    </View>}
-    {['completed', 'cancelled', 'returned'].includes(order.status) && <Button title={c.shopOrderAgain} variant="soft" icon="refresh" loading={busy === 'again'} onPress={again} />}
-    <ErrorText>{error}</ErrorText>
-  </Card>;
+    <View style={{ marginBottom: 20 }}>
+      <Section title={isolate(s.merchantName)} />
+      {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
+      {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
+      <ShopLines order={order} />
+      {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
+        onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
+      {!s.canCancel && s.state === 'accepted' && <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCancelSupport}</Txt>}
+      {order.status === 'completed' && s.merchantRating == null && <View style={{ marginTop: 8 }}>
+        <Txt variant="label">{fill(c.shopRateMerchant, { shop: isolate(s.merchantName) })}</Txt>
+        <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={fill(c.shopStars, { n })}
+          onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="star-outline" size={24} color={palette.olive} /></Pressable>)}</Row>
+      </View>}
+      {['completed', 'cancelled', 'returned'].includes(order.status) && <Button title={c.shopOrderAgain} variant="soft" icon="refresh" loading={busy === 'again'} onPress={again} />}
+      {!change && <ErrorText>{error}</ErrorText>}
+    </View>
+  </>;
 }
 
 function AcceptClock({ until }: { until: number }) {

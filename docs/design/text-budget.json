@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15505,
+    "copyWords": 15459,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -146,13 +146,13 @@
       "reasons": 1
     },
     "src/app/merchant/index.tsx": {
-      "explanations": 9,
-      "words": 136,
+      "explanations": 8,
+      "words": 122,
       "reasons": 1
     },
     "src/app/merchant/order/[id].tsx": {
-      "explanations": 9,
-      "words": 154,
+      "explanations": 8,
+      "words": 145,
       "reasons": 2
     },
     "src/app/merchant/shop.tsx": {
@@ -187,12 +187,12 @@
     },
     "src/app/shop/[id].tsx": {
       "explanations": 2,
-      "words": 55,
+      "words": 47,
       "reasons": 0
     },
     "src/app/shop/cart.tsx": {
       "explanations": 11,
-      "words": 225,
+      "words": 216,
       "reasons": 1
     },
     "src/app/shop/index.tsx": {
