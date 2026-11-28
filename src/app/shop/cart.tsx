@@ -92,7 +92,9 @@ export default function ShopCart() {
         await clearCheckout(current);
         if (current()) {
           setPending(null);
-          setCartNeedsRefresh(code === 'price_changed' || code === 'unavailable_item');
+          const needsReview = code === 'price_changed' || code === 'unavailable_item';
+          setCartNeedsRefresh(needsReview);
+          if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
         }
       }
       if (current()) setError(c[`err_${code}` as keyof typeof c] ?? c.err_generic);
@@ -165,11 +167,11 @@ export default function ShopCart() {
     void check(() => visible.current, action).finally(() => { placing.current = false; setBusy(false); });
   }
   const canReenterDelivery = loadedKey === key && pending && reenterRequestId === pending.requestId;
-  if (!key || loadedKey !== key || pending) return <Screen
-    footer={key ? <Button title={c.retry} loading={busy} onPress={() => recoverCheckout('retry')} /> : undefined}>
+  if (!key || loadedKey !== key || pending) return <Screen>
     <Header title={c.shopCart} back />
     {loadedKey === key && pending && <View style={{ marginBottom: 16 }}><Section title={c.bookingPending} /><Txt>{canReenterDelivery ? c.shopRecoveryReenter : c.bookingRecoveryWait}</Txt></View>}
     <ErrorText>{error}</ErrorText>
+    {key && <Button title={c.retry} loading={busy} onPress={() => recoverCheckout('retry')} />}
     {key && pending && canReenterDelivery &&
       <Button title={c.shopReenterDelivery} variant="ghost" disabled={busy} onPress={() => recoverCheckout({ reenterFor: pending.requestId })} />}
     {key && <Button title={c.orders} variant="ghost" onPress={() => router.replace('/(customer)/orders')} />}
@@ -238,20 +240,10 @@ export default function ShopCart() {
       ? <Button title={c.shopPinSet} icon="location-outline" onPress={openPin} />
       : shortage
         ? <Button title={c.shopAdjustQuantities} icon="basket-outline" onPress={() => scroll.current?.scrollTo({ y: itemsY.current, animated: false })} />
-        : <Button title={c.shopPlace} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />;
+        : undefined;
   return <Screen footer={footer} scrollRef={scroll}>
     <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
-    <View style={{ borderBottomWidth: 1, borderBottomColor: palette.line, paddingBottom: 16, marginBottom: 16, gap: 4 }}>
-      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Txt variant="title" header style={{ flexShrink: 1 }}>{c.shopCashAtDoor}</Txt>
-        <Txt variant="display" style={{ writingDirection: 'ltr' }}>{money((goods + fees) / 100)}</Txt>
-      </Row>
-      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopGoodsEstimate}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(goods / 100)}</Txt></Row>
-      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopDeliveryFeeLine}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.deliveryFeeAgorot / 100)}</Txt></Row>
-      {cart.serviceFeeAgorot > 0 && <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>}
-      <Txt variant="caption">{c.shopCashOnly} {c.noChangeBook}</Txt>
-    </View>
-    <ErrorText>{error}</ErrorText>
+    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error}</ErrorText>}
     {!!changes && <View style={{ borderStartWidth: 2, borderStartColor: palette.line, paddingStart: 12, marginBottom: 16 }}>
       <Txt variant="label">{c.shopAgainChanged}</Txt><Txt>{isolate(changes)}</Txt>
     </View>}
@@ -280,7 +272,6 @@ export default function ShopCart() {
       <Txt variant="caption">{c.shopAgreedHint}</Txt>
       <Choices label={c.shopAgreedTitle} value={String(limit) as never} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
         items={limits.map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />
-      <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>
     </View>}
     <View style={{ marginBottom: 20 }}>
       <Section title={c.shopDeliverTo} />
@@ -293,6 +284,21 @@ export default function ShopCart() {
       {point && <Button title={c.shopPinChange} variant="outline" icon="location-outline" onPress={openPin} />}
       <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} />
       <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" />
+    </View>
+    <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 16, gap: 4 }}>
+      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Txt variant="title" header style={{ flexShrink: 1 }}>{c.shopCashAtDoor}</Txt>
+        <Txt variant="display" style={{ writingDirection: 'ltr' }}>{money((goods + fees) / 100)}</Txt>
+      </Row>
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopGoodsEstimate}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(goods / 100)}</Txt></Row>
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopDeliveryFeeLine}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.deliveryFeeAgorot / 100)}</Txt></Row>
+      {cart.serviceFeeAgorot > 0 && <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>}
+      {weighed && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>}
+      <Txt variant="caption">{c.shopCashOnly} {c.noChangeBook}</Txt>
+      {!footer && <>
+        {error !== c.shopCartReviewUpdated && <ErrorText>{error}</ErrorText>}
+        <Button title={c.shopPlace} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />
+      </>}
     </View>
     {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city as never)} onClose={() => setPinSelection(null)}
       onConfirm={p => { setDeliveryAddress({ point: p, note: pinAddress.note }); setPinSelection(null); }} />}

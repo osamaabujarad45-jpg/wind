@@ -250,7 +250,7 @@ export default function Jobs() {
   const pageKey = `${pageScope}:${cursor ?? ''}`;
   const selectedOnPage = selection?.page === pageKey ? selection : null;
   if (!selectedOnPage && jobs?.[0]) setSelection({ page: pageKey, id: jobs[0].id, chosen: false });
-  // A poll can remove the order someone was reading. Require a new selection before the footer can accept a different order.
+  // A poll can remove the order someone was reading. Require a new selection before showing another decision.
   const selected = jobs?.find(job => job.id === selectedOnPage?.id);
   const earn = (order: Order) => money(order.price - commissionOn(order.price, rate));
   const waiting = selected && acceptReason(selected);
@@ -280,13 +280,12 @@ export default function Jobs() {
     onPress={() => offer(priceForm.order, proposed)} loading={busy === selected?.id} disabled={!priceOK || busy !== null || !!waiting}
     variant={sendIsPrimary ? 'primary' : 'outline'} />;
   // A blocked board points to the action that clears the block. An active job remains reachable during a location failure.
-  const primary = consentOpen ? connect
+  const primary = consentOpen ? null
     : needsTracking ? <Button title={permission?.canAskAgain === false && !permission.granted ? c.presence_open_settings : c.useLocation}
         icon="location-outline" onPress={() => { void enableTracking(); }} />
     : connect && (offline || !assigned && !selected) ? connect
-    : priceForm ? sendOfferButton
-    : waiting === c.dispatchExpired && !resumeFirst ? <Button title={c.retry} icon="refresh-outline" onPress={reload} />
-    : selected && ((!resumeFirst && !waiting) || !assigned || busy === selected.id) ? acceptButton : resume || disconnect;
+    : waiting === c.dispatchExpired && !resumeFirst && !priceForm ? <Button title={c.retry} icon="refresh-outline" onPress={reload} />
+    : selected && !resumeFirst && (!waiting || !assigned || priceForm) ? null : resume || disconnect;
 
   const select = (order: Order) => {
     setSelection({ page: pageKey, id: order.id, chosen: true });
@@ -303,6 +302,7 @@ export default function Jobs() {
     seconds={secondsUntil(order.dispatch.myOffer.expiresAt, now, order.journey)} />;
   const open = consentOpen || (manualOpen ?? (assigned || canBrowse && !jobs && !showPresence
     || !!jobs?.length || cursors.length > 0 || pagingUnavailable || !!error || !!work.error || !!actionError));
+  const footer = primary || (!open && selected && <Button title={c.jobs} onPress={() => setManualOpen(true)} />);
 
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
     {focused && <DriverMap active={work.presenceState === 'online' || assigned || locateOn || !!permission?.granted} bottom={peek} label={c.jobs} onHere={setHere} />}
@@ -322,14 +322,13 @@ export default function Jobs() {
       setManualOpen(value);
     }} onPeek={setPeek} safeBottom={false}
       expandedRatio={0.78} scrollHeader scrollRef={scroll} onRefresh={async () => { await Promise.all([reload(), work.reload()]); }}
-      footer={primary && <BoundedFooter>
-        {selected && !consentOpen && offerClock(selected)}
-        {!open && (primary === acceptButton || primary === sendOfferButton)
-          ? <Button title={c.jobs} onPress={() => setManualOpen(true)} /> : primary}
+      footer={footer && <BoundedFooter>
+        {!open && selected && offerClock(selected)}
+        {footer}
       </BoundedFooter>}
       header={<View style={styles.summary}>
         {consentOpen ? <Txt variant="h1" header>{c.presence_consent_title}</Txt> : <>
-          {assigned ? <CaptainNextStop orders={carrying} /> : selected ? <Row gap={12}>
+          {assigned ? <CaptainNextStop orders={carrying} /> : selected && !open ? <Row gap={12}>
             <View style={{ flex: 1 }}>
               <Txt variant="label">{c.earnLabel}</Txt>
               <Txt variant="display" header style={{ color: palette.olive }}>{earn(selected)}</Txt>
@@ -367,9 +366,12 @@ export default function Jobs() {
         </View>}
         {connect && primary !== connect && <View style={styles.section}>{connect}</View>}
         {selected ? <View testID={`captain-job-decision-${selected.id}`} style={styles.decision}>
-          <Row gap={8}>
+          <Row gap={8} style={{ flexWrap: 'wrap' }}>
             <Txt variant="title" style={{ flex: 1 }}>{c[selected.service]}</Txt>
-            {assigned && <Txt variant="title" style={{ color: palette.olive, fontVariant: ['tabular-nums'] }}>{earn(selected)}</Txt>}
+            <View style={{ flexShrink: 1 }}>
+              <Txt variant="caption">{c.earnLabel}</Txt>
+              <Txt variant={assigned ? 'title' : 'display'} style={{ color: palette.olive, fontVariant: ['tabular-nums'] }}>{earn(selected)}</Txt>
+            </View>
           </Row>
           <RouteLine from={isolate(selected.pickupArea || city(selected.pickupCity)[language])} to={isolate(selected.dropoffArea || city(selected.dropoffCity)[language])}
             fromNote={selected.pickupNote ? isolate(selected.pickupNote) : undefined} toNote={selected.dropoffNote ? isolate(selected.dropoffNote) : undefined} ride={selected.service === 'ride'} />
@@ -402,8 +404,9 @@ export default function Jobs() {
                 fill(c.tripsCount, { n: selected.customerStats.trips })].filter(Boolean).join(' · ') : c.newCustomer}</Txt>}
             </>}
           </View>}
+          {open && offerClock(selected)}
           {waiting && !(waiting === c.dispatchExpired && selected.dispatch?.myOffer && clock.current) && <Reason>{waiting}</Reason>}
-          {acceptButton && primary !== acceptButton && (!waiting || busy === selected.id) && acceptButton}
+          {acceptButton}
           {selected.dispatch?.myOffer && <Button title={c.dispatchDecline} variant="ghost" disabled={busy !== null || !clock.current || dispatchAcceptance(selected, now) === null}
             onPress={() => decline(selected)} />}
           {selected.dispatch?.myOffer && <Button title={c.dispatchOfferSettings} variant="ghost" onPress={() => router.push('/profile')} />}
@@ -413,7 +416,7 @@ export default function Jobs() {
               onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, '') })}
               error={priceForm.text && !priceOK ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined} />
             {!priceForm.text && <Txt variant="caption">{fill(c.offerWhole, { lo: money(lo), hi: money(hi) })}</Txt>}
-            {primary !== sendOfferButton && sendOfferButton}
+            {sendOfferButton}
             <Button title={c.cancel} variant="ghost" onPress={() => setOffering(null)} />
           </View> : !selected.dispatch && selected.recommendedPrice != null && <Button title={c.offerPrice} icon="pricetags-outline" variant="ghost"
             disabled={busy !== null || blocked(selected) || !work.known}

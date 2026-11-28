@@ -5,7 +5,7 @@ import { api, useApi } from '../../api';
 import { fractionSettings, invalidSetting, typedNumber, type Settings, defaultSettings } from '../../model';
 import { PasswordCard, useFormat } from '../../parts';
 import { useSession } from '../../session';
-import { BoundedFooter, Button, Choices, confirm, ErrorText, Field, fill, haptic, Header, IconButton, ListGroup, Loading, Row, Screen, Txt, useCopy } from '../../ui';
+import { Button, Choices, confirm, ErrorText, Field, fill, haptic, Header, IconButton, ListGroup, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 import { router } from 'expo-router';
 import { useTheme } from '../../theme-context';
 
@@ -74,6 +74,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
   const inFlight = useRef(false); // a confirm built before this render must not send a second write
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [logoutError, setLogoutError] = useState('');
   const [bad, setBad] = useState(''); // the setting the server would refuse: its own field says so
 
   // The write carries exactly the keys the admin reviewed, so a concurrent edit to any other key survives.
@@ -152,11 +153,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     confirm(fill(c.settingsReview, { changes: changes.join('\n') }), () => void commit(patch, expected), c.save, c.cancel);
   }
 
-  return <Screen footer={<BoundedFooter>
-    <ErrorText>{error}</ErrorText>
-    {!!message && <View accessibilityLiveRegion="polite"><Txt variant="label">{message}</Txt></View>}
-    <Button title={c.save} icon="save-outline" onPress={save} loading={busy} />
-  </BoundedFooter>}>
+  return <Screen>
     <Header title={c.settings} right={<IconButton icon="trail-sign-outline" label={c.roads} tone="muted" onPress={() => router.push('/roads')} />} />
     {groups.filter(group => group.title !== 'shopTimers' || me?.capabilities?.enabledServices?.includes('shop')).map(group => <AdminLine key={group.title}>
       <Txt variant="h2" header>{c[group.title]}</Txt>
@@ -166,11 +163,20 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
         error={bad === key ? fill(c.set_invalid, { field: c[`set_${key}`] }) : undefined}
         value={values[key]} onChangeText={text => { setValues(v => ({ ...v, [key]: text })); touchedRef.current = { ...touchedRef.current, [key]: true }; setTouched(touchedRef.current); setMessage(''); if (bad === key) setBad(''); }} />)}</AdminFields>
     </AdminLine>)}
+    <View style={{ gap: 8, marginBottom: 16 }}>
+      <ErrorText>{error}</ErrorText>
+      {!!message && <View accessibilityLiveRegion="polite"><Txt variant="label">{message}</Txt></View>}
+      <Button title={c.save} icon="save-outline" onPress={save} loading={busy} />
+    </View>
     <Promos />
     <View style={{ gap: 8, marginTop: 16 }}>
       <Button title={c.language} icon="language-outline" variant="soft" onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
       <ListGroup><PasswordCard /></ListGroup>
-      <Button title={c.logout} icon="log-out-outline" variant="outline" onPress={() => confirm(c.logoutConfirm, () => { void signOut().catch(e => setError(err(e))); }, c.logout, c.no)} />
+      <ErrorText>{logoutError}</ErrorText>
+      <Button title={c.logout} icon="log-out-outline" variant="outline" onPress={() => confirm(c.logoutConfirm, () => {
+        setLogoutError('');
+        void signOut().catch(e => setLogoutError(err(e)));
+      }, c.logout, c.no)} />
     </View>
   </Screen>;
 }

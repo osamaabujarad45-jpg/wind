@@ -47,7 +47,7 @@ const BLOCKED: Partial<Record<PresenceState, CopyKey>> = {
   permission_denied: 'presence_reason_permission', ineligible: 'presence_reason_ineligible', unavailable: 'presence_reason_unavailable',
 };
 
-// One status line stays by the map. The board places the disclosure in the scroll body and the action in its footer.
+// The board keeps the consent controls after the disclosure in the scroll body.
 export function useDriverPresencePanel({ state, consentAccepted = false, requestsOn = false, pending = false, error, startDisabled = false, startReason, lead,
   onConsentAndEnable, onConsentOpenChange, onDisable, onOpenSettings }: DriverPresenceCardProps, consenting: boolean) {
   const { tones } = useTheme();
@@ -81,16 +81,17 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
     <Txt variant="body">{c.presence_consent_foreground}</Txt>
     <Txt variant="label" style={styles.gap}>{c.presence_consent_background_h}</Txt>
     <Txt variant="body">{c.presence_consent_background}</Txt>
+    <View style={styles.actions}>
+      <Button title={c.presence_consent_agree} icon="checkmark-circle-outline" disabled={connectHeld || state !== 'offline'}
+        reason={connectReason} onPress={() => { onConsentOpenChange(false); onConsentAndEnable(); }} />
+      <Button title={c.presence_consent_not_now} variant="ghost" onPress={() => onConsentOpenChange(false)} />
+    </View>
   </View>;
 
-  const connect = consenting ? <View style={styles.actions}>
-    <Button title={c.presence_consent_agree} icon="checkmark-circle-outline" disabled={connectHeld || state !== 'offline'}
-      reason={connectReason} onPress={() => { onConsentOpenChange(false); onConsentAndEnable(); }} />
-    <Button title={c.presence_consent_not_now} variant="ghost" onPress={() => onConsentOpenChange(false)} />
-  </View> : state === 'permission_denied' && onOpenSettings
+  const connect = !consenting && (state === 'permission_denied' && onOpenSettings
     ? <Button title={c.presence_open_settings} icon="settings-outline" onPress={onOpenSettings} />
     : showConnect && <Button title={c.presence_go_online} icon="radio-outline" disabled={connectHeld}
-      onPress={() => consentAccepted ? onConsentAndEnable() : onConsentOpenChange(true)} />;
+      onPress={() => consentAccepted ? onConsentAndEnable() : onConsentOpenChange(true)} />);
   const disconnect = showDisconnect && <Button title={c.presence_go_offline} icon="power-outline" variant="ghost" disabled={waiting} onPress={onDisable} />;
   return { status, disclosure, connect, disconnect };
 }

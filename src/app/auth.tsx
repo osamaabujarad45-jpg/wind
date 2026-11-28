@@ -199,7 +199,7 @@ export default function Auth() {
     </Screen>
   </KeyboardAvoidingView>;
   if (mode === 'phone') return <PhoneRecovery gate={phoneGate} onBack={() => { setMode('in'); setError(''); }}
-    onDone={text => { setMode('in'); setPassword(''); setError(''); setNotice(text); }} layout={renderScreen} />;
+    onDone={text => { setMode('in'); setPassword(''); setError(''); setNotice(text); }} layout={(content, action) => renderScreen(<>{content}{action}</>)} />;
   if (mode === 'reset') return renderScreen(<>
     <Txt variant="display" header style={{ marginBottom: 4 }}>{c.resetTitle}</Txt>
     <Txt variant="caption" style={{ marginBottom: 12 }}>{emailResetLink ? (resetSent ? c.resetLinkSent : c.resetLinkBody) : resetSent ? c.resetSent : c.resetBody}</Txt>
@@ -213,6 +213,7 @@ export default function Auth() {
         maxLength={100} disabled={busy} autoComplete="new-password" onSubmitEditing={submit} />
     </Appear>}
     <ErrorText>{error}</ErrorText>
+    <Button title={resetSent ? c.resetSave : c.resetSend} icon={resetSent ? 'key-outline' : 'mail-outline'} onPress={submit} loading={busy} />
     {resetSent && <Button title={c.emailResend} variant="ghost" disabled={busy} reason={c.wait_busy} onPress={() => { setResetSent(false); setCode(''); }} />}
     <Press accessibilityRole="link" accessibilityLabel={c.resetNoEmail} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => router.push({ pathname: '/help', params: { topic: 'password' } })}>
       <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.resetNoEmail}</Txt>
@@ -221,10 +222,9 @@ export default function Auth() {
       onPress={() => { setMode('in'); setError(''); setPassword(''); setCode(''); setResetSent(false); }}>
       <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.backToSignIn}</Txt>
     </Press>
-  </>, <Button title={resetSent ? c.resetSave : c.resetSend} icon={resetSent ? 'key-outline' : 'mail-outline'} onPress={submit} loading={busy} />);
-  const primary = mode === 'in' ? authBlocked ? supportButton : submitButton
-    : registration === 'failed' ? <Button title={c.retry} onPress={() => { setRegistration(null); setPolicyTry(n => n + 1); }} />
-    : registration === 'closed' ? supportButton : registration === 'open' ? authBlocked ? supportButton : submitButton : undefined;
+  </>);
+  const primary = mode === 'up' && registration === 'failed' ? <Button title={c.retry} onPress={() => { setRegistration(null); setPolicyTry(n => n + 1); }} />
+    : authBlocked || mode === 'up' && registration === 'closed' ? supportButton : undefined;
   return renderScreen(<>
     <Choices tabs="underline" label={c.authMode} items={[{ key: 'in', label: c.signIn }, { key: 'up', label: c.signUp }]} value={mode}
       onChange={next => { setMode(next); setError(''); }} />
@@ -266,7 +266,7 @@ export default function Auth() {
     </Appear>}
     {mode === 'in' && !!notice && <Txt variant="caption" center style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 8 }}>{notice}</Txt>}
     <ErrorText>{error}</ErrorText>
-    {authBlocked && submitButton}
+    {submitButton}
     {entraConfigured && <Button title={entraPrepareFailed ? c.entraRetry : c.entraSignIn} variant="ghost"
       disabled={busy || (!entraRequest && !entraPrepareFailed)} reason={c.wait_busy}
       onPress={entraPrepareFailed ? () => { setError(''); setEntraPrepareFailed(false); setEntraTry(n => n + 1); } : entraSignIn} />}

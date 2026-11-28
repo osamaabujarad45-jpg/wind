@@ -52,7 +52,7 @@ export function QtyControl({ item, qtyMilli, name, onChange }: { item: Pick<Merc
 }
 
 /** Remaining minutes and seconds, announced once a minute and at 60 s and 15 s (A11Y-08). */
-export function useCountdown(until: number | null, label: string, expired?: string) {
+export function useCountdown(until: number | null, label: string, expired?: string, warning?: string) {
   const [now, setNow] = useState(Date.now);
   useLayoutEffect(() => {
     if (until === null) return;
@@ -68,9 +68,9 @@ export function useCountdown(until: number | null, label: string, expired?: stri
   const left = until ? Math.max(0, Math.ceil((until - now) / 1000)) : 0;
   useEffect(() => {
     if (!until || Platform.OS === 'web') return;
-    if (left > 0 && (left % 60 === 0 || left === 15)) AccessibilityInfo.announceForAccessibility(`${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
+    if (left > 0 && (left % 60 === 0 || left === 15)) AccessibilityInfo.announceForAccessibility(`${label} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${warning ? `. ${warning}` : ''}`);
     else if (left === 0 && expired) AccessibilityInfo.announceForAccessibility(expired); // A11Y-08: say the timer acted, once
-  }, [left, until, label, expired]);
+  }, [left, until, label, expired, warning]);
   return { now, left, text: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` };
 }
 
@@ -80,6 +80,10 @@ export const shopAcceptDeadline = (order: Order | undefined) =>
 export function shopAcceptable(order: Order, now: number) {
   const deadline = shopAcceptDeadline(order);
   return deadline !== null && deadline > now;
+}
+
+export function shopExtensionLabel(c: Record<string, string>, minutes?: number) {
+  return minutes === undefined ? c.shopAddTime : fill(c.shopAddMinutes, { n: ltr(String(minutes)) });
 }
 
 const lineName = (l: Pick<ShopLine, 'nameAr' | 'nameEn'>, language: string) => language === 'ar' ? l.nameAr : l.nameEn;
@@ -166,7 +170,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
       <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
         <Txt variant="caption">{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
         <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
-          {!change.extended && consent.left > 0 && <Button title={c.shopAddTime} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
+          {!change.extended && consent.left > 0 && <Button title={shopExtensionLabel(c, change.extensionMinutes)} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', consentPath, { changeId: change.id, extend: true })} />}
           <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy}
             onPress={() => act('decline', consentPath, { changeId: change.id, decision: 'decline' })} />
@@ -198,8 +202,8 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
 
 function AcceptClock({ until }: { until: number }) {
   const { c } = useCopy();
-  const t = useCountdown(until, c.shopAcceptLeft, c.shopAcceptExpired);
-  return <Txt variant="caption">{t.left === 0 ? c.shopAcceptExpired : fill(c.shopAcceptTimer, { t: t.text })}</Txt>;
+  const t = useCountdown(until, c.shopAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout);
+  return <Txt variant="caption">{t.left === 0 ? c.shopAcceptExpired : `${fill(c.shopAcceptTimer, { t: ltr(t.text) })}. ${c.merchantAcceptTimeout}`}</Txt>;
 }
 
 /** The captain at the shop (DLV-13): check the packages and bags, then enter the shop's code, or report what is wrong. */

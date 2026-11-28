@@ -8,7 +8,7 @@ import { isolate, ltr, minorFromText } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
-import { Button, Card, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
+import { Button, Card, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Reason, Row, Screen, Txt, useCopy } from '../../ui';
 
 type Balance = { driverId: number; name: string; phone: string; owedCents: number; pendingCents: number; lastRemittanceAt: number | null };
 // A-01: the form is saved in the admin's own secure slot before it is sent (it outlives a forced sign-out, like a pending
@@ -118,6 +118,8 @@ export default function AdminCash() {
   const lockless = Platform.OS === 'web' && !(globalThis.navigator as unknown as { locks?: unknown } | undefined)?.locks;
   const [storageFailedState, setStorageFailed] = useState(false);
   const storageFailed = storageFailedState || lockless;
+  const storageReason = lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed;
+  const storageRowReason = lockless ? c.cashBrowserRowBlocked : c.cashStorageRowBlocked;
   const stopEntries = () => { storageBroken.current = true; setStorageFailed(true); };
   // A run is alive while its effect generation and the API session it started under are current: a sign-in switches the
   // token before React re-renders, so the generation alone is not enough (Sol R13-L1, Haiku r11 N-M1). Liveness gates
@@ -251,7 +253,7 @@ export default function AdminCash() {
   </Card>;
   return <Screen onRefresh={() => { setMessage(drained); reloadPending(); return reload(); }} scrollRef={list}>
     <Header title={c.cashTab} />
-    {storageFailed && <ErrorText>{lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed}</ErrorText>}
+    {storageFailed && <ErrorText>{storageReason}</ErrorText>}
     {/* the balance list's own error shows beside any kept instruction, never hidden by it (Opus R24-L2) */}
     <ErrorText>{[lines(failure), error && err(error)].filter(Boolean).join('\n')}</ErrorText>
     {message.length > 0 && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 10 }}>{lines(message)}</Txt></View>}
@@ -270,7 +272,7 @@ export default function AdminCash() {
         </AdminFields>
       </> : !!open.note && <Txt variant="caption">{open.note}</Txt>}
       <Txt variant="caption" style={{ marginTop: 8 }}>{open.origin?.refused ? c.cashRefusedCheck : open.origin && ambiguousLegacy(open.origin) ? c.cashAmbiguousCheck : c.cashUncertain}</Txt>
-      <Button title={open.origin && (open.origin.refused || ambiguousLegacy(open.origin)) ? c.cashCheckRecord : c.cashRetrySame} icon="refresh" loading={busy} disabled={busy || storageFailed} reason={storageFailed ? (lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed) : c.wait_busy} onPress={() => void submit()} />
+      <Button title={open.origin && (open.origin.refused || ambiguousLegacy(open.origin)) ? c.cashCheckRecord : c.cashRetrySame} icon="refresh" loading={busy} disabled={busy || storageFailed} reason={storageFailed ? storageReason : c.wait_busy} onPress={() => void submit()} />
     </Card>}
     {resolving && !pending?.some(entry => entry.id === resolving.id) && resolutionForm}
     {!!pending?.length && <>
@@ -327,6 +329,7 @@ export default function AdminCash() {
                 onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'payout', amount: String(-row.owedCents / 100), note: c.cashPayoutNote, requestId: newRequestId() }); }} />}
               <Button title={c.cashAdjust} size="sm" variant="ghost" disabled={blocked} onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'adjustment', amount: '', note: '', requestId: newRequestId() }); }} />
             </AdminActions>
+            {storageFailed && <Reason>{storageRowReason}</Reason>}
           </View>}
         </Row>
         {!columns && row.lastRemittanceAt != null && <>
@@ -343,7 +346,7 @@ export default function AdminCash() {
           <AdminActions>
             <Button title={open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust} icon="checkmark-done-outline" loading={busy}
               disabled={busy || storageFailed || !!amountProblem(open.kind, open.amount, row) || (open.kind !== 'remittance' && open.note.trim().length < 5)}
-              reason={busy ? c.wait_busy : storageFailed ? (lockless ? c.err_cash_browser_unsupported : c.err_cash_storage_failed) : amountProblem(open.kind, open.amount, row) ?? c.reason_min5}
+              reason={storageFailed ? storageReason : busy ? c.wait_busy : amountProblem(open.kind, open.amount, row) ?? c.reason_min5}
               onPress={() => confirm(fill(open.kind === 'payout' ? c.cashReviewPayout : open.kind === 'remittance' ? c.cashReviewRecord : c.cashReviewAdjust, { a: money(cents(open.amount) / 100), n: row.name }),
                 () => void submit(), open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust, c.cancel)} />
             <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} onPress={() => setOpen(null)} />

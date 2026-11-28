@@ -95,19 +95,20 @@ export default function Profiles() {
   const applyOpen = applying && profile.mode === 'personal' && !profile.captain;
   const updateTitle = noticeMode && noticeMode !== profile.mode
     ? fill(c.profileOpenUpdate, { profile: noticeMode === 'captain' ? c.profileCaptain : noticeMode === 'shop' ? c.profileShop : c.profilePersonal }) : undefined;
-  const primary = workInHand ? 'work' : confirm ? 'confirm' : signingOut ? 'signOut' : applyOpen ? 'apply' : updateTitle ? 'update' : null;
+  const primary = workInHand ? 'work' : confirm ? 'confirm' : !signingOut && !applyOpen && updateTitle ? 'update' : null;
   const switchUpdate = updateTitle && noticeMode && <Button title={updateTitle} variant={primary === 'update' ? 'primary' : 'outline'}
     loading={busy} onPress={() => select(noticeMode)} />;
-  const submitApplication = <Button title={c.profileSubmitApplication} variant={primary === 'apply' ? 'primary' : 'outline'} loading={busy} onPress={applyAsCaptain} />;
-  const submitSignOut = <Button title={c.profileEndSessions} variant={primary === 'signOut' ? 'primary' : 'outline'} disabled={!password} loading={busy} onPress={endOtherSessions} />;
+  const submitApplication = <Button title={c.profileSubmitApplication} loading={busy} onPress={applyAsCaptain} />;
+  const submitSignOut = <Button title={c.profileEndSessions} disabled={!password} loading={busy} onPress={endOtherSessions} />;
   const submitSwitch = confirm && <Button title={c.profileSwitch} variant={primary === 'confirm' ? 'primary' : 'outline'}
     loading={busy} onPress={() => select(confirm, true)} />;
   const switchWarning = confirm && <View accessibilityLiveRegion="polite" style={{ marginBottom: 8 }}>
+    <Txt variant="label">{fill(c.profileSwitchTo, { profile: confirm === 'captain' ? c.profileCaptain : confirm === 'shop' ? isolate(profile.shop?.name ?? c.profileShop) : c.profilePersonal })}</Txt>
     <Txt variant="label">{profile.mode === 'shop' ? fill(c.profileShopSwitch, { n: profile.shopOrdersOpen ?? 0 }) : c.profileOfflineSwitch}</Txt>
   </View>;
   const footer = primary === 'work' ? <Button title={c.captainResumeWork} onPress={() => router.replace('/driver/trips')} />
     : primary === 'confirm' ? <>{switchWarning}{submitSwitch}<Button title={c.cancel} variant="ghost" onPress={() => setConfirm(null)} /></>
-    : primary === 'signOut' ? submitSignOut : primary === 'apply' ? submitApplication : switchUpdate;
+    : primary === 'update' ? switchUpdate : null;
   return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <Screen footer={footer ? <BoundedFooter>{footer}</BoundedFooter> : undefined}>
       <Header title={c.profiles} back />
@@ -148,7 +149,7 @@ export default function Profiles() {
             <Txt variant="label">{c.vehicle}</Txt>
             <Choices label={c.vehicle} value={vehicle} onChange={setVehicle} items={vehicles.map(key => ({ key, label: c[key] }))} />
             {vehicle !== 'bicycle' && <Field label={c.plate} value={plate} onChangeText={setPlate} maxLength={12} />}
-            {primary !== 'apply' && submitApplication}
+            {submitApplication}
             <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setApplying(false)} />
           </View>}
         </View>}
@@ -163,7 +164,7 @@ export default function Profiles() {
           }} />
         {signingOut && <View style={{ paddingHorizontal: 14 }}>
           <Field label={c.password} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" onSubmitEditing={endOtherSessions} />
-          {primary !== 'signOut' && submitSignOut}
+          {submitSignOut}
           <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => { setPassword(''); setSigningOut(false); }} />
         </View>}
       </ListGroup>

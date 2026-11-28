@@ -581,8 +581,7 @@ export function AccountScreen() {
     </View>
     {profile && <Ionicons name="swap-horizontal-outline" size={iconSize.lg} color={palette.olive} />}
   </Row>;
-  return <Screen footer={deleteOpen && <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy}
-    onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(); }, c.deleteAccount, c.no)} />}>
+  return <Screen>
     <Header title={c.account} />
     <View style={{ marginBottom: 12 }}>
       {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(', ')}
@@ -625,6 +624,8 @@ export function AccountScreen() {
         : <View style={{ padding: 16, gap: 8 }}>
           <Txt>{c.deleteReauth}</Txt>
           <Field label={c.currentPassword} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" disabled={busy} maxLength={100} />
+          <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy}
+            onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(); }, c.deleteAccount, c.no)} />
           {!!entra.request && <Button title={c.deleteMicrosoft} variant="soft" disabled={busy}
             onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(true); }, c.deleteAccount, c.no)} />}
           {entra.failed && <Button title={c.retry} variant="soft" disabled={busy} onPress={entra.retry} />}

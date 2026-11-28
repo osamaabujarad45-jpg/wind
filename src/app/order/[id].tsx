@@ -14,7 +14,7 @@ import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
 import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason } from '../../model';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
-import { EtaLine, etaShort, RouteLine, ServiceIcon, SlotPicker, statusText, useFormat } from '../../parts';
+import { EtaLine, etaShort, RouteLine, ServiceIcon, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
 import { DestinationChangeCard } from '../../destination-change';
@@ -374,14 +374,16 @@ function OrderDetail({ me }: { me: Me | null }) {
   // A job notification opens this screen with the sheet closed: the money shows with the button that takes the job. On a
   // short upright window a docked footer would cover the map, so they lead the sheet's body and the sheet opens itself.
   const accept = isDriver && order.status === 'searching' ? <View style={{ gap: 8 }}>
-    {/* Without the top card's service line, what is being taken on is said here, with a shared ride's seats. */}
-    {shortUpright && <Txt variant="label">{order.service === 'ride' ? fill(order.shared ? c.jobSharedSeats : c.jobPrivateRide, { n: order.option }) : c[order.service]}</Txt>}
+    <Txt variant="label">{order.service === 'ride' ? fill(order.shared ? c.jobSharedSeats : c.jobPrivateRide, { n: order.option }) : c[order.service]}</Txt>
+    <Txt variant="caption">{tripTitle(order, language, rtl)}</Txt>
+    {!!order.scheduledFor && <Txt variant="caption">{fill(c.pickupAt, { t: time(order.scheduledFor) })}</Txt>}
     <Row gap={12} style={{ alignItems: 'flex-start' }}>{/* side by side: the closed sheet stays short over the map */}
       {([[cashLabel, dueCents / 100], [c.youEarn, captainShare]] as const).map(([label, amount]) => <View key={label} style={{ flex: 1 }}>
         <Txt variant="caption">{label}</Txt>
         <Txt variant="title">{money(amount)}</Txt>
       </View>)}
     </Row>
+    {order.service === 'freight' && <FreightDetails order={order} />}
     <Button title={c.accept} icon="checkmark-circle-outline" loading={busy === 'accept'} disabled={!!busy || !work.known || offlineIdle || !canTake(work.orders, order.service, order, me?.user.vehicle ?? null)}
     reason={busy ? c.wait_busy : !work.known ? c.accept_wait_status : offlineIdle ? c.accept_go_online : order.service === 'parcel' && work.orders.every(o => o.service === 'parcel') ? c.accept_blocked_parcels : c.accept_blocked_exclusive}
     onPress={() => act('accept', `/jobs/${order.id}/accept`)} />
@@ -400,7 +402,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
       </Row>
       {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
-      <Txt variant="caption">{[!order.shop && (mine ? c.youEarn : isCustomer ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
+      <Txt variant="caption">{[!order.shop && (mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
     </Animated.View>}
 
     {!!later && <View style={styles.section}>
@@ -749,7 +751,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} tone="muted" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <View style={{ flex: 1 }}>
           <Txt variant="title" numberOfLines={1}>{orderCode(order.id)}</Txt>
-          {!(shortUpright && accept) && <Txt variant="micro" numberOfLines={1}>{`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`}</Txt>}{/* a short window's Accept block says it instead */}
+          {!accept && <Txt variant="micro" numberOfLines={1}>{`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`}</Txt>}
         </View>
         {safetyButton}
         {!(finding && isCustomer && searchMinutes >= 5 && order.dispatch?.state !== 'exhausted') && helpButton}
@@ -832,8 +834,8 @@ function OrderDetail({ me }: { me: Me | null }) {
           {mine && !!order.contact && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} />}
         </>}
       </View>}
-      footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <View style={{ gap: 8 }}>
-        <ScrollView style={{ flexGrow: 0, maxHeight: windowHeight * 0.25 }} keyboardShouldPersistTaps="handled">
+      footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: 8 }}>
+        <Txt variant="caption">{orderCode(order.id)}</Txt>
         {order.shop && order.status === 'in_transit' && !order.safetyHold && <SealToggles order={order} value={seals} onChange={setSeals} />}
         {doorStep && <>
           <Field label={fill(c.doorCollected, { p: money(dueCents / 100) })} icon="cash-outline" value={doorText} keyboardType="decimal-pad" maxLength={10}
@@ -856,7 +858,6 @@ function OrderDetail({ me }: { me: Me | null }) {
         {rideAction === 'arrive' && !order.safetyHold && <Txt variant="caption">{c.rideArrivalHint}</Txt>}
         {parcelFarKm !== null && !order.safetyHold && <Txt variant="caption">{farFill(c.parcelPickupFar, c.parcelPickupFarCity)}</Txt>}
         {rideAction === 'locked' && <ErrorText>{c.rideBoardingLocked}</ErrorText>}{/* announced when it appears; the locked button repeats nothing */}
-        </ScrollView>
         {advanceShown && <Button title={rideAction === 'arrive' ? c.rideArrive : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
           : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
           icon="arrow-forward-circle-outline" variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
@@ -864,7 +865,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`)
             : parcelFarKm !== null ? confirm(farFill(c.parcelPickupFarConfirm, c.parcelPickupFarCityConfirm), () => act('advance', `/orders/${order.id}/advance`, { code }), c.continue, c.no)
             : act('advance', `/orders/${order.id}/advance`, { code })} />}
-      </View> : undefined}>
+      </View></BoundedFooter> : undefined}>
       {body}
     </MapSheet>
   </View>;

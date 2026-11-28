@@ -89,7 +89,7 @@ function ItemForm({ item, available, onRefresh, onCancel, onDone }: {
     } catch (e) { setError(err(e)); }
     finally { setBusy(false); }
   }
-  return <Screen onRefresh={onRefresh} footer={<Button title={c.save} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={save} />}>
+  return <Screen onRefresh={onRefresh}>
     <Header title={item ? c.merchantEditItem : c.merchantAddItem} right={<Button title={c.cancel} variant="ghost" onPress={onCancel} />} />
     <Field label={c.merchantSection} value={section} onChangeText={setSection} maxLength={40} />
     <Field label={c.merchantNameAr} value={nameAr} onChangeText={setNameAr} maxLength={80} />
@@ -97,5 +97,6 @@ function ItemForm({ item, available, onRefresh, onCancel, onDone }: {
     <Choices label={c.merchantSoldBy} value={byWeight ? 'kg' : 'each'} onChange={k => setByWeight(k === 'kg')} items={[{ key: 'each', label: c.merchantSoldEach }, { key: 'kg', label: c.merchantSoldKg }]} />
     <Field label={byWeight ? c.merchantPricePerKg : c.merchantPrice} value={price} onChangeText={setPrice} keyboardType="decimal-pad" />
     <ErrorText>{error}</ErrorText>
+    <Button title={c.save} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={save} />
   </Screen>;
 }
