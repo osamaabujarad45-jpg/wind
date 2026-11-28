@@ -963,6 +963,7 @@ try {
   const coldAssets = await measureFirstPartyMap(true);
   const coldWire = coldAssets.reduce((sum, a) => sum + a.bytes, 0);
   assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);
+  assert.ok(!coldAssets.some(a => a.path.endsWith('.woff2')), 'The browse map must not download route label fonts');
   assert.ok(coldAssets.every(a => a.encoding === 'br'), `Every first-party map asset must be Brotli-compressed: ${JSON.stringify(coldAssets)}`);
   assert.ok(coldWire > 0 && coldWire <= 330_000, `First-party cold map wire weight ${coldWire} B exceeded 330,000 B budget`);
   const warmAssets = await measureFirstPartyMap(false);

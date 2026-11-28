@@ -10,7 +10,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
 <!-- The script hash permits the map module in this file. tests/map-security.test.mjs checks the hash when the module changes. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CV3wafgTUjfEf9y/fdnWFw39VzMN9bbJQ1QGfzVCgj8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Hx5pgto0PnbxRqnT292qdgfi005N8ar5E0GkMXXILPw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,"><!-- the WebView never shows a favicon; without this it downloads the 14 kB /favicon.ico on cold opens -->
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 <!-- Fetch every MapLibre module this page uses at parse time: otherwise each waits for the previous to download and run,
@@ -21,6 +21,9 @@
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl-worker.mjs">
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <style>
+  /* From assets/fonts. Fetch each face only when a visible route label uses it. */
+  @font-face { font-family: "Readex Pro"; font-weight: 600; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2") format("woff2"); }
+  @font-face { font-family: "Readex Pro"; font-weight: 700; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-Bold.woff2") format("woff2"); }
   :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; }
   html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; }
   /* The pin's point sits at the centre of the map area the app's chrome leaves visible. */
@@ -38,7 +41,7 @@
   .maplibregl-ctrl-bottom-left { left: var(--inset-left); }
   .stop { position: relative; }
   .stop-label { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); max-width: 150px; display: flex; align-items: center; gap: 6px; white-space: nowrap;
-    background: #fff; color: #12342A; font: 600 12px/18px system-ui, sans-serif; padding: 3px 10px; border-radius: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.22); pointer-events: none; }
+    background: #fff; color: #12342A; font: 600 12px/1.75 "Readex Pro", system-ui, sans-serif; padding: 3px 10px; border-radius: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.22); pointer-events: none; }
   .stop-label[hidden] { display: none; }
   .stop-label span { overflow: hidden; text-overflow: ellipsis; }
   .stop-label b { flex: none; background: #12342A; color: #fff; border-radius: 9px; padding: 0 7px; font-weight: 700; }
@@ -166,8 +169,9 @@ const free = () => state.mode !== 'route';
 const firstPoints = free() ? [state.center] : [state.pickup, state.dropoff, ...(state.driver ? [state.driver] : [])];
 if (!firstPoints.every(validPoint)) { clearTimeout(timer); fail(); throw new Error('bad points'); }
 const padding = config.padding ?? 0;
-// Stop labels hang over their markers and stand 150 px wide: keep room so they are not cut at the screen's edge.
-const fitPadding = () => { const side = state.labels ? Math.max(padding, 80) : padding, above = state.labels ? 34 : 0;
+const hasStopLabel = () => !!(state.labels?.pickup || state.labels?.dropoff || state.eta);
+// The chip is up to 170px wide with padding and reaches 42px above the marker centre. Leave room at the edges.
+const fitPadding = () => { const labelled = hasStopLabel(), side = labelled ? Math.max(padding, 90) : padding, above = labelled ? 44 : 0;
   return { top: state.insets.top + padding + above, bottom: state.insets.bottom + padding, left: side + (state.insets.left ?? 0), right: side + (state.insets.right ?? 0) }; };
 const freePadding = () => ({ top: state.insets.top, bottom: state.insets.bottom, left: state.insets.left ?? 0, right: state.insets.right ?? 0 });
 const insetCss = () => {
@@ -225,6 +229,7 @@ window.wind = update => {
   // The map is one labelled image for screen readers; Recenter sits outside it and stays reachable.
   if (typeof update.label === 'string') { mapEl.setAttribute('role', 'img'); mapEl.setAttribute('aria-label', update.label); }
   const refit_ = 'insets' in update && JSON.stringify(update.insets) !== JSON.stringify(state.insets);
+  const hadStopLabel = hasStopLabel();
   Object.assign(state, update);
   if (update.insets) { state.insets = { top: 0, bottom: 0, ...update.insets }; insetCss(); }
   if (free() && update.center) pinDragged = false;
@@ -234,7 +239,7 @@ window.wind = update => {
     if (refit_ && free()) { map.setPadding(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
     if (free() && update.center) centerPin(update.center, update.zoom);
     else if (refit_ && !free()) { framed = ''; }
-    draw(refit_);
+    draw(refit_ || hadStopLabel !== hasStopLabel());
     drawUser();
   }
   fade();
@@ -392,7 +397,7 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
   map.addSource('user-accuracy', { type: 'geojson', data: empty });
   map.addLayer({ id: 'user-accuracy', type: 'circle', source: 'user-accuracy', paint: { 'circle-color': '#2F6FED', 'circle-opacity': 0.12,
     'circle-stroke-color': '#2F6FED', 'circle-stroke-opacity': 0.25, 'circle-stroke-width': 1 } });
-  map.addImage('stop-guard', { width: 96, height: 46, data: new Uint8Array(96 * 46 * 4) });
+  map.addImage('stop-guard', { width: 96, height: 52, data: new Uint8Array(96 * 52 * 4) });
   map.addSource('stop-guard', { type: 'geojson', data: empty });
   map.addLayer({ id: 'stop-guard', type: 'symbol', source: 'stop-guard',
     layout: { 'icon-image': 'stop-guard', 'icon-anchor': 'bottom', 'icon-offset': [0, 9], 'icon-allow-overlap': true } });
@@ -446,7 +451,7 @@ function refit(duration) {
   if (spare < 80) { const cut = (80 - spare) / 2; box.bottom = Math.max(0, box.bottom - cut * 2); }
   map.fitBounds(fitBounds(points), { padding: box, maxZoom: 16, ...(duration != null && { duration }) });
 }
-function draw(insetsChanged = false) {
+function draw(paddingChanged = false) {
   if (free()) { drawDriver(); return; }
   const linesKey = JSON.stringify([state.road, state.approach]); // every point: a reroute can keep its length and ends
   if (linesKey !== drawnLines) {
@@ -467,7 +472,7 @@ function draw(insetsChanged = false) {
   }
   drawStops();
   drawDriver();
-  if (!moved && (insetsChanged || JSON.stringify(framePoints()) !== framed)) refit(still() ? 0 : 800);
+  if (!moved && (paddingChanged || JSON.stringify(framePoints()) !== framed)) refit(still() ? 0 : 800);
 }
 // Nearby cars (RIDE-14): unnamed, at a rounded spot, only on a plain map (browse or pin), never over a live trip.
 let carMarkers = [];
