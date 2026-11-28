@@ -217,6 +217,8 @@ await call(`/merchant/orders/${shopConsent.id}/preparing`, baker.token, {});
 const consentView = await call(`/orders/${shopConsent.id}`, baker.token);
 await call(`/merchant/orders/${shopConsent.id}/lines/${consentView.shop.lines.find(l => l.itemId === cheese.id).id}`, baker.token, { weightGrams: 550 });
 await call(`/merchant/orders/${shopConsent.id}/lines/${consentView.shop.lines.find(l => l.itemId === kaak.id).id}`, baker.token, { substituteItemId: labneh.id, qtyMilli: 1000 });
+// Keep both language captures inside the consent window, as with the pending accept capture below.
+db.prepare("UPDATE shop_changes SET expires_at = ? WHERE order_id = ? AND status = 'pending'").run(Date.now() + 3_600_000, shopConsent.id);
 const shopNew = await shopOrder(omar, [{ itemId: kaak.id, qtyMilli: 6000, policy: 'remove' }, { itemId: labneh.id, qtyMilli: 1000, policy: 'ask_first' }]);
 // The accept screen hides its controls once the five minutes are up; give this order an hour so its capture shows them.
 db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 3_600_000, shopNew.id);
@@ -316,6 +318,7 @@ const screens = [
   { id: 'merchant-new-order', group: 'Merchant', name: 'Merchant · accept with preparation minutes or decline with a reason', route: `/merchant/order/${shopNew.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
   { id: 'merchant-preparing', group: 'Merchant', name: 'Merchant · preparing: weights, substitutes and the packing record', route: `/merchant/order/${shopReady.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
   { id: 'merchant-catalogue', group: 'Merchant', name: 'Merchant · items, prices and out-of-stock switch', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant' },
+  { id: 'merchant-settings', group: 'Merchant', name: 'Merchant · shop status, hours and balance', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx, src/merchant-settings.tsx', role: 'merchant', shopProfile: true },
   { id: 'admin-shops', group: 'Admin', name: 'Shops · orders that need attention, terms, licence, payouts', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
   { id: 'driver-pending', group: 'Driver', name: 'Awaiting approval', route: '/driver', file: 'src/app/driver/index.tsx', role: 'pending' },
   { id: 'driver-jobs', group: 'Driver', name: 'Jobs', route: '/driver', file: 'src/app/driver/index.tsx', role: 'driver' },
@@ -410,6 +413,18 @@ for (const language of ['ar', 'en']) {
       cart: screen.id === 'shop-cart' ? exampleCart : null });
     const page = await context.newPage();
     const base = `http://localhost:${WEB_PORT}`;
+    if (screen.shopProfile) {
+      // The main screenshot fixture still exercises legacy merchant access. This view uses the same
+      // seeded merchant and endpoints with the Shop profile presented to the app.
+      await page.route(url => url.pathname === '/api/me', async route => {
+        const response = await route.fetch();
+        const me = await response.json();
+        await route.fulfill({ response, json: { ...me, accountProfile: {
+          mode: 'shop', revision: 1, role: 'customer', captain: null, captainOnline: false, workInHand: false,
+          shop: { id: bakery.id, name: bakery.name, state: 'active' },
+        } } });
+      });
+    }
 
     if (screen.holdSession) {
       // Capture the startup frame with a pending session request. The app itself does not wait to show it.
@@ -436,6 +451,17 @@ for (const language of ['ar', 'en']) {
       await page.waitForTimeout(700);
     }
     if (screen.motion) await page.waitForTimeout(900); // mid-ripple
+    const words = copy[language];
+    if (screen.id === 'shop-consent') {
+      assert.equal(await page.getByRole('button', { name: words.shopApprove, exact: true }).isEnabled(), true);
+      assert.equal(await page.getByRole('button', { name: words.shopDecline, exact: true }).isEnabled(), true);
+      await page.getByRole('button', { name: words.shopAddTime, exact: true }).waitFor();
+    }
+    if (screen.id === 'merchant-settings') {
+      await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
+      await page.getByRole('button', { name: words.merchantSaveHours, exact: true }).waitFor();
+      await page.getByText(words.merchantBalance, { exact: true }).waitFor();
+    }
     await waitForMaps(page, `${screen.id} ${language}`);
     // Full-screen map+sheet screens stay at one phone viewport (as on the device); card/form screens grow to their full scroll height.
     const fullScreenMap = screen.id === 'home' || await page.evaluate(() => [...document.querySelectorAll('iframe[title="map"]')]
@@ -448,11 +474,30 @@ for (const language of ['ar', 'en']) {
     const file = join(outDir, language, `${screen.id}.png`);
     await page.screenshot({ path: file });
     shots.push({ ...screen, language, file });
+    if (screen.id === 'merchant-new-order') {
+      await page.getByRole('button', { name: words.merchantAccept, exact: true }).waitFor();
+      const decline = page.getByRole('button', { name: words.merchantReject, exact: true });
+      await decline.click();
+      assert.equal(await decline.isEnabled(), false, 'the decline form requires an explicit reason');
+      await page.getByRole('radio', { name: words.merchantReject_out_of_stock, exact: true }).click();
+      assert.equal(await decline.isEnabled(), true);
+    }
+    if (screen.id === 'merchant-preparing') {
+      const ready = page.getByRole('button', { name: words.merchantReady, exact: true });
+      await page.getByRole('radio', { name: words.merchantOpenBag.replace('{n}', '1'), exact: true }).click();
+      assert.equal(await ready.isEnabled(), false, 'an empty open bag cannot be marked ready');
+      const item = page.getByRole('checkbox', { name: new RegExp(language === 'ar' ? bread.nameAr : bread.nameEn) });
+      await item.click();
+      assert.equal(await item.getAttribute('aria-checked'), 'true');
+      assert.equal(await ready.isEnabled(), true, 'the packing record unlocks the pinned ready action');
+    }
     if (screen.id === 'shop-cart') {
-      const words = copy[language];
       const note = 'Synthetic shop delivery, green door';
       await page.getByLabel(words.shopLandmark, { exact: true }).fill(note);
-      await page.getByRole('button', { name: words.shopPinSet, exact: true }).click();
+      const pin = page.getByRole('button', { name: words.shopPinSet, exact: true });
+      assert.equal(await pin.count(), 1, 'the pinned action is the only way to set the missing pin');
+      assert.equal(await pin.isEnabled(), true, 'the pinned action can open the map before checkout');
+      await pin.click();
       await page.getByRole('button', { name: words.confirmPin, exact: true }).click();
       const sends = [];
       await page.route(/\/api\/orders(?:\?.*)?$/, async route => {
@@ -460,7 +505,7 @@ for (const language of ['ar', 'en']) {
         sends.push(route.request().postData());
         return sends.length === 1 ? route.abort() : route.continue();
       });
-      await page.getByRole('button', { name: words.shopPlace.split('{r}')[0].trim() }).click();
+      await page.getByRole('button', { name: words.shopPlace, exact: true }).click();
       await page.getByText(words.bookingPending, { exact: true }).waitFor();
       const persisted = await page.evaluate(() => Object.entries(localStorage));
       assert.ok(persisted.some(([key]) => key.startsWith('wind.recovery.v1.') && key.endsWith('.shop-checkout')));
@@ -983,7 +1028,7 @@ if (!only || only.includes('personal-home-narrow')) {
     await page.route(url => url.pathname === '/api/orders', route => route.request().method() === 'POST'
       ? route.fulfill({ status: 409, json: { error: 'price_changed' } }) : route.fallback());
     const sent = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders');
-    await page.getByRole('button', { name: t.shopPlace.split('{r}')[0].trim() }).click();
+    await page.getByRole('button', { name: t.shopPlace, exact: true }).click();
     const body = (await sent).postDataJSON();
     assert.equal(body.dropoffCity, 'tulkarm');
     assert.deepEqual(body.dropoffPoint, pin, 'checkout carries the exact Home pin');

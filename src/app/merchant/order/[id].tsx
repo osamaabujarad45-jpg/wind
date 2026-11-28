@@ -5,10 +5,10 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
-import { isolate, latinDigits, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
+import { isolate, latinDigits, ltr, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
 import { qtyLabel, ShopLines, useCountdown } from '../../../shop-ui';
-import { Button, Card, Choices, confirm, ErrorText, Field, fill, Header, Loading, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
+import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
 import { useTheme } from '../../../theme-context';
 
 export default function MerchantOrder() {
@@ -19,6 +19,7 @@ export default function MerchantOrder() {
   const { data: order, error, reload, setData } = useApi<Order>(`/orders/${Number(id)}`, 10_000);
   const catalogue = useApi<{ items: MerchantItem[] }>('/merchant/catalogue');
   const [prep, setPrep] = useState(20);
+  const [rejectOpen, setRejectOpen] = useState(false);
   const [reject, setReject] = useState<(typeof merchantRejects)[number] | null>(null); // never pre-selected: the reason decides DLV-23 money
   const [busy, setBusy] = useState('');
   const [actionError, setActionError] = useState('');
@@ -26,7 +27,7 @@ export default function MerchantOrder() {
   const [grams, setGrams] = useState('');
   const [substitute, setSubstitute] = useState<string>('');
   const [packing, setPacking] = useState<{ sealed: boolean; lineIds: number[] }[]>([{ sealed: true, lineIds: [] }]);
-  const clock = useCountdown(order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null, c.merchantAcceptLeft);
+  const clock = useCountdown(order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null, c.merchantAcceptLeft, c.shopAcceptExpired);
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
@@ -43,51 +44,76 @@ export default function MerchantOrder() {
   const packingOk = packing.length > 0 && (packing.some(p => p.sealed) || live.every(l => packing.some(p => !p.sealed && p.lineIds.includes(l.id))));
   const readyReason = s.change ? c.err_change_pending : missingWeight.length ? fill(c.merchantWeighFirst, { items: missingWeight.map(name).join('، ') }) : !packingOk ? c.err_packing_required : '';
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
-    : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
-  return <Screen onRefresh={reload}>
-    <Header title={code} back subtitle={step} />
+    : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
+    : s.change ? c.merchantWaitingCustomer : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
+  const requested = !s.state && order.status === 'requested';
+  const footer = requested && clock.left > 0
+    ? <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy} onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />
+    : s.state === 'accepted'
+      ? <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
+      : s.state === 'preparing'
+        ? <Button title={c.merchantReady} icon="bag-check-outline" loading={busy === 'ready'} disabled={!!readyReason || !!busy} reason={readyReason || undefined}
+          onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: packing })} />
+        : undefined;
+  return <Screen onRefresh={reload} footer={footer && <BoundedFooter><ErrorText>{actionError}</ErrorText>{footer}</BoundedFooter>}>
+    <Header title={ltr(code)} back />
+    <Txt variant="label" style={{ marginBottom: 12 }}>{step}</Txt>
+    {!!error && <ErrorText>{err(error)}</ErrorText>}
+    {!footer && <ErrorText>{actionError}</ErrorText>}
     {s.office && <Card>
       <Section title={c.officeTitle} />
       <Txt>{s.office.closed
         ? fill(s.office.closed.action === 'collected' ? c.officeShopCollectedAt : c[`officeClosed_${s.office.closed.action}`], { t: time(s.office.closed.at) })
         : fill(c.officeUntil, { t: time(s.office.until) })}</Txt>
     </Card>}
-    {!s.state && order.status === 'requested' && <Card tone="warn">
-      <Txt variant="label">{c.merchantStateNew}</Txt>
-      <Txt>{clock.left === 0 ? c.shopAcceptExpired : fill(c.merchantAcceptTimer, { t: clock.text })}</Txt>
-      {/* Time up: nothing here can act until the order is settled, so the card says it once instead of under every control (UI review 23 Nov) */}
-      {clock.left > 0 && <>
-      <Txt variant="label" style={{ marginTop: 8 }}>{c.merchantPrepMinutes}</Txt>
-      <Stepper value={prep} min={5} max={120} step={5} label={c.merchantPrepMinutes} onChange={setPrep} />
-      <View style={{ marginTop: 8 }}><Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} /></View>
-      {!s.acceptExtended && clock.left > 0 && <View style={{ marginTop: 8 }}><Button title={c.shopAddTime} variant="ghost" loading={busy === 'extend'} onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} /></View>}
-      <Txt variant="label" style={{ marginTop: 8 }}>{c.merchantRejectWhy}</Txt>
-      <Choices label={c.merchantRejectWhy} value={reject ?? ''} onChange={k => setReject(k || null)} items={merchantRejects.map(k => ({ key: k, label: c[`merchantReject_${k}`] }))} />
-      <Button title={c.merchantReject} variant="danger" loading={busy === 'reject'} disabled={!reject} reason={reject ? undefined : c.merchantRejectChoose}
-        onPress={() => reject && confirm(c.merchantRejectConfirm, () => act('reject', `/merchant/orders/${order.id}/reject`, { reason: reject }), c.merchantReject, c.cancel)} />
+    {requested && <View style={{ marginBottom: 20, gap: 8 }}>
+      {clock.left === 0 ? <Txt>{c.shopAcceptExpired}</Txt> : <>
+        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <View style={{ flexGrow: 1, flexBasis: 136 }}>
+            <Txt variant="caption">{c.merchantAcceptLeft}</Txt>
+            <Txt variant="display">{ltr(clock.text)}</Txt>
+          </View>
+          {!s.acceptExtended && <Button title={c.shopAddTime} variant="outline" loading={busy === 'extend'} disabled={!!busy}
+            onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
+        </Row>
+        <Txt variant="caption">{c.merchantAcceptTimeout}</Txt>
+        <Row style={{ marginTop: 8, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <Txt variant="label" style={{ flexShrink: 1 }}>{c.merchantPrepMinutes}</Txt>
+          <Stepper value={prep} min={5} max={120} step={5} label={c.merchantPrepMinutes} onChange={setPrep} />
+        </Row>
+        <View style={{ borderTopWidth: 1, borderTopColor: palette.line }}>
+          <ListRow icon="close-outline" label={rejectOpen ? c.merchantRejectWhy : c.merchantReject} expanded={rejectOpen} onPress={() => setRejectOpen(!rejectOpen)} />
+          {rejectOpen && <View style={{ gap: 8 }}>
+            <Choices label={c.merchantRejectWhy} value={reject ?? ''} onChange={k => setReject(k || null)}
+              items={merchantRejects.map(k => ({ key: k, label: c[`merchantReject_${k}`] }))} />
+            <Button title={c.merchantReject} variant="danger" loading={busy === 'reject'} disabled={!reject || !!busy} reason={reject ? undefined : c.merchantRejectChoose}
+              onPress={() => reject && confirm(c.merchantRejectConfirm, () => act('reject', `/merchant/orders/${order.id}/reject`, { reason: reject }), c.merchantReject, c.cancel)} />
+          </View>}
+        </View>
       </>}
-    </Card>}
-    {s.state === 'accepted' && <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />}
+    </View>}
     {s.handoverException && s.state === 'preparing' && <Card tone="warn"><Txt>{fill(c.merchantFixHandover, { problem: c[`handover_${s.handoverException}`] })}</Txt></Card>}
-    {s.change && <Card tone="muted"><Txt>{c.merchantWaitingCustomer}</Txt></Card>}
-    <Card>
+    <View style={{ marginBottom: 20 }}>
       <Section title={c.shopItems} />
       {live.map(l => <View key={l.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 8 }}>
         <Row style={{ justifyContent: 'space-between' }}>
           <Txt style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(name(l))} ${qtyLabel(l.qtyMilli, l.byWeight, c)} · ${c[`shopPolicy_${l.policy}`]}`}</Txt>
           <Txt style={{ writingDirection: 'ltr' }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
         </Row>
-        {s.state === 'preparing' && !s.change && editing !== l.id && <Button title={c.merchantEditLine} size="sm" variant="ghost" label={fill(c.merchantEditLineOf, { item: name(l) })} onPress={() => setEditing(l.id)} />}
-        {editing === l.id && <View style={{ marginTop: 6 }}>
+        {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: 'flex-start' }}>
+          <Button title={c.merchantEditLine} variant="ghost" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} onPress={() => setEditing(l.id)} />
+        </View>}
+        {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
           {l.byWeight && <>
             <Field label={fill(c.merchantActualWeight, { item: name(l) })} value={grams} onChangeText={t => setGrams(latinDigits(t).replace(/\D/g, '').slice(0, 5))} keyboardType="number-pad" />
-            <Button title={c.merchantSaveWeight} size="sm" disabled={!grams} loading={busy === `w${l.id}`} onPress={() => act(`w${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { weightGrams: Number(grams) })} />
+            <Button title={c.merchantSaveWeight} size="sm" variant="outline" disabled={!grams} loading={busy === `w${l.id}`} onPress={() => act(`w${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { weightGrams: Number(grams) })} />
           </>}
           {l.policy !== 'remove' && <>
             <Txt variant="label" style={{ marginTop: 6 }}>{c.merchantSubstitute}</Txt>
             <Choices label={c.merchantSubstitute} value={substitute} onChange={setSubstitute}
-              items={(catalogue.data?.items ?? []).filter(i => i.available && i.id !== l.itemId).map(i => ({ key: String(i.id), label: `${name(i)} ${money(i.priceAgorot / 100)}` }))} />
-            <Button title={l.policy === 'ask_first' ? c.merchantAskCustomer : c.merchantSubstituteSave} size="sm" disabled={!substitute} loading={busy === `s${l.id}`}
+              items={(catalogue.data?.items ?? []).filter(i => i.available && i.id !== l.itemId).map(i => ({ key: String(i.id), label: `${isolate(name(i))} ${money(i.priceAgorot / 100)}` }))} />
+            {!!catalogue.error && <><ErrorText>{err(catalogue.error)}</ErrorText><Button title={c.retry} variant="ghost" onPress={catalogue.reload} /></>}
+            <Button title={l.policy === 'ask_first' ? c.merchantAskCustomer : c.merchantSubstituteSave} size="sm" variant="outline" disabled={!substitute} loading={busy === `s${l.id}`}
               onPress={() => act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute) })} />
           </>}
           <Button title={c.merchantRemoveLine} size="sm" variant="danger" loading={busy === `r${l.id}`}
@@ -95,25 +121,23 @@ export default function MerchantOrder() {
           <Button title={c.cancel} size="sm" variant="ghost" onPress={() => setEditing(null)} />
         </View>}
       </View>)}
-      <View style={{ marginTop: 8 }}><ShopLines order={order} totalsOnly /></View>
-    </Card>
-    {s.state === 'preparing' && <Card>
+    </View>
+    {s.state === 'preparing' && <View style={{ marginBottom: 20 }}>
       <Section title={c.merchantPacking} />
       <Txt variant="caption">{c.merchantPackingHint}</Txt>
       {packing.map((p, i) => <View key={i} style={{ marginTop: 8 }}>
         <Choices label={fill(c.merchantPackageN, { n: i + 1 })} value={p.sealed ? 'sealed' : 'open'}
           onChange={k => setPacking(packing.map((x, j) => j === i ? { sealed: k === 'sealed', lineIds: k === 'sealed' ? [] : x.lineIds } : x))}
           items={[{ key: 'sealed', label: fill(c.merchantSealed, { n: i + 1 }) }, { key: 'open', label: fill(c.merchantOpenBag, { n: i + 1 }) }]} />
-        {!p.sealed && live.map(l => <Button key={l.id} size="sm" variant={p.lineIds.includes(l.id) ? 'soft' : 'ghost'} icon={p.lineIds.includes(l.id) ? 'checkbox-outline' : 'square-outline'}
-          title={name(l)} onPress={() => setPacking(packing.map((x, j) => j === i ? { ...x, lineIds: x.lineIds.includes(l.id) ? x.lineIds.filter(y => y !== l.id) : [...x.lineIds, l.id] } : x))} />)}
+        {!p.sealed && live.map(l => <Check key={l.id} label={isolate(name(l))} checked={p.lineIds.includes(l.id)}
+          onChange={checked => setPacking(packing.map((x, j) => j === i ? { ...x, lineIds: checked ? [...x.lineIds, l.id] : x.lineIds.filter(y => y !== l.id) } : x))} />)}
       </View>)}
-      <Row style={{ marginTop: 8, marginBottom: 16 }}>{/* clear of the primary below: the two touched */}
+      <Row style={{ marginTop: 8, flexWrap: 'wrap' }}>
         <Button title={c.merchantAddPackage} size="sm" variant="outline" onPress={() => setPacking([...packing, { sealed: true, lineIds: [] }])} />
         {packing.length > 1 && <Button title={c.merchantRemovePackage} size="sm" variant="ghost" onPress={() => setPacking(packing.slice(0, -1))} />}
       </Row>
-      <Button title={c.merchantReady} icon="bag-check-outline" loading={busy === 'ready'} disabled={!!readyReason} reason={readyReason || undefined}
-        onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: packing })} />
-    </Card>}
+    </View>}
+    <View style={{ marginBottom: 16 }}><ShopLines order={order} totalsOnly /></View>
     {s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') && <Card tone="olive">
       <Txt variant="label">{c.merchantShowCode}</Txt>
       <Txt variant="h1" selectable accessibilityLabel={fill(c.merchantCodeSpoken, { code: s.pickupCode.split('').join(' ') })} style={{ writingDirection: 'ltr', letterSpacing: 8, textAlign: 'center' }}>{s.pickupCode}</Txt>
@@ -123,7 +147,6 @@ export default function MerchantOrder() {
       <Txt variant="h1" selectable accessibilityLabel={fill(c.merchantCodeSpoken, { code: s.returnCode.split('').join(' ') })} style={{ writingDirection: 'ltr', letterSpacing: 8, textAlign: 'center' }}>{s.returnCode}</Txt>
     </Card>}
     {['completed', 'returned'].includes(order.status) && s.customerRatingByMerchant == null && <RateCustomer order={order} onDone={setData} />}
-    <ErrorText>{actionError}</ErrorText>
   </Screen>;
 }
 

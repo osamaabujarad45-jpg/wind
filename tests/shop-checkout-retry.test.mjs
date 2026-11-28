@@ -91,14 +91,21 @@ const render = () => { cursor = 0; refCursor = 0; return exports.default(); };
 function find(node, type, predicate = () => true) {
   if (!node || typeof node !== 'object') return undefined;
   if (node.type === type && predicate(node.props)) return node.props;
-  for (const child of [node.props?.children].flat(Infinity)) {
+  for (const child of [node.props?.children, node.props?.footer].flat(Infinity)) {
     const result = find(child, type, predicate);
     if (result) return result;
   }
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const openDeliveryPicker = () => {
+  const screen = render();
+  const button = find(screen.props.footer, 'Button', props => props.title === c.shopPinSet);
+  assert.ok(button && !button.disabled, 'the enabled checkout footer sets the missing delivery pin');
+  assert.equal(find({ props: { children: screen.props.children } }, 'Button', props => props.title === c.shopPinSet), undefined, 'there is only one pin action');
+  button.onPress();
+};
 const enterDelivery = () => {
-  find(render(), 'Button', props => props.title === c.shopPinSet).onPress();
+  openDeliveryPicker();
   find(render(), 'PinSheet').onConfirm({ latitude: 31.9, longitude: 35.2 });
   find(render(), 'Field', props => props.label === c.shopLandmark).onChangeText('Blue door');
 };
@@ -287,7 +294,7 @@ try {
   find(render(), 'Button', props => props.title === c.retry).onPress();
   assert.deepEqual(selectionReloads, ['/orders/23'], 'retry requests the same selected order');
   selectedError = undefined;
-  find(render(), 'Button', props => props.title === c.shopPinSet).onPress();
+  openDeliveryPicker();
   const initialPin = find(render(), 'PinSheet').start;
   selectedOrder = shopSelection;
   const picker = find(render(), 'PinSheet');
