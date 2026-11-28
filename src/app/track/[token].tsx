@@ -15,6 +15,7 @@ import { Button, Card, Empty, fill, Header, Loading, Logo, Row, Screen, Txt, use
 import { useTheme } from '../../theme-context';
 
 type Tracking = { orderCode: string; status: OrderStatus; service: Service; pickupCity: CityId; dropoffCity: CityId; updatedAt: number; scheduledFor?: number | null;
+  driverTrackingEnded?: true;
   driver: { firstName: string; vehicle: Vehicle | null; ref: string } | null;
   driverLocation: { latitude: number; longitude: number; updatedAt: number; ageSeconds?: number; heading?: number | null } | null };
 

@@ -28,7 +28,7 @@ import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
-import { registerShop, shopTables } from './domain/shop.ts';
+import { pendingShopRequests, registerShop, shopTables } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
@@ -350,7 +350,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
   const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
   const owner = viewer.role === 'admin' || personal;
   const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
-  const custody = (owner || assigned) && r.status === 'returning' && r.service !== 'ride'
+  const custody = (owner || assigned || r.service === 'shop') && r.status === 'returning' && r.service !== 'ride'
     ? await returnCustody(persistence, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && Date.now() - r.loc_at <= 120_000;
@@ -428,7 +428,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
-    ...(r.service === 'shop' && { shop: (await shop.view(r, viewer)) ?? undefined }),
+    ...(r.service === 'shop' && { shop: (await shop.view(r, viewer, driverTrackingEnded)) ?? undefined }),
   };
 }
 
@@ -1056,7 +1056,7 @@ async function me(user: User, payroll = false, sessionHash?: string) {
     captainOnline: profiles.mode === 'captain' && await captainOnline(persistence, user.id, Date.now(), sessionHash),
     workInHand: profiles.mode === 'captain' && await captainHasWork(persistence, user.id),
     ...(profiles.mode === 'captain' && sessionHash && { captainOfflineReason: await captainOfflineReason(persistence, user.id, sessionHash) }),
-    updates: await waitingProfileUpdates(user.id),
+    updates: await waitingProfileUpdates(user.id, profiles.mode, profiles.shop != null),
     ...(profiles.mode === 'shop' && profiles.shop && { shopOrdersOpen: Number((await one(`SELECT COUNT(*) AS n FROM shop_orders s
       JOIN orders o ON o.id = s.order_id WHERE s.merchant_id = ? AND o.status IN ('requested','searching',${activeSql})`, profiles.shop.id))!.n) }) } : undefined;
   return { user, subscription: user.accountMode === 'shop' ? null : await latestSubscription(user.id, user.role),
@@ -1859,23 +1859,34 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
 type ProfileNotice = { userId: number; mode: AccountMode; kind: PushKind; orderId: number; expiresAt: number; waiting?: boolean; changeId?: number };
 const profileNotices = new Map<string, ProfileNotice>();
 
-async function waitingProfileUpdates(userId: number) {
+async function waitingProfileUpdates(userId: number, mode: AccountMode, hasShop: boolean) {
+  // New requests already live in the Shop inbox. Count them even when push is off or the server has restarted.
+  const pending = hasShop && mode !== 'shop' ? await pendingShopRequests(persistence, userId) : undefined;
   let ref: string | null = null;
+  let shopRef: string | null = null;
+  const now = Date.now();
   const updates = new Set<string>();
   for (const [key, notice] of [...profileNotices]) {
-    if (notice.userId !== userId || !notice.waiting) continue;
+    if (notice.userId !== userId || notice.mode === mode) continue;
+    if (notice.kind === 'merchant_order') {
+      if (notice.orderId === pending?.newest && notice.expiresAt > now) shopRef = key;
+      continue; // already counted from the inbox, even if the push link was opened
+    }
+    if (!notice.waiting) continue;
     if (!await profileNoticeCurrent(notice)) { profileNotices.delete(key); continue; }
     ref = key;
     updates.add(`${notice.mode}:${notice.orderId}:${notice.kind}:${notice.changeId ?? 0}`);
   }
-  return { count: updates.size, ref };
+  if (ref === null && pending?.newest != null)
+    ref = shopRef ?? profileNoticeRef({ userId, mode: 'shop', kind: 'merchant_order', orderId: pending.newest });
+  return { count: updates.size + (pending?.count ?? 0), ref };
 }
 
-function profileNoticeUrl(userId: number, mode: AccountMode, kind: PushKind, orderId: number, changeId?: number) {
+function profileNoticeRef(notice: Omit<ProfileNotice, 'expiresAt'>) {
   const ref = randomBytes(18).toString('base64url');
   if (profileNotices.size >= 2048) profileNotices.delete(profileNotices.keys().next().value!);
-  profileNotices.set(ref, { userId, mode, kind, orderId, changeId, expiresAt: Date.now() + (kind === 'job' ? 5 : 60) * 60_000 });
-  return `/profiles?notice=${ref}`;
+  profileNotices.set(ref, { ...notice, expiresAt: Date.now() + (notice.kind === 'job' ? 5 : 60) * 60_000 });
+  return ref;
 }
 
 function clearWaitingProfileNotice(target: ProfileNotice) {
@@ -1888,10 +1899,12 @@ function clearWaitingProfileNotice(target: ProfileNotice) {
 
 async function profileNoticeCurrent(notice: ProfileNotice) {
   if (notice.expiresAt <= Date.now()) return false;
+  if (notice.kind === 'merchant_order' && notice.mode === 'shop') return enabledServices.includes('shop')
+    && (await pendingShopRequests(persistence, notice.userId, notice.orderId)).count > 0;
   const account = notice.mode === 'captain' ? await one('SELECT role, status, captain_state, vehicle FROM users WHERE id = ?', notice.userId) : null;
   if (notice.mode === 'captain' && (!account || !captainGrant(account))) return false;
   const owner = notice.mode === 'shop' && enabledServices.includes('shop')
-    ? await one('SELECT id, status, paused_new FROM merchants WHERE owner_user_id = ?', notice.userId) : null;
+    ? await one('SELECT id FROM merchants WHERE owner_user_id = ?', notice.userId) : null;
   if (notice.mode === 'shop' && !owner) return false;
   if (!notice.orderId) return true;
   const order = await one('SELECT id, customer_id, driver_id, service, status, scheduled_for FROM orders WHERE id = ?', notice.orderId);
@@ -1903,11 +1916,7 @@ async function profileNoticeCurrent(notice: ProfileNotice) {
       && !await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', order.id, notice.userId)
       && (order.service !== 'shop' || !await shop.driverExcluded(order.id, notice.userId));
   }
-  if (owner) {
-    const shopOrder = await one('SELECT merchant_state, accept_deadline FROM shop_orders WHERE order_id = ? AND merchant_id = ?', order.id, owner.id);
-    return !!shopOrder && (notice.kind !== 'merchant_order' || (order.status === 'requested' && shopOrder.merchant_state == null
-      && shopOrder.accept_deadline > Date.now() && owner.status === 'active' && !owner.paused_new));
-  }
+  if (owner) return !!await one('SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_id = ?', order.id, owner.id);
   if (notice.kind === 'shop_consent' && !await one(`SELECT 1 FROM shop_orders s JOIN shop_changes c ON c.order_id = s.order_id
     WHERE s.order_id = ? AND c.id = ? AND s.merchant_state = 'awaiting_approval' AND c.status = 'pending' AND c.expires_at > ?`,
   order.id, notice.changeId ?? null, Date.now())) return false;
@@ -1962,7 +1971,8 @@ async function profilePushTarget(userId: number, sessionHash: string | null, kin
   if (session.role === 'admin') return sessionHash ? full : { kind: 'account_update', order: 0, url: '/admin' };
   const scoped = (mode: AccountMode, quietKind: string, id = orderId) => ({
     ...(sessionHash && session.active_mode === mode ? full : neutral(quietKind)),
-    url: profileNoticeUrl(userId, mode, kind, id, changeId),
+    url: `/profiles?notice=${profileNoticeRef({ userId, mode, kind, orderId: id, changeId,
+      waiting: !!sessionHash && session.active_mode !== mode })}`,
   });
   if (kind === 'job') {
     const order = await one("SELECT id, service FROM orders WHERE id = ? AND status = 'searching'", orderId);
@@ -2993,6 +3003,7 @@ async function trackView(token: string) {
     updatedAt: r.updated_at, scheduledFor: r.scheduled_for ?? null, // the recipient's page says booked ahead, as the sender's does
     driver,
     driverLocation: fresh ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, heading: r.loc_heading ?? null } : null,
+    ...(supportHasGoods && { driverTrackingEnded: true }),
   } };
 }
 

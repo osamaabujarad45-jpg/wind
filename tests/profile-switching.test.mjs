@@ -167,9 +167,23 @@ try {
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'remove' }], dropoffCity: 'tulkarm',
     dropoffPoint: { latitude: 32.315, longitude: 35.025 }, dropoffNote: 'Door', contact: '0599691033', requestId: randomUUID(),
     expectedGoodsAgorot: 3500, expectedDeliveryFeeAgorot: 1000, expectedServiceFeeAgorot: 200 };
+  const personalOwner = await login(2);
+  const profile = async token => (await call('/me', token)).accountProfile;
+  assert.equal(personalOwner.accountProfile.mode, 'personal');
+  assert.deepEqual(personalOwner.accountProfile.updates, { count: 0, ref: null });
   const shopOrder = await call('/orders', buyer, basket, 0);
+  const { updates } = await profile(personalOwner.token);
+  assert.equal(updates.count, 1, 'a new shop order counts before any push is registered or opened');
+  assert.match(updates.ref, /^[A-Za-z0-9_-]{24}$/);
+  const newShopNotice = `/session/notifications?ref=${updates.ref}`;
+  await call(newShopNotice, buyer, undefined, undefined, 404, 'not_found');
+  assert.deepEqual(await call(newShopNotice, personalOwner.token), { mode: 'shop', path: null });
+  assert.deepEqual((await switchTo(personalOwner.token, 'shop', 0)).updates, { count: 0, ref: null });
+  assert.deepEqual(await call(newShopNotice, personalOwner.token), { mode: 'shop', path: `/merchant/order/${shopOrder.id}` });
+  assert.deepEqual((await switchTo(personalOwner.token, 'personal', 1)).updates, updates, 'the unaccepted order still needs attention');
   const ownBasket = await call('/orders', application.token, { ...basket, requestId: randomUUID(),
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'ask_first' }] }, 0);
+  assert.equal((await profile(personalOwner.token)).updates.count, 2);
   assert.equal((await call('/me', phone)).accountProfile.shopOrdersOpen, 2);
   await call(`/orders/${ownBasket.id}/share`, application.token, {}, 0);
   const shopView = await call(`/orders/${ownBasket.id}`, phone);
@@ -180,12 +194,15 @@ try {
   await call(`/orders/${ownBasket.id}/dispute`, phone, { reason: 'Please review this order' }, 1, 403, 'forbidden');
   await call(`/admin/users/${application.user.id}/shop-review`, admin, { note: 'Reviewed buyer cash outcomes' });
   await call(`/merchant/orders/${shopOrder.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  assert.equal((await profile(personalOwner.token)).updates.count, 1);
+  await call(newShopNotice, personalOwner.token, undefined, undefined, 404, 'not_found');
   await call('/merchant/settings', phone, { paused: true }, 1);
   await call(`/merchant/orders/${ownBasket.id}/accept`, phone, { prepMinutes: 20 }, 1, 409, 'shop_paused');
   await call(`/merchant/orders/${shopOrder.id}/preparing`, phone, {}, 1);
   await call(`/merchant/orders/${shopOrder.id}/ready`, phone, { packages: [{ no: 1, sealed: true, lineIds: [] }] }, 1);
   await call('/merchant/settings', phone, { paused: false }, 1);
   await call(`/merchant/orders/${ownBasket.id}/accept`, phone, { prepMinutes: 20 }, 1);
+  assert.deepEqual((await profile(personalOwner.token)).updates, { count: 0, ref: null });
   await call(`/merchant/orders/${ownBasket.id}/preparing`, phone, {}, 1);
   const consentToken = 'ExponentPushToken[qa-shop-consent-notices]';
   await call('/push/native/register', phone, { expoPushToken: consentToken, deviceId: randomUUID(), platform: 'android', lang: 'en' });
@@ -205,7 +222,7 @@ try {
   await call(consentPath, application.token, { changeId: firstConsent.changeId, decision: 'approve' }, 0);
   const nextConsent = await requestConsent();
   assert.notEqual(nextConsent.changeId, firstConsent.changeId);
-  assert.deepEqual((await call('/me', phone)).accountProfile.updates, { count: 0, ref: null });
+  assert.deepEqual((await call('/me', phone)).accountProfile.updates, { count: 1, ref: nextConsent.ref }, 'a new Personal notice counts before the link is opened');
   await call(firstConsent.path, phone, undefined, undefined, 404, 'not_found');
   assert.deepEqual(await call(nextConsent.path, phone), { mode: 'personal', path: null });
   await call(consentPath, application.token, { changeId: nextConsent.changeId, decision: 'approve' }, 0);
