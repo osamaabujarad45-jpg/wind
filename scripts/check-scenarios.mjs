@@ -928,7 +928,8 @@ try {
   });
   const budgetCdp = await budgetCtx.newCDPSession(budgetPage);
   await budgetCdp.send('Network.enable');
-  const measureFirstPartyMap = async cacheDisabled => {
+  const browse = { mode: 'browse', language: 'ar', center: pickup };
+  const measureFirstPartyMap = async (cacheDisabled, config = browse, update = null) => {
     const seen = new Map();
     const onResp = p => {
       if (p.response.url.startsWith(base)) {
@@ -949,8 +950,12 @@ try {
     try {
       await budgetCdp.send('Network.setCacheDisabled', { cacheDisabled });
       await budgetPage.goto('about:blank');
-      await budgetPage.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify({ mode: 'browse', language: 'ar', center: pickup }))}`);
+      await budgetPage.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);
       await budgetPage.waitForFunction(() => window.mapMessages.some(m => m.type === 'drawing'));
+      if (update) {
+        await budgetPage.evaluate(value => window.wind(value), update);
+        await budgetPage.waitForFunction(async () => { await document.fonts.ready; return document.querySelector('.stop-label') && document.fonts.check('600 12px "Readex Pro"', 'محطة'); });
+      }
       // A request still waiting for headers at the cutoff would be missed: let the page go quiet first.
       // (The worker script reports on the worker's own target, not this page session; it is ~5 KB of the budget.)
       await budgetPage.waitForLoadState('networkidle', { timeout: 20_000 })
@@ -968,6 +973,7 @@ try {
   const coldAssets = await measureFirstPartyMap(true);
   const coldWire = coldAssets.reduce((sum, a) => sum + a.bytes, 0);
   assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);
+  assert.ok(!coldAssets.some(a => a.path.endsWith('.woff2')), 'The browse map must not download route label fonts');
   assert.ok(coldAssets.every(a => a.encoding === 'br'), `Every first-party map asset must be Brotli-compressed: ${JSON.stringify(coldAssets)}`);
   assert.ok(coldWire > 0 && coldWire <= 330_000, `First-party cold map wire weight ${coldWire} B exceeded 330,000 B budget`);
   const warmAssets = await measureFirstPartyMap(false);
@@ -975,7 +981,14 @@ try {
   void warmAssets;
   const warmWire = warmAssetsSecond.reduce((sum, a) => sum + a.bytes, 0);
   assert.equal(warmWire, 0, `Warm map open must hit HTTP cache with 0 first-party wire bytes, saw ${warmWire} B: ${JSON.stringify(warmAssetsSecond)}`);
+  // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
+  const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
+    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
+  const routeWire = routeAssets.reduce((sum, a) => sum + a.bytes, 0);
+  assert.deepEqual(routeAssets.filter(a => a.path.endsWith('.woff2')).map(a => a.path.split('/').pop()), ['ReadexPro-SemiBold.woff2'], 'a labelled route loads one label face');
+  assert.ok(routeWire > coldWire && routeWire <= 330_000, `Labelled cold route wire weight ${routeWire} B exceeded the 330,000 B budget (browse ${coldWire} B)`);
   await budgetCtx.close();
+  pass(`labelled cold route wire weight (${routeWire} B <= 330,000 B budget) with one label face`);
   pass(`cold map Brotli wire weight (${coldWire} B <= 330,000 B budget) and 0 B warm cache reuse verified`);
 
   stage = 'map tile failure';
