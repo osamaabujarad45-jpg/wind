@@ -18,8 +18,7 @@ export function etaProjection(raw: number | null, issuedAt: number, expiresAt: n
 export function fareAmounts(price: unknown, discount: unknown): FareAmounts {
   const minor = (value: unknown) => {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('invalid_fare_amount');
-    // Round the decimal the value stands for: 2.135 * 100 is 213.49999999999997 in binary, which EPSILON did not lift.
-    const result = Math.round(Number((value * 100).toPrecision(15)));
+    const result = Math.round((value + Number.EPSILON) * 100);
     if (!safe(result)) throw new Error('invalid_fare_amount');
     return result;
   };
