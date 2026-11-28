@@ -64,13 +64,11 @@ atLeast(styles.input.minHeight, 'the Field');
 atLeast(styles.chip.minHeight, 'a day or time chip');
 atLeast(motion.choice.minHeight, 'a choice');
 atLeast(partStyles.stop.minHeight, 'a route stop');
-const schedule = between(book, '{scheduledFor !== null && <Press', 'footer={pending');
-const scheduleStyle = schedule.match(/<Row gap=\{8\} style=\{(\{[^}]+\})\}/)?.[1];
-assert.ok(scheduleStyle, 'the schedule row exposes its layout box');
-const scheduleRow = runInNewContext(`(${scheduleStyle})`);
+const schedule = between(book, '<ListRow icon="calendar-outline" label={c.whenTitle}', 'footer={<>');
+assert.match(schedule, /onPress=\{\(\) => .*reveal\('schedule'\)/, 'the schedule row opens the schedule section');
 assert.deepEqual([
-  ['the Booking schedule row', scheduleRow.minHeight],
-  ['a promo, credit or saved-place chip', bookStyles.chip.minHeight],
+  ['the Booking schedule row', styles.listRow.minHeight],
+  ['a promo, credit or saved-place row', bookStyles.textAction.minHeight],
   ['a pickup or destination search input', searchStyles.input.minHeight],
 ].filter(([, height]) => height < MIN), [], 'Booking-specific controls also need a real 48dp target');
 

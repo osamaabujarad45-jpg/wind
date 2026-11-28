@@ -353,7 +353,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
     assert.ok(screen.includes('{!codeAtDoor && codes}'), 'and in the body everywhere else');
     // Booking: a refused retry or offline save reads in the header beside the pending card, not after the last field (review 8 Nov).
     { const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
-      const bookHeader = book.slice(book.indexOf('header={<View style={{ paddingBottom: 8 }}>'), book.indexOf('footer={pending ? undefined'));
+      const bookHeader = book.slice(book.indexOf('header={<View style={{ paddingBottom: 4 }}>'), book.indexOf('footer={<>'));
       assert.equal(book.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 2, 'only the map and its shortcut loading screen render the booking error');
       assert.equal(bookHeader.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 1, 'the booking map shows its error once, in the sheet header');
       const shortcutLoading = book.slice(book.indexOf('if (!ready && homeDestination) return <Screen>'), book.indexOf('return <View style={{ flex: 1, backgroundColor: palette.paper }}>'));
@@ -375,7 +375,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
     // During a pause or lock a refused PIN is still said (A11Y-04), without asking the captain to ask for it again.
     assert.ok(header.includes("(rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError"), 'only the request for the PIN is dropped, and only then');
     const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
-    assert.ok(book.includes("on || s === 'parcel' ? '' : '≈ '"), 'the parcel is a standard price, never an estimate'); }
+    assert.ok(book.includes("approx = s === 'parcel' ? '' : '≈ '"), 'the parcel is a standard price, never an estimate'); }
   // The Android entry must choose the renderer from the baked capability plus the stored mode — never
   // unconditionally — and the Google renderer's readiness must come from loaded tiles, not initialization.
   const androidSource = readFileSync(new URL('../src/route-map.android.tsx', import.meta.url), 'utf8');

@@ -44,7 +44,7 @@ for (const enter of ['openPin', 'town']) {
     pickupChosen: true, dropoffChosen: true, pickupPoint: null, dropoffPoint: null, here: null,
     pickupCity: 'ramallah', dropoffCity: 'nablus', previewFrom: { latitude: 31.9, longitude: 35.2 },
     city: () => ({ latitude: 31.9, longitude: 35.2 }),
-    setLocating: value => { loading = value; }, setLocationError() {}, setPinFor() {}, setPinNote() {},
+    setLocating: value => { loading = value; }, setLocationError() {}, setPinFor() {}, setPinNote() {}, setPinTools() {},
     setPinCenter() {}, setPinPoint() {}, setPinLabel() {}, setStep: value => steps.push(value),
     setHere() {}, rememberHere: async () => {}, setPickupNote() {}, setField() {}, adoptFix() { adopted++; },
   };
@@ -65,7 +65,7 @@ for (const enter of ['openPin', 'town']) {
 // Dismiss has to run before the step changes: once the search field is unmounted there is nothing left to blur.
 const search = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const pick = search.match(/const pick = (\(place[^\n]*\});/)?.[1]?.replace(": TripPlace", "");
-const mapRow = search.match(/title=\{c\.setOnMap\} onPress=\{(\(\) => \{[^\n]*\})\} \/>/)?.[1];
+const mapRow = search.match(/<Button title=\{c\.setOnMap\} icon="pin-outline" onPress=\{(\(\) => \{[^\n]*\})\} \/>/)?.[1];
 assert.ok(pick && mapRow, 'the two ways out of the search step must be present');
 const order = [];
 const leaving = {

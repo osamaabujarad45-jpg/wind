@@ -7,16 +7,16 @@ import { router, useFocusEffect } from 'expo-router';
 import { useApi } from '../../api';
 import { pickupErrorKey } from '../../customer-location';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
-import { activeStatuses, city, currentRank, isolate, isOpen, type Order, type Places, type Point, type Service } from '../../model';
+import { activeStatuses, city, currentRank, isolate, isOpen, orderCode, type Order, type Places, type Point, type Service } from '../../model';
 import { openProfiles, ProfileDot, profilesLabel, useProfileUpdates } from '../../profile-switch';
 import { bookingService, lastShopAddress, personalServices, rememberHomeDestination, type PersonalService } from '../../personal-services';
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
 import { SceneMap } from '../../scene-map';
-import { OrderRow, VerifyEmailNudge } from '../../parts';
+import { OrderRow, ServiceIcon, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
-import { Choices, ErrorText, fill, IconButton, iconSize, ListGroup, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
+import { BoundedFooter, ErrorText, fill, IconButton, iconSize, ListRow, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
@@ -35,8 +35,7 @@ export default function Home() {
   const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a));
   const primary = active.find(o => o.service === 'ride' && activeStatuses.includes(o.status)) ?? active[0];
   const otherActive = active.filter(o => o !== primary);
-  const first = me?.user.name.split(' ')[0] ?? '';
-  const greet = new Date().getHours() < 12 ? c.goodMorning : c.goodEvening;
+  const first = isolate(me?.user.name.split(' ')[0] ?? '');
   const updates = useProfileUpdates();
 
   const enabled = me?.capabilities?.enabledServices ?? ['parcel'];
@@ -80,11 +79,11 @@ export default function Home() {
         title: order.dropoffNote, icon: 'time-outline' as const, params: { again: String(order.id), keep: 'dropoff' as const } }];
     }).slice(0, 3),
   ];
-  const peekPlaces = fontScale > wrapAbove || height < 680 ? 0 : 2;
+  const peekPlaces = fontScale > wrapAbove || height < 740 ? 0 : 1;
   const renderPlaces = (start: number, end?: number) => {
     const visible = quickPlaces.slice(start, end);
     if (!visible.length || !service || service === 'shop') return null;
-    return <ListGroup>{visible.map(place => <Press key={place.key}
+    return <View>{visible.map(place => <Press key={place.key}
       accessibilityLabel={`${place.title}, ${place.note}, ${city(place.city)[language]}`}
       onPress={() => {
         if (me) rememberHomeDestination(me.user.id, place.key, { city: place.city, note: place.note, point: place.point });
@@ -92,11 +91,11 @@ export default function Home() {
       }} style={[styles.place, { flexDirection: row }]}>
       <Ionicons name={place.icon} size={iconSize.md} color={palette.olive} />
       <View style={{ flex: 1 }}>
-        <Txt variant="label" numberOfLines={2}>{place.title}</Txt>
-        {place.title !== place.note && <Txt variant="caption" numberOfLines={2}>{place.note}</Txt>}
+        <Txt variant="label" numberOfLines={2}>{isolate(place.title)}</Txt>
+        {place.title !== place.note && <Txt variant="caption" numberOfLines={2}>{isolate(place.note)}</Txt>}
       </View>
       <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
-    </Press>)}</ListGroup>;
+    </Press>)}</View>;
   };
 
   const [here, setHere] = useState<(Point & { accuracy?: number | null }) | null>(null);
@@ -131,11 +130,17 @@ export default function Home() {
     return () => request.abort();
   }, []);
 
-  const primaryInSheet = height < 540;
-  const primaryCard = primary && <OrderRow order={primary} compact={fontScale > wrapAbove} />;
+  const primaryInSheet = height < 660 || fontScale > wrapAbove;
+  const primaryCard = primary && <OrderRow order={primary} />;
   const moreLabel = fill(c.personalMoreActive, { n: otherActive.length });
-  const entry = choice && service ? <>
-    <Choices tabs label={c.personalServices} items={lines.map(key => ({ key, label: label[key] }))} value={choice} onChange={select} />
+  const services = choice && <View accessibilityRole="radiogroup" accessibilityLabel={c.personalServices} style={styles.services}>
+    <Row gap={8} style={{ flexWrap: 'wrap' }}>{lines.map(line => <Press key={line} accessibilityRole="radio" accessibilityState={{ checked: line === choice }}
+      accessibilityLabel={label[line]} onPress={() => select(line)} style={[styles.service, { flexDirection: row }, line === choice && styles.serviceOn]}>
+      <ServiceIcon service={bookingService(line, enabled)!} size={24} />
+      <Txt variant="label">{label[line]}</Txt>
+    </Press>)}</Row>
+  </View>;
+  const entry = choice && service ?
     <Press accessibilityLabel={destination} onPress={() => {
       if (service !== 'shop') return book(service);
       if (!shopAddress || !me) return router.push('/shop');
@@ -143,10 +148,11 @@ export default function Home() {
       router.push({ pathname: '/shop', params: { destinationOrder: String(shopAddress.id) } });
     }}
       style={[styles.search, { flexDirection: row }]}>
-      <Ionicons name="search" size={20} color={palette.ink} />
-      <Txt variant="title" style={{ flex: 1 }}>{destination}</Txt>
+      <Txt variant={service === 'shop' && shopAddress ? 'h2' : 'display'} clamp={service === 'shop' && shopAddress ? 2 : undefined}
+        style={{ flex: 1, color: palette.onFill }}>{destination}</Txt>
+      <Ionicons name={rtl ? 'arrow-back' : 'arrow-forward'} size={iconSize.lg} color={palette.lime} />
     </Press>
-  </> : <Txt variant="label">{c.serviceUnavailable}</Txt>;
+    : <Txt variant="label">{c.serviceUnavailable}</Txt>;
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
     {focused && <SceneMap fill mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
@@ -156,17 +162,11 @@ export default function Home() {
         {me?.accountProfile ? <Press accessibilityLabel={`${first}. ${profilesLabel(c, updates)}`} onPress={openProfiles}
           style={[styles.hello, shadow, { flexDirection: row }]}>
           <View><Logo size={30} decorative />{updates > 0 && <ProfileDot />}</View>
-          <View style={{ flexShrink: 1 }}>
-            <Txt variant="micro">{greet}</Txt>
-            <Txt variant="title">{first}</Txt>
-          </View>
+          <Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{first}</Txt>
           <Ionicons name="chevron-down" size={14} color={palette.secondary} />
         </Press> : <View style={[styles.hello, shadow, { flexDirection: row }]}>
           <Logo size={30} decorative />
-          <View style={{ flexShrink: 1 }}>
-            <Txt variant="micro">{greet}</Txt>
-            <Txt variant="title">{first}</Txt>
-          </View>
+          <Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{first}</Txt>
         </View>}
         <Press accessibilityLabel={c.personalRoads} onPress={() => router.push('/roads')}
           style={[styles.roads, shadow, { flexDirection: row }]}>
@@ -176,36 +176,27 @@ export default function Home() {
         <IconButton icon="help-circle-outline" label={c.help} onPress={() => router.push('/help')} />
       </View>
     </SafeAreaView>
-    {here ? <View style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: peek + 12 }]}>
-      <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
-    </View> : <Press accessibilityLabel={c.useLocation} disabled={locating} onPress={() => { void locate(); }}
-      containerStyle={[styles.locate, { alignSelf: 'center', bottom: peek + 12 }, side && { transform: [{ translateX: (rtl ? 1 : -1) * SIDE_SHEET / 2 }] }]} style={[styles.askLocation, shadow, { flexDirection: row }]}>
-      <Ionicons name="navigate" size={16} color={palette.lime} />
-      <Txt variant="label" style={{ color: palette.onFill, flexShrink: 1 }}>{locating ? c.locating : c.useLocation}</Txt>
-    </Press>}
+    <View style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: side ? 12 : peek + 12 }]}>
+      <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
+    </View>
     {!!locationNote && <View style={[styles.note, shadow, { bottom: peek + 66 }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
     <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces()])}
-      header={<View style={{ paddingBottom: 8 }}>
+      footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
+      header={<View style={{ paddingBottom: 4 }}>
         {!primaryInSheet && primaryCard}
         {!open && <>
-          {primaryInSheet && primary && <Press accessibilityLabel={c.activeOrder} onPress={() => router.push(`/order/${primary.id}`)} style={styles.more}>
-            <Txt variant="label" style={{ color: palette.olive }}>{c.activeOrder}</Txt>
-          </Press>}
-          {entry}
-          {otherActive.length > 0 && <Press accessibilityLabel={moreLabel} onPress={() => setOpen(true)} style={styles.more}>
-            <Txt variant="label" style={{ color: palette.olive }}>{moreLabel}</Txt>
-          </Press>}
+          {primaryInSheet && primary && <ActiveRow order={primary} />}
+          {otherActive.length > 0 && <ListRow icon="layers-outline" label={moreLabel} onPress={() => setOpen(true)} expanded={false} />}
           {renderPlaces(0, peekPlaces)}
         </>}
       </View>}>
       {primaryInSheet && primaryCard}
       {otherActive.length > 0 && <>
         <Section title={moreLabel} />
-        {otherActive.map(order => <OrderRow key={order.id} order={order} compact />)}
+        {otherActive.map(order => <ActiveRow key={order.id} order={order} />)}
       </>}
-      {open && entry}
       <VerifyEmailNudge />
       <ErrorText>{error && c.updatesPaused}</ErrorText>
       {!data && <Loading failed={!!error} onRetry={reload} />}
@@ -221,15 +212,40 @@ export default function Home() {
   </View>;
 }
 
+function ActiveRow({ order }: { order: Order }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, language, rtl, money } = useCopy();
+  const { time } = useFormat();
+  const route = tripTitle(order, language, rtl);
+  const state = statusText(c, order);
+  const total = money(order.shop ? order.shop.cashAgorot / 100 : order.price);
+  const scheduled = order.scheduledFor && ['searching', 'assigned'].includes(order.status)
+    ? fill(c.scheduledFor, { t: time(order.scheduledFor) }) : undefined;
+  return <Press accessibilityLabel={[orderCode(order.id), c[order.service], route, total, state, scheduled].filter(Boolean).join(', ')}
+    onPress={() => router.push(`/order/${order.id}`)}>
+    <Row gap={12} style={styles.place}>
+      <ServiceIcon service={order.service} size={28} />
+      <View style={{ flex: 1 }}>
+        <Txt variant="label" numberOfLines={2}>{route}</Txt>
+        <Txt variant="caption">{`${state} · ${total}`}</Txt>
+        {scheduled && <Txt variant="caption">{scheduled}</Txt>}
+      </View>
+      <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
+    </Row>
+  </Press>;
+}
+
 const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8 },
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   hello: { alignItems: 'center', gap: 8, flexShrink: 1, backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 6 },
   roads: { minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 22, backgroundColor: palette.card },
   locate: { position: 'absolute', maxWidth: '85%' },
-  askLocation: { alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 16, paddingVertical: 4, borderRadius: 22, backgroundColor: palette.forest },
   note: { position: 'absolute', left: 12, right: 12, backgroundColor: palette.card, borderRadius: 12, padding: 10 },
-  search: { alignItems: 'center', gap: 12, minHeight: 52, borderRadius: 20, backgroundColor: palette.muted, paddingHorizontal: 14, paddingVertical: 8, marginBottom: 6 },
-  more: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  place: { minHeight: 44, alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 6 },
+  search: { alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 28, backgroundColor: palette.forest, paddingHorizontal: 20, paddingVertical: 4 },
+  services: { marginBottom: 8 },
+  service: { alignItems: 'center', gap: 6, minHeight: 48, paddingHorizontal: 4, borderBottomWidth: 2, borderBottomColor: 'transparent' },
+  serviceOn: { borderBottomColor: palette.ink },
+  place: { minHeight: 48, alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: palette.hair },
 }));
