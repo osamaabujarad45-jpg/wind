@@ -1,5 +1,6 @@
 // Blocking a courier mid-job: support confirms the recovery, and no parcel is left with nobody responsible.
 import assert from 'node:assert/strict';
+import { privateControlProxy } from './support/control-proxy.mjs';
 import { randomUUID } from 'node:crypto';
 import { rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +12,7 @@ import { startApiProcess } from './support/api-process.mjs';
 const dir = mkdtempSync(join(tmpdir(), 'wind-block-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
-const { shutdown, server, db, promote } = await import('../server/main.ts');
+const { shutdown, server, db, persistence, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
@@ -51,6 +52,29 @@ try {
   const path = `/admin/users/${blocked.user.id}`;
   assert.equal((await call(path, { token: admin.token, method: 'PATCH', body: { status: 'blocked' }, expect: 409 })).error, 'carrying_parcels');
   assert.equal((await call(`/orders/${carried.id}`, { token: blocked.token })).status, 'in_transit'); // nothing changed
+  const earlyTakeover = { action: 'support_takeover', reason: 'Support took physical custody' };
+  assert.equal((await call(`/orders/${carried.id}`, { token: admin.token })).canSupportTakeover, undefined);
+  await call(`/admin/orders/${carried.id}/resolve`, { token: admin.token, body: earlyTakeover, expect: 409 });
+  const proxy = await privateControlProxy(server.address().port);
+  process.env.WIND_CONTROL_OWNER_ID = String(admin.user.id);
+  try {
+    const restricted = apiCaller(() => proxy.origin + '/api');
+    const privateOrder = await restricted(`/orders/${carried.id}`, { token: admin.token });
+    if (persistence.backend === 'sqlite') assert.equal(privateOrder.canSupportTakeover, true);
+    else {
+      assert.equal(privateOrder.canSupportTakeover, undefined);
+      const result = await restricted(`/admin/orders/${carried.id}/resolve`, { token: admin.token, body: earlyTakeover, expect: 409 });
+      assert.equal(result.error, 'cannot_resolve');
+    }
+    assert.equal((await restricted(`/orders/${atPickup.id}`, { token: admin.token })).canSupportTakeover, undefined);
+    await restricted(`/admin/orders/${atPickup.id}/resolve`, { token: admin.token, body: earlyTakeover, expect: 409 });
+    await restricted(`/admin/orders/${carried.id}/resolve`, { token: reviewer.token, body: earlyTakeover, expect: 401 });
+    await call(`/admin/orders/${carried.id}/resolve`, { token: admin.token, body: earlyTakeover, expect: 401 });
+    const refused = await restricted(path, { token: admin.token, method: 'PATCH', body: { status: 'blocked', recovery: 'return', reason: 'Captain unreachable' }, expect: 409 });
+    assert.equal(refused.error, 'handover_before_block');
+    assert.equal((await call(`/orders/${carried.id}`, { token: blocked.token })).status, 'in_transit');
+    assert.equal(db.prepare('SELECT 1 FROM courier_block_reviews WHERE order_id=?').get(carried.id), undefined);
+  } finally { proxy.close(); delete process.env.WIND_CONTROL_OWNER_ID; }
   await call(path, { token: admin.token, method: 'PATCH', body: { status: 'blocked', recovery: 'return' } });
   await call(`/orders/${carried.id}`, { token: blocked.token, expect: 401 });
 
@@ -291,6 +315,90 @@ try {
   const intake = await call(`/admin/orders/${supportHeld.id}/resolve`, { token: admin.token, body: { action: 'confirm_office_return', carrier: 'support', reason: 'Support brought it to the office' } });
   assert.equal(intake.status, 'returned');
   assert.equal(db.prepare("SELECT amount_cents FROM cash_entries WHERE source = 'trip_pay' AND order_id = ?").get(supportHeld.id)?.amount_cents, -2000, 'the trip so far');
+
+  if (persistence.backend === 'sqlite') {
+    const ownerDriver = await call('/auth/register', { body: { phone: '0599300014', name: 'Recovery captain', password: 'secret1', role: 'driver', vehicle: 'car' } });
+    const ownerDriverPath = `/admin/users/${ownerDriver.user.id}`;
+    await call(`${ownerDriverPath}/approve`, { token: admin.token, body: {} });
+    const collect = async () => {
+      const order = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
+      const accepted = await call(`/jobs/${order.id}/accept`, { token: ownerDriver.token, body: {} });
+      return advance(ownerDriver.token, await advance(ownerDriver.token, accepted));
+    };
+    const ownerCarried = await collect(), alreadyHeld = await collect();
+    await call(`/orders/${alreadyHeld.id}/exception`, { token: ownerDriver.token, body: { reason: 'absent', expectedStatus: 'in_transit', requestId: randomUUID() } });
+    const { path: trackingPath } = await call(`/orders/${ownerCarried.id}/share`, { token: customer.token, body: {} });
+    await call(`/orders/${ownerCarried.id}/sos`, { token: customer.token, body: { kind: 'threat' } });
+    const ownerProxy = await privateControlProxy(server.address().port);
+    process.env.WIND_CONTROL_OWNER_ID = String(admin.user.id);
+    try {
+      const control = apiCaller(() => ownerProxy.origin + '/api');
+      const ownerCall = (path, body, expect) => control(path, { token: admin.token, body, expect });
+      const resolveOwner = `/admin/orders/${ownerCarried.id}/resolve`;
+      const reason = 'Support recovered the goods at the pickup gate';
+      assert.equal((await ownerCall(`/orders/${ownerCarried.id}`)).canSupportTakeover, true, 'an open incident permits physical recovery');
+      assert.equal((await call(`/orders/${ownerCarried.id}`, { token: customer.token })).canSupportTakeover, undefined);
+      await ownerCall(resolveOwner, { ...earlyTakeover, reason: '    ' }, 400);
+      const take = async () => {
+        const response = await fetch(`${ownerProxy.origin}/api${resolveOwner}`, { method: 'POST', headers: {
+          'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}`,
+        }, body: JSON.stringify({ ...earlyTakeover, reason: `  ${reason}  ` }) });
+        return { status: response.status, body: await response.json() };
+      };
+      const results = await Promise.all([take(), take()]);
+      assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+      const takeover = results.find(result => result.status === 200).body;
+      assert.deepEqual([takeover.status, takeover.supportHasGoods, takeover.supportReturnRequired, takeover.safetyHold], ['returning', true, true, true]);
+      const evidence = db.prepare("SELECT actor_id, detail FROM security_events WHERE action = 'CUSTODY_TAKEN' AND order_id = ?").all(ownerCarried.id);
+      assert.equal(evidence.length, 1);
+      assert.equal(evidence[0].actor_id, admin.user.id);
+      assert.deepEqual(JSON.parse(evidence[0].detail), {
+        assignmentEpoch: db.prepare('SELECT assignment_epoch FROM orders WHERE id = ?').get(ownerCarried.id).assignment_epoch,
+        driverId: ownerDriver.user.id, reason, from: 'in_transit',
+      });
+      const customerView = await call(`/orders/${ownerCarried.id}`, { token: customer.token });
+      assert.deepEqual([customerView.status, customerView.returnCode, customerView.driverTrackingEnded], ['returning', null, true]);
+      assert.equal((await call(trackingPath)).driver, null);
+      const history = await call(`/orders/${ownerCarried.id}/custody`, { token: customer.token });
+      assert.equal(history.steps.filter(step => step.kind === 'support_took_custody').length, 1);
+      assert.ok(!JSON.stringify(history).includes(reason), 'the private reason stays out of the sender audit');
+      const heldResolve = `/admin/orders/${alreadyHeld.id}/resolve`;
+      assert.equal((await ownerCall(`/orders/${alreadyHeld.id}`)).canSupportTakeover, true);
+      assert.equal((await ownerCall(heldResolve, earlyTakeover)).exceptionReason, 'absent', 'the original failed attempt stays on record');
+      const oldReturnProof = db.prepare('SELECT return_code FROM orders WHERE id = ?').get(alreadyHeld.id).return_code;
+      const refusedFinish = await call(`/orders/${alreadyHeld.id}/advance`, { token: ownerDriver.token, expect: 409,
+        body: { expectedStatus: 'returning', requestId: randomUUID(), code: oldReturnProof } });
+      assert.equal(refusedFinish.error, 'cannot_advance', 'a return code cannot reclaim custody after takeover');
+      await control(ownerDriverPath, { token: admin.token, method: 'PATCH', body: { status: 'blocked' } });
+      await call(`/orders/${ownerCarried.id}`, { token: ownerDriver.token, expect: 401 });
+      const officeReturn = { action: 'confirm_office_return', carrier: 'support', reason: 'Recovered parcel arrived at the office' };
+      assert.equal((await ownerCall(resolveOwner, officeReturn, 409)).error, 'safety_hold');
+      assert.equal(db.prepare("SELECT 1 FROM cash_entries WHERE source = 'trip_pay' AND order_id = ?").get(ownerCarried.id), undefined);
+      const [incident] = await ownerCall('/admin/incidents');
+      assert.equal(incident.orderId, ownerCarried.id);
+      await ownerCall(`/admin/incidents/${incident.id}/resolve`, { resolution: 'Goods secured and parties contacted' });
+      for (const order of [ownerCarried, alreadyHeld]) {
+        const resolveOrder = `/admin/orders/${order.id}/resolve`;
+        const closed = await ownerCall(resolveOrder, officeReturn);
+        assert.deepEqual([closed.status, closed.commission, closed.blockReview], ['returned', 0, undefined]);
+        await ownerCall(resolveOrder, officeReturn, 409);
+        const rows = db.prepare("SELECT amount_cents FROM cash_entries WHERE source = 'trip_pay' AND order_id = ?").all(order.id);
+        assert.deepEqual(rows.map(row => row.amount_cents), [-Math.round(order.price * 100)]);
+        const block = db.prepare("SELECT detail FROM security_events WHERE order_id = ? AND action = 'COURIER_BLOCKED'").get(order.id);
+        assert.deepEqual(JSON.parse(block.detail), { driverId: ownerDriver.user.id, from: 'returning',
+          assignmentEpoch: db.prepare('SELECT assignment_epoch FROM orders WHERE id = ?').get(order.id).assignment_epoch, custody: false });
+      }
+      const office = `/admin/orders/${ownerCarried.id}/office`;
+      assert.equal((await ownerCall(office)).canReceive, true);
+      await ownerCall(office, { action: 'received', note: 'Placed the parcel in the secure office' });
+      const owed = -(await ownerCall('/admin/cash')).find(row => row.driverId === ownerDriver.user.id).owedCents;
+      assert.equal(owed, Math.round((ownerCarried.price + alreadyHeld.price) * 100));
+      const payout = { driverId: ownerDriver.user.id, intent: 'payout', amountCents: owed, requestId: randomUUID(), reason: 'Paid recovered trip earnings in cash' };
+      const receipt = await ownerCall('/admin/cash/adjustment', payout);
+      assert.deepEqual(await ownerCall('/admin/cash/adjustment', payout), receipt);
+      assert.equal((await ownerCall('/admin/cash')).find(row => row.driverId === ownerDriver.user.id).owedCents, 0);
+    } finally { ownerProxy.close(); delete process.env.WIND_CONTROL_OWNER_ID; }
+  }
   console.log('courier-block: parcels recover through custody and boarded rides end unpaid');
 } finally {
   await shutdown();

@@ -13,6 +13,9 @@ const uuid = '0f8b2c1e-6a4d-4c3b-9e2f-1a2b3c4d5e6f';
 const oldSummary = { schemaVersion: 1, actorId: 4, role: 'customer', savedAt: 1000,
   orders: [{ id: 9, service: 'parcel', status: 'assigned', pickupCity: 'ramallah', dropoffCity: 'nablus' }] };
 assert.equal(readOfflineSummary(oldSummary, 2000, 60_000).orders[0].scheduledFor, null);
+const historicSummary = { ...oldSummary, orders: [{ ...oldSummary.orders[0], pickupCity: 'gaza', dropoffCity: 'rafah' }] };
+assert.deepEqual(readOfflineSummary(historicSummary, 2000, 60_000).orders,
+  [{ ...historicSummary.orders[0], scheduledFor: null }]);
 
 // Driver command before 15 Nov (wp01 cash, SHIP-17 refusal, seals): no collectedCents, detail or seals. All optional to
 // every reader; a shop door advance without collectedCents is refused by the server (server/domain/shop.ts).
@@ -24,6 +27,8 @@ assert.deepEqual(readDriverCommand(oldCommand), oldCommand);
 const oldBooking = { requestId: uuid, payload: { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: null,
   pickupNote: 'Gate', dropoffNote: 'Door', contact: '0599123456', detail: 'Box', option: 'small', loadingHelp: false, shared: false, quotedPrice: 48 } };
 assert.equal(readBooking(JSON.stringify(oldBooking)).payload.priority, undefined);
+const historicBooking = { ...oldBooking, payload: { ...oldBooking.payload, dropoffCity: 'khan_younis' } };
+assert.equal(readBooking(JSON.stringify(historicBooking)).payload.dropoffCity, 'khan_younis');
 
 // Shop cart: the real load path, from the saved string to what useCart hands the cart screen.
 const saved = new Map();

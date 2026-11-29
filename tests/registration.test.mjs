@@ -1,5 +1,6 @@
 // Production self-service registration and owner controls, using a synthetic schema-1 database.
 import assert from 'node:assert/strict';
+import { privateControlProxy } from './support/control-proxy.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash, scryptSync } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { hashPassword, verifyPassword, passwordKdfStatus, PasswordBusyError } fr
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-registration-'));
 const path = join(dir, 'test.db');
-Object.assign(process.env, { NODE_ENV: 'production', WIND_PUSH_SUBJECT: 'mailto:wind-suite@example.invalid', WIND_TRUST_PROXY: '1', WIND_IDENTITY_MODE: 'self-service', DB_PATH: path,
+Object.assign(process.env, { NODE_ENV: 'production', WIND_CONTROL_OWNER_ID: '1', WIND_PUSH_SUBJECT: 'mailto:wind-suite@example.invalid', WIND_TRUST_PROXY: '1', WIND_IDENTITY_MODE: 'self-service', DB_PATH: path,
   SUPPORT_CONTACT: 'Synthetic support', WIND_ENABLED_SERVICES: 'parcel' });
 delete process.env.WIND_FIREBASE_API_KEY; delete process.env.WIND_FIREBASE_SERVICE_ACCOUNT;
 const password = 'Synthetic_Password123';
@@ -30,7 +31,8 @@ seed.prepare('INSERT INTO sessions VALUES(?,?,?)').run(createHash('sha256').upda
 seed.close();
 const { server, db, shutdown } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const base = `http://127.0.0.1:${server.address().port}`;
+const proxy = await privateControlProxy(server.address().port);
+const base = proxy.origin;
 async function call(path, token, body, expected = 200, method = body === undefined ? 'GET' : 'POST') {
   const response = await fetch(base + '/api' + path, { method,
     headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
@@ -175,11 +177,14 @@ try {
   assert.ok((await call('/auth/register', null, interrupted)).token, 'the same signup can be retried after the failure');
   console.log('Self-service checks passed: schema-1 upgrade, immediate email/phone login, truthfully unverified identities, pending-driver safety, admin edit/approve/block/delete, session revocation and order integrity');
 } finally {
+  proxy.close();
   await shutdown();
   const verificationSource = `import assert from 'node:assert/strict';
     const {server,db,shutdown}=await import(${JSON.stringify(new URL('../server/main.ts', import.meta.url).href)});
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-    const base='http://127.0.0.1:'+server.address().port+'/api';
+    const {privateControlProxy}=await import(${JSON.stringify(new URL('./support/control-proxy.mjs', import.meta.url).href)});
+    const proxy=await privateControlProxy(server.address().port);
+    const base=proxy.origin+'/api';
     const post=async(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     try {
       const before=db.prepare('SELECT COUNT(*) n FROM users').get().n;
@@ -193,7 +198,7 @@ try {
       assert.equal((await post('/auth/login',{phone:'0599000004',password:${JSON.stringify(password)}})).status,200);
       assert.equal((await post('/auth/login',{phone:'0599000090',password:${JSON.stringify(password)}})).status,200);
       console.log('Future verification gate passed: closed unproven signup, unverified login blocked, real phone proof or permanent approval allowed, legacy admin preserved');
-    }finally{await shutdown();}`;
+    }finally{proxy.close();await shutdown();}`;
   const verification = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', verificationSource],
     { env: { ...process.env, WIND_CONTACT_VERIFICATION_REQUIRED: 'true' }, encoding: 'utf8', timeout: 15000 });
   assert.equal(verification.status, 0, verification.stderr);

@@ -129,4 +129,17 @@ for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'schedule
   assert.ok(en && !/[\u0600-\u06FF]/.test(en), `the English word for ${key} must not be Arabic`);
 }
 
+// A Gaza or out-of-area saved stop stays removable but can never be picked; towns still show when it is the only one.
+{
+  const outside = between(search, 'outsideStops.map(', '/>)}');
+  assert.match(search, /const outsideStops = places\.saved\.filter\(p => !isServiceStop\(p\.city, p\.point\)\)/);
+  assert.ok(outside.includes('onForget={() => onForget(p.id)}'), 'an outside saved stop keeps its Remove control');
+  assert.ok(!outside.includes('onPress'), 'an outside saved stop cannot be chosen for a booking');
+  assert.ok(outside.includes('detail={c.placeOutsideArea}'), 'it says why, in a short bilingual row tag like placeNoPin');
+  assert.ok(!search.includes('c.sharedLocationOutside'), 'the row uses a short tag, not the shared-link sentence, so the screen keeps its text budget');
+  assert.match(search, /searchPlaces\(term, savedStops\)/, 'typing never offers an outside saved stop either');
+  assert.match(search, /disabled=\{!onPress\}/, 'a row without onPress is not a live button');
+  assert.match(search, /!savedStops\.length && !recentStops\.length && serviceCities\.map/, 'towns still show when only outside stops are saved');
+}
+
 console.log('Booking controls carry a 48dp box, a named choice group and a translated route spine');

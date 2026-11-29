@@ -23,6 +23,13 @@ try {
 
   assert.deepEqual(await call('/me/places', { token: t }), { saved: [], recent: [] });
   await call('/me/places', { token: driver.token, expect: 403 });
+  const inactive = { label: 'other', city: 'gaza', note: 'Historic landmark' };
+  await call('/me/places', { token: t, body: inactive, expect: 400 });
+  db.prepare('INSERT INTO saved_places (user_id, label, city, note, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(customer.user.id, inactive.label, inactive.city, inactive.note, Date.now());
+  const historical = (await call('/me/places', { token: t })).saved.find(p => p.city === inactive.city && p.note === inactive.note);
+  assert.ok(historical);
+  await call(`/me/places/${historical.id}`, { token: t, method: 'DELETE' });
   for (const body of [{ label: 'gym', city: 'nablus', note: 'Gate' }, { label: 'home', city: 'atlantis', note: 'Gate' },
     { label: 'home', city: 'nablus', note: '  ' }, { label: 'home', city: 'nablus', note: 'x'.repeat(201) }])
     await call('/me/places', { token: t, body, expect: 400 });
@@ -94,9 +101,21 @@ try {
   const earlierShop = Number(history.run(customer.user.id, 'shop', 'Blue door', point.latitude, point.longitude, ...completed).lastInsertRowid);
   for (let i = 0; i <= HISTORY_PAGE; i++) history.run(customer.user.id, 'parcel', 'Newer parcel', point.latitude, point.longitude, ...completed);
   history.run(customer.user.id, 'shop', 'Cancelled shop', point.latitude, point.longitude, 'cancelled', null, stamp, stamp, null);
+  const historicShop = Number(history.run(customer.user.id, 'shop', 'Historic shop', point.latitude, point.longitude, ...completed).lastInsertRowid);
+  db.prepare("UPDATE orders SET dropoff_city = 'gaza' WHERE id = ?").run(historicShop);
+  // Legacy Shop accepted a pin in Qalqilya under a Tulkarm label.
+  history.run(customer.user.id, 'shop', 'Wrong town', 32.2500, 35.0080, ...completed);
+  for (let i = 0; i < 31; i++) {
+    const legacy = history.run(customer.user.id, 'parcel', `Historic gate ${i}`, point.latitude, point.longitude, ...completed);
+    db.prepare("UPDATE orders SET pickup_city='gaza',dropoff_city='gaza' WHERE id=?").run(legacy.lastInsertRowid);
+  }
+  const { recent } = await call('/me/places', { token: t });
+  assert.ok(recent.length && recent.every(p => p.city !== 'gaza'));
+  assert.ok(recent.some(p => p.note === 'Newer parcel'));
   assert.ok((await call('/orders', { token: t })).every(entry => entry.id !== earlierShop), 'the saved shop is beyond the first history page');
   assert.deepEqual((await call('/me/places?shopDelivery=1&town=tulkarm', { token: t })).shopDelivery,
     { id: earlierShop, city: 'tulkarm', note: 'Blue door', point });
+  assert.equal((await call('/me/places?shopDelivery=1', { token: t })).shopDelivery.id, earlierShop);
   assert.equal((await call('/me/places?shopDelivery=1&town=ramallah', { token: t })).shopDelivery, null);
   assert.equal((await call('/me/places?shopDelivery=1', { token: other.token })).shopDelivery, null);
   await call('/me/places?shopDelivery=1', { token: driver.token, expect: 403 });

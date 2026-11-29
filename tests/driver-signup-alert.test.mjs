@@ -43,6 +43,13 @@ try {
   await settle();
   assert.equal(driver.user.status, 'pending');
   assert.deepEqual(sent, [adminPush], 'only the admin hears about a driver waiting for approval');
+  process.env.WIND_CONTROL_OWNER_ID = String(admin.user.id);
+  try {
+    sent.length = 0;
+    await call('/auth/register', { body: { phone: '0599800005', name: 'Next driver', password: 'secret1', role: 'driver', vehicle: 'van' } });
+    await settle();
+    assert.deepEqual(sent, [], 'existing admin browsers outside Wind Control receive no alert');
+  } finally { delete process.env.WIND_CONTROL_OWNER_ID; }
   console.log('Driver signup alert checks passed: admins (only) hear about drivers waiting for approval.');
 } finally {
   globalThis.fetch = realFetch;

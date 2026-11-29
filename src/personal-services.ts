@@ -1,4 +1,4 @@
-import type { CityId, Order, Point, Service } from './model';
+import { servedCity, type CityId, type Order, type Point, type Service } from './model.ts';
 
 export const personalServices = ['ride', 'send', 'shop'] as const;
 export type PersonalService = (typeof personalServices)[number];
@@ -20,7 +20,8 @@ export function bookingService(line: PersonalService, enabled: readonly string[]
 }
 
 export function lastShopAddress(orders: readonly Order[], town?: CityId) {
-  const order = orders.find(o => o.service === 'shop' && o.status !== 'cancelled' && o.dropoffPoint && o.dropoffNote && (!town || o.dropoffCity === town));
+  const order = orders.find(o => o.service === 'shop' && o.status !== 'cancelled' && o.dropoffPoint && o.dropoffNote
+    && (!town || o.dropoffCity === town) && servedCity(o.dropoffPoint) === o.dropoffCity);
   return order?.dropoffPoint && order.dropoffNote ? { id: order.id, note: order.dropoffNote, city: order.dropoffCity, point: order.dropoffPoint } : null;
 }
 

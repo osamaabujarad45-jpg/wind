@@ -92,6 +92,24 @@ try {
     assert.equal(refused.status, 409);
     assert.equal(refused.data.error, quoted ? 'quote_consumed' : 'too_many_searching');
   });
+  for (const rejectFirst of [false, true]) await check(`geography refusal and commit share one key (${rejectFirst ? 'refusal' : 'commit'} first)`, async () => {
+    const owner = await customer();
+    const body = { ...input(owner.user), quotedPrice: 20, requestId: randomUUID() };
+    const rejected = { ...body, dropoffCity: 'gaza', pricing: 'smart' };
+    await hold(owner.user.id);
+    const first = post(rejectFirst ? rejected : body, owner.token);
+    await waiters(1);
+    const second = post(rejectFirst ? body : rejected, owner.token);
+    await waiters(2);
+    await release();
+    const [winner, loser] = await Promise.all([first, second]);
+    assert.equal(winner.status, rejectFirst ? 400 : 200, JSON.stringify(winner));
+    if (rejectFirst) assert.equal(winner.data.error, 'invalid_city');
+    assert.deepEqual(loser, { status: 409, data: { error: 'idempotency_conflict' } });
+    assert.deepEqual(await call(`/orders/commands/${body.requestId}`, { token: owner.token }), rejectFirst
+      ? { orderId: null, rejection: 'invalid_city' } : { orderId: winner.data.id });
+    assert.equal(Number((await pg.database.one('SELECT count(*) n FROM orders WHERE customer_id=?', owner.user.id)).n), rejectFirst ? 0 : 1);
+  });
   for (const quoted of [false, true]) for (const command of [false, true]) for (const change of ['logout', 'block', 'role', 'delete'])
     await check(`revoked ${change} during ${quoted ? 'quote route' : 'customer lock'} (${command ? 'command' : 'no key'})`, async () => {
       const owner = await customer(), terms = input(owner.user);

@@ -163,6 +163,7 @@ function plusCodeRead(head: string, rest: string): SharedLocation | null {
   if (parsed.sep === 0) return null; // "+22" is a stray separator or a phone number, not a place
   const reference = localityCentre(rest);
   if (!reference) return { error: 'short_plus_code' };
+  if (!servedCity(reference)) return { error: 'outside_area' };
   const point = recoverPlusCode(head, reference);
   return point ? checked(point.latitude, point.longitude, 'plus_code') : { error: 'bad_plus_code' };
 }

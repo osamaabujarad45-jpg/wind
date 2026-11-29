@@ -7,7 +7,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useApi } from '../../api';
 import { pickupErrorKey } from '../../customer-location';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
-import { activeStatuses, city, currentRank, isolate, isOpen, orderCode, type Order, type Places, type Point, type Service } from '../../model';
+import { activeStatuses, city, currentRank, isolate, isOpen, isServiceStop, orderCode, servedCity, type Order, type Places, type Point, type Service } from '../../model';
 import { openProfiles, ProfileDot, profilesLabel, useProfileUpdates } from '../../profile-switch';
 import { bookingService, lastShopAddress, personalServices, rememberHomeDestination, type PersonalService } from '../../personal-services';
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
@@ -57,12 +57,14 @@ export default function Home() {
   const choice = remembered && lines.includes(remembered) ? remembered : lines[0];
   const service = choice ? bookingService(choice, enabled) : undefined;
   const { data: places, reload: reloadPlaces } = useApi<Places>(service === 'shop' ? '/me/places?shopDelivery=1' : service ? '/me/places' : null);
-  const shopAddress = choice === 'shop' ? places?.shopDelivery === undefined ? lastShopAddress(orders) : places.shopDelivery : null;
+  const latestShopAddress = places?.shopDelivery;
+  const shopAddress = choice !== 'shop' ? null : latestShopAddress === undefined ? lastShopAddress(orders)
+    : latestShopAddress && servedCity(latestShopAddress.point) === latestShopAddress.city ? latestShopAddress : null;
   const destination = choice === 'ride' ? c.whereTo : choice === 'send' ? c.personalSendWhere
     : shopAddress ? fill(c.personalShopWhere, { address: isolate(shopAddress.note) }) : c.personalShopNoAddress;
 
   // Keep landmark and pin together. Recent destinations reuse an order ID rather than putting the address in the URL.
-  const saved = places?.saved ?? [];
+  const saved = places?.saved.filter(place => isServiceStop(place.city, place.point)) ?? [];
   const seen = new Set(saved.map(place => JSON.stringify([place.city, place.note])));
   const quickPlaces = [
     ...saved.map(place => ({
@@ -71,7 +73,7 @@ export default function Home() {
       params: { saved: String(place.id) },
     })),
     ...orders.flatMap(order => {
-      if (isOpen(order) || order.status === 'cancelled' || !order.dropoffNote) return [];
+      if (isOpen(order) || order.status === 'cancelled' || !order.dropoffNote || !isServiceStop(order.dropoffCity, order.dropoffPoint)) return [];
       const key = JSON.stringify([order.dropoffCity, order.dropoffNote]);
       if (seen.has(key)) return [];
       seen.add(key);

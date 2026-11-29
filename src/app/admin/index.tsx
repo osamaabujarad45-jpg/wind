@@ -19,6 +19,7 @@ type Stats = {
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
   pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
   pickupPayReviewsOpen: number;
+  adminPushAvailable?: false; // private admin policy: no admin push; the Dashboard is the alert surface
   pickupPayReviews?: { orderId: number; orderCode: string; driverName: string | null; suggestedCents: number | null;
     reason: NonNullable<Order['pickupPayReview']>['reason'] }[];
   daily: { date: string; commission: number; subscriptions: number }[];
@@ -33,6 +34,7 @@ export default function Dashboard() {
   const columns = useAdminColumns();
   const styles = useStyles();
   const { c, money, err } = useCopy();
+  const { palette } = useTheme();
   const { data, error, reload } = useApi<Stats>('/admin/stats', 30_000);
 
   return <Screen onRefresh={reload}>
@@ -110,9 +112,13 @@ export default function Dashboard() {
         </Row>
       </AdminLine>
     </>}
-    <View style={{ marginTop: 16 }}>
-      {pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
-    </View>
+    {/* The push toggle waits for the stats, so a suppressed owner never sees a working "On" first; suppressed, the Dashboard is the alert surface. */}
+    {data && <View style={{ marginTop: 16 }}>
+      {data.adminPushAvailable === false ? <Row gap={10} style={{ minHeight: 44, paddingHorizontal: 16 }}>
+        <Ionicons name="notifications-off-outline" size={20} color={palette.faint} accessible={false} />
+        <Txt variant="caption" style={{ flex: 1 }}>{c.adminPushDashboard}</Txt>
+      </Row> : pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
+    </View>}
   </Screen>;
 }
 

@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newBooking, orderRequest, pendingOutcome } from '../src/booking.ts';
+import { city } from '../src/model.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-booking-retry-'));
 let arrived, release;
@@ -73,6 +74,21 @@ try {
   const restored = await call('/auth/login', { identifier: owner.user.phone, password: 'secret1' });
   assert.equal((await call('/orders', { ...committedBody, commandExpiresAt: Date.now() - 1_000 }, restored.token)).id, committed.id);
   console.log('PASS: expired committed commands still replay without a new order');
+
+  for (const variant of [{ pricing: undefined }, { pricing: 'smart' }, { quoteId: newBooking(payload).requestId },
+    { dropoffCity: 'nablus', dropoffPoint: city('gaza') }]) {
+    const legacy = { requestId: newBooking(payload).requestId, payload: { ...payload, dropoffCity: 'gaza', ...variant } };
+    const excluded = orderRequest(legacy), path = `/orders/commands/${legacy.requestId}`;
+    assert.deepEqual(await call(path, undefined, restored.token, 200, 'GET'), { orderId: null });
+    const error = legacy.payload.dropoffCity === 'gaza' ? 'invalid_city' : 'outside_area';
+    const refusals = await Promise.all([call('/orders', excluded, restored.token, 400), call('/orders', excluded, restored.token, 400)]);
+    assert.deepEqual(refusals, [{ error }, { error }]);
+    const receipt = await call(path, undefined, restored.token, 200, 'GET');
+    assert.deepEqual(receipt, { orderId: null, rejection: error });
+    assert.deepEqual(pendingOutcome(receipt, legacy), { state: 'absent' });
+    assert.deepEqual(await call(path, undefined, admin.token, 403, 'GET'), { error: 'forbidden' });
+    assert.deepEqual(await call('/orders', { ...committedBody, requestId: legacy.requestId }, restored.token, 409), { error: 'idempotency_conflict' });
+  }
 
   let searching;
   for (let n = 0; n < 5; n++) searching = await call('/orders', { ...committedBody, requestId: newBooking(payload).requestId }, restored.token);

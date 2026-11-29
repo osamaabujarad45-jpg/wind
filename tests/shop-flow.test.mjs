@@ -13,6 +13,7 @@ import { pendingShopRequests } from '../server/domain/shop.ts';
 import { copy, statusText } from '../src/copy.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
+import { privateControlProxy } from './support/control-proxy.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-shop-flow-'));
@@ -50,6 +51,8 @@ try {
 
   // ---- merchant application (ACC-06) and approval (MER-08) ----
   const shopPoint = { latitude: 32.3120, longitude: 35.0290 }, home = { latitude: 32.3150, longitude: 35.0250 };
+  await err('/merchant/apply', { token: owner.token, body: { name: 'Bakery', category: 'bakery', city: 'rafah', point: city('rafah'),
+    phone: '0599510002', licenceNo: 'TL-2', licenceExpiresAt: Date.now() + 365 * 86_400_000 } }, 400, 'invalid_city');
   await err('/merchant/apply', { token: owner.token, body: { name: 'Bakery', category: 'bakery', city: 'tulkarm', point: city('qalqilya'),
     phone: '0599510002', licenceNo: 'TL-2', licenceExpiresAt: Date.now() + 365 * 86_400_000 } }, 409, 'shop_town_closed');
   await err('/merchant/apply', { token: owner.token, body: { name: 'Pharmacy', category: 'pharmacy', city: 'tulkarm', point: shopPoint, phone: '0599510002',
@@ -121,6 +124,16 @@ try {
   assert.deepEqual(booked.pickupPoint, shopPoint);
   assert.equal(booked.shop.cashAgorot, estimate + 1200);
   await setStoredPin(shopPoint.latitude, shopPoint.longitude);
+  const moveShop = (town, point) => persistence.atomic({ purpose: 'test' }, () =>
+    persistence.run('UPDATE merchants SET city = ?, lat = ?, lng = ? WHERE id = ?', town, point.latitude, point.longitude, merchantId));
+  await moveShop('gaza', city('gaza'));
+  await err('/shop/merchants?city=gaza', { token: customer.token }, 400, 'invalid_city');
+  assert.ok(!(await call('/shop/merchants', { token: customer.token })).merchants.some(m => m.id === merchantId));
+  await err(`/shop/merchants/${merchantId}`, { token: customer.token }, 404, 'not_found');
+  await err(`/orders/${order.id}/shop/again`, { token: customer.token, body: {} }, 409, 'shop_town_closed');
+  await err('/orders', { token: customer.token, body: { ...placement, requestId: randomUUID(), dropoffCity: 'gaza', dropoffPoint: city('gaza') } }, 409, 'shop_town_closed');
+  assert.equal((await call('/orders', { token: customer.token, body: placement })).id, order.id);
+  await moveShop('tulkarm', shopPoint);
   assert.deepEqual(await call(`/orders/commands/${requestId}`, { token: customer.token }), { orderId: order.id }, 'a restarted cart recovers the committed order without posting again');
   await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { deliveryFeeAgorot: 1100 } });
   const replayed = await call('/orders', { token: customer.token, body: placement });
@@ -533,6 +546,28 @@ try {
   assert.equal(approvedPay.paidCents, 1000);
   assert.deepEqual(await call(reviewPath, { token: reviewer.token, body: verdict }), approvedPay);
   assert.equal(Number((await one("SELECT COUNT(*) n FROM shop_ledger WHERE order_id = ? AND kind IN ('trip_pay','opex_trip')", carriedId)).n), 2);
+
+  if (persistence.backend === 'sqlite') {
+    await call(`/admin/users/${captain.user.id}/approve`, { token: admin.token, body: {} });
+    captain.token = (await call('/auth/login', { body: { phone: '0599510004', password: 'secret1' } })).token;
+    const recovered = await shopInTransit();
+    // Legacy states can remain at pickup after the merchant has handed over the goods (DRV-17).
+    await persistence.atomic({ purpose: 'test' }, () => persistence.run("UPDATE orders SET status = 'at_pickup' WHERE id = ?", recovered.id));
+    const proxy = await privateControlProxy(server.address().port);
+    process.env.WIND_CONTROL_OWNER_ID = String(admin.user.id);
+    try {
+      const control = apiCaller(() => proxy.origin + '/api', realFetch);
+      const get = await control(`/orders/${recovered.id}`, { token: admin.token });
+      assert.deepEqual([get.status, get.shop.state, get.canSupportTakeover], ['at_pickup', 'handed_over', true]);
+      const resolve = `/admin/orders/${recovered.id}/resolve`;
+      const took = await control(resolve, { token: admin.token, body: { action: 'support_takeover', reason: 'Support took custody of the packages' } });
+      assert.deepEqual([took.status, took.supportHasGoods], ['returning', true]);
+      await control(`/admin/users/${captain.user.id}`, { token: admin.token, method: 'PATCH', body: { status: 'blocked' } });
+      const closed = await control(resolve, { token: admin.token, body: { action: 'confirm_office_return', carrier: 'support', reason: 'Received the packages at the office' } });
+      assert.deepEqual([closed.status, closed.commission, closed.blockReview], ['returned', 0, undefined]);
+      assert.equal((await one('SELECT amount_agorot FROM shop_ledger WHERE business_ref = ?', `shop-trip-${recovered.id}`)).amount_agorot, 1000);
+    } finally { proxy.close(); delete process.env.WIND_CONTROL_OWNER_ID; }
+  }
 
   console.log('Shop flow: place, edit, accept, weighed and substituted lines with consent, ceiling, packing, pickup code lockout and reset, handover exception, sealed delivery with door cash, money rows, captain cash, payout after handover, ratings and order-again passed');
 } finally {

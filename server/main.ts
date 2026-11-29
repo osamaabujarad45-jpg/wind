@@ -22,6 +22,7 @@ import { ResourceScope, registerResourceScopeRoutes, validateDeclaredScope, save
 import { createPrivateObjects, registerPrivateObjectRoutes } from './domain/private-objects.ts';
 import { Ledger, ledgerAvailable, registerLedgerRoutes, RETURN_NO_FARE } from './domain/ledger.ts';
 import { codGoodsMinor, createPayments, registerPaymentsRoutes } from './domain/payments.ts';
+import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
 import { needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
 import { NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes, URGENT_KINDS } from './domain/native-push.ts';
 import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
@@ -50,7 +51,7 @@ import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
-import { registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
+import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
 import { cashClientFenced, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld } from './domain/runtime-readiness.ts';
 import { registerDriverReceiptRoutes } from './domain/driver-receipts.ts';
@@ -67,11 +68,11 @@ import { fileURLToPath } from 'node:url';
 import { brotliCompress } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
-  activeStatuses, cities, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, SERVICE_KM, services, SLOW_MINUTES, smartPrice, vehicleServices, vehicles,
+  activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, serviceCities, services, SLOW_MINUTES, smartPrice, vehicleServices, vehicles, withinCityRange,
   type AccountMode, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
-import { BOOKING_COMMAND_TTL_MS } from '../src/booking.ts';
+import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
 import { createOpencode, registerOpencodeRoutes } from './domain/opencode.ts';
 import { backtracks, nearLine } from '../src/map-math.ts';
 import { b64url, encrypt, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
@@ -346,6 +347,14 @@ const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.pho
 type JobCardData = { customers: Map<number, { rating: number | null; trips: number }>;
   offers: Map<number, { price: number; createdAt: number }> };
 
+const privateSqliteCustody = () => persistence.backend === 'sqlite' && privateAdminEnabled();
+async function canStartSupportReturn(order: Row) {
+  if (!privateSqliteCustody() || order.driver_id == null || !(shippingOrder(order) || order.service === 'shop')) return false;
+  if (order.status === 'in_transit' || order.status === 'on_hold') return true;
+  return order.service === 'shop' && order.status === 'at_pickup' && await shopTables(persistence)
+    && !!(await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", order.id));
+}
+
 async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order> {
   const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
   const owner = viewer.role === 'admin' || personal;
@@ -398,6 +407,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
     // the order, and only office intake by support remains (Sol recheck of PR #101, HIGH 1).
     ...(custody && (viewer.role === 'admin' || assigned) && { supportHasGoods: custody.supportHasGoods }),
     ...(viewer.role === 'admin' && custody && (custody.supportHasGoods || custody.custodyBlocked) && { supportReturnRequired: true }),
+    ...(viewer.role === 'admin' && await canStartSupportReturn(r) && { canSupportTakeover: true as const }),
     ...(driverTrackingEnded && { driverTrackingEnded: true }),
     // DRV-17: support sees a courier block's review on the order it ended.
     ...(viewer.role === 'admin' && ['cancelled', 'returning', 'returned'].includes(r.status) && await blockReviewsAvailable()
@@ -552,7 +562,7 @@ const identityKey = (kind: string, value: string | number) => `${kind}:${sha(Str
 // ID token here. The server verifies signature/issuer/audience/expiry itself and only then
 // links or creates the Wind account — the password path above stays available during migration.
 type EntraClaims = Awaited<ReturnType<typeof verifyEntraIdToken>>;
-const entraExchange = async ({ body }: { body: Row }) => {
+const entraExchange = async ({ body, req }: { body: Row; req: IncomingMessage }) => {
   if (!entra) fail(503, 'entra_unavailable');
   const idToken = typeof body.idToken === 'string' ? body.idToken : '';
   (await limit(identityKey('entra-attempt', idToken.slice(-24) || 'empty'), 10, 10 * 60_000, false));
@@ -576,10 +586,10 @@ const entraExchange = async ({ body }: { body: Row }) => {
   // never run while one is open. A linked identity needs no new placeholder.
   const known = (await one('SELECT id FROM users WHERE entra_oid = ?', claims!.oid));
   const placeholder = known ? '' : await hashPassword(randomBytes(32).toString('hex'));
-  return persistence.atomic({ purpose: 'http_public' }, () => emailTransaction(() => entraAccount(claims!, body, placeholder)));
+  return persistence.atomic({ purpose: 'http_public' }, () => emailTransaction(() => entraAccount(claims!, body, placeholder, req)));
 };
 
-async function entraAccount(claims: EntraClaims, body: Row, placeholder: string) {
+async function entraAccount(claims: EntraClaims, body: Row, placeholder: string, req: IncomingMessage) {
   let user = (await one('SELECT * FROM users WHERE entra_oid = ?', claims.oid));
   const phone = claims.phoneVerified && claims.phone ? normalizePhone(claims.phone) : null;
   const email = claims.emailVerified && claims.email ? normalizeEmail(claims.email) : null;
@@ -639,7 +649,7 @@ async function entraAccount(claims: EntraClaims, body: Row, placeholder: string)
   user = (await one('SELECT * FROM users WHERE id = ?', user.id))!;
   if (!await contactAllowed(user)) fail(403, 'verification_required');
   if (production && !selfService && !user.phone_verified_at) fail(403, 'phone_not_verified');
-  return (await startSession(user.id));
+  return (await startSession(user.id, req));
 }
 
 // ---------- routes ----------
@@ -978,7 +988,7 @@ route('POST', '/api/auth/register', async ({ body, req }) => {
       // A new driver waits for approval: tell the admins, or they only see it on the dashboard (SPEC-driver-signup-alert.md).
       if (accountModes && vehicle) await createCaptainApplication(id, vehicle, plate);
       else if (legacyDriver) await queuePush((await adminIds()), 'attention', 0, '/admin/users');
-      const session = await startSession(id);
+      const session = await startSession(id, req);
       await persistence.exec('COMMIT');
       return [id, session] as const;
     } catch (error) {
@@ -1001,7 +1011,7 @@ route('POST', '/api/auth/register', async ({ body, req }) => {
   return { ...session, emailCode: 'requested' };
 }, true);
 
-route('POST', '/api/auth/login', async ({ body }) => {
+route('POST', '/api/auth/login', async ({ body, req }) => {
   const identifier = String(body.identifier ?? body.phone ?? '').trim();
   const phone = normalizePhone(identifier), email = normalizeEmail(identifier);
   const key = identityKey('login', phone ?? phoneIdentity.loginThrottleKey(identifier) ?? email ?? identifier.toLowerCase());
@@ -1024,15 +1034,16 @@ route('POST', '/api/auth/login', async ({ body }) => {
     if (!await contactAllowed(current)) fail(403, 'verification_required');
     if (production && !selfService && !current.phone_verified_at) fail(403, 'phone_not_verified');
     if (production && selfService && current.role === 'admin' && !current.phone_verified_at && !current.approved_at) fail(403, 'pending_approval');
-    return startSession(current.id);
+    return startSession(current.id, req);
   });
 }, true);
 
-async function startSession(userId: number) {
+async function startSession(userId: number, req: IncomingMessage) {
   const token = randomBytes(32).toString('hex');
   const sessionHash = sha(token);
   const now = Date.now();
   const account = (await one('SELECT * FROM users WHERE id = ?', userId))!;
+  if (!adminRequestAllowed(account.id, account.role, req, account.status)) fail(403, 'forbidden');
   if (!accountModes) {
     await run('INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)', sessionHash, userId, now, now);
     return { token, ...await me(await toUser(account), false, sessionHash) };
@@ -1672,19 +1683,40 @@ route('POST', '/api/me/delete', async ({ user, body, req }) => {
 
 // Saved and recent places (SPEC-saved-places.md): landmarks are the address here, so a repeat booking reuses them.
 const MAX_PLACES = 10;
+// Keyset pagination bounds each read when older, eligible stops follow a large block
+// of unavailable addresses. Stop fetching as soon as the caller has enough suggestions.
+async function* placeHistory(customerId: number, filter = '', params: string[] = []) {
+  let before = Number.MAX_SAFE_INTEGER;
+  for (;;) {
+    const rows = await all(`SELECT id, pickup_city, pickup_note, pickup_lat, pickup_lng,
+      dropoff_city, dropoff_note, dropoff_lat, dropoff_lng FROM orders
+      WHERE customer_id = ? AND id < ? ${filter} ORDER BY id DESC LIMIT 30`, customerId, before, ...params);
+    yield* rows;
+    if (rows.length < 30) return;
+    before = Number(rows[rows.length - 1].id);
+  }
+}
 async function places(user: User) {
   const saved = (await all("SELECT id, label, city, note, lat, lng FROM saved_places WHERE user_id = ? ORDER BY CASE label WHEN 'home' THEN 0 WHEN 'work' THEN 1 ELSE 2 END, id", user.id));
   const seen = new Set(saved.map(p => `${p.city}
 ${p.note}`));
   const recent: { city: string; note: string; point?: Point }[] = [];
   const pinned = new Map<string, Point>(); // where this customer's own orders put a landmark: re-booking it needs no second pin
-  for (const o of (await all('SELECT pickup_city, pickup_note, pickup_lat, pickup_lng, dropoff_city, dropoff_note, dropoff_lat, dropoff_lng FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 30', user.id)))
+  const needPin = new Set(saved.filter(p => p.lat == null && isServiceCity(p.city)).map(p => `${p.city}\n${p.note}`));
+  let pinHistoryLeft = 30;
+  for await (const o of placeHistory(user.id)) {
     for (const [city, note, latitude, longitude] of [[o.pickup_city, o.pickup_note, o.pickup_lat, o.pickup_lng], [o.dropoff_city, o.dropoff_note, o.dropoff_lat, o.dropoff_lng]]) {
       const key = `${city}
 ${note}`;
-      if (latitude != null && !pinned.has(key)) pinned.set(key, { latitude, longitude });
-      if (note && !seen.has(key) && recent.length < 5) { seen.add(key); recent.push({ city, note, ...(latitude != null && { point: { latitude, longitude } }) }); }
+      if (!note || !isServiceCity(city)) continue;
+      const point = latitude != null && longitude != null ? { latitude, longitude } : undefined;
+      if (point && !withinCityRange(city, point)) continue;
+      if (pinHistoryLeft > 0 && point && needPin.delete(key)) pinned.set(key, point);
+      if (!seen.has(key) && recent.length < 5) { seen.add(key); recent.push({ city, note, ...(point && { point }) }); }
     }
+    pinHistoryLeft--;
+    if (recent.length === 5 && (pinHistoryLeft <= 0 || needPin.size === 0)) break;
+  }
   // The place's own pin wins (research #6); a place saved without one borrows where this customer's recent orders put it.
   // `pinSaved` tells the app the pin is the place's own, so it can offer to save one when the pin is only borrowed.
   const located = saved.map(({ lat, lng, ...p }: Row) => {
@@ -1700,16 +1732,20 @@ route('GET', '/api/me/places', async ({ user, query }) => {
   const result = await places(user);
   if (query.get('shopDelivery') !== '1') return result;
   const town = query.get('town');
-  if (town !== null && !isCity(town)) fail(400, 'invalid_input');
-  const address = await one(`SELECT id, dropoff_city, dropoff_note, dropoff_lat, dropoff_lng FROM orders
-    WHERE customer_id=? AND service='shop' AND status<>'cancelled' AND dropoff_lat IS NOT NULL AND dropoff_lng IS NOT NULL
-    AND dropoff_note<>''${town ? ' AND dropoff_city=?' : ''} ORDER BY id DESC LIMIT 1`, user.id, ...(town ? [town] : []));
-  return { ...result, shopDelivery: address ? { id: Number(address.id), city: address.dropoff_city, note: address.dropoff_note,
-    point: { latitude: Number(address.dropoff_lat), longitude: Number(address.dropoff_lng) } } : null };
+  if (town !== null && !isServiceCity(town)) fail(400, 'invalid_input');
+  const deliveryCities = town === null ? serviceCities.map(item => item.id) : [town];
+  const filter = `AND service='shop' AND status<>'cancelled' AND dropoff_lat IS NOT NULL AND dropoff_lng IS NOT NULL
+    AND dropoff_note<>'' AND dropoff_city IN (${deliveryCities.map(() => '?').join(',')})`;
+  for await (const address of placeHistory(user.id, filter, deliveryCities)) {
+    const point = { latitude: Number(address.dropoff_lat), longitude: Number(address.dropoff_lng) };
+    if (nearestCity(point) === address.dropoff_city && withinCityRange(address.dropoff_city, point))
+      return { ...result, shopDelivery: { id: Number(address.id), city: address.dropoff_city, note: address.dropoff_note, point } };
+  }
+  return { ...result, shopDelivery: null };
 });
 route('POST', '/api/me/places', async ({ user, body }) => {
   need(user, 'customer');
-  if (!['home', 'work', 'other'].includes(body.label) || !isCity(body.city)) fail(400, 'invalid_input');
+  if (!['home', 'work', 'other'].includes(body.label) || !isServiceCity(body.city)) fail(400, 'invalid_input');
   const note = text(body.note, 200);
   const point = bookedPoint(body.point, body.city); // optional; a pin must sit inside the city it is saved under
   (await persistence.exec('BEGIN IMMEDIATE'));
@@ -2013,6 +2049,8 @@ async function livePushSession(userId: number, sessionHash: string | null) {
 }
 
 async function profilePushTarget(userId: number, sessionHash: string | null, kind: PushKind, orderId: number, url: string, context: PushContext) {
+  // Existing browser and native subscriptions can belong to a device outside Wind Control.
+  if (privateAdminEnabled() && await one("SELECT 1 FROM users WHERE id = ? AND role = 'admin'", userId)) return null;
   const full = { kind, order: orderId, url };
   if (!accountModes) return full;
   const neutral = (kind: string) => ({ kind, order: 0, url: '/profiles' });
@@ -2121,8 +2159,11 @@ async function deliverWebPush(original: Row, kind: PushKind, order: number, url:
       if (!s) return;
       let target;
       if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, order, url, context);
-      else if (await livePushSession(s.user_id, sessionHash))
-        target = sessionHash ? { kind, order, url } : { kind: 'account_update', order: 0, url: '/' };
+      else {
+        const session = await livePushSession(s.user_id, sessionHash);
+        if (session && !suppressAdminPush(session.role))
+          target = sessionHash ? { kind, order, url } : { kind: 'account_update', order: 0, url: '/' };
+      }
       if (!target) return;
       const message = JSON.stringify({ ...target, kind: webPushKind(target.kind), lang: s.lang });
       const response = fetch(s.endpoint as string, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
@@ -2281,16 +2322,16 @@ function pointOf(p: any): { latitude: number; longitude: number } | null {
 const apartPins = (a: unknown, b: unknown) => { const from = pointOf(a), to = pointOf(b); if (from && to && crowKm(from, to) < 0.05) fail(400, 'same_place'); };
 function bookedPoint(p: unknown, id: CityId) {
   const point = pointOf(p);
-  if (point && crowKm(city(id), point) > SERVICE_KM) fail(400, 'outside_area');
+  if (point && !withinCityRange(id, point)) fail(400, 'outside_area');
   return point;
 }
 
 // Smart recommended price (SPEC-driver-offers.md): the checkpoint-aware road route the map draws, plus Wind's own live
-// road reports (/api/roads). Without routing, straight km × 1.3 at 50 km/h.
-async function recommend(user: User, b: Row, tariff?: Settings) {
+// road reports (/api/roads). A destination change keeps the original pickup of the active trip.
+async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup = false) {
   const service = services.includes(b.service) && b.service !== 'shop' ? b.service as Service : fail(400, 'invalid_service');
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
-  if (!isCity(b.pickupCity) || !isCity(b.dropoffCity)) fail(400, 'invalid_city');
+  if (!(historicalPickup ? isCity(b.pickupCity) : isServiceCity(b.pickupCity)) || !isServiceCity(b.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(b.option)) ? String(b.option) : fail(400, 'invalid_option');
   const shared = sharedRide(service, b.shared);
   const priority = bookingPriority(service, b.priority, fail, b.scheduledFor ?? null);
@@ -2469,6 +2510,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     // Lock quote for consumption; re-evaluate prohibition with current evidence before committing.
     const quoted = (await one('SELECT * FROM quotes WHERE id=?::uuid FOR UPDATE', quoteId)) ?? fail(404, 'quote_not_found');
     if (Number(quoted.customer_id) !== user.id) fail(404, 'quote_not_found');
+    const pickupCity = quoted.pickup_city, dropoffCity = quoted.dropoff_city;
+    if (!isServiceCity(pickupCity) || !isServiceCity(dropoffCity)) fail(400, 'invalid_city');
     if (quoted.feasibility === 'infeasible') fail(409, 'route_prohibited');
     const now = Date.now();
     if (now > Number(quoted.expires_at) && quoted.consumed_at == null) fail(409, 'quote_expired');
@@ -2497,7 +2540,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
       return quoted || supplied;
     };
     const parcel = quoted.service === 'parcel';
-    const quotePoint = (lat: unknown, lng: unknown) => lat == null ? null : { latitude: Number(lat), longitude: Number(lng) };
+    const quotePoint = (lat: unknown, lng: unknown, id: CityId) => bookedPoint(lat == null ? null : { latitude: Number(lat), longitude: Number(lng) }, id);
     const fillPoint = (quoted: Point | null, bodyValue: unknown, cityId: CityId) => {
       if (bodyValue == null) return quoted;
       const supplied = bookedPoint(bodyValue, cityId);
@@ -2524,8 +2567,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const effContact = fillPhone(quoted.contact, body.contact) ?? fail(400, 'invalid_phone');
     const effPickupContact = fillPhone(quoted.pickup_contact, body.pickupContact);
     // Added parcel pins can keep the immutable quote only within the same tariff category.
-    const pickupCity = quoted.pickup_city as CityId, dropoffCity = quoted.dropoff_city as CityId;
-    const pickupPoint = quotePoint(quoted.pickup_lat, quoted.pickup_lng), dropoffPoint = quotePoint(quoted.dropoff_lat, quoted.dropoff_lng);
+    const pickupPoint = quotePoint(quoted.pickup_lat, quoted.pickup_lng, pickupCity), dropoffPoint = quotePoint(quoted.dropoff_lat, quoted.dropoff_lng, dropoffCity);
     const effPoint = fillPoint(pickupPoint, body.pickupPoint, pickupCity);
     const effDropoffPoint = fillPoint(dropoffPoint, body.dropoffPoint, dropoffCity);
     apartPins(effPoint, effDropoffPoint);
@@ -2608,7 +2650,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   const recommended = service === 'parcel' ? undefined : smart?.price;
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
   sharedRide(service, body.shared);
-  if (!isCity(body.pickupCity) || !isCity(body.dropoffCity)) fail(400, 'invalid_city');
+  if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(body.option)) ? String(body.option) : fail(400, 'invalid_option');
   const contact = normalizePhone(String(body.contact ?? '')) ?? fail(400, 'invalid_phone');
   const point = bookedPoint(body.pickupPoint, body.pickupCity), dropoff = bookedPoint(body.dropoffPoint, body.dropoffCity);
@@ -2683,11 +2725,12 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   // Routing is async, so the recommendation is computed before the write transaction (SPEC-driver-offers.md).
   const smart = async () => input.pricing === 'smart' ? await recommend(user, input) : undefined;
   // Quote-bound clients cannot supply an authoritative total; legacy quotedPrice remains supported.
-  if (input.quoteId != null && (input.quotedPrice != null || input.price != null)) fail(400, 'quote_price_conflict');
-  if (input.quoteId != null) {
+  const validateQuote = async () => {
+    if (input.quoteId == null) return;
+    if (input.quotedPrice != null || input.price != null) fail(400, 'quote_price_conflict');
     if (typeof input.quoteId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.quoteId)) fail(400, 'invalid_quote');
     if (persistence.backend !== 'postgres' || !(await quotesAvailable(persistence))) fail(409, 'quotes_unavailable');
-  }
+  };
   // Routing yields to logout and administrator changes. Recheck authority before any booking write.
   const authorize = async (lock = false) => {
     if (lock && persistence.backend === 'postgres') {
@@ -2703,6 +2746,7 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     return current;
   };
   if (requestId == null) {
+    await validateQuote();
     const recommended = input.quoteId ? undefined : await smart();
     user = (await authorize());
     (await persistence.exec('BEGIN IMMEDIATE'));
@@ -2718,27 +2762,50 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   const replay = async () => {
     // Authority comes first: the promo limiter can wait past revocation, and even an absent receipt must not reach routing or expiry.
     user = await authorize();
-    const existing = (await one('SELECT * FROM order_commands WHERE user_id = ? AND request_id = ?', user.id, requestId));
-    if (!existing) {
-      // A12: a cutoff refusal is terminal for its key; the same key cannot succeed later because the clock moved.
-      const rejected = (await one('SELECT payload_hash, error FROM order_command_rejections WHERE user_id = ? AND request_id = ?', user.id, requestId));
-      if (rejected) { user = await authorize(); fail(409, rejected.payload_hash === hash ? rejected.error : 'idempotency_conflict'); }
-      return null;
-    }
+    const existing = await readBookingReceipt(one, user.id, requestId);
+    if (!existing) return null;
     // The receipt read can wait on a committing writer: authority is re-read after it, so a logout or reset during that wait
     // is a 401, never the stored private result (and never a payload comparison for a revoked session).
     user = await authorize();
     if (existing.payload_hash !== hash) fail(409, 'idempotency_conflict');
+    if (existing.rejection) fail(existing.rejection === 'priority_cutoff' ? 409 : 400, existing.rejection);
     return (await getOrder(existing.order_id, user));
+  };
+  const recordRejection = async (error: HttpError) => {
+    await persistence.exec('BEGIN IMMEDIATE');
+    let winner: Order | null;
+    try {
+      // The order writer uses this same fence before its final replay check. Only one result can win a key.
+      await lockCustomerDemand(user.id);
+      winner = await replay();
+      if (!winner) {
+        user = await authorize(true);
+        await run('INSERT INTO order_command_rejections (user_id, request_id, payload_hash, error, created_at) VALUES (?, ?, ?, ?, ?)',
+          user.id, requestId, hash, error.message, Date.now());
+      }
+    } catch (recordError) { await persistence.exec('ROLLBACK'); throw recordError; }
+    await persistence.exec('COMMIT');
+    if (winner) return winner;
+    throw error;
   };
   const done = (await replay()); // a retried command returns its order even if today's price moved
   if (done) return done;
   if (expired()) fail(409, 'booking_command_expired');
-  const recommended = input.quoteId ? undefined : await smart();
+  let recommended: Awaited<ReturnType<typeof smart>>;
+  try {
+    // A saved command still names its cities even when its old locked quote is expired or purged.
+    if (input.service !== 'shop' && [input.pickupCity, input.dropoffCity].some(id => isCity(id) && !isServiceCity(id))) fail(400, 'invalid_city');
+    await validateQuote();
+    recommended = input.quoteId ? undefined : await smart();
+  } catch (error) {
+    if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
+    throw error;
+  }
   user = (await authorize());
   (await persistence.exec('BEGIN IMMEDIATE'));
   let order: Order;
   try {
+    await lockCustomerDemand(user.id);
     const raced = (await replay()); // the same command may have committed while routing was awaited
     if (raced) { (await persistence.exec('ROLLBACK')); return raced; }
     if (expired()) fail(409, 'booking_command_expired');
@@ -2746,16 +2813,8 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     (await run('INSERT INTO order_commands (user_id, request_id, payload_hash, order_id) VALUES (?, ?, ?, ?)', user.id, requestId, hash, order.id));
   } catch (error) {
     (await persistence.exec('ROLLBACK'));
-    // The winner can consume the quote or fill the searching cap before we reach the unique insert.
-    user = await authorize();
-    if ((error as { message?: string }).message === 'priority_cutoff') {
-      (await persistence.exec('BEGIN IMMEDIATE'));
-      try {
-        const winner = await one('SELECT order_id FROM order_commands WHERE user_id = ? AND request_id = ?', user.id, requestId);
-        if (!winner) (await run('INSERT INTO order_command_rejections (user_id, request_id, payload_hash, error, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, request_id) DO NOTHING', user.id, requestId, hash, 'priority_cutoff', Date.now()));
-        (await persistence.exec('COMMIT'));
-      } catch (recordError) { (await persistence.exec('ROLLBACK')); throw recordError; }
-    }
+    // A terminal refusal is recorded only after the attempted mutation rolls back and the command is checked again.
+    if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
     const won = await replay();
     if (won) return won;
     throw error;
@@ -2790,14 +2849,14 @@ async function partnerUser(): Promise<User> {
 
 route('GET', '/api/partner/config', ({ req }) => {
   partner(req);
-  return { currency: 'ILS', cities: cities.map(({ id, ar }) => ({ id, ar })), enabledServices, pooling: false };
+  return { currency: 'ILS', cities: serviceCities.map(({ id, ar }) => ({ id, ar })), enabledServices, pooling: false };
 }, true);
 
 route('POST', '/api/partner/quotes', async ({ req, body }) => {
   partner(req);
   if (!enabledServices.includes('parcel')) fail(409, 'service_unavailable');
   if (body.shared !== false && body.shared != null) fail(409, 'pooling_unavailable');
-  if (!isCity(body.pickupCity) || !isCity(body.dropoffCity) || !['small', 'medium', 'large'].includes(String(body.option))) fail(400, 'invalid_input');
+  if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity) || !['small', 'medium', 'large'].includes(String(body.option))) fail(400, 'invalid_input');
   // Optional pins are refused here, before the seller agrees, rather than at booking where the buyer can no longer fix them.
   const pickupPoint = bookedPoint(body.pickupPoint, body.pickupCity), dropoffPoint = bookedPoint(body.dropoffPoint, body.dropoffCity);
   apartPins(pickupPoint, dropoffPoint);
@@ -3511,8 +3570,9 @@ async function restoredDiscount(orderId: number, price: number, current: number 
   return current;
 }
 
-registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, isCity, bookedPoint, uuid,
-  db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, getOrder, recommend, restoredDiscount, commissionOn });
+registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
+  db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, getOrder,
+  recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 const shop = registerShop(route, { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
   enabled: () => enabledServices.includes('shop'), queuePush, getOrder, adminIds,
@@ -3660,9 +3720,8 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
   // Use a distinct command so an older server refuses an office receipt instead of silently omitting the additional leg.
   const action = typeof body.action === 'string' ? body.action : fail(400, 'invalid_input');
   if (body.handoff !== undefined) fail(400, 'invalid_input'); // typed handbacks use separate commands, including on retry
-  // 'support_takeover': support collects the goods from the captain during the return, before any office or sender closure. It
-  // changes no status; it records custody for the current assignment, so the captain's code can no longer close the order and
-  // the captain is paid the trip so far (Sol recheck of PR #101, HIGH 1: SQLite had no way to record that hand-over).
+  // Support records physical receipt, then closes the return when the goods reach the office. The private SQLite owner
+  // can also start that return at receipt, without a captain exception. An open safety incident remains open (SHIP-10, DRV-17).
   const takeover = action === 'support_takeover';
   const deliveredToOffice = action === 'confirm_office_return';
   const deliveredToSender = action === 'confirm_sender_return';
@@ -3687,8 +3746,10 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     const order = (await one(`SELECT id, customer_id, driver_id, status, service, exception_reason, price, assignment_epoch, assigned_at FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
-    if (order.status !== from) fail(409, 'cannot_resolve');
+    const startsSupportReturn = takeover && order.status !== from && await canStartSupportReturn(order);
+    if (order.status !== from && !startsSupportReturn) fail(409, 'cannot_resolve');
     if (order.service === 'ride') fail(409, 'cannot_resolve'); // SRS §2.1: rides never hold or return
+    if (confirmsReturn && privateSqliteCustody()) await safetyFree(id);
     await shop.guardResolve(id, confirmsReturn ? 'confirm_return' : action);
     if (body.action === 'reattempt' && (order.service === 'parcel' || order.service === 'freight') && exceptionReasons.includes(order.exception_reason)) {
       if (await orderDeliveryAttempts(id) >= 3) fail(409, 'reattempt_limit');
@@ -3706,12 +3767,16 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
     const handoff = deliveredToOffice || supportConfirmation ? 'office' : deliveredToSender ? 'sender' : action === 'confirm_return' ? 'unspecified' : undefined;
     const recordCustody = async () => {
       if (!supportHasGoods) (await run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'CUSTODY_TAKEN', ?, ?)",
-        user.id, id, JSON.stringify({ assignmentEpoch: order.assignment_epoch, driverId: order.driver_id, reason }), Date.now()));
+        user.id, id, JSON.stringify({ assignmentEpoch: order.assignment_epoch, driverId: order.driver_id, reason,
+          ...(startsSupportReturn && { from: order.status }) }), Date.now()));
     };
     if (takeover) {
-      if (supportHasGoods) fail(409, 'cannot_resolve'); // already recorded: a double submit decides once
-      // The row write takes PostgreSQL's row lock and re-checks the state, as the other branches do.
-      moved((await run("UPDATE orders SET updated_at = ? WHERE id = ? AND status = 'returning'", Date.now(), id)).changes);
+      if (order.driver_id == null || supportHasGoods) fail(409, 'cannot_resolve');
+      if (startsSupportReturn) {
+        moved((await run("UPDATE orders SET status = 'returning', return_code = ?, updated_at = ? WHERE id = ? AND status = ?",
+          String(randomInt(1000, 10000)), Date.now(), id, order.status)).changes);
+        await run('DELETE FROM proof_attempts WHERE order_id = ?', id);
+      } else moved((await run("UPDATE orders SET updated_at = ? WHERE id = ? AND status = 'returning'", Date.now(), id)).changes);
       await recordCustody();
     }
     else if (body.action === 'reattempt') moved((await run("UPDATE orders SET status = 'in_transit', updated_at = ? WHERE id = ? AND status = 'on_hold'", Date.now(), id)).changes);
@@ -3730,7 +3795,7 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'EXCEPTION_RESOLVED', ?, ?)`,
       user.id, id, JSON.stringify({ action: confirmsReturn ? 'confirm_return' : action, reason, handoff, ...(carrier && { carrier }) }), Date.now()));
     await queuePush([order.driver_id], 'decided', id); // SPEC-exception-push.md; ponytail: one generic line, the job card shows which decision
-    if (!takeover) await queuePush([order.customer_id], to, id); // the sender's order is still returning
+    if (!takeover || startsSupportReturn) await queuePush([order.customer_id], to, id);
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return (await getOrder(id, user));
@@ -4475,7 +4540,7 @@ async function recordCash(user: User, body: Row, kind: 'remittance' | 'adjustmen
 route('POST', '/api/admin/cash/remittance', async ({ user, body, req }) => (await recordCash(user, body, 'remittance', req.headers['x-wind-client'])));
 route('POST', '/api/admin/cash/adjustment', async ({ user, body, req }) => (await recordCash(user, body, 'adjustment', req.headers['x-wind-client'])));
 
-// Subscriptions: requested in-app, paid in cash / bank transfer, activated by an admin.
+// Subscriptions: requested in-app, paid in cash, activated after the administrator confirms receipt.
 route('POST', '/api/subscriptions', async ({ user, req }) => {
   need(user, 'customer', 'driver');
   const plan = planForRole[user.role] ?? fail(403, 'forbidden');
@@ -4548,6 +4613,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
     backupStale: backupStale(),
+    ...(privateAdminEnabled() && { adminPushAvailable: false }),
     // DRV-17: block reviews past their 2 working days; their trip pay stays unposted until a second admin decides.
     ...(await blockReviewsAvailable() ? { blockReviewsOverdue: Number((await one('SELECT COUNT(*) n FROM courier_block_reviews WHERE decided_at IS NULL AND due_at < ?', Date.now()))!.n) } : {}),
     // Undecided pickup-pay reviews whose driver and assignment still match the order (R5-M2).
@@ -4689,6 +4755,10 @@ const editUser: Handler = async ({ user, params, body }) => {
       // the block is not a custody block and the order closes as support's takeover (Sol second recheck of PR #101).
       const handedOver = o.service === 'shop' && (await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", o.id));
       o.requeued = (o.status === 'assigned' || o.status === 'at_pickup') && !handedOver;
+      // Recover the goods or finish the occupied ride before a sole administrator opens
+      // a pay review that requires a different deciding administrator. This transaction rolls back the block.
+      if (privateAdminEnabled() && !o.requeued && !o.supportHolds
+          && (o.service !== 'ride' || persistence.backend === 'postgres')) fail(409, 'handover_before_block');
       if (o.requeued) { // not collected yet: back to the pool, as a release would
         const backPrice = await restoredFare(Number(o.id), (o.recommended_price ?? o.price) as number, o.price as number); // ADM-12, as a release
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
@@ -4970,7 +5040,7 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
       }
       else fail(400, 'invalid_action');
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SUBSCRIPTION_DECIDED', ?, ?)`,
-        user.id, JSON.stringify({ subscriptionId: sub.id, decision: body.action }), Date.now()));
+        user.id, JSON.stringify({ subscriptionId: sub.id, decision: body.action, ...(body.action === 'activate' && { tender: 'cash', amount: Number(sub.price) }) }), Date.now()));
       const holder = (await one('SELECT role FROM users WHERE id = ?', sub.user_id))!;
       await queuePush([sub.user_id], 'plan', 0, holder.role === 'driver' ? '/driver/account' : '/account');
       (await persistence.exec('COMMIT'));
@@ -5085,7 +5155,7 @@ async function authenticate(req: IncomingMessage, touch = true, lockSession = fa
     ${accountModes ? ', s.active_mode AS session_mode, s.mode_revision AS session_mode_revision' : ''}
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.created_at > ? AND COALESCE(s.last_seen_at, s.created_at) > ?${lockSession ? ' FOR KEY SHARE OF s' : ''}`,
     sha(token), now - SESSION_DAYS * DAY, now - SESSION_IDLE_DAYS * DAY));
-  if (!r || !await sessionEligible(r)) return null;
+  if (!r || !adminRequestAllowed(r.id, r.role, req, r.status) || !await sessionEligible(r)) return null;
   if (touch && now - Number(r.session_last_seen_at ?? r.session_created_at) > 60 * 60_000)
     void run('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?', now, sha(token)).catch(() => {});
   return userInMode(r, r.session_mode, Number(r.session_mode_revision));

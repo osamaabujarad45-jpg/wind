@@ -10,7 +10,9 @@ export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSes
 
 // Dev: the API runs next to Metro on port 4000 (npm run server). Production: EXPO_PUBLIC_API_URL.
 const devHost = Constants.expoConfig?.hostUri?.split(':')[0];
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost ?? 'localhost'}:4000`).replace(/\/+$/, '');
+const controlOrigin = 'http://127.0.0.1:4142';
+export const API_URL = typeof window !== 'undefined' && window.location?.origin === controlOrigin
+  ? controlOrigin : (process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost ?? 'localhost'}:4000`).replace(/\/+$/, '');
 // One bilingual page, English first: Arabic readers land on their own section instead of scrolling past the English (A53, 12 Nov).
 export const privacyUrl = (language: string) => `${API_URL}/privacy${language === 'ar' ? '#ar' : ''}`;
 export const TERMS_URL = `${API_URL}/terms`;

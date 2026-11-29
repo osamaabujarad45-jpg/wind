@@ -119,6 +119,17 @@ if (process.argv[2]==='child') {
     const abort=new AbortController();let sent=0;
     const draining=new DurableWorker(db,{transport:async()=>{sent++;abort.abort();}});await draining.run(abort.signal);assert.equal(sent,1);
     assert.ok((await db.one("SELECT count(*) n FROM outbox WHERE status='pending'")).n>0);await drained(worker);
-    console.log('WP04 outbox: killed mutator after commit, publish-before-ack kill, two worker processes, expiry, dedupe/reorder, poison/review, backlog/restart, stale authority, graceful drain passed');
+    // A private-admin cutover also covers notifications already queued for another device.
+    const admin = Number((await db.run("INSERT INTO users(phone,name,password,role,status,created_at) VALUES('0599800003','Operator','','admin','active',?)",Date.now())).lastInsertRowid);
+    for (const id of [admin,driver])
+      await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',endpoint + id,id,'synthetic-key','synthetic-auth',Date.now());
+    await db.atomic({id:customer},()=>enqueuePush(db,[admin,customer,driver],'attention',0));
+    const received = [];
+    process.env.WIND_CONTROL_OWNER_ID = String(admin);
+    try {
+      await drained(new DurableWorker(db,{transport:async subscription=>{ received.push(subscription.user_id); }}));
+      assert.deepEqual(received.sort(),[customer,driver].sort());
+    } finally { delete process.env.WIND_CONTROL_OWNER_ID; }
+    console.log('WP04 outbox: killed mutator after commit, publish-before-ack kill, two worker processes, expiry, dedupe/reorder, poison/review, backlog/restart, stale authority, graceful drain and private-admin cutover passed');
   }finally{for(const c of children){if(c.child.exitCode===null&&c.child.signalCode===null)c.child.kill('SIGKILL');await c.exit;}await db.close();}
 }

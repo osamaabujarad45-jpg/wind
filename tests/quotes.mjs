@@ -89,22 +89,36 @@ try {
   const pastNow = Date.now();
   const pastCreated = pastNow - 130000;
   const pastExpires = pastNow - 1000;
-  await persistence.run(
+  const copyQuote = (id, pickupCity, dropoffCity, expiresAt, createdAt) => persistence.run(
     `INSERT INTO quotes (id, customer_id, service, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
       pickup_note, dropoff_note, contact, pickup_contact, recipient_name, recipient_phone, detail, option, loading_help, shared, scheduled_for,
       currency, price_minor, discount_minor, commission_minor, tariff_snapshot, tariff_basis_points, tariff_version,
       graph_version, profile_version, restriction_version, provider_version, eta_min_seconds, eta_max_seconds,
       feasibility, reasons, disclosures, lines, itinerary_hash, expires_at, created_at)
-     SELECT ?::uuid, customer_id, service, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
+     SELECT ?::uuid, customer_id, service, ?, ?, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
       pickup_note, dropoff_note, contact, pickup_contact, recipient_name, recipient_phone, detail, option, loading_help, shared, scheduled_for,
       currency, price_minor, discount_minor, commission_minor, tariff_snapshot, tariff_basis_points, tariff_version,
       graph_version, profile_version, restriction_version, provider_version, eta_min_seconds, eta_max_seconds,
       feasibility, reasons, disclosures, lines, itinerary_hash, ?, ?
      FROM quotes WHERE id=?::uuid`,
-    expiredQuoteId, pastExpires, pastCreated, price2.quoteId
+    id, pickupCity, dropoffCity, expiresAt, createdAt, price2.quoteId
   );
+  await copyQuote(expiredQuoteId, 'ramallah', 'nablus', pastExpires, pastCreated);
   await call('/orders', { token: customer.token, body: { ...orderInput, quoteId: expiredQuoteId, requestId: randomUUID() }, expect: 409 });
   console.log('✓ expired quote rejected');
+  for (const [pickupCity, dropoffCity, expired] of [['khan_younis', 'nablus', false], ['ramallah', 'deir_albalah', true]]) {
+    const oldQuoteId = randomUUID(), requestId = randomUUID();
+    await copyQuote(oldQuoteId, pickupCity, dropoffCity, expired ? pastExpires : Date.now() + 120_000, expired ? pastCreated : Date.now());
+    const body = { quoteId: oldQuoteId, requestId };
+    const attempts = await Promise.all([1, 2].map(() => call('/orders', { token: customer.token, body, expect: 400 })));
+    assert.deepEqual(attempts, [{ error: 'invalid_city' }, { error: 'invalid_city' }]);
+    assert.deepEqual(await call(`/orders/commands/${requestId}`, { token: customer.token }), { orderId: null, rejection: 'invalid_city' });
+    assert.deepEqual(await call(`/orders/commands/${requestId}`, { token: customer2.token }), { orderId: null });
+    assert.equal((await persistence.one('SELECT consumed_at FROM quotes WHERE id=?::uuid', oldQuoteId)).consumed_at, null);
+  }
+  const purged = { ...orderInput, dropoffCity: 'gaza', quoteId: randomUUID(), requestId: randomUUID() };
+  assert.equal((await call('/orders', { token: customer.token, body: purged, expect: 400 })).error, 'invalid_city');
+  assert.deepEqual(await call(`/orders/commands/${purged.requestId}`, { token: customer.token }), { orderId: null, rejection: 'invalid_city' });
 
   // 5. Duplicate request after expiry without prior success fails (already tested above), and new booking with fresh quote succeeds
   const price3 = await call('/price', { token: customer.token, body: orderInput });

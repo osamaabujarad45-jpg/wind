@@ -100,13 +100,19 @@ export type PendingOutcome = { state: 'present'; orderId: number } | { state: 'a
 
 /**
  * A command receipt identifies the exact booking even after its fare or destination changes.
- * A missing receipt stays unknown while the original POST could still commit (retry keeps its identity);
- * once the command's own deadline has passed, the server refuses it, so the absence is real.
+ * A null order ID needs a recorded rejection or an elapsed command deadline to prove absence.
  */
 export function pendingOutcome(receipt: unknown, command?: Pick<PendingBooking, 'commandExpiresAt'>, now = Date.now() + serverOffset()): PendingOutcome {
-  const orderId = receipt && typeof receipt === 'object' && 'orderId' in receipt ? receipt.orderId : null;
+  if (!receipt || typeof receipt !== 'object' || !('orderId' in receipt)) return { state: 'unknown' };
+  const { orderId } = receipt;
   if (typeof orderId === 'number' && Number.isSafeInteger(orderId) && orderId > 0) return { state: 'present', orderId };
+  if (orderId !== null) return { state: 'unknown' };
+  if ('rejection' in receipt) return isBookingRejection(receipt.rejection) ? { state: 'absent' } : { state: 'unknown' };
   return command?.commandExpiresAt !== undefined && now > command.commandExpiresAt + SETTLED_AFTER_MS ? { state: 'absent' } : { state: 'unknown' };
+}
+
+export function isBookingRejection(error: unknown): error is 'priority_cutoff' | 'invalid_city' | 'outside_area' {
+  return error === 'priority_cutoff' || error === 'invalid_city' || error === 'outside_area';
 }
 
 /** When a missing receipt becomes a real absence, on this device's clock; null when the command has no deadline. */

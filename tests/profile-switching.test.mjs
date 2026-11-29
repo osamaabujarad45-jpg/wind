@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { privateControlProxy } from './support/control-proxy.mjs';
 import { randomUUID, createECDH, createHash } from 'node:crypto';
 import { constants, copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,6 +37,7 @@ legacy.exec(`ALTER TABLE sessions DROP COLUMN captain_offline_reason;
 legacy.close();
 const { server, persistence, promote, shopSweep, remindOfficeJobs, shutdown } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const proxy = await privateControlProxy(server.address().port);
 const realFetch = globalThis.fetch;
 const notifications = [];
 const browserEndpoint = 'https://fcm.googleapis.com/fcm/send/synthetic-rollback';
@@ -63,7 +65,7 @@ persistence.detached = work => {
 const settlePushes = async () => { while (pendingPushes.size) await Promise.allSettled([...pendingPushes]); };
 
 async function request(path, token, body, revision) {
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
+  const response = await fetch(`${proxy.origin}/api${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Wind-Client': '10107', ...(token && { Authorization: `Bearer ${token}` }),
       ...(revision !== undefined && { 'X-Wind-Mode-Revision': String(revision) }) },
@@ -105,6 +107,7 @@ try {
   const staff = await register(1);
   await persistence.run('UPDATE users SET phone_verified_at = ? WHERE id = ?', Date.now(), staff.user.id);
   await promote('0599691031');
+  process.env.WIND_CONTROL_OWNER_ID = String(staff.user.id);
   const admin = (await login(1)).token;
   assert.equal((await call('/me', admin)).accountProfile, undefined);
   await call('/admin/users/72', admin, { status: 'blocked' });
@@ -653,6 +656,7 @@ try {
 } finally {
   await settlePushes();
   globalThis.fetch = realFetch;
+  proxy.close();
   await shutdown();
   rmSync(directory, { recursive: true, force: true });
 }

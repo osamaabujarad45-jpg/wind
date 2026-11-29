@@ -21,6 +21,8 @@
 # Rollback by hand and the drills: docs/operations/deploy.md.
 set -euo pipefail
 TAR=$(realpath -s -- "${1:?release tarball}"); SUM=${2:?expected sha256} # absolute before the cd below (Haiku C1)
+case "${3:-}" in ''|--quiesce-after-ready) ;; *) echo 'unknown install mode' >&2; exit 1;; esac
+install_mode=${3:-}
 cd / # the service user's commands never start in a directory it cannot read
 RELEASES=/opt/wind-releases; LIVE=/opt/windapi; DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold
 command -v ss >/dev/null || { echo "install needs ss (iproute2) to verify the API listener" >&2; exit 1; }
@@ -253,16 +255,28 @@ sync
 PHASE=started # from the start command on, the candidate may write to the live database
 systemctl start wind-api
 ready 60 || { journalctl -u wind-api -n 20 --no-pager >&2; say "the candidate did not become ready"; exit 1; }
+if [[ "$install_mode" == --quiesce-after-ready ]]; then
+  stopped wind-api && port_free 4000 || { say 'could not quiesce the candidate for operator verification'; exit 1; }
+fi
 # Commit: from here the candidate is the release and its database is the database. A signal or a Caddy failure after this line
 # never rolls anything back, because Caddy may already have let requests through (Sol second recheck of PR #101).
-trap '' INT TERM HUP # the commit tail (lift the hold, start Caddy) always completes (Sonnet L2, Sol recheck 5)
+trap '' INT TERM HUP PIPE # a disconnected terminal cannot interrupt the commit tail
 PHASE=live
+# The cutover captures stdout in its protected installer log. Persist this decision before lifting the hold.
+if [[ "$install_mode" == --quiesce-after-ready ]]; then
+  printf 'committed release: %s; previous: %s; checkpoint: %s\n' "$REL" "${PREV:-none}" "${CHECKPOINT:-none}" ||
+    { say 'could not persist the committed release record'; exit 1; }
+  sync
+else
+  printf 'committed release: %s; previous: %s; checkpoint: %s\n' "$REL" "${PREV:-none}" "${CHECKPOINT:-none}" || true
+  sync
+fi
 # A first-ever install that created the database marks it too: from now on the API never starts on a fresh empty file.
 [ ! -s "$DB" ] || as_wind touch -- "$DATA/.wind-db-expected" || say "could not write the database marker; committing anyway" # Haiku N2
 systemctl enable wind-api >/dev/null 2>&1 || true
 rm -f -- "$HOLD"; sync
-systemctl start caddy || { say "the new release is live and ready, but Caddy did not start ($(state)): sudo systemctl start caddy"; exit 1; }
-echo "live: $(cat "$WORK/ready.json")"
+systemctl start caddy || { say "the release committed, but Caddy did not start ($(state)): inspect the maintenance config before restarting Caddy"; exit 1; }
+echo "live: $(cat "$WORK/ready.json")" || true
 
 # Keep the active release, the previous one and the three newest others; checkpoints keep their own 30 days. Listings are empty-safe (Sol recheck L1).
 ACTIVE=$(readlink -f "$LIVE")
@@ -273,4 +287,4 @@ prune() { # $1 directory, $2 name pattern, $3 how many to keep besides the activ
 prune "$RELEASES" '*' 3 || say "could not prune old releases"
 prune /opt 'windapi-old-*' 1 || say "could not prune pre-symlink release trees"
 as_wind find "$DATA/backups" -maxdepth 1 -name 'pre-install-*.db' -mtime +30 -delete || say "could not prune old checkpoints" # Haiku F5
-echo "previous release: ${PREV:-none}; checkpoint: ${CHECKPOINT:-none}"
+echo "previous release: ${PREV:-none}; checkpoint: ${CHECKPOINT:-none}" || true

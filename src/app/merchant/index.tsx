@@ -5,7 +5,7 @@ import { ApiError, api, useApi } from '../../api';
 import { serverNow } from '../../api-clock';
 import { MerchantControls, MerchantHours, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
-import { cities, isOpen, isolate, licenceExpiryFromText, ltr, shopCategories, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
+import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, shopCategories, type CityId, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
 import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
@@ -117,7 +117,7 @@ function Apply({ onDone }: { onDone: () => void }) {
   const { me, switchMode } = useSession();
   const [name, setName] = useState('');
   const [category, setCategory] = useState<ShopCategory>('grocery');
-  const [town, setTown] = useState<(typeof cities)[number]['id']>('tulkarm');
+  const [town, setTown] = useState<CityId>('tulkarm');
   const [point, setPoint] = useState<Point | null>(null);
   const [picking, setPicking] = useState(false);
   const [phone, setPhone] = useState(me?.user.phone ?? '');
@@ -143,7 +143,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     catch (e) { setError(err(e)); }
     finally { setBusy(false); }
   }
-  const centre = cities.find(x => x.id === town)!;
+  const centre = city(town);
   return <Screen>
     <Header title={c.merchantApplyTitle} back />
     <Txt style={{ marginBottom: 8 }}>{c.merchantApplyBody}</Txt>
@@ -151,7 +151,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     <Txt variant="label">{c.merchantCategory}</Txt>
     <Choices label={c.merchantCategory} value={category} onChange={setCategory} items={shopCategories.map(k => ({ key: k, label: c[`shopCat_${k}`] }))} />
     <Txt variant="label" style={{ marginTop: 8 }}>{c.merchantTown}</Txt>
-    <Choices label={c.merchantTown} value={town} onChange={t => { setTown(t); setPoint(null); }} items={cities.slice(0, 13).map(x => ({ key: x.id, label: x[language] }))} />
+    <Choices label={c.merchantTown} value={town} onChange={t => { setTown(t); setPoint(null); }} items={serviceCities.map(x => ({ key: x.id, label: x[language] }))} />
     <Button title={point ? c.shopPinChange : c.merchantPinSet} variant={point ? 'outline' : 'soft'} icon="storefront-outline" onPress={() => setPicking(true)} />
     <Field label={c.merchantPhone} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" />
     <Field label={c.merchantLicence} value={licence} onChangeText={setLicence} maxLength={60} />
@@ -159,6 +159,10 @@ function Apply({ onDone }: { onDone: () => void }) {
     <ErrorText>{error}</ErrorText>
     {/* After every field: it declares the licence and expiry, which must be on screen when it is pressed. */}
     <Button title={c.merchantApply} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={apply} />
-    {picking && <PinSheet title={c.merchantPinSet} start={point ?? centre} onClose={() => setPicking(false)} onConfirm={p => { setPoint(p); setPicking(false); }} />}
+    {picking && <PinSheet title={c.merchantPinSet} start={point ?? centre} onClose={() => setPicking(false)} onConfirm={p => {
+      setPicking(false);
+      if (servedCity(p) !== town) { setError(c.err_shop_town_closed); return; }
+      setPoint(p); setError('');
+    }} />}
   </Screen>;
 }

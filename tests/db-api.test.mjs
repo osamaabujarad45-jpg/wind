@@ -69,7 +69,9 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(44, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'account profiles migration 45 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(45, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 45 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'booking rejection migration 46 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(46, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 46 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });

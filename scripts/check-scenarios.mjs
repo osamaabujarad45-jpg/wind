@@ -294,6 +294,23 @@ try {
   process.env.WIND_DRIVER_PRESENCE = 'off'; // The SQLite pilot uses direct acceptance.
   await driverPage.reload();
 
+  stage = 'remove an unavailable saved address';
+  const legacyNote = 'Old delivery entrance';
+  const owner = (await call('/me', { token: customerToken })).user;
+  const legacyPlace = db.prepare("INSERT INTO saved_places(user_id,label,city,note,created_at) VALUES(?,'other','gaza',?,?)")
+    .run(owner.id, legacyNote, Date.now());
+  await customerPage.goto(base + '/book?service=parcel');
+  const inactivePlace = button(customerPage, legacyNote + ', ' + c.placeOutsideArea);
+  await inactivePlace.waitFor();
+  assert.equal(await inactivePlace.isDisabled(), true);
+  await button(customerPage, 'Tulkarm').waitFor();
+  const removedPlace = customerPage.waitForResponse(response => response.url().endsWith('/api/me/places/' + legacyPlace.lastInsertRowid)
+    && response.request().method() === 'DELETE');
+  await button(customerPage, c.forgetPlace + ': ' + legacyNote).click();
+  assert.equal((await removedPlace).status(), 200);
+  await inactivePlace.waitFor({ state: 'detached' });
+  pass('historic saved address is removable while booking still offers supported towns');
+
   stage = 'admin action errors on long lists';
   const subscriptionsPath = apiRoute('/api/admin/subscriptions'), subscriptionAction = apiRoute('/api/admin/subscriptions/918');
   const cashPath = apiRoute('/api/admin/cash'), cashAction = apiRoute('/api/admin/cash/remittance');

@@ -366,7 +366,7 @@
       "type": "table",
       "name": "order_command_rejections",
       "tableName": "order_command_rejections",
-      "sql": "CREATE TABLE order_command_rejections (\n  user_id INTEGER NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, payload_hash TEXT NOT NULL,\n  error TEXT NOT NULL CHECK (error IN ('priority_cutoff')), created_at INTEGER NOT NULL, PRIMARY KEY(user_id, request_id))"
+      "sql": "CREATE TABLE order_command_rejections (\n  user_id INTEGER NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, payload_hash TEXT NOT NULL,\n  error TEXT NOT NULL CHECK (error IN ('priority_cutoff','invalid_city','outside_area')), created_at INTEGER NOT NULL, PRIMARY KEY(user_id, request_id))"
     },
     {
       "type": "table",

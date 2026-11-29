@@ -1,7 +1,8 @@
-// The place index: instant, per-keystroke, Palestine-wide. Runs against the real data file, so a rebuild that loses a
+// The place index: instant, per-keystroke, limited to the service area. Runs against the real data file, so a rebuild that loses a
 // town shows up here.
 import assert from 'node:assert/strict';
 import { foldPlace, pinLabel, streetName, suggestPlaces } from '../server/domain/place-index.ts';
+import { city, servedCity } from '../src/model.ts';
 
 const tulkarm = { latitude: 32.3116, longitude: 35.0279 }, ramallah = { latitude: 31.9038, longitude: 35.2034 };
 assert.equal(foldPlace('أَريحا'), 'اريحا', 'hamza and vowel signs fold');
@@ -14,8 +15,19 @@ assert.ok(names('خضوري', tulkarm).some(n => n.includes('خضوري')), 'Kad
 assert.ok(names('ارتاح', tulkarm).length, 'a Tulkarm suburb, typed without hamza');
 assert.ok(names('المستشفى', tulkarm).length >= 3 || names('مستشفى', tulkarm).length >= 3, 'hospitals, with or without ال');
 
-for (const q of ['نابلس', 'جنين', 'الخليل', 'قلقيلية', 'طوباس', 'غزة', 'خان يونس', 'رفح', 'بيت لحم', 'رام الله'])
+for (const q of ['نابلس', 'جنين', 'الخليل', 'قلقيلية', 'طوباس', 'بيت لحم', 'رام الله'])
   assert.ok(names(q, null).some(n => n.includes(q)), `${q} is searchable`);
+for (const id of ['gaza', 'khan_younis', 'deir_albalah', 'rafah']) {
+  const town = city(id);
+  for (const lang of ['ar', 'en']) {
+    const hits = suggestPlaces(town[lang], lang, town);
+    assert.ok(hits.every(hit => servedCity(hit)), `${town[lang]} only returns hits in the service area`);
+    assert.ok(!hits.some(hit => hit.kind === 'town' && hit.name === town[lang]), `${town[lang]} is excluded as a town`);
+  }
+  assert.deepEqual(pinLabel(town, 'ar'), { name: '', detail: '' });
+}
+assert.ok(suggestPlaces('غزة', 'ar', ramallah).some(hit => hit.kind === 'street' && hit.name === 'غزة' && servedCity(hit) === 'ramallah'),
+  'an in-area street named Gaza still appears in Ramallah');
 
 // OSM spells the city "Albireh", one word; a village near Hebron is "al Bireh". Every common English spelling must find the
 // city first, from anywhere outside the Hebron hills (13 Nov handoff, Batch 5.2).
@@ -59,4 +71,4 @@ assert.equal(streetName(named, 'ar'), named);
 const started = performance.now();
 for (let i = 0; i < 20; i++) suggestPlaces('مستشفى الزكاة', 'ar', tulkarm);
 assert.ok((performance.now() - started) / 20 < 60, 'fast enough for every keystroke');
-console.log('Place index: Arabic folding, Palestine-wide towns, closest-first, Tulkarm places and pin labels passed');
+console.log('Place index: Arabic folding, service area, closest-first, Tulkarm places and pin labels passed');

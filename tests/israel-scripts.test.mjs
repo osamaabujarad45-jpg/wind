@@ -223,6 +223,27 @@ setInterval(() => {}, 1000);
 const active = () => readlinkSync(live);
 
 try {
+  // Exercise the full-provision preflight up to its first package operation in a temporary host layout.
+  const aptBoundary = provisionText.indexOf('\napt-get update -q');
+  assert.ok(aptBoundary > 0);
+  const preflight = join(root, 'provision-preflight.sh');
+  const caddyConfig = join(root, 'live.Caddyfile');
+  writeFileSync(join(root, 'Caddyfile'), '# candidate template\n');
+  writeFileSync(preflight, provisionText.slice(0, aptBoundary)
+    .replaceAll('/run/lock/wind-launch-cutover.lock', join(root, 'cutover.lock'))
+    .replaceAll('/etc/wind-ingress-hold', hold)
+    .replaceAll('/etc/caddy/Caddyfile', caddyConfig)
+    .replaceAll('/etc/caddy/wind-tls-alias', join(root, 'tls-alias')));
+  const provision = () => spawnSync('bash', [preflight, 'pilot.example.org'], { encoding: 'utf8' });
+  assert.equal(provision().status, 0, 'fresh host can provision');
+  writeFileSync(caddyConfig, 'pilot.example.org {\n    respond 503\n}\n');
+  assert.match(provision().stderr, /in maintenance/);
+  assert.match(readFileSync(caddyConfig, 'utf8'), /respond 503/);
+  writeFileSync(caddyConfig, 'pilot.example.org {\n    reverse_proxy 127.0.0.1:4000\n}\n');
+  writeFileSync(hold, 'recovery');
+  assert.match(provision().stderr, /Finish ingress recovery/);
+  unlinkSync(hold);
+  assert.equal(provision().status, 0, 'ordinary existing host can provision');
   freshDb(db); setUnits();
   for (const [file, args] of [[install, release()], [restore, [db]]]) {
     for (const assignment of ['WIND_DATABASE_URL=postgresql://invalid.invalid/db', 'DB_PATH=/data/other.db']) {
@@ -301,14 +322,35 @@ ${r.err}`);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['active', false]);
   first = active(); rmSync(join(first, 'MIGRATE')); // its later starts write nothing more
 
+  // An ordinary install must finish its commit tail after the operator's output reader disconnects.
+  setUnits();
+  rmSync(dryEnv, { force: true });
+  const disconnected = spawnSync('bash', ['-o', 'pipefail', '-c',
+    'bash "$@" | sed -n "/^checkpoint of the stopped database:/q"', 'reader', install, ...release()], { env: env({}), encoding: 'utf8' });
+  assert.equal(disconnected.status, 0, disconnected.stderr);
+  assert.notEqual(active(), first);
+  assert.deepEqual([unit('wind-api'), unit('caddy'), existsSync(hold)], ['active', 'active', false]);
+  first = active();
+
   // 2e. Caddy fails after the commit: the ready release stays, and the message gives the real Caddy and hold state.
   setUnits();
   r = run(install, release(), { FAKE_CADDY_FAIL: '1' });
   assert.equal(r.status, 1, r.err);
   assert.notEqual(active(), first, 'committed');
   assert.match(r.err, /Caddy did not start \(Caddy: inactive; hold \S+: absent\)/);
+  assert.equal(unit('wind-api'), 'active', 'ordinary install retains the committed API');
   first = active();
   assert.ok(r.calls.includes('systemctl stop wind-backup.timer') && r.calls.at(-1) === 'systemctl start wind-backup.timer', 'the backup timer is paused and restarted');
+
+  setUnits();
+  r = run(install, [...release(), '--quiesce-after-ready'], { FAKE_CADDY_FAIL: '1' });
+  assert.equal(r.status, 1, r.err);
+  assert.notEqual(active(), first);
+  const committedCheckpoint = /^checkpoint of the stopped database: (.+)$/m.exec(r.err)?.[1];
+  assert.ok(committedCheckpoint && existsSync(committedCheckpoint));
+  assert.ok(r.err.includes(`committed release: ${active()}; previous: ${first}; checkpoint: ${committedCheckpoint}\n`));
+  assert.deepEqual([unit('wind-api'), unit('caddy')], ['inactive', 'inactive'], 'cutover preserves the stopped database across a failed Caddy restart');
+  first = active();
 
   // 2f. A oneshot backup still running ("activating", which is-active does not report) is stopped before anything moves.
   setUnits(); writeFileSync(join(state, 'wind-backup.service'), 'activating\n');

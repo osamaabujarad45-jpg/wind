@@ -17,6 +17,7 @@ for (const good of ['32.3116, 35.0279', '32.3116 35.0279', '32.3116,35.0279', '�
 assert.deepEqual(parseSharedLocation('95.0, 35.0'), { error: 'out_of_range' });
 assert.deepEqual(parseSharedLocation('32.3, 185.0'), { error: 'out_of_range' });
 assert.deepEqual(parseSharedLocation('32.7940, 34.9896'), { error: 'outside_area' });
+assert.deepEqual(parseSharedLocation('31.5017, 34.4668'), { error: 'outside_area' });
 // Ordinary search text is not a location, and neither is a pair still being typed.
 for (const text of ['', '   ', 'Ramallah', 'بيت لحم', '12 34', '32.3, 35', '+972597127547', '849VCWC8+R']) assert.equal(parseSharedLocation(text), null, text);
 
@@ -94,6 +95,7 @@ assert.equal(parseSharedLocation('+972 59 712 7547'), null);
 // Town names match with spaces and hyphens dropped.
 assert.equal(parseSharedLocation(`${shortRamallah} Ram Allah`).source, 'plus_code');
 assert.deepEqual(parseSharedLocation(`${shortRamallah} Tel Aviv`), { error: 'short_plus_code' });
+assert.deepEqual(parseSharedLocation(`${shortRamallah} Gaza`), { error: 'outside_area' });
 assert.deepEqual(parseSharedLocation('FFFFFFFF+FF'), { error: 'bad_plus_code' });
 // Full codes served by the app: a point on the Tulkarm side, and one outside the area.
 assert.equal(parseSharedLocation(encodePlusCode(TULKARM)).source, 'plus_code');

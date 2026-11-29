@@ -10,11 +10,21 @@ const places = [
   { id: 2, label: 'work', city: 'nablus', note: 'Near Al-Najah gate' },
 ];
 
-// Every served town is in the corpus under both of its names.
+const excluded = new Set(['gaza', 'deir_albalah', 'khan_younis', 'rafah']);
+// Historical towns retain their labels, and only active towns appear in booking search.
 for (const item of cities) {
+  if (excluded.has(item.id)) {
+    assert.ok(item.ar && item.en);
+    const saved = [{ id: 3, label: 'other', city: item.id, note: 'Old landmark', point: item }];
+    for (const term of [item.en, item.ar, 'Old landmark']) assert.deepEqual(searchPlaces(term, saved, false).choices, []);
+    assert.deepEqual(placeAt(item), { error: 'outside' });
+    assert.deepEqual(mapChoices([{ ...item, name: item.en, detail: '' }]), []);
+    continue;
+  }
   assert.ok(searchPlaces(item.en).choices.some(c => c.key === `city:${item.id}`), `English: ${item.en}`);
   assert.ok(searchPlaces(item.ar).choices.some(c => c.key === `city:${item.id}`), `Arabic: ${item.ar}`);
 }
+assert.equal(cities.length, 16);
 assert.deepEqual(searchPlaces('طولكرم').choices.map(c => c.key), ['city:tulkarm']);
 // Arabic keyboard forms fold together: bare alef for hamza, ha for ta marbuta.
 assert.deepEqual(searchPlaces('اريحا').choices.map(c => c.key), ['city:jericho']);

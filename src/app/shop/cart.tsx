@@ -8,7 +8,7 @@ import { api, ApiError, errorCode, storage, useApi } from '../../api';
 import { apiSessionRevision, serverOffset } from '../../api-client';
 import { pendingOutcome } from '../../booking';
 import { basketIdentity, newShopCheckout, readShopCheckout, readShopDelivery, shopCheckoutBody, shopCheckoutKey, shopCheckoutLimits as limits, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
-import { city, goodsCapFor, isolate, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
+import { city, goodsCapFor, isServiceCity, isolate, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
 import { readHomeDestination, shopAddressForOrder } from '../../personal-services';
 import PinSheet from '../../pin-sheet';
 import { recoveryStorage } from '../../recovery-storage';
@@ -180,6 +180,10 @@ export default function ShopCart() {
     <Header title={c.shopCart} back />
     <Empty icon="basket-outline" title={c.shopCartEmpty} body={error || undefined} />
   </Screen>;
+  if (!isServiceCity(cart.city)) return <Screen footer={<Button title={c.shopBrowse} onPress={() => router.replace('/shop')} />}>
+    <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
+    <ErrorText>{c.err_shop_town_closed}</ErrorText>
+  </Screen>;
   const goods = cartGoods(cart);
   const short = Math.max(0, cart.minOrderAgorot - goods);
   const fees = cart.deliveryFeeAgorot + cart.serviceFeeAgorot;
@@ -302,7 +306,11 @@ export default function ShopCart() {
       </>}
     </View>
     {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city)} onClose={() => setPinSelection(null)}
-      onConfirm={p => { setDeliveryAddress({ point: p, note: pinAddress.note }); setPinSelection(null); }} />}
+      onConfirm={p => {
+        setPinSelection(null);
+        if (!servedCity(p)) { setError(townRule); return; }
+        setDeliveryAddress({ point: p, note: pinAddress.note }); setError('');
+      }} />}
   </Screen>;
 }
 

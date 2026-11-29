@@ -4,7 +4,7 @@
 // ponytail: a linear scan of about 27k rows per keystroke takes a few ms; add a token index if the corpus grows tenfold.
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { city, crowKm, servedCity, type Point } from '../../src/model.ts';
+import { city, crowKm, nearestCity, servedCity, withinCityRange, type Point } from '../../src/model.ts';
 
 type Register = (method: string, path: string, handler: (ctx: { user: { id: number }; query: URLSearchParams }) => Promise<unknown>) => unknown;
 type Guards = {
@@ -163,8 +163,8 @@ export function streetName(name: string, lang: Lang) {
 /** The neighbourhood or village around a point, and nothing more exact: what a driver may know before taking a job. */
 export function areaName(point: Point, lang: Lang) {
   const area = closest(nearby(index().areas, point, 3), point);
-  const served = servedCity(point);
-  return area && area.km < 2.5 ? label(area.item, lang) : served ? city(served)[lang] : '';
+  const town = nearestCity(point);
+  return area && area.km < 2.5 ? label(area.item, lang) : withinCityRange(town, point) ? city(town)[lang] : '';
 }
 
 export function registerPlaceIndexRoutes(route: Register, guards: Guards): void {

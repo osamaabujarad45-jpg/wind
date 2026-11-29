@@ -20,6 +20,11 @@ export const cities = [
 ] as const;
 
 export type CityId = typeof cities[number]['id'];
+// Keep all city IDs in the catalog for stored orders, places, and command recovery.
+const inactiveCities = new Set<CityId>(['gaza', 'deir_albalah', 'khan_younis', 'rafah']);
+export const serviceCities = cities.filter(item => !inactiveCities.has(item.id));
+export const isServiceCity = (id: unknown): id is CityId => serviceCities.some(item => item.id === id);
+
 export type Service = 'parcel' | 'ride' | 'freight' | 'shop';
 // A12: a parcel's delivery priority. Standard is the default and the historical wire; same_day changes identity, never price.
 export type ParcelPriority = 'standard' | 'same_day';
@@ -231,6 +236,7 @@ export type Order = {
   supportHasGoods?: boolean; // a returning order whose goods support took from this captain (admin and the captain only)
   driverTrackingEnded?: true; // the Captain is no longer carrying the return, even though the assignment is retained
   supportReturnRequired?: true; // only support can confirm office intake (admin only)
+  canSupportTakeover?: true; // the server lets this admin record support taking the goods now (in_transit, on_hold, shop at_pickup after handover)
   pickupPayReview?: { reason: ExceptionReason | typeof pickupRefusal | 'support_cancelled' | 'customer_cancelled' | 'partner_cancelled';
     rate: number; drivenKm: number | null; originKm?: number | null; currentKm?: number | null; suggestedCents?: number | null;
     originFixAt?: number | null; currentFixAt?: number | null;
@@ -287,9 +293,15 @@ export function nearestCity(point: Point): CityId {
 
 // ponytail: 20 km as the crow flies from a served city centre stands in for real service zones; the app and the API share the one bound.
 export const SERVICE_KM = 20;
+export const withinCityRange = (id: CityId, point: Point) => crowKm(city(id), point) <= SERVICE_KM;
 export function servedCity(point: Point): CityId | null {
   const near = nearestCity(point);
-  return crowKm(city(near), point) <= SERVICE_KM ? near : null;
+  return isServiceStop(near, point) ? near : null;
+}
+
+/** Pinned and unpinned stops for new bookings. Nearby cities may have overlapping pin bounds. */
+export function isServiceStop(id: CityId, point?: Point | null): boolean {
+  return isServiceCity(id) && (point == null || withinCityRange(id, point));
 }
 
 /** Straight-line km (haversine). */

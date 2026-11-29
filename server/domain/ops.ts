@@ -1,4 +1,5 @@
 import type { Persistence, Row } from '../db/persistence.ts';
+import { privateAdminEnabled } from './owner-control.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string; staff_role?: string | null };
@@ -86,6 +87,7 @@ export class Ops {
   }
   async requestApproval(actor: Actor, body: Row) {
     await this.gate(); actor = await staffActor(this.db, actor); needStaff(actor, this.fail, 'finance');
+    if (privateAdminEnabled()) this.fail(409, 'second_approver_required');
     if (typeof body.subjectType !== 'string' || !body.subjectType.trim() || typeof body.subjectId !== 'string' || !body.subjectId.trim() || !Number.isSafeInteger(body.amountMinor) || body.amountMinor <= 0 || typeof body.reason !== 'string' || body.reason.trim().length < 3) this.fail(400, 'invalid_input');
     return this.tx(async () => { const row = (await this.db.one("INSERT INTO financial_approvals(subject_type,subject_id,amount_minor,requested_by,status,reason,created_at) VALUES(?,?,?,?,'pending',?,?) RETURNING *", body.subjectType.trim(), body.subjectId.trim(), body.amountMinor, actor.id, body.reason.trim(), Date.now()))!; await this.audit(actor, 'request_approval', 'financial_approval', row.id, body.reason.trim()); return row; });
   }
