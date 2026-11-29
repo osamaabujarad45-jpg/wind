@@ -118,7 +118,7 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
             {d.orderContact && d.orderContact !== d.customerPhone && <Button title={`${c.call} · ${c.contact}`} trailing={ltr(d.orderContact)} icon="call-outline" variant="soft" size="sm" onPress={call(d.orderContact)} />}
             {d.driverPhone && <Button title={`${c.call} ${c.driver} · ${isolate(d.driverName ?? '')}`} trailing={ltr(d.driverPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.driverPhone)} />}
             {d.latitude != null && <Button title={c.openLocation} icon="location-outline" variant="ghost" size="sm"
-              onPress={() => { Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${d.latitude},${d.longitude}`).catch(() => undefined); }} />}
+              onPress={() => { Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${d.latitude},${d.longitude}`).catch(() => fail(c.err_maps_unavailable)); }} />}
             <Button title={ltr(orderCode(d.orderId))} variant="ghost" size="sm" icon="receipt-outline" onPress={() => router.push(`/order/${d.orderId}`)} />
           </AdminActions>
           <Field label={c.resolution} value={drafts[d.id] ?? ''} multiline maxLength={1000} disabled={busy !== null}

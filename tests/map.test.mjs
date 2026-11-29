@@ -401,7 +401,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   const androidMap = readFileSync(new URL('../src/route-map.android.tsx', import.meta.url), 'utf8'), mapPage = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   const sceneMap = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
   assert.ok(!androidMap.includes('accessible={!!label}') && sceneMap.includes('label={`${c.routeOnMap}'), 'the route label travels in the page update');
-  assert.ok(sceneMap.includes("${rtl ? '←' : '→'}"), 'the baseline route arrow follows the selected language direction');
+  assert.ok(sceneMap.includes('fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })') && !/[←→]/.test(sceneMap), 'the baseline route is described in words ("A to B"), never a spoken arrow');
   assert.ok(mapPage.includes('right: calc(var(--inset-right) + 10px)') && mapPage.includes('.maplibregl-ctrl-bottom-right { right: var(--inset-right)'), 'map controls clear a side sheet, or recenter is unreachable under it');
   const appleSource = readFileSync(new URL('../src/route-map.native.tsx', import.meta.url), 'utf8');
   assert.ok(appleSource.includes('!props.follow && stop') && appleSource.includes('fitBounds([driver, stop])') && appleSource.includes('fitToCoordinates(corners'), 'iOS frames the car with its next stop for anyone not driving');

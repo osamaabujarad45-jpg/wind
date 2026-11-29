@@ -584,7 +584,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
         admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open. */}
     {isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
-      {order.status === 'on_hold' && <Txt variant="title">{c.exceptionTitle}</Txt>}
+      <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
       <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
         onChangeText={reason => setDecision({ id, reason })} />
       {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>

@@ -1,5 +1,5 @@
 // Receipt for a finished order (requirement U7): what was moved, where, by whom, what it cost, and how it was handed over.
-import { Platform, Share, StyleSheet, View } from 'react-native';
+import { Platform, Share, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
 import { city, commissionOn, isolate, ltr, orderCode, type Order } from '../../model';
@@ -16,6 +16,8 @@ export default function Receipt() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { me } = useSession();
   const { c, language, money, err, rtl } = useCopy();
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale >= 1.6;
   const { time } = useFormat();
   const { data: order, error, reload } = useApi<Order>(`/orders/${id}`);
 
@@ -29,14 +31,13 @@ export default function Receipt() {
   const rate = me.plan === 'pro' ? me.settings.proCommission : me.settings.commission;
   const commission = order.commission ?? commissionOn(order.price, rate);
   const from = city(order.pickupCity)[language], to = city(order.dropoffCity)[language];
-  const arrow = rtl ? '←' : '→';
   const cash = receiptTotal(order); // promo discounts are paid by Wind; a shop order carries goods plus fees
 
   const lines: [string, string][] = [
     [c.receiptNo, ltr(orderCode(order.id))],
     [c.issued, time(order.updatedAt)],
     [c.service, `${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`], // same rule as OrderRow: only shared, the exception, is marked
-    [c.route, `${from} ${arrow} ${to}`],
+    [c.route, fill(c.routeFromTo, { from, to })], // words, not an arrow: the line is read aloud and shared as text
     [order.service === 'ride' ? c.passengers : c.size, order.service === 'ride' ? order.option : c[order.option as 'small']],
     ...(order.loadingHelp ? [[c.loadingHelp, c.yes] as [string, string]] : []),
     ...(order.driverName ? [[c.driver, `${rtl ? '\u200f' : '\u200e'}${isolate(order.driverName)}${order.driverVehicle ? ` · ${c[order.driverVehicle]}` : ''}${order.driverPlate ? ` · ${ltr(order.driverPlate)}` : ''}`] as [string, string]] : []),
@@ -68,9 +69,9 @@ export default function Receipt() {
           <View style={{ flexDirection: 'row' /* ltr: one centred badge, direction unused */ }}><Badge label={statusText(c, order)} status={order.status} /></View>
         </View>
         <View style={styles.tear} />
-        {lines.map(([label, value], i) => <Row key={i} gap={12} style={styles.line}>{/* two items can share a name (Sol R3-L2); the list is static */}
-          <Txt variant="caption" style={{ width: 104 }}>{label}</Txt>
-          <Txt variant="title" style={{ flex: 1, fontSize: 14 }}>{value}</Txt>
+        {lines.map(([label, value], i) => <Row key={i} gap={stacked ? 2 : 8} style={[styles.line, stacked && styles.lineStacked]}>{/* two items can share a name (Sol R3-L2); the list is static */}
+          <Txt variant="caption" style={stacked ? styles.stackedLabel : styles.label}>{label}</Txt>
+          <Txt variant="title" style={stacked ? styles.stackedValue : styles.value}>{value}</Txt>
         </Row>)}
         <View style={styles.tear} />
         <Row style={{ justifyContent: 'space-between', paddingTop: 14 }}>
@@ -100,5 +101,10 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   paper: { backgroundColor: palette.card, borderRadius: 22, padding: 20, borderWidth: 1, borderColor: palette.line, marginBottom: 16 },
   tear: { borderBottomWidth: 2, borderStyle: 'dashed', borderColor: palette.line, marginVertical: 4 },
   line: { paddingVertical: 9, alignItems: 'flex-start' },
+  lineStacked: { flexDirection: 'column', alignItems: 'stretch' }, // full width, so Arabic text sits at the right edge
+  label: { flexBasis: 104, flexShrink: 1, minWidth: 88 },
+  stackedLabel: { width: '100%' },
+  value: { flex: 1, fontSize: 14, lineHeight: 24 },
+  stackedValue: { fontSize: 14, lineHeight: 24 }, // no flex in a column: the value takes its own height under the label
   sub: { justifyContent: 'space-between', paddingTop: 8 },
 }));

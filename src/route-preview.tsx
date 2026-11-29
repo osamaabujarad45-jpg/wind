@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Point } from './model';
-import { maxScale, useCopy } from './ui';
+import { fill as fillIn, maxScale, useCopy } from './ui'; // `fill` is also this component's full-screen prop
 import { face } from './theme';
 import { themedStyles } from './theme-context';
 
@@ -65,7 +65,7 @@ export default function RoutePreview({ pickupTitle, dropoffTitle, fill, insets, 
     {/* The route is drawn inside what the app's chrome leaves uncovered: on a full-screen map, between the top bar and the sheet. */}
     <View style={[styles.drawing, uncovered]} onLayout={e => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
       accessible={labelled} accessibilityRole={labelled ? 'image' : undefined}
-      accessibilityLabel={labelled ? `${c.routeDiagram}: ${pickupTitle} ${rtl ? '←' : '→'} ${dropoffTitle}` : undefined}>
+      accessibilityLabel={labelled ? `${c.routeDiagram}: ${fillIn(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}` : undefined}>
       {w > 0 && h > 0 && <>
         <View style={[styles.line, { left: mid.x - len / 2, top: mid.y - 2, width: len, transform: [{ rotate: `${angle}rad` }] }]} />
         <View style={[styles.pickup, { left: a.x - 8, top: a.y - 8 }]} />

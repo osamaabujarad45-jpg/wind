@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15493,
+    "copyWords": 15537,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -56,8 +56,8 @@
       "reasons": 8
     },
     "src/app/admin/index.tsx": {
-      "explanations": 3,
-      "words": 76,
+      "explanations": 5,
+      "words": 115,
       "reasons": 0
     },
     "src/app/admin/merchants.tsx": {
@@ -171,8 +171,8 @@
       "reasons": 16
     },
     "src/app/profile.tsx": {
-      "explanations": 6,
-      "words": 121,
+      "explanations": 7,
+      "words": 129,
       "reasons": 7
     },
     "src/app/profiles.tsx": {
@@ -211,8 +211,8 @@
       "reasons": 0
     },
     "src/app/track/[token].tsx": {
-      "explanations": 4,
-      "words": 69,
+      "explanations": 3,
+      "words": 57,
       "reasons": 0
     },
     "src/app/welcome.tsx": {
@@ -251,8 +251,8 @@
       "reasons": 0
     },
     "src/driver-presence-card.tsx": {
-      "explanations": 11,
-      "words": 483,
+      "explanations": 12,
+      "words": 493,
       "reasons": 1
     },
     "src/driver-support-card.tsx": {

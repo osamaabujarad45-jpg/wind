@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BtAbp2exGHaIEsQLlgFHFtiDdV8dUIqdboW2a1lDBhU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5kPr6aPG/4cDHCGAdKgu/NOkGAs45Kv6svcgxdbGqGc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -239,7 +239,8 @@ const pinEl = document.getElementById('pin'), pinBase = document.getElementById(
 let ready = false, moved = false, pinDragged = false, marker, arrow, shown, frame, at, turned, lineAt = 0, haloAt = 0, userMarker, drawnMode = '';
 window.wind = update => {
   if (failed) return;
-  if (typeof update.label === 'string') { mapEl.setAttribute('role', 'img'); mapEl.setAttribute('aria-label', update.label); }
+  if ((update.mode ?? state.mode) === 'pin') { mapEl.removeAttribute('role'); mapEl.removeAttribute('aria-label'); }
+  else if (typeof update.label === 'string') { mapEl.setAttribute('role', 'img'); mapEl.setAttribute('aria-label', update.label); }
   const refit_ = 'insets' in update && JSON.stringify(update.insets) !== JSON.stringify(state.insets);
   const oldLabelTop = labelTop();
   Object.assign(state, update);

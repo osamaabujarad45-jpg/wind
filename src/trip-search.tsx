@@ -26,18 +26,22 @@ export const sharedMessage = { out_of_range: 'sharedLocationRange', outside_area
   bad_plus_code: 'sharedLocationBadCode', bad_link: 'sharedLocationNoLink' } as const satisfies Record<SharedLocationError, CopyKey>;
 
 // Without onPress the row is shown but cannot be chosen: a saved stop outside the served area keeps only its Remove control.
+// It is plain text then, not a dimmed disabled button: a 50% wash fell below AA contrast and still read as a control.
 function Row({ icon, title, detail, onPress, onForget }: { icon: IconName; title: string; detail?: string; onPress?: () => void; onForget?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row, align } = useCopy();
+  const label = detail ? `${title}, ${detail}` : title;
+  const content = <>
+    <Ionicons name={icon} size={iconSize.md} color={palette.secondary} />
+    <View style={{ flex: 1 }}>
+      <Txt variant="label" numberOfLines={2} style={{ textAlign: align, ...(!onPress && { color: palette.secondary }) }}>{isolate(title)}</Txt>
+      {!!detail && <Txt variant="caption" numberOfLines={2} style={{ textAlign: align }}>{isolate(detail)}</Txt>}
+    </View>
+  </>;
   return <View style={[styles.rowWrap, { flexDirection: row }]}>
-    <Press containerStyle={{ flex: 1 }} accessibilityLabel={detail ? `${title}, ${detail}` : title} onPress={onPress} disabled={!onPress} style={[styles.row, { flexDirection: row }]}>
-      <Ionicons name={icon} size={iconSize.md} color={palette.secondary} />
-      <View style={{ flex: 1 }}>
-        <Txt variant="label" numberOfLines={2} style={{ textAlign: align }}>{isolate(title)}</Txt>
-        {!!detail && <Txt variant="caption" numberOfLines={2} style={{ textAlign: align }}>{isolate(detail)}</Txt>}
-      </View>
-    </Press>
+    {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
+      : <View accessible accessibilityLabel={label} style={[styles.row, { flex: 1, flexDirection: row }]}>{content}</View>}
     {onForget && <IconButton icon="trash-outline" tone="muted" label={`${c.forgetPlace}: ${title}`} onPress={onForget} />}
   </View>;
 }

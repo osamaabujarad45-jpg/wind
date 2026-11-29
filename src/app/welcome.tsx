@@ -16,7 +16,8 @@ export default function Welcome() {
     <Row gap={12} style={styles.header}>
       <Logo size={36} decorative />
       <Txt variant="h2" style={{ flex: 1 }}>{c.brand}</Txt>
-      <Press accessibilityLabel={c.language} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} style={styles.language}>
+      {/* Written and spoken in the language it switches to, so a reader of that language finds it. */}
+      <Press accessibilityLabel={c.languageSwitch} accessibilityLanguage={language === 'ar' ? 'en' : 'ar'} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} style={styles.language}>
         <Txt variant="label">{c.language}</Txt>
       </Press>
     </Row>

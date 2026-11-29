@@ -185,7 +185,7 @@ export default function Auth() {
           <Logo size={40} decorative={mode === 'in' || mode === 'up'} />
           {(mode === 'in' || mode === 'up') && <Txt variant="display" header style={{ flexShrink: 1 }}>{c.brand}</Txt>}
         </Row>
-        <Press accessibilityLabel={c.language} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
+        <Press accessibilityLabel={c.languageSwitch} accessibilityLanguage={language === 'ar' ? 'en' : 'ar'} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
           style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}>
           <Txt variant="label" style={{ color: palette.olive }}>{c.language}</Txt>
         </Press>

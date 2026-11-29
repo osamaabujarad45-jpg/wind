@@ -287,9 +287,12 @@ export function Avatar({ name, size: s = 44, tone = 'forest' }: { name: string; 
 // ---------- controls ----------
 
 // Press feedback: 3% scale over 120ms on the UI thread.
-export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt }: {
+export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityHint, accessibilityLanguage, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt }: {
   children: React.ReactNode; onPress?: () => void; style?: StyleProp<ViewStyle>; containerStyle?: StyleProp<ViewStyle>; disabled?: boolean;
   accessibilityLabel?: string; accessibilityRole?: 'button' | 'link' | 'radio' | 'checkbox'; accessibilityState?: { checked?: boolean; busy?: boolean; expanded?: boolean };
+  accessibilityHint?: string; // read after the label on iOS and Android (the web has no equivalent and reads the text beside it)
+  /** BCP 47 tag of a label in another language than the screen (the language switch): iOS voices it, the web sets `lang`. */
+  accessibilityLanguage?: string;
   hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number }; // for controls drawn smaller than 44pt
   dim?: boolean; // false when the control draws its own disabled colours: a 50% wash turns white labels on forest into grey
   tilt?: boolean; // a tile that leans back in depth as it is pressed, like a key going down (home service tiles)
@@ -297,7 +300,9 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   const [pressed, setPressed] = useState(false);
   const still = useReducedMotion(); // reduced motion: the scale press only, no lean in depth
   const lean = tilt && !still;
+  const lang = Platform.OS === 'web' && accessibilityLanguage ? { lang: accessibilityLanguage } : {}; // react-native-web forwards `lang`
   return <Pressable style={containerStyle} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} hitSlop={hitSlop}
+    accessibilityHint={accessibilityHint} accessibilityLanguage={accessibilityLanguage} {...lang}
     aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} pressRetentionOffset={16}>
     <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
   </Pressable>;
@@ -324,7 +329,9 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   // Callers add a <Reason> under it saying why it waits.
   const off = !!disabled && !loading;
   const look = off ? { bg: palette.muted, fg: palette.secondary } : tone; // solid, never dashed: a dashed edge read as an empty drop zone
-  const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} onPress={onPress} disabled={disabled || loading} dim={false}
+  // The reason is also the hint, so focusing the dimmed button says why it waits. The line under it stays readable: VoiceOver and
+  // TalkBack users can turn hints off, and it has no live region, so it is heard again only by swiping on to it.
+  const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} accessibilityHint={off && reason ? reason : undefined} onPress={onPress} disabled={disabled || loading} dim={false}
     accessibilityState={{ busy: !!loading }} style={[styles.button, small && styles.buttonSmall, { backgroundColor: look.bg, flexDirection: row }, off ? styles.buttonOff : variant === 'outline' || variant === 'soft' ? styles.outline : variant === 'danger' && styles.dangerEdge,
       trailing ? { justifyContent: 'space-between' } : null]}>
     <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1 }}>

@@ -11,7 +11,8 @@ test('support takeover before a return is offered only where the server allows i
   const card = screen.match(/\{isAdmin && \(order\.status === 'on_hold' \|\| order\.status !== 'returning' && order\.canSupportTakeover\) && <Card tone="warn">([\s\S]*?)\n    <\/Card>\}/);
   assert.ok(card, 'the held card also opens for an eligible order in transit or at a shop pickup');
   const body = card[1];
-  assert.match(body, /\{order\.status === 'on_hold' && <Txt variant="title">\{c\.exceptionTitle\}<\/Txt>\}/, 'only a held order is titled a delivery problem');
+  assert.match(body, /<Txt variant="title" header>\{order\.status === 'on_hold' \? c\.exceptionTitle : c\.takeoverTitle\}<\/Txt>/,
+    'only a held order is titled a delivery problem; the takeover-only card still has a heading');
   assert.match(body, /\[\.\.\.\(order\.status === 'on_hold' \? \['reattempt', 'return'\] as const : \[\]\), \.\.\.\(order\.canSupportTakeover \? \['support_takeover'\] as const : \[\]\)\]/,
     'takeover is gated on the server flag alone, never on a local safety or status check');
   assert.match(body, /confirm\(action === 'support_takeover' \? c\.supportTakeoverHint : c\.resolveConfirm,/, 'the confirm says what the takeover starts');

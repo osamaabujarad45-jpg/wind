@@ -11,7 +11,7 @@ import { useReducedMotion } from './motion';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { mapReadyMs } from './runtime-config';
 import { Car } from './route-map.native';
-import { maxScale, useCopy } from './ui';
+import { fill, maxScale, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { face, palettes } from './theme';
 // Google draws its map in the day style whatever the app theme, so what is drawn on the map keeps the Day colours.
@@ -95,7 +95,7 @@ export default function RouteMap(props: RouteMapProps) {
       const { width, height } = event.nativeEvent.layout;
       setLayout(width > 0 && height > 0 ? [width, height].join('x') : '');
     }} ref={view} style={StyleSheet.absoluteFill} provider={PROVIDER_GOOGLE} initialRegion={region} pitchEnabled={false} rotateEnabled={false}
-    accessibilityLabel={`${c.routeOnMap}: ${pickupTitle} ${rtl ? '←' : '→'} ${dropoffTitle}${driver ? ` · ${driverTitle ?? ''}` : ''}`}
+    accessibilityLabel={`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}${driver ? ` · ${driverTitle ?? ''}` : ''}`}
     onMapLoaded={() => setReady(true)} onTouchStart={() => setMoved(true)} onPanDrag={() => setMoved(true)}
     // A pinch the native recogniser claims before React sees the touch still reports a gesture-driven region change.
     onRegionChangeStart={(_, details) => { if (details?.isGesture) setMoved(true); }}>

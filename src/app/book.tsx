@@ -719,7 +719,7 @@ function BookForm() {
         labels={step === 'trip' && routeChosen ? { pickup: pickupTitle, dropoff: dropoffTitle } : null}
         eta={step === 'trip' && routeChosen ? eta : null}
         label={step === 'pin' ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinSheetHint}` : routeChosen
-          ? [`${c.routeOnMap}: ${isolate(pickupTitle)} → ${isolate(dropoffTitle)}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
+          ? [`${c.routeOnMap}: ${fill(c.routeFromTo, { from: isolate(pickupTitle), to: isolate(dropoffTitle) })}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
         onMoving={() => { setPinMoving(true); setPinLabel(null); }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { setPinPoint(point); setPinMoving(false); }}
         onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); }} />

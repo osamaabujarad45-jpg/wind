@@ -26,6 +26,6 @@ export function MapPage({ config, height, fill, update, onCenter, onGesture, onM
     return () => window.removeEventListener('message', listener);
   }, []);
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
-    <iframe ref={frame} src={src} title="map" onError={fail} style={{ border: 0, width: '100%', height: '100%', display: 'block', background: config.theme === 'night' ? MAP_GROUND_NIGHT : MAP_GROUND }} />
+    <iframe ref={frame} src={src} title={String(config.accessibleTitle ?? 'map')} onError={fail} style={{ border: 0, width: '100%', height: '100%', display: 'block', background: config.theme === 'night' ? MAP_GROUND_NIGHT : MAP_GROUND }} />
   </View>;
 }

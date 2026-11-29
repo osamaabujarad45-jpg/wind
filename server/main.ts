@@ -3644,7 +3644,8 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     // A ride whose rider left without giving the trip code still ends, on the driver's word: the driver must not stay stuck
     // on it (a private ride takes the whole car). It is recorded and support is told, so the rider can be phoned (D-7).
     const expected = noCode ? null : next === 'completed' ? r.handover_code : r.return_code;
-    if (!noCode && ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures ?? 0) >= 5) fail(409, 'proof_locked');
+    // Five wrong codes lock the order for both paths: "the rider has no code" is not a way round the lock (SHIP-05, D-7).
+    if (((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures ?? 0) >= 5) fail(409, 'proof_locked');
     if (expected && latinDigits(String(body.code ?? '').trim()) !== expected) {
       (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
       (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
@@ -4613,6 +4614,11 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
     backupStale: backupStale(),
+    // D-7, SHIP-05, NFR-07: what an admin push would have said, kept here because production sends no admin push.
+    proofLocked: (await all(`SELECT p.order_id AS id FROM proof_attempts p JOIN orders o ON o.id = p.order_id
+      WHERE p.failures >= 5 AND o.status IN (${activeSql}) ORDER BY p.order_id DESC LIMIT 20`)).map(r => Number(r.id)),
+    ridesWithoutCode: (await all(`SELECT order_id AS id, created_at AS ended_at FROM security_events WHERE action = 'RIDE_ENDED_WITHOUT_CODE' AND created_at >= ?
+      ORDER BY created_at DESC LIMIT 20`, Date.now() - 7 * DAY)).map(r => ({ orderId: Number(r.id), at: Number(r.ended_at) })),
     ...(privateAdminEnabled() && { adminPushAvailable: false }),
     // DRV-17: block reviews past their 2 working days; their trip pay stays unposted until a second admin decides.
     ...(await blockReviewsAvailable() ? { blockReviewsOverdue: Number((await one('SELECT COUNT(*) n FROM courier_block_reviews WHERE decided_at IS NULL AND due_at < ?', Date.now()))!.n) } : {}),
