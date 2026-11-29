@@ -10,7 +10,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
 <!-- The script hash permits the map module in this file. tests/map-security.test.mjs checks the hash when the module changes. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-bk3T+dp50NLR5Q0HAJJdHkzlX7YmKYek4WYh38yR1Ig='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-133yWyDe+rrBtkd9AdKdIFGtBRokge//mocjackcprE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,"><!-- the WebView never shows a favicon; without this it downloads the 14 kB /favicon.ico on cold opens -->
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 <!-- Fetch every MapLibre module this page uses at parse time: otherwise each waits for the previous to download and run,
@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <style>
   :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; }
-  html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; }
+  html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; touch-action: none; overscroll-behavior: contain; user-select: none; }
   /* The pin's point sits at the centre of the map area the app's chrome leaves visible. */
   #pin { position: absolute; left: calc(50% + (var(--inset-left) - var(--inset-right)) / 2); top: calc(50% + (var(--inset-top) - var(--inset-bottom)) / 2); width: 44px; height: 44px;
     margin: -42px 0 0 -22px; pointer-events: none; transition: transform .16s ease-out; }
@@ -78,6 +78,7 @@ if (NIGHT) document.documentElement.classList?.add('night');
 // The live camera: the car is centred at street level (Uber keeps it in the middle, not zoomed in and out).
 const FOLLOW_ZOOM = 15;
 const validPoint = p => !!p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180;
+const validLine = line => Array.isArray(line) && line.length >= 2 && line.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? line : null;
 
 // Same helpers as src/map-math.ts (tests/map.test.mjs checks this copy against them).
 const rad = d => d * Math.PI / 180;
@@ -116,9 +117,10 @@ function turn(a, b, t) {
 function routeFramePoints({ pickup, dropoff, driver, focus, road, approach }) {
   const stops = focus === 'pickup' ? [pickup] : focus === 'dropoff' ? [dropoff] : [pickup, dropoff];
   const line = driver ? approach : road;
+  const safeLine = Array.isArray(line) && line.length > 0 && line.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? line : [];
   return [
     ...(driver ? [driver, ...stops] : [pickup, dropoff]),
-    ...(line ?? []).map(([longitude, latitude]) => ({ latitude, longitude })),
+    ...safeLine.map(([longitude, latitude]) => ({ latitude, longitude })),
   ];
 }
 // The local name is the last resort, and is dropped when it is Hebrew script: neither the Arabic nor the English
@@ -259,7 +261,8 @@ const fade = () => {
   const approach = map.getSource('approach');
   if (approach) {
     const line = state.approach && shown ? [[shown.longitude, shown.latitude], ...state.approach] : state.approach;
-    approach.setData(state.stale || !line?.length ? empty : { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
+    const safe = validLine(line);
+    approach.setData(state.stale || !safe ? empty : { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: safe } });
   }
 };
 
@@ -453,17 +456,19 @@ function draw(insetsChanged = false) {
     drawnLines = linesKey;
     for (const id of ['road', 'approach']) {
       const line = id === 'approach' && state.approach && shown ? [[shown.longitude, shown.latitude], ...state.approach] : state[id];
-      map.getSource(id).setData(line ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } } : empty);
+      const points = validLine(line);
+      map.getSource(id).setData(points ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } } : empty);
     }
   }
   // With a car on the road, the trip ahead steps back so the live line reads first.
   map.setPaintProperty('road', 'line-opacity', state.driver ? 0.3 : 1);
   map.setPaintProperty('road-casing', 'line-opacity', state.driver ? 0.3 : 1);
-  const closedKey = (state.closed ?? []).map(p => `${p.latitude},${p.longitude}`).join('|');
+  const closed = Array.isArray(state.closed) ? state.closed.filter(validPoint) : [];
+  const closedKey = closed.map(p => `${p.latitude},${p.longitude}`).join('|');
   if (closedKey !== drawnClosed) {
     drawnClosed = closedKey;
     closedMarkers.forEach(m => m.remove());
-    closedMarkers = (state.closed ?? []).map(p => new ml.Marker({ element: noEntry() }).setLngLat([p.longitude, p.latitude]).addTo(map));
+    closedMarkers = closed.map(p => new ml.Marker({ element: noEntry() }).setLngLat([p.longitude, p.latitude]).addTo(map));
   }
   drawStops();
   drawDriver();
@@ -504,7 +509,8 @@ function drawUser() {
 }
 function drawDriver() {
   const driver = !free() ? state.driver : null;
-  const target = driver ? (!state.stale && state.approach?.length ? onRoad(driver, state.approach) : { latitude: driver.latitude, longitude: driver.longitude }) : null;
+  const approachLine = validLine(state.approach);
+  const target = driver ? (!state.stale && approachLine ? onRoad(driver, approachLine) : { latitude: driver.latitude, longitude: driver.longitude }) : null;
   const key = driver ? `${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${state.focus},${state.insets.top},${state.insets.bottom},${state.insets.left},${state.insets.right}` : '';
   if (key === drawnDriver) return;
   drawnDriver = key;
@@ -551,9 +557,9 @@ function drawDriver() {
     marker?.setLngLat([p.longitude, p.latitude]);
     if (rotation !== null) marker?.setRotation(turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));
     shown = p;
-    if (state.approach?.length && !state.stale && (k >= 1 || t - lineAt > 100)) { // ~10 line redraws a second is smooth and cheap
+    if (approachLine && !state.stale && (k >= 1 || t - lineAt > 100)) { // ~10 line redraws a second is smooth and cheap
       lineAt = t;
-      map.getSource('approach').setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[p.longitude, p.latitude], ...state.approach] } });
+      map.getSource('approach').setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[p.longitude, p.latitude], ...approachLine] } });
     }
     // The halo belongs to the drawn car, not to the raw fix: it must not jump ahead of the marker.
     if (driver.accuracy != null && (k >= 1 || t - haloAt > 100)) {

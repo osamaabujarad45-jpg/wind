@@ -24,7 +24,8 @@ export function MapPage({ config, height, fill, update, onCenter, onGesture, onM
   // Not an accessible group: that would hide the page's own Recenter button. The page labels its map itself.
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     <WebView ref={view} source={{ uri }} style={{ flex: 1, backgroundColor: config.theme === 'night' ? MAP_GROUND_NIGHT : MAP_GROUND }} originWhitelist={['*']} textZoom={100}
-      setSupportMultipleWindows={false} overScrollMode="never" androidLayerType="hardware"
+      // Let MapLibre own drag, pinch, and directional swipes instead of WebView or a parent ScrollView.
+      scrollEnabled={false} nestedScrollEnabled={true} bounces={false} setSupportMultipleWindows={false} overScrollMode="never" androidLayerType="hardware"
       // Only our map page loads here; map credits and any other link open in the browser.
       onShouldStartLoadWithRequest={r => {
         if (r.url.split('#')[0] === PAGE) return true;

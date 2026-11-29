@@ -55,7 +55,8 @@ export function SceneMap(props: SceneMapProps) {
     padding: props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))) }; // markers clear of the edges without zooming a short map out
   const update = { mode, ...(center && { center, zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
     closed: closed ?? [], focus, stale: !!stale, follow: !!follow, user: dot, ...(insets && { insets }), labels: labels ?? null, eta: eta ?? null, ...(label && { label }),
-    ...(cars && { cars: cars.map(car => ({ latitude: car.latitude, longitude: car.longitude })) }) };
+    // Always send the collection so a later empty response removes markers from the page.
+    cars: (cars ?? []).map(car => ({ latitude: car.latitude, longitude: car.longitude })) };
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     {/* Never a blank box while the page loads over a slow connection. */}
     {drawn !== run && <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: ground }]} pointerEvents="none"
