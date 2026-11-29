@@ -61,7 +61,10 @@ try {
   assert.ok(Number.isSafeInteger(deadline) && orderRequest(command).commandExpiresAt === deadline, 'every attempt carries the same deadline');
   assert.deepEqual(pendingOutcome({ orderId: null }, command, deadline + 29_000), { state: 'unknown' }, 'a POST may still be in flight just after the deadline');
   assert.deepEqual(pendingOutcome({ orderId: null }, command, deadline + 31_000), { state: 'absent' });
-  assert.equal(pendingReleasable(pendingOutcome(null, command, deadline + 31_000)), true);
+  assert.equal(pendingReleasable(pendingOutcome({ orderId: null }, command, deadline + 31_000)), true);
+  for (const receipt of [null, {}, { orderId: 0 }, { orderId: null, rejection: 'unexpected' }]) {
+    assert.equal(pendingReleasable(pendingOutcome(receipt, command, deadline + 31_000)), false, 'unrecognized receipts stay unknown after the deadline');
+  }
   assert.deepEqual(pendingOutcome({ orderId: 701 }, command, deadline + 31_000), { state: 'present', orderId: 701 }, 'a receipt always wins');
   assert.deepEqual(pendingOutcome({ orderId: null }, {}, Number.MAX_SAFE_INTEGER), { state: 'unknown' }, 'records saved before deadlines existed stay unknown');
   assert.ok(bookSource.includes('/orders/commands/${encodeURIComponent(command.requestId)}'), 'recovery queries the exact command receipt');

@@ -58,6 +58,7 @@ const geocoder = createServer((req, res) => {
   ]));
   res.end(JSON.stringify([
     { lat: '31.9605', lon: '35.1830', name: 'جامعة بيرزيت', display_name: 'جامعة بيرزيت, بيرزيت', address: { road: '4566', village: 'بيرزيت', city: 'مجلس ماتي بنيامين الإقليمي', county: 'منطقة أ' } },
+    { lat: '31.5017', lon: '34.4668', name: 'غزة', display_name: 'غزة' },
     { lat: '32.0853', lon: '34.7818', name: 'Tel Aviv', display_name: 'Tel Aviv, Israel' },
     { lat: 'x', lon: '35.2', name: 'Broken', display_name: 'Broken' },
   ]));

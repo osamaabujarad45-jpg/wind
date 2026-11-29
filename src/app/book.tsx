@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey } from '../customer-location';
 import { HERE_PICKUP_MS, pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, CLOSED_MINUTES, isCity, isolate, isValidPhone, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CityId, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service } from '../model';
+import { city, CLOSED_MINUTES, isServiceCity, isServiceStop, isolate, isValidPhone, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CityId, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -47,10 +47,10 @@ function BookForm() {
   const [loadingHours, setLoadingHours] = useState(2);
   // a ride meets its passenger and drops them off: its place words differ from a parcel's
   const word = (k: 'pickupNote' | 'dropoffNote' | 'pickupOnMap' | 'dropoffOnMap') => service === 'ride' ? c[`${k}_ride` as const] : c[k];
-  const [pickupCity, setPickupCity] = useState<CityId>(isCity(params.from) ? params.from : 'ramallah');
-  const [dropoffCity, setDropoffCity] = useState<CityId>(isCity(params.to) ? params.to : 'nablus');
-  const [pickupChosen, setPickupChosen] = useState(isCity(params.from));
-  const [dropoffChosen, setDropoffChosen] = useState(isCity(params.to));
+  const [pickupCity, setPickupCity] = useState<CityId>(isServiceCity(params.from) ? params.from : 'ramallah');
+  const [dropoffCity, setDropoffCity] = useState<CityId>(isServiceCity(params.to) ? params.to : 'nablus');
+  const [pickupChosen, setPickupChosen] = useState(isServiceCity(params.from));
+  const [dropoffChosen, setDropoffChosen] = useState(isServiceCity(params.to));
   const routeChosen = pickupChosen && dropoffChosen;
   const [pickupPoint, setPickupPoint] = useState<Point | null>(null);
   const [gpsPoint, setGpsPoint] = useState<Point | null>(null); // the chip says "from your location" only while the GPS fix is the pickup
@@ -58,7 +58,7 @@ function BookForm() {
   useEffect(() => { pickupNow.current = { city: pickupCity, chosen: pickupChosen }; }, [pickupCity, pickupChosen]);
   const [dropoffPoint, setDropoffPoint] = useState<Point | null>(null);
   // One map from search to request: `search` covers it, `pin` moves it under a fixed pin, `trip` draws the route.
-  const [step, setStep] = useState<'search' | 'pin' | 'trip'>(isCity(params.from) && isCity(params.to) ? 'trip' : 'search');
+  const [step, setStep] = useState<'search' | 'pin' | 'trip'>(isServiceCity(params.from) && isServiceCity(params.to) ? 'trip' : 'search');
   const [field, setField] = useState<TripField>('dropoff');
   const [pinFor, setPinFor] = useState<TripField>('dropoff');
   const [pinCenter, setPinCenter] = useState<Point | null>(null); // where the camera is sent; a drag moves pinPoint only
@@ -88,7 +88,7 @@ function BookForm() {
   const [sheetPeek, setSheetPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const [pinPanel, setPinPanel] = useState(0);
-  const pickupTouched = useRef(isCity(params.from) || (!!params.again && params.keep !== 'dropoff')); // the customer chose: GPS must not move it
+  const pickupTouched = useRef(isServiceCity(params.from) || (!!params.again && params.keep !== 'dropoff')); // the customer chose: GPS must not move it
   const [locating, setLocating] = useState(false);
   const [pickupNote, setPickupNote] = useState('');
   const [dropoffNote, setDropoffNote] = useState('');
@@ -274,6 +274,7 @@ function BookForm() {
   }, []);
 
   const applyPlace = (which: TripField, place: TripPlace) => {
+    if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
@@ -347,7 +348,7 @@ function BookForm() {
     reading.current = true;
     setResolving(true);
     try {
-      const answer = pendingOutcome(await api<{ orderId: number | null }>(`/orders/commands/${encodeURIComponent(command.requestId)}`), command);
+      const answer = pendingOutcome(await api<unknown>(`/orders/commands/${encodeURIComponent(command.requestId)}`), command);
       const held = latest.current;
       // Only apply an answer about the attempt this screen still holds: a late reply must not act for another account.
       if (!current() || settled.current || held?.requestId !== command.requestId || held?.attemptedAt !== command.attemptedAt) return;
@@ -416,7 +417,11 @@ function BookForm() {
           return null;
         });
         if (!mounted) return;
-        if (old && params.keep === 'dropoff') {
+        const unsupportedPickup = old && params.keep !== 'dropoff' && !isServiceStop(old.pickupCity, old.pickupPoint);
+        const unsupportedDropoff = old && params.keep !== 'pickup' && !isServiceStop(old.dropoffCity, old.dropoffPoint);
+        if (unsupportedPickup || unsupportedDropoff) {
+          setError(homeDestination ? c.placeUnavailable : c.err_invalid_city);
+        } else if (old && params.keep === 'dropoff') {
           applyHomeDestination({ city: old.dropoffCity, note: old.dropoffNote ?? '', point: old.dropoffPoint ?? null });
         } else if (old && params.keep === 'pickup') { // send another (SPEC-send-another.md): pickup only, the next recipient is typed fresh
           const p = pickupForm(old);
@@ -437,20 +442,25 @@ function BookForm() {
       setReady(true);
     }).catch(() => { if (mounted) setError(c.bookingStorageError); });
     return () => { mounted = false; };
-  }, [accountId, savedKey, checkPending, c.bookingStorageError, c.orderAgainFailed, c.placeUnavailable, homeDestination, params.again, params.keep, params.saved, storageAttempt]);
+  }, [accountId, savedKey, checkPending, c.bookingStorageError, c.err_invalid_city, c.orderAgainFailed, c.placeUnavailable, homeDestination, params.again, params.keep, params.saved, storageAttempt]);
 
   // An unknown answer becomes a real absence at the command's deadline: check again then, so Edit and Discard unlock by themselves.
   const settlesAt = pending && outcome?.state === 'unknown' ? pendingSettlesAt(pending) : null;
-  // A check that fails at the deadline (offline) keeps trying every 15 s until the answer is no longer unknown.
+  // Legacy commands have no deadline and can settle only when a receipt appears.
   useEffect(() => {
-    if (!pending || settlesAt === null) return;
+    if (!pending || outcome?.state !== 'unknown') return;
+    const recheck = () => { if (!sending.current) void checkPending(pending); };
+    if (settlesAt === null) {
+      const again = setInterval(recheck, 15_000);
+      return () => clearInterval(again);
+    }
     let again: ReturnType<typeof setInterval> | undefined;
     const timer = setTimeout(() => {
-      void checkPending(pending);
-      again = setInterval(() => { void checkPending(pending); }, 15_000);
+      recheck();
+      again = setInterval(recheck, 15_000);
     }, Math.max(0, settlesAt - Date.now()) + 1_000);
     return () => { clearTimeout(timer); clearInterval(again); };
-  }, [pending, settlesAt, checkPending]);
+  }, [pending, outcome?.state, settlesAt, checkPending]);
 
   // Coming back to the app re-asks the read-only question, so an answer from before a commit is not kept forever.
   useEffect(() => {
@@ -607,10 +617,10 @@ function BookForm() {
         setError(confirmOffline ? '' : err(e));
         if (confirmOffline) setAskCaptainOffline(true);
         if (e.status && e.status < 500 && ![401, 408, 426, 429].includes(e.status) && errorCode(e) !== 'idempotency_conflict'
-          && (!retrying || errorCode(e) === 'priority_cutoff') && errorCode(e) !== 'booking_command_expired') { // a retry refused by the cutoff is terminal too
+          && (!retrying || errorCode(e) === 'priority_cutoff') && errorCode(e) !== 'booking_command_expired') {
           try { await storage.set(savedKey, null, true); if (!current()) return; latest.current = null; setPending(null); setOutcome(null); }
           catch { if (current()) setError(c.bookingStorageError); }
-        // Anything else may have committed (a retry refusal says nothing about an earlier POST): only the receipt and deadline settle it.
+        // A retry refusal alone says nothing about an earlier POST. Check the durable receipt.
         } else if (latest.current) void checkPending(latest.current);
       }
       if (!retrying && errorCode(e) === 'price_changed') { await refresh(); if (!current()) return; requote(); } // new tariff or road state: customer confirms again
@@ -635,7 +645,14 @@ function BookForm() {
       if (!current()) return;
       latest.current = null;
       setPending(null); setOutcome(null); setError('');
-      if (!edit) router.replace('/');
+      if (!edit) { router.replace('/'); return; }
+      const pickupAvailable = isServiceStop(pickupCity, pickupPoint);
+      const dropoffAvailable = isServiceStop(dropoffCity, dropoffPoint);
+      if (!pickupAvailable) { setPickupCity('ramallah'); setPickupChosen(false); setPickupPoint(null); setPickupNote(''); }
+      if (!dropoffAvailable) { setDropoffCity('nablus'); setDropoffChosen(false); setDropoffPoint(null); setDropoffNote(''); }
+      if (!pickupAvailable || !dropoffAvailable) {
+        setError(c.err_invalid_city); setField(pickupAvailable ? 'dropoff' : 'pickup'); setStep('search');
+      }
     } catch { if (current()) setError(c.bookingStorageError); }
   }
 

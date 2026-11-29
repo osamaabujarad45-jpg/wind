@@ -5,7 +5,7 @@ import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, errorCode } from './api';
-import { city, cities, isolate, servedCity, type CityId, type Places, type Point, type Service } from './model';
+import { city, isServiceStop, isolate, servedCity, serviceCities, type CityId, type Places, type Point, type Service } from './model';
 import { ServiceIcon } from './parts';
 import { searchPlaces, type MapHit } from './place-search';
 import { parseSharedLocation, type SharedLocationError } from './shared-location';
@@ -25,12 +25,13 @@ const kindIcons: Record<string, IconName> = { town: 'business-outline', area: 'm
 export const sharedMessage = { out_of_range: 'sharedLocationRange', outside_area: 'sharedLocationOutside', short_plus_code: 'sharedLocationShortCode',
   bad_plus_code: 'sharedLocationBadCode', bad_link: 'sharedLocationNoLink' } as const satisfies Record<SharedLocationError, CopyKey>;
 
-function Row({ icon, title, detail, onPress, onForget }: { icon: IconName; title: string; detail?: string; onPress: () => void; onForget?: () => void }) {
+// Without onPress the row is shown but cannot be chosen: a saved stop outside the served area keeps only its Remove control.
+function Row({ icon, title, detail, onPress, onForget }: { icon: IconName; title: string; detail?: string; onPress?: () => void; onForget?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row, align } = useCopy();
   return <View style={[styles.rowWrap, { flexDirection: row }]}>
-    <Press containerStyle={{ flex: 1 }} accessibilityLabel={detail ? `${title}, ${detail}` : title} onPress={onPress} style={[styles.row, { flexDirection: row }]}>
+    <Press containerStyle={{ flex: 1 }} accessibilityLabel={detail ? `${title}, ${detail}` : title} onPress={onPress} disabled={!onPress} style={[styles.row, { flexDirection: row }]}>
       <Ionicons name={icon} size={iconSize.md} color={palette.secondary} />
       <View style={{ flex: 1 }}>
         <Txt variant="label" numberOfLines={2} style={{ textAlign: align }}>{isolate(title)}</Txt>
@@ -63,7 +64,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     let live = true;
     const timer = setTimeout(() => {
       api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
-        .then(r => { if (live) setAnswer({ term, field, hits: r.hits }); })
+        .then(r => { if (live) setAnswer({ term, field, hits: r.hits.filter(hit => servedCity(hit)) }); })
         .catch(() => { if (live) setAnswer({ term, field, hits: [], failed: true }); });
     }, 120);
     return () => { live = false; clearTimeout(timer); };
@@ -87,7 +88,11 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const linked = link?.url === linkUrl ? link : null;
   const sharedPoint = shared && 'point' in shared ? shared.point : linked?.point && servedCity(linked.point) ? linked.point : null;
   const sharedError: SharedLocationError | null = shared && 'error' in shared ? shared.error : linked?.failed ? 'bad_link' : linked?.point && !servedCity(linked.point) ? 'outside_area' : null;
-  const saved = term ? searchPlaces(term, places.saved).choices.filter(p => p.saved) : [];
+  const savedStops = places.saved.filter(p => isServiceStop(p.city, p.point));
+  const saved = term ? searchPlaces(term, savedStops).choices.filter(p => p.saved) : [];
+  const recentStops = places.recent.filter(p => isServiceStop(p.city, p.point));
+  // A historic Gaza or out-of-area saved stop: listed only so it can be removed, never offered for a new booking.
+  const outsideStops = places.saved.filter(p => !isServiceStop(p.city, p.point));
   // Towns from the app's own list only when the server cannot answer, so search never comes up empty offline.
   const offlineTowns = term && shown?.failed ? searchPlaces(term).choices.filter(p => !p.saved) : [];
   // Dismiss before the step changes: once this field unmounts there is nothing left to blur, and the keyboard stays over the map pin's confirm button.
@@ -100,7 +105,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const searchWider = () => {
     setWider({ term, hits: null });
     api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
-      .then(r => setWider(w => w?.term === term ? { term, hits: r.hits } : w))
+      .then(r => setWider(w => w?.term === term ? { term, hits: r.hits.filter(hit => servedCity(hit)) } : w))
       .catch(e => setWider(w => w?.term === term ? { term, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w));
   };
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
@@ -143,10 +148,11 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
           onPress={() => { Keyboard.dismiss(); haptic.tap(); onMap(field, sharedPoint); }} />}
         {!!sharedError && <Txt variant="caption" style={{ marginVertical: 8, textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
         {!term && <>
-          {places.saved.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}
+          {savedStops.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}
             detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
-          {places.recent.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
-          {!places.saved.length && !places.recent.length && cities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
+          {outsideStops.map(p => <Row key={`x${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)} detail={c.placeOutsideArea} onForget={() => onForget(p.id)} />)}
+          {recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
+          {!savedStops.length && !recentStops.length && serviceCities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
         </>}
         {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
         {shown?.hits.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name} detail={hit.detail} onPress={() => pickHit(hit)} />)}

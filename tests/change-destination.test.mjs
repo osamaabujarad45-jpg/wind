@@ -47,6 +47,13 @@ try {
   order = await call(`/jobs/${order.id}/accept`, { token: driver.token, body: {} });
   assert.equal(order.price, 20);
   assert.equal(order.commission, 3);
+  assert.equal((await post(order.id, 'quote', customer.token, { city: 'rafah', note: 'Old service area' }, 400)).error, 'invalid_city');
+  const outdated = await post(order.id, 'quote', customer.token, { city: 'hebron', note: 'Queued before the service-area change' });
+  db.prepare("UPDATE destination_changes SET dropoff_city = 'gaza' WHERE id = ?").run(outdated.id);
+  assert.equal((await post(order.id, 'propose', customer.token, { id: outdated.id }, 400)).error, 'invalid_city');
+  db.prepare("UPDATE destination_changes SET state = 'pending' WHERE id = ?").run(outdated.id);
+  assert.equal((await post(order.id, 'decision', driver.token, { id: outdated.id, decision: 'accept' }, 400)).error, 'invalid_city');
+  await post(order.id, 'decision', driver.token, { id: outdated.id, decision: 'decline' });
   // Only a booking must have two spots: a trip under way may head back to where it started.
   const spot = { latitude: 31.905, longitude: 35.205 };
   const homeward = await call('/orders', { token: customer.token, body: { ...input, pickupPoint: spot, quotedPrice: quote(defaultSettings, input) } });
@@ -55,6 +62,8 @@ try {
   assert.equal(local.price, 10);
   const intercity = await post(homeward.id, 'quote', customer.token, { city: 'ramallah', note: 'Across town', point: city('bireh') });
   assert.equal(intercity.price, 20, 'the destination pin also has to be in the pickup city for the local fare');
+  db.prepare("UPDATE orders SET pickup_city = 'gaza', pickup_lat = NULL, pickup_lng = NULL WHERE id = ?").run(homeward.id);
+  assert.equal((await post(homeward.id, 'quote', customer.token, { city: 'ramallah', note: 'Available destination' })).city, 'ramallah');
   await call(`/orders/${homeward.id}/cancel`, { token: customer.token, body: {} });
   await call('/admin/settings', { token: admin.token, body: { parcelPrice: 34, commission: 0.3 } });
   const request = { city: 'hebron', note: 'New address', point: { latitude: 31.5326, longitude: 35.0998 } };

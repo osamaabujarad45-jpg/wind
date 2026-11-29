@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { isServiceStop } from '../src/model.ts';
 
 // Exercise the real booking callbacks with a GPS provider that replies after cancellation.
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -43,13 +44,16 @@ for (const enter of ['openPin', 'town']) {
     pickupLocation: next => { requestSignal = next; return new Promise(resolve => { reply = resolve; }); },
     pickupChosen: true, dropoffChosen: true, pickupPoint: null, dropoffPoint: null, here: null,
     pickupCity: 'ramallah', dropoffCity: 'nablus', previewFrom: { latitude: 31.9, longitude: 35.2 },
-    city: () => ({ latitude: 31.9, longitude: 35.2 }),
+    city: () => ({ latitude: 31.9, longitude: 35.2 }), isServiceStop,
+    setError(value) { assert.equal(value, 'Place unavailable'); }, c: { placeUnavailable: 'Place unavailable' },
     setLocating: value => { loading = value; }, setLocationError() {}, setPinFor() {}, setPinNote() {}, setPinTools() {},
     setPinCenter() {}, setPinPoint() {}, setPinLabel() {}, setStep: value => steps.push(value),
     setHere() {}, rememberHere: async () => {}, setPickupNote() {}, setField() {}, adoptFix() { adopted++; },
   };
   runInNewContext(locate + manual + '\nglobalThis.locate = locate; globalThis.openPin = openPin; globalThis.applyPlace = applyPlace;', pin);
   const locatingRequest = pin.locate();
+  pin.applyPlace('pickup', { city: 'gaza', point: null, note: 'Historic landmark' });
+  assert.equal(requestSignal.aborted, false, 'an unavailable saved place does not replace the pickup intent');
   if (enter === 'openPin') pin.openPin('pickup');
   else pin.applyPlace('pickup', { city: 'ramallah', point: null, note: 'Manual landmark' });
   assert.equal(requestSignal.aborted, true, `${enter}: entering manual placement cancels GPS before a drag`);

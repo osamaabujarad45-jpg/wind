@@ -3,7 +3,7 @@ import { durableProtocolAvailable } from './events.ts';
 import { randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import type { CityId, Order, Plan, Point, Role, Settings, User } from '../../src/model.ts';
-import { overCashCeiling } from '../../src/model.ts';
+import { isServiceCity, overCashCeiling } from '../../src/model.ts';
 import { codGoodsMinor } from './payments.ts';
 import { tariffSnapshotFor } from './quotes.ts';
 
@@ -17,7 +17,6 @@ export type DestinationDeps = {
   limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
   identityKey: (kind: string, value: string | number) => string;
   text: (value: unknown, max: number, required?: boolean) => string;
-  isCity: (value: unknown) => value is CityId;
   bookedPoint: (value: unknown, city: CityId) => Point | null;
   uuid: RegExp;
   db: Persistence;
@@ -70,9 +69,13 @@ export async function destinationAvailable(db: Persistence) {
   return !!(await db.one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'destination_changes'"));
 }
 export function registerDestinationRoutes(route: Register, deps: DestinationDeps) {
-  const { need, needActive, fail, limit, identityKey, text, isCity, bookedPoint, uuid, db, settings, tariffVersionFor,
+  const { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid, db, settings, tariffVersionFor,
     activePlan, safetyFree, queuePush, getOrder, recommend, restoredDiscount, commissionOn } = deps;
   const available = async () => { if (!(await destinationAvailable(db))) fail(409, 'destination_unavailable'); };
+  const checkStoredStop = (p: Row) => {
+    if (!isServiceCity(p.dropoff_city)) fail(400, 'invalid_city');
+    bookedPoint(p.dropoff_lat == null ? null : { latitude: p.dropoff_lat, longitude: p.dropoff_lng }, p.dropoff_city);
+  };
   // The HTTP envelope already owns a transaction on PostgreSQL — join it; SQLite keeps its short write transaction.
   const inTx = async (work: () => Promise<unknown>) => {
     if (db.inTransaction) return work();
@@ -88,7 +91,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
     const before = await db.one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', id, user.id) ?? fail(404, 'not_found');
     if (!destinationEligible(before)) fail(409, 'destination_unavailable');
     if (await pendingDestination(db, before)) fail(409, 'destination_pending');
-    if (!isCity(body.city)) fail(400, 'invalid_city');
+    if (!isServiceCity(body.city)) fail(400, 'invalid_city');
     const note = text(body.note, 200);
     const point = bookedPoint(body.point, body.city);
     if (body.city === before.dropoff_city && note === before.dropoff_note &&
@@ -131,6 +134,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       if (p.state === 'pending' && p.expires_at > Date.now() && p.original === destinationOriginal(r)) return getOrder(id, user);
       if (p.state !== 'quote' || p.expires_at <= Date.now()) fail(409, 'destination_expired');
       if (!destinationEligible(r) || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
+      checkStoredStop(p);
       if (await pendingDestination(db, r)) fail(409, 'destination_pending');
       if (tariffVersionFor(tariffSnapshotFor(await settings(), r.service)) !== p.tariff_version || await activePlan(user.id) !== p.customer_plan) fail(409, 'price_changed');
       await safetyFree(id);
@@ -152,6 +156,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       if (p.state !== 'pending' || p.expires_at <= Date.now()) fail(409, 'destination_expired');
       const r = await db.one(`SELECT * FROM orders WHERE id = ?${db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id) ?? fail(404, 'not_found');
       if (!destinationEligible(r) || r.driver_id !== user.id || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
+      if (desired === 'accepted') checkStoredStop(p);
       await safetyFree(id);
       const now = Date.now();
       let fareChange;

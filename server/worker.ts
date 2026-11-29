@@ -6,6 +6,7 @@ import { postgresSchemaVersion } from './db/postgres-schema.ts';
 import { encrypt, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, webPushKind } from './push.ts';
 import { durableProtocolAvailable, subscriptionKey } from './domain/events.ts';
 import { nativeSuppression, PUSH_KINDS, URGENT_KINDS } from './domain/native-push.ts';
+import { suppressAdminPush } from './domain/owner-control.ts';
 import { pushSubject } from './push.ts';
 import { Dispatch } from './domain/dispatch.ts';
 import { Eligibility } from './domain/eligibility.ts';
@@ -82,7 +83,7 @@ export class DurableWorker {
     if (!PUSH_KINDS.includes(kind)) throw new Error('invalid_notification');
     const user=await this.db.one(`SELECT * FROM users WHERE id=? AND (status='active'
       OR (status='pending' AND role='driver' AND ?='support_reply' AND ?='/support'))`,userId,kind,event.path ?? null);
-    if (!user) return;
+    if (!user || suppressAdminPush(user.role)) return;
     if (event.path?.startsWith('/admin') && user.role!=='admin') return;
     if (event.path?.startsWith('/driver') && user.role!=='driver') return;
     const ttl=kind==='job' ? 300 : kind==='offer' ? 600 : 3600;

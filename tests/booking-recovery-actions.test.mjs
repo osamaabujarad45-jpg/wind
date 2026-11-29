@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { newBooking, pendingOutcome, pendingSettlesAt, readBooking } from '../src/booking.ts';
+import { againForm, newBooking, orderRequest, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, readBooking } from '../src/booking.ts';
 import { noteServerDate } from '../src/api-clock.ts';
+import { isServiceStop, isValidPhone } from '../src/model.ts';
 
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const slice = (from, to) => {
@@ -14,19 +15,21 @@ const slice = (from, to) => {
 const restore = slice('  useEffect(() => {\n    let mounted = true;', 'storageAttempt]);');
 const retry = source.match(/^  const retryStorage = [^\n]+;/m)?.[0];
 const availability = slice('  async function retryAvailability() {', '  // Per-field problems');
+const reconcile = slice('  const checkPending = useCallback(', '  useEffect(() => {\n    let mounted = true;');
+const actions = slice('  async function submit() {', '  const located');
 
 // Screen readers hear the recovery state change (checking → until → absent) without moving focus (review 8 Nov).
 assert.match(source, /<View accessibilityLiveRegion="polite"><Txt variant="caption" style=\{\{ marginTop: 4 \}\}>\{resolving \? c\.bookingRecoveryChecking/, 'the recovery status line is a live region');
 
 // A refused retry leaves the answer unknown until the command's deadline; the card names that time and re-checks by itself.
 {
-  const command = newBooking({ service: 'parcel' }, 1_000_000);
+  const command = newBooking({ service: 'parcel' });
   const settles = pendingSettlesAt(command);
-  assert.equal(pendingOutcome(null, command, settles - 1).state, 'unknown', 'still unknown just before the settle time');
-  assert.equal(pendingOutcome(null, command, settles + 1).state, 'absent', 'a real absence just after it');
+  assert.equal(pendingOutcome({ orderId: null }, command, settles - 1).state, 'unknown', 'still unknown just before the settle time');
+  assert.equal(pendingOutcome({ orderId: null }, command, settles + 1).state, 'absent', 'a real absence just after it');
   assert.equal(pendingSettlesAt({}), null, 'a command without a deadline never claims a time');
   assert.match(source, /\}, Math\.max\(0, settlesAt - Date\.now\(\)\) \+ 1_000\)/, 'the screen re-checks at the deadline');
-  assert.match(source, /again = setInterval\(\(\) => \{ void checkPending\(pending\); \}, 15_000\)/, 'and keeps re-checking while the answer stays unknown');
+  assert.match(source, /again = setInterval\(recheck, 15_000\)/, 'and keeps re-checking while the answer stays unknown');
   assert.match(source, /clearTimeout\(timer\); clearInterval\(again\);/, 'both timers stop with the screen');
   // A skewed device clock: the deadline is server time, the timer runs on the device.
   noteServerDate(new Date(Date.now() + 60_000).toUTCString(), Date.now());
@@ -37,24 +40,42 @@ assert.match(source, /<View accessibilityLiveRegion="polite"><Txt variant="capti
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const pending = newBooking({ service: 'parcel', option: 'small', pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: null,
   pickupNote: 'Gate', dropoffNote: 'Door', contact: '0599123456', detail: 'Box', loadingHelp: false, shared: false, quotedPrice: 20 });
-const settle = async () => { for (let n = 0; n < 8; n++) await Promise.resolve(); };
+const legacy = { requestId: pending.requestId, payload: { ...pending.payload, dropoffCity: 'gaza', pricing: 'smart' } };
+const settle = async () => { for (let n = 0; n < 16; n++) await Promise.resolve(); };
+class ApiError extends Error { constructor(status, code) { super(code); this.status = status; } }
 
 function screen(saved = null, params = { again: '42' }, homeDestination = null) {
-  const state = { ready: false, copyFailed: false, error: '', refreshingAvailability: false, attempts: 0, copies: 0, checks: 0, quotes: 0, applied: [] };
+  const state = { ready: false, copyFailed: false, error: '', refreshingAvailability: false, attempts: 0, copies: 0, checks: 0, quotes: 0,
+    applied: [], navigated: [], posted: [], outcome: null, pending: null };
   let effect, held, heldStorage, failCopy = true, failRefresh = false;
+  let receipt = { orderId: null };
+  let old = { id: 42, ...pending.payload, pickupPoint: null, dropoffPoint: null };
+  let post = async () => ({ id: 42 });
   const context = {
-    readBooking, readHomeDestination: () => null, accountId: 1, savedKey: 'booking.1', params, homeDestination,
+    readBooking, pendingOutcome, orderRequest, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
+    readHomeDestination: () => null, accountId: 1, savedKey: 'booking.1', params, homeDestination,
     copied: { current: null }, latest: { current: null }, pickupTouched: { current: false },
     placesRequest: { current: Promise.resolve({ saved: [{ id: 3, city: 'nablus', note: 'Saved gate' }] }) },
     applyHomeDestination: place => { state.applied.push(place.note); },
     useEffect: fn => { effect = fn; },
-    storage: { get: async () => { if (heldStorage) await heldStorage; return saved; }, set: async () => {} },
-    api: async () => { state.copies++; if (failCopy) throw new Error('network'); return { id: 42 }; },
-    againForm: () => ({ contact: '' }), pickupForm: () => ({}), freightDraftFromScope: () => ({}),
-    checkPending: async () => { state.checks++; },
-    c: { orderAgainFailed: 'copy failed', bookingStorageError: 'storage failed', placeUnavailable: 'place unavailable' }, err: error => error.message,
-    get pending() { return saved ? pending : null; },
+    useCallback: fn => fn, apiSessionRevision: () => 0, reading: { current: false }, settled: { current: false },
+    storage: { get: async () => { if (heldStorage) await heldStorage; return saved; }, set: async (_key, value) => { saved = value; } },
+    api: async (path, body) => {
+      if (path === '/orders') { state.posted.push(body); return post(); }
+      if (path.startsWith('/orders/commands/')) { state.checks++; return receipt; }
+      state.copies++;
+      if (failCopy) throw new Error('network');
+      return old;
+    },
+    router: { replace: path => { state.navigated.push(path); } },
+    againForm, pickupForm, freightDraftFromScope: () => ({}),
+    c: { orderAgainFailed: 'copy failed', bookingStorageError: 'storage failed', placeUnavailable: 'place unavailable',
+      err_invalid_city: 'invalid city', bookingOfflineSaved: 'saved offline' }, err: error => error.message,
+    get pending() { return state.pending; },
+    get releasable() { return pendingReleasable(state.outcome); },
     busy: false, sending: { current: false }, alive: { current: true },
+    submitBlocked: false, fixMarked: { current: false }, haptic: { tap() {}, error() {}, success() {} },
+    setOutcome: value => { state.outcome = value; }, setResolving: () => {}, setBusy: () => {}, setSheetOpen: () => {}, setInvalid: () => {},
     get refreshingAvailability() { return state.refreshingAvailability; },
     refresh: async report => { assert.equal(report, true); if (held) await held; if (failRefresh) throw new Error('offline'); },
     requote: () => { state.quotes++; },
@@ -62,9 +83,16 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     setRefreshingAvailability: value => { state.refreshingAvailability = value; }, setStorageAttempt: fn => { state.attempts = fn(state.attempts); },
   };
   for (const name of ['Pending', 'Service', 'PickupCity', 'DropoffCity', 'PickupChosen', 'DropoffChosen', 'Step', 'PickupPoint', 'DropoffPoint',
-    'PickupNote', 'DropoffNote', 'Contact', 'Detail', 'Option', 'LoadingHelp', 'Freight', 'LoadingHours', 'RecipientName', 'RecipientPhone', 'When', 'Slot', 'SameFrom', 'CopiedFrom']) context[`set${name}`] = () => {};
-  runInNewContext(compile(`${retry}\n${availability}\nglobalThis.retry = retryStorage; globalThis.availability = retryAvailability;\n${restore}`), context);
-  return { state, context, mount: () => effect(), allowCopy: () => { failCopy = false; }, failRefresh: () => { failRefresh = true; }, hold: promise => { held = promise; }, holdStorage: promise => { heldStorage = promise; }, discardStorage: () => { saved = null; } };
+    'PickupNote', 'DropoffNote', 'Contact', 'Detail', 'Option', 'LoadingHelp', 'Freight', 'LoadingHours', 'RecipientName', 'RecipientPhone', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
+    const key = name[0].toLowerCase() + name.slice(1);
+    if (name !== 'Pending') Object.defineProperty(context, key, { get: () => state[key] });
+    context[`set${name}`] = value => { state[key] = value; };
+  }
+  runInNewContext(compile(`${reconcile}\n${actions}\n${retry}\n${availability}
+    Object.assign(globalThis, { retry: retryStorage, availability: retryAvailability, submit, release, checkPending });\n${restore}`), context);
+  return { state, context, mount: () => effect(), allowCopy: (record = old) => { failCopy = false; old = record; },
+    failRefresh: () => { failRefresh = true; }, hold: promise => { held = promise; }, holdStorage: promise => { heldStorage = promise; },
+    discardStorage: () => { saved = null; }, saved: () => saved, receipt: value => { receipt = value; }, post: handler => { post = handler; } };
 }
 
 let releaseStorage;
@@ -107,9 +135,55 @@ missing.mount(); await settle();
 assert.deepEqual(missing.state.applied, [], 'a missing shortcut cannot apply later, after the search becomes editable');
 
 const recent = screen(null, { again: '42', keep: 'dropoff' }, '42:dropoff');
+recent.allowCopy({ id: 42, ...legacy.payload });
 recent.mount(); await settle();
 assert.equal(recent.state.error, 'place unavailable');
-assert.equal(recent.state.copyFailed, false, 'a missing recent destination offers manual entry instead of a useless retry');
+assert.equal(recent.state.copyFailed, false, 'an excluded recent destination offers manual entry');
+assert.deepEqual(recent.state.applied, []);
+
+const recentSupported = screen(null, { again: '42', keep: 'dropoff' }, '42:dropoff');
+recentSupported.allowCopy(); recentSupported.mount(); await settle();
+assert.deepEqual(recentSupported.state.applied, ['Door'], 'a supported recent destination still carries over');
+
+for (const edit of [true, false]) {
+  const excluded = screen(JSON.stringify(legacy), {});
+  excluded.mount(); await settle();
+  assert.equal(excluded.state.outcome.state, 'unknown', 'an older server’s missing receipt leaves the legacy command frozen');
+  excluded.post(async () => { throw new ApiError(400, 'invalid_city'); });
+  await excluded.context.submit(); await settle();
+  assert.equal(excluded.state.outcome.state, 'unknown', 'the POST error alone cannot settle an earlier attempt');
+  await excluded.context.release(edit);
+  assert.ok(excluded.saved(), 'Edit and Discard wait for authoritative absence');
+  excluded.post(async () => {
+    excluded.receipt({ orderId: null, rejection: 'invalid_city' });
+    throw new ApiError(undefined, 'network');
+  });
+  await excluded.context.submit(); await settle();
+  assert.equal(excluded.state.outcome.state, 'absent', 'the confirmed rejection unlocks after a lost response');
+  assert.deepEqual(excluded.state.posted, [orderRequest(legacy), orderRequest(legacy)], 'each retry preserves the legacy wire payload');
+  await excluded.context.release(edit);
+  assert.equal(excluded.saved(), null);
+  if (edit) {
+    assert.equal(excluded.state.pickupCity, 'ramallah');
+    assert.equal(excluded.state.pickupChosen, true);
+    assert.equal(excluded.state.dropoffChosen, false);
+    assert.equal(excluded.state.field, 'dropoff');
+    assert.equal(excluded.state.step, 'search');
+  } else assert.deepEqual(excluded.state.navigated, ['/']);
+}
+
+const known = screen(JSON.stringify(legacy), {});
+known.receipt({ orderId: 81 }); known.mount(); await settle();
+assert.deepEqual(known.state.navigated, ['/order/81'], 'a historical Gaza command still recovers its committed order');
+assert.equal(known.saved(), null);
+assert.deepEqual(known.state.posted, []);
+
+const ordinary = screen(JSON.stringify(pending), {});
+ordinary.mount(); await settle();
+await ordinary.context.submit();
+assert.deepEqual(ordinary.state.posted, [orderRequest(pending)]);
+assert.deepEqual(ordinary.state.navigated, ['/order/42']);
+assert.equal(ordinary.saved(), null);
 
 const unavailable = screen(); unavailable.failRefresh(); await unavailable.context.availability();
 assert.equal(unavailable.state.error, 'offline', 'explicit Retry makes network failure visible');
@@ -121,4 +195,4 @@ assert.equal(switched.state.quotes, 0, 'a late refresh cannot change the unmount
 assert.match(source, /onRetry=\{[^\n]*copyFailed[^\n]*retryStorage/);
 assert.match(source, /copyFailed && !pending/);
 assert.match(source, /onPress=\{retryAvailability\}/);
-console.log('Booking copy and availability Retry preserve pending precedence and report explicit failures');
+console.log('Booking recovery, copy and availability checks passed');

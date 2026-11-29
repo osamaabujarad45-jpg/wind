@@ -207,4 +207,5 @@ test('An order-ID shortcut restores only this account’s usable Shop delivery',
   assert.equal(shopAddressForOrder(order, 4), null);
   assert.equal(shopAddressForOrder(undefined, 3), null);
   assert.equal(shopAddressForOrder({ ...order, status: 'cancelled' }, 3), null);
+  assert.equal(shopAddressForOrder({ ...order, dropoffCity: 'gaza', dropoffPoint: { latitude: 31.5017, longitude: 34.4668 } }, 3), null);
 });

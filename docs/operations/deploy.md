@@ -33,6 +33,7 @@ its data is backed up and those installs are rebuilt.
     when that address changes.
   - SSH: `ssh -i ~/.ssh/wind-vm-prod-1121 windadmin@20.217.202.98`.
 - **Runtime:** `sudo bash infra/vm-israel/provision.sh <host> <backup-account> [tls-alias]` (idempotent; the Caddyfile is validated before it replaces the working one).
+  - Copy `infra/vm-israel/Caddyfile` beside `provision.sh`. For the production admin listener and the owner's Windows launcher, follow [Wind Control cutover and recovery](wind-control.md).
   - With no third argument, provisioning keeps the saved TLS alias. Pass an explicit empty third argument to remove the alias from Caddy.
   - Node 24.22.3 (checksum-verified) in `/opt/node`. On an existing VM, `sudo bash provision.sh --node-only` stages and verifies the pinned runtime, then acquires the database lock for the switch. It prints the previous runtime's location before the switch. The running API adopts the new runtime on its next restart. Verify the backup marker, API readiness and running binary version after rollout.
   - If a host crash leaves `/opt/node` missing, confirm the recovery path printed by the upgrade and restore it while holding the same locks. Run `sudo flock -x /opt/.wind-node-runtime.lock flock -x /data mv -T -- /opt/wind-node-previous.<suffix>/node /opt/node`. Verify `/opt/node/bin/node -v` and the API readiness endpoint before continuing the release.
@@ -305,7 +306,7 @@ The backend stays on the VM. Firebase delivers closed-app Android alerts in prod
     - Sign-out removed the customer's token, and the next sign-in registered the captain's.
   - Still open: the app's own support-reply push, which was not exercised.
 - QA accounts, all made with the operator CLI on the host: `server/main.ts enroll <phone> <customer|driver|admin> "<name>" --phone-verified [vehicle, drivers only, default car]`, with the password piped on stdin and run as the service with `sudo systemd-run --pipe --wait --collect -p User=wind -p EnvironmentFile=/etc/wind-api.env -p 'Environment=NODE_ENV=production DB_PATH=/data/wind.db' -p WorkingDirectory=/opt/windapi /opt/node/bin/node server/main.ts enroll …`. A driver still needs admin approval.
-  - `Wind QA operator` (admin, user 6) stays active as the working admin login. The older stored admin credential was rejected on 26 November.
+  - `Wind QA operator` (admin, user 6) was used for operator QA before Wind Control. The [Wind Control cutover](wind-control.md) restricts production administration to the owner's account, user 1.
   - `Wind QA captain` (user 7) and `Push Test (Wind QA)` (user 5) were blocked right after the trip on 26 November; blocking removed their push tokens.
   - Order 4 left the usual ₪3 commission on the QA captain's cash ledger.
   - The credentials are in the operator's private store.
@@ -411,7 +412,7 @@ WIND_POSTGRES_STAGING=1 WIND_DATABASE_URL='postgresql://…?sslmode=verify-full'
   npm run db:migrate:staging -- --confirm
 ```
 
-`scripts/migrate-postgres.mjs` refuses loopback URLs, any URL option beyond a single `sslmode=verify-full`, and a missing `--confirm`. It creates `wp16_staging` and applies the required migrations under `MIGRATION_LOCK`. It verifies the migration ledger before reporting success. `/api/ready` must then return `ok: true`, `backend: postgres`, and schema 45 or later, with all required migrations through 45 present. Migration 24 was skipped. Migration 44 adds the email proof and cleanup tables. Migration 45 prepares account profiles and session modes. The operator-run script initializes staging. Use the separately reviewed importer for a legacy-data cutover.
+`scripts/migrate-postgres.mjs` refuses loopback URLs, any URL option beyond a single `sslmode=verify-full`, and a missing `--confirm`. It creates `wp16_staging` and applies the required migrations under `MIGRATION_LOCK`. It verifies the migration ledger before reporting success. `/api/ready` must then return `ok: true`, `backend: postgres`, and schema 46 or later, with all required migrations through 46 present. Migration 24 was skipped. Migration 44 adds the email proof and cleanup tables. Migration 45 prepares account profiles and session modes. Migration 46 preserves terminal service-area refusals for old booking commands. The operator-run script initializes staging. Use the separately reviewed importer for a legacy-data cutover.
 
 `server/migrate.ts` separately restricts its import CLI to test mode, loopback and an isolated schema. Its `--freeze-writes` holds the SQLite lock only while taking the snapshot, releasing it before import. Production needs a reviewed importer and a continuously enforced freeze of every SQLite writer.
 

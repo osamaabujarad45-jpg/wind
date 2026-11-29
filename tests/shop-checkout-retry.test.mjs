@@ -50,7 +50,7 @@ const modules = {
       return { data: selectedOrder, error: selectedError, reload: () => { selectionReloads.push(path); } };
     },
     api: async (path, body) => {
-      if (path.startsWith('/orders/commands/')) return { orderId: receiptOrderId };
+      if (path.startsWith('/orders/commands/')) return { orderId: receiptOrderId ?? null };
       if (path === '/shop/merchants/1') return { merchant: latestMerchant, items: [] };
       assert.equal(path, '/orders');
       posts.push(JSON.parse(JSON.stringify(body)));

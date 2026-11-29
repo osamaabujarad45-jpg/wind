@@ -177,7 +177,7 @@ try {
     const id = requested.subscription.id;
     await forbidden(`/admin/subscriptions/${id}`, { action: decision });
     await call(`/admin/subscriptions/${id}`, { token: admin.token, body: { action: decision } });
-    audit('SUBSCRIPTION_DECIDED', admin, { subscriptionId: id, decision });
+    audit('SUBSCRIPTION_DECIDED', admin, { subscriptionId: id, decision, ...(decision === 'activate' && { tender: 'cash', amount: requested.subscription.price }) });
   }
 
   await forbidden('/admin/settings', { parcelPrice: 25 });

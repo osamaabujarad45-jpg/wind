@@ -581,19 +581,24 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {isAdmin && ['searching', 'assigned', 'at_pickup'].includes(order.status) && <AdminAssign order={order} busy={!!busy} act={act} />}
 
-    {isAdmin && order.status === 'on_hold' && <Card tone="warn">
-      <Txt variant="title">{c.exceptionTitle}</Txt>
+    {/* Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
+        admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open. */}
+    {isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
+      {order.status === 'on_hold' && <Txt variant="title">{c.exceptionTitle}</Txt>}
       <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
         onChangeText={reason => setDecision({ id, reason })} />
-      {suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
+      {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
         {fill(c.suggestedNext, { a: suggested === 'return' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : c.reattempt })}</Txt>}
       <View style={{ gap: 8 }}>
-        {(['reattempt', 'return'] as const).map(action => <Button key={action} title={action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender}
-          variant={action === (suggested ?? 'reattempt') ? 'primary' : 'outline'} icon={action === 'reattempt' ? 'refresh-outline' : 'return-up-back-outline'}
-          loading={busy === action} disabled={!!busy || decisionReason.trim().length < 5 || (action === 'reattempt' && order.reattemptAllowed === false)}
-          reason={action === 'reattempt' && order.reattemptAllowed === false ? c.err_reattempt_limit : busy ? c.wait_busy : c.reason_min5}
-          onPress={() => confirm(c.resolveConfirm, () => act(action, `/admin/orders/${order.id}/resolve`,
-            { action, reason: decisionReason.trim() }, () => setDecision({ id, reason: '' })), action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender, c.no)} />)}
+        {([...(order.status === 'on_hold' ? ['reattempt', 'return'] as const : []), ...(order.canSupportTakeover ? ['support_takeover'] as const : [])]).map(action => {
+          const title = action === 'support_takeover' ? c.supportTakeover : action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender;
+          return <Button key={action} title={title} variant={action === (suggested ?? 'reattempt') ? 'primary' : 'outline'}
+            icon={action === 'support_takeover' ? 'hand-left-outline' : action === 'reattempt' ? 'refresh-outline' : 'return-up-back-outline'}
+            loading={busy === action} disabled={!!busy || decisionReason.trim().length < 5 || (action === 'reattempt' && order.reattemptAllowed === false)}
+            reason={action === 'reattempt' && order.reattemptAllowed === false ? c.err_reattempt_limit : busy ? c.wait_busy : c.reason_min5}
+            onPress={() => confirm(action === 'support_takeover' ? c.supportTakeoverHint : c.resolveConfirm, () => act(action, `/admin/orders/${order.id}/resolve`,
+              { action, reason: decisionReason.trim() }, () => setDecision({ id, reason: '' })), title, c.no)} />;
+        })}
       </View>
     </Card>}
 

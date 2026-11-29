@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fixture } from './eligibility-support.mjs';
 import { NON_LEGACY_TABLES } from '../server/migrate.ts';
 import { Ledger } from '../server/domain/ledger.ts';
+import { Ops } from '../server/domain/ops.ts';
 import { Payments, FakePaymentsProvider } from '../server/domain/payments.ts';
 const f = await fixture('ops');
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -33,7 +34,15 @@ try {
   await assert.rejects(f.db.run('DELETE FROM staff_actions WHERE target_id=?',String(normal.id)));
   await f.call(`/support/cases/${normal.id}/resolve`,{token:support.token,body:{purpose:'case resolution'}});
   await f.call('/admin/approvals',{token:support.token,body:{subjectType:'refund',subjectId:'test',amountMinor:100,reason:'review requested'},expect:403});
-  const approval=await f.call('/admin/approvals',{token:finance.token,body:{subjectType:'refund',subjectId:'test',amountMinor:100,reason:'review requested'}});
+  const request = {subjectType:'refund',subjectId:'test',amountMinor:100,reason:'review requested'};
+  const ops = new Ops(f.db,fail);
+  const before = await f.db.one('SELECT COUNT(*) AS n FROM financial_approvals');
+  process.env.WIND_CONTROL_OWNER_ID = String(f.admin.user.id);
+  try {
+    await assert.rejects(ops.requestApproval(f.admin.user,request), { status:409, message:'second_approver_required' });
+    assert.deepEqual(await f.db.one('SELECT COUNT(*) AS n FROM financial_approvals'), before);
+  } finally { delete process.env.WIND_CONTROL_OWNER_ID; }
+  const approval=await f.call('/admin/approvals',{token:finance.token,body:request});
   assert.equal((await f.call(`/admin/approvals/${approval.id}/decide`,{token:finance.token,body:{decision:'approved',purpose:'review decision'},expect:409})).error,'second_approver_required');
   assert.equal((await f.call(`/admin/approvals/${approval.id}/decide`,{token:f.admin.token,body:{decision:'approved',purpose:'review decision'}})).status,'approved');
   await f.call('/admin/staff-actions',{token:support.token,expect:403});

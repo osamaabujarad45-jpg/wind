@@ -1,11 +1,13 @@
 // Phase 2 authorization matrix (route × role, demotion, blocked session, cross-party isolation) and design-token guard.
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultSettings, quote } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 import { checkRouteInventory } from './support/route-inventory.mjs';
+import { adminRequestAllowed } from '../server/domain/owner-control.ts';
 
 const root = new URL('../', import.meta.url);
 const installed = JSON.parse(readFileSync(new URL('docs/implementation/contracts/endpoints.json', root), 'utf8'));
@@ -51,6 +53,54 @@ try {
   await promote('0599810008');
   demotedAdmin.token = (await call('/auth/login', { body: { phone: '0599810008', password: 'Matrix_Password_2026' } })).token;
   assert.equal((await call('/admin/routing', { token: demotedAdmin.token })).provider, 'osrm');
+  // Both admins already have sessions when the pilot restricts administration to the owner's PC.
+  const privateHeaders = { Host: '127.0.0.1:4142', 'X-Wind-Control': 'owner-pc' };
+  const ownerId = String(admin.user.id);
+  // Native HTTP preserves the private Host supplied by the test proxy. Fetch replaces Host.
+  const proxyRequest = (path, headers, body) => new Promise((resolve, reject) => {
+    const req = request(base + path, { method: body ? 'POST' : 'GET', headers }, res => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { raw += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(raw) }));
+    });
+    req.on('error', reject);
+    req.end(body && JSON.stringify(body));
+  });
+  const controlLogin = (phone, headers) => proxyRequest('/auth/login', { 'Content-Type': 'application/json', ...headers },
+    { phone, password: 'Matrix_Password_2026' });
+  const controlCash = (token, headers) => proxyRequest('/admin/cash', { ...headers, Authorization: 'Bearer ' + token });
+  process.env.WIND_CONTROL_OWNER_ID = ownerId;
+  try {
+    assert.equal((await controlLogin('0599810001', {})).status, 403);
+    assert.equal((await controlLogin('0599810001', privateHeaders)).status, 200);
+    assert.equal((await controlLogin('0599810008', privateHeaders)).status, 403);
+    assert.equal((await controlCash(admin.token, {})).status, 401);
+    assert.equal((await controlCash(admin.token, { Host: privateHeaders.Host })).status, 401);
+    assert.equal((await controlCash(admin.token, { 'X-Wind-Control': 'owner-pc' })).status, 401);
+    assert.equal((await controlCash(demotedAdmin.token, privateHeaders)).status, 401);
+    assert.equal((await controlCash(admin.token, privateHeaders)).status, 200);
+    const stats = await proxyRequest('/admin/stats', { ...privateHeaders, Authorization: 'Bearer ' + admin.token });
+    assert.equal(stats.status, 200);
+    assert.equal(stats.data.adminPushAvailable, false);
+    db.prepare("UPDATE users SET status='pending' WHERE id=?").run(admin.user.id);
+    try {
+      assert.equal((await controlLogin('0599810001', privateHeaders)).status, 403);
+      assert.equal((await controlCash(admin.token, privateHeaders)).status, 401);
+    } finally { db.prepare("UPDATE users SET status='active' WHERE id=?").run(admin.user.id); }
+    assert.equal((await call('/me', { token: customer.token })).user.id, customer.user.id);
+    const request = { socket: { remoteAddress: '127.0.0.1' }, headers: { host: privateHeaders.Host, 'x-wind-control': 'owner-pc' } };
+    assert.equal(adminRequestAllowed(admin.user.id, 'admin', { ...request, socket: { remoteAddress: '192.0.2.3' } }, 'active'), false);
+    process.env.NODE_ENV = 'production';
+    for (const invalid of [undefined, '', '0', '01', 'any']) {
+      if (invalid === undefined) delete process.env.WIND_CONTROL_OWNER_ID;
+      else process.env.WIND_CONTROL_OWNER_ID = invalid;
+      assert.equal(adminRequestAllowed(admin.user.id, 'admin', request, 'active'), false);
+    }
+  } finally {
+    process.env.NODE_ENV = 'test';
+    delete process.env.WIND_CONTROL_OWNER_ID;
+  }
   // Demote staff role directly and verify bearer session loses admin authority on the very next request.
   db.prepare("UPDATE users SET role = 'customer' WHERE id = ?").run(demotedAdmin.user.id);
 

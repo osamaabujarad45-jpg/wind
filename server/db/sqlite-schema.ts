@@ -4,6 +4,10 @@ import { initializeSqliteAccountProfiles } from './account-profiles.ts';
 import { merchantsTable, sqliteShopSchema } from './sqlite-shop.ts';
 type Row = Record<string, any>;
 
+const bookingRejectionsTable = `CREATE TABLE IF NOT EXISTS order_command_rejections (
+  user_id INTEGER NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
+  error TEXT NOT NULL CHECK (error IN ('priority_cutoff','invalid_city','outside_area')), created_at INTEGER NOT NULL, PRIMARY KEY(user_id, request_id));`;
+
 export function initializeSqlite(db: DatabaseSync) {
 // A write that cannot take the lock waits a quarter of a second, then fails with a retryable 503. A long wait would
 // block the event loop (one connection, synchronous SQLite) and freeze every other request behind it.
@@ -46,10 +50,7 @@ CREATE TABLE IF NOT EXISTS order_releases (
 CREATE TABLE IF NOT EXISTS order_commands (
   user_id INTEGER NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
   order_id INTEGER NOT NULL REFERENCES orders(id), PRIMARY KEY(user_id, request_id));
--- A12: a durable terminal refusal for a booking key, so a retry cannot succeed once the clock or the cap changes.
-CREATE TABLE IF NOT EXISTS order_command_rejections (
-  user_id INTEGER NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
-  error TEXT NOT NULL CHECK (error IN ('priority_cutoff')), created_at INTEGER NOT NULL, PRIMARY KEY(user_id, request_id));
+${bookingRejectionsTable}
 CREATE TABLE IF NOT EXISTS order_actions (
   user_id INTEGER NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
   order_id INTEGER NOT NULL REFERENCES orders(id), http_status INTEGER NOT NULL, error TEXT,
@@ -246,6 +247,14 @@ CREATE TABLE IF NOT EXISTS road_restrictions (
   feasibility TEXT NOT NULL CHECK (feasibility IN ('feasible','infeasible','uncertain')), reasons TEXT NOT NULL, disclosures TEXT NOT NULL, lines TEXT NOT NULL,
   itinerary_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, consumed_at INTEGER, consumed_order_id INTEGER REFERENCES orders(id));
 `);
+// Widen the receipt constraint in place. Older APIs can still read refusals and write priority cutoffs.
+if (!String(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'order_command_rejections'").get()!.sql).includes("'invalid_city'")) {
+  db.exec('ALTER TABLE order_command_rejections RENAME TO legacy_order_command_rejections');
+  db.exec(bookingRejectionsTable);
+  db.exec(`INSERT INTO order_command_rejections (user_id, request_id, payload_hash, error, created_at)
+    SELECT user_id, request_id, payload_hash, error, created_at FROM legacy_order_command_rejections;
+    DROP TABLE legacy_order_command_rejections;`);
+}
 // A12, additive: existing orders and quotes read as standard, and user_version stays 3 for older builds.
 for (const table of ['orders', 'quotes'])
   if (!(db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).some(r => r.name === 'priority'))

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request as httpRequest } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { crowKm, defaultSettings, quote } from '../src/model.ts';
+import { city, crowKm, defaultSettings, quote } from '../src/model.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-'));
 process.env.DB_PATH = join(dir, 'test.db');
@@ -90,6 +90,25 @@ try {
   await call(`/orders/${duplicate[0].id}/cancel`, { token: customer.token, body: {} });
   // T20: identity is optional; a client without requestId keeps per-call creation until a transition is agreed.
   const fresh = { ...orderInput, quotedPrice: quote(defaultSettings, orderInput) };
+  const historicalCities = ['gaza', 'deir_albalah', 'khan_younis', 'rafah'];
+  for (const historicalCity of historicalCities) {
+    for (const field of ['pickupCity', 'dropoffCity']) {
+      const body = { ...fresh, [field]: historicalCity };
+      assert.equal((await call('/price', { token: customer.token, body, expect: 400 })).error, 'invalid_city');
+      assert.equal((await call('/orders', { token: customer.token, body, expect: 400 })).error, 'invalid_city');
+    }
+  }
+  assert.equal((await call('/orders', { token: customer.token, body: { ...fresh, pickupPoint: city('gaza') }, expect: 400 })).error, 'outside_area');
+  const oldInput = { ...fresh, dropoffCity: 'rafah', pricing: 'smart' };
+  const oldHash = createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(oldInput).sort().map(key => [key, oldInput[key]])))).digest('hex');
+  const oldRequestId = randomUUID();
+  db.prepare("UPDATE orders SET dropoff_city = 'rafah' WHERE id = ?").run(duplicate[0].id);
+  db.prepare('INSERT INTO order_commands (user_id, request_id, payload_hash, order_id) VALUES (?, ?, ?, ?)')
+    .run(customer.user.id, oldRequestId, oldHash, duplicate[0].id);
+  const replay = await call('/orders', { token: customer.token, body: { ...oldInput, requestId: oldRequestId } });
+  assert.equal(replay.id, duplicate[0].id);
+  assert.equal(replay.dropoffCity, 'rafah');
+  assert.equal((await call('/orders', { token: customer.token, body: { ...oldInput, requestId: randomUUID() }, expect: 400 })).error, 'invalid_city');
   const plain = await Promise.all([call('/orders', { token: customer.token, body: fresh }), call('/orders', { token: customer.token, body: fresh })]);
   assert.notEqual(plain[0].id, plain[1].id);
   for (const extra of plain) await call(`/orders/${extra.id}/cancel`, { token: customer.token, body: {} });
@@ -112,10 +131,22 @@ try {
   // Souqna's server can book once and safely retry; the partner key never grants access to ordinary orders.
   const partnerKey = process.env.SOUQ_PARTNER_KEY;
   await call('/partner/config', { expect: 401 });
-  assert.equal((await call('/partner/config', { partnerKey })).cities.find(c => c.id === 'tulkarm').ar, 'طولكرم');
+  const partnerCities = (await call('/partner/config', { partnerKey })).cities;
+  assert.equal(partnerCities.find(c => c.id === 'tulkarm').ar, 'طولكرم');
+  assert.equal(partnerCities.length, 12);
+  assert.ok(historicalCities.every(id => !partnerCities.some(c => c.id === id)));
   const delivery = { ...orderInput, externalRef: 'listing:buyer:request', pickupContact: '0599000001',
     quotedPrice: (await call('/partner/quotes', { partnerKey, body: orderInput })).price };
   const partnerOrder = await call('/partner/orders', { partnerKey, body: delivery });
+  const historicalDelivery = { ...delivery, externalRef: 'historic:listing', pickupCity: 'gaza' };
+  assert.equal((await call('/partner/quotes', { partnerKey, body: historicalDelivery, expect: 400 })).error, 'invalid_input');
+  assert.equal((await call('/partner/orders', { partnerKey, body: historicalDelivery, expect: 400 })).error, 'invalid_city');
+  const oldPartnerOrder = await call('/partner/orders', { partnerKey, body: { ...historicalDelivery, pickupCity: 'ramallah' } });
+  db.prepare("UPDATE orders SET pickup_city = 'gaza' WHERE id = ?").run(oldPartnerOrder.id);
+  db.prepare('UPDATE partner_orders SET payload_hash = ? WHERE external_ref = ?')
+    .run(createHash('sha256').update(JSON.stringify(historicalDelivery)).digest('hex'), historicalDelivery.externalRef);
+  assert.equal((await call('/partner/orders', { partnerKey, body: historicalDelivery })).pickupCity, 'gaza');
+  await call(`/partner/orders/${oldPartnerOrder.id}/cancel`, { partnerKey, body: {} });
   db.prepare('UPDATE partner_orders SET payload_hash = ? WHERE external_ref = ?').run(createHash('sha256').update(JSON.stringify(delivery)).digest('hex'), delivery.externalRef);
   assert.equal((await call('/partner/orders', { partnerKey, body: delivery })).id, partnerOrder.id); // exact pre-upgrade replay migrates safely
   assert.equal(partnerOrder.pickupContact, '0599000001');

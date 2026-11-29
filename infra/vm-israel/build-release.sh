@@ -44,7 +44,9 @@ kill "$(cat /tmp/wind-release-dry.pid)" 2>/dev/null || true; sleep 1; rm -f "$DB
 [ $ok -eq 1 ] || { echo "dry run did not become ready"; tail -30 /tmp/wind-release-dry.log; exit 1; }
 echo "dry run ready: $(cat /tmp/wind-release-ready.json) web=$web"
 [ "$web" = 200 ] || { echo "web root did not answer 200"; exit 1; }
-tar -C "$STAGE" -czf "$OUT/wind-$LABEL.tar.gz" windapi
+# Installation takes root ownership. The service must still traverse the tree and read
+# the runtime and web bundle when the builder used a private umask.
+tar --mode='u+rwX,go+rX,go-w' -C "$STAGE" -czf "$OUT/wind-$LABEL.tar.gz" windapi
 ( cd "$OUT" && sha256sum "wind-$LABEL.tar.gz" > "wind-$LABEL.tar.gz.sha256" && cat "wind-$LABEL.tar.gz.sha256" )
 rm -rf "$STAGE" dist api-runtime
 echo "release $OUT/wind-$LABEL.tar.gz for https://$API_HOST"

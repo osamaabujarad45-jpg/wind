@@ -48,6 +48,8 @@ fi
 
 HOST=${1:?public host name, e.g. 20.217.202.98.sslip.io}
 BACKUP_ACCOUNT=${2:-}   # private Azure Blob account for the off-host backup copy (deploy.md)
+CADDY_TEMPLATE=$(dirname -- "$0")/Caddyfile
+[ -r "$CADDY_TEMPLATE" ] || { echo "copy the vm-israel/Caddyfile alongside provision.sh" >&2; exit 1; }
 TLS_ALIAS_FILE=/etc/caddy/wind-tls-alias
 TLS_ALIAS=${3:-}
 if [ "$#" -lt 3 ] && [ -f "$TLS_ALIAS_FILE" ]; then
@@ -58,6 +60,16 @@ for name in "$HOST" "$TLS_ALIAS"; do
 done
 # Azure's storage account naming rule, checked before the name is written anywhere (Sol recheck L5).
 [ -z "$BACKUP_ACCOUNT" ] || [[ "$BACKUP_ACCOUNT" =~ ^[a-z0-9]{3,24}$ ]] || { echo "invalid storage account name: $BACKUP_ACCOUNT" >&2; exit 1; }
+# Full provisioning reloads Caddy. Respect the cutover lock and any persisted recovery state before changing the host.
+exec 7>/run/lock/wind-launch-cutover.lock
+flock -n 7 || { echo "Wind cutover is running" >&2; exit 1; }
+if [ -e /etc/wind-ingress-hold ] || [ -L /etc/wind-ingress-hold ]; then
+  echo "Finish ingress recovery before provisioning" >&2; exit 1
+fi
+if [ -e /etc/caddy/Caddyfile ] || [ -L /etc/caddy/Caddyfile ]; then
+  awk '/^[[:space:]]*respond[[:space:]]+503([[:space:]]|$)/ { maintenance=1 } END { if (maintenance) exit 1 }' /etc/caddy/Caddyfile ||
+    { echo "Cannot reprovision while Caddy is in maintenance or its configuration is unreadable" >&2; exit 1; }
+fi
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -q
@@ -180,23 +192,12 @@ fi
 install -d -m 755 /srv/wind-public /srv/wind-public/download
 # Validated before it replaces the working configuration; a bad one leaves Caddy as it was (Sol ops review 21 Nov).
 CADDY_NEW=$(mktemp /etc/caddy/Caddyfile.new.XXXXXX)
-cat > "$CADDY_NEW" <<EOF
-$HOST${TLS_ALIAS:+, $TLS_ALIAS} {
-  encode zstd gzip
-  handle /download/* {
-    root * /srv/wind-public
-    header Cache-Control "no-cache"
-    header X-Content-Type-Options nosniff
-    @apk path *.apk
-    header @apk >Content-Type application/vnd.android.package-archive
-    header @apk Content-Disposition "attachment; filename=wind.apk"
-    file_server
-  }
-  handle {
-    reverse_proxy 127.0.0.1:4000
-  }
-}
-EOF
+# Preserve the current Wind Control cutover phase. The runbook enables the private listener after the API is ready.
+caddy_edits=(-e "s/^__WIND_PUBLIC_SITES__ /$HOST${TLS_ALIAS:+, $TLS_ALIAS} /")
+if ! grep -Fxq '# Wind Control private listener' /etc/caddy/Caddyfile 2>/dev/null; then
+  caddy_edits+=(-e '/^# Wind Control private listener$/,$d')
+fi
+sed "${caddy_edits[@]}" "$CADDY_TEMPLATE" > "$CADDY_NEW"
 chmod 644 "$CADDY_NEW"
 caddy validate --adapter caddyfile --config "$CADDY_NEW" >/dev/null || { echo "invalid Caddyfile; the current one is kept" >&2; rm -f "$CADDY_NEW"; exit 1; }
 # Save the validated alias for reprovisioning. An explicit empty third argument clears it.

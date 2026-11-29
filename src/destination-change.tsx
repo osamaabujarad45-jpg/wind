@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { api } from './api';
 import { deadlineSeconds } from './api-clock';
-import { cities, city, servedCity, type CityId, type DestinationChange, type Order, type Point } from './model';
+import { city, isServiceCity, servedCity, serviceCities, type CityId, type DestinationChange, type Order, type Point } from './model';
 import PinSheet from './pin-sheet';
 import { canPin } from './route-map';
 import { Button, Card, ErrorText, Field, FilterChips, fill, Row, Txt, useCopy } from './ui';
@@ -24,10 +24,11 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
   const change = pending ?? preview?.quote;
   const expired = !!change && deadlineSeconds(change.expiresAt, undefined, now) === 0;
   const stale = !!preview && preview.updatedAt !== order.updatedAt;
+  const selectedAvailable = isServiceCity(selected);
   const endpoint = `/orders/${order.id}/destination`;
 
   async function requestQuote() {
-    if (busy || !note.trim()) return;
+    if (busy || !note.trim() || !selectedAvailable) return;
     setBusy('quote'); setError('');
     try {
       const quote = await api<DestinationChange>(`${endpoint}/quote`, { city: selected, note, point });
@@ -66,13 +67,13 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
     </View>}
     {!pending && customer && !editing && <View style={{ marginTop: 10 }}><Button title={c.changeDestination} variant="outline" onPress={() => setEditing(true)} /></View>}
     {!pending && customer && editing && <View style={{ marginTop: 10, gap: 8 }}>
-      <FilterChips items={cities.map(item => ({ key: item.id, label: item[language] }))} value={selected}
+      <FilterChips items={serviceCities.map(item => ({ key: item.id, label: item[language] }))} value={selected}
         disabled={!!busy} onChange={value => { setSelected(value); setPoint(null); edit(); }} />
       <Field label={c.destinationLandmark} value={note} onChangeText={value => { setNote(value); edit(); }} maxLength={200} disabled={!!busy} />
-      {canPin && <Button title={point ? c.destinationPinSet : c.destinationPin} variant="outline" disabled={!!busy} reason={c.wait_busy} onPress={() => setPin(true)} />}
+      {canPin && <Button title={point ? c.destinationPinSet : c.destinationPin} variant="outline" disabled={!!busy || !selectedAvailable} reason={busy ? c.wait_busy : c.err_invalid_city} onPress={() => setPin(true)} />}
       {/* A new landmark is a new place: an unpinned one prices as city to city, so say how to keep the local fare. */}
       {canPin && order.service === 'parcel' && !!order.pickupPoint && selected === order.pickupCity && !point && <Txt variant="caption">{c.standardParcelHint}</Txt>}
-      <Button title={c.destinationQuote} variant="outline" loading={busy === 'quote'} disabled={!!busy || !note.trim()} reason={busy ? c.wait_busy : c.fieldRequired} onPress={requestQuote} />
+      <Button title={c.destinationQuote} variant="outline" loading={busy === 'quote'} disabled={!!busy || !note.trim() || !selectedAvailable} reason={busy ? c.wait_busy : !selectedAvailable ? c.err_invalid_city : c.fieldRequired} onPress={requestQuote} />
       {preview && <Button title={c.destinationRequest} loading={busy === 'propose'} disabled={!!busy || expired || stale} reason={busy ? c.wait_busy : c.destinationExpired}
         onPress={() => command('propose', preview.quote.id)} />}
       <Button title={c.cancel} variant="ghost" disabled={!!busy} reason={c.wait_busy} onPress={() => { setEditing(false); edit(); }} />
@@ -80,7 +81,7 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
     {pending && customer && <View style={{ marginTop: 10 }}><Button title={c.destinationWithdraw} variant="outline" loading={busy === 'withdraw'} disabled={!!busy || expired}
       reason={busy ? c.wait_busy : c.destinationExpired} onPress={() => command('withdraw', pending.id)} /></View>}
     {pending && driver && <Row gap={8} style={{ marginTop: 10 }}>
-      <Button title={c.destinationAccept} loading={busy === 'decision'} disabled={!!busy || expired} reason={busy ? c.wait_busy : c.destinationExpired}
+      <Button title={c.destinationAccept} loading={busy === 'decision'} disabled={!!busy || expired || !isServiceCity(pending.city)} reason={busy ? c.wait_busy : expired ? c.destinationExpired : c.err_invalid_city}
         onPress={() => command('decision', pending.id, 'accept')} />
       <Button title={c.destinationDecline} variant="outline" disabled={!!busy || expired} reason={busy ? c.wait_busy : c.destinationExpired}
         onPress={() => command('decision', pending.id, 'decline')} />

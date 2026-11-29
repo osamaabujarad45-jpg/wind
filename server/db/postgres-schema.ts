@@ -3,7 +3,7 @@ import type { Persistence } from './persistence.ts';
 import { migratePostgresAccountProfiles } from './account-profiles.ts';
 
 export const MIGRATION_LOCK = 5703001;
-export const POSTGRES_SCHEMA_VERSION = 45;
+export const POSTGRES_SCHEMA_VERSION = 46;
 const firstMigration = 3, skippedMigration = 24;
 
 /** Runtime probes inspect the migration ledger without creating or changing it. */
@@ -197,6 +197,12 @@ export async function initializePostgres(database: Persistence, schema: string) 
     if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 45'))) {
       await migratePostgresAccountProfiles(database);
       await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(45,?)', Date.now());
+    }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 46'))) {
+      await database.run(`ALTER TABLE order_command_rejections
+        DROP CONSTRAINT order_command_rejections_error_check,
+        ADD CONSTRAINT order_command_rejections_error_check CHECK (error IN ('priority_cutoff','invalid_city','outside_area'))`);
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(46,?)', Date.now());
     }
   });
 }

@@ -56,6 +56,22 @@ initializeSqlite(legacy);
 assert.equal(legacy.prepare('SELECT priority FROM orders WHERE id=1').get().priority, 'standard');
 legacy.prepare("INSERT INTO order_command_rejections VALUES(1,?,'new','priority_cutoff',2)").run(randomUUID());
 assert.deepEqual(legacy.prepare('PRAGMA foreign_key_check').all(), []);
+const oldRejections = frozen.objects.find(object => object.name === 'order_command_rejections' && object.type === 'table').sql
+  .replace("'priority_cutoff','invalid_city','outside_area'", "'priority_cutoff'");
+legacy.exec(`DROP TABLE order_command_rejections; ${oldRejections}`);
+const priorCutoff = randomUUID();
+legacy.prepare("INSERT INTO order_command_rejections VALUES(1,?,'prior','priority_cutoff',2)").run(priorCutoff);
+initializeSqlite(legacy);
+const excluded = randomUUID(), laterCutoff = randomUUID();
+legacy.prepare("INSERT INTO order_command_rejections VALUES(1,?,'gaza','invalid_city',3)").run(excluded);
+// The older initializer's CREATE IF NOT EXISTS and writes continue to work after an upgrade.
+legacy.exec(oldRejections.replace('CREATE TABLE', 'CREATE TABLE IF NOT EXISTS'));
+legacy.prepare("INSERT INTO order_command_rejections VALUES(1,?,'later','priority_cutoff',4)").run(laterCutoff);
+initializeSqlite(legacy);
+assert.deepEqual(legacy.prepare('SELECT request_id, error FROM order_command_rejections ORDER BY created_at').all().map(row => [row.request_id, row.error]),
+  [[priorCutoff, 'priority_cutoff'], [excluded, 'invalid_city'], [laterCutoff, 'priority_cutoff']]);
+assert.equal(legacy.prepare('PRAGMA user_version').get().user_version, 3);
+assert.deepEqual(legacy.prepare('PRAGMA foreign_key_check').all(), []);
 legacy.close();
 
 const postgres = process.env.WIND_PRIORITY_TEST_POSTGRES === '1';

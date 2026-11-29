@@ -13,7 +13,7 @@ import type { Persistence, Row } from '../db/persistence.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { officeState, returnCustody } from './office.ts';
 import {
-  adminShopCancels, goodsCapFor, handoverExceptions, isCity, lineAgorot, merchantRejects, shopCategories, shopExceptionReasons, shopPolicies,
+  adminShopCancels, goodsCapFor, handoverExceptions, isServiceCity, lineAgorot, merchantRejects, serviceCities, shopCategories, shopExceptionReasons, shopPolicies,
   varianceAllowed, doorCashMaxCents, latinDigits, IN_CITY_DELIVERY_FARE, servedCity,
   type CityId, type HandoverException, type Merchant, type MerchantItem, type MerchantState, type Order, type Point, type Role,
   type Settings, type ShopCancelReason, type ShopChange, type ShopFault, type ShopLine, type ShopPolicy, type ShopView, type User, type VarianceReason,
@@ -185,7 +185,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await deps.limit(deps.identityKey('merchant-apply', user.id), 5, DAY);
     if (await merchantOf(user.id)) fail(409, 'merchant_exists');
     const category = shopCategories.includes(body.category) ? body.category : fail(409, 'category_closed');
-    if (!isCity(body.city)) fail(400, 'invalid_city');
+    if (!isServiceCity(body.city)) fail(400, 'invalid_city');
     const point = bookedPoint(body.point, body.city) ?? fail(400, 'invalid_input');
     if (servedCity(point) !== body.city) fail(409, 'shop_town_closed');
     const phone = normalizePhone(String(body.phone ?? '')) ?? fail(400, 'invalid_phone');
@@ -259,6 +259,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (hours) await saveHours(Number(m.id), hours);
       if (body.paused !== undefined) {
         if (deps.profileModes && typeof body.paused !== 'boolean') fail(400, 'invalid_input');
+        if (!body.paused && !isServiceCity(m.city)) fail(409, 'shop_town_closed');
         if (deps.profileModes && !body.paused) {
           if (m.status !== 'active') fail(409, 'shop_approval_required');
           if (!licenceValid(m)) fail(409, 'licence_expired');
@@ -276,16 +277,18 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('GET', '/api/shop/merchants', async ({ user, query }) => {
     need(user, 'customer', 'admin'); await available();
     const city = query.get('city');
-    if (city !== null && !isCity(city)) fail(400, 'invalid_city');
-    const rows = await db.all(`SELECT * FROM merchants WHERE status IN ('active','paused') ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}
-      ${city ? 'AND city = ?' : ''} ORDER BY name LIMIT 200`, ...(city ? [city] : []));
+    if (city !== null && !isServiceCity(city)) fail(400, 'invalid_city');
     const pilot = town();
-    const merchants = await Promise.all(rows.filter(m => !pilot || m.city === pilot).map(m => merchantView(m)));
-    return { town: pilot, merchants: deps.profileModes ? merchants.sort((a, b) => Number(b.open) - Number(a.open)) : merchants };
+    const towns = serviceCities.filter(item => (!city || item.id === city) && (!pilot || item.id === pilot));
+    const rows = towns.length ? await db.all(`SELECT * FROM merchants WHERE status IN ('active','paused') ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}
+      AND city IN (${towns.map(() => '?').join(',')}) ORDER BY name LIMIT 200`, ...towns.map(item => item.id)) : [];
+    const merchants = await Promise.all(rows.map(m => merchantView(m)));
+    return { town: isServiceCity(pilot) ? pilot : null, merchants: deps.profileModes ? merchants.sort((a, b) => Number(b.open) - Number(a.open)) : merchants };
   });
   route('GET', '/api/shop/merchants/:id', async ({ user, params }) => {
     need(user, 'customer', 'admin'); await available();
     const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND status IN ('active','paused') ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}`, Number(params[0])) ?? fail(404, 'not_found');
+    if (!isServiceCity(m.city)) fail(404, 'not_found');
     const items = await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? AND available = 1 ORDER BY section, sort, id', m.id);
     return { merchant: await merchantView(m), items: items.map(itemView) };
   });
@@ -405,7 +408,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(body.merchantId)) ?? fail(404, 'not_found');
     const now = Date.now();
     if (m.status !== 'active' && m.status !== 'paused') fail(404, 'not_found');
-    if (town() && m.city !== town()) fail(409, 'shop_town_closed'); // ONE-14 for the pilot: one town (D-2)
+    if (!isServiceCity(m.city) || town() && m.city !== town()) fail(409, 'shop_town_closed'); // ONE-14 for the pilot: one town (D-2)
     if (m.status === 'paused' || m.paused_new || !licenceValid(m, now)) fail(409, 'shop_paused');
     if (deps.profileModes && m.published_at == null) fail(409, 'shop_paused');
     if (!openAt(await hoursOf(m.id) as never, now)) fail(409, 'shop_closed');
@@ -568,6 +571,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const { r, s } = await customerOrder(user, Number(params[0]));
     const m = await db.one('SELECT * FROM merchants WHERE id = ?', s.merchant_id);
     if (!m || (m.status !== 'active' && m.status !== 'paused')) fail(404, 'not_found');
+    if (!isServiceCity(m!.city)) fail(409, 'shop_town_closed');
     const placed = JSON.parse((await db.one("SELECT body FROM shop_snapshots WHERE order_id = ? AND reason = 'placement' ORDER BY id LIMIT 1", r.id))!.body).lines as ShopLine[];
     const lines: LineInput[] = [], changes: { itemId: number; nameAr: string; nameEn: string; kind: 'price' | 'unavailable'; fromAgorot: number; toAgorot: number | null }[] = [];
     for (const l of placed) {
@@ -1054,6 +1058,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== Number(m.updated_at)) fail(409, 'settings_changed');
     const now = Date.now();
     const status = body.status === undefined ? m.status : ['active', 'paused'].includes(body.status) ? body.status : fail(400, 'invalid_input');
+    if (status === 'active' && m.status !== 'active' && !isServiceCity(m.city)) fail(409, 'shop_town_closed');
     if (status === 'active' && !licenceValid(m, now) && body.licenceExpiresAt === undefined) fail(409, 'licence_expired');
     const fee = (k: string, max: number) => body[k] === undefined ? undefined : agorot(body[k], max);
     const updates: [string, unknown][] = [['status', status]];
