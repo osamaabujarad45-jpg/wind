@@ -102,6 +102,11 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const admin = readFileSync(new URL('../src/app/admin/index.tsx', import.meta.url), 'utf8');
   assert.match(admin, /\$\{c\.commissionRevenue\} \$\{money\(d\.commission\)\}, \$\{c\.subscriptionRevenue\} \$\{money\(d\.subscriptions\)\}/);
   assert.match(admin, /accessibilityState=\{\{ selected: i === safeSelected \}\}/); // the clamp keeps the reported state in bounds
+  const catalogue = readFileSync(new URL('../src/app/merchant/catalogue.tsx', import.meta.url), 'utf8');
+  assert.match(catalogue, /useState<\{ item: MerchantItem \| null \} \| null>/); // each opening of the form has its own identity
+  assert.match(catalogue, /setEditing\(current => current === editing \? null : current\)/); // a late save closes only its own form
+  assert.match(catalogue, /available=\{data\.items\.find\(.*editing\.item\?\.id\)\?\.available\}/); // use the current catalogue snapshot
+  assert.match(catalogue, /priceAgorot, byWeight, available: item \? available : true,/); // include stock for older servers
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   assert.match(map, /document\.documentElement\.lang = config\.language === 'ar' \? 'ar' : 'en'/);
   const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
@@ -248,6 +253,35 @@ for (const [input, expected] of [
       assert.equal(confirmation.body.current, 'Synthetic-password-123');
       assert.ok(find(renderEmail(), node => node.type === 'Badge' && node.props.label === c.verified));
     }
+  });
+
+  await test('Catalogue edit preserves typed details and sends refreshed stock to an older API', async () => {
+    c = copy.en;
+    const item = { id: 1, section: 'Pantry', nameAr: 'سكر', nameEn: 'Sugar', priceAgorot: 350, byWeight: false, available: true };
+    let items = [item];
+    const edits = [];
+    Object.assign(modules, {
+      '../../api': { ApiError, useApi: () => ({ data: { items }, reload: async () => {} }),
+        api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
+      '../../command-id': { newRequestId: newId }, '../../model': model, '../../session': modules['../session'],
+      '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language: 'en', money: String, err: String }) },
+      ...themeModules('../../'),
+    });
+    const Catalogue = load('merchant/catalogue');
+    const catalogueState = [], formState = [];
+    const renderCatalogue = () => { slots = catalogueState; cursor = 0; return Catalogue(); };
+    const renderItemForm = () => {
+      const form = find(renderCatalogue(), node => node.type?.name === 'ItemForm');
+      slots = formState; cursor = 0;
+      return form.type(form.props);
+    };
+    button(renderCatalogue(), c.edit).onPress();
+    find(renderItemForm(), node => node.type === 'Field' && node.props.label === c.merchantNameEn).props.onChangeText('Typed name');
+    items = [{ ...item, nameEn: 'Refreshed name', available: false }];
+    await button(renderItemForm(), c.save).onPress();
+    assert.deepEqual(edits, [{ path: '/merchant/items/1', body: {
+      section: item.section, nameAr: item.nameAr, nameEn: 'Typed name', priceAgorot: item.priceAgorot, byWeight: false, available: false,
+    } }]);
   });
 }
 
@@ -513,10 +547,14 @@ assert.match(copy.en.err_storage_unavailable, /nothing was sent/);
   // and a locked field looks locked.
   const ui = readFileSync(new URL('../src/ui.tsx', import.meta.url), 'utf8');
   assert.ok(ui.includes("StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none'") && ui.includes('if (hidden(route.key)) return null;'), 'TabBar skips hidden routes');
-  assert.ok(ui.includes('state.routes.filter(route => !hidden(route.key)).length >= 7') && ui.includes('dense && { fontSize: 11 }'), 'a seven-tab bar uses the 11 pt floor so one word never splits');
+  assert.ok(ui.includes("const marked = hidden(current.key) ? state.routes.find(route => route.name === 'more')?.key : current.key;"), 'More stays marked on a page reached from it');
   assert.match(ui, /disabled && styles\.inputDisabled/);
   const admin = readFileSync(new URL('../src/app/admin/_layout.tsx', import.meta.url), 'utf8');
-  assert.match(admin, /name="merchants".*href: shop \? undefined : null/, 'Shops is hidden while the shop line is off');
+  assert.match(admin, /name="merchants".*href: shop \? onRail : null/, 'Shops is hidden while the shop line is off, and sits under More on a phone');
+  // Design system: five admin tabs on a phone. Eight split Arabic labels mid-word once the app moved to Readex.
+  for (const name of ['users', 'cash', 'subscriptions', 'settings']) assert.match(admin, new RegExp(`name="${name}".*href: onRail`), `${name} is on the rail, under More on a phone`);
+  const more = readFileSync(new URL('../src/app/admin/more.tsx', import.meta.url), 'utf8');
+  for (const path of ['users', 'cash', 'merchants', 'subscriptions', 'settings']) assert.ok(more.includes(`router.navigate('/admin/${path}')`), `More leads to ${path}`);
   // An Arabic name leading an English line flipped it ("Van · سائق" on the receipt): names in mixed lines are isolated.
   for (const [file, name] of [['../src/app/receipt/[id].tsx', 'order.driverName'], ['../src/app/track/[token].tsx', 'data.driver.firstName'],
     ['../src/admin-assign.tsx', 'd.name'], ['../src/app/admin/cash.tsx', 'entry.userName'], ['../src/app/admin/users.tsx', 'user.name'],

@@ -40,7 +40,7 @@ export default function Earnings() {
       </Card>
       <Row gap={10} style={{ flexWrap: 'wrap', marginBottom: 12 }}>
         {([[c.week, data.week, 1], [c.allTime, data.all, 2]] as const).map(([title, bucket, index]) =>
-          <Stat key={title} index={index} label={`${title} · ${c.earnedPay}`} value={money(bucket.earnedNet ?? bucket.net)}
+          <Stat key={title} index={index} label={title} value={money(bucket.earnedNet ?? bucket.net)}
             detail={`${fill(c.tripsCount, { n: bucket.jobs })} · ${c.commission} ${money(-bucket.commission)}`} />)}
       </Row>
     </>}
@@ -58,7 +58,8 @@ function CashCard() {
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
   const [shown, setShown] = useState(10); // the ledger is longer than the screen: it grows on request
-  if (!data) return <Loading failed={!!error} onRetry={reload} />;
+  // A failed first load names the card and the fault: a lone Retry under the earnings would not say what is missing.
+  if (!data) return error ? <Card><Txt variant="micro">{c.cashSettlement}</Txt><ErrorText>{err(error)}</ErrorText><Loading failed onRetry={reload} /></Card> : <Loading />;
   const lines = cashLines(c, data);
   async function decide(entry: CashEntry, decision: 'confirm' | 'dispute') {
     setBusy(entry.id); setFailure('');
