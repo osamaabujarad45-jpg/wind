@@ -53,14 +53,13 @@ export default function AdminSupport() {
   // Improvements: what people raised in conversations active over the last 30 days. A theme filters the list.
   const themes = useApi<{ tag: Tag; count: number }[]>(`/admin/support/tags?status=${status}`, 60_000);
 
-  const topics = rtl ? 'المواضيع' : 'Topics';
   const inbox = <View>
     <AdminTabs label={c.supportInbox} value={status} onChange={value => { setStatus(value); setTag(null); setSelected(null); }}
       items={[{ key: 'open', label: c.supportOpen }, { key: 'closed', label: c.supportClosed }]} />
     {(tag != null || !!themes.data?.some(t => t.count > 0)) && <View style={{ gap: 6, marginBottom: 10 }}>
-      <AdminDisclosure label={tag == null ? topics : `${topics} · ${c[`tag_${tag}`]}`} open={showThemes} onPress={() => setShowThemes(open => !open)} />
+      <AdminDisclosure label={tag == null ? c.supportTopics : `${c.supportTopics} · ${c[`tag_${tag}`]}`} open={showThemes} onPress={() => setShowThemes(open => !open)} />
       {showThemes && <>
-        {status === 'closed' && <Txt variant="caption">{rtl ? 'آخر 30 يومًا' : 'Last 30 days'}</Txt>}
+        {status === 'closed' && <Txt variant="caption">{c.supportLast30Days}</Txt>}
         <Row gap={8} style={{ flexWrap: 'wrap' }}>{(themes.data ?? []).filter(t => t.count > 0 || t.tag === tag).map(t => <Press key={t.tag} accessibilityRole="checkbox"
           accessibilityState={{ checked: tag === t.tag }} onPress={() => { setTag(tag === t.tag ? null : t.tag); setSelected(null); }}
           style={[styles.tag, tag === t.tag && styles.tagOn]}>
@@ -78,7 +77,7 @@ export default function AdminSupport() {
           {t.waiting && <AdminStatus tone="wait">{c.supportWaiting}</AdminStatus>}
         </Row>
         <Txt variant="micro">{[c[t.person.role as 'customer'] ?? t.person.role,
-          t.order ? `${code(t.order.id)} · ${town(t.order.from)} ${rtl ? '←' : '→'} ${town(t.order.to)}` : null].filter(Boolean).join(' · ')}</Txt>
+          t.order ? `${code(t.order.id)} · ${fill(c.routeFromTo, { from: town(t.order.from), to: town(t.order.to) })}` : null].filter(Boolean).join(' · ')}</Txt>
         {t.last && <Txt variant="caption" numberOfLines={2}>{t.last.body}</Txt>}
       </Press>)}
       {full && (shownLimit < 1000 ? <Button title={c.supportMoreConversations} variant="ghost" size="sm" onPress={loadMore} />
@@ -94,7 +93,7 @@ export default function AdminSupport() {
       <View style={styles.listPane}>{inbox}</View>
       <View style={[styles.threadPane, rtl ? { borderRightWidth: StyleSheet.hairlineWidth, paddingRight: 24 }
         : { borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: 24 }]}>
-        {conversation || (!!rows?.length && <Txt variant="caption">{rtl ? 'اختر محادثة' : 'Select a conversation'}</Txt>)}
+        {conversation || (!!rows?.length && <Txt variant="caption">{c.supportPick}</Txt>)}
       </View>
     </View>
   </Screen>;
@@ -168,7 +167,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
     </View>
     {data.order && <AdminLine>
       <Row gap={8} style={{ justifyContent: 'space-between' }}>
-        <Txt variant="label" style={{ flex: 1 }}>{code(data.order.id)} · {town(data.order.from)} {rtl ? '←' : '→'} {town(data.order.to)}</Txt>
+        <Txt variant="label" style={{ flex: 1 }}>{`${code(data.order.id)} · ${fill(c.routeFromTo, { from: town(data.order.from), to: town(data.order.to) })}`}</Txt>
         <Badge label={c[data.order.status as 'completed'] ?? data.order.status} status={data.order.status as never} />
       </Row>
       {data.order.captain && <Txt variant="caption">{isolate(data.order.captain)}</Txt>}
@@ -196,7 +195,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
         : <Button title={c.supportReopen} variant="outline" loading={busy === 'reopen'} disabled={!!busy} onPress={() => act('reopen', `/admin/support/${id}/reopen`)} />}
     </AdminActions>
     <ErrorText>{failure}</ErrorText>
-    <AdminDisclosure label={rtl ? 'الوسوم' : 'Tags'} open={showTags} onPress={() => setShowTags(open => !open)} />
+    <AdminDisclosure label={c.supportTags} open={showTags} onPress={() => setShowTags(open => !open)} />
     {showTags && <Row gap={8} style={{ flexWrap: 'wrap' }}>{TAGS.map(tag => <Press key={tag} accessibilityRole="checkbox" accessibilityState={{ checked: data.tags.includes(tag) }}
       onPress={() => toggleTag(tag)} disabled={!!busy} style={[styles.tag, data.tags.includes(tag) && styles.tagOn]}>
       <Txt variant="label" style={{ color: data.tags.includes(tag) ? palette.onFill : palette.ink }}>{c[`tag_${tag}`]}</Txt>

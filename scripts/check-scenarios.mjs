@@ -70,7 +70,7 @@ async function until(read, predicate, message) {
   }
   assert.fail(message);
 }
-const mapOf = page => page.frameLocator('iframe[title="map"]').last();
+const mapOf = page => page.frameLocator('iframe[data-wind-map]').last();
 // The pickup's spot, from the trip: its row opens search, Set on map opens the pin over the same map.
 async function openPickupPin(page) {
   await page.getByRole('button', { name: new RegExp(`^${c.pickup}: `) }).click();
@@ -300,9 +300,10 @@ try {
   const legacyPlace = db.prepare("INSERT INTO saved_places(user_id,label,city,note,created_at) VALUES(?,'other','gaza',?,?)")
     .run(owner.id, legacyNote, Date.now());
   await customerPage.goto(base + '/book?service=parcel');
-  const inactivePlace = button(customerPage, legacyNote + ', ' + c.placeOutsideArea);
+  // An out-of-area stop is information with its own Remove control, not a dimmed disabled button (review of 29 Nov).
+  const inactivePlace = customerPage.getByLabel(legacyNote + ', ' + c.placeOutsideArea, { exact: true });
   await inactivePlace.waitFor();
-  assert.equal(await inactivePlace.isDisabled(), true);
+  assert.equal(await button(customerPage, legacyNote + ', ' + c.placeOutsideArea).count(), 0, 'the unavailable stop is not offered as a button');
   await button(customerPage, 'Tulkarm').waitFor();
   const removedPlace = customerPage.waitForResponse(response => response.url().endsWith('/api/me/places/' + legacyPlace.lastInsertRowid)
     && response.request().method() === 'DELETE');

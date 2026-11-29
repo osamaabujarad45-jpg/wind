@@ -9,7 +9,7 @@ import { MIN_GAP, locationCadence, movingHeading, type TrackingReceipt } from '.
 import { driverLocationDiagnostics, sameDiagnostics, type DriverLocationDiagnostics } from './driver-location-diagnostics';
 import { deliverPresenceFix, startPresence, stopPresence, subscribePresence, subscribePresenceError, suspendPresence } from './driver-presence-runtime';
 import type { PresenceState } from './driver-presence';
-import { requestBackgroundTracking } from './background-permission';
+import { requestBackgroundTracking, type BackgroundResult } from './background-permission';
 import { createPresenceStartGuard } from './presence-start-guard';
 import { createLocationWebClock } from './location-web-clock';
 import { boundedPermission } from './location-permission-timeout';
@@ -27,7 +27,7 @@ type Tracking = 'idle' | 'off' | 'starting' | 'sharing';
 type Work = { order: Order | null; orders: Order[]; known: boolean; error?: string; tracking: Tracking; diagnostics: DriverLocationDiagnostics; reload: () => Promise<void>; update: (order: Order) => void;
   permission: ReturnType<typeof Location.useForegroundPermissions>[0]; requestPermission: ReturnType<typeof Location.useForegroundPermissions>[1]; prepareTracking: () => Promise<boolean>;
   presenceState: PresenceState | 'permission_denied'; presencePending:boolean; presenceError?:string|ApiError; presenceConsentAccepted:boolean;
-  enablePresence:()=>Promise<void>; disablePresence:()=>Promise<void>; backgroundGranted: boolean | null; requestBackgroundTracking:()=>Promise<boolean> };
+  enablePresence:()=>Promise<void>; disablePresence:()=>Promise<void>; backgroundGranted: boolean | null; requestBackgroundTracking:()=>Promise<BackgroundResult> };
 const Context = createContext<Work | null>(null);
 
 // One assignment source for offer availability and foreground tracking, including the order screen.
@@ -150,9 +150,9 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   }, [actor, foreground, permission, refreshServices, requestPermission]);
   // The caller must show its own explanation before invoking this optional OS prompt.
   const requestBackgroundPermission=useCallback(async()=>{
-    if(Platform.OS==='web'||actor===null||!foreground)return false;
+    if(Platform.OS==='web'||actor===null||!foreground)return 'unavailable' as const;
     return requestBackgroundTracking({foreground:prepareTracking,current:Location.getBackgroundPermissionsAsync,
-      request:Location.requestBackgroundPermissionsAsync,provider:Location.getProviderStatusAsync});
+      request:Location.requestBackgroundPermissionsAsync,provider:Location.getProviderStatusAsync,services:Location.hasServicesEnabledAsync});
   },[actor,foreground,prepareTracking]);
 
   const reload = useCallback((): Promise<void> => {

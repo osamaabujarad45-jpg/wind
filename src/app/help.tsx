@@ -8,7 +8,7 @@ import { api, privacyUrl, SUPPORT_URL } from '../api';
 import { ltr } from '../model';
 import { InstallLink } from '../install-link';
 import { useSession } from '../session';
-import { Button, Header, ListGroup, ListRow, Press, Row, Screen, Txt, useCopy } from '../ui';
+import { Button, ErrorText, Header, ListGroup, ListRow, Press, Row, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
 
 const topics = ['price', 'code', 'recipient', 'cancel', 'pay', 'password', 'driver', 'delete'] as const;
@@ -33,13 +33,16 @@ export default function Help() {
   }, []);
   const passwordAnswer = resetOptions.emailResetLinkProof ? c.a_password : resetOptions.emailReset ? c.a_password_code : c.a_password_support;
 
+  // A link that will not open (no mail or WhatsApp app, a blocked browser) says so instead of a dead tap.
+  const [linkFailed, setLinkFailed] = useState(false);
+  const openLink = (url: string) => { setLinkFailed(false); void Linking.openURL(url).catch(() => setLinkFailed(true)); };
   const supportUrl = SUPPORT_URL;
-  const contact = supportUrl && (() => Linking.openURL(orderRef && supportUrl.startsWith('https://wa.me/')
+  const contact = supportUrl && (() => openLink(orderRef && supportUrl.startsWith('https://wa.me/')
     ? `${supportUrl}?text=${encodeURIComponent(`${c.brand} · ${orderRef}`)}` : supportUrl));
   const contactIcon = SUPPORT_URL?.startsWith('mailto:') ? 'mail-outline' : 'chatbubble-outline';
   const footer = me ? <Button title={c.supportMessage} icon="chatbubbles-outline"
     onPress={() => router.push({ pathname: '/support', params: orderRef ? { order: String(Number(orderRef.slice(2))) } : {} })} />
-    : contact ? <Button title={c.support} icon={contactIcon} onPress={contact} /> : undefined;
+    : contact ? <><ErrorText>{linkFailed ? c.err_link_open_failed : undefined}</ErrorText><Button title={c.support} icon={contactIcon} onPress={contact} /></> : undefined;
   return <Screen footer={footer}>
     <Header title={c.help} back />
     {orderRef && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.receiptNo}: {ltr(orderRef)}</Txt>}
@@ -67,9 +70,10 @@ export default function Help() {
     <ListGroup bare>
       {me && contact && <ListRow label={c.support} multiline icon={contactIcon} onPress={contact} />}
       {SUPPORT_URL?.startsWith('https://wa.me/') && <ListRow label={c.sendFeedback} multiline icon="create-outline"
-        onPress={() => { void Linking.openURL(`${SUPPORT_URL}?text=${encodeURIComponent(c.feedbackMessage)}`); }} />}
-      <ListRow label={c.privacy} icon="shield-checkmark-outline" onPress={() => Linking.openURL(privacyUrl(language))} />
+        onPress={() => openLink(`${SUPPORT_URL}?text=${encodeURIComponent(c.feedbackMessage)}`)} />}
+      <ListRow label={c.privacy} icon="shield-checkmark-outline" onPress={() => openLink(privacyUrl(language))} />
     </ListGroup>
+    {(me || !contact) && <ErrorText>{linkFailed ? c.err_link_open_failed : undefined}</ErrorText>}{/* else it sits above the footer's Support */}
     <InstallLink />
   </Screen>;
 }

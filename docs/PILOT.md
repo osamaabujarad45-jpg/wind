@@ -68,7 +68,8 @@ order arrive right and on time? What confused you? Would you use it again?
 | Problem | Do this |
 |---|---|
 | Forgot password | Follow the recovery option shown on sign-in, or do an identity-checked admin reset. |
-| The rider cannot give the trip code (phone off) | Admin opens the order and resets the code after phoning both. |
+| The rider cannot give the trip code (phone off) | The captain taps "the rider has no code". The ride appears on the Dashboard under rides ended without the code for 7 days: phone the rider. |
+| A captain entered five wrong codes ("code locked") | The order appears on the Dashboard under locked codes, and "the rider has no code" is refused too. Phone both people, then reset the code from the order. Tell captains to phone support when this happens. |
 | Courier blocked while carrying a parcel | Phone them: they are not told. |
 | Server down | The hourly Uptime workflow checks readiness; see `docs/operations/restore.md`. |
 

@@ -105,7 +105,7 @@ try {
   await page.getByRole('button', { name: new RegExp(`^${c.pickup}: `) }).click();
   await page.getByRole('button', { name: c.setOnMap, exact: true }).click();
   await page.getByRole('button', { name: c.confirmPickupSpot, exact: true }).click();
-  await page.frameLocator('iframe[title="map"]').last().locator('.maplibregl-marker').first().waitFor();
+  await page.frameLocator('iframe[data-wind-map]').last().locator('.maplibregl-marker').first().waitFor();
   await page.screenshot({ path: join(output, 'a53-booking-map.png') });
   checks.push('physical GPU renders web map and exact pickup picker');
   await page.getByRole('button', { name: c.sheetExpand, exact: true }).click();

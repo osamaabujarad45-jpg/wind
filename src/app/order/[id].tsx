@@ -584,7 +584,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
         admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open. */}
     {isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
-      {order.status === 'on_hold' && <Txt variant="title">{c.exceptionTitle}</Txt>}
+      <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
       <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
         onChangeText={reason => setDecision({ id, reason })} />
       {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
@@ -627,7 +627,8 @@ function OrderDetail({ me }: { me: Me | null }) {
       </View>
     </Card>}
 
-    {isAdmin && (order.status === 'returning' || (order.status === 'in_transit' && order.service !== 'ride')) && <Card>
+    {/* Rides too: the trip code locks after five wrong tries, and "the rider has no code" respects the lock (D-7). */}
+    {isAdmin && (order.status === 'returning' || order.status === 'in_transit') && <Card>
       <Txt variant="title">{c.proofResetTitle}</Txt>
       <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{c.proofResetHint}</Txt>
       <Field label={c.proofResetReason} value={resetReason} maxLength={500} disabled={!!busy}

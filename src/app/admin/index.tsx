@@ -9,7 +9,7 @@ import { OfficeShelf } from '../../office-ui';
 import { PushRow } from '../../parts';
 import { NativePushRow } from '../../native-push-row';
 import { pushSupported } from '../../push';
-import { isolate, ltr, type Order, type OrderStatus } from '../../model';
+import { isolate, ltr, orderCode, type Order, type OrderStatus } from '../../model';
 import { Badge, Empty, ErrorText, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -19,6 +19,7 @@ type Stats = {
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
   pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
   pickupPayReviewsOpen: number;
+  proofLocked?: number[]; ridesWithoutCode?: { orderId: number; at: number }[]; proofLockedCount?: number; ridesWithoutCodeCount?: number; // what an admin push would say; production sends none
   adminPushAvailable?: false; // private admin policy: no admin push; the Dashboard is the alert surface
   pickupPayReviews?: { orderId: number; orderCode: string; driverName: string | null; suggestedCents: number | null;
     reason: NonNullable<Order['pickupPayReview']>['reason'] }[];
@@ -44,6 +45,18 @@ export default function Dashboard() {
       {data.backupStale && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{c.backupStaleTitle}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{c.backupStaleBody}</Txt>
+      </AdminLine></View>}
+      {/* A locked delivery code strands a live order until the owner phones both people and resets it (SHIP-05). */}
+      {!!data.proofLocked?.length && <View accessibilityLiveRegion="polite"><AdminLine>
+        <Txt variant="title">{fill(c.ownerProofLocked, { n: data.proofLockedCount ?? data.proofLocked.length })}</Txt>
+        <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerProofLockedBody}</Txt>
+        {data.proofLocked.map(id => <Link key={id} href={`/order/${id}`} style={styles.reviewLink}>{ltr(orderCode(id))}</Link>)}
+      </AdminLine></View>}
+      {/* D-7: a ride ended on the captain's word; the owner phones the rider to check they arrived. */}
+      {!!data.ridesWithoutCode?.length && <View accessibilityLiveRegion="polite"><AdminLine>
+        <Txt variant="title">{fill(c.ownerNoCodeRides, { n: data.ridesWithoutCodeCount ?? data.ridesWithoutCode.length })}</Txt>
+        <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerNoCodeRidesBody}</Txt>
+        {data.ridesWithoutCode.map(ride => <Link key={ride.orderId} href={`/order/${ride.orderId}`} style={styles.reviewLink}>{ltr(orderCode(ride.orderId))}</Link>)}
       </AdminLine></View>}
       {!!data.blockReviewsOverdue && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.blockReviewsOverdue, { n: data.blockReviewsOverdue })}</Txt>

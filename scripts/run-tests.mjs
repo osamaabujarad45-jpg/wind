@@ -160,6 +160,7 @@ const suites = [
   "contracts-money.test.mjs",
   "contracts.test.mjs",
   "admin-push-suppressed.test.mjs",
+  "post-review-ui-regressions.test.mjs",
   "order-support-takeover.test.mjs",
   "authz-matrix.test.mjs",
   "cross-process-claims.test.mjs",

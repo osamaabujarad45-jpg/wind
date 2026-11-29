@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { CopyKey } from './copy';
+import type { BackgroundResult } from './background-permission';
 import { CaptainDisclosure } from './captain-disclosure';
 import { Button, type IconName, maxScale, Reason, Row, Txt, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
@@ -98,16 +99,22 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
 
 // Optional and tapped on its own: never requested from going online, mount or an effect. Denial, or a provider that is off,
 // is a safe result that keeps foreground sharing. A granted permission still promises no background callbacks.
-export function BackgroundLocationAction({ onRequest }: { onRequest: () => Promise<boolean> }) {
+// Location switched off on the phone has its own words and Settings target. A refusal reads "not on" and offers Settings; a build
+// without background mode reads "not on" too, but Settings cannot change that, so it offers nothing.
+export function BackgroundLocationAction({ onRequest, onOpenSettings }: {
+  onRequest: () => Promise<BackgroundResult>;
+  /** Opens the phone's location switch when `deviceOff`, else the app's permission page. */
+  onOpenSettings?: (deviceOff: boolean) => void;
+}) {
   const styles = useStyles();
   const { c } = useCopy();
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [result, setResult] = useState<'granted' | 'not_on' | null>(null);
+  const [result, setResult] = useState<BackgroundResult | null>(null);
   async function ask() {
     setAsking(true);
-    try { setResult(await onRequest() ? 'granted' : 'not_on'); }
-    catch { setResult('not_on'); }
+    try { setResult(await onRequest()); }
+    catch { setResult('refused'); }
     finally { setAsking(false); }
   }
   return <View>
@@ -116,7 +123,10 @@ export function BackgroundLocationAction({ onRequest }: { onRequest: () => Promi
       <Txt variant="body">{c.presence_bg_body}</Txt>
       {Platform.OS === 'android' && <Txt variant="caption">{c.presence_bg_android}</Txt>}
       <Button title={c.presence_bg_action} icon="location-outline" variant="outline" loading={asking} onPress={() => { void ask(); }} />
-      {result && <View accessibilityLiveRegion="polite"><Txt variant="label">{result === 'granted' ? c.presence_bg_granted : c.presence_bg_not_on}</Txt></View>}
+      {result && <View accessibilityLiveRegion="polite">
+        <Txt variant="label">{result === 'granted' ? c.presence_bg_granted : result === 'device_off' ? c.presence_bg_device_off : c.presence_bg_not_on}</Txt>
+        {(result === 'refused' || result === 'device_off') && onOpenSettings && <Button title={c.presence_open_settings} variant="ghost" icon="settings-outline" onPress={() => onOpenSettings(result === 'device_off')} />}
+      </View>}
     </View>}
   </View>;
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
-import { useApi, useLiveFix } from '../../api';
+import { SUPPORT_URL, useApi, useLiveFix } from '../../api';
 import { locationState, newerFix, publicFixAgeMs, publicFixClock, retainedPublicFix } from '../../location-state';
 import { deadlineSeconds } from '../../api-clock';
 import type { JourneyEta } from '../../journey-contracts';
@@ -12,7 +12,7 @@ import { etaRange, fromDriver } from '../../map-math';
 import { city, isolate, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
 import { EtaLine, RouteLine, statusText } from '../../parts';
 import RouteMap from '../../route-map';
-import { Button, Empty, fill, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
+import { BoundedFooter, Button, Empty, ErrorText, fill, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 
 type Tracking = { orderCode: string; status: OrderStatus; service: Service; pickupCity: CityId; dropoffCity: CityId; updatedAt: number; scheduledFor?: number | null;
@@ -26,6 +26,7 @@ export default function TrackScreen() {
   const { token } = useLocalSearchParams<{ token: string }>();
   const { c, language, rtl } = useCopy();
   const valid = /^[a-f0-9]{64}$/.test(token ?? '');
+  const [linkFailed, setLinkFailed] = useState(false); // Maps or support would not open: say so instead of a dead tap
   const { data: polled, error, reload } = useApi<Tracking>(valid ? `/track/${token}` : null, 10_000);
   // Driver position over the live push; the 10 s poll carries status and revocation.
   const live = useLiveFix<NonNullable<Tracking['driverLocation']>>(valid && polled?.driver ? `/track/${token}/live?driver=${polled.driver.ref}` : null);
@@ -75,15 +76,24 @@ export default function TrackScreen() {
   // The leg the driver is on: towards the pickup until it is collected, towards the dropoff after that.
   const toPickup = ['assigned', 'at_pickup', 'returning'].includes(data.status);
   const showEta = !!location && !freshness?.stale && eta != null;
+  const open = (url: string) => { setLinkFailed(false); void Linking.openURL(url).catch(() => setLinkFailed(true)); };
   const mapsAction = location && !freshness?.stale ? <Button title={c.navigate} icon="map-outline"
-    onPress={() => { void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}`).catch(() => undefined); }} /> : undefined;
-  return <Screen footer={mapsAction}>
+    onPress={() => open(`https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}`)} /> : undefined;
+  // A guest has no account and no in-app inbox: the public support line is their way to ask about this trip. Second choice, so ghost.
+  const supportAction = SUPPORT_URL ? <Button title={c.support} icon="chatbubble-ellipses-outline" variant="ghost" onPress={() => open(SUPPORT_URL!)} /> : undefined;
+  const footer = (mapsAction || supportAction) && <BoundedFooter><ErrorText>{linkFailed ? c.err_link_open_failed : undefined}</ErrorText>{mapsAction}{supportAction}</BoundedFooter>;
+  // Pull to refresh on a phone; Retry here too, because a shared link usually opens in a browser, which has no pull gesture.
+  return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.trackTitle} subtitle={ltr(data.orderCode)} />
-    {error && <Txt variant="caption" style={styles.note}>{c.updatesPaused}</Txt>}
+    {error && <Row gap={8} style={styles.note}>
+      <View style={{ flex: 1 }} accessibilityLiveRegion="polite"><Txt variant="caption">{c.trackPaused}</Txt></View>
+      <Button title={c.retry} variant="ghost" size="sm" icon="refresh-outline" onPress={() => { void reload(); }} />
+    </Row>}
     <View style={styles.summary}>
+      {/* Only the status is live: the ETA line changes with every estimate and would talk over the page. */}
       <Row gap={8}>
         <View style={[styles.mark, { backgroundColor: statusTone[data.status].mark }]} />
-        <Txt variant={showEta ? 'label' : 'h2'} style={{ flex: 1 }}>{statusText(c, data)}</Txt>
+        <View style={{ flex: 1 }} accessibilityLiveRegion="polite"><Txt variant={showEta ? 'label' : 'h2'}>{statusText(c, data)}</Txt></View>
       </Row>
       {showEta && <EtaLine eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)}
         now={now} slow={delayed} toPickup={toPickup} />}

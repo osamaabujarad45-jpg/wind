@@ -25,7 +25,9 @@ export default function MerchantOrder() {
   const [busy, setBusy] = useState('');
   const [failure, setFailure] = useState<{ action: string; message: string } | null>(null);
   const requestFailure = failure && ['accept', 'extend', 'reject'].includes(failure.action) ? failure : null;
-  const actionError = requestFailure ? undefined : failure?.message;
+  // A weight, substitute or remove failure belongs to the line editor that sent it (w12, s12, r12), not to the Ready area.
+  const lineFailure = (action: string) => failure?.action === action ? failure.message : undefined;
+  const actionError = requestFailure || /^[wsr]\d+$/.test(failure?.action ?? '') ? undefined : failure?.message;
   const [editing, setEditing] = useState<number | null>(null);
   const [grams, setGrams] = useState('');
   const [substitute, setSubstitute] = useState<string>('');
@@ -71,7 +73,7 @@ export default function MerchantOrder() {
         ? fill(s.office.closed.action === 'collected' ? c.officeShopCollectedAt : c[`officeClosed_${s.office.closed.action}`], { t: time(s.office.closed.at) })
         : fill(c.officeUntil, { t: time(s.office.until) })}</Txt>
     </Card>}
-    {(requested || requestFailure?.action === 'extend' || requestFailure?.action === 'reject') && <View style={{ marginBottom: 20, gap: 8 }}>
+    {(requested || requestFailure) && <View style={{ marginBottom: 20, gap: 8 }}>
       {requested && !requestOpen && <Txt>{c.shopAcceptExpired}</Txt>}
       {requestOpen &&
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
@@ -91,6 +93,13 @@ export default function MerchantOrder() {
           <Stepper value={prep} min={5} max={120} step={5} label={c.merchantPrepMinutes} onChange={setPrep} />
         </Row>
       </>}
+      {/* Accept stays in reach of the countdown (A11Y-08) and still follows the amount it confirms: while a request is shown the
+          basket totals sit here, above it, instead of after the items. */}
+      <ShopLines order={order} totalsOnly />
+      {requestOpen && acceptable && <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
+        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />}
+      {/* Outside the open request: a refusal that lands as the clock runs out stays readable. */}
+      {requestFailure?.action === 'accept' && <ErrorText>{requestFailure.message}</ErrorText>}
       {(requestOpen || requestFailure?.action === 'reject') && <View style={{ borderTopWidth: 1, borderTopColor: palette.line }}>
         {requestOpen && <>
           <ListRow icon="close-outline" label={rejectOpen ? c.merchantRejectWhy : c.merchantReject} expanded={rejectOpen} onPress={() => setRejectOpen(!rejectOpen)} />
@@ -113,12 +122,13 @@ export default function MerchantOrder() {
           <Txt style={{ writingDirection: 'ltr' }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
         </Row>
         {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: 'flex-start' }}>
-          <Button title={c.merchantEditLine} variant="ghost" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} onPress={() => setEditing(l.id)} />
+          <Button title={c.merchantEditLine} variant="ghost" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} onPress={() => { setEditing(l.id); setFailure(null); }} />
         </View>}
         {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
           {l.byWeight && <>
             <Field label={fill(c.merchantActualWeight, { item: name(l) })} value={grams} onChangeText={t => setGrams(latinDigits(t).replace(/\D/g, '').slice(0, 5))} keyboardType="number-pad" />
             <Button title={c.merchantSaveWeight} size="sm" variant="outline" disabled={!grams} loading={busy === `w${l.id}`} onPress={() => act(`w${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { weightGrams: Number(grams) })} />
+            <ErrorText>{lineFailure(`w${l.id}`)}</ErrorText>
           </>}
           {l.policy !== 'remove' && <>
             <Txt variant="label" style={{ marginTop: 6 }}>{c.merchantSubstitute}</Txt>
@@ -127,10 +137,12 @@ export default function MerchantOrder() {
             {!!catalogue.error && <><ErrorText>{err(catalogue.error)}</ErrorText><Button title={c.retry} variant="ghost" onPress={catalogue.reload} /></>}
             <Button title={l.policy === 'ask_first' ? c.merchantAskCustomer : c.merchantSubstituteSave} size="sm" variant="outline" disabled={!substitute} loading={busy === `s${l.id}`}
               onPress={() => act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute) })} />
+            <ErrorText>{lineFailure(`s${l.id}`)}</ErrorText>
           </>}
           <Button title={c.merchantRemoveLine} size="sm" variant="danger" loading={busy === `r${l.id}`}
             onPress={() => confirm(fill(c.merchantRemoveConfirm, { item: name(l) }), () => act(`r${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { remove: true }), c.merchantRemoveLine, c.cancel)} />
-          <Button title={c.cancel} size="sm" variant="ghost" onPress={() => setEditing(null)} />
+          <ErrorText>{lineFailure(`r${l.id}`)}</ErrorText>
+          <Button title={c.cancel} size="sm" variant="ghost" onPress={() => { setEditing(null); setFailure(null); }} />
         </View>}
       </View>)}
     </View>
@@ -154,12 +166,7 @@ export default function MerchantOrder() {
           onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: packing })} />
       </View>
     </View>}
-    <View style={{ marginBottom: 16 }}><ShopLines order={order} totalsOnly /></View>
-    {(acceptable || requestFailure?.action === 'accept') && <View style={{ marginBottom: 16 }}>
-      {requestFailure?.action === 'accept' && <ErrorText>{requestFailure.message}</ErrorText>}
-      {acceptable && <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
-        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />}
-    </View>}
+    {!(requested || requestFailure) && <View style={{ marginBottom: 16 }}><ShopLines order={order} totalsOnly /></View>}
     {s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') && <Card tone="olive">
       <Txt variant="label">{c.merchantShowCode}</Txt>
       <Txt variant="h1" selectable accessibilityLabel={fill(c.merchantCodeSpoken, { code: s.pickupCode.split('').join(' ') })} style={{ writingDirection: 'ltr', letterSpacing: 8, textAlign: 'center' }}>{s.pickupCode}</Txt>
@@ -175,10 +182,18 @@ export default function MerchantOrder() {
 function RateCustomer({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
   const { c, err } = useCopy();
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState<number | null>(null);
+  const once = useOnce(); // a second quick tap must not send a second rating
+  const rate = (n: number) => once(async () => {
+    setBusy(n); setError('');
+    try { onDone(await api<Order>(`/orders/${order.id}/shop/rate`, { rating: n })); }
+    catch (e) { setError(err(e)); }
+    finally { setBusy(null); }
+  });
   return <Card>
     <Txt variant="label">{c.merchantRateCustomer}</Txt>
     <Row style={{ marginTop: 4, flexWrap: 'wrap' }}>{[1, 2, 3, 4, 5].map(n => <Button key={n} size="sm" variant="ghost" title={String(n)} label={fill(c.shopStars, { n })}
-      onPress={async () => { try { onDone(await api<Order>(`/orders/${order.id}/shop/rate`, { rating: n })); } catch (e) { setError(err(e)); } }} />)}</Row>
+      loading={busy === n} disabled={busy !== null} onPress={() => { void rate(n); }} />)}</Row>
     <ErrorText>{error}</ErrorText>
   </Card>;
 }

@@ -103,12 +103,20 @@ assert.match(ui, /accessibilityState=\{\{ busy: !!loading \}\}/, 'a busy button 
 const pressSource = between(ui, 'export function Press(', 'export function Button(');
 const compiled = ts.transpileModule(pressSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const context = { exports: {}, useState: () => [false, () => {}], useReducedMotion: () => false, Pressable: 'Pressable', Animated: { View: 'Animated.View' }, motion: {},
-  require: id => { assert.equal(id, 'react/jsx-runtime'); return { jsx: (type, props) => ({ type, props }) }; } };
+  Platform: { OS: 'ios' }, require: id => { assert.equal(id, 'react/jsx-runtime'); return { jsx: (type, props) => ({ type, props }) }; } };
 runInNewContext(compiled, context);
 for (const active of [false, true]) {
   const control = context.exports.Press({ children: 'Request', accessibilityLabel: 'Request parcel', disabled: active, accessibilityState: { busy: active, checked: active } });
   assert.equal(control.type, 'Pressable'); assert.equal(control.props.accessibilityLabel, 'Request parcel');
   for (const property of ['disabled', 'aria-disabled', 'aria-busy', 'aria-checked']) assert.equal(control.props[property], active, `Press forwards ${property}`);
+}
+// A hint (a disabled Button's reason) and a label's own language reach the native control; the web gets a lang attribute.
+for (const os of ['ios', 'web']) {
+  context.Platform.OS = os;
+  const control = context.exports.Press({ children: 'English', accessibilityLabel: 'Language: English', accessibilityLanguage: 'en', accessibilityHint: 'Why it waits' });
+  assert.equal(control.props.accessibilityHint, 'Why it waits', `${os}: Press forwards the hint`);
+  assert.equal(control.props.accessibilityLanguage, 'en', `${os}: Press forwards the label language`);
+  assert.equal(control.props.lang, os === 'web' ? 'en' : undefined, `${os}: lang only on the web`);
 }
 
 // ---------- the route spine names each end in the reader's language ----------
@@ -138,7 +146,9 @@ for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'schedule
   assert.ok(outside.includes('detail={c.placeOutsideArea}'), 'it says why, in a short bilingual row tag like placeNoPin');
   assert.ok(!search.includes('c.sharedLocationOutside'), 'the row uses a short tag, not the shared-link sentence, so the screen keeps its text budget');
   assert.match(search, /searchPlaces\(term, savedStops\)/, 'typing never offers an outside saved stop either');
-  assert.match(search, /disabled=\{!onPress\}/, 'a row without onPress is not a live button');
+  // Not a live button, and not a dimmed disabled one either: plain text in the AA secondary ink, with no button role.
+  assert.match(search, /\{onPress \? <Press [^\n]*onPress=\{onPress\}[^\n]*\n\s*: <View accessible accessibilityLabel=\{label\}/, 'a row without onPress is not a button');
+  assert.doesNotMatch(search, /disabled=\{!onPress\}/, 'no 50% washed disabled row');
   assert.match(search, /!savedStops\.length && !recentStops\.length && serviceCities\.map/, 'towns still show when only outside stops are saved');
 }
 

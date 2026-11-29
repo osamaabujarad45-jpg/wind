@@ -161,7 +161,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     <Button title={c.merchantApply} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={apply} />
     {picking && <PinSheet title={c.merchantPinSet} start={point ?? centre} onClose={() => setPicking(false)} onConfirm={p => {
       setPicking(false);
-      if (servedCity(p) !== town) { setError(c.err_shop_town_closed); return; }
+      if (servedCity(p) !== town) { setError(fill(c.err_shop_pin_outside_town, { town: city(town)[language] })); return; }
       setPoint(p); setError('');
     }} />}
   </Screen>;

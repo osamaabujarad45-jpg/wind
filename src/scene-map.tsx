@@ -6,7 +6,7 @@ import { MAP_GROUND, MAP_GROUND_NIGHT, MapPage } from './map-page';
 import type { Point } from './model';
 import { useReducedMotion } from './motion';
 import RoutePreview, { type MapInsets, type PinMapProps, type RouteMapProps, type UserDot } from './route-preview';
-import { maxScale, useCopy } from './ui';
+import { fill as fillIn, maxScale, useCopy } from './ui'; // `fill` is also the full-screen prop
 import { themedStyles, useTheme } from './theme-context';
 import { face } from './theme';
 
@@ -52,7 +52,9 @@ export function SceneMap(props: SceneMapProps) {
   </View>;
   const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null } : null;
   const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
-  const config = { mode, fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter, ...(night && { theme: 'night' as const }),
+  const config = { mode, fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
+    // the frame's name on the web, in the reader's language
+    accessibleTitle: mode === 'pin' ? c.setOnMap : label ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
     padding: props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))) }; // markers clear of the edges without zooming a short map out
   const update = { mode, ...(center && { center, zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
     closed: closed ?? [], focus, stale: !!stale, follow: !!follow, user: dot, ...(insets && { insets }), labels: labels ?? null, eta: eta ?? null, ...(label && { label }),
@@ -70,11 +72,11 @@ export function SceneMap(props: SceneMapProps) {
 
 /** A trip with the road, the driver and the stops. Pickup/dropoff can become exact after the first render. */
 export function BaselineRoute(props: RouteMapProps) {
-  const { c, rtl } = useCopy();
+  const { c } = useCopy();
   const { pickup, dropoff, driver } = props;
   return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
     stale={props.stale} follow={props.follow} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
-    label={`${c.routeOnMap}: ${props.pickupTitle} ${rtl ? '←' : '→'} ${props.dropoffTitle}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} onFail={props.onFail}
+    label={`${c.routeOnMap}: ${fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} onFail={props.onFail}
     fallback={<RoutePreview {...props} />} />;
 }
 

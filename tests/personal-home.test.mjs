@@ -194,7 +194,8 @@ test('Welcome shows one card and Continue completes onboarding immediately', asy
   const tree = await h.render('welcome');
   assert.equal(nodes(tree).filter(n => n.type === 'Card').length, 1);
   assert.ok(!nodes(tree).some(n => n.props.accessibilityRole === 'radio'));
-  assert.ok(labels(tree).includes('العربية'));
+  // The switch is named in the language it switches to, and tagged with that language.
+  assert.ok(nodes(tree).some(n => n.props.accessibilityLabel === 'اللغة: العربية' && n.props.accessibilityLanguage === 'ar'));
   assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children.startsWith('See available services')));
   nodes(tree).find(n => n.type === 'Button' && n.props.title === 'Continue').props.onPress();
   assert.equal(h.continued, 1);

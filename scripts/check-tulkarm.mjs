@@ -59,7 +59,7 @@ const open = async (token, at) => {
   return page;
 };
 const shot = (page, name) => page.screenshot({ path: join(out, `${language}-${name}.png`) });
-const mapFrame = page => page.frameLocator('iframe[title="map"]').first();
+const mapFrame = page => page.frameLocator('iframe[data-wind-map]').first();
 const ok = what => { passed.push(what); console.log(`ok - ${what}`); };
 const timed = async (what, limit, fn) => {
   const start = performance.now();
@@ -105,7 +105,7 @@ try {
   await page.getByRole('button', { name: c.setOnMap, exact: true }).click();
   await page.getByRole('button', { name: c.confirmPickupSpot, exact: true }).waitFor();
   await page.waitForTimeout(1500);
-  const box = await page.locator('iframe[title="map"]').first().boundingBox();
+  const box = await page.locator('iframe[data-wind-map]').first().boundingBox();
   const touch = await page.context().newCDPSession(page);
   const at = (dx, dy) => [{ x: box.x + box.width / 2 + dx, y: box.y + 300 + dy, id: 1 }];
   await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0, 0) });

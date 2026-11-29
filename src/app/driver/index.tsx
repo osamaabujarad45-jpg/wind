@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { Linking, StyleSheet, View, type ScrollView } from 'react-native';
+import { Linking, Platform, StyleSheet, View, type ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { api, ApiError, apiSessionRevision, SUPPORT_URL, useApi } from '../../api';
@@ -210,6 +210,13 @@ export default function Jobs() {
       .finally(() => { if (locateRequest.current === request) locateRequest.current = null; });
   }
 
+  // Location off on the phone: Android opens its location switch; otherwise, or if that page is missing, Wind's own settings page.
+  // openSettings has no failure path on iOS or Android, so there is nothing to show if it rejects.
+  function openLocationSettings(deviceOff: boolean) {
+    const app = () => Linking.openSettings().catch(() => undefined);
+    void (deviceOff && Platform.OS === 'android' ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS').catch(app) : app());
+  }
+
   async function enableTracking() {
     try {
       if (permission?.canAskAgain === false && !permission.granted) await Linking.openSettings();
@@ -340,7 +347,11 @@ export default function Jobs() {
           <ErrorText>{actionError || ((error || work.error) && err(error || work.error))}</ErrorText>
           {assigned && work.known && <View accessibilityLiveRegion="polite">
             {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
-            {located && work.backgroundGranted === false && <Txt variant="caption">{c.backgroundTrackingWarn}</Txt>}
+            {located && work.backgroundGranted === false && <View style={{ gap: 4 }}>
+              <Txt variant="caption">{c.backgroundTrackingWarn}</Txt>
+              <Button title={c.presence_open_settings} variant="ghost" size="sm" icon="settings-outline"
+                onPress={() => openLocationSettings(false)} />
+            </View>}
           </View>}
           {profile ? <View accessibilityLiveRegion="polite">
             <Row gap={8}>
@@ -409,7 +420,9 @@ export default function Jobs() {
           {acceptButton}
           {selected.dispatch?.myOffer && <Button title={c.dispatchDecline} variant="ghost" disabled={busy !== null || !clock.current || dispatchAcceptance(selected, now) === null}
             onPress={() => decline(selected)} />}
-          {selected.dispatch?.myOffer && <Button title={c.dispatchOfferSettings} variant="ghost" onPress={() => router.push('/profile')} />}
+          {/* Only once the offer has ended: leaving for Profile mid-offer stopped this screen's clock and let the offer lapse unseen. */}
+          {selected.dispatch?.myOffer && clock.current && dispatchAcceptance(selected, now) === null
+            && <Button title={c.dispatchOfferSettings} variant="ghost" onPress={() => router.push('/profile')} />}
           {priceForm ? <View style={styles.section}>
             <Txt variant="caption">{fill(c.recommendedIs, { p: money(priceForm.recommended) })}</Txt>
             <Field label={`${c.offerPrice} (₪)`} keyboardType="number-pad" value={priceForm.text} maxLength={4}
@@ -454,7 +467,8 @@ export default function Jobs() {
         {page?.nextCursor && !badCursor && <Button title={c.jobsNextPage} variant="ghost" onPress={() => changePage([...cursors, page.nextCursor!])} />}
         <View style={styles.options}>
           {primary !== disconnect && disconnect}
-          <BackgroundLocationAction onRequest={() => work.requestBackgroundTracking()} />
+          <BackgroundLocationAction onRequest={() => work.requestBackgroundTracking()}
+            onOpenSettings={openLocationSettings} />
         </View>
       </>}
     </MapSheet>

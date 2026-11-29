@@ -3,6 +3,7 @@ import { cloneElement, useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api, apiSessionRevision } from '../api';
+import { announce } from '../announcements';
 import { ltr, normalizeEmail } from '../model';
 import { useEntraReauth, useFormat } from '../parts';
 import { signInWithEntra } from '../entra-auth';
@@ -34,6 +35,7 @@ export default function Profile() {
       await api<Me>('/me', { name: name.trim() });
       haptic.success();
       setSaved(true);
+      announce(c.nameSaved); // the confirmation is drawn under the field; a screen reader hears it too
       await refresh();
     } catch (e) {
       haptic.error();
@@ -156,7 +158,7 @@ function EmailCard({ layout }: { layout: ContactLayout }) {
   const linkRequest = <Button title={sent ? c.emailResendLink : c.emailSendLink} icon="mail-outline" onPress={() => choose('send')} />;
   const requestFirst = canVerify && !sent && !code;
   let primary: ContactAction | undefined;
-  if (action) primary = <Button title={c.continue} onPress={() => submit()} loading={busy} disabled={!current} reason={c.currentPassword} />;
+  if (action) primary = <Button title={c.continue} onPress={() => submit()} loading={busy} disabled={!current} reason={c.phone_reason_password} />;
   else if (changing !== null) primary = <Button title={c.emailChangeSave} icon="checkmark-outline" onPress={() => choose('change')}
     disabled={!nextEmail || nextEmail === email} reason={err(nextEmail === email && nextEmail ? 'email_unchanged' : 'invalid_email')} />;
   else if (canVerify) primary = requestFirst ? linkMode ? linkRequest : codeRequest : linkMode ? linkConfirm : codeConfirm;

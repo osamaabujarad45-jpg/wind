@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { farJump, fitBounds, glideMs, routeFramePoints, turn } from './map-math';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { mapReadyMs } from './runtime-config';
-import { maxScale, useCopy } from './ui';
+import { fill, maxScale, useCopy } from './ui';
 import { loadGoogleMaps } from './google-maps-loader';
 import { themedStyles, useTheme } from './theme-context';
 import { face, palettes } from './theme';
@@ -214,7 +214,7 @@ export default function RouteMap(props: RouteMapProps) {
       <RoutePreview {...props} plain />
     </View>}
     <View ref={host} style={StyleSheet.absoluteFill} accessible accessibilityRole="image"
-      accessibilityLabel={`${c.routeOnMap}: ${props.pickupTitle} → ${props.dropoffTitle}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} />
+      accessibilityLabel={`${c.routeOnMap}: ${fill(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} />
     {failed && <View style={[StyleSheet.absoluteFill, styles.failure]}>
       <View style={StyleSheet.absoluteFill}><RoutePreview {...props} onRetry={props.fill ? retry : undefined} /></View>
       {!props.fill && <Pressable onPress={retry} accessibilityRole="button" style={[styles.retry, { transform: [

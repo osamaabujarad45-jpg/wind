@@ -107,7 +107,7 @@ try {
   await page.getByRole('button', { name: c.setOnMap, exact: true }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(f => f.contentWindow?.windMap?.loaded?.()));
   await page.getByRole('button', { name: c.useLocation, exact: true }).click();
-  const box = await page.locator('iframe[title="map"]').last().boundingBox();
+  const box = await page.locator('iframe[data-wind-map]').last().boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + 280);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 60, box.y + 300, { steps: 10 });
