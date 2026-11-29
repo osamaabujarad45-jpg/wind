@@ -70,7 +70,7 @@ async function until(read, predicate, message) {
   }
   assert.fail(message);
 }
-const mapOf = page => page.frameLocator('iframe[title="map"]').last();
+const mapOf = page => page.frameLocator('iframe[data-wind-map]').last();
 // The pickup's spot, from the trip: its row opens search, Set on map opens the pin over the same map.
 async function openPickupPin(page) {
   await page.getByRole('button', { name: new RegExp(`^${c.pickup}: `) }).click();

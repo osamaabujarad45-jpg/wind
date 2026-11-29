@@ -182,4 +182,5 @@ assert.match(help, /linkFailed \? c\.err_link_open_failed/);
 // 14. A disabled Button's reason is also its accessibility hint.
 assert.match(ui, /accessibilityHint=\{off && reason \? reason : undefined\}/);
 
+assert.ok(order.includes("{isAdmin && (order.status === 'returning' || order.status === 'in_transit') && <Card>"), 'the owner can reset a locked ride code from the order the Dashboard links to');
 console.log('post-review UI regressions passed');

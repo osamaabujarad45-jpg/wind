@@ -627,7 +627,8 @@ function OrderDetail({ me }: { me: Me | null }) {
       </View>
     </Card>}
 
-    {isAdmin && (order.status === 'returning' || (order.status === 'in_transit' && order.service !== 'ride')) && <Card>
+    {/* Rides too: the trip code locks after five wrong tries, and "the rider has no code" respects the lock (D-7). */}
+    {isAdmin && (order.status === 'returning' || order.status === 'in_transit') && <Card>
       <Txt variant="title">{c.proofResetTitle}</Txt>
       <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{c.proofResetHint}</Txt>
       <Field label={c.proofResetReason} value={resetReason} maxLength={500} disabled={!!busy}

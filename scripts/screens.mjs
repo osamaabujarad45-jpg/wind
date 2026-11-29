@@ -502,7 +502,7 @@ for (const language of ['ar', 'en']) {
     }
     await waitForMaps(page, `${screen.id} ${language}`);
     // Full-screen map+sheet screens stay at one phone viewport (as on the device); card/form screens grow to their full scroll height.
-    const fullScreenMap = screen.id === 'home' || await page.evaluate(() => [...document.querySelectorAll('iframe[title="map"]')]
+    const fullScreenMap = screen.id === 'home' || await page.evaluate(() => [...document.querySelectorAll('iframe[data-wind-map]')]
       .some(f => f.getBoundingClientRect().height >= innerHeight - 8));
     const extra = fullScreenMap ? 0 : await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('div')]
       .filter(d => ['auto', 'scroll'].includes(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 4)
