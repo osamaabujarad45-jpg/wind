@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-5kPr6aPG/4cDHCGAdKgu/NOkGAs45Kv6svcgxdbGqGc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-vIVCGitatAGuNsYcX+bDpOO0Yo30gavG48TZarHDtkk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -18,7 +18,7 @@
      Fetched only by a labelled route. */
   @font-face { font-family: "Readex Pro"; font-weight: 600; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2") format("woff2"); }
   :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; }
-  html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; }
+  html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; touch-action: none; overscroll-behavior: contain; user-select: none; }
   /* The pin's point sits at the centre of the map area the app's chrome leaves visible. */
   #pin { position: absolute; left: calc(50% + (var(--inset-left) - var(--inset-right)) / 2); top: calc(50% + (var(--inset-top) - var(--inset-bottom)) / 2); width: 44px; height: 44px;
     margin: -42px 0 0 -22px; pointer-events: none; transition: transform .16s ease-out; }
@@ -76,6 +76,7 @@ if (NIGHT) document.documentElement.classList?.add('night');
 // The live camera: the car is centred at street level (Uber keeps it in the middle, not zoomed in and out).
 const FOLLOW_ZOOM = 15;
 const validPoint = p => !!p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180;
+const validLine = line => Array.isArray(line) && line.length >= 2 && line.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? line : null;
 
 // Same helpers as src/map-math.ts (tests/map.test.mjs checks this copy against them).
 const rad = d => d * Math.PI / 180;
@@ -128,9 +129,10 @@ function turn(a, b, t) {
 function routeFramePoints({ pickup, dropoff, driver, focus, road, approach }) {
   const stops = focus === 'pickup' ? [pickup] : focus === 'dropoff' ? [dropoff] : [pickup, dropoff];
   const line = driver ? approach : road;
+  const safeLine = Array.isArray(line) && line.length > 0 && line.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? line : [];
   return [
     ...(driver ? [driver, ...stops] : [pickup, dropoff]),
-    ...(line ?? []).map(([longitude, latitude]) => ({ latitude, longitude })),
+    ...safeLine.map(([longitude, latitude]) => ({ latitude, longitude })),
   ];
 }
 const localName = ['let', 'n', ['to-string', ['get', 'name']],
@@ -275,7 +277,8 @@ const fade = () => {
   const approach = map.getSource('approach');
   if (approach) {
     const line = state.approach && shown ? [[shown.longitude, shown.latitude], ...state.approach] : state.approach;
-    approach.setData(state.stale || !line?.length ? empty : { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
+    const safe = validLine(line);
+    approach.setData(state.stale || !safe ? empty : { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: safe } });
   }
 };
 
@@ -484,16 +487,18 @@ function draw(paddingChanged = false) {
     drawnLines = linesKey;
     for (const id of ['road', 'approach']) {
       const line = id === 'approach' && state.approach && shown ? [[shown.longitude, shown.latitude], ...state.approach] : state[id];
-      map.getSource(id).setData(line ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } } : empty);
+      const points = validLine(line);
+      map.getSource(id).setData(points ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } } : empty);
     }
   }
   map.setPaintProperty('road', 'line-opacity', state.driver ? 0.3 : 1);
   map.setPaintProperty('road-casing', 'line-opacity', state.driver ? 0.3 : 1);
-  const closedKey = (state.closed ?? []).map(p => `${p.latitude},${p.longitude}`).join('|');
+  const closed = Array.isArray(state.closed) ? state.closed.filter(validPoint) : [];
+  const closedKey = closed.map(p => `${p.latitude},${p.longitude}`).join('|');
   if (closedKey !== drawnClosed) {
     drawnClosed = closedKey;
     closedMarkers.forEach(m => m.remove());
-    closedMarkers = (state.closed ?? []).map(p => new ml.Marker({ element: noEntry() }).setLngLat([p.longitude, p.latitude]).addTo(map));
+    closedMarkers = closed.map(p => new ml.Marker({ element: noEntry() }).setLngLat([p.longitude, p.latitude]).addTo(map));
   }
   drawStops();
   drawDriver();
@@ -532,7 +537,8 @@ function drawUser() {
 }
 function drawDriver() {
   const driver = !free() ? state.driver : null;
-  const target = driver ? (!state.stale && state.approach?.length ? onRoad(driver, state.approach) : { latitude: driver.latitude, longitude: driver.longitude }) : null;
+  const approachLine = validLine(state.approach);
+  const target = driver ? (!state.stale && approachLine ? onRoad(driver, approachLine) : { latitude: driver.latitude, longitude: driver.longitude }) : null;
   const stop = !state.follow && (state.focus === 'pickup' ? state.pickup : state.focus === 'dropoff' ? state.dropoff : null);
   const frameKey = JSON.stringify([state.follow, state.focus, stop?.latitude, stop?.longitude, state.insets, labelTop(), mapEl.clientWidth, mapEl.clientHeight]);
   const key = driver ? `${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${frameKey}` : '';
@@ -587,9 +593,9 @@ function drawDriver() {
     marker?.setLngLat([p.longitude, p.latitude]);
     if (rotation !== null) marker?.setRotation(turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));
     shown = p;
-    if (state.approach?.length && !state.stale && (k >= 1 || t - lineAt > 100)) { // ~10 line redraws a second is smooth and cheap
+    if (approachLine && !state.stale && (k >= 1 || t - lineAt > 100)) { // ~10 line redraws a second is smooth and cheap
       lineAt = t;
-      map.getSource('approach').setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[p.longitude, p.latitude], ...state.approach] } });
+      map.getSource('approach').setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[p.longitude, p.latitude], ...approachLine] } });
     }
     if (driver.accuracy != null && (k >= 1 || t - haloAt > 100)) {
       haloAt = t;
