@@ -4619,6 +4619,9 @@ route('GET', '/api/admin/stats', async ({ user }) => {
       WHERE p.failures >= 5 AND o.status IN (${activeSql}) ORDER BY p.order_id DESC LIMIT 20`)).map(r => Number(r.id)),
     ridesWithoutCode: (await all(`SELECT order_id AS id, created_at AS ended_at FROM security_events WHERE action = 'RIDE_ENDED_WITHOUT_CODE' AND created_at >= ?
       ORDER BY created_at DESC LIMIT 20`, Date.now() - 7 * DAY)).map(r => ({ orderId: Number(r.id), at: Number(r.ended_at) })),
+    // The lists show the newest 20; the counts are the whole set, so the Dashboard never says 20 when there are more.
+    proofLockedCount: Number((await one(`SELECT COUNT(*) AS n FROM proof_attempts p JOIN orders o ON o.id = p.order_id WHERE p.failures >= 5 AND o.status IN (${activeSql})`))!.n),
+    ridesWithoutCodeCount: Number((await one("SELECT COUNT(*) AS n FROM security_events WHERE action = 'RIDE_ENDED_WITHOUT_CODE' AND created_at >= ?", Date.now() - 7 * DAY))!.n),
     ...(privateAdminEnabled() && { adminPushAvailable: false }),
     // DRV-17: block reviews past their 2 working days; their trip pay stays unposted until a second admin decides.
     ...(await blockReviewsAvailable() ? { blockReviewsOverdue: Number((await one('SELECT COUNT(*) n FROM courier_block_reviews WHERE decided_at IS NULL AND due_at < ?', Date.now()))!.n) } : {}),

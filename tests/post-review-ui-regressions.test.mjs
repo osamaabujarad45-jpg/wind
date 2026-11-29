@@ -183,4 +183,6 @@ assert.match(help, /linkFailed \? c\.err_link_open_failed/);
 assert.match(ui, /accessibilityHint=\{off && reason \? reason : undefined\}/);
 
 assert.ok(order.includes("{isAdmin && (order.status === 'returning' || order.status === 'in_transit') && <Card>"), 'the owner can reset a locked ride code from the order the Dashboard links to');
+assert.ok(scene.includes("...(night && { theme: 'night' as const })"), 'scene maps keep the Night theme');
+assert.ok(!scene.split('\n').some(line => line.includes('//') && line.indexOf('//') < line.indexOf('...(night')), 'the Night spread is code, not inside a comment');
 console.log('post-review UI regressions passed');

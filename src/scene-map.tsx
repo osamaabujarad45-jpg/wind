@@ -53,7 +53,8 @@ export function SceneMap(props: SceneMapProps) {
   const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null } : null;
   const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
   const config = { mode, fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
-    accessibleTitle: mode === 'pin' ? c.setOnMap : label ?? c.routeOnMap, // the frame's name on the web, in the reader's language ...(night && { theme: 'night' as const }),
+    // the frame's name on the web, in the reader's language
+    accessibleTitle: mode === 'pin' ? c.setOnMap : label ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
     padding: props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))) }; // markers clear of the edges without zooming a short map out
   const update = { mode, ...(center && { center, zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
     closed: closed ?? [], focus, stale: !!stale, follow: !!follow, user: dot, ...(insets && { insets }), labels: labels ?? null, eta: eta ?? null, ...(label && { label }),

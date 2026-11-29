@@ -16,15 +16,20 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root: sudo bash restore-drill.sh <copy> <blob-name>" >&2; exit 1; }
 SRC=$(realpath -s -- "${1:?copy of an off-host backup}"); NEWEST=${2:?its blob name, wind-<yyyymmdd>T<hhmmss>Z.db}
 cd / # the service user's commands never start in a directory it cannot read
-[[ "$NEWEST" =~ ^wind-[0-9]{8}T[0-9]{6}Z.db$ ]] || { echo "blob name must look like wind-20261129T150009Z.db" >&2; exit 1; }
+[[ "$NEWEST" =~ ^wind-[0-9]{8}T[0-9]{6}Z[.]db$ ]] || { echo "blob name must look like wind-20261129T150009Z.db" >&2; exit 1; }
 [ -s "$SRC" ] || { echo "no such copy: $SRC" >&2; exit 1; }
 PORT=4011; REL=$(readlink -f /opt/windapi); LIVEDB=/data/wind.db
 [ -f "$REL/server/main.ts" ] || { echo "no installed release at /opt/windapi" >&2; exit 1; }
 [ "$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)" = 000 ] || { echo "port $PORT is in use" >&2; exit 1; }
 
 START=$(date +%s%N)
-WORK=$(mktemp -d); PID=""
-cleanup() { [ -z "$PID" ] || { kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; }; case "$WORK" in /tmp/tmp.*) rm -rf -- "$WORK" ;; esac; }
+WORK=$(mktemp -d /tmp/wind-drill.XXXXXXXX); PID="" # a fixed parent, whatever TMPDIR says
+# $PID is the sudo wrapper; whatever still listens on the drill port is ours too (the port was free at the start).
+cleanup() {
+  [ -z "$PID" ] || { kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; }
+  fuser -k -TERM "$PORT/tcp" >/dev/null 2>&1 || true
+  case "$WORK" in /tmp/wind-drill.????????) rm -rf -- "$WORK" ;; esac
+}
 trap cleanup EXIT
 chmod 700 "$WORK"; chown wind:wind "$WORK"
 install -m 600 -o wind -g wind "$SRC" "$WORK/wind.db"

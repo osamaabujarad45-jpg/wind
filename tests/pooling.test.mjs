@@ -205,7 +205,9 @@ try {
   job2 = await call(`/orders/${job2.id}`, { token: ahmad.token });
   assert.equal((await advance(ahmad.token, job2, { noCode: true, expectedProofVersion: job2.proofVersion }, 409)).error, 'proof_locked',
     '"the rider has no code" does not bypass the five-try lock');
-  assert.ok((await call('/admin/stats', { token: admin.token })).proofLocked.includes(job2.id), 'the Dashboard lists the locked code');
+  const lockedStats = await call('/admin/stats', { token: admin.token });
+  assert.ok(lockedStats.proofLocked.includes(job2.id), 'the Dashboard lists the locked code');
+  assert.equal(lockedStats.proofLockedCount, lockedStats.proofLocked.length, 'the count is the whole set, not the 20-row list');
   await call(`/admin/orders/${job2.id}/proof-reset`, { token: admin.token, body: { reason: 'Phoned the rider and the captain' } });
   assert.ok(!(await call('/admin/stats', { token: admin.token })).proofLocked.includes(job2.id), 'a reset clears the lock from the Dashboard');
   job2 = await call(`/orders/${job2.id}`, { token: ahmad.token });
@@ -213,6 +215,7 @@ try {
   assert.equal(job2.status, 'completed');
   assert.ok((await call('/admin/stats', { token: admin.token })).ridesWithoutCode.some(r => r.orderId === job2.id),
     'a ride ended without the code is on the Dashboard for the owner to phone the rider (D-7)');
+  assert.equal((await call('/admin/stats', { token: admin.token })).ridesWithoutCodeCount, 1);
 
   // Restaurants open: a customer applies as a restaurant in the shop town.
   const kitchen = await customer('0599300020', 'Kitchen');
