@@ -139,7 +139,8 @@ export default function Home() {
     <Row gap={8} style={{ flexWrap: 'wrap' }}>{lines.map(line => <Press key={line} accessibilityRole="radio" accessibilityState={{ checked: line === choice }}
       accessibilityLabel={label[line]} onPress={() => select(line)} style={[styles.service, { flexDirection: row }, line === choice && styles.serviceOn]}>
       <ServiceIcon service={bookingService(line, enabled)!} size={24} />
-      <Txt variant="label">{label[line]}</Txt>
+      {/* The final ر of مشوار has a tail past its advance width; Android clips text to its box, so the label keeps a little room. */}
+      <Txt variant="label" style={{ paddingHorizontal: 3 }}>{label[line]}</Txt>
     </Press>)}</Row>
   </View>;
   const entry = choice && service ?
