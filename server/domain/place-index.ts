@@ -240,10 +240,10 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
   route('GET', '/api/places/nearby', async ({ user, query }) => {
     const at = point(query.get('near')) ?? guards.fail(400, 'invalid_location');
     await guards.limit(guards.limitKey(user.id), 120, 10 * 60_000);
-    const lang = language(query), hits = nearbyPlaces(at, lang);
+    const lang = language(query), hits = nearbyPlaces(at, lang), served = servedCity(at);
     if (!guards.all) return { hits };
     const existing = new Set(hits.map(hit => `${foldPlace(hit.name)}:${hit.latitude.toFixed(3)}:${hit.longitude.toFixed(3)}`));
-    const approved = (await approvedPlaceSuggestions({ all: guards.all }, servedCity(at)))
+    const approved = (await approvedPlaceSuggestions({ all: guards.all }, served ?? undefined))
       .filter(row => crowKm(at, row) <= 3)
       .sort((a, b) => crowKm(at, a) - crowKm(at, b))
       .map(row => ({ ...contributionDetail(row, lang), kind: 'poi' as const }));
