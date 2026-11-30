@@ -13,6 +13,8 @@ type Guards = {
   need: (user: User, ...roles: Role[]) => void;
   limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
   limitKey: (userId: number) => string;
+  /** The server's one contact rule (WIND_CONTACT_VERIFICATION_REQUIRED): the same gate as booking. */
+  contactAllowed: (userId: number) => Promise<boolean>;
 };
 
 export type PlaceSuggestionStatus = 'pending' | 'approved' | 'hidden';
@@ -145,7 +147,8 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
   const submit = async ({ user, body }: { user: User; body: Row }) => {
     guards.need(user, 'customer');
     if (user.status !== 'active') guards.fail(403, user.status === 'blocked' ? 'blocked' : 'pending_approval');
-    if (!user.phoneVerifiedAt && !user.permanentlyApprovedAt) guards.fail(403, 'verification_required');
+    // The server's contact rule (contactAllowed, also applied to every session): off in a pilot without SMS verification.
+    if (!await guards.contactAllowed(user.id)) guards.fail(403, 'verification_required');
     const value = validateBody(body, guards.fail); // a refused form does not use up the hourly allowance
     const existing = await duplicate(guards, value);
     // Someone else's pending row stays private: the caller learns only that the place is already proposed.

@@ -10,6 +10,9 @@ import { apiCaller } from './support/api.mjs';
 const dir = mkdtempSync(join(tmpdir(), 'wind-place-suggest-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
+// Contact verification off (read once at import): production runs self-service with the flag unset, which has the same effect.
+delete process.env.WIND_CONTACT_VERIFICATION_REQUIRED;
+delete process.env.WIND_IDENTITY_MODE;
 const { shutdown, server, db, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
@@ -26,11 +29,11 @@ try {
   const t = customer.token;
   const form = { city: 'tulkarm', ...spot, nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery', phone: '09 267 1234', website: 'amal-bakery.ps', hours: '06:00-22:00', consent: true };
 
-  // Only an active customer with a verified phone may submit.
+  // Customers only. The contact rule is the server's own (WIND_CONTACT_VERIFICATION_REQUIRED, off in the pilot): a customer
+  // without a verified phone may suggest a place, exactly as they may book.
   db.prepare('UPDATE users SET phone_verified_at = NULL WHERE id = ?').run(customer.user.id);
-  assert.equal((await call('/me/place-suggestions', { token: t, body: form, expect: 403 })).error, 'verification_required');
-  db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), customer.user.id);
-  await call('/me/place-suggestions', { token: driver.token, body: form, expect: 403 });
+  assert.equal(db.prepare('SELECT phone_verified_at FROM users WHERE id = ?').get(customer.user.id).phone_verified_at, null);
+  assert.equal((await call('/me/place-suggestions', { token: driver.token, body: form, expect: 403 })).error, 'forbidden');
 
   // Refused forms; none of them uses the hourly allowance.
   for (const bad of [{ consent: false }, { nameAr: '' }, { nameAr: 'اتصل 0599123456' }, { website: 'javascript:alert(1)' },
@@ -106,6 +109,21 @@ try {
     [{ action: 'submitted', reason: '', actor_id: null }, { action: 'hide', reason: 'account_deleted', actor_id: null }], 'the automatic hide is audited');
   assert.equal(db.prepare('SELECT author_id FROM place_suggestions WHERE id = ?').get(sent.suggestion.id).author_id, null);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestion_audit WHERE actor_id = ?').get(customer.user.id).n, 0);
+
+  // With the contact rule on (unreachable over HTTP here: sessions apply it first), the route itself refuses.
+  const { registerPlaceContributionRoutes } = await import('../server/domain/place-contributions.ts');
+  const routes = new Map();
+  const failWith = (status, code) => { throw Object.assign(new Error(code), { status, code }); };
+  for (const allowed of [false, true]) {
+    routes.clear();
+    registerPlaceContributionRoutes((method, path, handler) => routes.set(`${method} ${path}`, handler), {
+      all: async () => [], one: async () => undefined, run: async () => ({ changes: 0 }), fail: failWith, need: () => {},
+      limit: async () => {}, limitKey: id => `k${id}`, contactAllowed: async () => allowed });
+    const attempt = routes.get('POST /api/me/place-suggestions')({ user: { id: 9, status: 'active', role: 'customer' }, body: form });
+    // Allowed: the gate passes and the stub insert changes nothing, so the handler ends in its 409 race branch.
+    if (allowed) await assert.rejects(attempt, error => error.code === 'suggestion_changed' && error.status === 409);
+    else await assert.rejects(attempt, error => error.code === 'verification_required' && error.status === 403);
+  }
 
   console.log('place contributions: ok');
 } finally {

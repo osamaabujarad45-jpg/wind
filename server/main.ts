@@ -4220,7 +4220,8 @@ registerNearbyRoutes(route, { fail, need, needActive, limit, limitKey: id => ide
   } });
 registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('place-suggest', id), all });
 registerPlaceLinkRoutes(route, { fail, limit, limitKey: id => identityKey('place-link', id) });
-registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id) });
+registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id),
+  contactAllowed: async id => { const row = await one('SELECT * FROM users WHERE id = ?', id); return !!row && Boolean(await contactAllowed(row)); } });
 
 // T07/T08 Google display-route proxy: budgets, validation and the HTTP boundary live in the domain
 // module; fares, feasibility and checkpoint policy keep reading the OSRM route, so it never sets money.
