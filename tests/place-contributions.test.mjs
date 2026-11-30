@@ -26,10 +26,9 @@ try {
   const t = customer.token;
   const form = { city: 'tulkarm', ...spot, nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery', phone: '09 267 1234', website: 'amal-bakery.ps', hours: '06:00-22:00', consent: true };
 
-  // Only an active customer with a verified phone may submit.
+  // Customers only. The contact rule is the server's own (WIND_CONTACT_VERIFICATION_REQUIRED, off in the pilot): an unverified
+  // phone may suggest, exactly as it may book (production refused the owner's own account on 30 Nov before this).
   db.prepare('UPDATE users SET phone_verified_at = NULL WHERE id = ?').run(customer.user.id);
-  assert.equal((await call('/me/place-suggestions', { token: t, body: form, expect: 403 })).error, 'verification_required');
-  db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), customer.user.id);
   await call('/me/place-suggestions', { token: driver.token, body: form, expect: 403 });
 
   // Refused forms; none of them uses the hourly allowance.
