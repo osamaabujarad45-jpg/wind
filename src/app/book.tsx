@@ -755,7 +755,8 @@ function BookForm() {
               : !pinServed ? <Txt variant="h1" header>{c.pinOutsideArea}</Txt>
               : <>
                 <Txt variant="h1" header numberOfLines={2}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
-                {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={2}>{isolate((pinNote ? pinLabel?.name : pinLabel ? placeDetail(pinLabel, language) : '') ?? '')}</Txt>}
+                {/* placeDetail marks each part's direction itself; isolate() would strip those marks and reverse its times in Arabic. */}
+                {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={2}>{pinNote ? isolate(pinLabel?.name ?? '') : pinLabel ? placeDetail(pinLabel, language) : ''}</Txt>}
               </>}
           </View>
           {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}

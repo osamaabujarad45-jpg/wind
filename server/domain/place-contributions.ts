@@ -1,5 +1,7 @@
 import { holdsPhoneNumber } from './phone-identity.ts';
+import { publicWebsite } from './public-url.ts';
 import { city, isCity, servedCity, type CityId, type Point, type Role, type User } from '../../src/model.ts';
+import { PLACE_LIMITS, validPlaceHours, validPlacePhone, visibleText, writtenInArabic } from '../../src/place-rules.ts';
 import type { SQLInputValue } from 'node:sqlite';
 
 type Row = Record<string, any>;
@@ -15,6 +17,8 @@ type Guards = {
   limitKey: (userId: number) => string;
   /** The server's one contact rule (WIND_CONTACT_VERIFICATION_REQUIRED): the same gate as booking. */
   contactAllowed: (userId: number) => Promise<boolean>;
+  /** Runs an effect once the request's transaction has committed (persistence.defer). */
+  defer?: (effect: () => void) => void;
 };
 
 export type PlaceSuggestionStatus = 'pending' | 'approved' | 'hidden';
@@ -34,15 +38,17 @@ export type ApprovedPlaceSuggestion = {
 
 const CONSENT_VERSION = 'public-place-v1';
 const MAX_SUGGESTIONS_PER_HOUR = 5;
-const MAX_NAME = 90;
+const MAX_NAME = PLACE_LIMITS.name;
 const MAX_NOTE = 180;
-const MAX_PHONE = 40;
-const MAX_WEBSITE = 240;
-const MAX_HOURS = 120;
+const MAX_PHONE = PLACE_LIMITS.phone;
+const MAX_WEBSITE = PLACE_LIMITS.website;
+const MAX_HOURS = PLACE_LIMITS.hours;
 
 const finite = (value: unknown, max: number) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= max;
+// Public text is stored as people see it: invisible format characters (bidi overrides, zero-width marks) cannot reverse the
+// words around a published name or slip a duplicate past its key, and line breaks become spaces.
 const clean = (value: unknown, max: number, required = false) => {
-  const text = typeof value === 'string' ? value.trim() : '';
+  const text = visibleText(value);
   if ((required && text.length === 0) || text.length > max) return null;
   return text;
 };
@@ -64,15 +70,6 @@ const publicRow = (row: Row, includeAuthor = false) => ({
   ...(includeAuthor ? { authorId: row.author_id == null ? null : Number(row.author_id), authorPhone: row.author_phone ?? null } : {}),
 });
 
-// Only a plain web address reaches the map: http(s), a dotted host, no embedded credentials, no spaces.
-function publicUrl(value: string) {
-  if (/\s/.test(value)) return false;
-  try {
-    const url = new URL(value);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) && !url.username && !url.password;
-  } catch { return false; }
-}
-
 function validateBody(body: Row, fail: Guards['fail']) {
   if (!body || Array.isArray(body) || typeof body !== 'object') return fail(400, 'invalid_input');
   for (const key of ['nameAr', 'name_ar', 'nameEn', 'name_en', 'note', 'phone', 'website', 'hours', 'openingHours'])
@@ -86,7 +83,7 @@ function validateBody(body: Row, fail: Guards['fail']) {
   // An optional field that is too long is refused, not silently dropped.
   for (const [key, max] of [['phone', MAX_PHONE], ['website', MAX_WEBSITE], ['hours', MAX_HOURS], ['openingHours', MAX_HOURS]] as const)
     if (typeof body[key] === 'string' && body[key].trim().length > max) fail(400, 'invalid_input');
-  if (nameAr && !/[\u0600-\u06FF]/.test(nameAr)) fail(400, 'invalid_input'); // the Arabic name is written in Arabic
+  if (nameAr && !writtenInArabic(nameAr)) fail(400, 'invalid_input'); // the Arabic name is written in Arabic
   const englishSupplied = body.nameEn !== undefined && body.nameEn !== null && body.nameEn !== '';
   const noteSupplied = body.note !== undefined && body.note !== null && String(body.note).trim() !== '';
   if (!nameAr || englishSupplied && !nameEn || noteSupplied && !note)
@@ -94,10 +91,11 @@ function validateBody(body: Row, fail: Guards['fail']) {
   if ([nameAr, nameEn, note, phone, website, hours].some(value => value && /[<>\"]/.test(value))
     // A phone number hidden in a name or note would publish a private contact; hours and links legitimately hold digit runs.
     || [nameAr, nameEn, note].some(value => value && holdsPhoneNumber(value))) fail(400, 'invalid_input');
-  if (hours && !/^[\p{L}\p{N}\s:;,.\-–—+/()&|،؛؟]+$/u.test(hours)) fail(400, 'invalid_input'); // Arabic punctuation included
-  if (phone && !/^[+0-9()\s./-]{3,40}$/.test(phone)) fail(400, 'invalid_input');
-  const normalizedWebsite = website && /^https?:\/\//i.test(website) ? website : website ? `https://${website}` : '';
-  if (normalizedWebsite && (normalizedWebsite.length > MAX_WEBSITE || !publicUrl(normalizedWebsite))) fail(400, 'invalid_input'); // https:// may push it over
+  if (hours && !validPlaceHours(hours)) fail(400, 'invalid_input'); // Arabic punctuation included (src/place-rules.ts)
+  if (phone && !validPlacePhone(phone)) fail(400, 'invalid_input');
+  // The parsed address is stored, so every reader opens the host the moderator saw; https:// or parsing may push it over 240.
+  const normalizedWebsite = website ? publicWebsite(website) : '';
+  if (website && !normalizedWebsite) fail(400, 'invalid_input');
   const point = pointFrom(body);
   if (!point) fail(400, 'invalid_location');
   if (body.city !== undefined && (!isCity(body.city))) fail(400, 'invalid_input');
@@ -198,7 +196,11 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
     const result = await guards.run(`UPDATE place_suggestions SET status = ?, reviewed_by = ?, review_reason = ?, reviewed_at = ?, approved_at = ?, updated_at = ?
       WHERE id = ? AND status = ?`, action === 'approve' ? 'approved' : 'hidden', user.id, reason, now, action === 'approve' ? now : current.approved_at ?? null, now, id, current.status);
     if (!Number(result.changes)) guards.fail(409, 'suggestion_changed');
-    approvedCache = null; approvedGeneration += 1;
+    // Now, so a read that starts during this decision is not cached; and after commit, so a read that saw the database
+    // before the commit (another pooled PostgreSQL connection) cannot keep the old list for a minute either.
+    const invalidate = () => { approvedCache = null; approvedGeneration += 1; };
+    invalidate();
+    guards.defer?.(invalidate);
     await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, ?, ?, ?)`, id, user.id, action, reason, now);
     const updated = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
     return { suggestion: publicRow(updated) };

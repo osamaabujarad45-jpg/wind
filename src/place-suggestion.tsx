@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
-import { api } from './api';
+import { api, errorCode } from './api';
 import { city, isolate, servedCity, type CityId, type Point } from './model';
+import { placeFormProblems, type PlaceField } from './place-rules';
 import { BaselinePin } from './scene-map';
 import { Button, Card, Check, ErrorText, Field, Header, Screen, Txt, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
@@ -20,6 +21,10 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Fields that broke a rule (src/place-rules.ts, the server's own rules), each marked under itself until it is edited.
+  const [problems, setProblems] = useState<PlaceField[]>([]);
+  const edit = (field: PlaceField, set: (value: string) => void) => (value: string) => { set(value); setProblems(current => current.filter(item => item !== field)); };
+  const problem = (field: PlaceField, message: string) => problems.includes(field) ? message : undefined;
   // The spot is the pin the customer sees on the map, never a silent guess: the map opens on the given point (or the town)
   // and the place is wherever they leave the pin. Its town follows the pin, so a pin and a town can never disagree.
   const [point, setPoint] = useState<Point | null>(draft.point);
@@ -35,7 +40,9 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
     if (busy) return;
     setError('');
     if (!placed || !point || !placeCity) return setError(c.placeSuggestLocation);
-    if (!nameAr.trim()) return setError(c.err_invalid_input);
+    const broken = placeFormProblems({ nameAr, nameEn, phone, website, hours });
+    setProblems(broken);
+    if (broken.length) return;
     if (!consent) return setError(c.err_consent_required);
     setBusy(true);
     Keyboard.dismiss();
@@ -46,7 +53,10 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
       if (!added) { setError(c.placeSuggestPending); return; } // already proposed by someone else: it waits for review; the form keeps its text
       setExisting(current => [added, ...current.filter(item => item.id !== added.id)]);
       setNameAr(''); setNameEn(''); setPhone(''); setWebsite(''); setHours(''); setConsent(false);
-    } catch (reason) { setError(err(reason)); }
+    } catch (reason) {
+      // Every field is filled by now, so the generic "fill in the required fields" would be false: say a value is not valid.
+      setError(errorCode(reason) === 'invalid_input' ? c.err_invalid_setting : err(reason));
+    }
     finally { setBusy(false); }
   }
 
@@ -61,11 +71,12 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
     </View>
     <Txt variant="micro" style={{ marginBottom: 12 }}>{placed && point && placeCity ? isolate(`${city(placeCity)[language]} · ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`) : c.placeSuggestLocation}</Txt>
     <Card>
-      <Field label={c.placeSuggestArabic} value={nameAr} onChangeText={setNameAr} maxLength={90} autoCorrect={false} />
-      <Field label={c.placeSuggestEnglish} value={nameEn} onChangeText={setNameEn} maxLength={90} autoCorrect={false} />
-      <Field label={c.placeSuggestPhone} value={phone} onChangeText={setPhone} maxLength={40} keyboardType="phone-pad" />
-      <Field label={c.placeSuggestWebsite} value={website} onChangeText={setWebsite} maxLength={240} autoCorrect={false} />
-      <Field label={c.placeSuggestHours} value={hours} onChangeText={setHours} maxLength={120} />
+      <Field label={c.placeSuggestArabic} value={nameAr} onChangeText={edit('nameAr', setNameAr)} maxLength={90} autoCorrect={false}
+        error={problem('nameAr', nameAr.trim() ? c.err_invalid_setting : c.err_invalid_input)} />
+      <Field label={c.placeSuggestEnglish} value={nameEn} onChangeText={edit('nameEn', setNameEn)} maxLength={90} autoCorrect={false} error={problem('nameEn', c.err_invalid_setting)} />
+      <Field label={c.placeSuggestPhone} value={phone} onChangeText={edit('phone', setPhone)} maxLength={40} keyboardType="phone-pad" error={problem('phone', c.err_invalid_setting)} />
+      <Field label={c.placeSuggestWebsite} value={website} onChangeText={edit('website', setWebsite)} maxLength={240} autoCorrect={false} error={problem('website', c.err_invalid_setting)} />
+      <Field label={c.placeSuggestHours} value={hours} onChangeText={edit('hours', setHours)} maxLength={120} error={problem('hours', c.err_invalid_setting)} />
       <View style={[styles.consent, { borderTopColor: palette.line }]}>
         <Check checked={consent} onChange={setConsent} label={c.placeSuggestConsent} disabled={busy} />
       </View>

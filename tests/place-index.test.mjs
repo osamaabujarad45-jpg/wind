@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { foldPlace, pinLabel, streetName, suggestPlaces } from '../server/domain/place-index.ts';
+import { publicWebsite } from '../server/domain/public-url.ts';
 import { city, servedCity } from '../src/model.ts';
 
 const tulkarm = { latitude: 32.3116, longitude: 35.0279 }, ramallah = { latitude: 31.9038, longitude: 35.2034 };
@@ -93,6 +94,18 @@ if (twoPhone) assert.ok(hitFor(twoPhone).phone?.includes(' · '), 'multiple phon
 const websiteRow = payload.places.find(row => row[7] && !/^https?:\/\//i.test(row[7]));
 if (websiteRow) assert.fail('scheme-less websites must be normalised in the built payload');
 assert.ok(payload.places.some(row => row[7]?.startsWith('https://')), 'the rebuilt index has a normalised website');
+// OSM websites meet the rule a customer's suggestion meets (public-url.ts). The shipped index has e-mails and an IP-address
+// login page in its website tags; none of them is offered, and a good one is offered in its parsed form.
+const badWebsite = servedRow(row => row[7] && row[7].length !== 90 && !publicWebsite(row[7]));
+assert.ok(badWebsite, 'the shipped index still has a website the public rule refuses (the check below has something to test)');
+assert.equal(hitFor(badWebsite).website, undefined, `${badWebsite[7]} is not offered`);
+const goodWebsite = servedRow(row => row[7] && row[7].length !== 90 && publicWebsite(row[7]));
+assert.equal(hitFor(goodWebsite).website, publicWebsite(goodWebsite[7]), 'an OSM website is offered in its parsed form');
+for (const value of ['http://info@eyecenter.ps', 'http://212.14.238.196:81/LoginPage.aspx', 'http://facebook/AbuAbdallah/.com', 'https://bank.ps\\@evil.example', 'javascript:alert(1)'])
+  assert.equal(publicWebsite(value), '', `${value} is refused`);
+assert.equal(publicWebsite('Shorouk.PS/books'), 'https://shorouk.ps/books');
+assert.equal(publicWebsite('example.com:8080/x'), 'https://example.com:8080/x', 'a port on a named host is fine');
+assert.equal(publicWebsite('https://xn--mgbh0fb.xn--ygbi2ammx/'), 'https://xn--mgbh0fb.xn--ygbi2ammx/', 'an Arabic domain (punycode .فلسطين) is fine');
 const named = suggestPlaces('شارع السكة', 'ar', tulkarm)[0]?.name;
 assert.ok(named, 'a Tulkarm street is in the index');
 assert.equal(streetName(named, 'ar'), named);

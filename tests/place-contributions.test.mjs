@@ -37,7 +37,9 @@ try {
 
   // Refused forms; none of them uses the hourly allowance.
   for (const bad of [{ consent: false }, { nameAr: '' }, { nameAr: 'اتصل 0599123456' }, { website: 'javascript:alert(1)' },
-    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }, { website: `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(46)}.com` } /* 233 typed, 241 with https:// */])
+    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }, { website: `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(46)}.com` } /* 233 typed, 241 with https:// */,
+    // WHATWG reads host bank.ps but Android's Uri reads evil.example; an e-mail and an IP address are not public web addresses.
+    { website: 'https://bank.ps\\@evil.example' }, { website: 'info@eyecenter.ps' }, { website: 'http://212.14.238.196:81/LoginPage.aspx' }, { phone: '(((' }])
     assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, ...bad }, expect: 400 })).error, bad.consent === false ? 'consent_required' : 'invalid_input');
   const far = city('jenin');
   assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, latitude: far.latitude, longitude: far.longitude }, expect: 400 })).error, 'invalid_location');
@@ -48,9 +50,11 @@ try {
   assert.equal(arabicHours.suggestion.hours, '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق', 'Arabic punctuation in hours is accepted');
   assert.equal(sent.duplicate, false);
   assert.equal(sent.suggestion.status, 'pending');
-  assert.equal(sent.suggestion.website, 'https://amal-bakery.ps');
+  assert.equal(sent.suggestion.website, 'https://amal-bakery.ps/', 'the parsed address is stored, so every reader opens the same host');
   assert.equal(sent.suggestion.hours, '06:00-22:00');
   assert.equal((await call('/me/place-suggestions', { token: t, body: form })).duplicate, true);
+  // Invisible format characters (a zero-width space, a right-to-left override) cannot slip a duplicate past its key.
+  assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'مخبز​ ‮الأمل' } })).duplicate, true);
   // A spelling variant is the same place; another customer learns only that it is already proposed, not its details.
   const neighbour = await call('/auth/register', { body: { phone: '0599700004', name: 'Sami', password: 'secret1' } });
   db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), neighbour.user.id);
@@ -99,6 +103,14 @@ try {
   await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'x' }, expect: 400 }); // a reason is required
   assert.deepEqual(db.prepare('SELECT action FROM place_suggestion_audit WHERE suggestion_id = ? ORDER BY id').all(sent.suggestion.id).map(r => r.action),
     ['submitted', 'approve', 'hide']);
+
+  // Public text is stored as people see it: no invisible format characters, a line break in the hours becomes a space, and the
+  // website is kept in its parsed form.
+  const tidy = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'مكتبة‏ الشروق‮', nameEn: '', latitude: spot.latitude + 0.004,
+    website: 'HTTPS://Shorouk.PS/books', hours: 'Su-Th 08:00-14:00\nSa 09:00-12:00' } });
+  assert.equal(tidy.suggestion.nameAr, 'مكتبة الشروق');
+  assert.equal(tidy.suggestion.website, 'https://shorouk.ps/books');
+  assert.equal(tidy.suggestion.hours, 'Su-Th 08:00-14:00 Sa 09:00-12:00');
 
   // Deleting the account keeps the moderated record but detaches its author; an unreviewed proposal leaves the queue.
   const second = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'صيدلية النور', nameEn: 'Al-Nour Pharmacy', latitude: spot.latitude + 0.002 } });

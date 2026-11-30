@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { city, crowKm, nearestCity, servedCity, withinCityRange, type Point } from '../../src/model.ts';
 import { approvedPlaceSuggestions, contributionDetail } from './place-contributions.ts';
+import { publicWebsite } from './public-url.ts';
 
 type Register = (method: string, path: string, handler: (ctx: { user: { id: number }; query: URLSearchParams }) => Promise<unknown>) => unknown;
 type Guards = {
@@ -58,8 +59,10 @@ function index(): Index {
       keys: names.map(nameKey), squashed: names.map(name => name.replace(/ /g, '')) };
   };
   const rows: Row[] = raw.places.map(([ar, en, latitude, longitude, kind, rank, phone = '', website = '', hours = '', category = '']) => {
-    // The 29 Nov build cut fields at 90 characters: a website of exactly that length is a broken link, so it is not offered.
-    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website: website.length >= 90 ? '' : website, hours, category, ...describe(ar, en) };
+    // OpenStreetMap websites meet the rule a customer's suggestion meets (public-url.ts): an e-mail, a user name or an IP address
+    // before the path, or anything else that is not a plain public address, is not offered. The 29 Nov build cut fields at 90
+    // characters, so a website of exactly that length is a broken link and is not offered either.
+    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website: website.length === 90 ? '' : publicWebsite(website), hours, category, ...describe(ar, en) };
     put(kind === 'town' || kind === 'area' ? areas : pois, bucketKey(latitude, longitude), row);
     return row;
   });
