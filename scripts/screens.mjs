@@ -133,6 +133,10 @@ const laylaSub = await call('/subscriptions', layla.token, {});
 await call(`/admin/subscriptions/${laylaSub.subscription.id}`, boss.token, { action: 'activate' });
 await call('/subscriptions', omar.token, {});
 await call('/subscriptions', ahmad.token, {});
+// Public places (WP18): Layla proposed a missing bakery that waits for review; Wind Control's queue and her own form list it.
+// Seeded here, before the web build: after a long idle gap fetch reuses a keep-alive socket the API has closed (ECONNRESET).
+await call('/me/place-suggestions', layla.token, { city: 'tulkarm', latitude: 32.3105, longitude: 35.0296, nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery',
+  phone: '09 267 1234', website: 'amal-bakery.ps', hours: 'Su-Th 06:00-22:00', consent: true });
 
 async function order(who, plus, o) {
   const body = { shared: false, option: o.service === 'ride' ? '1' : 'small', contact: who.user.phone, detail: '', loadingHelp: false, ...o };
@@ -273,10 +277,6 @@ const web = createServer((req, res) => {
   createReadStream(file).pipe(res);
 });
 await new Promise(resolve => web.listen(WEB_PORT, resolve));
-
-// Public places (WP18): Layla proposed a missing bakery that waits for review; Wind Control's queue and her own form list it.
-await call('/me/place-suggestions', layla.token, { city: 'tulkarm', latitude: 32.3105, longitude: 35.0296, nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery',
-  phone: '09 267 1234', website: 'amal-bakery.ps', hours: 'Su-Th 06:00-22:00', consent: true });
 
 // ---------- 3. what to capture ----------
 // role: whose session (null = signed out). motion: keep animations running (default: reduced motion for stable shots).
@@ -502,11 +502,7 @@ for (const language of ['ar', 'en']) {
       // The label states the server's interval, with the number kept left to right between invisible marks.
       await page.getByRole('button', { name: new RegExp(`^${words.shopAddMinutes.replace('{n}', '\\W*\\d+\\W*')}$`) }).waitFor();
     }
-    if (screen.id === 'place-suggest') {
-      // The spot is the customer's own pin: Send stays off until the map has been moved and has settled.
-      assert.equal(await page.getByRole('button', { name: words.placeSuggestSend, exact: true }).isEnabled(), false, 'Send waits for the pin');
-      await page.getByText(language === 'ar' ? 'مخبز الأمل' : 'Al-Amal Bakery', { exact: false }).first().waitFor(); // her earlier suggestion and its status
-    }
+    if (screen.id === 'place-suggest') await page.getByText(language === 'ar' ? 'مخبز الأمل' : 'Al-Amal Bakery', { exact: false }).first().waitFor(); // her earlier suggestion and its status
     if (screen.id === 'admin-places') await page.getByRole('button', { name: words.approve, exact: true }).first().waitFor();
     if (screen.id === 'merchant-settings') {
       await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
@@ -525,6 +521,12 @@ for (const language of ['ar', 'en']) {
     const file = join(outDir, language, `${screen.id}.png`);
     await page.screenshot({ path: file });
     shots.push({ ...screen, language, file });
+    if (screen.id === 'place-suggest') {
+      // With consent ticked, Send still waits for the customer's own pin (the map has not been moved), as the form says.
+      await page.getByRole('checkbox', { name: words.placeSuggestConsent, exact: true }).click();
+      assert.equal(await page.getByRole('checkbox', { name: words.placeSuggestConsent, exact: true }).getAttribute('aria-checked'), 'true');
+      assert.equal(await page.getByRole('button', { name: words.placeSuggestSend, exact: true }).isEnabled(), false, 'Send waits for the pin');
+    }
     if (screen.id === 'merchant-new-order') {
       await page.getByRole('button', { name: words.merchantAccept, exact: true }).waitFor();
       const decline = page.getByRole('button', { name: words.merchantReject, exact: true });

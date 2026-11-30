@@ -2,7 +2,9 @@
 // http(s) only; a dotted host name (no IP address, no bare word); nothing before the host (no user name, password or e-mail) and
 // no backslash; at most 240 characters once parsed. The parsed form is what is stored and opened, so the app, Android's Uri parser
 // and a browser all read the same host.
-export const MAX_PUBLIC_WEBSITE = 240;
+import { PLACE_LIMITS } from '../../src/place-rules.ts';
+
+export const MAX_PUBLIC_WEBSITE = PLACE_LIMITS.website;
 const HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
 const OTHER_SCHEME = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:javascript|data|vbscript|file|mailto|tel|sms|intent|content|blob):)/i;
 

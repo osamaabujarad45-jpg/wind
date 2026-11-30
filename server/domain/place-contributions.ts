@@ -1,7 +1,7 @@
 import { holdsPhoneNumber } from './phone-identity.ts';
 import { publicWebsite } from './public-url.ts';
 import { city, isCity, servedCity, type CityId, type Point, type Role, type User } from '../../src/model.ts';
-import { PLACE_LIMITS, validPlaceHours, validPlacePhone, visibleText, writtenInArabic } from '../../src/place-rules.ts';
+import { PLACE_LIMITS, hasMarkup, validPlaceHours, validPlacePhone, visibleText, writtenInArabic } from '../../src/place-rules.ts';
 import type { SQLInputValue } from 'node:sqlite';
 
 type Row = Record<string, any>;
@@ -53,8 +53,12 @@ const clean = (value: unknown, max: number, required = false) => {
   return text;
 };
 // Spelling variants of one name share a duplicate key: hamza forms, alef maqsura, ta marbuta, diacritics and tatweel fold away.
+// Joiners (ZWNJ/ZWJ), Persian yeh and kaf, and Arabic-Indic digits fold too, so how a keyboard types them cannot split the key.
+const INDIC_DIGITS = ['٠١٢٣٤٥٦٧٨٩', '۰۱۲۳۴۵۶۷۸۹'];
 const normalized = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase()
-  .replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[ؤئ]/g, 'ء').replace(/\s+/g, ' ');
+  .replace(/[\u064B-\u065F\u0670\u0640\u200C\u200D]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/[ىی]/g, 'ي')
+  .replace(/ک/g, 'ك').replace(/ة/g, 'ه').replace(/[ؤئ]/g, 'ء')
+  .replace(/[٠-٩۰-۹]/g, digit => String(Math.max(...INDIC_DIGITS.map(set => set.indexOf(digit))))).replace(/\s+/g, ' ');
 const pointFrom = (body: Row): Point | null => {
   const candidate = body.point && typeof body.point === 'object' ? body.point : body;
   const latitude = Number(candidate.latitude ?? candidate.lat);
@@ -88,7 +92,7 @@ function validateBody(body: Row, fail: Guards['fail']) {
   const noteSupplied = body.note !== undefined && body.note !== null && String(body.note).trim() !== '';
   if (!nameAr || englishSupplied && !nameEn || noteSupplied && !note)
     fail(400, 'invalid_input');
-  if ([nameAr, nameEn, note, phone, website, hours].some(value => value && /[<>\"]/.test(value))
+  if ([nameAr, nameEn, note, phone, website, hours].some(value => value && hasMarkup(value))
     // A phone number hidden in a name or note would publish a private contact; hours and links legitimately hold digit runs.
     || [nameAr, nameEn, note].some(value => value && holdsPhoneNumber(value))) fail(400, 'invalid_input');
   if (hours && !validPlaceHours(hours)) fail(400, 'invalid_input'); // Arabic punctuation included (src/place-rules.ts)
@@ -128,7 +132,8 @@ export async function approvedPlaceSuggestions(guards: Pick<Guards, 'all'>, city
     FROM place_suggestions WHERE status = 'approved' ${cityId ? 'AND city = ?' : ''} ORDER BY id`, ...(cityId ? [cityId] : []));
   const mapped = rows.filter(row => isCity(row.city) && finite(Number(row.lat), 90) && finite(Number(row.lng), 180)).map(row => ({
     id: Number(row.id), nameAr: String(row.name_ar), nameEn: String(row.name_en ?? ''), detail: String(row.note ?? ''), city: row.city as CityId,
-    latitude: Number(row.lat), longitude: Number(row.lng), phone: String(row.phone ?? ''), website: String(row.website ?? ''), hours: String(row.hours ?? ''), kind: 'poi' as const,
+    // A row approved before public-url.ts stored its typed address; it is served only if it meets today's rule, in its parsed form.
+    latitude: Number(row.lat), longitude: Number(row.lng), phone: String(row.phone ?? ''), website: publicWebsite(String(row.website ?? '')), hours: String(row.hours ?? ''), kind: 'poi' as const,
   }));
   if (!cityId && generation === approvedGeneration) approvedCache = { at: Date.now(), rows: mapped };
   return mapped;
@@ -185,7 +190,7 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
     if (!Number.isSafeInteger(id) || id < 1) guards.fail(400, 'invalid_input');
     const reason = clean(body.reason, 240) ?? '';
     if (action === 'hide' && reason.length < 3) guards.fail(400, 'invalid_input');
-    if (/[<>\"]/.test(reason) || holdsPhoneNumber(reason)) guards.fail(400, 'invalid_input');
+    if (hasMarkup(reason) || holdsPhoneNumber(reason)) guards.fail(400, 'invalid_input');
     const current = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id);
     if (!current) guards.fail(404, 'not_found');
     if (action === 'approve' && current.status === 'approved') return { suggestion: publicRow(current) };

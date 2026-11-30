@@ -469,6 +469,13 @@ export function isValidPhone(input: string): boolean {
   return normalizePhone(input) !== null;
 }
 
+/** Seven digits or more, in any script (fullwidth too, via NFKC), whatever sits between them short of a letter (pasted numbers carry
+ *  bidi marks): a phone number inside free text. Errs towards refusing: a full date also trips it, and the writer rewords.
+ *  The server's one rule for public names and staff notes, and the app's for the place form (src/place-rules.ts). */
+export function holdsPhoneNumber(text: string): boolean {
+  return /(?:[\d٠-٩۰-۹][^\p{L}\d٠-٩۰-۹]{0,3}){7,}/u.test(text.normalize('NFKC'));
+}
+
 export function nextStatus(status: OrderStatus): OrderStatus {
   if (status === 'returning') return 'returned';
   const index = statusFlow.indexOf(status);

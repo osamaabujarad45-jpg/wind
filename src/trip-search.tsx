@@ -8,7 +8,7 @@ import { api, errorCode } from './api';
 import { city, isServiceStop, isolate, servedCity, serviceCities, type CityId, type Places, type Point, type Service } from './model';
 import { ServiceIcon } from './parts';
 import { searchPlaces } from './place-search';
-import { placeDetail, placePhone, placeWebsite, type EnrichedMapHit } from './place-detail';
+import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
 import { parseSharedLocation, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
 import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, Txt, useCopy, type IconName } from './ui';
@@ -35,7 +35,7 @@ function Row({ icon, title, detail, detailLine, phone, website, onPress, onForge
   const styles = useStyles();
   const { c, row, align } = useCopy();
   const shownDetail = detailLine || (detail ? isolate(detail) : '');
-  const label = shownDetail ? `${title}, ${shownDetail}` : title;
+  const label = shownDetail ? `${title}, ${spoken(shownDetail)}` : title;
   const content = <>
     <Ionicons name={icon} size={iconSize.md} color={palette.secondary} />
     <View style={{ flex: 1 }}>
@@ -47,7 +47,7 @@ function Row({ icon, title, detail, detailLine, phone, website, onPress, onForge
     {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
       : <View accessible accessibilityLabel={label} style={[styles.row, { flex: 1, flexDirection: row }]}>{content}</View>}
     {phone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${phone}`} onPress={() => { void Linking.openURL(`tel:${phone}`); }} />}
-    {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${website}`} onPress={() => { void Linking.openURL(website); }} />}
+    {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => { void Linking.openURL(website); }} />}
     {onForget && <IconButton icon="trash-outline" tone="muted" label={`${c.forgetPlace}: ${title}`} onPress={onForget} />}
   </View>;
 }
