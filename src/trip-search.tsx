@@ -8,7 +8,7 @@ import { api, errorCode } from './api';
 import { city, isServiceStop, isolate, servedCity, serviceCities, type CityId, type Places, type Point, type Service } from './model';
 import { ServiceIcon } from './parts';
 import { searchPlaces } from './place-search';
-import { placeDetail, placePhone, placeWebsite, type EnrichedMapHit } from './place-detail';
+import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
 import { parseSharedLocation, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
 import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, Txt, useCopy, type IconName } from './ui';
@@ -28,23 +28,26 @@ export const sharedMessage = { out_of_range: 'sharedLocationRange', outside_area
 
 // Without onPress the row is shown but cannot be chosen: a saved stop outside the served area keeps only its Remove control.
 // It is plain text then, not a dimmed disabled button: a 50% wash fell below AA contrast and still read as a control.
-function Row({ icon, title, detail, phone, website, onPress, onForget }: { icon: IconName; title: string; detail?: string; phone?: string; website?: string; onPress?: () => void; onForget?: () => void }) {
+// `detailLine` is a line placeDetail() already built with a direction mark on every part; it is shown as it is, because
+// isolate() would strip those marks and an Arabic line would then reverse its phones and times.
+function Row({ icon, title, detail, detailLine, phone, website, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; phone?: string; website?: string; onPress?: () => void; onForget?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row, align } = useCopy();
-  const label = detail ? `${title}, ${detail}` : title;
+  const shownDetail = detailLine || (detail ? isolate(detail) : '');
+  const label = shownDetail ? `${title}, ${spoken(shownDetail)}` : title;
   const content = <>
     <Ionicons name={icon} size={iconSize.md} color={palette.secondary} />
     <View style={{ flex: 1 }}>
       <Txt variant="label" numberOfLines={2} style={{ textAlign: align, ...(!onPress && { color: palette.secondary }) }}>{isolate(title)}</Txt>
-      {!!detail && <Txt variant="caption" numberOfLines={2} style={{ textAlign: align }}>{isolate(detail)}</Txt>}
+      {!!shownDetail && <Txt variant="caption" numberOfLines={2} style={{ textAlign: align }}>{shownDetail}</Txt>}
     </View>
   </>;
   return <View style={[styles.rowWrap, { flexDirection: row }]}>
     {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
       : <View accessible accessibilityLabel={label} style={[styles.row, { flex: 1, flexDirection: row }]}>{content}</View>}
     {phone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${phone}`} onPress={() => { void Linking.openURL(`tel:${phone}`); }} />}
-    {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${website}`} onPress={() => { void Linking.openURL(website); }} />}
+    {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => { void Linking.openURL(website); }} />}
     {onForget && <IconButton icon="trash-outline" tone="muted" label={`${c.forgetPlace}: ${title}`} onPress={onForget} />}
   </View>;
 }
@@ -164,13 +167,13 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         </>}
         {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
         {shown?.hits.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
-          detail={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+          detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => pick({ city: p.city, point: null, note: '' })} />)}
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
         {wide?.hits?.filter(hit => !shown?.hits.some(known => known.name === hit.name || Math.abs(known.latitude - hit.latitude) + Math.abs(known.longitude - hit.longitude) < 0.002)).map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
-          detail={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+          detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
           <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => term)} icon="map-outline" variant="outline" onPress={searchWider} /></View>}

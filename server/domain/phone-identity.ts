@@ -6,6 +6,7 @@ import { retireFirebaseEmail } from './firebase-email.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { parsePhoneNumber, type PhoneNumber } from './phone-number.ts';
 import { AcsCommunication, OoredooCommunication, phoneConfig, type PhoneConfig } from './phone-provider.ts';
+import { holdsPhoneNumber } from '../../src/model.ts';
 
 type Actor={id:number;role:string;status:string};
 type Context={user:Actor|null;body:Row;req:IncomingMessage;query:URLSearchParams};
@@ -30,8 +31,8 @@ const sendLeaseMs=30000;
 export const phonePolicy=Object.freeze({version:1,codeSeconds:300,maxAttempts:5,resendSeconds:45,phoneDevicePer15Minutes:3,phoneDevicePerDay:10,ipPerHourReview:30,
   serverGeneratedCode:true,proofMeansPhoneControlOnly:true,providerAcceptanceMeansDelivery:false});
 
-/** Seven digits or more, in any script, whatever sits between them short of a letter (pasted numbers carry bidi marks). Errs towards refusing: a full date also trips it, and the admin rewords. */
-export const holdsPhoneNumber=(text:string)=>/(?:[\d٠-٩۰-۹][^\p{L}\d٠-٩۰-۹]{0,3}){7,}/u.test(text);
+/** A phone number inside free text (fullwidth digits too): one rule in src/model.ts for the server and the app. */
+export { holdsPhoneNumber };
 
 export async function phoneSchemaAvailable(db:Persistence) {
   if (db.backend!=='postgres') return false;

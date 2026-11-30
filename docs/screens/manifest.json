@@ -445,6 +445,20 @@
     "session": "customer"
   },
   {
+    "id": "place-suggest",
+    "group": "Customer",
+    "name": "Suggest a missing public place: its pin (Send waits for it), names, optional details, publication consent and earlier suggestions",
+    "route": "/place-suggest?city=tulkarm&name={typed}",
+    "file": "src/place-suggestion.tsx",
+    "ar": [
+      "ar/place-suggest.png"
+    ],
+    "en": [
+      "en/place-suggest.png"
+    ],
+    "session": "customer"
+  },
+  {
     "id": "shop-list",
     "group": "Customer",
     "name": "Shop delivery · shops in the pilot town",
@@ -971,6 +985,20 @@
     ],
     "en": [
       "en/admin-more.png"
+    ],
+    "session": "admin"
+  },
+  {
+    "id": "admin-places",
+    "group": "Admin",
+    "name": "Public places: a suggestion waiting for review, with its author's phone (staff only), to approve or hide",
+    "route": "/admin/places",
+    "file": "src/app/admin/places.tsx",
+    "ar": [
+      "ar/admin-places.png"
+    ],
+    "en": [
+      "en/admin-places.png"
     ],
     "session": "admin"
   },

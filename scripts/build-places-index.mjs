@@ -7,6 +7,7 @@ import { createReadStream, writeFileSync } from 'node:fs';
 import { Writable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
+import { publicWebsite } from '../server/domain/public-url.ts'; // the rule a customer's suggested website meets (Node 24 runs .ts)
 
 const require = createRequire(import.meta.url);
 const parser = require('osm-pbf-parser');
@@ -24,12 +25,14 @@ const detail = (tags, field) => {
     return safe(value.replace(/^\s*(?:tel:|https?:\/\/)/i, '').replace(/[^+0-9()\s./;-]/g, '').replace(/;\s*/g, ' · '));
   }
   if (field === 'website') {
-    const value = tags.website ?? tags['contact:website'];
-    if (!value) return '';
-    const url = /^https?:\/\//i.test(value) ? value : `https://${value}`;
-    return safe(url);
+    // Parsed and checked whole (up to 240 characters), never cut at 90: an e-mail, an IP address or a cut link is left out.
+    return publicWebsite(tags.website ?? tags['contact:website']);
   }
-  if (field === 'hours') return safe(tags.opening_hours);
+  if (field === 'hours') {
+    // Kept whole up to 120 characters (the suggestion form's limit) or left out: a rule cut at 90 can show a wrong time.
+    const value = typeof tags.opening_hours === 'string' ? tags.opening_hours.replace(/\s+/g, ' ').trim() : '';
+    return value.length <= 120 ? value.replace(/[<>"]/g, '') : '';
+  }
   return safe(tags.amenity || tags.shop || tags.tourism || tags.office || tags.leisure || tags.craft || tags.historic || tags.healthcare || tags.building).toLowerCase();
 };
 const GENERIC = new Set(['مسجد', 'جامع', 'بقالة', 'مدرسة', 'صيدلية', 'مني ماركت', 'ميني ماركت', 'سوبر ماركت', 'مخبز', 'مطعم', 'كافيه', 'مقهى', 'محل', 'روضة', 'بنك', 'عيادة', 'مقبرة', 'mosque', 'school', 'shop', 'market', 'pharmacy', 'restaurant', 'cafe']);

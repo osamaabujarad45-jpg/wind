@@ -133,6 +133,10 @@ const laylaSub = await call('/subscriptions', layla.token, {});
 await call(`/admin/subscriptions/${laylaSub.subscription.id}`, boss.token, { action: 'activate' });
 await call('/subscriptions', omar.token, {});
 await call('/subscriptions', ahmad.token, {});
+// Public places (WP18): Layla proposed a missing bakery that waits for review; Wind Control's queue and her own form list it.
+// Seeded here, before the web build: after a long idle gap fetch reuses a keep-alive socket the API has closed (ECONNRESET).
+await call('/me/place-suggestions', layla.token, { city: 'tulkarm', latitude: 32.3105, longitude: 35.0296, nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery',
+  phone: '09 267 1234', website: 'amal-bakery.ps', hours: 'Su-Th 06:00-22:00', consent: true });
 
 async function order(who, plus, o) {
   const body = { shared: false, option: o.service === 'ride' ? '1' : 'small', contact: who.user.phone, detail: '', loadingHelp: false, ...o };
@@ -310,6 +314,8 @@ const screens = [
   { id: 'profile-phone-ready', group: 'Customer', name: 'Edit profile · phone verification available (synthetic reply, Verify live)', route: '/profile', file: 'src/phone-card.tsx', role: 'customer', state: 'phone-ready' },
   { id: 'profile-phone-code', group: 'Customer', name: 'Edit profile · code requested, provider accepted (synthetic), not confirmed as delivered', route: '/profile', file: 'src/phone-card.tsx', role: 'customer', state: 'phone-code' },
   { id: 'profile-phone-change', group: 'Customer', name: 'Edit profile · change number form (new number and current password, synthetic capability)', route: '/profile', file: 'src/phone-card.tsx', role: 'customer', state: 'phone-change' },
+  { id: 'place-suggest', group: 'Customer', name: 'Suggest a missing public place: its pin (Send waits for it), names, optional details, publication consent and earlier suggestions',
+    route: `/place-suggest?city=tulkarm&name=${encodeURIComponent('صيدلية النور')}`, shown: '/place-suggest?city=tulkarm&name={typed}', file: 'src/place-suggestion.tsx', role: 'customer' },
 
   { id: 'shop-list', group: 'Customer', name: 'Shop delivery · shops in the pilot town', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer' },
   { id: 'shop-store', group: 'Customer', name: 'Shop · catalogue (weighed items say estimate)', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer' },
@@ -350,6 +356,7 @@ const screens = [
   { id: 'admin-order', group: 'Admin', name: 'Parcel · delivery code recovery', route: `/order/${proofRecovery.id}`, file: 'src/app/order/[id].tsx', role: 'admin' },
   { id: 'admin-users', group: 'Admin', name: 'Users', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin' },
   { id: 'admin-more', group: 'Admin', name: 'More: the pages that leave the phone tab bar', route: '/admin/more', file: 'src/app/admin/more.tsx', role: 'admin' },
+  { id: 'admin-places', group: 'Admin', name: 'Public places: a suggestion waiting for review, with its author\'s phone (staff only), to approve or hide', route: '/admin/places', file: 'src/app/admin/places.tsx', role: 'admin' },
   { id: 'admin-subscriptions', group: 'Admin', name: 'Subscriptions', route: '/admin/subscriptions', file: 'src/app/admin/subscriptions.tsx', role: 'admin' },
   { id: 'admin-settings', group: 'Admin', name: 'Tariffs & settings', route: '/admin/settings', file: 'src/app/admin/settings.tsx', role: 'admin' },
 ].filter(s => !only || only.includes(s.id));
@@ -495,6 +502,8 @@ for (const language of ['ar', 'en']) {
       // The label states the server's interval, with the number kept left to right between invisible marks.
       await page.getByRole('button', { name: new RegExp(`^${words.shopAddMinutes.replace('{n}', '\\W*\\d+\\W*')}$`) }).waitFor();
     }
+    if (screen.id === 'place-suggest') await page.getByText(language === 'ar' ? 'مخبز الأمل' : 'Al-Amal Bakery', { exact: false }).first().waitFor(); // her earlier suggestion and its status
+    if (screen.id === 'admin-places') await page.getByRole('button', { name: words.approve, exact: true }).first().waitFor();
     if (screen.id === 'merchant-settings') {
       await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
       await page.getByRole('button', { name: words.merchantSaveHours, exact: true }).waitFor();
@@ -512,6 +521,12 @@ for (const language of ['ar', 'en']) {
     const file = join(outDir, language, `${screen.id}.png`);
     await page.screenshot({ path: file });
     shots.push({ ...screen, language, file });
+    if (screen.id === 'place-suggest') {
+      // With consent ticked, Send still waits for the customer's own pin (the map has not been moved), as the form says.
+      await page.getByRole('checkbox', { name: words.placeSuggestConsent, exact: true }).click();
+      assert.equal(await page.getByRole('checkbox', { name: words.placeSuggestConsent, exact: true }).getAttribute('aria-checked'), 'true');
+      assert.equal(await page.getByRole('button', { name: words.placeSuggestSend, exact: true }).isEnabled(), false, 'Send waits for the pin');
+    }
     if (screen.id === 'merchant-new-order') {
       await page.getByRole('button', { name: words.merchantAccept, exact: true }).waitFor();
       const decline = page.getByRole('button', { name: words.merchantReject, exact: true });

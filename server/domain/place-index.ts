@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { city, crowKm, nearestCity, servedCity, withinCityRange, type Point } from '../../src/model.ts';
 import { approvedPlaceSuggestions, contributionDetail } from './place-contributions.ts';
+import { publicWebsite } from './public-url.ts';
 
 type Register = (method: string, path: string, handler: (ctx: { user: { id: number }; query: URLSearchParams }) => Promise<unknown>) => unknown;
 type Guards = {
@@ -58,8 +59,10 @@ function index(): Index {
       keys: names.map(nameKey), squashed: names.map(name => name.replace(/ /g, '')) };
   };
   const rows: Row[] = raw.places.map(([ar, en, latitude, longitude, kind, rank, phone = '', website = '', hours = '', category = '']) => {
-    // The 29 Nov build cut fields at 90 characters: a website of exactly that length is a broken link, so it is not offered.
-    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website: website.length >= 90 ? '' : website, hours, category, ...describe(ar, en) };
+    // OpenStreetMap websites meet the rule a customer's suggestion meets (public-url.ts): an e-mail, a user name or an IP address
+    // before the path, or anything else that is not a plain public address, is not offered. The 29 Nov build cut fields at 90
+    // characters, so a website of exactly that length is a broken link and is not offered either.
+    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website: website.length === 90 ? '' : publicWebsite(website), hours, category, ...describe(ar, en) };
     put(kind === 'town' || kind === 'area' ? areas : pois, bucketKey(latitude, longitude), row);
     return row;
   });
@@ -176,6 +179,31 @@ export function areaName(point: Point, lang: Lang) {
   return area && area.km < 2.5 ? label(area.item, lang) : withinCityRange(town, point) ? city(town)[lang] : '';
 }
 
+/** Small, local-only discovery list for the home map. It never calls a geocoder and never changes a booking pin. */
+export function nearbyPlaces(point: Point, lang: Lang, limit = 6): SuggestHit[] {
+  const served = servedCity(point);
+  if (!served) return [];
+  const candidates = nearby(index().pois, point, 3)
+    .filter(row => servedCity(row) === served)
+    .map(row => ({ row, km: crowKm(point, row) }))
+    .filter(item => item.km <= 3)
+    .sort((a, b) => a.km - b.km || a.row.rank - b.row.rank);
+  const seen = new Set<string>(), categories = new Set<string>(), hits: SuggestHit[] = [];
+  for (const { row } of candidates) {
+    const name = label(row, lang), key = `${foldPlace(name)}:${row.latitude.toFixed(3)}:${row.longitude.toFixed(3)}`;
+    if (!name || seen.has(key)) continue;
+    // Keep the first few rows useful by avoiding a wall of identical shop or fuel results.
+    if (row.category && categories.has(row.category) && categories.size < 3) continue;
+    seen.add(key);
+    if (row.category) categories.add(row.category);
+    hits.push({ name, detail: areaLine(row, lang, name), latitude: row.latitude, longitude: row.longitude, kind: row.kind,
+      ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
+      ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}) });
+    if (hits.length >= limit) break;
+  }
+  return hits;
+}
+
 export function registerPlaceIndexRoutes(route: Register, guards: Guards): void {
   const point = (text: string | null) => {
     const [latitude, longitude] = (text ?? '').split(',').map(Number);
@@ -208,6 +236,23 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
       return { hits: [...hits.slice(0, 5), ...fresh.slice(0, 3), ...hits.slice(5)].slice(0, 8) };
     }
     return { hits: hits.slice(0, 8) };
+  });
+  route('GET', '/api/places/nearby', async ({ user, query }) => {
+    const at = point(query.get('near')) ?? guards.fail(400, 'invalid_location');
+    await guards.limit(guards.limitKey(user.id), 120, 10 * 60_000);
+    const lang = language(query), hits = nearbyPlaces(at, lang), served = servedCity(at);
+    if (!guards.all) return { hits };
+    const existing = new Set(hits.map(hit => `${foldPlace(hit.name)}:${hit.latitude.toFixed(3)}:${hit.longitude.toFixed(3)}`));
+    const approved = (await approvedPlaceSuggestions({ all: guards.all }, served ?? undefined))
+      .filter(row => crowKm(at, row) <= 3)
+      .sort((a, b) => crowKm(at, a) - crowKm(at, b))
+      .map(row => ({ ...contributionDetail(row, lang), kind: 'poi' as const }));
+    for (const hit of approved) {
+      const key = `${foldPlace(hit.name)}:${hit.latitude.toFixed(3)}:${hit.longitude.toFixed(3)}`;
+      if (!existing.has(key) && !hits.some(item => foldPlace(item.name) === foldPlace(hit.name) && crowKm(item, hit) < 0.3)) hits.push(hit);
+      if (hits.length >= 6) break;
+    }
+    return { hits: hits.slice(0, 6) };
   });
   route('GET', '/api/places/reverse', async ({ user, query }) => {
     const at = point(query.get('at')) ?? guards.fail(400, 'invalid_location');

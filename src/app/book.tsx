@@ -37,7 +37,7 @@ export default function Book() {
 function BookForm() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
-  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
+  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
   const { me, refresh } = useSession();
   const { c, language, money, err, row, rtl } = useCopy();
@@ -400,6 +400,12 @@ function BookForm() {
       } else if (selectedPlace) {
         copied.current = homeDestination;
         applyHomeDestination(selectedPlace);
+      } else if (!params.saved && !params.again && params.to && params.toLat && params.toLng && copied.current !== `map:${params.toLat},${params.toLng}`) {
+        const latitude = Number(params.toLat), longitude = Number(params.toLng);
+        const point = Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : null;
+        copied.current = `map:${params.toLat},${params.toLng}`;
+        if (point && isServiceCity(params.to) && isServiceStop(params.to, point)) applyHomeDestination({ city: params.to, note: params.toNote ?? '', point });
+        else setError(c.placeUnavailable);
       } else if (params.saved && copied.current !== `saved:${params.saved}`) {
         const places = await placesRequest.current?.catch(() => null);
         if (!mounted) return;
@@ -443,7 +449,7 @@ function BookForm() {
       setReady(true);
     }).catch(() => { if (mounted) setError(c.bookingStorageError); });
     return () => { mounted = false; };
-  }, [accountId, savedKey, checkPending, c.bookingStorageError, c.err_invalid_city, c.orderAgainFailed, c.placeUnavailable, homeDestination, params.again, params.keep, params.saved, storageAttempt]);
+  }, [accountId, savedKey, checkPending, c.bookingStorageError, c.err_invalid_city, c.orderAgainFailed, c.placeUnavailable, homeDestination, params.again, params.keep, params.saved, params.to, params.toLat, params.toLng, params.toNote, storageAttempt]);
 
   // An unknown answer becomes a real absence at the command's deadline: check again then, so Edit and Discard unlock by themselves.
   const settlesAt = pending && outcome?.state === 'unknown' ? pendingSettlesAt(pending) : null;
@@ -755,7 +761,8 @@ function BookForm() {
               : !pinServed ? <Txt variant="h1" header>{c.pinOutsideArea}</Txt>
               : <>
                 <Txt variant="h1" header numberOfLines={2}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
-                {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={2}>{isolate((pinNote ? pinLabel?.name : pinLabel ? placeDetail(pinLabel, language) : '') ?? '')}</Txt>}
+                {/* placeDetail marks each part's direction itself; isolate() would strip those marks and reverse its times in Arabic. */}
+                {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={2}>{pinNote ? isolate(pinLabel?.name ?? '') : pinLabel ? placeDetail(pinLabel, language) : ''}</Txt>}
               </>}
           </View>
           {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}

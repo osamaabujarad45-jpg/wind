@@ -469,6 +469,14 @@ export function isValidPhone(input: string): boolean {
   return normalizePhone(input) !== null;
 }
 
+/** Seven digits or more in one stretch of text without letters, in any script (Arabic-Indic, fullwidth, Devanagari...) and whatever
+ *  sits between them (spaces, dashes, bidi marks from a pasted number): a phone number inside free text. Errs towards refusing: a
+ *  full date also trips it, and the writer rewords. The server's one rule for public names and staff notes, and the app's for the
+ *  place form (src/place-rules.ts). */
+export function holdsPhoneNumber(text: string): boolean {
+  return text.split(/\p{L}+/u).some(stretch => (stretch.match(/\p{N}/gu)?.length ?? 0) >= 7);
+}
+
 export function nextStatus(status: OrderStatus): OrderStatus {
   if (status === 'returning') return 'returned';
   const index = statusFlow.indexOf(status);

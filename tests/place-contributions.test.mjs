@@ -37,7 +37,10 @@ try {
 
   // Refused forms; none of them uses the hourly allowance.
   for (const bad of [{ consent: false }, { nameAr: '' }, { nameAr: 'اتصل 0599123456' }, { website: 'javascript:alert(1)' },
-    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }, { website: `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(46)}.com` } /* 233 typed, 241 with https:// */])
+    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }, { website: `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(46)}.com` } /* 233 typed, 241 with https:// */,
+    // WHATWG reads host bank.ps but Android's Uri reads evil.example; an e-mail and an IP address are not public web addresses.
+    { website: 'https://bank.ps\\@evil.example' }, { website: 'info@eyecenter.ps' }, { website: 'http://212.14.238.196:81/LoginPage.aspx' }, { phone: '(((' },
+    { nameAr: 'مخبز ０５９９１２３４５６' } /* fullwidth digits are a phone number too */])
     assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, ...bad }, expect: 400 })).error, bad.consent === false ? 'consent_required' : 'invalid_input');
   const far = city('jenin');
   assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, latitude: far.latitude, longitude: far.longitude }, expect: 400 })).error, 'invalid_location');
@@ -48,9 +51,11 @@ try {
   assert.equal(arabicHours.suggestion.hours, '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق', 'Arabic punctuation in hours is accepted');
   assert.equal(sent.duplicate, false);
   assert.equal(sent.suggestion.status, 'pending');
-  assert.equal(sent.suggestion.website, 'https://amal-bakery.ps');
+  assert.equal(sent.suggestion.website, 'https://amal-bakery.ps/', 'the parsed address is stored, so every reader opens the same host');
   assert.equal(sent.suggestion.hours, '06:00-22:00');
   assert.equal((await call('/me/place-suggestions', { token: t, body: form })).duplicate, true);
+  // Invisible format characters (a zero-width space, a right-to-left override) cannot slip a duplicate past its key.
+  assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'مخبز\u200B \u202Eالأمل' } })).duplicate, true);
   // A spelling variant is the same place; another customer learns only that it is already proposed, not its details.
   const neighbour = await call('/auth/register', { body: { phone: '0599700004', name: 'Sami', password: 'secret1' } });
   db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), neighbour.user.id);
@@ -70,7 +75,22 @@ try {
   const search = async () => (await call(`/places/suggest?q=${encodeURIComponent('Amal Bakery')}&lang=en&near=${near}`, { token: t })).hits;
   assert.ok(!(await search()).some(hit => hit.name === 'Al-Amal Bakery'));
 
-  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} });
+  // A row approved before the website rule kept its typed address; it is served without it until it meets today's rule.
+  db.prepare(`INSERT INTO place_suggestions (author_id, name_ar, name_en, city, note, lat, lng, phone, website, hours, dedupe_key, consent_at, consent_version,
+    status, created_at, updated_at, approved_at) VALUES (NULL, 'مكتب قديم', 'Old Office', 'tulkarm', '', ?, ?, '', ?, '', ?, ?, 'public-place-v1', 'approved', ?, ?, ?)`)
+    .run(spot.latitude - 0.006, spot.longitude, 'https://bank.ps\\@evil.example',
+      `tulkarm|مكتب قديم|${(spot.latitude - 0.006).toFixed(4)}|${spot.longitude.toFixed(4)}`, Date.now(), Date.now(), Date.now(), Date.now());
+  // Proposing the same place again answers with the published row, and its old address is not in that answer either.
+  const again = await call('/me/place-suggestions', { token: neighbour.token, body: { ...form, nameAr: 'مكتب قديم', nameEn: '', website: '',
+    latitude: spot.latitude - 0.006, longitude: spot.longitude } });
+  assert.equal(again.duplicate, true);
+  assert.equal(again.suggestion.status, 'approved');
+  assert.equal(again.suggestion.website, '', 'a duplicate answer carries no address that fails the rule');
+
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} }); // the decision also clears the cached overlay
+  const legacy = (await call(`/places/suggest?q=${encodeURIComponent('Old Office')}&lang=en&near=${near}`, { token: t })).hits.find(item => item.name === 'Old Office');
+  assert.ok(legacy, 'the legacy approved place is still found');
+  assert.equal(legacy.website, undefined, 'its typed address, which Android would open on another host, is not served');
   await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} }); // repeating a decision is harmless
   const hit = (await search()).find(item => item.name === 'Al-Amal Bakery');
   assert.ok(hit, 'an approved place is found by text search');
@@ -100,6 +120,14 @@ try {
   assert.deepEqual(db.prepare('SELECT action FROM place_suggestion_audit WHERE suggestion_id = ? ORDER BY id').all(sent.suggestion.id).map(r => r.action),
     ['submitted', 'approve', 'hide']);
 
+  // Public text is stored as people see it: no invisible format characters, a line break in the hours becomes a space, and the
+  // website is kept in its parsed form.
+  const tidy = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'مكتبة\u200F الشروق\u202E', nameEn: '', latitude: spot.latitude + 0.004,
+    website: 'HTTPS://Shorouk.PS/books', hours: 'Su-Th 08:00-14:00\nSa 09:00-12:00' } });
+  assert.equal(tidy.suggestion.nameAr, 'مكتبة الشروق');
+  assert.equal(tidy.suggestion.website, 'https://shorouk.ps/books');
+  assert.equal(tidy.suggestion.hours, 'Su-Th 08:00-14:00 Sa 09:00-12:00');
+
   // Deleting the account keeps the moderated record but detaches its author; an unreviewed proposal leaves the queue.
   const second = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'صيدلية النور', nameEn: 'Al-Nour Pharmacy', latitude: spot.latitude + 0.002 } });
   assert.equal(second.suggestion.status, 'pending');
@@ -124,6 +152,28 @@ try {
     if (allowed) await assert.rejects(attempt, error => error.code === 'suggestion_changed' && error.status === 409);
     else await assert.rejects(attempt, error => error.code === 'verification_required' && error.status === 403);
   }
+
+  // A decision clears the cached overlay at once, and again after its transaction commits (persistence.defer): a read that saw the
+  // database before the commit (another pooled PostgreSQL connection) cannot keep the old list for a minute.
+  const { approvedPlaceSuggestions } = await import('../server/domain/place-contributions.ts');
+  const row = { id: 7, author_id: null, name_ar: 'مخبز', name_en: '', city: 'tulkarm', note: '', lat: spot.latitude, lng: spot.longitude, phone: '', website: '',
+    hours: '', status: 'pending', review_reason: '', reviewed_at: null, approved_at: null, created_at: 1, updated_at: 1 };
+  const approvedRow = { ...row, status: 'approved' };
+  const effects = [];
+  routes.clear();
+  registerPlaceContributionRoutes((method, path, handler) => routes.set(`${method} ${path}`, handler), {
+    all: async () => [], one: async () => row, run: async () => ({ changes: 1, lastInsertRowid: 0 }), fail: failWith, need: () => {},
+    limit: async () => {}, limitKey: id => `k${id}`, contactAllowed: async () => true, defer: effect => effects.push(effect) });
+  const approve = () => routes.get('POST /api/admin/place-suggestions/:id/approve')({ user: { id: 1, role: 'admin' }, params: ['7'], body: {} });
+  await approve(); // starts from an empty cache (the server above left its last list in it)
+  effects.length = 0;
+  await approvedPlaceSuggestions({ all: async () => [approvedRow] });
+  assert.equal((await approvedPlaceSuggestions({ all: async () => [] })).length, 1, 'the overlay is cached');
+  await approve();
+  assert.equal(effects.length, 1, 'the decision also clears the overlay after commit');
+  assert.equal((await approvedPlaceSuggestions({ all: async () => [approvedRow] })).length, 1, 'a read before the commit sees the old list');
+  for (const effect of effects) effect();
+  assert.equal((await approvedPlaceSuggestions({ all: async () => [] })).length, 0, 'after the commit that list is gone');
 
   console.log('place contributions: ok');
 } finally {

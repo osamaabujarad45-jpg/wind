@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { foldPlace, pinLabel, streetName, suggestPlaces } from '../server/domain/place-index.ts';
+import { foldPlace, nearbyPlaces, pinLabel, streetName, suggestPlaces } from '../server/domain/place-index.ts';
+import { publicWebsite } from '../server/domain/public-url.ts';
 import { city, servedCity } from '../src/model.ts';
 
 const tulkarm = { latitude: 32.3116, longitude: 35.0279 }, ramallah = { latitude: 31.9038, longitude: 35.2034 };
@@ -16,6 +17,10 @@ assert.ok(names('tulk', tulkarm, 'en').some(n => /tulk/i.test(n)), 'an English p
 assert.ok(names('خضوري', tulkarm).some(n => n.includes('خضوري')), 'Kadoorie university in Tulkarm');
 assert.ok(names('ارتاح', tulkarm).length, 'a Tulkarm suburb, typed without hamza');
 assert.ok(names('المستشفى', tulkarm).length >= 3 || names('مستشفى', tulkarm).length >= 3, 'hospitals, with or without ال');
+const nearby = nearbyPlaces(tulkarm, 'ar');
+assert.ok(nearby.length > 0 && nearby.length <= 6, 'nearby discovery returns a compact local list');
+assert.ok(nearby.every(hit => servedCity(hit) === 'tulkarm'), 'nearby discovery stays inside the served West Bank city');
+assert.ok(new Set(nearby.map(hit => hit.category).filter(Boolean)).size >= 2, 'nearby discovery avoids one-category walls');
 
 for (const q of ['نابلس', 'جنين', 'الخليل', 'قلقيلية', 'طوباس', 'بيت لحم', 'رام الله'])
   assert.ok(names(q, null).some(n => n.includes(q)), `${q} is searchable`);
@@ -93,6 +98,18 @@ if (twoPhone) assert.ok(hitFor(twoPhone).phone?.includes(' · '), 'multiple phon
 const websiteRow = payload.places.find(row => row[7] && !/^https?:\/\//i.test(row[7]));
 if (websiteRow) assert.fail('scheme-less websites must be normalised in the built payload');
 assert.ok(payload.places.some(row => row[7]?.startsWith('https://')), 'the rebuilt index has a normalised website');
+// OSM websites meet the rule a customer's suggestion meets (public-url.ts). The shipped index has e-mails and an IP-address
+// login page in its website tags; none of them is offered, and a good one is offered in its parsed form.
+const badWebsite = servedRow(row => row[7] && row[7].length !== 90 && !publicWebsite(row[7]));
+assert.ok(badWebsite, 'the shipped index still has a website the public rule refuses (the check below has something to test)');
+assert.equal(hitFor(badWebsite).website, undefined, `${badWebsite[7]} is not offered`);
+const goodWebsite = servedRow(row => row[7] && row[7].length !== 90 && publicWebsite(row[7]));
+assert.equal(hitFor(goodWebsite).website, publicWebsite(goodWebsite[7]), 'an OSM website is offered in its parsed form');
+for (const value of ['http://info@eyecenter.ps', 'http://212.14.238.196:81/LoginPage.aspx', 'http://facebook/AbuAbdallah/.com', 'https://bank.ps\\@evil.example', 'javascript:alert(1)'])
+  assert.equal(publicWebsite(value), '', `${value} is refused`);
+assert.equal(publicWebsite('Shorouk.PS/books'), 'https://shorouk.ps/books');
+assert.equal(publicWebsite('example.com:8080/x'), 'https://example.com:8080/x', 'a port on a named host is fine');
+assert.equal(publicWebsite('https://xn--mgbh0fb.xn--ygbi2ammx/'), 'https://xn--mgbh0fb.xn--ygbi2ammx/', 'an Arabic domain (punycode .فلسطين) is fine');
 const named = suggestPlaces('شارع السكة', 'ar', tulkarm)[0]?.name;
 assert.ok(named, 'a Tulkarm street is in the index');
 assert.equal(streetName(named, 'ar'), named);
