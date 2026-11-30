@@ -68,7 +68,8 @@ const pointFrom = (body: Row): Point | null => {
 const publicRow = (row: Row, includeAuthor = false) => ({
   id: Number(row.id), nameAr: String(row.name_ar), nameEn: String(row.name_en ?? ''), city: row.city as CityId,
   note: String(row.note ?? ''), latitude: Number(row.lat), longitude: Number(row.lng), phone: String(row.phone ?? ''),
-  website: String(row.website ?? ''), hours: String(row.hours ?? ''), status: row.status as PlaceSuggestionStatus,
+  // Staff see the stored text to moderate it; everyone else (an author, a duplicate answer) gets it only in today's parsed form.
+  website: includeAuthor ? String(row.website ?? '') : publicWebsite(String(row.website ?? '')), hours: String(row.hours ?? ''), status: row.status as PlaceSuggestionStatus,
   reviewReason: String(row.review_reason ?? ''), reviewedAt: row.reviewed_at == null ? null : Number(row.reviewed_at),
   createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
   ...(includeAuthor ? { authorId: row.author_id == null ? null : Number(row.author_id), authorPhone: row.author_phone ?? null } : {}),

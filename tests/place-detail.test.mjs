@@ -30,6 +30,12 @@ assert.equal(placeHours('Su-Th 08:00-16:00; Sa 09:00-13:3', 'ar'), '');
 assert.equal(placeHours('Mo-Fr 08:00-16:00, 25:00', 'ar'), '');
 assert.equal(placeHours('Mo-Fr 08:00-24:30', 'ar'), '');
 assert.equal(placeHours('8-14', 'ar'), '', 'hours without minutes are not guessed');
+assert.equal(placeHours('Mo-Fr 08:00-12:00,14:00', 'ar'), '', 'a single time is only an open end');
+assert.equal(bare(placeHours('Fr 18:00+', 'ar')), 'الجمعة 18:00+');
+assert.equal(placeHours('Sa 09:00', 'ar'), '');
+assert.equal(placeHours('Sa-Th 08:00-17:00; Fr', 'ar'), '', 'days with no time or state are not shown as if open');
+assert.equal(placeHours('Mo-Fr 8:00am-4:00', 'ar'), '', 'am/pm on one end only is ambiguous');
+assert.equal(placeHours('Mo-Fr ０８:００-１', 'ar'), '', 'digits in any script left over drop the hours');
 assert.equal(bare(placeHours('٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق', 'ar')), '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق', 'hours typed in Arabic stay as written');
 assert.equal(bare(placeHours('8:00 - 14:00', 'ar')), '08:00–14:00', 'times without day words read the same way as translated ones');
 assert.equal(bare(placeHours('Su-Th 08:00-16:00', 'en')), 'Su-Th 08:00-16:00', "English keeps OSM's short form");
@@ -73,13 +79,18 @@ assert.deepEqual(placeFormProblems({ nameAr: 'مخبز', nameEn: '', phone: '+97
 for (const website of ['متجر.ps', 'https://مثال.فلسطين', 'Shorouk.PS/books'])
   assert.deepEqual(placeFormProblems({ nameAr: 'مخبز', nameEn: '', phone: '', website, hours: '' }), [], `${website} is a website the server accepts`);
 assert.deepEqual(placeFormProblems({ nameAr: 'مخبز', nameEn: '', phone: '', website: `facebook.com/${'م'.repeat(40)}`, hours: '' }), ['website'],
-  'the address is measured as the server stores it (each Arabic letter of the path becomes six characters)');
+  'the address is measured about as the server stores it (each Arabic letter of the path becomes six characters)');
 assert.deepEqual(placeFormProblems({ nameAr: 'مخبز ٠٥٩٩١٢٣٤٥٦', nameEn: '', phone: '', website: '', hours: '' }), ['nameAr']);
 assert.deepEqual(placeFormProblems({ nameAr: 'مخبز', nameEn: String.fromCharCode(0x200b), phone: '', website: '', hours: '' }), [],
   'an invisible-only English name is no English name');
 // Fullwidth digits are a phone number too (NFKC), in the one rule the server and the app share.
 assert.ok(holdsPhoneNumber('مخبز ０５９９１２３４５６'));
-assert.ok(!holdsPhoneNumber('مخبز 24 ساعة'));
+assert.ok(holdsPhoneNumber('मो ०५९९१२३४५६'), 'Devanagari digits');
+assert.ok(holdsPhoneNumber('ร้าน ๐๕๙๙๑๒๓๔๕๖'), 'Thai digits');
+assert.ok(holdsPhoneNumber('اتصل 0599-----123456'), 'however many separators sit between the digits');
+assert.ok(holdsPhoneNumber('٠٥٩٩ ١٢٣ ٤٥٦'));
+assert.ok(!holdsPhoneNumber('مخبز 24 ساعة 7 أيام'), 'numbers apart, between words, are not a phone');
+assert.ok(!holdsPhoneNumber('Mo-Fr 0800 then 1600'));
 // A joiner that shapes letters is kept; a zero-width space is not.
 const zwnj = String.fromCharCode(0x200c), zwsp = String.fromCharCode(0x200b);
 assert.equal(visibleText(`كتاب${zwnj}ة${zwsp}`), `كتاب${zwnj}ة`);

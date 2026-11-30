@@ -77,8 +77,15 @@ try {
 
   // A row approved before the website rule kept its typed address; it is served without it until it meets today's rule.
   db.prepare(`INSERT INTO place_suggestions (author_id, name_ar, name_en, city, note, lat, lng, phone, website, hours, dedupe_key, consent_at, consent_version,
-    status, created_at, updated_at, approved_at) VALUES (NULL, 'مكتب قديم', 'Old Office', 'tulkarm', '', ?, ?, '', ?, '', 'tulkarm|legacy', ?, 'public-place-v1', 'approved', ?, ?, ?)`)
-    .run(spot.latitude - 0.006, spot.longitude, 'https://bank.ps\\@evil.example', Date.now(), Date.now(), Date.now(), Date.now());
+    status, created_at, updated_at, approved_at) VALUES (NULL, 'مكتب قديم', 'Old Office', 'tulkarm', '', ?, ?, '', ?, '', ?, ?, 'public-place-v1', 'approved', ?, ?, ?)`)
+    .run(spot.latitude - 0.006, spot.longitude, 'https://bank.ps\\@evil.example',
+      `tulkarm|مكتب قديم|${(spot.latitude - 0.006).toFixed(4)}|${spot.longitude.toFixed(4)}`, Date.now(), Date.now(), Date.now(), Date.now());
+  // Proposing the same place again answers with the published row, and its old address is not in that answer either.
+  const again = await call('/me/place-suggestions', { token: neighbour.token, body: { ...form, nameAr: 'مكتب قديم', nameEn: '', website: '',
+    latitude: spot.latitude - 0.006, longitude: spot.longitude } });
+  assert.equal(again.duplicate, true);
+  assert.equal(again.suggestion.status, 'approved');
+  assert.equal(again.suggestion.website, '', 'a duplicate answer carries no address that fails the rule');
 
   await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} }); // the decision also clears the cached overlay
   const legacy = (await call(`/places/suggest?q=${encodeURIComponent('Old Office')}&lang=en&near=${near}`, { token: t })).hits.find(item => item.name === 'Old Office');
