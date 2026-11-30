@@ -1,0 +1,90 @@
+// Moderated public place suggestions (WP18): who may submit, what is refused, admin-only moderation, takedown of a published
+// place, the search and pin overlay, and account deletion detaching the author.
+import assert from 'node:assert/strict';
+import { rmSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { city } from '../src/model.ts';
+import { apiCaller } from './support/api.mjs';
+
+const dir = mkdtempSync(join(tmpdir(), 'wind-place-suggest-'));
+process.env.DB_PATH = join(dir, 'test.db');
+process.env.WIND_ENABLED_SERVICES = 'parcel';
+const { shutdown, server, db, promote } = await import('../server/main.ts');
+await new Promise(resolve => server.listen(0, resolve));
+const base = `http://127.0.0.1:${server.address().port}/api`;
+const call = apiCaller(() => base);
+
+try {
+  const tulkarm = city('tulkarm');
+  const spot = { latitude: tulkarm.latitude + 0.001, longitude: tulkarm.longitude + 0.001 };
+  const customer = await call('/auth/register', { body: { phone: '0599700001', name: 'Rana', password: 'secret1' } });
+  const driver = await call('/auth/register', { body: { phone: '0599700002', name: 'Driver', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call('/auth/register', { body: { phone: '0599700003', name: 'Admin', password: 'secret1' } });
+  await promote('0599700003');
+  const admin = (await call('/auth/login', { body: { phone: '0599700003', password: 'secret1' } })).token;
+  const t = customer.token;
+  const form = { city: 'tulkarm', ...spot, nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery', phone: '09 267 1234', website: 'amal-bakery.ps', hours: '06:00-22:00', consent: true };
+
+  // Only an active customer with a verified phone may submit.
+  db.prepare('UPDATE users SET phone_verified_at = NULL WHERE id = ?').run(customer.user.id);
+  assert.equal((await call('/me/place-suggestions', { token: t, body: form, expect: 403 })).error, 'verification_required');
+  db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), customer.user.id);
+  await call('/me/place-suggestions', { token: driver.token, body: form, expect: 403 });
+
+  // Refused forms; none of them uses the hourly allowance.
+  for (const bad of [{ consent: false }, { nameAr: '' }, { nameAr: 'اتصل 0599123456' }, { website: 'javascript:alert(1)' },
+    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }])
+    await call('/me/place-suggestions', { token: t, body: { ...form, ...bad }, expect: 400 });
+  const far = city('jenin');
+  assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, latitude: far.latitude, longitude: far.longitude }, expect: 400 })).error, 'invalid_location');
+
+  // Hours with digit runs and a scheme-less website are accepted (the site becomes https).
+  const sent = await call('/me/place-suggestions', { token: t, body: form });
+  assert.equal(sent.duplicate, false);
+  assert.equal(sent.suggestion.status, 'pending');
+  assert.equal(sent.suggestion.website, 'https://amal-bakery.ps');
+  assert.equal(sent.suggestion.hours, '06:00-22:00');
+  assert.equal((await call('/me/place-suggestions', { token: t, body: form })).duplicate, true);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestions').get().n, 1);
+  assert.deepEqual((await call('/me/place-suggestions', { token: t })).suggestions.map(s => s.id), [sent.suggestion.id]);
+
+  // Moderation is admin-only, and the author's phone is shown only to admins.
+  await call('/admin/place-suggestions', { token: t, expect: 403 });
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: t, body: {}, expect: 403 });
+  const pending = await call('/admin/place-suggestions?status=pending', { token: admin });
+  assert.equal(pending.suggestions.length, 1);
+  assert.equal(pending.suggestions[0].authorPhone, '0599700001');
+
+  // Pending places are not public.
+  const near = `${spot.latitude},${spot.longitude}`;
+  const search = async () => (await call(`/places/suggest?q=${encodeURIComponent('Amal Bakery')}&lang=en&near=${near}`, { token: t })).hits;
+  assert.ok(!(await search()).some(hit => hit.name === 'Al-Amal Bakery'));
+
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} });
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} }); // repeating a decision is harmless
+  const hit = (await search()).find(item => item.name === 'Al-Amal Bakery');
+  assert.ok(hit, 'an approved place is found by text search');
+  assert.equal(hit.phone, '09 267 1234');
+  assert.ok(!JSON.stringify(hit).includes('0599700001'), 'search never exposes the author');
+  const pin = await call(`/places/reverse?at=${spot.latitude.toFixed(6)},${spot.longitude.toFixed(6)}&lang=en`, { token: t });
+  assert.equal(pin.name, 'Al-Amal Bakery');
+
+  // A published place can be taken down; approving it again is a stale decision.
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place' } });
+  assert.ok(!(await search()).some(item => item.name === 'Al-Amal Bakery'), 'hiding clears the overlay at once');
+  assert.equal((await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {}, expect: 409 })).error, 'suggestion_changed');
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'x' }, expect: 400 }); // a reason is required
+  assert.deepEqual(db.prepare('SELECT action FROM place_suggestion_audit WHERE suggestion_id = ? ORDER BY id').all(sent.suggestion.id).map(r => r.action),
+    ['submitted', 'approve', 'hide']);
+
+  // Deleting the account keeps the moderated record but detaches its author.
+  await call('/me/delete', { token: t, body: { password: 'secret1' } });
+  assert.equal(db.prepare('SELECT author_id FROM place_suggestions WHERE id = ?').get(sent.suggestion.id).author_id, null);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestion_audit WHERE actor_id = ?').get(customer.user.id).n, 0);
+
+  console.log('place contributions: ok');
+} finally {
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+}

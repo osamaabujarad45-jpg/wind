@@ -76,6 +76,12 @@ sqlite.prepare("INSERT INTO support_threads(user_id,order_id,status,tags,last_fr
 const supportThread=sqlite.prepare('SELECT max(id) id FROM support_threads').get().id;
 sqlite.prepare("INSERT INTO support_messages(thread_id,sender_id,from_staff,body,created_at,request_id) VALUES(?,?,0,'الطرد تأخر',?,'00000000-0000-4000-8000-000000000042')").run(supportThread,user,now);
 sqlite.prepare("INSERT INTO support_messages(thread_id,sender_id,from_staff,body,created_at) VALUES(?,?,1,'نتابع مع السائق',?)").run(supportThread,admin,now);
+// Public place suggestions (migration 47): an approved place and its audit trail, imported after users and in FK order.
+sqlite.prepare(`INSERT INTO place_suggestions(author_id,name_ar,name_en,city,note,dedupe_key,lat,lng,phone,website,hours,consent_at,consent_version,status,reviewed_by,review_reason,reviewed_at,approved_at,created_at,updated_at)
+  VALUES(?,'مخبز الأمل','Al-Amal Bakery','tulkarm','','tulkarm|مخبز الامل|32.3114|35.0296',32.3114,35.0296,'09 267 1234','https://amal-bakery.ps','06:00-22:00',?,'place-suggest-v1','approved',?,'',?,?,?,?)`).run(user,now,admin,now,now,now,now);
+const placeSuggestion=sqlite.prepare('SELECT max(id) id FROM place_suggestions').get().id;
+sqlite.prepare("INSERT INTO place_suggestion_audit(suggestion_id,actor_id,action,reason,created_at) VALUES(?,?,'submitted','',?)").run(placeSuggestion,user,now);
+sqlite.prepare("INSERT INTO place_suggestion_audit(suggestion_id,actor_id,action,reason,created_at) VALUES(?,?,'approve','',?)").run(placeSuggestion,admin,now);
 // Shop delivery (migration 33): one row in every shop table, so a cutover is shown to carry shops, baskets and their money.
 sqlite.prepare("INSERT INTO merchants(owner_user_id,name,category,city,lat,lng,phone,status,paused_new,min_order_agorot,delivery_fee_agorot,service_fee_agorot,commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at) VALUES(?,'مخبز تجريبي','bakery','tulkarm',32.312,35.029,'0599000003','active',0,2000,1000,200,1000,20,'TK-1',?,?,?)").run(user,now+86400000,now,now);
 const merchant=sqlite.prepare('SELECT max(id) id FROM merchants').get().id;
@@ -166,6 +172,9 @@ try {
     { active_mode: 'captain', mode_revision: 1 });
   const recovery = await database.one('SELECT email,verified_at,method FROM recovery_email_proofs WHERE user_id=?',user);
   assert.deepEqual([recovery.email,recovery.verified_at,recovery.method],[provenAddress,now,'cloudflare-code'],'the mailbox proof survives the database import');
+  assert.deepEqual(await database.one('SELECT name_en,status,website FROM place_suggestions WHERE id=?',placeSuggestion),
+    { name_en: 'Al-Amal Bakery', status: 'approved', website: 'https://amal-bakery.ps' }, 'an approved public place survives the import');
+  assert.deepEqual((await database.all('SELECT action FROM place_suggestion_audit WHERE suggestion_id=? ORDER BY id',placeSuggestion)).map(r=>r.action),['submitted','approve']);
   const redemptions=report.reconciliation.tables.find(t=>t.table==='promo_redemptions');
   assert.deepEqual(redemptions.keyColumns,['order_id'],'PK-less table uses its non-null unique natural key');
   assert.equal(redemptions.sourceRows,2);assert.equal(redemptions.targetRows,2);

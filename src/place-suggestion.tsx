@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { api } from './api';
-import { city, isolate, type CityId, type Point } from './model';
+import { city, isolate, servedCity, type CityId, type Point } from './model';
+import { BaselinePin } from './scene-map';
 import { Button, Card, Check, ErrorText, Field, Header, Screen, Txt, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 
@@ -19,20 +20,24 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // The spot is the pin the customer sees on the map, never a silent guess: the map opens on the given point (or the town)
+  // and the place is wherever they leave the pin. Its town follows the pin, so a pin and a town can never disagree.
+  const [point, setPoint] = useState<Point | null>(draft.point);
   const [existing, setExisting] = useState<{ id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string }[]>([]);
-  const title = language === 'ar' ? city(draft.city).ar : city(draft.city).en;
+  const placeCity = point ? servedCity(point) : null;
+  const start = draft.point ?? { latitude: city(draft.city).latitude, longitude: city(draft.city).longitude };
   useEffect(() => { api<{ suggestions: typeof existing }>('/me/place-suggestions').then(result => setExisting(result.suggestions)).catch(() => undefined); }, []);
 
   async function submit() {
     if (busy) return;
     setError('');
-    if (!draft.point) return setError(c.placeSuggestLocation);
+    if (!point || !placeCity) return setError(c.placeSuggestLocation);
     if (!nameAr.trim()) return setError(c.err_invalid_input);
     if (!consent) return setError(c.err_consent_required);
     setBusy(true);
     Keyboard.dismiss();
     try {
-      const result = await api<{ suggestion: { id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string } }>('/me/place-suggestions', { city: draft.city, latitude: draft.point.latitude, longitude: draft.point.longitude,
+      const result = await api<{ suggestion: { id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string } }>('/me/place-suggestions', { city: placeCity, latitude: point.latitude, longitude: point.longitude,
         nameAr: nameAr.trim(), nameEn: nameEn.trim(), phone: phone.trim(), website: website.trim(), hours: hours.trim(), consent: true });
       setExisting(current => [result.suggestion, ...current.filter(item => item.id !== result.suggestion.id)]);
       setNameAr(''); setNameEn(''); setPhone(''); setWebsite(''); setHours(''); setConsent(false);
@@ -40,25 +45,30 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
     finally { setBusy(false); }
   }
 
-  return <Screen footer={<Button title={c.placeSuggestSend} onPress={() => void submit()} loading={busy} disabled={busy || !consent || !draft.point} />}>
+  return <Screen footer={<Button title={c.placeSuggestSend} onPress={() => void submit()} loading={busy} disabled={busy || !consent || !placeCity} />}>
     <Header title={c.placeSuggest} back />
-    <Txt variant="caption" style={{ marginBottom: 12 }}>{title}</Txt>
     <ErrorText>{error}</ErrorText>
     {existing.length > 0 && <Card>
       {existing.slice(0, 5).map(item => <Txt key={item.id} variant="caption">{`${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)} · ${item.status === 'pending' ? c.placeSuggestPending : item.status === 'approved' ? c.placeSuggestApproved : c.placeSuggestHidden}${item.reviewReason ? ` · ${isolate(item.reviewReason)}` : ''}`}</Txt>)}
     </Card>}
+    <View style={styles.map}>
+      <BaselinePin center={start} height={220} onChange={next => setPoint(next)} />
+    </View>
+    <Txt variant="micro" style={{ marginBottom: 12 }}>{point && placeCity ? isolate(`${city(placeCity)[language]} · ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`) : c.placeSuggestLocation}</Txt>
     <Card>
       <Field label={c.placeSuggestArabic} value={nameAr} onChangeText={setNameAr} maxLength={90} autoCorrect={false} />
       <Field label={c.placeSuggestEnglish} value={nameEn} onChangeText={setNameEn} maxLength={90} autoCorrect={false} />
       <Field label={c.placeSuggestPhone} value={phone} onChangeText={setPhone} maxLength={40} keyboardType="phone-pad" />
       <Field label={c.placeSuggestWebsite} value={website} onChangeText={setWebsite} maxLength={240} autoCorrect={false} />
       <Field label={c.placeSuggestHours} value={hours} onChangeText={setHours} maxLength={120} />
-      <View style={[styles.location, { borderTopColor: palette.line }]}>
-        <Txt variant="micro">{draft.point ? isolate(`${draft.point.latitude.toFixed(5)}, ${draft.point.longitude.toFixed(5)}`) : c.placeSuggestLocation}</Txt>
+      <View style={[styles.consent, { borderTopColor: palette.line }]}>
+        <Check checked={consent} onChange={setConsent} label={c.placeSuggestConsent} disabled={busy} />
       </View>
-      <Check checked={consent} onChange={setConsent} label={c.placeSuggestConsent} disabled={busy} />
     </Card>
   </Screen>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({ location: { borderTopWidth: 1, marginTop: 4, paddingTop: 8 } }));
+const useStyles = themedStyles(() => StyleSheet.create({
+  map: { borderRadius: 16, overflow: 'hidden', marginBottom: 6 },
+  consent: { borderTopWidth: 1, marginTop: 4, paddingTop: 8 },
+}));

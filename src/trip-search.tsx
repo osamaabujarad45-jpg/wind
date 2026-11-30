@@ -55,7 +55,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   pickupText: string; dropoffText: string; near: Point | null; places: Places;
   locating: boolean; locationError?: string; notice?: string; onRetry?: () => void;
   onPick: (field: TripField, place: TripPlace) => void; onMap: (field: TripField, at?: Point) => void; onLocate: () => void; onClose: () => void; onForget: (id: number) => void;
-  onSuggest?: (field: TripField) => void; // a typed place the index does not know can be proposed for the public map
+  onSuggest?: (field: TripField, name: string) => void; // a typed place the index does not know can be proposed for the public map
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -175,7 +175,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
           <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => term)} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
         {wide && !wide.hits && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
-        {onSuggest && !!term && !!shown && !shown.failed && <Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { Keyboard.dismiss(); onSuggest(field); }} />}
+        {onSuggest && !!term && !!shown && !shown.failed && <Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { Keyboard.dismiss(); onSuggest(field, term); }} />}
         {(shown?.hits.length ?? 0) > 0 && <Txt variant="micro" style={{ marginTop: 12, textAlign: align }}>{c.mapCredit}</Txt>}
       </ScrollView>
       <View style={styles.footer}>

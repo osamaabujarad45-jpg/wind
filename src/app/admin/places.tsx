@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 import { api, useApi } from '../../api';
 import { city, isolate, type CityId } from '../../model';
 import { Button, Card, Empty, ErrorText, Header, Loading, Row, Screen, Section, Txt, useCopy, haptic } from '../../ui';
@@ -8,7 +8,9 @@ type Suggestion = { id: number; nameAr: string; nameEn: string; city: CityId; no
 
 export default function AdminPlaces() {
   const { c, err, language } = useCopy();
-  const list = useApi<{ suggestions: Suggestion[] }>('/admin/place-suggestions?status=pending', 30_000);
+  // Pending waits for a decision; Published can still be taken down (hide), so a wrong or abused place never stays public.
+  const [status, setStatus] = useState<'pending' | 'approved'>('pending');
+  const list = useApi<{ suggestions: Suggestion[] }>(`/admin/place-suggestions?status=${status}`, 30_000);
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
   const reload = () => list.reload();
@@ -22,12 +24,18 @@ export default function AdminPlaces() {
   const suggestions = list.data?.suggestions ?? [];
   return <Screen onRefresh={reload}>
     <Header title={c.placeSuggestTitle} />
+    <Row gap={8} style={{ marginBottom: 8 }}>
+      <Button title={c.placeSuggestPending} size="sm" variant={status === 'pending' ? 'primary' : 'ghost'} onPress={() => setStatus('pending')} />
+      <Button title={c.placeSuggestApproved} size="sm" variant={status === 'approved' ? 'primary' : 'ghost'} onPress={() => setStatus('approved')} />
+    </Row>
     <ErrorText>{failure || (list.error ? err(list.error) : '')}</ErrorText>
     {!list.data && !list.error ? <Loading /> : !suggestions.length ? <Empty icon="map-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
-      <Section title={`${c.placeSuggestPending} · ${suggestions.length}`} />
+      <Section title={`${status === 'pending' ? c.placeSuggestPending : c.placeSuggestApproved} · ${suggestions.length}`} />
       {suggestions.map(item => <Card key={item.id}>
         <Txt variant="title">{isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}</Txt>
-        <Txt variant="caption">{`${city(item.city)[language]} · ${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`}</Txt>
+        {/* The moderator checks the spot on a real map, not only the numbers. */}
+        <Button title={isolate(`${city(item.city)[language]} · ${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`)} size="sm" variant="ghost" icon="map-outline"
+          onPress={() => { void Linking.openURL(`https://www.openstreetmap.org/?mlat=${item.latitude}&mlon=${item.longitude}#map=18/${item.latitude}/${item.longitude}`); }} />
         {!!item.nameEn && language === 'ar' && <Txt variant="caption">{isolate(item.nameEn)}</Txt>}
         {!!item.note && <Txt variant="caption">{isolate(item.note)}</Txt>}
         {!!item.phone && <Txt variant="caption" style={{ writingDirection: 'ltr' }}>{item.phone}</Txt>}
@@ -35,7 +43,7 @@ export default function AdminPlaces() {
         {!!item.hours && <Txt variant="caption">{isolate(item.hours)}</Txt>}
         {!!item.authorPhone && <Txt variant="micro" style={{ writingDirection: 'ltr' }}>{item.authorPhone}</Txt>}
         <Row gap={8} style={{ marginTop: 10 }}>
-          <View style={{ flex: 1 }}><Button title={c.approve} loading={busy === item.id} disabled={!!busy} onPress={() => void decide(item.id, 'approve')} /></View>
+          {status === 'pending' && <View style={{ flex: 1 }}><Button title={c.approve} loading={busy === item.id} disabled={!!busy} onPress={() => void decide(item.id, 'approve')} /></View>}
           <View style={{ flex: 1 }}><Button title={c.hide} variant="danger" loading={busy === item.id} disabled={!!busy} onPress={() => void decide(item.id, 'hide')} /></View>
         </Row>
       </Card>)}

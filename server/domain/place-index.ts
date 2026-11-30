@@ -196,11 +196,15 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
         const text = foldPlace(`${row.nameAr} ${row.nameEn}`);
         return text.includes(foldPlace(q));
       }).map(row => ({ ...contributionDetail(row, language(query)), kind: 'poi' as const }));
+      // The same place already mapped in OSM (same name, a few hundred metres) is not shown twice; a namesake in another town is.
       const seen = hits.map(hit => ({ name: foldPlace(hit.name), point: hit }));
-      for (const hit of added.sort((a, b) => near ? crowKm(near, { latitude: a.latitude, longitude: a.longitude }) - crowKm(near, { latitude: b.latitude, longitude: b.longitude }) : a.name.localeCompare(b.name))) {
+      const fresh: typeof added = [];
+      for (const hit of added.sort((a, b) => near ? crowKm(near, a) - crowKm(near, b) : a.name.localeCompare(b.name))) {
         const name = foldPlace(hit.name);
-        if (!seen.some(item => item.name === name || crowKm(item.point, hit) < 0.05)) { seen.push({ name, point: hit }); hits.push(hit); }
+        if (!seen.some(item => item.name === name && crowKm(item.point, hit) < 0.3)) { seen.push({ name, point: hit }); fresh.push(hit); }
       }
+      // Up to three approved places always make the eight shown, after the five best canonical matches.
+      return { hits: [...hits.slice(0, 5), ...fresh.slice(0, 3), ...hits.slice(5)].slice(0, 8) };
     }
     return { hits: hits.slice(0, 8) };
   });

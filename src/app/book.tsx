@@ -994,11 +994,11 @@ function BookForm() {
       locating={locating} locationError={locationError} notice={error} onRetry={(!ready && error) || copyFailed ? retryStorage : undefined} onPick={applyPlace} onMap={openPin} onLocate={() => { void locate(); }}
       onForget={id => confirm(c.forgetPlaceConfirm, () => api<Places>(`/me/places/${id}`, undefined, 'DELETE').then(setPlaces).catch(e => setError(err(e))), c.forgetPlace, c.no)}
       onClose={() => { if (routeChosen) setStep('trip'); else if (router.canGoBack()) router.back(); else router.replace('/'); }}
-      onSuggest={target => {
-        const placeCity = target === 'pickup' ? pickupCity : dropoffCity;
+      onSuggest={(target, name) => {
+        // The form opens its own map on this spot (the field's pin, else the customer's fix, else the town) to place the pin.
         const point = (target === 'pickup' ? pickupPoint : dropoffPoint) ?? here;
-        if (!point) return openPin(target);
-        router.push({ pathname: '/place-suggest', params: { city: placeCity, latitude: String(point.latitude), longitude: String(point.longitude) } } as never);
+        router.push({ pathname: '/place-suggest', params: { city: target === 'pickup' ? pickupCity : dropoffCity, name,
+          ...(point && { latitude: String(point.latitude), longitude: String(point.longitude) }) } } as never);
       }} />}
   </View>;
 }
