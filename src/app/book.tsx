@@ -16,6 +16,7 @@ import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
 import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
+import { placeDetail, type EnrichedMapHit } from '../place-detail';
 import { parseSharedLocation } from '../shared-location';
 import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
@@ -79,7 +80,7 @@ function BookForm() {
     return () => { shown.remove(); hidden.remove(); };
   }, []);
   const [pinMoving, setPinMoving] = useState(false);
-  const [pinLabel, setPinLabel] = useState<{ name: string; detail: string } | null>(null);
+  const [pinLabel, setPinLabel] = useState<EnrichedMapHit | null>(null);
   const [pinNote, setPinNote] = useState(''); // a saved landmark keeps its words while its spot is confirmed
   const [mapReady, setMapReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
@@ -219,7 +220,7 @@ function BookForm() {
   const savePlace = (label: SavedPlace['label'], placeCity: CityId, note: string, point: Point | null, pinOnly = false) => api<Places>('/me/places', { label, city: placeCity, note: note.trim(), ...(point && { point }) })
     .then(next => { setPlaces(next); haptic.success(); AccessibilityInfo.announceForAccessibility(pinOnly ? c.pinSaved : c.placeSaved); }).catch(e => setError(err(e)));
 
-  const describe = (point: Point) => api<{ name: string; detail: string }>(`/places/reverse?at=${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}&lang=${language}`);
+  const describe = (point: Point) => api<EnrichedMapHit>(`/places/reverse?at=${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}&lang=${language}`);
   // Where the customer is becomes the pickup until they choose another, like every ride app. A note they typed stays.
   const adoptFix = (fix: { city: CityId; point: Point; accuracy: number }) => {
     setPickupCity(fix.city); setPickupChosen(true); setPickupPoint(fix.point); setGpsPoint(fix.point);
@@ -754,7 +755,7 @@ function BookForm() {
               : !pinServed ? <Txt variant="h1" header>{c.pinOutsideArea}</Txt>
               : <>
                 <Txt variant="h1" header numberOfLines={2}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
-                {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={2}>{isolate((pinNote ? pinLabel?.name : pinLabel?.detail) ?? '')}</Txt>}
+                {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={2}>{isolate((pinNote ? pinLabel?.name : pinLabel ? placeDetail(pinLabel, language) : '') ?? '')}</Txt>}
               </>}
           </View>
           {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}
@@ -992,7 +993,13 @@ function BookForm() {
     {step === 'search' && <TripSearch service={service} field={field} onField={setField} pickupText={pickupTitle} dropoffText={dropoffTitle} near={pickupChosen ? previewFrom : here} places={places}
       locating={locating} locationError={locationError} notice={error} onRetry={(!ready && error) || copyFailed ? retryStorage : undefined} onPick={applyPlace} onMap={openPin} onLocate={() => { void locate(); }}
       onForget={id => confirm(c.forgetPlaceConfirm, () => api<Places>(`/me/places/${id}`, undefined, 'DELETE').then(setPlaces).catch(e => setError(err(e))), c.forgetPlace, c.no)}
-      onClose={() => { if (routeChosen) setStep('trip'); else if (router.canGoBack()) router.back(); else router.replace('/'); }} />}
+      onClose={() => { if (routeChosen) setStep('trip'); else if (router.canGoBack()) router.back(); else router.replace('/'); }}
+      onSuggest={target => {
+        const placeCity = target === 'pickup' ? pickupCity : dropoffCity;
+        const point = (target === 'pickup' ? pickupPoint : dropoffPoint) ?? here;
+        if (!point) return openPin(target);
+        router.push({ pathname: '/place-suggest', params: { city: placeCity, latitude: String(point.latitude), longitude: String(point.longitude) } } as never);
+      }} />}
   </View>;
 }
 

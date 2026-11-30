@@ -124,6 +124,30 @@
     },
     {
       "type": "index",
+      "name": "place_suggestion_audit_suggestion",
+      "tableName": "place_suggestion_audit",
+      "sql": "CREATE INDEX place_suggestion_audit_suggestion ON place_suggestion_audit(suggestion_id, id)"
+    },
+    {
+      "type": "index",
+      "name": "place_suggestions_author",
+      "tableName": "place_suggestions",
+      "sql": "CREATE INDEX place_suggestions_author ON place_suggestions(author_id, created_at, id)"
+    },
+    {
+      "type": "index",
+      "name": "place_suggestions_dedupe",
+      "tableName": "place_suggestions",
+      "sql": "CREATE UNIQUE INDEX place_suggestions_dedupe ON place_suggestions(dedupe_key) WHERE status IN ('pending','approved')"
+    },
+    {
+      "type": "index",
+      "name": "place_suggestions_status",
+      "tableName": "place_suggestions",
+      "sql": "CREATE INDEX place_suggestions_status ON place_suggestions(status, created_at, id)"
+    },
+    {
+      "type": "index",
       "name": "promo_redemptions_promo",
       "tableName": "promo_redemptions",
       "sql": "CREATE INDEX promo_redemptions_promo ON promo_redemptions(promo_id, customer_id)"
@@ -409,6 +433,18 @@
       "name": "partner_orders",
       "tableName": "partner_orders",
       "sql": "CREATE TABLE partner_orders (\n  external_ref TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id))"
+    },
+    {
+      "type": "table",
+      "name": "place_suggestion_audit",
+      "tableName": "place_suggestion_audit",
+      "sql": "CREATE TABLE place_suggestion_audit (\n  id INTEGER PRIMARY KEY, suggestion_id INTEGER NOT NULL REFERENCES place_suggestions(id) ON DELETE CASCADE,\n  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL, action TEXT NOT NULL CHECK (action IN ('submitted','approve','hide')),\n  reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "place_suggestions",
+      "tableName": "place_suggestions",
+      "sql": "CREATE TABLE place_suggestions (\n  id INTEGER PRIMARY KEY, author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,\n  name_ar TEXT NOT NULL CHECK (length(name_ar) BETWEEN 1 AND 90), name_en TEXT NOT NULL DEFAULT '' CHECK (length(name_en) <= 90),\n  city TEXT NOT NULL, note TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 180), dedupe_key TEXT NOT NULL,\n  lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT NOT NULL DEFAULT '' CHECK (length(phone) <= 40),\n  website TEXT NOT NULL DEFAULT '' CHECK (length(website) <= 240), hours TEXT NOT NULL DEFAULT '' CHECK (length(hours) <= 120),\n  consent_at INTEGER NOT NULL, consent_version TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('pending','approved','hidden')),\n  reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, review_reason TEXT NOT NULL DEFAULT '', reviewed_at INTEGER, approved_at INTEGER,\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
     },
     {
       "type": "table",
@@ -3206,6 +3242,276 @@
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "place_suggestion_audit",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "suggestion_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "actor_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "action",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "reason",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "actor_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "SET NULL",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "place_suggestions",
+          "from": "suggestion_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "place_suggestions",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "author_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "name_ar",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "name_en",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "city",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "note",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "dedupe_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "lat",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "lng",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "phone",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "website",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "hours",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "consent_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "consent_version",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "status",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 15,
+          "name": "reviewed_by",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 16,
+          "name": "review_reason",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 17,
+          "name": "reviewed_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 18,
+          "name": "approved_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 19,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 20,
+          "name": "updated_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "reviewed_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "SET NULL",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "users",
+          "from": "author_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "SET NULL",
           "match": "NONE"
         }
       ]

@@ -1,0 +1,181 @@
+import { holdsPhoneNumber } from './phone-identity.ts';
+import { city, isCity, servedCity, type CityId, type Point, type Role, type User } from '../../src/model.ts';
+import type { SQLInputValue } from 'node:sqlite';
+
+type Row = Record<string, any>;
+type Register = (method: string, path: string, handler: (ctx: { user: User; body: Row; params: string[]; query: URLSearchParams }) => Promise<unknown>) => unknown;
+type WriteResult = { changes: number | bigint; lastInsertRowid: number | bigint };
+type Guards = {
+  all: (sql: string, ...params: SQLInputValue[]) => Promise<Row[]>;
+  one: (sql: string, ...params: SQLInputValue[]) => Promise<Row | undefined>;
+  run: (sql: string, ...params: SQLInputValue[]) => Promise<WriteResult>;
+  fail: (status: number, code: string) => never;
+  need: (user: User, ...roles: Role[]) => void;
+  limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
+  limitKey: (userId: number) => string;
+};
+
+export type PlaceSuggestionStatus = 'pending' | 'approved' | 'hidden';
+export type ApprovedPlaceSuggestion = {
+  id: number;
+  nameAr: string;
+  nameEn: string;
+  detail: string;
+  city: CityId;
+  latitude: number;
+  longitude: number;
+  phone: string;
+  website: string;
+  hours: string;
+  kind: 'poi';
+};
+
+const CONSENT_VERSION = 'public-place-v1';
+const MAX_SUGGESTIONS_PER_HOUR = 5;
+const MAX_NAME = 90;
+const MAX_NOTE = 180;
+const MAX_PHONE = 40;
+const MAX_WEBSITE = 240;
+const MAX_HOURS = 120;
+
+const finite = (value: unknown, max: number) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= max;
+const clean = (value: unknown, max: number, required = false) => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if ((required && text.length === 0) || text.length > max) return null;
+  return text;
+};
+const normalized = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase();
+const pointFrom = (body: Row): Point | null => {
+  const candidate = body.point && typeof body.point === 'object' ? body.point : body;
+  const latitude = Number(candidate.latitude ?? candidate.lat);
+  const longitude = Number(candidate.longitude ?? candidate.lng ?? candidate.lon);
+  return finite(latitude, 90) && finite(longitude, 180) ? { latitude, longitude } : null;
+};
+const publicRow = (row: Row, includeAuthor = false) => ({
+  id: Number(row.id), nameAr: String(row.name_ar), nameEn: String(row.name_en ?? ''), city: row.city as CityId,
+  note: String(row.note ?? ''), latitude: Number(row.lat), longitude: Number(row.lng), phone: String(row.phone ?? ''),
+  website: String(row.website ?? ''), hours: String(row.hours ?? ''), status: row.status as PlaceSuggestionStatus,
+  reviewReason: String(row.review_reason ?? ''), reviewedAt: row.reviewed_at == null ? null : Number(row.reviewed_at),
+  createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+  ...(includeAuthor ? { authorId: row.author_id == null ? null : Number(row.author_id), authorPhone: row.author_phone ?? null } : {}),
+});
+
+function validateBody(body: Row, fail: Guards['fail']) {
+  if (!body || Array.isArray(body) || typeof body !== 'object') return fail(400, 'invalid_input');
+  for (const key of ['nameAr', 'name_ar', 'nameEn', 'name_en', 'note', 'phone', 'website', 'hours', 'openingHours'])
+    if (body[key] !== undefined && body[key] !== null && typeof body[key] !== 'string') fail(400, 'invalid_input');
+  const nameAr = clean(body.nameAr ?? body.name_ar, MAX_NAME, true);
+  const nameEn = clean(body.nameEn ?? body.name_en, MAX_NAME);
+  const note = clean(body.note, MAX_NOTE);
+  const phone = clean(body.phone, MAX_PHONE);
+  const website = clean(body.website, MAX_WEBSITE);
+  const hours = clean(body.hours ?? body.openingHours, MAX_HOURS);
+  const englishSupplied = body.nameEn !== undefined && body.nameEn !== null && body.nameEn !== '';
+  const noteSupplied = body.note !== undefined && body.note !== null && String(body.note).trim() !== '';
+  if (!nameAr || englishSupplied && !nameEn || noteSupplied && !note)
+    fail(400, 'invalid_input');
+  if ([nameAr, nameEn, note, phone, website, hours].some(value => value && /[<>\"]/.test(value))
+    || [nameAr, nameEn, note, website, hours].some(value => value && holdsPhoneNumber(value))) fail(400, 'invalid_input');
+  if (phone && !/^[+0-9()\s./-]{3,40}$/.test(phone)) fail(400, 'invalid_input');
+  const normalizedWebsite = website && /^https?:\/\//i.test(website) ? website : website ? `https://${website}` : '';
+  if (normalizedWebsite && !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(normalizedWebsite)) fail(400, 'invalid_input');
+  const point = pointFrom(body);
+  if (!point) fail(400, 'invalid_location');
+  if (body.city !== undefined && (!isCity(body.city))) fail(400, 'invalid_input');
+  const cityId = typeof body.city === 'string' ? body.city as CityId : servedCity(point);
+  if (!cityId || servedCity(point) !== cityId) fail(400, 'invalid_location');
+  if (body.consent !== true && body.publicConsent !== true) fail(400, 'consent_required');
+  const dedupeKey = `${cityId}|${normalized(nameAr)}|${point.latitude.toFixed(4)}|${point.longitude.toFixed(4)}`;
+  return { nameAr, nameEn: nameEn ?? '', note: note ?? '', phone: phone ?? '', website: normalizedWebsite, hours: hours ?? '', point, city: cityId, dedupeKey };
+}
+
+const duplicate = async (guards: Guards, value: ReturnType<typeof validateBody>) => guards.one(
+  `SELECT * FROM place_suggestions WHERE status IN ('pending', 'approved') AND dedupe_key = ? ORDER BY id DESC LIMIT 1`, value.dedupeKey);
+
+export function contributionDetail(row: ApprovedPlaceSuggestion, language: 'ar' | 'en') {
+  const title = language === 'en' ? row.nameEn || row.nameAr : row.nameAr || row.nameEn;
+  return { name: title, detail: `${city(row.city)[language]} · ${language === 'ar' ? 'اقتراح مستخدم' : 'User suggestion'}`, latitude: row.latitude, longitude: row.longitude,
+    phone: row.phone || undefined, website: row.website || undefined, hours: row.hours || undefined, kind: row.kind };
+}
+
+/** Approved rows are deliberately independent from the private saved_places table.
+ * The place index can call this helper to merge an approved runtime overlay. */
+export async function approvedPlaceSuggestions(guards: Pick<Guards, 'all'>, cityId?: CityId): Promise<ApprovedPlaceSuggestion[]> {
+  const rows = await guards.all(`SELECT id, name_ar, name_en, city, note, lat, lng, phone, website, hours
+    FROM place_suggestions WHERE status = 'approved' ${cityId ? 'AND city = ?' : ''} ORDER BY id`, ...(cityId ? [cityId] : []));
+  return rows.filter(row => isCity(row.city) && finite(Number(row.lat), 90) && finite(Number(row.lng), 180)).map(row => ({
+    id: Number(row.id), nameAr: String(row.name_ar), nameEn: String(row.name_en ?? ''), detail: String(row.note ?? ''), city: row.city as CityId,
+    latitude: Number(row.lat), longitude: Number(row.lng), phone: String(row.phone ?? ''), website: String(row.website ?? ''), hours: String(row.hours ?? ''), kind: 'poi' as const,
+  }));
+}
+
+export function registerPlaceContributionRoutes(route: Register, guards: Guards): void {
+  const authorList = async ({ user }: { user: User }) => {
+    guards.need(user, 'customer');
+    return { suggestions: (await guards.all('SELECT * FROM place_suggestions WHERE author_id = ? ORDER BY id DESC LIMIT 100', user.id)).map(row => publicRow(row)) };
+  };
+  route('GET', '/api/me/place-suggestions', authorList);
+  route('GET', '/api/me/places/suggestions', authorList);
+
+  const submit = async ({ user, body }: { user: User; body: Row }) => {
+    guards.need(user, 'customer');
+    if (user.status !== 'active') guards.fail(403, user.status === 'blocked' ? 'blocked' : 'pending_approval');
+    if (!user.phoneVerifiedAt && !user.permanentlyApprovedAt) guards.fail(403, 'verification_required');
+    await guards.limit(guards.limitKey(user.id), MAX_SUGGESTIONS_PER_HOUR, 60 * 60_000);
+    const value = validateBody(body, guards.fail);
+    const existing = await duplicate(guards, value);
+    if (existing) return { suggestion: publicRow(existing), duplicate: true };
+    const now = Date.now();
+    const inserted = await guards.run(`INSERT INTO place_suggestions
+        (author_id, name_ar, name_en, city, note, lat, lng, phone, website, hours, dedupe_key, consent_at, consent_version, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT DO NOTHING`, user.id, value.nameAr, value.nameEn, value.city, value.note,
+        value.point.latitude, value.point.longitude, value.phone, value.website, value.hours, value.dedupeKey, now, CONSENT_VERSION, now, now);
+    if (!Number(inserted.changes)) {
+      const raced = await duplicate(guards, value);
+      if (raced) return { suggestion: publicRow(raced), duplicate: true };
+      guards.fail(409, 'suggestion_changed');
+    }
+    const id = Number(inserted.lastInsertRowid);
+    await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, 'submitted', '', ?)`, id, user.id, now);
+    const created = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
+    return { suggestion: publicRow(created), duplicate: false };
+  };
+  route('POST', '/api/me/place-suggestions', submit);
+  route('POST', '/api/me/places/suggestions', submit);
+
+  route('GET', '/api/admin/place-suggestions', async ({ user, query }) => {
+    guards.need(user, 'admin');
+    const requested = query.get('status');
+    const status = requested && ['pending', 'approved', 'hidden'].includes(requested) ? requested : 'pending';
+    const rows = await guards.all(`SELECT p.*, u.phone author_phone FROM place_suggestions p LEFT JOIN users u ON u.id = p.author_id
+      WHERE p.status = ? ORDER BY p.created_at, p.id LIMIT 200`, status);
+    return { suggestions: rows.map(row => publicRow(row, true)) };
+  });
+
+  const decide = async ({ user, params, body, action }: { user: User; params: string[]; body: Row; action: 'approve' | 'hide' }) => {
+    guards.need(user, 'admin');
+    const id = Number(params[0]);
+    if (!Number.isSafeInteger(id) || id < 1) guards.fail(400, 'invalid_input');
+    const reason = clean(body.reason, 240) ?? '';
+    if (action === 'hide' && reason.length < 3) guards.fail(400, 'invalid_input');
+    if (/[<>\"]/.test(reason) || holdsPhoneNumber(reason)) guards.fail(400, 'invalid_input');
+    const current = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id);
+    if (!current) guards.fail(404, 'not_found');
+    if (action === 'approve' && current.status === 'approved') return { suggestion: publicRow(current) };
+    if (action === 'hide' && current.status === 'hidden') return { suggestion: publicRow(current) };
+    const now = Date.now();
+    const result = await guards.run(`UPDATE place_suggestions SET status = ?, reviewed_by = ?, review_reason = ?, reviewed_at = ?, approved_at = ?, updated_at = ?
+      WHERE id = ? AND status = 'pending'`, action === 'approve' ? 'approved' : 'hidden', user.id, reason, now, action === 'approve' ? now : null, now, id);
+    if (!Number(result.changes)) guards.fail(409, 'suggestion_changed');
+    await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, ?, ?, ?)`, id, user.id, action, reason, now);
+    const updated = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
+    return { suggestion: publicRow(updated) };
+  };
+  route('POST', '/api/admin/place-suggestions/:id/approve', ctx => decide({ ...ctx, action: 'approve' }));
+  route('POST', '/api/admin/place-suggestions/:id/hide', ctx => decide({ ...ctx, action: 'hide' }));
+  route('POST', '/api/admin/place-suggestions/:id/decision', async ctx => {
+    if (ctx.body.action === 'approve') return decide({ ...ctx, action: 'approve' });
+    if (ctx.body.action === 'hide') return decide({ ...ctx, action: 'hide' });
+    return guards.fail(400, 'invalid_input');
+  });
+}

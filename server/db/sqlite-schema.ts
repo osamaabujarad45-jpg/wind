@@ -129,6 +129,24 @@ CREATE INDEX IF NOT EXISTS checkpoint_reports_recent ON checkpoint_reports(check
 CREATE TABLE IF NOT EXISTS saved_places (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), label TEXT NOT NULL CHECK (label IN ('home','work','other')),
   city TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, city, note));
+CREATE TABLE IF NOT EXISTS place_suggestions (
+  id INTEGER PRIMARY KEY, author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  name_ar TEXT NOT NULL CHECK (length(name_ar) BETWEEN 1 AND 90), name_en TEXT NOT NULL DEFAULT '' CHECK (length(name_en) <= 90),
+  city TEXT NOT NULL, note TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 180), dedupe_key TEXT NOT NULL,
+  lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT NOT NULL DEFAULT '' CHECK (length(phone) <= 40),
+  website TEXT NOT NULL DEFAULT '' CHECK (length(website) <= 240), hours TEXT NOT NULL DEFAULT '' CHECK (length(hours) <= 120),
+  consent_at INTEGER NOT NULL, consent_version TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','approved','hidden')),
+  reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL, review_reason TEXT NOT NULL DEFAULT '', reviewed_at INTEGER, approved_at INTEGER,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS place_suggestions_status ON place_suggestions(status, created_at, id);
+CREATE INDEX IF NOT EXISTS place_suggestions_author ON place_suggestions(author_id, created_at, id);
+CREATE UNIQUE INDEX IF NOT EXISTS place_suggestions_dedupe ON place_suggestions(dedupe_key) WHERE status IN ('pending','approved');
+CREATE TABLE IF NOT EXISTS place_suggestion_audit (
+  id INTEGER PRIMARY KEY, suggestion_id INTEGER NOT NULL REFERENCES place_suggestions(id) ON DELETE CASCADE,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL, action TEXT NOT NULL CHECK (action IN ('submitted','approve','hide')),
+  reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS place_suggestion_audit_suggestion ON place_suggestion_audit(suggestion_id, id);
 -- Driver offers (SPEC-driver-offers.md): one pending price per driver per order; accepted or expired offers are deleted.
 -- One-time email codes (verify the address, reset a password, support identity check); the hash binds the address.
 CREATE TABLE IF NOT EXISTS firebase_resets (

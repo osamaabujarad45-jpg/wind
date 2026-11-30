@@ -46,6 +46,7 @@ import { registerPlaceSearchRoutes } from './domain/place-search.ts';
 import { forgetDriver, registerNearbyRoutes, sawDriver } from './domain/nearby.ts';
 import { areaName, registerPlaceIndexRoutes, streetName } from './domain/place-index.ts';
 import { registerPlaceLinkRoutes } from './domain/place-link.ts';
+import { registerPlaceContributionRoutes } from './domain/place-contributions.ts';
 import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
@@ -1622,6 +1623,10 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
+    // Public place submissions are separate from private saved places. Approved rows keep their
+    // content for other customers, while the deleted account and every audit actor are detached.
+    (await run("UPDATE place_suggestions SET author_id = NULL WHERE author_id = ?", user.id));
+    (await run("UPDATE place_suggestion_audit SET actor_id = NULL WHERE actor_id = ?", user.id));
     (await run('DELETE FROM email_codes WHERE user_id = ?', user.id));
     await clearFirebaseReset(user.id);
     await run('DELETE FROM recovery_email_proofs WHERE user_id = ?', user.id);
@@ -4210,8 +4215,9 @@ registerNearbyRoutes(route, { fail, need, needActive, limit, limitKey: id => ide
     // A car shows while it could take one more rider (idle, or a shared run with a seat free) or one more parcel.
     return canTake(await activeLoad(driverId), service, service === 'ride' ? { shared: true, option: '1' } : undefined, vehicle);
   } });
-registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('place-suggest', id) });
+registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('place-suggest', id), all });
 registerPlaceLinkRoutes(route, { fail, limit, limitKey: id => identityKey('place-link', id) });
+registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id) });
 
 // T07/T08 Google display-route proxy: budgets, validation and the HTTP boundary live in the domain
 // module; fares, feasibility and checkpoint policy keep reading the OSRM route, so it never sets money.
@@ -4610,6 +4616,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     // null for staff without the support scope: the app hides the Support tab and shortcut they could not open.
     openSupport: await supportScoped(user) ? (await one("SELECT COUNT(*) n FROM support_threads WHERE status = 'open' AND last_from = 'user'"))!.n : null,
     pendingSubscriptions: (await one("SELECT COUNT(*) n FROM subscriptions WHERE status = 'pending'"))!.n,
+    pendingPlaceSuggestions: (await one("SELECT COUNT(*) n FROM place_suggestions WHERE status = 'pending'"))!.n,
     // shop applications for the Approvals queue; 0 while the shop service is off or its tables are absent (PostgreSQL before 33)
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
@@ -5270,7 +5277,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       } catch (error) { if (boundary) return persistence.rollbackAfterError(error); throw error; }
     };
     const profileWrite = user?.accountMode && ['POST','PATCH','DELETE'].includes(req.method ?? '')
-      && /^\/api\/(?:orders|jobs|location|driver|captain|merchant|roads|subscriptions|promos|me\/places)(?:\/|$)/.test(url.pathname)
+      && /^\/api\/(?:orders|jobs|location|driver|captain|merchant|roads|subscriptions|promos|me\/(?:places|place-suggestions))(?:\/|$)/.test(url.pathname)
       && url.pathname !== '/api/orders' && !/^\/api\/orders\/[^/]+\/payments(?:\/|$)/.test(url.pathname);
     if (profileWrite) {
       let refusal: HttpError | undefined;
