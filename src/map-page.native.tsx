@@ -22,9 +22,10 @@ export function MapPage({ config, height, fill, update, onCenter, onGesture, onM
   const [uri] = useState(() => `${PAGE}#${encodeURIComponent(JSON.stringify({ ...config, colors, readyMs: mapReadyMs() }))}`);
   const { receive, fail } = useMapBridge(update, json => view.current?.injectJavaScript(`window.wind&&window.wind(${json});true;`), { onCenter, onGesture, onMoving, onFail, onReady });
   // Not an accessible group: that would hide the page's own Recenter button. The page labels its map itself.
+  // The map owns the gesture stream. WebView nested scrolling competes with the sheet and slows pans/pinches.
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     <WebView ref={view} source={{ uri }} style={{ flex: 1, backgroundColor: config.theme === 'night' ? MAP_GROUND_NIGHT : MAP_GROUND }} originWhitelist={['*']} textZoom={100}
-      scrollEnabled={false} bounces={false} nestedScrollEnabled={config.mode === 'pin' || config.fullScreen === true} setSupportMultipleWindows={false} overScrollMode="never" androidLayerType="hardware"
+      scrollEnabled={false} bounces={false} nestedScrollEnabled={false} setSupportMultipleWindows={false} overScrollMode="never" androidLayerType="hardware"
       // Only our map page loads here; map credits and any other link open in the browser.
       onShouldStartLoadWithRequest={r => {
         if (r.url.split('#')[0] === PAGE) return true;

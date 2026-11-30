@@ -13,7 +13,8 @@ export type MapEvents = {
 export function useMapBridge(update: object | undefined, inject: (json: string) => void, events: MapEvents) {
   const reported = useRef<Point | null>(null);
   const expectedCenter = useRef<Point | null>(null);
-  const armed = useRef(''), sent = useRef(''), centerSent = useRef(''); // the last centre that set the guard / the last update that crossed / the last centre that crossed
+  const armed = useRef(''), sent = useRef(''); // the last centre that set the guard / the last update that crossed
+  const cameraSent = useRef<{ center: Point; zoom?: number } | null>(null);
   const modeSent = useRef<string | undefined>(undefined);
   const [state, setState] = useState<'loading' | 'drawing' | 'ready'>('loading');
   const failed = useRef(events.onFail);
@@ -33,7 +34,8 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
   useEffect(() => {
     // The page can take updates as soon as its style is parsed; the tiles may still be loading.
     if (!json) return;
-    const { center, ...rest } = JSON.parse(json) as { center?: Point; mode?: string };
+    const parsed = JSON.parse(json) as { center?: Point; zoom?: number; mode?: string };
+    const { center, ...rest } = parsed;
     // Only a new centre re-arms the guard: another field changing, or drawing→ready, must not undo a gesture that already took over.
     const centerKey = center ? JSON.stringify(center) : '';
     if (center && armed.current !== centerKey) {
@@ -47,8 +49,15 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     // mode always carries it: the page goes back to the last centre it was told, which may be older than the camera.
     const entered = rest.mode !== modeSent.current;
     modeSent.current = rest.mode;
-    const echo = !center || (!entered && (centerSent.current === centerKey || (reported.current?.latitude === center.latitude && reported.current.longitude === center.longitude)));
-    if (center) centerSent.current = centerKey;
+    // Keep the centre in the message when only the zoom changed. Dropping it makes
+    // the page update its state without calling centerPin, so the +/- controls appear dead.
+    const previous = cameraSent.current;
+    const sameZoom = previous?.zoom === parsed.zoom;
+    const sameCenter = previous && center && previous.center.latitude === center.latitude && previous.center.longitude === center.longitude;
+    const reportedCenter = center && reported.current && reported.current.latitude === center.latitude && reported.current.longitude === center.longitude;
+    const sameCamera = center && sameZoom && (sameCenter || reportedCenter);
+    const echo = !center || (!entered && sameCamera);
+    if (center) cameraSent.current = { center, zoom: parsed.zoom };
     if (echo && !Object.keys(rest).length) return;
     send.current(echo ? JSON.stringify(rest) : json);
   }, [state, json]);
