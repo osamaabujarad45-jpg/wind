@@ -57,7 +57,7 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
       {existing.slice(0, 5).map(item => <Txt key={item.id} variant="caption">{`${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)} · ${item.status === 'pending' ? c.placeSuggestPending : item.status === 'approved' ? c.placeSuggestApproved : c.placeSuggestHidden}${item.reviewReason ? ` · ${isolate(item.reviewReason)}` : ''}`}</Txt>)}
     </Card>}
     <View style={styles.map}>
-      <BaselinePin center={start} height={220} onGesture={() => { touched.current = true; setPlaced(false); }} onChange={next => { setPoint(next); if (touched.current) setPlaced(true); }} />
+      <BaselinePin center={start} height={220} onFail={() => { touched.current = false; setPlaced(false); }} onGesture={() => { touched.current = true; setPlaced(false); }} onChange={next => { setPoint(next); if (touched.current) setPlaced(true); }} />
     </View>
     <Txt variant="micro" style={{ marginBottom: 12 }}>{placed && point && placeCity ? isolate(`${city(placeCity)[language]} · ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`) : c.placeSuggestLocation}</Txt>
     <Card>

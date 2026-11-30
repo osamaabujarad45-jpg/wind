@@ -35,7 +35,7 @@ try {
   // Refused forms; none of them uses the hourly allowance.
   for (const bad of [{ consent: false }, { nameAr: '' }, { nameAr: 'اتصل 0599123456' }, { website: 'javascript:alert(1)' },
     { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }, { website: `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(46)}.com` } /* 233 typed, 241 with https:// */])
-    await call('/me/place-suggestions', { token: t, body: { ...form, ...bad }, expect: 400 });
+    assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, ...bad }, expect: 400 })).error, bad.consent === false ? 'consent_required' : 'invalid_input');
   const far = city('jenin');
   assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, latitude: far.latitude, longitude: far.longitude }, expect: 400 })).error, 'invalid_location');
 
@@ -82,6 +82,13 @@ try {
   assert.notEqual(asidePin.name, 'Al-Amal Bakery');
   assert.equal(asidePin.latitude, Number(aside.latitude.toFixed(6)));
 
+  // A pin on a mapped OSM place keeps that name even with an approved suggestion 22 m away (Haiku F1).
+  const mosque = { latitude: 32.31255, longitude: 35.02867 };
+  const nearMosque = await call('/me/place-suggestions', { token: neighbour.token, body: { ...form, nameAr: 'محل قريب', nameEn: 'Nearby Shop', website: '', latitude: 32.3126, longitude: 35.0289 } });
+  await call(`/admin/place-suggestions/${nearMosque.suggestion.id}/approve`, { token: admin, body: {} });
+  const after = await call(`/places/reverse?at=${mosque.latitude},${mosque.longitude}&lang=en`, { token: t });
+  assert.ok(!['Al-Amal Bakery', 'Nearby Shop'].includes(after.name), 'a nearer mapped place is not renamed after a suggestion');
+  assert.equal(after.category, 'place_of_worship', 'the mapped mosque under the pin keeps its own label');
   // A published place can be taken down; approving it again is a stale decision.
   await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place' } });
   assert.ok(!(await search()).some(item => item.name === 'Al-Amal Bakery'), 'hiding clears the overlay at once');
@@ -95,6 +102,8 @@ try {
   assert.equal(second.suggestion.status, 'pending');
   await call('/me/delete', { token: t, body: { password: 'secret1' } });
   assert.equal(db.prepare('SELECT status FROM place_suggestions WHERE id = ?').get(second.suggestion.id).status, 'hidden');
+  assert.deepEqual(db.prepare('SELECT action, reason, actor_id FROM place_suggestion_audit WHERE suggestion_id = ? ORDER BY id').all(second.suggestion.id).map(row => ({ ...row })),
+    [{ action: 'submitted', reason: '', actor_id: null }, { action: 'hide', reason: 'account_deleted', actor_id: null }], 'the automatic hide is audited');
   assert.equal(db.prepare('SELECT author_id FROM place_suggestions WHERE id = ?').get(sent.suggestion.id).author_id, null);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestion_audit WHERE actor_id = ?').get(customer.user.id).n, 0);
 

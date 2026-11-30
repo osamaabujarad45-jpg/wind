@@ -218,7 +218,9 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
       // the booked point stays where the pin is, never moved to the suggestion's coordinates.
       const nearest = (await approvedPlaceSuggestions({ all: guards.all })).filter(row => servedCity(row) === servedCity(at)).map(row => ({ row, km: crowKm(at, row) }))
         .filter(item => item.km < 0.04).sort((a, b) => a.km - b.km)[0];
-      if (nearest) {
+      // A mapped OSM place nearer to the pin keeps its name: the suggestion wins only when it is at least as close.
+      const osm = closest(nearby(index().pois, at, 1), at);
+      if (nearest && (!osm || nearest.km <= osm.km)) {
         const { category: _category, phone: _phone, website: _website, hours: _hours, ...plain } = base;
         return { ...plain, ...contributionDetail(nearest.row, language(query)), latitude: at.latitude, longitude: at.longitude };
       }
