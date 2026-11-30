@@ -13,6 +13,7 @@ import { bookingService, lastShopAddress, personalServices, rememberHomeDestinat
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
 import { SceneMap } from '../../scene-map';
 import { OrderRow, ServiceIcon, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
+import { placeDetail, type EnrichedMapHit } from '../../place-detail';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
@@ -23,6 +24,11 @@ const CHOICE_KEY = 'wind.homeService';
 const urgency = (order: Order) => order.shop?.state === 'awaiting_approval' ? 3 : currentRank(order);
 const book = (service: Service, place?: { saved: string } | { again: string; keep: 'dropoff' }) =>
   router.push({ pathname: '/book', params: { service, pick: 'to', ...place } });
+const bookNearby = (service: Service, hit: EnrichedMapHit) => {
+  const placeCity = servedCity(hit);
+  if (!placeCity) return;
+  router.push({ pathname: '/book', params: { service, pick: 'to', to: placeCity, toLat: String(hit.latitude), toLng: String(hit.longitude), toNote: hit.name } });
+};
 
 export default function Home() {
   const { palette, shadow } = useTheme();
@@ -115,6 +121,9 @@ export default function Home() {
   const nearby = useApi<{ cars: Point[]; count: number; nearestKm: number | null }>(nearbyAt ? `/drivers/nearby?service=ride&near=${nearbyAt}` : null, 15_000);
   const cars = nearbyAt ? nearby.data?.cars ?? null : null;
   const nearbyLabel = cars?.length ? fill(c.nearbyCars, { n: cars.length, km: nearby.data?.nearestKm ?? '' }) : c.nearbyNone;
+  // Nearby discovery is user-initiated by expanding the sheet. Do not spend the map-search allowance on background GPS fixes.
+  const placeAt = here && focused && open ? `${here.latitude.toFixed(5)},${here.longitude.toFixed(5)}` : null;
+  const nearbyPlaces = useApi<{ hits: EnrichedMapHit[] }>(placeAt ? `/places/nearby?near=${placeAt}&lang=${language}` : null);
   async function locate() {
     setLocating(true); setLocationNote('');
     try {
@@ -210,6 +219,18 @@ export default function Home() {
       {open && service && service !== 'shop' && quickPlaces.length > 0 && <>
         <Section title={c.personalSavedAndRecent} />
         {renderPlaces(0)}
+      </>}
+      {open && service && service !== 'shop' && placeAt && <>
+        <Section title={c.personalNearbyPlaces} />
+        {nearbyPlaces.data?.hits?.map(hit => <Press key={`${hit.name}:${hit.latitude},${hit.longitude}`} accessibilityLabel={`${hit.name}, ${placeDetail(hit, language)}`}
+          onPress={() => bookNearby(service, hit)} style={[styles.place, { flexDirection: row }]}>
+          <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
+          <View style={{ flex: 1 }}>
+            <Txt variant="label" numberOfLines={1}>{isolate(hit.name)}</Txt>
+            <Txt variant="caption" numberOfLines={2}>{placeDetail(hit, language)}</Txt>
+          </View>
+          <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
+        </Press>)}
       </>}
     </MapSheet>
   </View>;

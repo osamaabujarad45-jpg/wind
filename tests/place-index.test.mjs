@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { foldPlace, pinLabel, streetName, suggestPlaces } from '../server/domain/place-index.ts';
+import { foldPlace, nearbyPlaces, pinLabel, streetName, suggestPlaces } from '../server/domain/place-index.ts';
 import { publicWebsite } from '../server/domain/public-url.ts';
 import { city, servedCity } from '../src/model.ts';
 
@@ -17,6 +17,10 @@ assert.ok(names('tulk', tulkarm, 'en').some(n => /tulk/i.test(n)), 'an English p
 assert.ok(names('خضوري', tulkarm).some(n => n.includes('خضوري')), 'Kadoorie university in Tulkarm');
 assert.ok(names('ارتاح', tulkarm).length, 'a Tulkarm suburb, typed without hamza');
 assert.ok(names('المستشفى', tulkarm).length >= 3 || names('مستشفى', tulkarm).length >= 3, 'hospitals, with or without ال');
+const nearby = nearbyPlaces(tulkarm, 'ar');
+assert.ok(nearby.length > 0 && nearby.length <= 6, 'nearby discovery returns a compact local list');
+assert.ok(nearby.every(hit => servedCity(hit) === 'tulkarm'), 'nearby discovery stays inside the served West Bank city');
+assert.ok(new Set(nearby.map(hit => hit.category).filter(Boolean)).size >= 2, 'nearby discovery avoids one-category walls');
 
 for (const q of ['نابلس', 'جنين', 'الخليل', 'قلقيلية', 'طوباس', 'بيت لحم', 'رام الله'])
   assert.ok(names(q, null).some(n => n.includes(q)), `${q} is searchable`);
