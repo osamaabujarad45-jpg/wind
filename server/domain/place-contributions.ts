@@ -147,7 +147,7 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
   const submit = async ({ user, body }: { user: User; body: Row }) => {
     guards.need(user, 'customer');
     if (user.status !== 'active') guards.fail(403, user.status === 'blocked' ? 'blocked' : 'pending_approval');
-    // The same contact rule as booking: a pilot without SMS verification lets every active customer suggest a place.
+    // The server's contact rule (contactAllowed, also applied to every session): off in a pilot without SMS verification.
     if (!await guards.contactAllowed(user.id)) guards.fail(403, 'verification_required');
     const value = validateBody(body, guards.fail); // a refused form does not use up the hourly allowance
     const existing = await duplicate(guards, value);
