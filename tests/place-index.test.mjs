@@ -1,6 +1,8 @@
 // The place index: instant, per-keystroke, limited to the service area. Runs against the real data file, so a rebuild that loses a
 // town shows up here.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { foldPlace, pinLabel, streetName, suggestPlaces } from '../server/domain/place-index.ts';
 import { city, servedCity } from '../src/model.ts';
 
@@ -65,6 +67,32 @@ const english = pinLabel(tulkarm, 'en');
 assert.ok(`${english.name} ${english.detail}`.includes('Tulkarm') || /[؀-ۿ]/.test(english.name), 'English label');
 assert.deepEqual(pinLabel({ latitude: 29.5, longitude: 34.9 }, 'ar'), { name: '', detail: '' }, 'outside the service area there is nothing to say');
 assert.equal(streetName('No Such Street 123', 'ar'), 'No Such Street 123', 'an unknown street keeps the router\'s name');
+
+const payload = JSON.parse(gunzipSync(readFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url))).toString('utf8'));
+assert.ok(payload.places.every(row => row.length === 10 || row.length === 6), 'old and enriched tuples have supported lengths');
+for (const row of payload.places) for (const value of row.slice(6)) assert.doesNotMatch(value ?? '', /[<>\"]/,
+  'place details cannot carry markup delimiters');
+const detailRow = payload.places.find(row => row[6]);
+assert.ok(detailRow, 'the rebuilt index has at least one phone');
+const detailQuery = detailRow[1] || detailRow[0];
+const detailHit = suggestPlaces(detailQuery, detailRow[1] ? 'en' : 'ar', { latitude: detailRow[2], longitude: detailRow[3] })
+  .find(hit => Math.abs(hit.latitude - detailRow[2]) < 0.01 && Math.abs(hit.longitude - detailRow[3]) < 0.01);
+assert.ok(detailHit?.phone && /^[+0-9()\s./-]+$/.test(detailHit.phone.replace(/ · /g, '')), 'phone details are normalised');
+// Rows outside the pilot geography (Gaza is in the extract) never surface, so each check takes the first served row.
+const hitFor = row => suggestPlaces(row[1] || row[0], row[1] ? 'en' : 'ar', { latitude: row[2], longitude: row[3] })
+  .find(hit => Math.abs(hit.latitude - row[2]) < 0.01 && Math.abs(hit.longitude - row[3]) < 0.01);
+const servedRow = test => payload.places.find(row => test(row) && hitFor(row));
+const categoryRow = servedRow(row => row[9]);
+assert.ok(categoryRow, 'a served place carries a category');
+assert.equal(hitFor(categoryRow).category, categoryRow[9], 'category survives the index');
+const hoursRow = servedRow(row => row[8]);
+assert.ok(hoursRow, 'a served place carries opening hours');
+assert.equal(hitFor(hoursRow).hours, hoursRow[8], 'opening hours stay raw');
+const twoPhone = servedRow(row => row[6]?.includes(' · '));
+if (twoPhone) assert.ok(hitFor(twoPhone).phone?.includes(' · '), 'multiple phone numbers stay visible');
+const websiteRow = payload.places.find(row => row[7] && !/^https?:\/\//i.test(row[7]));
+if (websiteRow) assert.fail('scheme-less websites must be normalised in the built payload');
+assert.ok(payload.places.some(row => row[7]?.startsWith('https://')), 'the rebuilt index has a normalised website');
 const named = suggestPlaces('شارع السكة', 'ar', tulkarm)[0]?.name;
 assert.ok(named, 'a Tulkarm street is in the index');
 assert.equal(streetName(named, 'ar'), named);

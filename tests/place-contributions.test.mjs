@@ -1,0 +1,114 @@
+// Moderated public place suggestions (WP18): who may submit, what is refused, admin-only moderation, takedown of a published
+// place, the search and pin overlay, and account deletion detaching the author.
+import assert from 'node:assert/strict';
+import { rmSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { city } from '../src/model.ts';
+import { apiCaller } from './support/api.mjs';
+
+const dir = mkdtempSync(join(tmpdir(), 'wind-place-suggest-'));
+process.env.DB_PATH = join(dir, 'test.db');
+process.env.WIND_ENABLED_SERVICES = 'parcel';
+const { shutdown, server, db, promote } = await import('../server/main.ts');
+await new Promise(resolve => server.listen(0, resolve));
+const base = `http://127.0.0.1:${server.address().port}/api`;
+const call = apiCaller(() => base);
+
+try {
+  const tulkarm = city('tulkarm');
+  const spot = { latitude: tulkarm.latitude + 0.001, longitude: tulkarm.longitude + 0.001 };
+  const customer = await call('/auth/register', { body: { phone: '0599700001', name: 'Rana', password: 'secret1' } });
+  const driver = await call('/auth/register', { body: { phone: '0599700002', name: 'Driver', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call('/auth/register', { body: { phone: '0599700003', name: 'Admin', password: 'secret1' } });
+  await promote('0599700003');
+  const admin = (await call('/auth/login', { body: { phone: '0599700003', password: 'secret1' } })).token;
+  const t = customer.token;
+  const form = { city: 'tulkarm', ...spot, nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery', phone: '09 267 1234', website: 'amal-bakery.ps', hours: '06:00-22:00', consent: true };
+
+  // Only an active customer with a verified phone may submit.
+  db.prepare('UPDATE users SET phone_verified_at = NULL WHERE id = ?').run(customer.user.id);
+  assert.equal((await call('/me/place-suggestions', { token: t, body: form, expect: 403 })).error, 'verification_required');
+  db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), customer.user.id);
+  await call('/me/place-suggestions', { token: driver.token, body: form, expect: 403 });
+
+  // Refused forms; none of them uses the hourly allowance.
+  for (const bad of [{ consent: false }, { nameAr: '' }, { nameAr: 'اتصل 0599123456' }, { website: 'javascript:alert(1)' },
+    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }, { website: `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(46)}.com` } /* 233 typed, 241 with https:// */])
+    assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, ...bad }, expect: 400 })).error, bad.consent === false ? 'consent_required' : 'invalid_input');
+  const far = city('jenin');
+  assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, latitude: far.latitude, longitude: far.longitude }, expect: 400 })).error, 'invalid_location');
+
+  // Hours with digit runs and a scheme-less website are accepted (the site becomes https).
+  const sent = await call('/me/place-suggestions', { token: t, body: form });
+  const arabicHours = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'مطعم السلام', nameEn: '', website: '', latitude: spot.latitude - 0.003, hours: '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق' } });
+  assert.equal(arabicHours.suggestion.hours, '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق', 'Arabic punctuation in hours is accepted');
+  assert.equal(sent.duplicate, false);
+  assert.equal(sent.suggestion.status, 'pending');
+  assert.equal(sent.suggestion.website, 'https://amal-bakery.ps');
+  assert.equal(sent.suggestion.hours, '06:00-22:00');
+  assert.equal((await call('/me/place-suggestions', { token: t, body: form })).duplicate, true);
+  // A spelling variant is the same place; another customer learns only that it is already proposed, not its details.
+  const neighbour = await call('/auth/register', { body: { phone: '0599700004', name: 'Sami', password: 'secret1' } });
+  db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), neighbour.user.id);
+  assert.deepEqual(await call('/me/place-suggestions', { token: neighbour.token, body: { ...form, nameAr: 'مخبز الامل' } }), { duplicate: true });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestions').get().n, 2);
+  assert.deepEqual((await call('/me/place-suggestions', { token: t })).suggestions.map(s => s.id), [arabicHours.suggestion.id, sent.suggestion.id]);
+
+  // Moderation is admin-only, and the author's phone is shown only to admins.
+  await call('/admin/place-suggestions', { token: t, expect: 403 });
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: t, body: {}, expect: 403 });
+  const pending = await call('/admin/place-suggestions?status=pending', { token: admin });
+  assert.equal(pending.suggestions.length, 2);
+  assert.equal(pending.suggestions[0].authorPhone, '0599700001');
+
+  // Pending places are not public.
+  const near = `${spot.latitude},${spot.longitude}`;
+  const search = async () => (await call(`/places/suggest?q=${encodeURIComponent('Amal Bakery')}&lang=en&near=${near}`, { token: t })).hits;
+  assert.ok(!(await search()).some(hit => hit.name === 'Al-Amal Bakery'));
+
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} });
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} }); // repeating a decision is harmless
+  const hit = (await search()).find(item => item.name === 'Al-Amal Bakery');
+  assert.ok(hit, 'an approved place is found by text search');
+  assert.equal(hit.phone, '09 267 1234');
+  assert.ok(!JSON.stringify(hit).includes('0599700001'), 'search never exposes the author');
+  const pin = await call(`/places/reverse?at=${spot.latitude.toFixed(6)},${spot.longitude.toFixed(6)}&lang=en`, { token: t });
+  assert.equal(pin.name, 'Al-Amal Bakery');
+  assert.equal(pin.category, undefined, 'a suggestion never inherits the category of a nearby OSM place');
+  // A pin 60 m away is not renamed after the suggestion, and the booked point stays where the pin is.
+  const aside = { latitude: spot.latitude + 0.00054, longitude: spot.longitude };
+  const asidePin = await call(`/places/reverse?at=${aside.latitude.toFixed(6)},${aside.longitude.toFixed(6)}&lang=en`, { token: t });
+  assert.notEqual(asidePin.name, 'Al-Amal Bakery');
+  assert.equal(asidePin.latitude, Number(aside.latitude.toFixed(6)));
+
+  // A pin on a mapped OSM place keeps that name even with an approved suggestion 22 m away.
+  const mosque = { latitude: 32.31255, longitude: 35.02867 };
+  const nearMosque = await call('/me/place-suggestions', { token: neighbour.token, body: { ...form, nameAr: 'محل قريب', nameEn: 'Nearby Shop', website: '', latitude: 32.3126, longitude: 35.0289 } });
+  await call(`/admin/place-suggestions/${nearMosque.suggestion.id}/approve`, { token: admin, body: {} });
+  const after = await call(`/places/reverse?at=${mosque.latitude},${mosque.longitude}&lang=en`, { token: t });
+  assert.ok(!['Al-Amal Bakery', 'Nearby Shop'].includes(after.name), 'a nearer mapped place is not renamed after a suggestion');
+  assert.equal(after.category, 'place_of_worship', 'the mapped mosque under the pin keeps its own label');
+  // A published place can be taken down; approving it again is a stale decision.
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place' } });
+  assert.ok(!(await search()).some(item => item.name === 'Al-Amal Bakery'), 'hiding clears the overlay at once');
+  assert.equal((await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {}, expect: 409 })).error, 'suggestion_changed');
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'x' }, expect: 400 }); // a reason is required
+  assert.deepEqual(db.prepare('SELECT action FROM place_suggestion_audit WHERE suggestion_id = ? ORDER BY id').all(sent.suggestion.id).map(r => r.action),
+    ['submitted', 'approve', 'hide']);
+
+  // Deleting the account keeps the moderated record but detaches its author; an unreviewed proposal leaves the queue.
+  const second = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'صيدلية النور', nameEn: 'Al-Nour Pharmacy', latitude: spot.latitude + 0.002 } });
+  assert.equal(second.suggestion.status, 'pending');
+  await call('/me/delete', { token: t, body: { password: 'secret1' } });
+  assert.equal(db.prepare('SELECT status FROM place_suggestions WHERE id = ?').get(second.suggestion.id).status, 'hidden');
+  assert.deepEqual(db.prepare('SELECT action, reason, actor_id FROM place_suggestion_audit WHERE suggestion_id = ? ORDER BY id').all(second.suggestion.id).map(row => ({ ...row })),
+    [{ action: 'submitted', reason: '', actor_id: null }, { action: 'hide', reason: 'account_deleted', actor_id: null }], 'the automatic hide is audited');
+  assert.equal(db.prepare('SELECT author_id FROM place_suggestions WHERE id = ?').get(sent.suggestion.id).author_id, null);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestion_audit WHERE actor_id = ?').get(customer.user.id).n, 0);
+
+  console.log('place contributions: ok');
+} finally {
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+}

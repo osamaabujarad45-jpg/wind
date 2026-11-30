@@ -21,6 +21,7 @@ export default function Approvals() {
   const drivers = useApi<User[]>('/admin/users?q=&role=driver', 30_000);
   const plans = useApi<Subscription[]>('/admin/subscriptions', 30_000);
   const shops = useApi<{ merchants: Merchant[] }>(shop ? '/admin/merchants?status=pending' : null, 30_000);
+  const placeSuggestions = useApi<{ suggestions: { id: number }[] }>('/admin/place-suggestions?status=pending', 30_000);
   const stats = useApi<{ pendingDrivers: number; pendingSubscriptions: number }>('/admin/stats', 30_000);
   const list = useRef<ScrollView>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -30,17 +31,19 @@ export default function Approvals() {
   const waitingDrivers = (drivers.data ?? []).filter(u => u.status === 'pending').sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
   const waitingPlans = (plans.data ?? []).filter(s => s.status === 'pending').sort((a, b) => a.createdAt - b.createdAt);
   const waitingShops = (shops.data?.merchants ?? []).filter(m => m.status === 'pending');
+  const waitingPlaces = placeSuggestions.data?.suggestions ?? [];
   const ready = !!drivers.data && !!plans.data;
   // Shop tables not created yet (service_unavailable) means no shop applications, not an error.
   const shopMissing = shops.error === 'service_unavailable'; // useApi errors are the server's code
   const shopError = shop && !shops.data && !shopMissing ? shops.error : undefined;
   // "Nothing is waiting" only once the shop list has answered too (or failed, which then shows its error).
   const shopSettled = !shop || !!shops.data || !!shops.error;
+  const placesSettled = !!placeSuggestions.data || !!placeSuggestions.error;
   const loadError = drivers.error ?? plans.error;
   // The lists are capped at 200 rows: say so when the count is larger, instead of hiding the rest.
   const moreDrivers = Math.max(0, (stats.data?.pendingDrivers ?? 0) - waitingDrivers.length);
   const morePlans = Math.max(0, (stats.data?.pendingSubscriptions ?? 0) - waitingPlans.length);
-  const reload = async () => { await Promise.all([drivers.reload(), plans.reload(), stats.reload(), ...(shop ? [shops.reload()] : [])]); };
+  const reload = async () => { await Promise.all([drivers.reload(), plans.reload(), stats.reload(), placeSuggestions.reload(), ...(shop ? [shops.reload()] : [])]); };
   const town = (place: string) => isCity(place) ? city(place)[language] : place;
 
   async function decide(key: string, path: string, body: object) {
@@ -58,13 +61,13 @@ export default function Approvals() {
     fill(action === 'activate' ? c.subActivateReview : c.subRejectReview, { n: s.userName ?? '', p: s.plan === 'plus' ? c.plusTitle : c.proTitle, a: money(s.price) }),
     () => void decide(`plan${s.id}${action}`, `/admin/subscriptions/${s.id}`, { action }), action === 'activate' ? c.activate : c.reject, c.cancel);
 
-  const total = waitingDrivers.length + waitingPlans.length + waitingShops.length;
+  const total = waitingDrivers.length + waitingPlans.length + waitingShops.length + waitingPlaces.length;
   return <Screen onRefresh={reload} scrollRef={list}>
     {/* Plans has no phone tab: its link stays here whatever is pending */}
     <Header title={c.approvalsTitle} />
     <AdminActions><Button title={c.approvalsAllPlans} variant="ghost" size="sm" onPress={() => router.navigate('/admin/subscriptions')} /></AdminActions>
     <ErrorText>{failure || (loadError ? err(loadError) : shopError ? err(shopError) : '')}</ErrorText>
-    {!ready || (total === 0 && !shopSettled) ? <Loading failed={!!loadError} onRetry={reload} /> : total === 0 && !shopError ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
+    {!ready || (total === 0 && (!shopSettled || !placesSettled)) ? <Loading failed={!!loadError} onRetry={reload} /> : total === 0 && !shopError ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
       {waitingDrivers.length > 0 && <>
         <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <Txt variant="h2" header style={{ flexShrink: 1 }}>{c.pendingDrivers} · {waitingDrivers.length}</Txt>
@@ -118,6 +121,10 @@ export default function Approvals() {
             <Button title={c.approvalsShopTerms} size="sm" label={`${c.approvalsShopTerms}: ${m.name}`} variant="outline" icon="storefront-outline" onPress={() => router.navigate('/admin/merchants')} />
           </Row>
         </AdminLine>)}
+      </>}
+      {waitingPlaces.length > 0 && <>
+        <Txt variant="h2" header>{c.placeSuggestTitle} · {waitingPlaces.length}</Txt>
+        <Button title={c.placeSuggestPending} variant="outline" icon="map-outline" onPress={() => router.navigate('/admin/places' as never)} />
       </>}
     </View>}
   </Screen>;

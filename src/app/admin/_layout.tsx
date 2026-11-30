@@ -10,9 +10,9 @@ export default function AdminTabs() {
   const wide = useWindowDimensions().width >= 1024;
   const { me } = useSession();
   const shop = !!me?.capabilities?.enabledServices?.includes('shop');
-  const { data } = useApi<{ pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; openSupport?: number | null }>('/admin/stats', 10_000);
+  const { data } = useApi<{ pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null }>('/admin/stats', 10_000);
   // Approvals gathers every decision waiting on staff; its badge counts them all.
-  const waiting = (data?.pendingDrivers ?? 0) + (data?.pendingSubscriptions ?? 0) + (shop ? data?.pendingShops ?? 0 : 0);
+  const waiting = (data?.pendingDrivers ?? 0) + (data?.pendingSubscriptions ?? 0) + (shop ? data?.pendingShops ?? 0 : 0) + (data?.pendingPlaceSuggestions ?? 0);
   // A phone shows five tabs (design system): the others sit under More. The desktop rail has room for every page.
   const onRail = wide ? undefined : null;
   return <WideContext.Provider value={wide}><Tabs backBehavior="history" tabBar={props => wide ? <SideRail {...props} title={`${c.brand} · ${c.admin}`} /> : <TabBar {...props} />}
@@ -29,6 +29,7 @@ export default function AdminTabs() {
     {/* Plan requests are decided under Approvals; the full list is under More on a phone */}
     <Tabs.Screen name="subscriptions" options={{ title: c.subscriptions, tabBarIcon: tabIcon('sparkles-outline'), href: onRail }} />
     <Tabs.Screen name="settings" options={{ title: c.settings, tabBarIcon: tabIcon('settings-outline'), href: onRail }} />
+    <Tabs.Screen name="places" options={{ title: c.placeSuggestTitle, tabBarIcon: tabIcon('map-outline'), href: onRail }} />
     <Tabs.Screen name="more" options={{ title: c.moreTab, tabBarIcon: tabIcon('menu-outline'), href: wide ? null : undefined }} />
   </Tabs></WideContext.Provider>;
 }

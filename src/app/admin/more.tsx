@@ -14,6 +14,7 @@ export default function AdminMore() {
     <AdminLine style={{ paddingVertical: 0 }}><ListRow icon="cash-outline" label={c.cashTab} onPress={() => router.navigate('/admin/cash')} /></AdminLine>
     {shop && <AdminLine style={{ paddingVertical: 0 }}><ListRow icon="storefront-outline" label={c.adminShops} onPress={() => router.navigate('/admin/merchants')} /></AdminLine>}
     <AdminLine style={{ paddingVertical: 0 }}><ListRow icon="sparkles-outline" label={c.subscriptions} onPress={() => router.navigate('/admin/subscriptions')} /></AdminLine>
+    <AdminLine style={{ paddingVertical: 0 }}><ListRow icon="map-outline" label={c.placeSuggestTitle} onPress={() => router.navigate('/admin/places' as never)} /></AdminLine>
     <AdminLine style={{ paddingVertical: 0 }}><ListRow icon="settings-outline" label={c.settings} onPress={() => router.navigate('/admin/settings')} /></AdminLine>
   </Screen>;
 }

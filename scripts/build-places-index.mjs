@@ -16,6 +16,22 @@ if (!file) throw new Error('usage: build-places-index.mjs <extract.osm.pbf>');
 const ARABIC = /[؀-ۿ]/, LATIN = /[A-Za-z]/, HEBREW = /[֐-׿]/;
 // Direction marks and vowel signs come from copied text; OSM also has places named only with their kind.
 const clean = v => typeof v === 'string' ? v.replace(/[​-‏‪-‮⁦-⁩﻿ً-ٰٟ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90) : '';
+const detail = (tags, field) => {
+  const safe = value => clean(value).replace(/[<>\"]/g, '');
+  if (field === 'phone') {
+    const value = tags.phone ?? tags['contact:phone'];
+    if (!value) return '';
+    return safe(value.replace(/^\s*(?:tel:|https?:\/\/)/i, '').replace(/[^+0-9()\s./;-]/g, '').replace(/;\s*/g, ' · '));
+  }
+  if (field === 'website') {
+    const value = tags.website ?? tags['contact:website'];
+    if (!value) return '';
+    const url = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+    return safe(url);
+  }
+  if (field === 'hours') return safe(tags.opening_hours);
+  return safe(tags.amenity || tags.shop || tags.tourism || tags.office || tags.leisure || tags.craft || tags.historic || tags.healthcare || tags.building).toLowerCase();
+};
 const GENERIC = new Set(['مسجد', 'جامع', 'بقالة', 'مدرسة', 'صيدلية', 'مني ماركت', 'ميني ماركت', 'سوبر ماركت', 'مخبز', 'مطعم', 'كافيه', 'مقهى', 'محل', 'روضة', 'بنك', 'عيادة', 'مقبرة', 'mosque', 'school', 'shop', 'market', 'pharmacy', 'restaurant', 'cafe']);
 function names(tags) {
   const name = clean(tags.name);
@@ -62,7 +78,8 @@ const coords = new Map(); // node id -> [lat, lng], only inside the served area
 const pois = [], roads = [];
 const add = (tags, lat, lng) => {
   const n = names(tags), c = n && classify(tags);
-  if (n && c) pois.push([n.ar, n.en, +lat.toFixed(5), +lng.toFixed(5), c.kind, c.rank]);
+  if (n && c) pois.push([n.ar, n.en, +lat.toFixed(5), +lng.toFixed(5), c.kind, c.rank,
+    detail(tags, 'phone'), detail(tags, 'website'), detail(tags, 'hours'), detail(tags, 'category')]);
 };
 const STEP = 0.0012; // about 130 m between a road's reverse-geocoding samples
 await new Promise((resolve, reject) => {

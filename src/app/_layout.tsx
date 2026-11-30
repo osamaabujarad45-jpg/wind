@@ -124,6 +124,7 @@ function Routes() {
     <Stack.Protected guard={role === 'customer' && profile?.mode !== 'shop'}>
       <Stack.Screen name="(customer)" />
       <Stack.Screen name="book" />
+      <Stack.Screen name="place-suggest" />
       <Stack.Screen name="shop/index" />
       <Stack.Screen name="shop/[id]" />
       <Stack.Screen name="shop/cart" />
