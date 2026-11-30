@@ -82,7 +82,7 @@ try {
   assert.notEqual(asidePin.name, 'Al-Amal Bakery');
   assert.equal(asidePin.latitude, Number(aside.latitude.toFixed(6)));
 
-  // A pin on a mapped OSM place keeps that name even with an approved suggestion 22 m away (Haiku F1).
+  // A pin on a mapped OSM place keeps that name even with an approved suggestion 22 m away.
   const mosque = { latitude: 32.31255, longitude: 35.02867 };
   const nearMosque = await call('/me/place-suggestions', { token: neighbour.token, body: { ...form, nameAr: 'محل قريب', nameEn: 'Nearby Shop', website: '', latitude: 32.3126, longitude: 35.0289 } });
   await call(`/admin/place-suggestions/${nearMosque.suggestion.id}/approve`, { token: admin, body: {} });
