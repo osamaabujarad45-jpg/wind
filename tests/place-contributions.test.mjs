@@ -34,13 +34,15 @@ try {
 
   // Refused forms; none of them uses the hourly allowance.
   for (const bad of [{ consent: false }, { nameAr: '' }, { nameAr: 'اتصل 0599123456' }, { website: 'javascript:alert(1)' },
-    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }])
+    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }, { website: `${'a'.repeat(229)}.com` }])
     await call('/me/place-suggestions', { token: t, body: { ...form, ...bad }, expect: 400 });
   const far = city('jenin');
   assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, latitude: far.latitude, longitude: far.longitude }, expect: 400 })).error, 'invalid_location');
 
   // Hours with digit runs and a scheme-less website are accepted (the site becomes https).
   const sent = await call('/me/place-suggestions', { token: t, body: form });
+  const arabicHours = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'مطعم السلام', nameEn: '', website: '', latitude: spot.latitude - 0.003, hours: '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق' } });
+  assert.equal(arabicHours.suggestion.hours, '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق', 'Arabic punctuation in hours is accepted');
   assert.equal(sent.duplicate, false);
   assert.equal(sent.suggestion.status, 'pending');
   assert.equal(sent.suggestion.website, 'https://amal-bakery.ps');
@@ -50,14 +52,14 @@ try {
   const neighbour = await call('/auth/register', { body: { phone: '0599700004', name: 'Sami', password: 'secret1' } });
   db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), neighbour.user.id);
   assert.deepEqual(await call('/me/place-suggestions', { token: neighbour.token, body: { ...form, nameAr: 'مخبز الامل' } }), { duplicate: true });
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestions').get().n, 1);
-  assert.deepEqual((await call('/me/place-suggestions', { token: t })).suggestions.map(s => s.id), [sent.suggestion.id]);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestions').get().n, 2);
+  assert.deepEqual((await call('/me/place-suggestions', { token: t })).suggestions.map(s => s.id), [arabicHours.suggestion.id, sent.suggestion.id]);
 
   // Moderation is admin-only, and the author's phone is shown only to admins.
   await call('/admin/place-suggestions', { token: t, expect: 403 });
   await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: t, body: {}, expect: 403 });
   const pending = await call('/admin/place-suggestions?status=pending', { token: admin });
-  assert.equal(pending.suggestions.length, 1);
+  assert.equal(pending.suggestions.length, 2);
   assert.equal(pending.suggestions[0].authorPhone, '0599700001');
 
   // Pending places are not public.
@@ -73,6 +75,12 @@ try {
   assert.ok(!JSON.stringify(hit).includes('0599700001'), 'search never exposes the author');
   const pin = await call(`/places/reverse?at=${spot.latitude.toFixed(6)},${spot.longitude.toFixed(6)}&lang=en`, { token: t });
   assert.equal(pin.name, 'Al-Amal Bakery');
+  assert.equal(pin.category, undefined, 'a suggestion never inherits the category of a nearby OSM place');
+  // A pin 60 m away is not renamed after the suggestion, and the booked point stays where the pin is.
+  const aside = { latitude: spot.latitude + 0.00054, longitude: spot.longitude };
+  const asidePin = await call(`/places/reverse?at=${aside.latitude.toFixed(6)},${aside.longitude.toFixed(6)}&lang=en`, { token: t });
+  assert.notEqual(asidePin.name, 'Al-Amal Bakery');
+  assert.equal(asidePin.latitude, Number(aside.latitude.toFixed(6)));
 
   // A published place can be taken down; approving it again is a stale decision.
   await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place' } });

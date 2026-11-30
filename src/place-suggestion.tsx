@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { api } from './api';
 import { city, isolate, servedCity, type CityId, type Point } from './model';
@@ -23,7 +23,9 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
   // The spot is the pin the customer sees on the map, never a silent guess: the map opens on the given point (or the town)
   // and the place is wherever they leave the pin. Its town follows the pin, so a pin and a town can never disagree.
   const [point, setPoint] = useState<Point | null>(draft.point);
-  const [placed, setPlaced] = useState(false); // the customer has touched the map: the pin is theirs, not a carried-over spot
+  // The pin counts once the customer has moved the map and it has settled: the spot is theirs, not a carried-over one.
+  const touched = useRef(false); // a ref: the map may keep the first callback it was given
+  const [placed, setPlaced] = useState(false);
   const [existing, setExisting] = useState<{ id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string }[]>([]);
   const placeCity = point ? servedCity(point) : null;
   const start = draft.point ?? { latitude: city(draft.city).latitude, longitude: city(draft.city).longitude };
@@ -41,7 +43,8 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
       const result = await api<{ suggestion?: { id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string } }>('/me/place-suggestions', { city: placeCity, latitude: point.latitude, longitude: point.longitude,
         nameAr: nameAr.trim(), nameEn: nameEn.trim(), phone: phone.trim(), website: website.trim(), hours: hours.trim(), consent: true });
       const added = result.suggestion; // absent when someone else already proposed this place
-      if (added) setExisting(current => [added, ...current.filter(item => item.id !== added.id)]);
+      if (!added) { setError(c.placeSuggestPending); return; } // already proposed by someone else: it waits for review; the form keeps its text
+      setExisting(current => [added, ...current.filter(item => item.id !== added.id)]);
       setNameAr(''); setNameEn(''); setPhone(''); setWebsite(''); setHours(''); setConsent(false);
     } catch (reason) { setError(err(reason)); }
     finally { setBusy(false); }
@@ -54,7 +57,7 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
       {existing.slice(0, 5).map(item => <Txt key={item.id} variant="caption">{`${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)} · ${item.status === 'pending' ? c.placeSuggestPending : item.status === 'approved' ? c.placeSuggestApproved : c.placeSuggestHidden}${item.reviewReason ? ` · ${isolate(item.reviewReason)}` : ''}`}</Txt>)}
     </Card>}
     <View style={styles.map}>
-      <BaselinePin center={start} height={220} onGesture={() => setPlaced(true)} onChange={next => setPoint(next)} />
+      <BaselinePin center={start} height={220} onGesture={() => { touched.current = true; setPlaced(false); }} onChange={next => { setPoint(next); if (touched.current) setPlaced(true); }} />
     </View>
     <Txt variant="micro" style={{ marginBottom: 12 }}>{placed && point && placeCity ? isolate(`${city(placeCity)[language]} · ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`) : c.placeSuggestLocation}</Txt>
     <Card>

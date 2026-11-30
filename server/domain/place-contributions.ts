@@ -92,10 +92,10 @@ function validateBody(body: Row, fail: Guards['fail']) {
   if ([nameAr, nameEn, note, phone, website, hours].some(value => value && /[<>\"]/.test(value))
     // A phone number hidden in a name or note would publish a private contact; hours and links legitimately hold digit runs.
     || [nameAr, nameEn, note].some(value => value && holdsPhoneNumber(value))) fail(400, 'invalid_input');
-  if (hours && !/^[\p{L}\p{N}\s:;,.\-–+/()]+$/u.test(hours)) fail(400, 'invalid_input');
+  if (hours && !/^[\p{L}\p{N}\s:;,.\-–—+/()&|،؛؟]+$/u.test(hours)) fail(400, 'invalid_input'); // Arabic punctuation included
   if (phone && !/^[+0-9()\s./-]{3,40}$/.test(phone)) fail(400, 'invalid_input');
   const normalizedWebsite = website && /^https?:\/\//i.test(website) ? website : website ? `https://${website}` : '';
-  if (normalizedWebsite && !publicUrl(normalizedWebsite)) fail(400, 'invalid_input');
+  if (normalizedWebsite && (normalizedWebsite.length > MAX_WEBSITE || !publicUrl(normalizedWebsite))) fail(400, 'invalid_input'); // https:// may push it over
   const point = pointFrom(body);
   if (!point) fail(400, 'invalid_location');
   if (body.city !== undefined && (!isCity(body.city))) fail(400, 'invalid_input');
@@ -115,19 +115,22 @@ export function contributionDetail(row: ApprovedPlaceSuggestion, language: 'ar' 
     phone: row.phone || undefined, website: row.website || undefined, hours: row.hours || undefined, kind: row.kind };
 }
 
+// Search runs per keystroke: the approved overlay is read at most once a minute per process. A decision clears it and bumps the
+// generation, so a read that started before the decision cannot put the old list back.
+let approvedCache: { at: number; rows: ApprovedPlaceSuggestion[] } | null = null;
+let approvedGeneration = 0;
 /** Approved rows are deliberately independent from the private saved_places table.
  * The place index can call this helper to merge an approved runtime overlay. */
-// Search runs per keystroke: the approved overlay is read at most once a minute per process (moderation clears it at once).
-let approvedCache: { at: number; rows: ApprovedPlaceSuggestion[] } | null = null;
 export async function approvedPlaceSuggestions(guards: Pick<Guards, 'all'>, cityId?: CityId): Promise<ApprovedPlaceSuggestion[]> {
   if (!cityId && approvedCache && Date.now() - approvedCache.at < 60_000) return approvedCache.rows;
+  const generation = approvedGeneration;
   const rows = await guards.all(`SELECT id, name_ar, name_en, city, note, lat, lng, phone, website, hours
     FROM place_suggestions WHERE status = 'approved' ${cityId ? 'AND city = ?' : ''} ORDER BY id`, ...(cityId ? [cityId] : []));
   const mapped = rows.filter(row => isCity(row.city) && finite(Number(row.lat), 90) && finite(Number(row.lng), 180)).map(row => ({
     id: Number(row.id), nameAr: String(row.name_ar), nameEn: String(row.name_en ?? ''), detail: String(row.note ?? ''), city: row.city as CityId,
     latitude: Number(row.lat), longitude: Number(row.lng), phone: String(row.phone ?? ''), website: String(row.website ?? ''), hours: String(row.hours ?? ''), kind: 'poi' as const,
   }));
-  if (!cityId) approvedCache = { at: Date.now(), rows: mapped };
+  if (!cityId && generation === approvedGeneration) approvedCache = { at: Date.now(), rows: mapped };
   return mapped;
 }
 
@@ -171,7 +174,7 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
     const requested = query.get('status');
     const status = requested && ['pending', 'approved', 'hidden'].includes(requested) ? requested : 'pending';
     const rows = await guards.all(`SELECT p.*, u.phone author_phone FROM place_suggestions p LEFT JOIN users u ON u.id = p.author_id
-      WHERE p.status = ? ORDER BY p.created_at, p.id LIMIT 200`, status);
+      WHERE p.status = ? ORDER BY ${status === 'pending' ? 'p.created_at, p.id' : 'p.updated_at DESC, p.id DESC'} LIMIT 200`, status); // oldest waiting first; newest published first
     return { suggestions: rows.map(row => publicRow(row, true)) };
   });
 
@@ -192,7 +195,7 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
     const result = await guards.run(`UPDATE place_suggestions SET status = ?, reviewed_by = ?, review_reason = ?, reviewed_at = ?, approved_at = ?, updated_at = ?
       WHERE id = ? AND status = ?`, action === 'approve' ? 'approved' : 'hidden', user.id, reason, now, action === 'approve' ? now : current.approved_at ?? null, now, id, current.status);
     if (!Number(result.changes)) guards.fail(409, 'suggestion_changed');
-    approvedCache = null;
+    approvedCache = null; approvedGeneration += 1;
     await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, ?, ?, ?)`, id, user.id, action, reason, now);
     const updated = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
     return { suggestion: publicRow(updated) };

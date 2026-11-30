@@ -78,7 +78,7 @@ sqlite.prepare("INSERT INTO support_messages(thread_id,sender_id,from_staff,body
 sqlite.prepare("INSERT INTO support_messages(thread_id,sender_id,from_staff,body,created_at) VALUES(?,?,1,'نتابع مع السائق',?)").run(supportThread,admin,now);
 // Public place suggestions (migration 47): an approved place and its audit trail, imported after users and in FK order.
 sqlite.prepare(`INSERT INTO place_suggestions(author_id,name_ar,name_en,city,note,dedupe_key,lat,lng,phone,website,hours,consent_at,consent_version,status,reviewed_by,review_reason,reviewed_at,approved_at,created_at,updated_at)
-  VALUES(?,'مخبز الأمل','Al-Amal Bakery','tulkarm','','tulkarm|مخبز الامل|32.3114|35.0296',32.3114,35.0296,'09 267 1234','https://amal-bakery.ps','06:00-22:00',?,'place-suggest-v1','approved',?,'',?,?,?,?)`).run(user,now,admin,now,now,now,now);
+  VALUES(?,'مخبز الأمل','Al-Amal Bakery','tulkarm','','tulkarm|مخبز الامل|32.3114|35.0296',32.3114,35.0296,'09 267 1234','https://amal-bakery.ps','06:00-22:00',?,'public-place-v1','approved',?,'',?,?,?,?)`).run(user,now,admin,now,now,now,now);
 const placeSuggestion=sqlite.prepare('SELECT max(id) id FROM place_suggestions').get().id;
 sqlite.prepare("INSERT INTO place_suggestion_audit(suggestion_id,actor_id,action,reason,created_at) VALUES(?,?,'submitted','',?)").run(placeSuggestion,user,now);
 sqlite.prepare("INSERT INTO place_suggestion_audit(suggestion_id,actor_id,action,reason,created_at) VALUES(?,?,'approve','',?)").run(placeSuggestion,admin,now);

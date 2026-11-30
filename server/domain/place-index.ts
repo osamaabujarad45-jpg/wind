@@ -214,9 +214,14 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
     await guards.limit(guards.limitKey(user.id), 300, 10 * 60_000);
     const base = pinLabel(at, language(query));
     if (guards.all) {
+      // Only a place the pin is practically on (40 m) names it, and then without the OSM neighbour's category or contacts;
+      // the booked point stays where the pin is, never moved to the suggestion's coordinates.
       const nearest = (await approvedPlaceSuggestions({ all: guards.all })).filter(row => servedCity(row) === servedCity(at)).map(row => ({ row, km: crowKm(at, row) }))
-        .filter(item => item.km < 0.1).sort((a, b) => a.km - b.km)[0];
-      if (nearest) return { ...base, ...contributionDetail(nearest.row, language(query)) };
+        .filter(item => item.km < 0.04).sort((a, b) => a.km - b.km)[0];
+      if (nearest) {
+        const { category: _category, phone: _phone, website: _website, hours: _hours, ...plain } = base;
+        return { ...plain, ...contributionDetail(nearest.row, language(query)), latitude: at.latitude, longitude: at.longitude };
+      }
     }
     return { ...base, latitude: at.latitude, longitude: at.longitude };
   });
