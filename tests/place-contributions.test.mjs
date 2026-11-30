@@ -10,7 +10,7 @@ import { apiCaller } from './support/api.mjs';
 const dir = mkdtempSync(join(tmpdir(), 'wind-place-suggest-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
-// The pilot's identity settings (read once at import): contact verification off, as in production.
+// Contact verification off (read once at import): production runs self-service with the flag unset, which has the same effect.
 delete process.env.WIND_CONTACT_VERIFICATION_REQUIRED;
 delete process.env.WIND_IDENTITY_MODE;
 const { shutdown, server, db, promote } = await import('../server/main.ts');
@@ -120,7 +120,8 @@ try {
       all: async () => [], one: async () => undefined, run: async () => ({ changes: 0 }), fail: failWith, need: () => {},
       limit: async () => {}, limitKey: id => `k${id}`, contactAllowed: async () => allowed });
     const attempt = routes.get('POST /api/me/place-suggestions')({ user: { id: 9, status: 'active', role: 'customer' }, body: form });
-    if (allowed) await assert.rejects(attempt, error => error.code !== 'verification_required'); // passes the gate, then stops later
+    // Allowed: the gate passes and the stub insert changes nothing, so the handler ends in its 409 race branch.
+    if (allowed) await assert.rejects(attempt, error => error.code === 'suggestion_changed' && error.status === 409);
     else await assert.rejects(attempt, error => error.code === 'verification_required' && error.status === 403);
   }
 
