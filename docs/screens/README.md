@@ -45,6 +45,7 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Edit profile · phone verification available (synthetic reply, Verify live) | `/profile` | `src/phone-card.tsx` | [profile-phone-ready.png](ar/profile-phone-ready.png) | [profile-phone-ready.png](en/profile-phone-ready.png) |
 | Edit profile · code requested, provider accepted (synthetic), not confirmed as delivered | `/profile` | `src/phone-card.tsx` | [profile-phone-code.png](ar/profile-phone-code.png) | [profile-phone-code.png](en/profile-phone-code.png) |
 | Edit profile · change number form (new number and current password, synthetic capability) | `/profile` | `src/phone-card.tsx` | [profile-phone-change.png](ar/profile-phone-change.png) | [profile-phone-change.png](en/profile-phone-change.png) |
+| Suggest a missing public place: its pin (Send waits for it), names, optional details, publication consent and earlier suggestions | `/place-suggest?city=tulkarm&name={typed}` | `src/place-suggestion.tsx` | [place-suggest.png](ar/place-suggest.png) | [place-suggest.png](en/place-suggest.png) |
 | Shop delivery · shops in the pilot town | `/shop` | `src/app/shop/index.tsx` | [shop-list.png](ar/shop-list.png) | [shop-list.png](en/shop-list.png) |
 | Shop · catalogue (weighed items say estimate) | `/shop/1` | `src/app/shop/[id].tsx` | [shop-store.png](ar/shop-store.png) | [shop-store.png](en/shop-store.png) |
 | Shop · checkout and delivery details | `/shop/cart` | `src/app/shop/cart.tsx` | [shop-cart.png](ar/shop-cart.png) | [shop-cart.png](en/shop-cart.png) |
@@ -78,6 +79,7 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Parcel · delivery code recovery | `/order/7` | `src/app/order/[id].tsx` | [admin-order.png](ar/admin-order.png) | [admin-order.png](en/admin-order.png) |
 | Users | `/admin/users` | `src/app/admin/users.tsx` | [admin-users.png](ar/admin-users.png) | [admin-users.png](en/admin-users.png) |
 | More: the pages that leave the phone tab bar | `/admin/more` | `src/app/admin/more.tsx` | [admin-more.png](ar/admin-more.png) | [admin-more.png](en/admin-more.png) |
+| Public places: a suggestion waiting for review, with its author's phone (staff only), to approve or hide | `/admin/places` | `src/app/admin/places.tsx` | [admin-places.png](ar/admin-places.png) | [admin-places.png](en/admin-places.png) |
 | Subscriptions | `/admin/subscriptions` | `src/app/admin/subscriptions.tsx` | [admin-subscriptions.png](ar/admin-subscriptions.png) | [admin-subscriptions.png](en/admin-subscriptions.png) |
 | Tariffs & settings | `/admin/settings` | `src/app/admin/settings.tsx` | [admin-settings.png](ar/admin-settings.png) | [admin-settings.png](en/admin-settings.png) |
 

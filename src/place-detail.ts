@@ -45,8 +45,9 @@ const clock = (text: string) => {
 export function placeHours(raw: string | undefined, language: 'ar' | 'en'): string {
   const text = plain(raw);
   if (!text) return '';
-  // English reads OSM's short form; hours a person typed in Arabic (letters or Arabic-Indic digits) stay as written.
-  if (language === 'en' || /[\u0600-ۿ]/.test(text)) return own(text);
+  // English reads OSM's short form; hours a person typed in Arabic only (letters or Arabic-Indic digits, no Latin) stay as written.
+  // Anything with a Latin letter goes through the rule translation, which leaves out what it cannot read.
+  if (language === 'en' || (/[\u0600-ۿ]/.test(text) && !/[A-Za-z]/.test(text))) return own(text);
   const rules = text.split(/\s*;\s*/).filter(Boolean).map(arabicRule);
   if (rules.some(rule => rule === null)) return '';
   const translated = rules.join('؛ ');
@@ -54,10 +55,12 @@ export function placeHours(raw: string | undefined, language: 'ar' | 'en'): stri
   return /[A-Za-z]/.test(translated) || /\p{N}/u.test(outsideTimes(translated)) ? '' : own(translated);
 }
 
-// One OSM rule ("Su-Th 08:00-16:00", "PH off") in Arabic, or null when it cannot be read with confidence: days need a time or a
-// state, a single time stands alone only as an open end ("18:00+"), and a span has am/pm on both ends or on neither.
+// One OSM rule ("Su-Th 08:00-16:00", "PH off") in Arabic, or null when it cannot be read with confidence: every character belongs to
+// a known token (an Arabic comment, a stray "+" or "؟" does not), the rule has times or a state but not both ("08:00-16:00 off"),
+// a single time stands alone only as an open end ("18:00+"), and a span has am/pm on both ends or on neither.
 function arabicRule(rule: string): string | null {
-  let readable = true, timed = false, days = false;
+  if (rule.replace(TOKEN, ' ').replace(/[\s:]/g, '')) return null;
+  let readable = true, timed = false, stated = false;
   const translated = rule.replace(TOKEN, (match: string, span?: string, time?: string, from?: Day, to?: Day, day?: string, word?: string, always?: string) => {
     if (span) {
       const open = span.endsWith('+');
@@ -73,14 +76,14 @@ function arabicRule(rule: string): string | null {
       timed = true;
       return leftToRight(`${at}+`);
     }
-    if (from && to) { days = true; return from === to ? DAY_AR[from] : (DAYS.indexOf(to) - DAYS.indexOf(from) + 7) % 7 === 6 ? 'يومياً' : `${DAY_AR[from]}–${DAY_AR[to]}`; }
-    if (day) { days = true; return DAY_AR[day as Day] ?? WORD_AR[day] ?? match; }
-    if (word) { timed = true; return WORD_AR[word.toLowerCase()] ?? match; }
+    if (from && to) return from === to ? DAY_AR[from] : (DAYS.indexOf(to) - DAYS.indexOf(from) + 7) % 7 === 6 ? 'يومياً' : `${DAY_AR[from]}–${DAY_AR[to]}`;
+    if (day) return DAY_AR[day as Day] ?? WORD_AR[day] ?? match;
+    if (word) { stated = true; return WORD_AR[word.toLowerCase()] ?? match; }
     if (always) { timed = true; return 'على مدار الساعة'; }
     return '، ';
   });
   // A state after its days reads as a label: "الجمعة: مغلق", "العطل الرسمية: مغلق".
-  return readable && (timed || !days) ? translated.replace(/ (مغلق|مفتوح)$/, ': $1') : null;
+  return readable && timed !== stated ? translated.replace(/ (مغلق|مفتوح)$/, ': $1') : null;
 }
 
 /** Text for a screen reader: the same words without the direction marks. */

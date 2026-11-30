@@ -15,8 +15,11 @@ export const hasMarkup = (value: string) => /[<>"]/.test(value);
 export const writtenInArabic = (value: string) => /[\u0600-ۿ]/.test(value);
 /** A place's phone: digits with the usual separators, at least three digits. */
 export const validPlacePhone = (value: string) => /^[+0-9()\s./-]{3,40}$/.test(value) && (value.match(/\d/g)?.length ?? 0) >= 3;
-/** Opening hours in either script: letters, digits, spaces and the punctuation hours use (Arabic punctuation included). */
-export const validPlaceHours = (value: string) => value.length <= PLACE_LIMITS.hours && /^[\p{L}\p{N} :;,.\-–—+/()&|،؛؟]+$/u.test(value);
+// Times (08:00, ٠٨:٠٠, 8am) are what hours are made of; any other run of seven digits is a phone number, refused as in a name.
+const TIMES = /\p{Nd}{1,2}:\p{Nd}{2}\+?|\p{Nd}{1,2}\s*(?:[ap]m|[AP]M)/gu;
+/** Opening hours in either script: letters, digits, spaces and the punctuation hours use (Arabic punctuation included), no phone. */
+export const validPlaceHours = (value: string) => value.length <= PLACE_LIMITS.hours && /^[\p{L}\p{N} :;,.\-–—+/()&|،؛؟]+$/u.test(value)
+  && !holdsPhoneNumber(value.replace(TIMES, ' '));
 
 const LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?`;
 const WEBSITE = new RegExp(String.raw`^(?:https?:\/\/)?(?:${LABEL}\.)+(?:\p{L}{2,63}|xn--[a-z0-9-]{2,59})(?::\d{1,5})?(?:[/?#][^\s<>"\\]*)?$`, 'iu');
