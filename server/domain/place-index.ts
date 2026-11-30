@@ -58,7 +58,8 @@ function index(): Index {
       keys: names.map(nameKey), squashed: names.map(name => name.replace(/ /g, '')) };
   };
   const rows: Row[] = raw.places.map(([ar, en, latitude, longitude, kind, rank, phone = '', website = '', hours = '', category = '']) => {
-    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website, hours, category, ...describe(ar, en) };
+    // The 29 Nov build cut fields at 90 characters: a website of exactly that length is a broken link, so it is not offered.
+    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website: website.length >= 90 ? '' : website, hours, category, ...describe(ar, en) };
     put(kind === 'town' || kind === 'area' ? areas : pois, bucketKey(latitude, longitude), row);
     return row;
   });

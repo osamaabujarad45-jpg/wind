@@ -23,6 +23,7 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
   // The spot is the pin the customer sees on the map, never a silent guess: the map opens on the given point (or the town)
   // and the place is wherever they leave the pin. Its town follows the pin, so a pin and a town can never disagree.
   const [point, setPoint] = useState<Point | null>(draft.point);
+  const [placed, setPlaced] = useState(false); // the customer has touched the map: the pin is theirs, not a carried-over spot
   const [existing, setExisting] = useState<{ id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string }[]>([]);
   const placeCity = point ? servedCity(point) : null;
   const start = draft.point ?? { latitude: city(draft.city).latitude, longitude: city(draft.city).longitude };
@@ -31,30 +32,31 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
   async function submit() {
     if (busy) return;
     setError('');
-    if (!point || !placeCity) return setError(c.placeSuggestLocation);
+    if (!placed || !point || !placeCity) return setError(c.placeSuggestLocation);
     if (!nameAr.trim()) return setError(c.err_invalid_input);
     if (!consent) return setError(c.err_consent_required);
     setBusy(true);
     Keyboard.dismiss();
     try {
-      const result = await api<{ suggestion: { id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string } }>('/me/place-suggestions', { city: placeCity, latitude: point.latitude, longitude: point.longitude,
+      const result = await api<{ suggestion?: { id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string } }>('/me/place-suggestions', { city: placeCity, latitude: point.latitude, longitude: point.longitude,
         nameAr: nameAr.trim(), nameEn: nameEn.trim(), phone: phone.trim(), website: website.trim(), hours: hours.trim(), consent: true });
-      setExisting(current => [result.suggestion, ...current.filter(item => item.id !== result.suggestion.id)]);
+      const added = result.suggestion; // absent when someone else already proposed this place
+      if (added) setExisting(current => [added, ...current.filter(item => item.id !== added.id)]);
       setNameAr(''); setNameEn(''); setPhone(''); setWebsite(''); setHours(''); setConsent(false);
     } catch (reason) { setError(err(reason)); }
     finally { setBusy(false); }
   }
 
-  return <Screen footer={<Button title={c.placeSuggestSend} onPress={() => void submit()} loading={busy} disabled={busy || !consent || !placeCity} />}>
+  return <Screen footer={<Button title={c.placeSuggestSend} onPress={() => void submit()} loading={busy} disabled={busy || !consent || !placeCity || !placed} />}>
     <Header title={c.placeSuggest} back />
     <ErrorText>{error}</ErrorText>
     {existing.length > 0 && <Card>
       {existing.slice(0, 5).map(item => <Txt key={item.id} variant="caption">{`${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)} · ${item.status === 'pending' ? c.placeSuggestPending : item.status === 'approved' ? c.placeSuggestApproved : c.placeSuggestHidden}${item.reviewReason ? ` · ${isolate(item.reviewReason)}` : ''}`}</Txt>)}
     </Card>}
     <View style={styles.map}>
-      <BaselinePin center={start} height={220} onChange={next => setPoint(next)} />
+      <BaselinePin center={start} height={220} onGesture={() => setPlaced(true)} onChange={next => setPoint(next)} />
     </View>
-    <Txt variant="micro" style={{ marginBottom: 12 }}>{point && placeCity ? isolate(`${city(placeCity)[language]} · ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`) : c.placeSuggestLocation}</Txt>
+    <Txt variant="micro" style={{ marginBottom: 12 }}>{placed && point && placeCity ? isolate(`${city(placeCity)[language]} · ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`) : c.placeSuggestLocation}</Txt>
     <Card>
       <Field label={c.placeSuggestArabic} value={nameAr} onChangeText={setNameAr} maxLength={90} autoCorrect={false} />
       <Field label={c.placeSuggestEnglish} value={nameEn} onChangeText={setNameEn} maxLength={90} autoCorrect={false} />

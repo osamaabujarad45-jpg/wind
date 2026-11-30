@@ -34,7 +34,7 @@ try {
 
   // Refused forms; none of them uses the hourly allowance.
   for (const bad of [{ consent: false }, { nameAr: '' }, { nameAr: 'اتصل 0599123456' }, { website: 'javascript:alert(1)' },
-    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }])
+    { website: 'https://bank.ps@evil.example' }, { hours: '<b>9</b>' }, { phone: 'call me' }, { nameAr: 'Latin only' }, { hours: '9'.repeat(121) }])
     await call('/me/place-suggestions', { token: t, body: { ...form, ...bad }, expect: 400 });
   const far = city('jenin');
   assert.equal((await call('/me/place-suggestions', { token: t, body: { ...form, latitude: far.latitude, longitude: far.longitude }, expect: 400 })).error, 'invalid_location');
@@ -46,6 +46,10 @@ try {
   assert.equal(sent.suggestion.website, 'https://amal-bakery.ps');
   assert.equal(sent.suggestion.hours, '06:00-22:00');
   assert.equal((await call('/me/place-suggestions', { token: t, body: form })).duplicate, true);
+  // A spelling variant is the same place; another customer learns only that it is already proposed, not its details.
+  const neighbour = await call('/auth/register', { body: { phone: '0599700004', name: 'Sami', password: 'secret1' } });
+  db.prepare('UPDATE users SET phone_verified_at = ? WHERE id = ?').run(Date.now(), neighbour.user.id);
+  assert.deepEqual(await call('/me/place-suggestions', { token: neighbour.token, body: { ...form, nameAr: 'مخبز الامل' } }), { duplicate: true });
   assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestions').get().n, 1);
   assert.deepEqual((await call('/me/place-suggestions', { token: t })).suggestions.map(s => s.id), [sent.suggestion.id]);
 
@@ -78,8 +82,11 @@ try {
   assert.deepEqual(db.prepare('SELECT action FROM place_suggestion_audit WHERE suggestion_id = ? ORDER BY id').all(sent.suggestion.id).map(r => r.action),
     ['submitted', 'approve', 'hide']);
 
-  // Deleting the account keeps the moderated record but detaches its author.
+  // Deleting the account keeps the moderated record but detaches its author; an unreviewed proposal leaves the queue.
+  const second = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'صيدلية النور', nameEn: 'Al-Nour Pharmacy', latitude: spot.latitude + 0.002 } });
+  assert.equal(second.suggestion.status, 'pending');
   await call('/me/delete', { token: t, body: { password: 'secret1' } });
+  assert.equal(db.prepare('SELECT status FROM place_suggestions WHERE id = ?').get(second.suggestion.id).status, 'hidden');
   assert.equal(db.prepare('SELECT author_id FROM place_suggestions WHERE id = ?').get(sent.suggestion.id).author_id, null);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestion_audit WHERE actor_id = ?').get(customer.user.id).n, 0);
 

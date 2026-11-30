@@ -44,7 +44,9 @@ const clean = (value: unknown, max: number, required = false) => {
   if ((required && text.length === 0) || text.length > max) return null;
   return text;
 };
-const normalized = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase();
+// Spelling variants of one name share a duplicate key: hamza forms, alef maqsura, ta marbuta, diacritics and tatweel fold away.
+const normalized = (value: string) => value.normalize('NFKC').trim().toLocaleLowerCase()
+  .replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[ؤئ]/g, 'ء').replace(/\s+/g, ' ');
 const pointFrom = (body: Row): Point | null => {
   const candidate = body.point && typeof body.point === 'object' ? body.point : body;
   const latitude = Number(candidate.latitude ?? candidate.lat);
@@ -79,6 +81,10 @@ function validateBody(body: Row, fail: Guards['fail']) {
   const phone = clean(body.phone, MAX_PHONE);
   const website = clean(body.website, MAX_WEBSITE);
   const hours = clean(body.hours ?? body.openingHours, MAX_HOURS);
+  // An optional field that is too long is refused, not silently dropped.
+  for (const [key, max] of [['phone', MAX_PHONE], ['website', MAX_WEBSITE], ['hours', MAX_HOURS], ['openingHours', MAX_HOURS]] as const)
+    if (typeof body[key] === 'string' && body[key].trim().length > max) fail(400, 'invalid_input');
+  if (nameAr && !/[\u0600-\u06FF]/.test(nameAr)) fail(400, 'invalid_input'); // the Arabic name is written in Arabic
   const englishSupplied = body.nameEn !== undefined && body.nameEn !== null && body.nameEn !== '';
   const noteSupplied = body.note !== undefined && body.note !== null && String(body.note).trim() !== '';
   if (!nameAr || englishSupplied && !nameEn || noteSupplied && !note)
@@ -139,7 +145,8 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
     if (!user.phoneVerifiedAt && !user.permanentlyApprovedAt) guards.fail(403, 'verification_required');
     const value = validateBody(body, guards.fail); // a refused form does not use up the hourly allowance
     const existing = await duplicate(guards, value);
-    if (existing) return { suggestion: publicRow(existing), duplicate: true };
+    // Someone else's pending row stays private: the caller learns only that the place is already proposed.
+    if (existing) return existing.author_id === user.id || existing.status === 'approved' ? { suggestion: publicRow(existing), duplicate: true } : { duplicate: true };
     await guards.limit(guards.limitKey(user.id), MAX_SUGGESTIONS_PER_HOUR, 60 * 60_000);
     const now = Date.now();
     const inserted = await guards.run(`INSERT INTO place_suggestions
@@ -148,7 +155,7 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
         value.point.latitude, value.point.longitude, value.phone, value.website, value.hours, value.dedupeKey, now, CONSENT_VERSION, now, now);
     if (!Number(inserted.changes)) {
       const raced = await duplicate(guards, value);
-      if (raced) return { suggestion: publicRow(raced), duplicate: true };
+      if (raced) return raced.author_id === user.id || raced.status === 'approved' ? { suggestion: publicRow(raced), duplicate: true } : { duplicate: true };
       guards.fail(409, 'suggestion_changed');
     }
     const id = Number(inserted.lastInsertRowid);

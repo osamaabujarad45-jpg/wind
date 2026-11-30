@@ -3,13 +3,14 @@ import type { MapHit } from './place-search';
 export type EnrichedMapHit = MapHit & { phone?: string; website?: string; hours?: string; category?: string };
 
 const CATEGORY = {
-  ar: { supermarket: 'سوبرماركت', pharmacy: 'صيدلية', restaurant: 'مطعم', cafe: 'مقهى', clothes: 'ملابس', clinic: 'عيادة', school: 'مدرسة', furniture: 'أثاث', convenience: 'بقالة', hotel: 'فندق', car_repair: 'تصليح سيارات', hospital: 'مستشفى', bank: 'بنك', fuel: 'محطة وقود', shop: 'متجر' },
-  en: { supermarket: 'Supermarket', pharmacy: 'Pharmacy', restaurant: 'Restaurant', cafe: 'Cafe', clothes: 'Clothes', clinic: 'Clinic', school: 'School', furniture: 'Furniture', convenience: 'Convenience store', hotel: 'Hotel', car_repair: 'Car repair', hospital: 'Hospital', bank: 'Bank', fuel: 'Fuel station', shop: 'Shop' },
+  ar: { place_of_worship: 'دار عبادة', mosque: 'مسجد', church: 'كنيسة', community_centre: 'مركز مجتمعي', townhall: 'بلدية', university: 'جامعة', college: 'كلية', kindergarten: 'روضة', dentist: 'طبيب أسنان', doctors: 'عيادة', bakery: 'مخبز', fast_food: 'وجبات سريعة', police: 'شرطة', post_office: 'بريد', marketplace: 'سوق', bus_station: 'محطة حافلات', atm: 'صراف آلي', mall: 'مركز تسوق', supermarket: 'سوبرماركت', pharmacy: 'صيدلية', restaurant: 'مطعم', cafe: 'مقهى', clothes: 'ملابس', clinic: 'عيادة', school: 'مدرسة', furniture: 'أثاث', convenience: 'بقالة', hotel: 'فندق', car_repair: 'تصليح سيارات', hospital: 'مستشفى', bank: 'بنك', fuel: 'محطة وقود', shop: 'متجر' },
+  en: { place_of_worship: 'Place of worship', mosque: 'Mosque', church: 'Church', community_centre: 'Community centre', townhall: 'Town hall', university: 'University', college: 'College', kindergarten: 'Kindergarten', dentist: 'Dentist', doctors: 'Clinic', bakery: 'Bakery', fast_food: 'Fast food', police: 'Police', post_office: 'Post office', marketplace: 'Market', bus_station: 'Bus station', atm: 'ATM', mall: 'Mall', supermarket: 'Supermarket', pharmacy: 'Pharmacy', restaurant: 'Restaurant', cafe: 'Cafe', clothes: 'Clothes', clinic: 'Clinic', school: 'School', furniture: 'Furniture', convenience: 'Convenience store', hotel: 'Hotel', car_repair: 'Car repair', hospital: 'Hospital', bank: 'Bank', fuel: 'Fuel station', shop: 'Shop' },
 } as const;
 
 /** Keep the dense search row to one detail line while retaining OSM's mapped facts. */
 export function placeDetail(hit: EnrichedMapHit, language: 'ar' | 'en') {
-  const category = hit.category ? CATEGORY[language][hit.category as keyof typeof CATEGORY.ar] ?? hit.category : '';
+  // Only a translated category is shown: raw OSM tokens (public_building, apartment) would read as code in either language.
+  const category = hit.category ? CATEGORY[language][hit.category as keyof typeof CATEGORY.ar] ?? '' : '';
   const parts = [hit.detail, category, hit.hours, hit.phone, hit.website].filter(Boolean);
   return parts.join(language === 'ar' ? ' · ' : ' · ');
 }

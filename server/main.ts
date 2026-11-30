@@ -1625,6 +1625,8 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
     // Public place submissions are separate from private saved places. Approved rows keep their
     // content for other customers, while the deleted account and every audit actor are detached.
+    // A deleted customer's unreviewed proposals leave the queue; places already published stay, without their author.
+    (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), user.id));
     (await run("UPDATE place_suggestions SET author_id = NULL WHERE author_id = ?", user.id));
     (await run("UPDATE place_suggestion_audit SET actor_id = NULL WHERE actor_id = ?", user.id));
     (await run('DELETE FROM email_codes WHERE user_id = ?', user.id));
