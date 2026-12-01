@@ -201,6 +201,17 @@ test('Welcome shows one card and Continue completes onboarding immediately', asy
   assert.equal(h.continued, 1);
 });
 
+test('Nearby places explains its loading, empty and failed states', () => {
+  const source = readFileSync(new URL('../src/app/(customer)/index.tsx', import.meta.url), 'utf8');
+  assert.match(source, /nearbyPlaces\.error && err\(nearbyPlaces\.error\)/);
+  assert.match(source, /!nearbyPlaces\.data && <Loading/);
+  assert.match(source, /nearbyPlaces\.data\?\.hits\.length === 0/);
+  assert.match(source, /Promise\.all\(\[reload\(\), reloadPlaces\(\), nearbyPlaces\.reload\(\)\]\)/);
+  assert.match(source, /placePhone\(hit\)/);
+  assert.match(source, /placeWebsite\(hit\)/);
+  assert.match(source, /c\.mapCredit/);
+});
+
 test('An order-ID shortcut restores only this account’s usable Shop delivery', () => {
   const point = { latitude: 32.3102, longitude: 35.0299 };
   const order = { id: 17, customerId: 3, service: 'shop', status: 'completed', dropoffCity: 'tulkarm', dropoffNote: 'Blue door', dropoffPoint: point };

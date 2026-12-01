@@ -60,9 +60,9 @@ function index(): Index {
   };
   const rows: Row[] = raw.places.map(([ar, en, latitude, longitude, kind, rank, phone = '', website = '', hours = '', category = '']) => {
     // OpenStreetMap websites meet the rule a customer's suggestion meets (public-url.ts): an e-mail, a user name or an IP address
-    // before the path, or anything else that is not a plain public address, is not offered. The 29 Nov build cut fields at 90
-    // characters, so a website of exactly that length is a broken link and is not offered either.
-    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website: website.length === 90 ? '' : publicWebsite(website), hours, category, ...describe(ar, en) };
+    // before the path, or anything else that is not a plain public address, is not offered. Parsing also rejects broken links;
+    // a valid link is never discarded just because the old 90-character build happened to end there.
+    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website: publicWebsite(website), hours, category, ...describe(ar, en) };
     put(kind === 'town' || kind === 'area' ? areas : pois, bucketKey(latitude, longitude), row);
     return row;
   });
@@ -89,8 +89,9 @@ const label = (row: Pick<Row, 'ar' | 'en'>, lang: Lang) => (lang === 'ar' ? row.
 
 /** The neighbourhood or village around a point and the served town, for the second line of a result. */
 function areaLine(point: Point, lang: Lang, except: string) {
-  const area = closest(nearby(index().areas, point, 3), point);
-  const served = servedCity(point), town = served ? city(served)[lang] : '';
+  const served = servedCity(point);
+  const area = served ? closest(nearby(index().areas, point, 3).filter(row => servedCity(row) === served), point) : null;
+  const town = served ? city(served)[lang] : '';
   const parts = [area && area.km < 3 ? label(area.item, lang) : '', town].filter(part => part && part !== except);
   return [...new Set(parts)].join(lang === 'ar' ? '، ' : ', ');
 }
@@ -151,9 +152,10 @@ export function pinLabel(point: Point, lang: Lang): PinLabel {
   const served = servedCity(point);
   if (!served) return { name: '', detail: '' };
   const data = index();
-  const poi = closest(nearby(data.pois, point, 1), point);
-  const street = closest(nearby(data.streets, point, 1), point);
-  const area = closest(nearby(data.areas, point, 3), point);
+  // Overlapping town bounds do not make a neighbouring town's POI, street or contacts the label for this pin.
+  const poi = closest(nearby(data.pois, point, 1).filter(row => servedCity(row) === served), point);
+  const street = closest(nearby(data.streets, point, 1).filter(row => servedCity(row) === served), point);
+  const area = closest(nearby(data.areas, point, 3).filter(row => servedCity(row) === served), point);
   const selected = poi && poi.km < 0.04 ? poi.item
     : street && street.km < 0.12 ? street.item.row
     : poi && poi.km < 0.1 ? poi.item
@@ -215,7 +217,7 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
     const q = (query.get('q') ?? '').trim();
     if (!q || q.length > 100) return guards.fail(400, 'invalid_input');
     if (foldPlace(q).length < 2) return { hits: [] }; // one letter matches nearly everything and helps nobody
-    await guards.limit(guards.limitKey(user.id), 600, 10 * 60_000);
+    await guards.limit(`${guards.limitKey(user.id)}:suggest`, 600, 10 * 60_000);
     const near = point(query.get('near'));
     // Collect enough canonical candidates to merge the approved runtime overlay before the public eight-result cap.
     const hits = suggestPlaces(q, language(query), near, 64);
@@ -239,24 +241,24 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
   });
   route('GET', '/api/places/nearby', async ({ user, query }) => {
     const at = point(query.get('near')) ?? guards.fail(400, 'invalid_location');
-    await guards.limit(guards.limitKey(user.id), 120, 10 * 60_000);
+    await guards.limit(`${guards.limitKey(user.id)}:nearby`, 120, 10 * 60_000);
     const lang = language(query), hits = nearbyPlaces(at, lang), served = servedCity(at);
-    if (!guards.all) return { hits };
-    const existing = new Set(hits.map(hit => `${foldPlace(hit.name)}:${hit.latitude.toFixed(3)}:${hit.longitude.toFixed(3)}`));
-    const approved = (await approvedPlaceSuggestions({ all: guards.all }, served ?? undefined))
+    if (!served || !guards.all) return { hits };
+    const approved = (await approvedPlaceSuggestions({ all: guards.all }, served))
       .filter(row => crowKm(at, row) <= 3)
       .sort((a, b) => crowKm(at, a) - crowKm(at, b))
       .map(row => ({ ...contributionDetail(row, lang), kind: 'poi' as const }));
+    const fresh: typeof approved = [];
     for (const hit of approved) {
-      const key = `${foldPlace(hit.name)}:${hit.latitude.toFixed(3)}:${hit.longitude.toFixed(3)}`;
-      if (!existing.has(key) && !hits.some(item => foldPlace(item.name) === foldPlace(hit.name) && crowKm(item, hit) < 0.3)) hits.push(hit);
-      if (hits.length >= 6) break;
+      if (!hits.some(item => foldPlace(item.name) === foldPlace(hit.name) && crowKm(item, hit) < 0.3)
+        && !fresh.some(item => foldPlace(item.name) === foldPlace(hit.name) && crowKm(item, hit) < 0.3)) fresh.push(hit);
     }
-    return { hits: hits.slice(0, 6) };
+    // Two approved places always have a chance to appear; canonical OSM rows still lead and duplicates never take a slot.
+    return { hits: [...hits.slice(0, 4), ...fresh.slice(0, 2), ...hits.slice(4)].slice(0, 6) };
   });
   route('GET', '/api/places/reverse', async ({ user, query }) => {
     const at = point(query.get('at')) ?? guards.fail(400, 'invalid_location');
-    await guards.limit(guards.limitKey(user.id), 300, 10 * 60_000);
+    await guards.limit(`${guards.limitKey(user.id)}:reverse`, 300, 10 * 60_000);
     const base = pinLabel(at, language(query));
     if (guards.all) {
       // Only a place the pin is practically on (40 m) names it, and then without the OSM neighbour's category or contacts;
@@ -264,7 +266,7 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
       const nearest = (await approvedPlaceSuggestions({ all: guards.all })).filter(row => servedCity(row) === servedCity(at)).map(row => ({ row, km: crowKm(at, row) }))
         .filter(item => item.km < 0.04).sort((a, b) => a.km - b.km)[0];
       // A mapped OSM place nearer to the pin keeps its name: the suggestion wins only when it is at least as close.
-      const osm = closest(nearby(index().pois, at, 1), at);
+      const osm = closest(nearby(index().pois, at, 1).filter(row => servedCity(row) === servedCity(at)), at);
       if (nearest && (!osm || nearest.km <= osm.km)) {
         const { category: _category, phone: _phone, website: _website, hours: _hours, ...plain } = base;
         return { ...plain, ...contributionDetail(nearest.row, language(query)), latitude: at.latitude, longitude: at.longitude };

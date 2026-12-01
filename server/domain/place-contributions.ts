@@ -1,7 +1,7 @@
 import { holdsPhoneNumber } from './phone-identity.ts';
 import { publicWebsite } from './public-url.ts';
 import { city, isCity, servedCity, type CityId, type Point, type Role, type User } from '../../src/model.ts';
-import { PLACE_LIMITS, hasMarkup, validPlaceHours, validPlacePhone, visibleText, writtenInArabic } from '../../src/place-rules.ts';
+import { PLACE_LIMITS, hasMarkup, placePhoneDigits, validPlaceHours, validPlacePhone, visibleText, writtenInArabic } from '../../src/place-rules.ts';
 import type { SQLInputValue } from 'node:sqlite';
 
 type Row = Record<string, any>;
@@ -108,7 +108,7 @@ function validateBody(body: Row, fail: Guards['fail']) {
   if (!cityId || servedCity(point) !== cityId) fail(400, 'invalid_location');
   if (body.consent !== true && body.publicConsent !== true) fail(400, 'consent_required');
   const dedupeKey = `${cityId}|${normalized(nameAr)}|${point.latitude.toFixed(4)}|${point.longitude.toFixed(4)}`;
-  return { nameAr, nameEn: nameEn ?? '', note: note ?? '', phone: phone ?? '', website: normalizedWebsite, hours: hours ?? '', point, city: cityId, dedupeKey };
+  return { nameAr, nameEn: nameEn ?? '', note: note ?? '', phone: phone ? placePhoneDigits(phone) : '', website: normalizedWebsite, hours: hours ?? '', point, city: cityId, dedupeKey };
 }
 
 const duplicate = async (guards: Guards, value: ReturnType<typeof validateBody>) => guards.one(
@@ -131,7 +131,9 @@ export async function approvedPlaceSuggestions(guards: Pick<Guards, 'all'>, city
   const generation = approvedGeneration;
   const rows = await guards.all(`SELECT id, name_ar, name_en, city, note, lat, lng, phone, website, hours
     FROM place_suggestions WHERE status = 'approved' ${cityId ? 'AND city = ?' : ''} ORDER BY id`, ...(cityId ? [cityId] : []));
-  const mapped = rows.filter(row => isCity(row.city) && finite(Number(row.lat), 90) && finite(Number(row.lng), 180)).map(row => ({
+  // A legacy row is public only when its declared city and reusable coordinates agree; a bad import cannot mislabel a booking.
+  const mapped = rows.filter(row => isCity(row.city) && finite(Number(row.lat), 90) && finite(Number(row.lng), 180)
+    && servedCity({ latitude: Number(row.lat), longitude: Number(row.lng) }) === row.city).map(row => ({
     id: Number(row.id), nameAr: String(row.name_ar), nameEn: String(row.name_en ?? ''), detail: String(row.note ?? ''), city: row.city as CityId,
     // A row approved before public-url.ts stored its typed address; it is served only if it meets today's rule, in its parsed form.
     latitude: Number(row.lat), longitude: Number(row.lng), phone: String(row.phone ?? ''), website: publicWebsite(String(row.website ?? '')), hours: String(row.hours ?? ''), kind: 'poi' as const,
@@ -154,10 +156,11 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
     // The server's contact rule (contactAllowed, also applied to every session): off in a pilot without SMS verification.
     if (!await guards.contactAllowed(user.id)) guards.fail(403, 'verification_required');
     const value = validateBody(body, guards.fail); // a refused form does not use up the hourly allowance
+    // Duplicate answers also consume the allowance: repeated existence checks cannot become unlimited database reads.
+    await guards.limit(guards.limitKey(user.id), MAX_SUGGESTIONS_PER_HOUR, 60 * 60_000);
     const existing = await duplicate(guards, value);
     // Someone else's pending row stays private: the caller learns only that the place is already proposed.
     if (existing) return existing.author_id === user.id || existing.status === 'approved' ? { suggestion: publicRow(existing), duplicate: true } : { duplicate: true };
-    await guards.limit(guards.limitKey(user.id), MAX_SUGGESTIONS_PER_HOUR, 60 * 60_000);
     const now = Date.now();
     const inserted = await guards.run(`INSERT INTO place_suggestions
         (author_id, name_ar, name_en, city, note, lat, lng, phone, website, hours, dedupe_key, consent_at, consent_version, status, created_at, updated_at)
