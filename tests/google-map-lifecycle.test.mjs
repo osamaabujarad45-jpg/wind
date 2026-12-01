@@ -305,6 +305,18 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
   h.unmount();
 }
 {
+  const h = harness('map-page.native.tsx');
+  const center = { latitude: 31.9, longitude: 35.2 };
+  const props = { config: { mode: 'pin', center }, height: 320, update: { mode: 'pin', center, zoom: 15 }, onFail() {} };
+  h.render(h.exports.MapPage, props);
+  const message = value => find(h.tree, 'WebView').onMessage({ nativeEvent: { data: JSON.stringify(value) } });
+  message({ type: 'drawing' }); h.render();
+  h.render(undefined, { ...props, update: { mode: 'pin', center, zoom: 16 } });
+  assert.match(h.host.injected.at(-1), /"center"/, 'a zoom-only pin update keeps the camera centre in the bridge message');
+  assert.match(h.host.injected.at(-1), /"zoom":16/, 'a zoom-only pin update reaches the map page');
+  h.unmount();
+}
+{
   const h = harness('map-page.native.tsx'); const changed = [];
   const props = { config: { mode: 'pin', center: first }, height: 320, update: { center: first }, onFail() {}, onGesture() {}, onCenter: point => changed.push(point) };
   h.render(h.exports.MapPage, props);

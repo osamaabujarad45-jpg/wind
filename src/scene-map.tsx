@@ -56,7 +56,7 @@ export function SceneMap(props: SceneMapProps) {
     // the frame's name on the web, in the reader's language
     accessibleTitle: mode === 'pin' ? c.setOnMap : label ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
     padding: props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))) }; // markers clear of the edges without zooming a short map out
-  const update = { mode, ...(center && { center, zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
+  const update = { mode, ...(center && { center }), ...(Number.isFinite(zoom) && { zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
     closed: closed ?? [], focus, stale: !!stale, follow: !!follow, user: dot, ...(insets && { insets }), labels: labels ?? null, eta: eta ?? null, ...(label && { label }),
     // Always send the collection so a later empty response removes markers from the page.
     cars: (cars ?? []).map(car => ({ latitude: car.latitude, longitude: car.longitude })) };

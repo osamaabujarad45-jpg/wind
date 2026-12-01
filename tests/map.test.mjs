@@ -22,6 +22,9 @@ const { shutdown, server, db, promote, liveWatcherCount, webCspFor } = await imp
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
+const sceneMap = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
+assert.match(sceneMap, /\.\.\.\(Number\.isFinite\(zoom\) && \{ zoom \}\)/, 'pin zoom changes cross the live map bridge');
+
 const call = apiCaller(() => base);
 
 try {
