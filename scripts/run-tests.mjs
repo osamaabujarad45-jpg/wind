@@ -40,6 +40,7 @@ const suites = [
   "account-profiles.test.mjs",
   "persistence-cleanup.test.mjs",
   "profile-switching.test.mjs",
+  "profiles-focus-refresh.test.mjs",
   "driver-presence.test.mjs",
   "driver-presence-runtime.test.mjs",
   "api-client.test.mjs",
