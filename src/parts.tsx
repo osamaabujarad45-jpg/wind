@@ -107,8 +107,9 @@ export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride }: {
  * Live ETA headline like ride trackers: minutes as the headline ("Arriving now" in the last minute), then road distance
  * left and the latest arrival clock time. A slow-checkpoint estimate has no upper bound, so no clock time either.
  */
-export function EtaLine({ eta, toPickup, slow, km, now }: { eta: [number, number]; toPickup: boolean; slow: boolean; km?: number | null; now: number }) {
+export function EtaLine({ eta, toPickup, slow, km, now, hero = false }: { eta: [number, number]; toPickup: boolean; slow: boolean; km?: number | null; now: number; hero?: boolean }) {
   const { palette } = useTheme();
+  const styles = useStyles();
   const { c } = useCopy();
   const { stamp } = useFormat();
   const [lo, hi] = eta, here = arrivingNow(lo, slow); // a checkpoint delay keeps its "or more" wording to the end
@@ -119,10 +120,10 @@ export function EtaLine({ eta, toPickup, slow, km, now }: { eta: [number, number
   // Arriving: no distance (a road route from a rounded origin still reads 0.2 km at the pin). "By" rounds up a minute.
   const detail = here ? '' : [km != null && fill(c.kmAway, { km: kmLabel(km) }), !slow && fill(c.arriveBy, { t: stamp(Math.ceil((now + hi * 60_000) / 60_000) * 60_000) })].filter(Boolean).join(', ');
   // polite: a screen reader hears a new estimate when it changes, without interrupting
-  return <View accessibilityLiveRegion="polite"><Row gap={10}>
-    <Ionicons name={here ? 'flag' : 'time'} size={22} color={palette.olive} />
+  return <View accessibilityLiveRegion="polite" testID="eta-line"><Row gap={10}>
+    <Ionicons name={here ? 'flag' : 'time'} size={hero ? 24 : 22} color={palette.olive} />
     <View style={{ flex: 1 }}>
-      <Txt variant="h2">{head}</Txt>
+      <Txt variant={hero ? 'h1' : 'h2'} style={hero && styles.etaHero}>{head}</Txt>
       {!!detail && <Txt variant="caption">{detail}</Txt>}
     </View>
   </Row></View>;
@@ -248,7 +249,7 @@ export function OrderRow({ order, index = 0, status = true, compact = false, gro
         <Row gap={12} style={{ alignItems: 'flex-start' }}>
           <ServiceIcon service={order.service} />
           <View style={{ flex: 1, gap: 2 }}>
-            <Row style={{ justifyContent: 'space-between' }}>
+            <Row gap={8} style={{ justifyContent: 'space-between' }}>
               {/* two lines: one cut a shop order's destination off entirely ("حلويات السلطان → الطابق الثالث …", 21 Nov) */}
               <Txt variant="title" numberOfLines={2} style={{ flexShrink: 1 }}>
                 {route}
@@ -643,4 +644,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.olive },
   square: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
   spine: { flex: 1, width: 2, borderRadius: 1, backgroundColor: palette.line, marginTop: 4 },
+  etaHero: { fontSize: 24, lineHeight: 36, fontFamily: face.semibold, fontVariant: ['tabular-nums'], color: palette.ink },
 }));

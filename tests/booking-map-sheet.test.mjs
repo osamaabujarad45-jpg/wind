@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
 // Shallow-render the real TSX with the platform primitives replaced by inspectable elements.
-function renderer(file, rtl = false) {
+function renderer(file, rtl = false, dims = { width: 800, height: 360 }) {
   const hooks = [];
   let cursor = 0;
   const state = { rtl, language: rtl ? 'ar' : 'en' };
@@ -24,7 +24,7 @@ function renderer(file, rtl = false) {
       View: 'Animated.View', spring: (value, options) => ({ start: () => value.setValue(options.toValue) }),
     },
     PanResponder: { create: () => ({ panHandlers: {} }) },
-    useWindowDimensions: () => ({ width: 800, height: 360 }),
+    useWindowDimensions: () => dims,
   };
   const react = {
     useState(initial) {
@@ -174,6 +174,36 @@ check('map Retry is 48dp and translates into the inset-visible map region', () =
   find(tree, node => node.type === 'MapPage').props.onFail();
   tree = view.render(view.exports.SceneMap, arabic);
   assert.deepEqual(flatten(find(tree, node => node.type === 'Pressable').props.style).transform, [{ translateX: 170 }, { translateY: 40 }], 'a left-side Arabic sheet leaves Retry on its right');
+});
+
+check('DOT-R5: portrait scrollHeader sheet holds collapsed peek when snapped open and restores on collapse', () => {
+  const view = renderer('map-sheet.tsx', false, { width: 390, height: 580 });
+  const peeks = [];
+  const baseProps = { header: 'summary', children: 'body', scrollHeader: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
+  // Closed mount at portrait 390x580: header measures 234px -> peek = 48 + 234 = 282
+  let tree = view.render(view.exports.MapSheet, { ...baseProps, open: false });
+  let room = find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end');
+  let sheet = find(tree, node => node.type === 'Animated.View');
+  layout(room, 580); layout(children(children(sheet)[0])[1], 234);
+  tree = view.render(view.exports.MapSheet, { ...baseProps, open: false });
+  assert.equal(peeks.at(-1), 282, 'collapsed portrait sheet reports its true peek');
+
+  // Snapped open: scrollHeader shrinks headerLimit (0.65 -> 0.36) so header re-measures smaller (160px).
+  // MapSheet must hold the collapsed 282px peek while open instead of emitting a bogus 208px inset.
+  const countBeforeOpen = peeks.length;
+  tree = view.render(view.exports.MapSheet, { ...baseProps, open: true });
+  sheet = find(tree, node => node.type === 'Animated.View');
+  layout(children(children(sheet)[0])[1], 160);
+  tree = view.render(view.exports.MapSheet, { ...baseProps, open: true });
+  assert.equal(peeks.length, countBeforeOpen, 'expanding a portrait sheet must not emit a bogus smaller peek inset');
+  assert.equal(peeks.at(-1), 282);
+
+  // Snapped closed: header returns to 234px and reports 282px cleanly.
+  tree = view.render(view.exports.MapSheet, { ...baseProps, open: false });
+  sheet = find(tree, node => node.type === 'Animated.View');
+  layout(children(children(sheet)[0])[1], 234);
+  view.render(view.exports.MapSheet, { ...baseProps, open: false });
+  assert.equal(peeks.at(-1), 282, 'collapsing restores the collapsed peek inset');
 });
 
 if (failures.length) throw new Error(`${failures.length} booking map-sheet regression(s): ${failures.join(', ')}`);
