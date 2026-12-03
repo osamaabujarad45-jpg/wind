@@ -153,6 +153,7 @@ const suites = [
   "nav-steps.test.mjs",
   "google-routing.test.mjs",
   "google-map-lifecycle.test.mjs",
+  "google-map-web-framing.test.mjs",
   "url-decoder.test.mjs",
   "background-registration.test.mjs",
   "phone-test.test.mjs",
