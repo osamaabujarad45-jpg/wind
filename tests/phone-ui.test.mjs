@@ -54,8 +54,9 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
 {
   const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
   assert.match(book, /<View[^>]*accessibilityElementsHidden=\{step === 'search'\}[^>]*importantForAccessibility=\{step === 'search' \? 'no-hide-descendants' : 'auto'\}[^>]*aria-hidden=\{step === 'search'\}[^>]*>\s*<SceneMap/);
-  assert.match(book, /onFail=\{\(\) => \{ setMapReady\(false\); setMapFailed\(true\); \}\} \/>\s*<\/View>/);
-  assert.ok(book.indexOf("{step === 'search' && <TripSearch") > book.indexOf('setMapFailed(true); }} />'), 'the overlay is outside the hidden map view');
+  const mapClose = /onFail=\{\(\) => \{ setMapReady\(false\); setMapFailed\(true\);[^}]*\}\} \/>\s*<\/View>/.exec(book);
+  assert.ok(mapClose, "the hidden map view closes right after SceneMap's failure handler");
+  assert.ok(book.indexOf("{step === 'search' && <TripSearch") > mapClose.index, 'the overlay is outside the hidden map view');
   assert.match(book, /if \(locationError && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(locationError\)/);
   const submit = book.slice(book.indexOf('  async function submit()'), book.indexOf('  async function release('));
   assert.match(submit, /\} catch \(e\) \{\s*if \(!current\(\)\) return;\s*haptic\.error\(\);\s*setSheetOpen\(true\);/);
