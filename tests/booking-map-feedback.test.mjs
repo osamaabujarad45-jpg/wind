@@ -90,8 +90,8 @@ runInNewContext(`let pinDragged = false;\n${click}`, { map: { on: (_, handler) =
   pinning: () => true, send: event => still.push(event), centerPin: () => false });
 assert.deepEqual(still.map(event => event.type), ['gesture', 'center']);
 assert.equal(still[1].latitude, 31.9);
-assert.match(book, /if \(step === 'pin'\) \{ setPinCenter\(result\.point\); setPinPoint\(result\.point\); setPinMoving\(false\); \}/,
-  'locating on the pin step updates pinPoint immediately');
+assert.match(book, /if \(step === 'pin'\) \{ setPinCenter\(result\.point\); setPinPoint\(result\.point\); setPinLabel\(null\); setPinMoving\(false\); \}/,
+  'locating on the pin step updates pinPoint and clears the previous place label immediately');
 assert.match(book, /side && \(rtl \? \{ left: SIDE_SHEET \} : \{ right: SIDE_SHEET \}\)/);
 assert.match(book, /side && \(rtl \? \{ left: SIDE_SHEET, right: 0 \} : \{ right: SIDE_SHEET \}\)/);
 assert.match(book, /<Button title=\{c.searchLabel\}[^\n]*setField\(pinFor\)[^\n]*setStep\('search'\)/, 'search stays reachable from pin placement, including a failed map');

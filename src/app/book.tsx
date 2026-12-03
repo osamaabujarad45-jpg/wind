@@ -261,7 +261,7 @@ function BookForm() {
       const result = await pickupLocation(request.signal);
       if (request.signal.aborted) return;
       setHere({ ...result.point, accuracy: result.accuracy }); void rememberHere(result.point);
-      if (step === 'pin') { setPinCenter(result.point); setPinPoint(result.point); setPinMoving(false); } // a place the customer still has to confirm; on a destination pin it says nothing about the pickup
+      if (step === 'pin') { setPinCenter(result.point); setPinPoint(result.point); setPinLabel(null); setPinMoving(false); } // a place the customer still has to confirm; on a destination pin it says nothing about the pickup
       if (step !== 'pin' || pinFor === 'pickup') { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
       if (step === 'search') { setField('dropoff'); if (dropoffChosen) setStep('trip'); }
     } catch (e) {
@@ -342,7 +342,7 @@ function BookForm() {
     }
     if (!point) { setPinTypedError(c[read && 'error' in read ? sharedMessage[read.error] : 'sharedLocationNoLink']); return; }
     locationRequest.current?.abort(); setLocating(false); setLocationError('');
-    setPinCenter(point); setPinPoint(point); setPinMoving(false); setPinTyped(''); setPinTypedError('');
+    setPinCenter(point); setPinPoint(point); setPinLabel(null); setPinMoving(false); setPinTyped(''); setPinTypedError('');
     AccessibilityInfo.announceForAccessibility(fill(c.pinCoordinatesSpoken, { lat: point.latitude.toFixed(5), lng: point.longitude.toFixed(5) }));
   }
   function confirmPinSpot() {

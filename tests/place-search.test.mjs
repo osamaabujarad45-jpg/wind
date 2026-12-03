@@ -3,6 +3,7 @@
 // survives until an explicit confirmation.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { cities, samePlace } from '../src/model.ts';
 import { confirmPlace, mapChoices, pinCaption, placeAt, proposePlace, searchPlaces } from '../src/place-search.ts';
 
@@ -106,4 +107,38 @@ assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language)
   'Book shows the pin caption only when it has something to say');
 assert.ok(/!!pinPhone && <IconButton icon="call-outline"[^\n]*tel:\$\{pinPhone\}/.test(book) && /!!pinWebsite && <IconButton icon="globe-outline"[^\n]*openURL\(pinWebsite\)/.test(book),
   'the pin offers the mapped place\'s call and website buttons, as its search row does');
+// Programmatic pin moves (locate and typed coordinates) clear the previous place label immediately,
+// so stale caption/phone/website actions and stale place names cannot survive while reverse-geocode runs.
+const bookLf = book.replace(/\r\n/g, '\n');
+const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bookLf.indexOf('  // Opening the screen reuses consent'));
+const movePinSrc = bookLf.slice(bookLf.indexOf('  async function movePinTo('), bookLf.indexOf('  function confirmPinSpot() {'))
+  .replace('text: string', 'text').replace('api<Point>', 'api');
+{
+  let label = pharmacy, movedTo = null;
+  const ctx = {
+    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, step: 'pin', pinFor: 'dropoff',
+    pickupLocation: async () => ({ city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 }, accuracy: 12 }),
+    setLocating() {}, setLocationError() {}, setHere() {}, rememberHere: async () => {},
+    setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving() {},
+    setPickupNote() {}, adoptFix() {}, setField() {}, setStep() {}, dropoffChosen: false, c: {}, pickupErrorKey: () => 'error',
+  };
+  runInNewContext(locateSrc + '\nglobalThis.locate = locate;', ctx);
+  await ctx.locate();
+  assert.deepEqual(movedTo, { latitude: 31.9038, longitude: 35.2034 }, 'locate moves the pin point');
+  assert.equal(label, null, 'locate clears the previous place label immediately');
+}
+{
+  let label = pharmacy, movedTo = null;
+  const ctx = {
+    locationRequest: { current: null },
+    parseSharedLocation: () => ({ point: { latitude: 31.9045, longitude: 35.2041 } }),
+    servedCity: () => 'ramallah', setPinTypedError() {}, setLocating() {}, setLocationError() {},
+    setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving() {},
+    setPinTyped() {}, AccessibilityInfo: { announceForAccessibility() {} }, fill: s => s, c: { pinCoordinatesSpoken: '' },
+  };
+  runInNewContext(movePinSrc + '\nglobalThis.movePinTo = movePinTo;', ctx);
+  await ctx.movePinTo('31.9045, 35.2041');
+  assert.deepEqual(movedTo, { latitude: 31.9045, longitude: 35.2041 }, 'movePinTo moves the pin point');
+  assert.equal(label, null, 'movePinTo clears the previous place label immediately');
+}
 console.log('Place search: map hits, Arabic/English matching, empty/offline/outside feedback and pin safety passed');
