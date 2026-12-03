@@ -150,6 +150,7 @@ const suites = [
   "place-index.test.mjs",
   "place-contributions.test.mjs",
   "place-detail.test.mjs",
+  "admin-places-error.test.mjs",
   "nav-steps.test.mjs",
   "google-routing.test.mjs",
   "google-map-lifecycle.test.mjs",

@@ -36,8 +36,9 @@ export default function Approvals() {
   // Shop tables not created yet (service_unavailable) means no shop applications, not an error.
   const shopMissing = shops.error === 'service_unavailable'; // useApi errors are the server's code
   const shopError = shop && !shops.data && !shopMissing ? shops.error : undefined;
-  // "Nothing is waiting" only once the shop list has answered too (or failed, which then shows its error).
+  // "Nothing is waiting" only once the shop and places lists have answered too (or failed, which then shows their error).
   const shopSettled = !shop || !!shops.data || !!shops.error;
+  const placesError = !placeSuggestions.data ? placeSuggestions.error : undefined;
   const placesSettled = !!placeSuggestions.data || !!placeSuggestions.error;
   const loadError = drivers.error ?? plans.error;
   // The lists are capped at 200 rows: say so when the count is larger, instead of hiding the rest.
@@ -66,8 +67,8 @@ export default function Approvals() {
     {/* Plans has no phone tab: its link stays here whatever is pending */}
     <Header title={c.approvalsTitle} />
     <AdminActions><Button title={c.approvalsAllPlans} variant="ghost" size="sm" onPress={() => router.navigate('/admin/subscriptions')} /></AdminActions>
-    <ErrorText>{failure || (loadError ? err(loadError) : shopError ? err(shopError) : '')}</ErrorText>
-    {!ready || (total === 0 && (!shopSettled || !placesSettled)) ? <Loading failed={!!loadError} onRetry={reload} /> : total === 0 && !shopError ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
+    <ErrorText>{failure || (loadError ? err(loadError) : shopError ? err(shopError) : placesError ? err(placesError) : '')}</ErrorText>
+    {!ready || (total === 0 && (!shopSettled || !placesSettled || !!shopError || !!placesError)) ? <Loading failed={!!(loadError || shopError || placesError)} onRetry={reload} /> : total === 0 ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
       {waitingDrivers.length > 0 && <>
         <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <Txt variant="h2" header style={{ flexShrink: 1 }}>{c.pendingDrivers} · {waitingDrivers.length}</Txt>

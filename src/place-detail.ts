@@ -111,8 +111,17 @@ export function placeDetail(hit: EnrichedMapHit, language: 'ar' | 'en') {
 }
 
 export function placePhone(hit: EnrichedMapHit) {
-  const value = hit.phone?.split(' · ')[0]?.replace(/[^+0-9]/g, '');
-  return value || '';
+  const first = hit.phone?.split(/[·/;]/)[0] ?? '';
+  for (const raw of first.split(/(?=\+)/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const normalized = trimmed.startsWith('+') ? trimmed.replace(/\(\s*0\s*\)/g, '') : trimmed;
+    const cleaned = normalized.replace(/[^+0-9]/g, '').replace(/(?!^)\+.*$/, '');
+    const digits = cleaned.replace(/\D/g, '').length;
+    const minDigits = cleaned.startsWith('+') || cleaned.startsWith('00') ? 8 : 3;
+    if (digits >= minDigits && digits <= 15) return cleaned;
+  }
+  return '';
 }
 
 /** A parsed public address from the server; one with a user name, an e-mail, a backslash or an IP address for a host is never opened. */
