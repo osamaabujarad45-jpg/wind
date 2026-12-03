@@ -2,6 +2,7 @@
 // multi-pickup planned load, pickup-mismatch pauses and freight validation.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fixture, polygon } from './eligibility-support.mjs';
 import { openToDriver } from '../server/domain/eligibility.ts';
 import { NON_LEGACY_TABLES } from '../server/migrate.ts';
@@ -541,6 +542,53 @@ try {
     'a terminal order keeps its measured certificate immutable against DELETE');
   assert.equal(Number((await r.db.one('SELECT grams FROM order_requirements WHERE order_id=?', measuredTerm.id)).grams), 500,
     'terminal measured certificate stays untouched');
+  // A certificate is mutable only while its order is pre-assignment, so no order holding one rewinds there from custody or a
+  // terminal state, and an active pre-pickup job returns to searching only without its driver (a release or a block requeue).
+  for (const [id, why] of [[a.id, 'a completed job'], [b.id, 'a paused job'], [d.id, 'a cancelled declared job'], [measuredTerm.id, 'a cancelled measured job']])
+    await assert.rejects(r.db.run("UPDATE orders SET status='searching',driver_id=NULL WHERE id=?", id),
+      { code: '23514', message: /cannot return to searching/ }, `${why} never returns to searching`);
+  await assert.rejects(r.db.run("UPDATE orders SET status='assigned' WHERE id=?", a.id), // the assignment guard may refuse it first
+    { code: '23514', message: /cannot return to assigned|canonical measured reservation required/ }, 'a completed job never returns to an active pre-pickup state');
+  await assert.rejects(r.db.run(`DO $$ BEGIN
+    UPDATE orders SET status='searching' WHERE id=${a.id};
+    DELETE FROM capacity_reservations WHERE order_id=${a.id};
+    UPDATE orders SET status='completed' WHERE id=${a.id};
+  END $$`), { code: '23514', message: /cannot return to searching/ }, 'a rewind never makes a settled certificate mutable, even for one transaction');
+  await assert.rejects(r.db.run("UPDATE orders SET status='searching' WHERE id=?", c.id),
+    { code: '23514', message: /cannot return to searching/ }, 'an assigned job returns to searching only without its driver');
+  assert.deepEqual([await statusOf(a.id), await statusOf(b.id), await statusOf(c.id)], ['completed', 'on_hold', 'assigned']);
+  assert.deepEqual(await reservedOf(a.id), completedReservation, 'the completed reservation survived every rewind attempt');
+  // The re-issue function grants nothing beyond the caller's own table rights, runs on the schema that created it, and PUBLIC cannot run it.
+  assert.equal((await r.db.one("SELECT has_function_privilege('public','wp12_resync_declared_certificate(bigint)','EXECUTE') AS ok")).ok, false,
+    'PUBLIC cannot execute the re-issue');
+  const reissueFn = await r.db.one(`SELECT prosecdef,proconfig FROM pg_proc WHERE proname='wp12_resync_declared_certificate'
+    AND pronamespace=current_schema()::regnamespace`);
+  assert.equal(reissueFn.prosecdef, false, 'the re-issue runs as its caller');
+  assert.ok(reissueFn.proconfig?.some(setting => setting.startsWith('search_path=')), 'the re-issue pins its search_path');
+  // Upgrade: a paused declaration revised before migration 48 left its certificate stale. Rerunning the migration (every
+  // statement is rerunnable) re-issues it through the same guards; one that no longer fits fails the migration, naming the order.
+  const migration48 = readFileSync(new URL('../server/db/postgres-scope-resync.sql', import.meta.url), 'utf8');
+  const stale = async grams => {
+    await r.db.run('ALTER TABLE order_declared_scope DISABLE TRIGGER wp12_declared_scope_consistent'); // as a pre-48 server wrote it
+    try { await r.db.run('UPDATE order_declared_scope SET mass_grams=?,revision=revision+1 WHERE order_id=?', grams, b.id); }
+    finally { await r.db.run('ALTER TABLE order_declared_scope ENABLE TRIGGER wp12_declared_scope_consistent'); }
+  };
+  await stale(900);
+  assert.deepEqual([(await scopeOf(b.id)).revision, (await reservedOf(b.id)).requirementsRevision], [2, 1], 'a stale paused certificate');
+  const runBeforeUpgrade = await runOf(r.vehicle.id);
+  await r.db.run(migration48);
+  const { runRevision: upgradedRun, ...upgraded } = await reservedOf(b.id);
+  assert.deepEqual(upgraded, { grams: 900, cm3: 1000, pieces: 1, seats: 0, requirementsRevision: 2 }, 'the upgrade re-issued the paused certificate');
+  assert.ok(upgradedRun > runBeforeUpgrade, 'and moved the vehicle run');
+  assert.deepEqual((await r.db.all('SELECT grams_delta FROM capacity_stops WHERE order_id=? ORDER BY position', b.id)).map(stop => Number(stop.grams_delta)), [900, -900]);
+  await r.db.run(migration48); // nothing stale: a rerun changes nothing
+  assert.equal((await reservedOf(b.id)).runRevision, upgradedRun, 'a rerun with nothing stale re-issues nothing');
+  await stale(20000);
+  await assert.rejects(r.db.run(migration48), { code: '23514', message: new RegExp(`migration 48: paused order ${b.id} cannot re-issue`) },
+    'a stale certificate that no longer fits fails the upgrade');
+  assert.equal((await reservedOf(b.id)).grams, 900, 'the failed upgrade rolled back');
+  assert.ok(await r.db.one(`SELECT 1 AS ok FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+    WHERE t.tgname='wp12_order_rewind_guard' AND c.relnamespace=current_schema()::regnamespace`), 'and kept the installed guards');
   console.log('WP12 resource-scope: paused revisions re-issue the active certificate, fit-gated across the vehicle, immutable otherwise passed');
 } finally { await r.close(); }
 

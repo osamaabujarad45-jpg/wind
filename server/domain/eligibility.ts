@@ -502,8 +502,11 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     if (hasDriver===hasVehicle) fail(400,'invalid_input');
     const id=e.int(hasDriver?body.driverId:body.vehicleId,1),kind=e.choice(body.kind,['driver_license','vehicle_registration','vehicle_inspection','permit']);
     if ((kind==='driver_license' && !hasDriver) || (['vehicle_registration','vehicle_inspection'].includes(kind) && !hasVehicle)) fail(400,'invalid_input');
-    // The captain (whose key the check row references) or the vehicle and run before the policy row, as an accept takes them.
-    const target=await db.one(hasDriver?"SELECT id FROM users WHERE id=? AND role='driver' FOR KEY SHARE":'SELECT id,revision FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
+    // The captain with the linked vehicle and its run (lockCaptain), or the vehicle and its run, before the policy row: every
+    // accept holds the captain account before the policy, and the assignment trigger re-takes that account FOR UPDATE.
+    if (hasDriver && !(await db.one("SELECT id FROM users WHERE id=? AND role='driver'",id))) fail(404,'not_found');
+    if (hasDriver) await e.lockCaptain(id);
+    const target=hasDriver ? {revision:null} : await db.one('SELECT id,revision FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
     if (hasVehicle) await e.lockResources(id);
     await e.lockPolicy();
     const outcome=e.choice(body.outcome,['approved','rejected','invalid','suspended']),method=e.choice(body.method,['manual_in_person','operator_registry']),issuer=e.str(body.issuer,120),reason=e.reason(body),ref=e.ref(body),{from,until}=e.validity(body);

@@ -31,16 +31,24 @@
 --   * fits the vehicle beside every other active load (mass, volume, pieces,
 --     seats, equipment, each fixed axis and fixed_axes_no_stacking length),
 --     each other declared load still equal to its own declared certificate.
+-- After acceptance a reservation and its stops are inserted only by the
+-- one-time inspection of legacy custody, and only as that inspection writes
+-- them: the measured certificate just recorded, on the captain's linked
+-- vehicle at its live revisions. A certificate becomes mutable only while its
+-- order is pre-assignment, so an order never returns there once its load is in
+-- custody or settled: a release or a block requeue moves an assigned or
+-- at_pickup order back to searching without its driver, a resolved pickup scope
+-- mismatch resumes at at_pickup, and every other rewind is refused.
 -- Deferred constraint triggers check at commit every non-searching order
 -- (active or terminal) whose reservation, stops or declared scope changed in
--- the transaction: it has exactly its two stops carrying the reserved load,
--- and a declared certificate still equals its declared scope, keeps the
--- accepted schedule and fits the vehicle (including every other active load
--- while the order is active). Terminal reservations, stops and declared scopes
--- stay immutable too. A caller that sets the flag and moves the reservation
--- without its stops, or revises a paused declaration without re-issuing (or
--- after re-issuing), cannot commit—even by terminalizing the order in the same
--- transaction.
+-- the transaction, and every inspected legacy reservation: it has exactly its
+-- two stops carrying the reserved load, and a declared certificate still equals
+-- its declared scope, keeps the accepted schedule and fits the vehicle
+-- (including every other active load while the order is active). Terminal
+-- reservations, stops and declared scopes stay immutable too. A caller that
+-- sets the flag and moves the reservation without its stops, or revises a
+-- paused declaration without re-issuing (or after re-issuing), cannot
+-- commit—even by terminalizing the order in the same transaction.
 --
 -- Lock order, shared with acceptance, driver transitions and the scope API:
 -- orders(O) -> users(D) -> vehicles(V) -> vehicle_runs(V) -> order_declared_scope(O)
@@ -53,6 +61,10 @@
 -- direct writer racing a canonical transaction fails with 55P03 instead of
 -- waiting, so no reversed wait edge exists. Other orders on the vehicle and
 -- their drivers are only read, never locked.
+--
+-- Every statement is rerunnable (CREATE OR REPLACE, DROP ... IF EXISTS), and
+-- the upgrade preflight at the end re-issues certificates left stale by a
+-- paused declaration revised before this migration.
 
 -- A declared certificate (the reservation of an order with a declared scope
 -- and no measurement) as wp05_assignment_guard admits it: the declared load
@@ -61,7 +73,7 @@
 -- and (when check_shared is true, i.e. while the order is active) the shared
 -- fit beside every other active load on the vehicle. Each other declared load
 -- must equal its own declared certificate too. Read-only.
-CREATE FUNCTION wp12_assert_declared_certificate(r capacity_reservations, check_shared BOOLEAN DEFAULT true) RETURNS void LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION wp12_assert_declared_certificate(r capacity_reservations, check_shared BOOLEAN DEFAULT true) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE v vehicles%ROWTYPE; s order_declared_scope%ROWTYPE; q order_requirements%ROWTYPE;
   other_scope order_declared_scope%ROWTYPE; other_load record; item jsonb;
   e_grams numeric; e_cm3 numeric; e_pieces numeric; e_seats numeric;
@@ -141,12 +153,54 @@ BEGIN
   END IF;
 END $$;
 
-CREATE FUNCTION wp12_reservation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE o orders%ROWTYPE; live_run BIGINT; order_status TEXT;
+-- A certificate is mutable only while its order is pre-assignment, so no order
+-- holding one returns there (or to a pre-pickup state) from custody or a
+-- terminal state. The canonical rewinds stay: a captain release or an admin
+-- block requeue (assigned or at_pickup back to searching, without its driver),
+-- and a resolved pickup scope mismatch (on_hold back to at_pickup). Getting
+-- from searching back to an active state is an assignment, which
+-- wp05_assignment_guard checks against the certificate in full.
+CREATE OR REPLACE FUNCTION wp12_order_rewind_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.status IN ('requested','searching','assigned','at_pickup') AND OLD.status NOT IN ('requested','searching','assigned','at_pickup')
+      AND NOT (OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch' AND NEW.status='at_pickup'))
+    OR (NEW.status IN ('requested','searching') AND OLD.status IN ('assigned','at_pickup') AND NEW.driver_id IS NOT NULL) THEN
+    IF EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id) THEN
+      RAISE EXCEPTION 'an order holding a physical certificate cannot return to %', NEW.status USING ERRCODE='23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS wp12_order_rewind_guard ON orders;
+CREATE TRIGGER wp12_order_rewind_guard BEFORE UPDATE OF status ON orders FOR EACH ROW
+  WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION wp12_order_rewind_guard();
+
+CREATE OR REPLACE FUNCTION wp12_reservation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; live_run BIGINT; order_status TEXT; link driver_eligibility%ROWTYPE; q order_requirements%ROWTYPE;
+  vehicle_rev BIGINT; policy_rev BIGINT;
 BEGIN
   IF TG_OP='INSERT' THEN
     SELECT * INTO o FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
-    IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching','assigned','at_pickup','in_transit','on_hold','returning') THEN
+    IF o.status IS NULL OR o.status IN ('requested','searching') THEN RETURN NEW; END IF;
+    IF o.status NOT IN ('assigned','at_pickup','in_transit','on_hold','returning') THEN
+      RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+    -- Only the one-time inspection of legacy custody inserts after acceptance, and only the certificate it measured in this
+    -- transaction: the captain's linked vehicle at its live revisions, the measured load, revision and planned end.
+    PERFORM id FROM users WHERE id=o.driver_id FOR UPDATE NOWAIT;
+    SELECT * INTO link FROM driver_eligibility WHERE driver_id=o.driver_id;
+    SELECT revision INTO vehicle_rev FROM vehicles WHERE id=link.vehicle_id FOR UPDATE NOWAIT;
+    SELECT revision INTO live_run FROM vehicle_runs WHERE vehicle_id=link.vehicle_id FOR UPDATE NOWAIT;
+    SELECT * INTO q FROM order_requirements WHERE order_id=NEW.order_id FOR SHARE NOWAIT;
+    SELECT revision INTO policy_rev FROM eligibility_policy WHERE id=1;
+    IF NEW.evidence_kind IS DISTINCT FROM 'legacy_inspection' OR o.driver_id IS NULL OR NEW.driver_id IS DISTINCT FROM o.driver_id
+      OR link.driver_id IS NULL OR NEW.vehicle_id IS DISTINCT FROM link.vehicle_id OR NEW.driver_revision IS DISTINCT FROM link.revision
+      OR vehicle_rev IS NULL OR NEW.vehicle_revision IS DISTINCT FROM vehicle_rev
+      OR live_run IS NULL OR NEW.run_revision IS DISTINCT FROM live_run OR NEW.policy_revision IS DISTINCT FROM policy_rev
+      OR q.order_id IS NULL OR NEW.requirements_revision IS DISTINCT FROM q.revision
+      OR (NEW.grams,NEW.cm3,NEW.pieces,NEW.seats) IS DISTINCT FROM (q.grams,q.cm3,q.pieces,q.seats)
+      OR NEW.service IS DISTINCT FROM o.service OR NEW.planned_end IS DISTINCT FROM q.dropoff_before THEN
       RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
@@ -189,21 +243,35 @@ BEGIN
   IF TG_OP='DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;
 END $$;
-DROP TRIGGER wp08_reservation_guard ON capacity_reservations;
+DROP TRIGGER IF EXISTS wp08_reservation_guard ON capacity_reservations;
 CREATE TRIGGER wp08_reservation_guard BEFORE INSERT OR UPDATE OR DELETE ON capacity_reservations FOR EACH ROW EXECUTE FUNCTION wp12_reservation_guard();
 
 -- The stops of a certificate are part of it. Acceptance replaces them only
--- while the order is still searching, and a legacy inspection only inserts
--- them while searching or active; both are unaffected. No terminal order may
--- insert stops, and after acceptance only the flagged re-issue on a paused
--- declared order may move the load deltas, each to its (already re-issued)
--- reservation: + at pickup, - at dropoff.
-CREATE FUNCTION wp12_stops_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE; direction BIGINT; order_status TEXT;
+-- while the order is still searching, and a legacy inspection inserts them
+-- after its reservation, carrying exactly that reservation and the windows it
+-- measured; both are unaffected. No terminal order may insert stops, and after
+-- acceptance only the flagged re-issue on a paused declared order may move the
+-- load deltas, each to its (already re-issued) reservation: + at pickup, - at
+-- dropoff.
+CREATE OR REPLACE FUNCTION wp12_stops_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE; q order_requirements%ROWTYPE; direction BIGINT; order_status TEXT;
 BEGIN
   IF TG_OP='INSERT' THEN
     SELECT * INTO o FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
-    IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching','assigned','at_pickup','in_transit','on_hold','returning') THEN
+    IF o.status IS NULL OR o.status IN ('requested','searching') THEN RETURN NEW; END IF;
+    IF o.status NOT IN ('assigned','at_pickup','in_transit','on_hold','returning') THEN
+      RAISE EXCEPTION 'active capacity stop is immutable' USING ERRCODE='23514';
+    END IF;
+    SELECT * INTO r FROM capacity_reservations WHERE order_id=NEW.order_id;
+    SELECT * INTO q FROM order_requirements WHERE order_id=NEW.order_id;
+    direction:=CASE WHEN NEW.position=0 THEN 1 ELSE -1 END;
+    IF r.order_id IS NULL OR r.evidence_kind IS DISTINCT FROM 'legacy_inspection' OR q.order_id IS NULL
+      OR r.requirements_revision IS DISTINCT FROM q.revision OR NEW.position NOT IN (0,1)
+      OR NEW.kind IS DISTINCT FROM (CASE WHEN NEW.position=0 THEN 'pickup' ELSE 'dropoff' END)
+      OR (NEW.grams_delta,NEW.cm3_delta,NEW.pieces_delta) IS DISTINCT FROM (direction*r.grams,direction*r.cm3,direction*r.pieces)
+      OR NEW.not_before IS DISTINCT FROM q.pickup_after
+      OR NEW.not_after IS DISTINCT FROM (CASE WHEN NEW.position=0 THEN q.pickup_before ELSE q.dropoff_before END)
+      OR NEW.service_seconds IS DISTINCT FROM q.service_seconds THEN
       RAISE EXCEPTION 'active capacity stop is immutable' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
@@ -232,6 +300,7 @@ BEGIN
   IF TG_OP='DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;
 END $$;
+DROP TRIGGER IF EXISTS wp12_stops_guard ON capacity_stops;
 CREATE TRIGGER wp12_stops_guard BEFORE INSERT OR UPDATE OR DELETE ON capacity_stops FOR EACH ROW EXECUTE FUNCTION wp12_stops_guard();
 
 -- The declared scope of an active order is part of its certificate too. An
@@ -247,7 +316,7 @@ CREATE TRIGGER wp12_stops_guard BEFORE INSERT OR UPDATE OR DELETE ON capacity_st
 -- run with NOWAIT, as the reservation guard does, so a direct writer that
 -- revises the declaration first never waits behind an acceptance on that
 -- vehicle (no AB-BA) and never revises beside a fit decision it cannot see.
-CREATE FUNCTION wp12_declared_scope_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION wp12_declared_scope_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE; order_status TEXT;
 BEGIN
   IF TG_OP='INSERT' THEN
@@ -283,6 +352,7 @@ BEGIN
   IF TG_OP='DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;
 END $$;
+DROP TRIGGER IF EXISTS wp12_declared_scope_guard ON order_declared_scope;
 CREATE TRIGGER wp12_declared_scope_guard BEFORE INSERT OR UPDATE OR DELETE ON order_declared_scope FOR EACH ROW EXECUTE FUNCTION wp12_declared_scope_guard();
 
 -- A measured certificate is immutable after acceptance (active or terminal),
@@ -291,7 +361,7 @@ CREATE TRIGGER wp12_declared_scope_guard BEFORE INSERT OR UPDATE OR DELETE ON or
 -- measurement cannot switch off the commit-time declared check below. The
 -- first legacy inspection inserts its measurement before its reservation while
 -- active, and a searching order is not active; both are unaffected.
-CREATE FUNCTION wp12_requirements_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION wp12_requirements_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE o orders%ROWTYPE; order_status TEXT;
 BEGIN
   IF TG_OP='INSERT' THEN
@@ -299,7 +369,7 @@ BEGIN
     IF o.status IS NOT NULL AND (
       o.status NOT IN ('requested','searching','assigned','at_pickup','in_transit','on_hold','returning')
       OR (o.status IN ('assigned','at_pickup','in_transit','on_hold','returning')
-        AND EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=NEW.order_id))
+        AND (o.driver_id IS NULL OR EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=NEW.order_id)))
     ) THEN
       RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
     END IF;
@@ -318,21 +388,22 @@ BEGIN
   IF TG_OP='DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;
 END $$;
-DROP TRIGGER wp08_requirements_guard ON order_requirements;
+DROP TRIGGER IF EXISTS wp08_requirements_guard ON order_requirements;
 CREATE TRIGGER wp08_requirements_guard BEFORE INSERT OR UPDATE OR DELETE ON order_requirements FOR EACH ROW EXECUTE FUNCTION wp12_requirements_guard();
 
 -- Commit-time certificate consistency: whenever a reservation, a stop row or
--- a declared scope changed in the transaction and its order is no longer
--- pre-assignment (active or terminal) at commit, the order has exactly its two
--- stops carrying the reserved load, and a declared certificate (no measurement)
--- still equals its declared scope, keeps the accepted schedule and fits the
--- vehicle (plus shared active-load fit while active). Pre-assignment orders
--- (requested/searching) are not checked, so acceptance (which replaces the
--- stops while searching) and a scope revision while searching are unaffected;
--- normal terminal transitions never update these three tables, while a direct
--- caller that revises a paused scope or reservation and terminalizes in the
--- same transaction is still caught at commit.
-CREATE FUNCTION wp12_certificate_stops_check() RETURNS trigger LANGUAGE plpgsql AS $$
+-- a declared scope changed in the transaction (or an inspection inserted a
+-- legacy reservation) and its order is no longer pre-assignment (active or
+-- terminal) at commit, the order has exactly its two stops carrying the
+-- reserved load, and a declared certificate (no measurement) still equals its
+-- declared scope, keeps the accepted schedule and fits the vehicle (plus shared
+-- active-load fit while active). Pre-assignment orders (requested/searching)
+-- are not checked, so acceptance (which replaces the stops while searching)
+-- and a scope revision while searching are unaffected; normal terminal
+-- transitions never update these three tables, while a direct caller that
+-- revises a paused scope or reservation and terminalizes in the same
+-- transaction is still caught at commit.
+CREATE OR REPLACE FUNCTION wp12_certificate_stops_check() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE order_status TEXT; r capacity_reservations%ROWTYPE; is_active BOOLEAN;
 BEGIN
   SELECT status INTO order_status FROM orders WHERE id=NEW.order_id;
@@ -352,10 +423,16 @@ BEGIN
   END IF;
   RETURN NULL;
 END $$;
+DROP TRIGGER IF EXISTS wp12_reservation_stops_consistent ON capacity_reservations;
 CREATE CONSTRAINT TRIGGER wp12_reservation_stops_consistent AFTER UPDATE ON capacity_reservations
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
+DROP TRIGGER IF EXISTS wp12_inspected_reservation_consistent ON capacity_reservations;
+CREATE CONSTRAINT TRIGGER wp12_inspected_reservation_consistent AFTER INSERT ON capacity_reservations
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.evidence_kind='legacy_inspection') EXECUTE FUNCTION wp12_certificate_stops_check();
+DROP TRIGGER IF EXISTS wp12_stops_reservation_consistent ON capacity_stops;
 CREATE CONSTRAINT TRIGGER wp12_stops_reservation_consistent AFTER UPDATE ON capacity_stops
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
+DROP TRIGGER IF EXISTS wp12_declared_scope_consistent ON order_declared_scope;
 CREATE CONSTRAINT TRIGGER wp12_declared_scope_consistent AFTER UPDATE ON order_declared_scope
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
 
@@ -364,7 +441,14 @@ CREATE CONSTRAINT TRIGGER wp12_declared_scope_consistent AFTER UPDATE ON order_d
 -- paused declared job is refused before the driver, vehicle or run is locked
 -- and before the run revision moves. The flag covers the reservation and both
 -- stop deltas, then is cleared.
-CREATE FUNCTION wp12_resync_declared_certificate(target_order BIGINT) RETURNS BIGINT LANGUAGE plpgsql AS $$
+-- Privilege boundary: the function runs as its caller (SECURITY INVOKER), so it
+-- grants nothing: a role must already hold UPDATE on the reservation, its stops
+-- and the vehicle run to call it, and the guards accept only the canonical
+-- certificate whoever sets the flag. Execution is revoked from PUBLIC (only the
+-- owning server role keeps it), and the search_path is pinned to the schema
+-- that created it, so a caller cannot shadow the tables it writes.
+CREATE OR REPLACE FUNCTION wp12_resync_declared_certificate(target_order BIGINT) RETURNS BIGINT LANGUAGE plpgsql
+  SET search_path FROM CURRENT AS $$
 DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE; s order_declared_scope%ROWTYPE; next_run BIGINT;
   e_grams BIGINT; e_cm3 BIGINT; e_pieces BIGINT; e_seats BIGINT;
 BEGIN
@@ -400,4 +484,31 @@ BEGIN
     pieces_delta=CASE WHEN position=0 THEN e_pieces ELSE -e_pieces END WHERE order_id=target_order;
   PERFORM set_config('wind.scope_resync', '', true);
   RETURN next_run;
+END $$;
+REVOKE ALL ON FUNCTION wp12_resync_declared_certificate(BIGINT) FROM PUBLIC;
+
+-- Upgrade preflight: before this migration a paused declared order could
+-- revise its declaration without moving its certificate. Re-issue each such
+-- certificate now, through the same function and guards; one that no longer
+-- fits its vehicle fails the migration and names the order, so the upgrade
+-- never leaves a certificate that the next acceptance on that vehicle would
+-- trip over.
+DO $$
+DECLARE stale RECORD;
+BEGIN
+  FOR stale IN SELECT o.id FROM orders o
+    JOIN capacity_reservations r ON r.order_id=o.id AND r.driver_id=o.driver_id
+    JOIN order_declared_scope s ON s.order_id=o.id
+    WHERE o.status='on_hold' AND o.exception_reason='scope_mismatch'
+      AND NOT EXISTS(SELECT 1 FROM order_requirements q WHERE q.order_id=o.id)
+      AND r.requirements_revision<s.revision
+    ORDER BY o.id
+  LOOP
+    BEGIN
+      PERFORM wp12_resync_declared_certificate(stale.id);
+    EXCEPTION WHEN check_violation THEN
+      RAISE EXCEPTION 'migration 48: paused order % cannot re-issue its declared certificate (%); resolve its scope mismatch, then restart',
+        stale.id, SQLERRM USING ERRCODE='23514';
+    END;
+  END LOOP;
 END $$;

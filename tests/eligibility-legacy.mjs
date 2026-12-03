@@ -19,6 +19,18 @@ try {
   assert.equal((await call(`/jobs/${candidate.id}/accept`,{token:d1.token,body:{capacityProtocol:1,expectedRequirementsRevision:1},expect:409})).error,'measured_cohort_required');
   assert.deepEqual(await db.one('SELECT * FROM orders WHERE id=?',legacy.id),before,'enrollment failure preserves custody and all order fields');
   assert.deepEqual(await db.one('SELECT * FROM proof_attempts WHERE order_id=?',legacy.id),proof);assert.deepEqual(await db.all('SELECT * FROM cash_entries'),cash);
+  // After acceptance only the inspection inserts a certificate, and only the one it measured: a direct writer cannot attach an
+  // arbitrary reservation or stops to active custody (which would also block the real inspection on the primary key).
+  const link=await db.one('SELECT revision FROM driver_eligibility WHERE driver_id=?',d1.user.id),veh=await db.one('SELECT revision FROM vehicles WHERE id=?',f.vehicle.id);
+  const liveRun=await db.one('SELECT revision FROM vehicle_runs WHERE vehicle_id=?',f.vehicle.id),pol=await db.one('SELECT revision FROM eligibility_policy WHERE id=1');
+  for(const kind of ['legacy_inspection','new_acceptance'])
+    await assert.rejects(db.run(`INSERT INTO capacity_reservations(order_id,vehicle_id,driver_id,vehicle_revision,driver_revision,policy_revision,requirements_revision,run_revision,
+      grams,cm3,pieces,seats,service,planned_end,created_at,evidence_kind) VALUES(?,?,?,?,?,?,1,?,1,1,1,0,?,?,0,?)`,
+      legacy.id,f.vehicle.id,d1.user.id,veh.revision,link.revision,pol.revision,liveRun.revision,before.service,f.until,kind),
+    {code:'23514',message:/active physical certificate is immutable/},`active custody gains no unmeasured ${kind} reservation`);
+  await assert.rejects(db.run(`INSERT INTO capacity_stops(order_id,position,kind,not_before,not_after,service_seconds,grams_delta,cm3_delta,pieces_delta)
+    VALUES(?,0,'pickup',0,1,0,1,1,1)`,legacy.id),{code:'23514',message:/active capacity stop is immutable/},'active custody gains no stop without its inspected reservation');
+  assert.equal((await db.one('SELECT count(*) n FROM capacity_stops WHERE order_id=?',legacy.id)).n,0);
   // Inspect retained over-capacity custody in place. Never shrink/drop it to make a constraint pass.
   await f.assess(legacy,{items:[{count:1,gramsEach:11000,lengthMm:100,widthMm:100,heightMm:100}]});
   assert.equal((await db.one('SELECT grams,evidence_kind FROM capacity_reservations WHERE order_id=?',legacy.id)).grams,11000);
