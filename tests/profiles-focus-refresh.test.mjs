@@ -765,8 +765,12 @@ test('real api-client transport boundary: 5xx/network/403 preserve account, stal
   }
 
   // 3. Stale 401 from tok-A arriving AFTER signIn installs tok-B leaves tok-B intact.
-  let releaseStale401;
-  nextMeBehavior = () => new Promise(r => { releaseStale401 = () => r(jsonResponse(401, { error: 'unauthorized' })); });
+  // Every tok-A read that reaches the held stub is answered, not only the last: the sign-in effect's background quiet()
+  // read from step 1 retries once after a timer, and that retry can land in this window. A single release slot would
+  // drop the stale read's resolver and hang the file.
+  const heldStale = [];
+  const releaseStale401 = () => { for (const release of heldStale.splice(0)) release(); };
+  nextMeBehavior = () => new Promise(r => { heldStale.push(() => r(jsonResponse(401, { error: 'unauthorized' }))); });
   const staleRead = s.sessionValue.refreshAccount();
   await s.flush();
 
