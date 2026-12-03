@@ -1,4 +1,5 @@
 import type { MapHit } from './place-search';
+import { placePhoneDigits } from './place-rules.ts';
 
 export type EnrichedMapHit = MapHit & { phone?: string; website?: string; hours?: string; category?: string };
 
@@ -76,9 +77,18 @@ function arabicRule(rule: string): string | null {
       timed = true;
       return leftToRight(`${at}+`);
     }
-    if (from && to) return from === to ? DAY_AR[from] : (DAYS.indexOf(to) - DAYS.indexOf(from) + 7) % 7 === 6 ? 'يومياً' : `${DAY_AR[from]}–${DAY_AR[to]}`;
-    if (day) return DAY_AR[day as Day] ?? WORD_AR[day] ?? match;
-    if (word) { stated = true; return WORD_AR[word.toLowerCase()] ?? match; }
+    if (from && to) {
+      if (timed || stated) { readable = false; return match; } // a day after a time/state is a fragment, not another opening rule
+      return from === to ? DAY_AR[from] : (DAYS.indexOf(to) - DAYS.indexOf(from) + 7) % 7 === 6 ? 'يومياً' : `${DAY_AR[from]}–${DAY_AR[to]}`;
+    }
+    if (day) {
+      if (timed || stated) { readable = false; return match; }
+      return DAY_AR[day as Day] ?? WORD_AR[day] ?? match;
+    }
+    if (word) {
+      if (stated) { readable = false; return match; }
+      stated = true; return WORD_AR[word.toLowerCase()] ?? match;
+    }
     if (always) { timed = true; return 'على مدار الساعة'; }
     return '، ';
   });
@@ -95,8 +105,9 @@ const PUBLIC_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|
 
 /** The host a website opens, without "www.": short enough for the detail line, and it shows where the link goes. */
 export function websiteHost(website?: string) {
-  const host = (/^https?:\/\/([^/?#:@\\\s]+)(?::\d+)?(?:[/?#]|$)/i.exec(website ?? '')?.[1] ?? '').toLowerCase();
-  return PUBLIC_HOST.test(host) ? host.replace(/^www\./, '') : '';
+  const match = /^https?:\/\/([^/?#:@\\\s]+)(?::(\d+))?(?:[/?#]|$)/i.exec(website ?? '');
+  const host = (match?.[1] ?? '').toLowerCase();
+  return PUBLIC_HOST.test(host) && Number(match?.[2] ?? 0) <= 65_535 ? host.replace(/^www\./, '') : '';
 }
 
 /** Keep the dense search row to one detail line while retaining OSM's mapped facts. Each part carries its own direction marks,
@@ -111,7 +122,7 @@ export function placeDetail(hit: EnrichedMapHit, language: 'ar' | 'en') {
 }
 
 export function placePhone(hit: EnrichedMapHit) {
-  const first = hit.phone?.split(/[·/;]/)[0] ?? '';
+  const first = hit.phone ? placePhoneDigits(hit.phone.split(/[·/;]/)[0] ?? '') : '';
   for (const raw of first.split(/(?=\+)/)) {
     const trimmed = raw.trim();
     if (!trimmed) continue;

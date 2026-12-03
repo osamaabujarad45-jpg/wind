@@ -145,6 +145,25 @@ try {
   for (const actor of actors) assert.equal((await persistence.one('SELECT token_hash FROM sessions WHERE user_id = ?', actor.user.id)).token_hash.length, 64);
   assert.equal((await persistence.one('SELECT 1 FROM sessions WHERE token_hash = ?', customer.token)), undefined);
   assert.match((await persistence.one('SELECT password FROM users WHERE id = ?', customer.user.id)).password, /^[a-f0-9]{32}:[a-f0-9]{64}$/);
+
+  if (persistence.backend === 'postgres') {
+    // Real PG route coverage for moderated places: placeholders, INSERT ... RETURNING, commit effects and takedown.
+    const point = { latitude: 32.3116, longitude: 35.0279 };
+    const submitted = await call('/me/place-suggestions', { token: customer.token, body: { city: 'tulkarm', ...point,
+      nameAr: 'مخبز العقد', nameEn: 'PG Contract Bakery', phone: '٠٩ ٢٦٧ ١٢٣٤', website: 'pg-bakery.example', hours: '06:00-22:00', consent: true } });
+    assert.equal(submitted.suggestion.status, 'pending');
+    assert.equal(submitted.suggestion.phone, '09 267 1234');
+    await call(`/admin/place-suggestions/${submitted.suggestion.id}/approve`, { token: admin.token, body: {} });
+    const near = `${point.latitude},${point.longitude}`;
+    const found = (await call(`/places/suggest?q=${encodeURIComponent('PG Contract Bakery')}&lang=en&near=${near}`, { token: customer.token })).hits;
+    assert.ok(found.some(hit => hit.name === 'PG Contract Bakery' && hit.website === 'https://pg-bakery.example/'));
+    const nearby = (await call(`/places/nearby?near=${near}&lang=en`, { token: customer.token })).hits;
+    assert.ok(nearby.some(hit => hit.name === 'PG Contract Bakery'));
+    await call(`/admin/place-suggestions/${submitted.suggestion.id}/hide`, { token: admin.token, body: { reason: 'Not a public place' } });
+    const hidden = (await call(`/places/suggest?q=${encodeURIComponent('PG Contract Bakery')}&lang=en&near=${near}`, { token: customer.token })).hits;
+    assert.ok(!hidden.some(hit => hit.name === 'PG Contract Bakery'));
+  }
+
   for (const service of ['ride', 'freight']) await exchange(`default-disabled:${service}`, 'customer', '/orders', {
     token: customer.token, body: { ...input, service, option: service === 'ride' ? '1' : 'small' }, expect: 409 });
 

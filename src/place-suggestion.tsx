@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { api, errorCode } from './api';
-import { city, isolate, servedCity, type CityId, type Point } from './model';
+import { city, isolate, ltr, servedCity, type CityId, type Point } from './model';
 import { placeFormProblems, visibleText, type PlaceField } from './place-rules';
 import { BaselinePin } from './scene-map';
 import { Button, Card, Check, ErrorText, Field, Header, Screen, Txt, useCopy } from './ui';
@@ -70,7 +70,8 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
     <View style={styles.map}>
       <BaselinePin center={start} height={220} onFail={() => { touched.current = false; setPlaced(false); }} onGesture={() => { touched.current = true; setPlaced(false); }} onChange={next => { setPoint(next); if (touched.current) setPlaced(true); }} />
     </View>
-    <Txt variant="micro" style={{ marginBottom: 12 }}>{placed && point && placeCity ? isolate(`${city(placeCity)[language]} · ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`) : c.placeSuggestLocation}</Txt>
+    <Txt variant="micro" style={{ marginBottom: 12 }}>{placed && point && placeCity
+      ? `${isolate(city(placeCity)[language])} · ${ltr(`${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`)}` : c.placeSuggestLocation}</Txt>
     <Card>
       <Field label={c.placeSuggestArabic} value={nameAr} onChangeText={edit('nameAr', setNameAr)} maxLength={90} autoCorrect={false}
         error={problem('nameAr', visibleText(nameAr) ? c.err_invalid_setting : c.err_invalid_input)} />

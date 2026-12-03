@@ -47,8 +47,10 @@ try {
 
   // Hours with digit runs and a scheme-less website are accepted (the site becomes https).
   const sent = await call('/me/place-suggestions', { token: t, body: form });
-  const arabicHours = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'مطعم السلام', nameEn: '', website: '', latitude: spot.latitude - 0.003, hours: '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق' } });
+  const arabicHours = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'مطعم السلام', nameEn: '', website: '', latitude: spot.latitude - 0.003,
+    phone: '٠٩ ٢٦٧ ١٢٣٤', hours: '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق' } });
   assert.equal(arabicHours.suggestion.hours, '٠٨:٠٠ ص - ٠٦:٠٠ م، الجمعة مغلق', 'Arabic punctuation in hours is accepted');
+  assert.equal(arabicHours.suggestion.phone, '09 267 1234', 'Arabic-Indic phone digits are stored as ASCII for dialing');
   assert.equal(sent.duplicate, false);
   assert.equal(sent.suggestion.status, 'pending');
   assert.equal(sent.suggestion.website, 'https://amal-bakery.ps/', 'the parsed address is stored, so every reader opens the same host');
@@ -129,6 +131,8 @@ try {
   assert.equal(tidy.suggestion.hours, 'Su-Th 08:00-14:00 Sa 09:00-12:00');
 
   // Deleting the account keeps the moderated record but detaches its author; an unreviewed proposal leaves the queue.
+  // The account-lifecycle case starts with a fresh allowance; duplicate throttling has its own assertion below.
+  db.prepare("DELETE FROM request_limits WHERE key LIKE 'place-contribution:%'").run();
   const second = await call('/me/place-suggestions', { token: t, body: { ...form, nameAr: 'صيدلية النور', nameEn: 'Al-Nour Pharmacy', latitude: spot.latitude + 0.002 } });
   assert.equal(second.suggestion.status, 'pending');
   await call('/me/delete', { token: t, body: { password: 'secret1' } });
@@ -137,6 +141,12 @@ try {
     [{ action: 'submitted', reason: '', actor_id: null }, { action: 'hide', reason: 'account_deleted', actor_id: null }], 'the automatic hide is audited');
   assert.equal(db.prepare('SELECT author_id FROM place_suggestions WHERE id = ?').get(sent.suggestion.id).author_id, null);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM place_suggestion_audit WHERE actor_id = ?').get(customer.user.id).n, 0);
+
+  // Duplicate answers consume the same five-per-hour allowance: repeated existence checks cannot be used for unlimited reads.
+  const rateUser = await call('/auth/register', { body: { phone: '0599700005', name: 'Rate', password: 'secret1' } });
+  const duplicateForm = { ...form, nameAr: 'محل قريب', nameEn: 'Nearby Shop', website: '', latitude: 32.3126, longitude: 35.0289 };
+  for (let attempt = 0; attempt < 5; attempt++) assert.equal((await call('/me/place-suggestions', { token: rateUser.token, body: duplicateForm })).duplicate, true);
+  assert.equal((await call('/me/place-suggestions', { token: rateUser.token, body: duplicateForm, expect: 429 })).error, 'too_many_attempts');
 
   // With the contact rule on (unreachable over HTTP here: sessions apply it first), the route itself refuses.
   const { registerPlaceContributionRoutes } = await import('../server/domain/place-contributions.ts');
@@ -159,6 +169,9 @@ try {
   const row = { id: 7, author_id: null, name_ar: 'مخبز', name_en: '', city: 'tulkarm', note: '', lat: spot.latitude, lng: spot.longitude, phone: '', website: '',
     hours: '', status: 'pending', review_reason: '', reviewed_at: null, approved_at: null, created_at: 1, updated_at: 1 };
   const approvedRow = { ...row, status: 'approved' };
+  // A legacy row's declared city must agree with its reusable coordinates, or it is not served at all.
+  assert.deepEqual(await approvedPlaceSuggestions({ all: async () => [{ ...approvedRow, city: 'nablus' }] }, 'nablus'), []);
+  assert.equal((await approvedPlaceSuggestions({ all: async () => [approvedRow] }, 'tulkarm')).length, 1);
   const effects = [];
   routes.clear();
   registerPlaceContributionRoutes((method, path, handler) => routes.set(`${method} ${path}`, handler), {

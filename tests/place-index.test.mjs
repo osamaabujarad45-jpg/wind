@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { foldPlace, nearbyPlaces, pinLabel, streetName, suggestPlaces } from '../server/domain/place-index.ts';
+import { foldPlace, nearbyPlaces, pinLabel, registerPlaceIndexRoutes, streetName, suggestPlaces } from '../server/domain/place-index.ts';
 import { publicWebsite } from '../server/domain/public-url.ts';
 import { city, servedCity } from '../src/model.ts';
 
@@ -21,6 +21,43 @@ const nearby = nearbyPlaces(tulkarm, 'ar');
 assert.ok(nearby.length > 0 && nearby.length <= 6, 'nearby discovery returns a compact local list');
 assert.ok(nearby.every(hit => servedCity(hit) === 'tulkarm'), 'nearby discovery stays inside the served West Bank city');
 assert.ok(new Set(nearby.map(hit => hit.category).filter(Boolean)).size >= 2, 'nearby discovery avoids one-category walls');
+
+// An approved place just inside a town's 20 km bound must not make the overlay answer just outside it.
+const placeRoutes = new Map();
+const edge = { latitude: tulkarm.latitude + 0.176, longitude: tulkarm.longitude };
+const outside = { latitude: tulkarm.latitude + 0.185, longitude: tulkarm.longitude };
+assert.equal(servedCity(edge), 'tulkarm');
+assert.equal(servedCity(outside), null);
+const approvedOutside = { id: 99, name_ar: 'مخبز الحافة', name_en: 'Edge Bakery', city: 'tulkarm', note: '', lat: edge.latitude, lng: edge.longitude,
+  phone: '', website: '', hours: '' };
+let overlayReads = 0;
+registerPlaceIndexRoutes((method, path, handler) => placeRoutes.set(`${method} ${path}`, handler), {
+  fail: (status, code) => { throw Object.assign(new Error(code), { status, code }); }, limit: async () => {}, limitKey: id => `user${id}`,
+  all: async () => { overlayReads++; return [approvedOutside]; } });
+const outsideAnswer = await placeRoutes.get('GET /api/places/nearby')({ user: { id: 7 }, query: new URLSearchParams({ near: `${outside.latitude},${outside.longitude}` }) });
+assert.deepEqual(outsideAnswer, { hits: [] });
+assert.equal(overlayReads, 0, 'an unserved point never triggers an all-city approved-place query');
+
+// Each place endpoint has its own allowance: nearby discovery cannot lower the search/reverse budgets through their shared key.
+const allowances = [];
+registerPlaceIndexRoutes((method, path, handler) => placeRoutes.set(`${method} ${path}`, handler), {
+  fail: (status, code) => { throw Object.assign(new Error(code), { status, code }); },
+  limit: async (key, maximum) => { allowances.push({ key, maximum }); }, limitKey: id => `user${id}` });
+await placeRoutes.get('GET /api/places/nearby')({ user: { id: 7 }, query: new URLSearchParams({ near: `${tulkarm.latitude},${tulkarm.longitude}` }) });
+await placeRoutes.get('GET /api/places/suggest')({ user: { id: 7 }, query: new URLSearchParams({ q: 'طولكرم' }) });
+await placeRoutes.get('GET /api/places/reverse')({ user: { id: 7 }, query: new URLSearchParams({ at: `${tulkarm.latitude},${tulkarm.longitude}` }) });
+assert.deepEqual(allowances.map(item => item.key), ['user7:nearby', 'user7:suggest', 'user7:reverse']);
+
+// An approved place keeps a visible slot even when the canonical list already has six rows.
+const approvedNearby = { id: 100, name_ar: 'مخبز الحي الجديد', name_en: 'New Neighbourhood Bakery', city: 'tulkarm', note: '',
+  lat: tulkarm.latitude + 0.001, lng: tulkarm.longitude + 0.001, phone: '', website: '', hours: '' };
+registerPlaceIndexRoutes((method, path, handler) => placeRoutes.set(`${method} ${path}`, handler), {
+  fail: (status, code) => { throw Object.assign(new Error(code), { status, code }); }, limit: async () => {}, limitKey: id => `user${id}`,
+  all: async () => [approvedNearby] });
+assert.equal(nearbyPlaces(tulkarm, 'ar').length, 6, 'this fixture has a full canonical list');
+const fullNearby = await placeRoutes.get('GET /api/places/nearby')({ user: { id: 7 }, query: new URLSearchParams({ near: `${tulkarm.latitude},${tulkarm.longitude}`, lang: 'en' }) });
+assert.equal(fullNearby.hits.length, 6);
+assert.ok(fullNearby.hits.some(hit => hit.name === 'New Neighbourhood Bakery'), 'the approved place is not sliced out');
 
 for (const q of ['نابلس', 'جنين', 'الخليل', 'قلقيلية', 'طوباس', 'بيت لحم', 'رام الله'])
   assert.ok(names(q, null).some(n => n.includes(q)), `${q} is searchable`);
@@ -71,6 +108,14 @@ assert.ok(`${pin.name} ${pin.detail}`.includes('طولكرم'), `the label ends 
 const english = pinLabel(tulkarm, 'en');
 assert.ok(`${english.name} ${english.detail}`.includes('Tulkarm') || /[؀-ۿ]/.test(english.name), 'English label');
 assert.deepEqual(pinLabel({ latitude: 29.5, longitude: 34.9 }, 'ar'), { name: '', detail: '' }, 'outside the service area there is nothing to say');
+const bethlehemBoundary = { latitude: 31.720991298408865, longitude: 35.282465513972 };
+assert.equal(servedCity(bethlehemBoundary), 'bethlehem');
+assert.notEqual(pinLabel(bethlehemBoundary, 'en').name, 'Monastery of Saint Theodosius',
+  'a Bethlehem pin never inherits a Jerusalem POI, its contacts or its hours');
+const ramallahBoundary = { latitude: 31.920, longitude: 35.200 };
+assert.equal(servedCity(ramallahBoundary), 'ramallah');
+assert.doesNotMatch(pinLabel(ramallahBoundary, 'en').detail, /Al Masayef/, 'a Ramallah pin never inherits Bireh’s area');
+assert.ok(nearbyPlaces(ramallahBoundary, 'en').every(hit => !hit.detail.includes('Al Masayef')), 'nearby details stay in Ramallah');
 assert.equal(streetName('No Such Street 123', 'ar'), 'No Such Street 123', 'an unknown street keeps the router\'s name');
 
 const payload = JSON.parse(gunzipSync(readFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url))).toString('utf8'));
@@ -105,6 +150,9 @@ assert.ok(badWebsite, 'the shipped index still has a website the public rule ref
 assert.equal(hitFor(badWebsite).website, undefined, `${badWebsite[7]} is not offered`);
 const goodWebsite = servedRow(row => row[7] && row[7].length !== 90 && publicWebsite(row[7]));
 assert.equal(hitFor(goodWebsite).website, publicWebsite(goodWebsite[7]), 'an OSM website is offered in its parsed form');
+const ninetyWebsite = servedRow(row => row[7]?.length === 90 && publicWebsite(row[7]));
+assert.ok(ninetyWebsite, 'the shipped index has a valid 90-character website');
+assert.equal(hitFor(ninetyWebsite).website, publicWebsite(ninetyWebsite[7]), 'a valid website is not discarded just for being 90 characters');
 for (const value of ['http://info@eyecenter.ps', 'http://212.14.238.196:81/LoginPage.aspx', 'http://facebook/AbuAbdallah/.com', 'https://bank.ps\\@evil.example', 'javascript:alert(1)'])
   assert.equal(publicWebsite(value), '', `${value} is refused`);
 assert.equal(publicWebsite('Shorouk.PS/books'), 'https://shorouk.ps/books');

@@ -1,7 +1,7 @@
 // The public place form (WP18): the server enforces these rules and the app uses them to mark the field to fix. Names, phone and
 // hours share one implementation. The web address is parsed in full only by the server (server/domain/public-url.ts); the app checks
 // its shape loosely (Arabic domains included), so the server stays the one that decides.
-import { holdsPhoneNumber } from './model.ts';
+import { holdsPhoneNumber, latinDigits } from './model.ts';
 
 export const PLACE_LIMITS = { name: 90, phone: 40, website: 240, hours: 120 } as const;
 
@@ -13,8 +13,11 @@ export const visibleText = (value: unknown) => typeof value === 'string' ? value
 
 export const hasMarkup = (value: string) => /[<>"]/.test(value);
 export const writtenInArabic = (value: string) => /[\u0600-ۿ]/.test(value);
+/** A place's phone as dialable ASCII: Arabic-Indic, Persian and fullwidth digits are normal keyboard input. */
+export const placePhoneDigits = (value: string) => latinDigits(value).replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10));
 /** A place's phone: digits with the usual separators, at least three digits. */
-export const validPlacePhone = (value: string) => /^[+0-9()\s./-]{3,40}$/.test(value) && (value.match(/\d/g)?.length ?? 0) >= 3;
+export const validPlacePhone = (value: string) => { const ascii = placePhoneDigits(value);
+  return /^[+0-9()\s./-]{3,40}$/.test(ascii) && (ascii.match(/\d/g)?.length ?? 0) >= 3; };
 // Times (08:00, ٠٨:٠٠, 8am) are what hours are made of; any other run of seven digits is a phone number, refused as in a name.
 const TIMES = /\p{Nd}{1,2}:\p{Nd}{2}\+?|\p{Nd}{1,2}\s*(?:[ap]m|[AP]M)/gu;
 /** Opening hours in either script: letters, digits, spaces and the punctuation hours use (Arabic punctuation included), no phone. */
@@ -22,9 +25,9 @@ export const validPlaceHours = (value: string) => value.length <= PLACE_LIMITS.h
   && !holdsPhoneNumber(value.replace(TIMES, ' '));
 
 const LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?`;
-const WEBSITE = new RegExp(String.raw`^(?:https?:\/\/)?(?:${LABEL}\.)+(?:\p{L}{2,63}|xn--[a-z0-9-]{2,59})(?::\d{1,5})?(?:[/?#][^\s<>"\\]*)?$`, 'iu');
+const WEBSITE = new RegExp(String.raw`^(?:https?:\/\/)?(?:${LABEL}\.)+(?:\p{L}{2,63}|xn--[a-z0-9-]{2,59})(?::(\d{1,5}))?(?:[/?#][^\s<>"\\]*)?$`, 'iu');
 /** A web address as typed: an optional http(s) scheme, a dotted host name (any script) with nothing before it (no user, no e-mail). */
-export const looksLikeWebsite = (value: string) => WEBSITE.test(value);
+export const looksLikeWebsite = (value: string) => { const match = WEBSITE.exec(value); return !!match && Number(match[1] ?? 0) <= 65_535; };
 /** About the length the server will store: the parsed address writes each non-ASCII character of the path as its UTF-8 bytes,
  *  %XX each, and ends a bare host with "/". */
 export function parsedWebsiteLength(value: string) {

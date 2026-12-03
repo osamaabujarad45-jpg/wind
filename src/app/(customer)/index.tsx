@@ -1,6 +1,6 @@
 // Personal home keeps the current trip and the next booking over the map.
 import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Linking, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
@@ -13,7 +13,7 @@ import { bookingService, lastShopAddress, personalServices, rememberHomeDestinat
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
 import { SceneMap } from '../../scene-map';
 import { OrderRow, ServiceIcon, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
-import { placeDetail, type EnrichedMapHit } from '../../place-detail';
+import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from '../../place-detail';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
@@ -34,7 +34,7 @@ export default function Home() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   const { me } = useSession();
-  const { c, row, rtl, language } = useCopy();
+  const { c, row, rtl, language, err } = useCopy();
   const { height, fontScale } = useWindowDimensions();
   const { data, error, reload } = useApi<Order[]>('/orders', 10_000);
   const orders = data ?? [];
@@ -194,7 +194,7 @@ export default function Home() {
     {!!locationNote && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 66 : 98) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
-    <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces()])}
+    <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
       header={<View style={{ paddingBottom: 4 }}>
         {!primaryInSheet && primaryCard}
@@ -223,15 +223,23 @@ export default function Home() {
       </>}
       {open && service && service !== 'shop' && placeAt && <>
         <Section title={c.personalNearbyPlaces} />
-        {nearbyPlaces.data?.hits?.map(hit => <Press key={`${hit.name}:${hit.latitude},${hit.longitude}`} accessibilityLabel={`${hit.name}, ${placeDetail(hit, language)}`}
-          onPress={() => bookNearby(service, hit)} style={[styles.place, { flexDirection: row }]}>
-          <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
-          <View style={{ flex: 1 }}>
-            <Txt variant="label" numberOfLines={1}>{isolate(hit.name)}</Txt>
-            <Txt variant="caption" numberOfLines={2}>{placeDetail(hit, language)}</Txt>
-          </View>
-          <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
-        </Press>)}
+        <ErrorText>{nearbyPlaces.error && err(nearbyPlaces.error)}</ErrorText>
+        {!nearbyPlaces.data && <Loading failed={!!nearbyPlaces.error} onRetry={nearbyPlaces.reload} />}
+        {nearbyPlaces.data?.hits.length === 0 && <Txt variant="caption">{c.personalNoNearbyPlaces}</Txt>}
+        {nearbyPlaces.data?.hits?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
+          <Press containerStyle={{ flex: 1 }} accessibilityLabel={`${hit.name}, ${spoken(placeDetail(hit, language))}`}
+            onPress={() => bookNearby(service, hit)} style={{ flexDirection: row, alignItems: 'center', gap: 10 }}>
+            <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
+            <View style={{ flex: 1 }}>
+              <Txt variant="label" numberOfLines={1}>{isolate(hit.name)}</Txt>
+              <Txt variant="caption" numberOfLines={2}>{placeDetail(hit, language)}</Txt>
+            </View>
+            <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
+          </Press>
+          {!!placePhone(hit) && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${placePhone(hit)}`} onPress={() => { void Linking.openURL(`tel:${placePhone(hit)}`); }} />}
+          {!!placeWebsite(hit) && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(placeWebsite(hit))}`} onPress={() => { void Linking.openURL(placeWebsite(hit)); }} />}
+        </View>)}
+        {(nearbyPlaces.data?.hits.length ?? 0) > 0 && <Txt variant="micro">{c.mapCredit}</Txt>}
       </>}
     </MapSheet>
   </View>;
