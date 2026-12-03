@@ -16,11 +16,11 @@ export const MAP_GROUND_NIGHT = '#0F1B17';
 export type MapPageProps = MapEvents & { config: { mode?: string } & Record<string, unknown>; height?: number; fill?: boolean; update?: object };
 
 /** Calls onFail if the page fails or never says it is ready (offline, blocked, server without the page). */
-export function MapPage({ config, height, fill, update, onCenter, onGesture, onMoving, onFail, onReady }: MapPageProps) {
+export function MapPage({ config, height, fill, update, onCenter, onZoom, onGesture, onMoving, onFail, onReady }: MapPageProps) {
   const view = useRef<WebView>(null);
   // The fragment stays on the device (never sent in the request); the page reads it once.
   const [uri] = useState(() => `${PAGE}#${encodeURIComponent(JSON.stringify({ ...config, colors, readyMs: mapReadyMs() }))}`);
-  const { receive, fail } = useMapBridge(update, json => view.current?.injectJavaScript(`window.wind&&window.wind(${json});true;`), { onCenter, onGesture, onMoving, onFail, onReady });
+  const { receive, fail } = useMapBridge(update, json => view.current?.injectJavaScript(`window.wind&&window.wind(${json});true;`), { onCenter, onZoom, onGesture, onMoving, onFail, onReady });
   // Not an accessible group: that would hide the page's own Recenter button. The page labels its map itself.
   // The map owns the gesture stream. WebView nested scrolling competes with the sheet and slows pans/pinches.
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>

@@ -117,4 +117,72 @@ assert.ok(page.includes("createElement('span'), { textContent: text, dir: 'auto'
 // The page's own policy runs its inline script only when the fingerprint matches: a stale one leaves every map blank.
 const inline = /<script type="module">([\s\S]*?)<\/script>/.exec(page)[1];
 assert.ok(page.includes(`'sha256-${createHash('sha256').update(inline).digest('base64')}'`), 'map.html policy hash matches its inline script');
-console.log('Booking map padding, tap/search alternatives, swap feedback and quote stability passed');
+
+// Slice 1 regressions: pickup vs destination markers, zoomend sync, compact visual controls in 48dp hit boxes,
+// LTR attribution clearance, landscape side pin panel, and Booking options reopen cleanup.
+{
+  const drawPinFn = segment('function drawPin()', 'drawPin();');
+  const pinEl = { dataset: {}, innerHTML: '' };
+  const pinCtx = { state: { pinKind: 'pickup' }, pinEl, NIGHT: false, M: { ring: '#12342A' }, C: { clay: '#CB6845' } };
+  runInNewContext(`${drawPinFn} globalThis.drawPin = drawPin;`, pinCtx);
+  pinCtx.drawPin();
+  assert.equal(pinEl.dataset.pinKind, 'pickup');
+  assert.ok(pinEl.innerHTML.includes('#12342A') && !pinEl.innerHTML.includes('#CB6845'), 'pickup pin uses Wind ink ring, not clay teardrop');
+  pinCtx.state.pinKind = 'dropoff';
+  pinCtx.drawPin();
+  assert.equal(pinEl.dataset.pinKind, 'dropoff');
+  assert.ok(pinEl.innerHTML.includes('#CB6845'), 'destination pin uses Wind clay teardrop');
+}
+assert.ok(page.includes("map.on('zoomend',") && page.includes("type: 'zoom'"), 'pin map syncs zoom changes back to React');
+const bridge = read('../src/map-bridge.ts');
+assert.ok(bridge.includes("m.type === 'zoom'") && bridge.includes('reportedZoom'), 'map-bridge tracks reported zoom without echo loops');
+assert.match(book, /pinKind=\{pinFor\}/, 'booking map distinguishes pickup vs dropoff pin');
+assert.match(book, /rtl \? 12 : 44/, 'LTR map controls clear MapLibre attribution button');
+assert.match(book, /pointerEvents="box-none" style=\{\[styles\.locate/, 'floating map control container does not intercept map drags');
+assert.match(book, /<IconButton compact icon="remove" label=\{c\.pinZoomOut\}/, 'map controls use compact visual discs inside 48dp hit targets');
+assert.match(book, /pinPanelSideLeft : styles\.pinPanelSide/, 'landscape pin sheet uses side layout instead of crushing map height');
+assert.match(book, /pinZoomState\.stop === pinFor \? pinZoomState\.zoom : 15/, 'switching or re-editing a stop resets pin zoom to street overview');
+assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsRaisedSheet\.current\)/, 'closing Booking options restores collapsed sheet state');
+
+// DOT-PIN-RETRY-1: normal drag keeps pinCenter untouched (no camera echo), while map failure reseeds pinCenter
+// from the settled pinPointRef so Retry remounts MapPage at B instead of reverting to A.
+{
+  const onCenterMatch = /onCenter=\{(point => \{[^\n]+\})\}/.exec(book);
+  const onFailMatch = /onFail=\{(\(\) => \{[^\n]+\})\}/.exec(book);
+  assert.ok(onCenterMatch, 'SceneMap onCenter handler must be present in book.tsx');
+  assert.ok(onFailMatch, 'SceneMap onFail handler must be present in book.tsx');
+  assert.match(book, /useEffect\(\(\) => \{ pinPointRef\.current = pinPoint; \}, \[pinPoint\]\);/, 'pinPointRef stays synced across openPin/locate/movePinTo');
+  assert.ok(!onCenterMatch[1].includes('setPinCenter'), 'normal drag onCenter must not call setPinCenter (avoids camera echo)');
+  const A = { latitude: 31.9038, longitude: 35.2034 };
+  const B = { latitude: 31.90003828, longitude: 35.20211254 };
+  const state = { step: 'pin', pinCenter: A, pinPoint: A, pinMoving: true, mapReady: true, mapFailed: false, pinPointRef: { current: A } };
+  const ctx = {
+    pinPointRef: state.pinPointRef,
+    get step() { return state.step; },
+    setPinPoint: p => { state.pinPoint = p; },
+    setPinCenter: p => { state.pinCenter = p; },
+    setPinMoving: v => { state.pinMoving = v; },
+    setMapReady: v => { state.mapReady = v; },
+    setMapFailed: v => { state.mapFailed = v; },
+  };
+  const onCenter = runInNewContext(`(${onCenterMatch[1]})`, ctx);
+  const onFail = runInNewContext(`(${onFailMatch[1]})`, ctx);
+  onCenter(B);
+  assert.deepEqual(state.pinPoint, B, 'settled drag updates pinPoint to B');
+  assert.deepEqual(state.pinPointRef.current, B, 'settled drag synchronously updates pinPointRef to B');
+  assert.deepEqual(state.pinCenter, A, 'normal drag leaves pinCenter at A to avoid camera echo');
+  assert.equal(state.pinMoving, false);
+  // Simulate mid-drag or settled WebGL loss -> onFail must reseed pinCenter to B and clear pinMoving
+  state.pinMoving = true;
+  onFail();
+  assert.equal(state.mapReady, false);
+  assert.equal(state.mapFailed, true);
+  assert.equal(state.pinMoving, false, 'map failure clears in-flight pinMoving spinner');
+  assert.deepEqual(state.pinCenter, B, 'map failure reseeds pinCenter to settled draft B for Retry remount');
+  // Outside pin step, map failure must not clobber pinCenter
+  state.step = 'trip';
+  state.pinCenter = A;
+  onFail();
+  assert.deepEqual(state.pinCenter, A, 'non-pin failure does not overwrite pinCenter');
+}
+console.log('Booking map padding, tap/search alternatives, swap feedback, quote stability and pin-retry recovery passed');

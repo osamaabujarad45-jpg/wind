@@ -179,19 +179,30 @@ export function Header({ title, back = false, right, subtitle }: { title: string
   </View>;
 }
 
-export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge }: {
+export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge, compact }: {
   icon: IconName; label: string; onPress: () => void; tone?: 'card' | 'muted' | 'forest'; disabled?: boolean;
   /** A 1px control edge while enabled: a card-tone button sitting on a card has no fill contrast of its own. */
   edge?: boolean;
+  /** Floating map controls: keep the full 48dp hit box while drawing a 36dp visual disc so the map breathes. */
+  compact?: boolean;
 }) {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   // Disabled looks disabled (muted fill, faint glyph), like Button: a forest "+" on a closed shop read as pressable.
   const bg = disabled ? palette.muted : { card: palette.card, muted: palette.muted, forest: palette.forest }[tone];
+  const glyph = <Ionicons name={icon} size={compact ? iconSize.md : iconSize.lg} color={disabled ? palette.faint : tone === 'forest' ? palette.lime : palette.ink} />;
+  if (compact) return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled}
+    accessibilityState={{ disabled: !!disabled }}
+    style={({ pressed }) => [styles.iconButton, pressed && { opacity: 0.7 }]}>
+    <View testID="icon-button-face" style={[styles.iconButtonCompactFace, { backgroundColor: bg }, tone === 'card' && !disabled && shadow,
+      !disabled && { borderWidth: 1, borderColor: edge ? palette.field : palette.line }]}>
+      {glyph}
+    </View>
+  </Pressable>;
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled}
     accessibilityState={{ disabled: !!disabled }}
     style={({ pressed }) => [styles.iconButton, { backgroundColor: bg }, tone === 'card' && !disabled && shadow, edge && !disabled && { borderWidth: 1, borderColor: palette.field }, pressed && { opacity: 0.7 }]}>
-    <Ionicons name={icon} size={iconSize.lg} color={disabled ? palette.faint : tone === 'forest' ? palette.lime : palette.ink} />
+    {glyph}
   </Pressable>;
 }
 
@@ -784,6 +795,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   headerRight: { flexShrink: 1, maxWidth: '55%' },
   // Keep the Android 48dp target while tightening the surrounding chrome.
   iconButton: { width: size.control, height: size.control, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  iconButtonCompactFace: { width: size.small, height: size.small, borderRadius: size.small / 2, alignItems: 'center', justifyContent: 'center' },
   card: { backgroundColor: palette.card, borderRadius: size.radius, padding: 14, marginBottom: 12 },
   button: { minHeight: size.control, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, gap: 8 },
   buttonSmall: { minHeight: size.control, borderRadius: 20, paddingHorizontal: 10 },

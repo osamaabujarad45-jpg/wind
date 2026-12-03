@@ -12,12 +12,12 @@ export const MAP_GROUND = '#EEEFEC';
 export const MAP_GROUND_NIGHT = '#0F1B17';
 export type MapPageProps = MapEvents & { config: { mode?: string } & Record<string, unknown>; height?: number; fill?: boolean; update?: object };
 
-export function MapPage({ config, height, fill, update, onCenter, onGesture, onMoving, onFail, onReady }: MapPageProps) {
+export function MapPage({ config, height, fill, update, onCenter, onZoom, onGesture, onMoving, onFail, onReady }: MapPageProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [src] = useState(() => `/map.html#${encodeURIComponent(JSON.stringify({ ...config, colors, readyMs: mapReadyMs() }))}`);
   const { receive, fail } = useMapBridge(update, json => {
     (frame.current?.contentWindow as (Window & { wind?: (update: unknown) => void }) | null)?.wind?.(JSON.parse(json));
-  }, { onCenter, onGesture, onMoving, onFail, onReady });
+  }, { onCenter, onZoom, onGesture, onMoving, onFail, onReady });
   const handle = useRef(receive);
   useEffect(() => { handle.current = receive; });
   useEffect(() => {
