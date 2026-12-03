@@ -554,17 +554,21 @@ END $$;
 -- (where both stay mutable). wp05_assignment_guard admits the reservation as the
 -- order turns active, but never reads the stops. So an order that leaves
 -- pre-assignment for an active state in the transaction commits only with the
--- certificate above, whatever was staged while it was searching. A reservation
--- of another captain (left by a release) certifies nothing for this
+-- certificate above, whatever was staged while it was searching. That holds
+-- even if the same transaction then cancels the order or clears its captain.
+-- NEW is the row as this activation wrote it, so the check compares the
+-- reservation with the captain the order was activated with, not the final one.
+-- A reservation of another captain (left by a release) certifies nothing for that
 -- assignment and is not checked. wp05_assignment_guard refuses such an order
--- for an enrolled captain, and no fit counts that reservation.
+-- for an enrolled captain, and no fit counts that reservation. A search
+-- cancelled without an activation never fires this check.
 CREATE OR REPLACE FUNCTION wp12_order_activation_check() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE;
 BEGIN
   SELECT * INTO o FROM orders WHERE id=NEW.id;
   IF o.id IS NULL OR o.status IN ('requested','searching') THEN RETURN NULL; END IF;
   SELECT * INTO r FROM capacity_reservations WHERE order_id=NEW.id;
-  IF r.order_id IS NULL OR r.driver_id IS DISTINCT FROM o.driver_id THEN RETURN NULL; END IF;
+  IF r.order_id IS NULL OR r.driver_id IS DISTINCT FROM NEW.driver_id THEN RETURN NULL; END IF;
   PERFORM wp12_assert_certificate(r, o.status IN ('assigned','at_pickup','in_transit','on_hold','returning'));
   RETURN NULL;
 END $$;

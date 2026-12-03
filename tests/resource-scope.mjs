@@ -193,7 +193,7 @@ try {
   const stopsOf = async id => (await h.db.all(`SELECT position,kind,not_before,not_after,service_seconds,grams_delta FROM capacity_stops
     WHERE order_id=? ORDER BY position`, id)).map(stop => Object.values(stop).map(String).join('|'));
   const acceptedStops = await stopsOf(staged.id);
-  const restage = tamper => `DO $$ DECLARE r capacity_reservations%ROWTYPE; BEGIN
+  const restage = (tamper, after = '') => `DO $$ DECLARE r capacity_reservations%ROWTYPE; BEGIN
     UPDATE orders SET status='searching',driver_id=NULL WHERE id=${staged.id};
     SELECT * INTO r FROM capacity_reservations WHERE order_id=${staged.id};
     DELETE FROM capacity_reservations WHERE order_id=${staged.id};
@@ -201,13 +201,18 @@ try {
     INSERT INTO capacity_reservations SELECT (r).*;
     ${tamper}
     UPDATE orders SET status='assigned',driver_id=${h.d1.user.id} WHERE id=${staged.id};
+    ${after}
   END $$`;
-  for (const [tamper, label] of [
+  // Cancelling (and clearing the captain) in the same transaction does not skip the check.
+  const cancelled = `UPDATE orders SET status='cancelled',driver_id=NULL WHERE id=${staged.id};`;
+  for (const [tamper, label, after] of [
     [`DELETE FROM capacity_stops WHERE order_id=${staged.id};`, 'without its stops'],
     [`DELETE FROM capacity_stops WHERE order_id=${staged.id} AND position=1;`, 'without its dropoff'],
     [`UPDATE capacity_stops SET service_seconds=600 WHERE order_id=${staged.id};`, 'with service time its declaration never had'],
     [`UPDATE capacity_stops SET not_before=not_before-86400000 WHERE order_id=${staged.id} AND position=1;`, 'with a dropoff opening before its pickup window'],
-  ]) await assert.rejects(h.db.run(restage(tamper)), { code: '23514', message: /certificate and its stops diverged/ }, `an order never turns active ${label}`);
+    [`DELETE FROM capacity_stops WHERE order_id=${staged.id};`, 'without its stops, even when cancelled right after', cancelled],
+    [`DELETE FROM capacity_stops WHERE order_id=${staged.id} AND position=1;`, 'without its dropoff, even when cancelled right after', cancelled],
+  ]) await assert.rejects(h.db.run(restage(tamper, after)), { code: '23514', message: /certificate and its stops diverged/ }, `an order never turns active ${label}`);
   assert.equal((await h.db.one('SELECT status FROM orders WHERE id=?', staged.id)).status, 'assigned');
   assert.deepEqual(await stopsOf(staged.id), acceptedStops, 'and keeps the stops it was accepted with');
   await advance(h, h.d1.token, staged.id, 'assigned'); await completeOrder(h, staged);
