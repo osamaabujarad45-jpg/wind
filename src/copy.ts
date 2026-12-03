@@ -1974,8 +1974,6 @@ const ar = {
   // UX-03 accessible pin (begin)
   pinZoomIn: 'تكبير الخريطة',
   pinZoomOut: 'تصغير الخريطة',
-  pinTypedLabel: 'إحداثيات أو رابط خرائط أو Plus Code',
-  pinTypedMove: 'انقل الدبوس إلى هنا',
   pinCoordinatesSpoken: 'الدبوس عند خط العرض {lat} وخط الطول {lng}',
   // UX-03 accessible pin (end)
   sharedLocationUse: 'استخدم هذا الموقع المشارك',
@@ -3943,8 +3941,6 @@ const en: Copy = {
   // UX-03 accessible pin (begin)
   pinZoomIn: 'Zoom in',
   pinZoomOut: 'Zoom out',
-  pinTypedLabel: 'Coordinates, map link or Plus Code',
-  pinTypedMove: 'Move the pin here',
   pinCoordinatesSpoken: 'Pin at latitude {lat}, longitude {lng}',
   // UX-03 accessible pin (end)
   sharedLocationUse: 'Use this shared location',
