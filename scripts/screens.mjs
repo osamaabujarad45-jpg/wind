@@ -880,7 +880,9 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
         await page.getByRole('button', { name: t.confirmPickupSpot, exact: true }).click({ trial: true });
       },
     });
-    if (offerRange) await stateShot(offerRange, language, fresh.token, {
+    // Production's presence-off flow: with presence on, this fresh captain is offline and may not offer at all (H-02).
+    if (offerRange) process.env.WIND_DRIVER_PRESENCE = 'off';
+    try { if (offerRange) await stateShot(offerRange, language, fresh.token, {
       run: async page => {
         const t = copy[language];
         const decision = page.getByTestId(`captain-job-decision-${rangedJob.id}`);
@@ -894,7 +896,7 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
         await range.waitFor();
         assert.equal(await page.getByRole('button', { name: t.sendOffer.replace('{p}', '').trim(), exact: true }).isDisabled(), true);
       },
-    });
+    }); } finally { delete process.env.WIND_DRIVER_PRESENCE; }
   }
 }
 // ---------- 4c. phone verification and recovery (WP06): synthetic capability replies, no provider, no SMS ----------
