@@ -558,6 +558,23 @@ try {
     { code: '23514', message: /cannot return to searching/ }, 'an assigned job returns to searching only without its driver');
   assert.deepEqual([await statusOf(a.id), await statusOf(b.id), await statusOf(c.id)], ['completed', 'on_hold', 'assigned']);
   assert.deepEqual(await reservedOf(a.id), completedReservation, 'the completed reservation survived every rewind attempt');
+  // Custody never reaches pre-pickup by chaining a scope-mismatch pause and its resume: that pause starts only at pickup.
+  const e = await take(r.d1, r.vehicle.id);
+  await advance(r, r.d1.token, e.id, 'assigned'); await advance(r, r.d1.token, e.id, 'at_pickup');
+  assert.equal(await statusOf(e.id), 'in_transit');
+  await assert.rejects(r.db.run(`DO $$ BEGIN
+    UPDATE orders SET status='on_hold',exception_reason='scope_mismatch' WHERE id=${e.id};
+    UPDATE orders SET status='at_pickup',exception_reason=NULL WHERE id=${e.id};
+    UPDATE orders SET status='searching',driver_id=NULL WHERE id=${e.id};
+    DELETE FROM capacity_reservations WHERE order_id=${e.id};
+  END $$`), { code: '23514', message: /scope mismatch pause starts only at pickup/ }, 'custody cannot become a scope mismatch, resume at pickup and be released');
+  await assert.rejects(r.db.run(`DO $$ BEGIN
+    UPDATE orders SET status='on_hold',exception_reason=NULL WHERE id=${e.id};
+    UPDATE orders SET exception_reason='scope_mismatch' WHERE id=${e.id};
+  END $$`), { code: '23514', message: /scope mismatch pause starts only at pickup/ }, 'nor can a custody hold be relabelled a scope mismatch');
+  await assert.rejects(r.db.run("UPDATE orders SET status='at_pickup' WHERE id=?", e.id), { code: '23514', message: /cannot return to at_pickup/ },
+    'custody never returns to pickup directly');
+  assert.equal(await statusOf(e.id), 'in_transit'); assert.equal((await reservedOf(e.id)).grams, 1000);
   // The re-issue function grants nothing beyond the caller's own table rights, runs on the schema that created it, and PUBLIC cannot run it.
   assert.equal((await r.db.one("SELECT has_function_privilege('public','wp12_resync_declared_certificate(bigint)','EXECUTE') AS ok")).ok, false,
     'PUBLIC cannot execute the re-issue');
@@ -565,28 +582,39 @@ try {
     AND pronamespace=current_schema()::regnamespace`);
   assert.equal(reissueFn.prosecdef, false, 'the re-issue runs as its caller');
   assert.ok(reissueFn.proconfig?.some(setting => setting.startsWith('search_path=')), 'the re-issue pins its search_path');
-  // Upgrade: a paused declaration revised before migration 48 left its certificate stale. Rerunning the migration (every
-  // statement is rerunnable) re-issues it through the same guards; one that no longer fits fails the migration, naming the order.
+  // Upgrade: paused declarations revised before migration 48 left their certificates stale, here two on one vehicle, neither
+  // canonical until both are re-issued. Rerunning the migration (every statement is rerunnable) re-issues them as one batch
+  // through the same guards and checks the combined result; one that no longer fits fails the migration, naming the order.
+  await pause(r.d1, c, { massGrams: 2000 });
   const migration48 = readFileSync(new URL('../server/db/postgres-scope-resync.sql', import.meta.url), 'utf8');
-  const stale = async grams => {
+  const stale = async (order, grams) => {
     await r.db.run('ALTER TABLE order_declared_scope DISABLE TRIGGER wp12_declared_scope_consistent'); // as a pre-48 server wrote it
-    try { await r.db.run('UPDATE order_declared_scope SET mass_grams=?,revision=revision+1 WHERE order_id=?', grams, b.id); }
+    try { await r.db.run('UPDATE order_declared_scope SET mass_grams=?,revision=revision+1 WHERE order_id=?', grams, order.id); }
     finally { await r.db.run('ALTER TABLE order_declared_scope ENABLE TRIGGER wp12_declared_scope_consistent'); }
   };
-  await stale(900);
-  assert.deepEqual([(await scopeOf(b.id)).revision, (await reservedOf(b.id)).requirementsRevision], [2, 1], 'a stale paused certificate');
+  await stale(b, 1100); await stale(c, 1200);
+  assert.deepEqual([(await scopeOf(b.id)).revision, (await reservedOf(b.id)).requirementsRevision, (await scopeOf(c.id)).revision,
+    (await reservedOf(c.id)).requirementsRevision], [2, 1, 2, 1], 'two stale paused certificates on one vehicle');
   const runBeforeUpgrade = await runOf(r.vehicle.id);
   await r.db.run(migration48);
-  const { runRevision: upgradedRun, ...upgraded } = await reservedOf(b.id);
-  assert.deepEqual(upgraded, { grams: 900, cm3: 1000, pieces: 1, seats: 0, requirementsRevision: 2 }, 'the upgrade re-issued the paused certificate');
+  const { runRevision: upgradedRun, ...upgradedB } = await reservedOf(b.id), upgradedC = await reservedOf(c.id);
+  delete upgradedC.runRevision;
+  assert.deepEqual([upgradedB, upgradedC], [{ grams: 1100, cm3: 1000, pieces: 1, seats: 0, requirementsRevision: 2 },
+    { grams: 1200, cm3: 1000, pieces: 1, seats: 0, requirementsRevision: 2 }], 'the upgrade re-issued both paused certificates');
   assert.ok(upgradedRun > runBeforeUpgrade, 'and moved the vehicle run');
-  assert.deepEqual((await r.db.all('SELECT grams_delta FROM capacity_stops WHERE order_id=? ORDER BY position', b.id)).map(stop => Number(stop.grams_delta)), [900, -900]);
+  for (const [order, grams] of [[b, 1100], [c, 1200]])
+    assert.deepEqual((await r.db.all('SELECT grams_delta FROM capacity_stops WHERE order_id=? ORDER BY position', order.id)).map(stop => Number(stop.grams_delta)), [grams, -grams]);
+  const runAfterUpgrade = await runOf(r.vehicle.id);
   await r.db.run(migration48); // nothing stale: a rerun changes nothing
-  assert.equal((await reservedOf(b.id)).runRevision, upgradedRun, 'a rerun with nothing stale re-issues nothing');
-  await stale(20000);
+  assert.equal(await runOf(r.vehicle.id), runAfterUpgrade, 'a rerun with nothing stale re-issues nothing');
+  await stale(b, 20000);
   await assert.rejects(r.db.run(migration48), { code: '23514', message: new RegExp(`migration 48: paused order ${b.id} cannot re-issue`) },
     'a stale certificate that no longer fits fails the upgrade');
-  assert.equal((await reservedOf(b.id)).grams, 900, 'the failed upgrade rolled back');
+  assert.equal((await reservedOf(b.id)).grams, 1100, 'the failed upgrade rolled back');
+  await stale(b, 4600); await stale(c, 4600); // each fits alone; with each other and the 1 kg in transit they exceed the 10 kg vehicle
+  await assert.rejects(r.db.run(migration48), { code: '23514', message: /migration 48: paused order \d+ cannot re-issue .*shared physical capacity exceeded/ },
+    'stale certificates that fit only one at a time fail the upgrade on the combined vehicle');
+  assert.deepEqual([(await reservedOf(b.id)).grams, (await reservedOf(c.id)).grams], [1100, 1200], 'and roll back');
   assert.ok(await r.db.one(`SELECT 1 AS ok FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
     WHERE t.tgname='wp12_order_rewind_guard' AND c.relnamespace=current_schema()::regnamespace`), 'and kept the installed guards');
   console.log('WP12 resource-scope: paused revisions re-issue the active certificate, fit-gated across the vehicle, immutable otherwise passed');

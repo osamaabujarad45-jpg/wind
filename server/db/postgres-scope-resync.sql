@@ -34,11 +34,13 @@
 -- After acceptance a reservation and its stops are inserted only by the
 -- one-time inspection of legacy custody, and only as that inspection writes
 -- them: the measured certificate just recorded, on the captain's linked
--- vehicle at its live revisions. A certificate becomes mutable only while its
--- order is pre-assignment, so an order never returns there once its load is in
--- custody or settled: a release or a block requeue moves an assigned or
+-- vehicle at its live revisions; a measurement inserted on active custody
+-- commits only with that reservation. A certificate becomes mutable only while
+-- its order is pre-assignment, so an order never returns there once its load is
+-- in custody or settled: a release or a block requeue moves an assigned or
 -- at_pickup order back to searching without its driver, a resolved pickup scope
--- mismatch resumes at at_pickup, and every other rewind is refused.
+-- mismatch (a pause that starts only at pickup) resumes at at_pickup, and every
+-- other rewind is refused.
 -- Deferred constraint triggers check at commit every non-searching order
 -- (active or terminal) whose reservation, stops or declared scope changed in
 -- the transaction, and every inspected legacy reservation: it has exactly its
@@ -157,24 +159,33 @@ END $$;
 -- holding one returns there (or to a pre-pickup state) from custody or a
 -- terminal state. The canonical rewinds stay: a captain release or an admin
 -- block requeue (assigned or at_pickup back to searching, without its driver),
--- and a resolved pickup scope mismatch (on_hold back to at_pickup). Getting
+-- and a resolved pickup scope mismatch (on_hold back to at_pickup). That resume
+-- is a way back to pre-pickup, so the pause it resumes starts only at pickup:
+-- no order in custody (or held for another reason) becomes a scope mismatch, and
+-- custody can never reach at_pickup or searching by chaining the two. Getting
 -- from searching back to an active state is an assignment, which
 -- wp05_assignment_guard checks against the certificate in full.
 CREATE OR REPLACE FUNCTION wp12_order_rewind_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF (NEW.status IN ('requested','searching','assigned','at_pickup') AND OLD.status NOT IN ('requested','searching','assigned','at_pickup')
-      AND NOT (OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch' AND NEW.status='at_pickup'))
-    OR (NEW.status IN ('requested','searching') AND OLD.status IN ('assigned','at_pickup') AND NEW.driver_id IS NOT NULL) THEN
-    IF EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
-      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id) THEN
-      RAISE EXCEPTION 'an order holding a physical certificate cannot return to %', NEW.status USING ERRCODE='23514';
-    END IF;
+  IF ((NEW.status IN ('requested','searching','assigned','at_pickup') AND OLD.status NOT IN ('requested','searching','assigned','at_pickup')
+        AND NOT (OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch' AND NEW.status='at_pickup'))
+      OR (NEW.status IN ('requested','searching') AND OLD.status IN ('assigned','at_pickup') AND NEW.driver_id IS NOT NULL))
+    AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
+    RAISE EXCEPTION 'an order holding a physical certificate cannot return to %', NEW.status USING ERRCODE='23514';
+  END IF;
+  IF NEW.status='on_hold' AND NEW.exception_reason IS NOT DISTINCT FROM 'scope_mismatch' AND OLD.status<>'at_pickup'
+    AND NOT (OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch')
+    AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
+    RAISE EXCEPTION 'a scope mismatch pause starts only at pickup' USING ERRCODE='23514';
   END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS wp12_order_rewind_guard ON orders;
-CREATE TRIGGER wp12_order_rewind_guard BEFORE UPDATE OF status ON orders FOR EACH ROW
-  WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION wp12_order_rewind_guard();
+CREATE TRIGGER wp12_order_rewind_guard BEFORE UPDATE OF status, exception_reason ON orders FOR EACH ROW
+  WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.exception_reason IS DISTINCT FROM NEW.exception_reason)
+  EXECUTE FUNCTION wp12_order_rewind_guard();
 
 CREATE OR REPLACE FUNCTION wp12_reservation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE o orders%ROWTYPE; live_run BIGINT; order_status TEXT; link driver_eligibility%ROWTYPE; q order_requirements%ROWTYPE;
@@ -231,7 +242,10 @@ BEGIN
       WHERE dv.vehicle_id=OLD.vehicle_id AND u.status IN ('assigned','at_pickup','in_transit','on_hold','returning') AND c.order_id IS NULL) THEN
       RAISE EXCEPTION 'unknown load cannot join measured vehicle' USING ERRCODE='23514';
     END IF;
-    PERFORM wp12_assert_declared_certificate(NEW);
+    -- The upgrade batch (wind.scope_resync_batch) re-issues every stale paused order on a vehicle before any is
+    -- canonical, so it skips only the shared fit here; it checks the final combined state itself, and the deferred
+    -- check below does again at commit, so the setting relaxes nothing that can commit.
+    PERFORM wp12_assert_declared_certificate(NEW, current_setting('wind.scope_resync_batch', true) IS DISTINCT FROM 'on');
     RETURN NEW;
   END IF;
   IF TG_OP='UPDATE' AND NEW.order_id IS DISTINCT FROM OLD.order_id THEN
@@ -429,6 +443,27 @@ CREATE CONSTRAINT TRIGGER wp12_reservation_stops_consistent AFTER UPDATE ON capa
 DROP TRIGGER IF EXISTS wp12_inspected_reservation_consistent ON capacity_reservations;
 CREATE CONSTRAINT TRIGGER wp12_inspected_reservation_consistent AFTER INSERT ON capacity_reservations
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.evidence_kind='legacy_inspection') EXECUTE FUNCTION wp12_certificate_stops_check();
+-- A measured certificate inserted on an active order is the legacy inspection's, and commits only with the
+-- reservation the inspection derives from it (whose stops the trigger above checks). A measurement left alone on
+-- active custody could never be replaced (an active measured certificate is immutable), so it would block the real
+-- inspection for good.
+CREATE OR REPLACE FUNCTION wp12_inspected_requirements_check() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE order_status TEXT; r capacity_reservations%ROWTYPE; q order_requirements%ROWTYPE;
+BEGIN
+  SELECT status INTO order_status FROM orders WHERE id=NEW.order_id;
+  IF order_status IS NULL OR order_status NOT IN ('assigned','at_pickup','in_transit','on_hold','returning') THEN RETURN NULL; END IF;
+  SELECT * INTO q FROM order_requirements WHERE order_id=NEW.order_id;
+  SELECT * INTO r FROM capacity_reservations WHERE order_id=NEW.order_id;
+  IF q.order_id IS NULL OR r.order_id IS NULL OR r.evidence_kind IS DISTINCT FROM 'legacy_inspection'
+    OR r.requirements_revision IS DISTINCT FROM q.revision
+    OR (r.grams,r.cm3,r.pieces,r.seats) IS DISTINCT FROM (q.grams,q.cm3,q.pieces,q.seats) THEN
+    RAISE EXCEPTION 'an active measured certificate commits only with its inspected reservation' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS wp12_inspected_requirements_consistent ON order_requirements;
+CREATE CONSTRAINT TRIGGER wp12_inspected_requirements_consistent AFTER INSERT ON order_requirements
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_inspected_requirements_check();
 DROP TRIGGER IF EXISTS wp12_stops_reservation_consistent ON capacity_stops;
 CREATE CONSTRAINT TRIGGER wp12_stops_reservation_consistent AFTER UPDATE ON capacity_stops
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
@@ -489,19 +524,23 @@ REVOKE ALL ON FUNCTION wp12_resync_declared_certificate(BIGINT) FROM PUBLIC;
 
 -- Upgrade preflight: before this migration a paused declared order could
 -- revise its declaration without moving its certificate. Re-issue each such
--- certificate now, through the same function and guards; one that no longer
--- fits its vehicle fails the migration and names the order, so the upgrade
--- never leaves a certificate that the next acceptance on that vehicle would
--- trip over.
+-- certificate now, through the same function and guards. Several paused orders
+-- on one vehicle may all be stale, and none is canonical until all are
+-- re-issued, so the batch re-issues them all (each checked on its own), then
+-- checks every re-issued certificate beside the final state of its vehicle; the
+-- deferred checks repeat that at commit. One that no longer fits fails the
+-- migration and names the order, so the upgrade never leaves a certificate that
+-- the next acceptance on that vehicle would trip over.
 DO $$
-DECLARE stale RECORD;
+DECLARE stale RECORD; reissued BIGINT[] := '{}'; target BIGINT; r capacity_reservations%ROWTYPE;
 BEGIN
+  PERFORM set_config('wind.scope_resync_batch', 'on', true);
   FOR stale IN SELECT o.id FROM orders o
-    JOIN capacity_reservations r ON r.order_id=o.id AND r.driver_id=o.driver_id
+    JOIN capacity_reservations c ON c.order_id=o.id AND c.driver_id=o.driver_id
     JOIN order_declared_scope s ON s.order_id=o.id
     WHERE o.status='on_hold' AND o.exception_reason='scope_mismatch'
       AND NOT EXISTS(SELECT 1 FROM order_requirements q WHERE q.order_id=o.id)
-      AND r.requirements_revision<s.revision
+      AND c.requirements_revision<s.revision
     ORDER BY o.id
   LOOP
     BEGIN
@@ -509,6 +548,17 @@ BEGIN
     EXCEPTION WHEN check_violation THEN
       RAISE EXCEPTION 'migration 48: paused order % cannot re-issue its declared certificate (%); resolve its scope mismatch, then restart',
         stale.id, SQLERRM USING ERRCODE='23514';
+    END;
+    reissued := reissued || stale.id;
+  END LOOP;
+  PERFORM set_config('wind.scope_resync_batch', '', true);
+  FOREACH target IN ARRAY reissued LOOP
+    SELECT * INTO r FROM capacity_reservations WHERE order_id=target;
+    BEGIN
+      PERFORM wp12_assert_declared_certificate(r, true);
+    EXCEPTION WHEN check_violation THEN
+      RAISE EXCEPTION 'migration 48: paused order % cannot re-issue its declared certificate (%); resolve its scope mismatch, then restart',
+        target, SQLERRM USING ERRCODE='23514';
     END;
   END LOOP;
 END $$;

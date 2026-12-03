@@ -31,6 +31,13 @@ try {
   await assert.rejects(db.run(`INSERT INTO capacity_stops(order_id,position,kind,not_before,not_after,service_seconds,grams_delta,cm3_delta,pieces_delta)
     VALUES(?,0,'pickup',0,1,0,1,1,1)`,legacy.id),{code:'23514',message:/active capacity stop is immutable/},'active custody gains no stop without its inspected reservation');
   assert.equal((await db.one('SELECT count(*) n FROM capacity_stops WHERE order_id=?',legacy.id)).n,0);
+  // A measurement alone on active custody cannot commit: it could never be replaced, so the real inspection would stay blocked.
+  await assert.rejects(db.run(`INSERT INTO order_requirements(order_id,grams,cm3,pieces,seats,items,equipment,rotation_policy,route,route_seconds,service_seconds,
+      pickup_after,pickup_before,dropoff_before,reviewer_id,evidence_ref,reason,created_at)
+    VALUES(?,1,1,1,0,'[{"count":1,"gramsEach":1,"lengthMm":1,"widthMm":1,"heightMm":1}]'::jsonb,'[]'::jsonb,'fixed_axes_no_stacking',
+      ST_SetSRID(ST_GeomFromText('LINESTRING(35.19 31.9,35.26 32.22)'),4326),600,0,0,1,2,?,'synthetic:partial','Synthetic partial inspection',0)`,legacy.id,f.admin.user.id),
+  {code:'23514',message:/commits only with its inspected reservation/},'a standalone measurement on active custody rolls back at commit');
+  assert.ok(!(await db.one('SELECT order_id FROM order_requirements WHERE order_id=?',legacy.id)),'no measurement was left to block the inspection below');
   // Inspect retained over-capacity custody in place. Never shrink/drop it to make a constraint pass.
   await f.assess(legacy,{items:[{count:1,gramsEach:11000,lengthMm:100,widthMm:100,heightMm:100}]});
   assert.equal((await db.one('SELECT grams,evidence_kind FROM capacity_reservations WHERE order_id=?',legacy.id)).grams,11000);
