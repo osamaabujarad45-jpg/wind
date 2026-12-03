@@ -206,5 +206,28 @@ check('DOT-R5: portrait scrollHeader sheet holds collapsed peek when snapped ope
   assert.equal(peeks.at(-1), 282, 'collapsing restores the collapsed peek inset');
 });
 
+check('DOT-R5: rotating an open side sheet to portrait reports the bottom sheet peek', () => {
+  const dims = { width: 800, height: 360 }; // landscape phone: a side sheet
+  const view = renderer('map-sheet.tsx', false, dims);
+  const peeks = [];
+  const props = { header: 'summary', children: 'body', scrollHeader: true, open: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
+  let tree = view.render(view.exports.MapSheet, props);
+  layout(find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end'), 360);
+  layout(children(children(find(tree, node => node.type === 'Animated.View'))[0])[1], 120);
+  view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 0, 'an open side sheet leaves the map unframed at the bottom');
+
+  Object.assign(dims, { width: 390, height: 580 }); // rotated to portrait, sheet still open
+  tree = view.render(view.exports.MapSheet, props);
+  layout(find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end'), 580);
+  view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 48 + 120, 'the open portrait sheet reports its bottom footprint instead of keeping 0');
+  const count = peeks.length;
+  tree = view.render(view.exports.MapSheet, props);
+  layout(children(children(find(tree, node => node.type === 'Animated.View'))[0])[1], 100);
+  view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.length, count, 'once reported, the open portrait sheet holds that peek (no bogus smaller inset)');
+});
+
 if (failures.length) throw new Error(`${failures.length} booking map-sheet regression(s): ${failures.join(', ')}`);
 console.log('Booking map-sheet regressions passed');

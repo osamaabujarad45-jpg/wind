@@ -67,15 +67,16 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   useEffect(() => { if (measured) settleRef.current(open); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of state animates
   const onPeekRef = useRef(onPeek);
   useEffect(() => { onPeekRef.current = onPeek; });
-  const reportedPeek = useRef(false);
+  const reportedSide = useRef<boolean | null>(null); // the layout of the last report; null before the first
   // DOT-R5 sheet framing policy: report the collapsed footprint while closed (or 0 in side mode).
   // Expanding a portrait sheet covers ~86% of the screen (and with scrollHeader shrinks headerLimit 0.65 -> 0.36),
   // so intentionally hold the collapsed peek while open instead of emitting a bogus smaller inset or squeezing
   // markers into a thin top slit; collapsing restores the exact collapsed peek without moving a panned camera.
+  // A rotation between side and bottom layouts always reports, so an open bottom sheet never keeps the side sheet's 0.
   useEffect(() => {
     if (!measured) return;
-    if (side || !open || !reportedPeek.current) {
-      reportedPeek.current = true;
+    if (side || !open || reportedSide.current !== side) {
+      reportedSide.current = side;
       onPeekRef.current?.(side ? 0 : peek);
     }
   }, [measured, open, peek, side]);
