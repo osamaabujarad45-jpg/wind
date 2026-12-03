@@ -47,7 +47,7 @@ for (const enter of ['openPin', 'town']) {
     city: () => ({ latitude: 31.9, longitude: 35.2 }), isServiceStop,
     setError(value) { assert.equal(value, 'Place unavailable'); }, c: { placeUnavailable: 'Place unavailable' },
     setLocating: value => { loading = value; }, setLocationError() {}, setPinFor() {}, setPinNote() {}, setPinTools() {},
-    setPinCenter() {}, setPinPoint() {}, setPinLabel() {}, setStep: value => steps.push(value),
+    setPinCenter() {}, setPinPoint() {}, setPinLabel() {}, setPinMoving() {}, setStep: value => steps.push(value),
     setHere() {}, rememberHere: async () => {}, setPickupNote() {}, setField() {}, adoptFix() { adopted++; },
   };
   runInNewContext(locate + manual + '\nglobalThis.locate = locate; globalThis.openPin = openPin; globalThis.applyPlace = applyPlace;', pin);

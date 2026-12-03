@@ -39,7 +39,7 @@ state.eta = '10 min';
 assert.equal(context.fit().left, 90, 'an ETA without stop names still needs room');
 for (const selector of ['#pin {', '#pin-base {']) {
   const css = segment(selector, '\n');
-  assert.ok(css.includes('var(--inset-left) - var(--inset-right)'), 'the pin uses both horizontal insets');
+  assert.ok(css.includes('var(--pin-left) - var(--pin-right)'), 'the pin uses both horizontal sides of the applied padding');
 }
 assert.ok(page.includes("recenter.style.left = 'calc(var(--inset-left) + 10px)'"));
 assert.ok(page.includes("map.on('click',"), 'a map tap is a non-drag way to move the pin');
@@ -205,12 +205,12 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
 {
   const refit = page.slice(page.indexOf('if (refit_ && free()) {'), page.indexOf('draw(refit_ ||'));
   assert.match(refit, /else if \(gesture \|\| map\.isMoving\(\)\) padLater = true;\s*else padTo\(freePadding\(\)\);/, 'padding never lands during a gesture');
-  assert.match(refit, /\(pinning\(\) && !pinDragged && state\.center\) \|\| update\.center\) \{ padLater = false; map\.setPadding/, 'an untouched pin or a new centre jumps with its padding');
+  assert.match(refit, /\(pinning\(\) && !pinDragged && state\.center\) \|\| update\.center\) \{ padLater = false; map\.setPadding\(freePadding\(\)\); pinAt\(freePadding\(\)\);/, 'an untouched pin or a new centre jumps, and the drawn pin snaps with it');
   const block = segment('let gesture = false, padLater = false;', 'const pinEl =');
   const handlers = {}, calls = [];
   let padding = { top: 0, bottom: 300, left: 0, right: 0 };
   const ctx = {
-    still: () => false, announcedReady: true, free: () => true, freePadding: () => ({ top: 60, bottom: 188, left: 0, right: 0 }),
+    still: () => false, announcedReady: true, free: () => true, pinAt: (p, ease) => calls.push(['pin', p, !!ease]), freePadding: () => ({ top: 60, bottom: 188, left: 0, right: 0 }),
     map: { on: (name, fn) => { (handlers[name] ??= []).push(fn); }, getPadding: () => padding,
       setPadding: p => { calls.push(['set', p]); padding = p; }, easeTo: o => { calls.push(['ease', o.padding, o.duration]); } },
   };
@@ -221,13 +221,20 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   fire('movestart', { originalEvent: {} });
   assert.equal(ctx.flag().gesture, true, 'a user movestart opens a gesture');
   fire('moveend');
-  assert.deepEqual(calls.at(-1), ['ease', { top: 60, bottom: 188, left: 0, right: 0 }, 240], 'the wanted padding eases in when the finger lifts');
+  assert.deepEqual(calls.slice(-2), [['ease', { top: 60, bottom: 188, left: 0, right: 0 }, 240], ['pin', { top: 60, bottom: 188, left: 0, right: 0 }, true]],
+    'the wanted padding eases in when the finger lifts, and the drawn pin eases with it (not before)');
   assert.equal(ctx.flag().gesture, false);
   calls.length = 0; padding = { top: 60, bottom: 188, left: 0, right: 0 };
   fire('movestart', { originalEvent: {} }); fire('moveend');
   assert.equal(calls.length, 0, 'padding that already matches is left alone');
   ctx.still = () => true; padding = { top: 0, bottom: 0, left: 0, right: 0 }; ctx.later(); fire('moveend');
-  assert.deepEqual(calls.at(-1)[0], 'set', 'reduced motion sets padding without an ease');
+  assert.deepEqual(calls.slice(-2).map(c => c[0]), ['set', 'pin'], 'reduced motion sets padding without an ease');
+  assert.equal(calls.at(-1)[2], false, 'and the drawn pin snaps');
+  // The pin's CSS position is set only where the padding is applied; insets alone (chrome, recenter) never move it.
+  const wind = segment('window.wind = update => {', 'function centerPin(');
+  assert.match(wind, /insetCss\(\); if \(!ready\) pinAt\(freePadding\(\)\);/, 'before the map is ready the pin takes the insets directly');
+  assert.doesNotMatch(segment('const insetCss = () => {', '};'), /--pin-/, 'insetCss never moves the pin');
+  assert.match(page, /html\.pin-snap #pin \{ transition: transform \.16s ease-out; \}/, 'a snapped padding snaps the pin');
   assert.match(page, /#pin \{[^}]*transition: transform \.16s ease-out, top \.24s/, 'the drawn pin follows the eased padding');
   assert.match(page, /#pin, #pin-base \{ transition: none; \}/, 'reduced motion: the pin jumps');
 }

@@ -17,8 +17,10 @@ assert.match(home, /\{ bottom: \(side \? 0 : peek\) \+ \(rtl \? 12 : 44\) \}/,
   'Home locate button lifts above OSM (i) attribution in LTR portrait and landscape');
 assert.match(home, /search: \{[^}]*paddingVertical: 10/,
   'Home "Where to?" pill gives Arabic descenders/hamzas vertical breathing room');
-assert.match(home, /const strips = primary \? \[primary, \.\.\.otherActive\]\.slice\(0, stripCount\) : \[\];/,
+assert.match(home, /const strips = active\.slice\(0, stripCount\);/,
   'Home leads the peek with up to two live strips, most urgent first (P-HomeActive)');
+assert.match(home, /\.sort\(\(a, b\) => urgency\(b\) - urgency\(a\) \|\| liveRide\(b\) - liveRide\(a\)\)/,
+  'attention before live before waiting; among equals a live ride leads');
 assert.match(home, /\{more > 0 && <Press accessibilityRole="link" accessibilityLabel=\{moreLabel\} onPress=\{\(\) => router\.push\('\/orders'\)\}/,
   'Home sends the remaining live orders to Orders with a labelled link');
 assert.match(home, /more: \{ minHeight: 44,/,

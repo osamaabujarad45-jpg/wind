@@ -39,6 +39,7 @@ import {
   Appear, Avatar, Badge, BoundedFooter, Button, Card, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
+import { CodeCells } from '../../wind-kit';
 
 const DONE = ZoomIn.duration(300);
 const steps = statusFlow.slice(1); // assigned → completed
@@ -803,8 +804,9 @@ function OrderDetail({ me }: { me: Me | null }) {
     {finding && !accept && <View style={{ gap: 8, paddingBottom: 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
       <Row gap={10}>
         {isCustomer && <Radar color={palette.forest} size={40}><Ionicons name="hourglass-outline" size={18} color={palette.forest} /></Radar>}
-        <Txt variant="h2" header style={{ flex: 1 }}>{isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted'
-          ? `${c.findingTitle} · ${fill(c.minutesShort, { m: searchMinutes })}` : c.findingTitle}</Txt>
+        <Txt variant="h2" header style={{ flex: 1 }}>{c.findingTitle}</Txt>
+        {/* The wait sits beside the state word, its own text, so the title reads the same at every minute. */}
+        {isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted' && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>}
       </Row>
       {/* Addressed to the sender; a driver or admin viewing the same order reads the title only. */}
       {isCustomer && (order.dispatch?.state === 'exhausted' || !!order.scheduledFor && now > order.scheduledFor) && <Txt variant="caption">{order.dispatch?.state === 'exhausted' ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
@@ -1198,11 +1200,7 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
   return <View style={[styles.code, { flexDirection: rtl ? 'row' : 'row-reverse' }]}>
     {selectable ? <Text selectable maxFontSizeMultiplier={maxScale} accessibilityLabel={spoken}
       style={[styles.digitText, { letterSpacing: 5, writingDirection: 'ltr' }]}>{digits}</Text>
-      : <View style={styles.codeDigits} accessible accessibilityLabel={spoken}>
-      {digits.split('').map((digit, i) => <View key={i} style={styles.digit}>
-        <Text maxFontSizeMultiplier={maxScale} style={styles.digitText}>{digit}</Text>
-      </View>)}
-    </View>}
+      : <CodeCells code={digits} label={label} />}
     <View style={styles.codeText}>
       <Txt variant="label">{label}</Txt>
       <Txt variant="caption">{hint}</Txt>
@@ -1228,8 +1226,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   infoRow: { paddingVertical: 8 },
   code: { alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingVertical: 8 },
   codeText: { flexGrow: 1, flexShrink: 1, flexBasis: 140, gap: 2 },
-  codeDigits: { flexDirection: 'row', direction: 'ltr', gap: 4, flexWrap: 'wrap' }, // ltr: a code's digits read left to right in both languages
-  digit: { minWidth: 36, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, borderRadius: 8, backgroundColor: palette.olivePale },
   digitText: { fontSize: 24, lineHeight: 42, fontFamily: headingFont.bold, fontVariant: ['tabular-nums'], color: palette.ink, textAlign: 'center' },
   detail: { paddingVertical: 6, alignItems: 'flex-start', justifyContent: 'space-between' },
   bubble: { maxWidth: '85%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },

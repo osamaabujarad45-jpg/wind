@@ -1,6 +1,6 @@
 # Components
 
-Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked, not yet used by any screen). Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
+Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked; `LiveStrip` (Home) and `CodeCells` (order codes) are in use since 1.1.14, the rest wait for their slices). Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
 
 ## 1. Token additions (`src/theme.ts`)
 
@@ -8,7 +8,7 @@ Everything else is unchanged. Add:
 
 ```ts
 export const sizes = { touchMin: 44, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64,
-  sheetPeek: 176, pinPanel: 196, adminRail: 248, contentMax: 640 } as const;      // controlLg, rowTall, pinPanel are new
+  sheetPeek: 176, pinPanel: 188, adminRail: 248, contentMax: 640 } as const;      // controlLg, rowTall, pinPanel are new
 export const sheet = { peekMax: 0.45, full: 0.92, radius: 24, grip: { width: 36, height: 4, area: 48 }, dim: 'rgba(14,31,25,0.18)' } as const;
 export const motion = {
   press: { scale: 0.97, ms: 120 }, choice: 160, appear: { ms: 240, stagger: 40 },
@@ -70,7 +70,7 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **MapSheet** — props `header`, `footer`, `children`, `open`, `onOpenChange`, `onPeek`, `scrollHeader`, `safeBottom`, `expandedRatio`, `onRefresh`. Peek = grip 48 + header + footer; capped at 45% (header scrolls past that). Full = 92%. A drag never reports padding; release reports once. Open: the map gets an 18% dim that collapses the sheet on tap. Landscape under 520 high: 340 side sheet on the reading end, no dim. Back (Android) collapses an open sheet first.
 
-**Pin panel** — one height (`PIN_PANEL` 196 + text-size growth + safe area). Row 1: ring (pickup) or clay square (destination) + the step's word. Row 2: address `h2` one line + area caption one line, or two skeletons; a 44 px search button at the end. Row 3: the primary (Confirm / Search when outside or map failed). No field, no coordinates text, no second button.
+**Pin panel** — one height (`PIN_PANEL` 188 + text-size growth + safe area). Row 1: ring (pickup) or clay square (destination) + the step's word. Row 2: address `h2` one line + area caption one line, or two skeletons; a 44 px search button at the end. Row 3: the primary (Confirm / Search when outside or map failed). No field, no coordinates text, no second button.
 
 **MapControls** — end corner, 16 from the edge and from the sheet's resting peek; 44 buttons with 8 between; in landscape add the side sheet's width. Children are `IconButton`s (locate, zoom in, zoom out, Recenter, Safety).
 

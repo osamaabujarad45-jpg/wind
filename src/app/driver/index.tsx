@@ -323,7 +323,8 @@ export default function Jobs() {
   // idle captains still open immediately on dispatched/available offers, and compatible parcel/shared offers stay 1-tap reachable.
   const open = consentOpen || (manualOpen ?? (!assigned && !idleOffline && (canBrowse && !jobs && !showPresence || !!jobs?.length)
     || cursors.length > 0 || pagingUnavailable || !!error || !!work.error || !!actionError));
-  const footer = primary || (!open && selected && <Button title={c.jobs} onPress={() => setManualOpen(true)} />);
+  // Offline and idle, the sheet lists no jobs (C-Offline), so there is nothing for a Jobs button to open.
+  const footer = primary || (!open && selected && !idleOffline && <Button title={c.jobs} onPress={() => setManualOpen(true)} />);
   const headingRow = <View style={styles.rule}>
     <CaptainDisclosure icon="trail-sign-outline" label={c.headingTo} value={me?.user.heading ? city(me.user.heading.city)[language] : c.headingAny}
       expanded={headingOpen} onPress={() => { setHeadingOpen(value => !value); setManualOpen(true); }} />

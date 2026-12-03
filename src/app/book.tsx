@@ -319,7 +319,7 @@ function BookForm() {
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
     const start = shared ?? chosen ?? here ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
     const at = { latitude: start.latitude, longitude: start.longitude };
-    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setLocationError(''); setStep('pin');
+    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
   const pinLine = pinCaption(pinLabel, pinNote, language);
@@ -804,7 +804,9 @@ function BookForm() {
             {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => { void Linking.openURL(pinWebsite); }} />}
           </View>
           {mapFailed ? <Txt variant="caption">{c.pinUnavailable}</Txt>
-            : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot} />}
+            : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
+              // The skeleton above is the visible reason; focusing the dimmed button says it too, without a second line on screen.
+              hint={locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea : undefined} />}
         </ScrollView>
         <View style={[styles.pinFooter, { flexDirection: row }]}>
           <View style={{ flex: 1 }}>

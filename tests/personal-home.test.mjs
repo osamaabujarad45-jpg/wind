@@ -125,7 +125,7 @@ test('Personal home only shows enabled lines and sends freight through Send', as
   assert.ok(labels(tree).includes('Roads'), 'the Roads button has the visible label in its accessible name');
 });
 
-test('Personal home puts a live ride first, then orders that need the customer', async () => {
+test('Personal home leads with the order that needs the customer, then a live ride before other live work', async () => {
   const trip = { pickupCity: 'ramallah', dropoffCity: 'nablus' };
   const parcel = { ...trip, id: 3, service: 'parcel', status: 'assigned' };
   const shop = { ...trip, id: 2, service: 'shop', status: 'requested', shop: { state: 'awaiting_approval' } };
@@ -136,7 +136,7 @@ test('Personal home puts a live ride first, then orders that need the customer',
   const moreLink = tree => nodes(tree).find(n => n.props.accessibilityRole === 'link' && /Other current orders|طلبات جارية أخرى/.test(n.props.accessibilityLabel ?? ''));
   const h = harness({ orders: [later, search, parcel, shop, ride] });
   const first = await h.render(home);
-  assert.deepEqual(stripIds(first), [1, 2], 'two live strips lead: the ride, then the order waiting on the customer');
+  assert.deepEqual(stripIds(first), [2, 1], 'two live strips lead: the timed consent, then the live ride (not the assigned parcel)');
   assert.deepEqual(visibleOrderIds(first), [], 'no full order card competes with the strips');
   const more = moreLink(first);
   assert.ok(more, 'the rest are one link away');

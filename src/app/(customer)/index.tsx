@@ -22,7 +22,9 @@ import { LiveStrip } from '../../wind-kit';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
+// Attention before live before waiting (P-HomeActive); among equals a live ride leads, so the map can follow its car.
 const urgency = (order: Order) => order.shop?.state === 'awaiting_approval' ? 3 : currentRank(order);
+const liveRide = (order: Order) => order.service === 'ride' && activeStatuses.includes(order.status) ? 1 : 0;
 const book = (service: Service, place?: { saved: string } | { again: string; keep: 'dropoff' }) =>
   router.push({ pathname: '/book', params: { service, pick: 'to', ...place } });
 const bookNearby = (service: Service, hit: EnrichedMapHit) => {
@@ -39,9 +41,8 @@ export default function Home() {
   const { height, fontScale } = useWindowDimensions();
   const { data, error, reload } = useApi<Order[]>('/orders', 10_000);
   const orders = data ?? [];
-  const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a));
-  const primary = active.find(o => o.service === 'ride' && activeStatuses.includes(o.status)) ?? active[0];
-  const otherActive = active.filter(o => o !== primary);
+  const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a) || liveRide(b) - liveRide(a));
+  const primary = active[0];
   const first = isolate(me?.user.name.split(' ')[0] ?? '');
   const updates = useProfileUpdates();
 
@@ -144,7 +145,7 @@ export default function Home() {
 
   // P-HomeActive (G3): up to two live strips at the top of the peek, most urgent first, then a link to the rest in Orders.
   const stripCount = height < 660 || fontScale > wrapAbove ? 1 : 2;
-  const strips = primary ? [primary, ...otherActive].slice(0, stripCount) : [];
+  const strips = active.slice(0, stripCount);
   const more = active.length - strips.length;
   const moreLabel = fill(c.personalMoreActive, { n: more });
   const services = choice && <View accessibilityRole="radiogroup" accessibilityLabel={c.personalServices} style={styles.services}>

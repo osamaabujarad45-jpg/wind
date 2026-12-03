@@ -133,18 +133,19 @@ const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bo
 assert.ok(!bookLf.includes('async function movePinTo('), 'the pin has no coordinates field of its own');
 const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.indexOf('  const pinServed ='));
 {
-  let label = pharmacy, movedTo = null, step = 'search';
+  let label = pharmacy, movedTo = null, step = 'search', moving = true;
   const ctx = {
     locationRequest: { current: null }, pickupTouched: { current: false }, setLocating() {},
     pickupChosen: false, pickupPoint: null, dropoffChosen: false, dropoffPoint: null, here: null, previewFrom: null,
     city: () => ({ latitude: 31.9, longitude: 35.2 }), pickupCity: 'ramallah', dropoffCity: 'ramallah',
-    setPinFor() {}, setPinNote() {}, setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; },
+    setPinFor() {}, setPinNote() {}, setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving(v) { moving = v; },
     setLocationError() {}, setStep(v) { step = v; },
   };
   runInNewContext(openPinSrc.replace(/\(which: TripField, shared\?: Point\)/, '(which, shared)') + '\nglobalThis.openPin = openPin;', ctx);
   ctx.openPin('dropoff', { latitude: 31.9045, longitude: 35.2041 });
   assert.deepEqual({ ...movedTo }, { latitude: 31.9045, longitude: 35.2041 }, 'a shared point opens the pin there');
   assert.equal(label, null, 'opening the pin clears the previous place label immediately');
+  assert.equal(moving, false, 'a drag left unfinished on an earlier pin never disables this one');
   assert.equal(step, 'pin');
 }
 console.log('Place search: map hits, Arabic/English matching, empty/offline/outside feedback and pin safety passed');

@@ -17,7 +17,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### P-HomeActive · Home with live orders
 - Same as P-Home, plus up to two `LiveStrip`s at the top of the peek, most urgent first (attention before live before waiting), then "N more current orders" (text link to Orders), then the tabs and pill. The map shows the live car of the first strip if it is a ride.
 - **Inventory:** the large order card (route, service, amber sentence, date, code, price) → `LiveStrip`: state word + one number in the title, who · plate · where in one caption; the code and price live on the order screen.
-- **New strings:** `homeMoreOrders` "{n} more current orders" / "{n} طلبات حالية أخرى".
+- **Strings:** the link reuses `personalMoreActive` "Other current orders ({n})" / "طلبات جارية أخرى ({n})"; no new key.
 
 ### P-Search · Where to? — `src/trip-search.tsx`
 - **Job:** pick the place. **Hero:** the focused field. **Primary:** none (a row is the action).

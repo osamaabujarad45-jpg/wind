@@ -344,7 +344,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
     const header = screen.slice(screen.indexOf('<MapSheet open={sheetShown}'), screen.indexOf('footer={accept && dockAccept ?'));
     assert.ok(header.includes('{codeAtDoor && <View>{codes}</View>}') && header.includes('<OrderCode digits={boardingPin}'), 'the handover and boarding codes stay visible in a closed sheet when needed');
     const code = screen.slice(screen.indexOf('function OrderCode'), screen.indexOf('const useStyles', screen.indexOf('function OrderCode')));
-    assert.ok(code.includes('digits.split(') && code.indexOf('{digit}</Text>') < code.indexOf('{hint}</Txt>'), 'the digits precede long instructions');
+    assert.ok(code.includes('<CodeCells code={digits}') && code.indexOf('<CodeCells code={digits}') < code.indexOf('{hint}</Txt>'), 'the digits precede long instructions');
     assert.ok(screen.includes('footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter>') &&
       screen.includes('const body = <>\n    {!dockAccept && accept}') && screen.includes('const sheetShown = sheetOpen ?? (!!accept && !dockAccept'),
       'a captain sees the money and Accept: docked, or leading a sheet that opens itself on a short upright window');
