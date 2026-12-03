@@ -184,6 +184,39 @@ try {
     INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(${h.admin.user.id},${second.id},'SCOPE_RESOLVED','{"action":"support_exception"}',1);
     UPDATE orders SET status='in_transit' WHERE id=${second.id};
   END $$`), { code: '23514', message: /resumes only at pickup/ }, 'a scope mismatch pause cannot chain through at_pickup to in_transit in one transaction');
+  // Flushing deferred constraints mid-transaction (including with a savepoint-inserted SCOPE_RESOLVED) still refuses
+  // moving out of at_pickup in the same transaction, and SCOPE_RESOLVED cannot be pre-seeded while still paused.
+  await assert.rejects(h.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'SCOPE_RESOLVED','{}',1)",
+    h.admin.user.id, second.id), { code: '23514', message: /requires an order resumed at pickup/ },
+  'SCOPE_RESOLVED cannot be pre-seeded while the order is still paused');
+  for (const withSavepoint of [false, true]) {
+    const flushTx = await h.db.pool.connect();
+    try {
+      await flushTx.query('BEGIN');
+      await flushTx.query("UPDATE orders SET status='at_pickup',exception_reason=NULL WHERE id=$1", [second.id]);
+      if (withSavepoint) await flushTx.query('SAVEPOINT sp_resolve');
+      await flushTx.query("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES($1,$2,'SCOPE_RESOLVED','{\"action\":\"support_exception\"}',1)",
+        [h.admin.user.id, second.id]);
+      if (withSavepoint) await flushTx.query('RELEASE SAVEPOINT sp_resolve');
+      await flushTx.query('SET CONSTRAINTS ALL IMMEDIATE');
+      await assert.rejects(flushTx.query("UPDATE orders SET status='in_transit' WHERE id=$1", [second.id]),
+        { code: '23514', message: /resumes only at pickup/ },
+        `SET CONSTRAINTS ALL IMMEDIATE${withSavepoint ? ' + SAVEPOINT' : ''} cannot unlock same-transaction transit`);
+    } finally { await flushTx.query('ROLLBACK').catch(() => {}); flushTx.release(); }
+  }
+  const spRollbackTx = await h.db.pool.connect();
+  try {
+    await spRollbackTx.query('BEGIN');
+    await spRollbackTx.query("UPDATE orders SET status='at_pickup',exception_reason=NULL WHERE id=$1", [second.id]);
+    await spRollbackTx.query('SAVEPOINT sp_flush');
+    await spRollbackTx.query("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES($1,$2,'SCOPE_RESOLVED','{\"action\":\"support_exception\"}',1)",
+      [h.admin.user.id, second.id]);
+    await spRollbackTx.query('SET CONSTRAINTS ALL IMMEDIATE');
+    await spRollbackTx.query('ROLLBACK TO SAVEPOINT sp_flush');
+    await assert.rejects(spRollbackTx.query('COMMIT'),
+      { code: '23514', message: /resumes only after a scope resolution/ },
+      'rolling back a savepoint that flushed SCOPE_RESOLVED still blocks resume at commit');
+  } finally { await spRollbackTx.query('ROLLBACK').catch(() => {}); spRollbackTx.release(); }
   const pausedTx = await h.db.pool.connect();
   try {
     await pausedTx.query('BEGIN');
@@ -199,6 +232,19 @@ try {
   assert.equal((await h.call(`/orders/${second.id}/scope/resolve`, { token: h.d1.token, body: { action: 'support', reason: 'Synthetic support exception' }, expect: 403 })).error, 'forbidden');
   assert.equal((await h.call(`/orders/${second.id}/scope/resolve`, { token: h.admin.token, body: { action: 'support', reason: 'Synthetic support exception' } })).resolution, 'support_exception');
   assert.equal((await h.call(`/orders/${second.id}`, { token: h.customer.token })).status, 'at_pickup');
+  // After a legitimate resolution, direct SQL cannot enter a repeat scope_mismatch pause without a fresh PICKUP_SCOPE_MISMATCH
+  // event (so the old SCOPE_RESOLVED cannot unlock a repeat pause), cannot forge a spurious SCOPE_RESOLVED at pickup without
+  // an unresolved mismatch, and scope-pause audit rows stay append-only.
+  await assert.rejects(h.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'SCOPE_RESOLVED','{}',1)",
+    h.admin.user.id, second.id), { code: '23514', message: /requires an order resumed at pickup/ },
+  'a spurious SCOPE_RESOLVED cannot be inserted at pickup without an unresolved mismatch');
+  await assert.rejects(h.db.run("UPDATE orders SET status='on_hold',exception_reason='scope_mismatch' WHERE id=?", second.id),
+    { code: '23514', message: /requires a pickup mismatch event/ },
+    'a repeat scope_mismatch pause without a fresh PICKUP_SCOPE_MISMATCH event cannot commit');
+  await assert.rejects(h.db.run("DELETE FROM security_events WHERE order_id=? AND action='PICKUP_SCOPE_MISMATCH'", second.id),
+    { code: '23514', message: /append-only/ }, 'PICKUP_SCOPE_MISMATCH audit rows cannot be deleted');
+  await assert.rejects(h.db.run("UPDATE security_events SET action='OTHER' WHERE order_id=? AND action='SCOPE_RESOLVED'", second.id),
+    { code: '23514', message: /append-only/ }, 'SCOPE_RESOLVED audit rows cannot be updated');
   await completeOrder(h, second);
   const third = await h.book({ declaredScope: parcelScope(h, { itemCount: 1, massGrams: 1000 }) });
   await approachDeclared(h, third); await accept(h, h.d1.token, third, 1); await advance(h, h.d1.token, third.id, 'assigned');
@@ -781,7 +827,7 @@ try {
   assert.equal(await upgrade, 'upgraded', 'the upgrade completes after the live transaction commits, without a deadlock');
   assert.deepEqual([(await reservedOf(b.id)).grams, (await reservedOf(c.id)).grams], [1350, 1260], 'and re-issues both');
   assert.deepEqual((await r.db.all(`SELECT tgname FROM pg_trigger WHERE tgrelid='orders'::regclass AND tgname LIKE 'wp12%' ORDER BY tgname`))
-    .map(row => row.tgname), ['wp12_order_activation_consistent', 'wp12_order_rewind_guard', 'wp12_scope_pause_resume_consistent'], 'and installs the order guards');
+    .map(row => row.tgname), ['wp12_order_activation_consistent', 'wp12_order_rewind_guard', 'wp12_scope_pause_enter_consistent', 'wp12_scope_pause_resume_consistent'], 'and installs the order guards');
   // The fence's bound decides, not a caller's shorter statement timeout: the upgrade raises its own transaction's to 60 s.
   const caller = await r.db.pool.connect();
   try {
