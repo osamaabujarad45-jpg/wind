@@ -87,15 +87,19 @@ DECLARE v vehicles%ROWTYPE; s order_declared_scope%ROWTYPE; q order_requirements
   e_grams numeric; e_cm3 numeric; e_pieces numeric; e_seats numeric;
   o_grams numeric; o_cm3 numeric; o_pieces numeric; o_seats numeric;
   total_grams numeric; total_volume numeric; total_pieces numeric; total_seats numeric; total_length numeric;
+  order_service TEXT;
 BEGIN
   SELECT * INTO s FROM order_declared_scope WHERE order_id=r.order_id;
   SELECT * INTO v FROM vehicles WHERE id=r.vehicle_id;
+  SELECT service INTO order_service FROM orders WHERE id=r.order_id;
   IF s.order_id IS NULL OR v.id IS NULL THEN
     RAISE EXCEPTION 'declared certificate is not canonical' USING ERRCODE='23514';
   END IF;
   e_grams:=COALESCE(s.mass_grams,0); e_cm3:=COALESCE(s.volume_cm3,0); e_pieces:=COALESCE(s.item_count,1);
   e_seats:=CASE WHEN r.service='freight' THEN COALESCE(s.crew_count,1) ELSE 0 END;
-  IF s.service IS DISTINCT FROM r.service OR r.service='ride' OR r.requirements_revision IS DISTINCT FROM s.revision
+  -- The certificate is the order's own: its service is the order's, as wp05_assignment_guard compares it at acceptance.
+  IF s.service IS DISTINCT FROM r.service OR r.service IS DISTINCT FROM order_service OR r.service='ride'
+    OR r.requirements_revision IS DISTINCT FROM s.revision
     OR (r.grams,r.cm3,r.pieces,r.seats) IS DISTINCT FROM (e_grams,e_cm3,e_pieces,e_seats)
     OR jsonb_typeof(s.equipment)<>'array' OR jsonb_typeof(s.access_constraints)<>'array' OR jsonb_typeof(v.equipment)<>'array'
     OR NOT s.equipment <@ v.equipment OR NOT s.access_constraints <@ v.equipment
@@ -485,6 +489,8 @@ CREATE CONSTRAINT TRIGGER wp12_inspected_reservation_consistent AFTER INSERT ON 
 -- inspection for good. The same holds when the order ends the transaction terminal: a measurement can only be
 -- inserted while the order is pre-assignment or active, so a terminal one at commit was inserted on active custody,
 -- and it commits only beside its inspected reservation (an inspection followed by a cancellation keeps both).
+-- The check cannot see the status at insertion, so a measurement taken while pre-assignment commits on its own, as
+-- the assessment route commits it: measuring and then accepting or cancelling in one transaction fails closed.
 CREATE OR REPLACE FUNCTION wp12_inspected_requirements_check() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE order_status TEXT; r capacity_reservations%ROWTYPE; q order_requirements%ROWTYPE;
 BEGIN

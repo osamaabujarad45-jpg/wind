@@ -194,6 +194,16 @@ try {
   const refusedScope = (await h.call(`/orders/${fourth.id}/scope`, { token: h.customer.token })).declaredScope;
   assert.deepEqual([refusedScope.massGrams, refusedScope.revision], [1000, 1], 'a refused scope change stores no revision');
   assert.equal(Number((await h.db.one('SELECT grams FROM capacity_reservations WHERE order_id=?', fourth.id)).grams), 1000, 'nor touches the reservation');
+  // A re-issue certifies the order's own service. The paused job is its captain's only active work, so relabelling it as
+  // freight passes the driver-commitment guard; its parcel declaration still never becomes that order's certificate (the
+  // next assignment on the vehicle would trip over it).
+  await assert.rejects(h.db.run(`DO $$ BEGIN
+    UPDATE orders SET service='freight' WHERE id=${fourth.id};
+    UPDATE order_declared_scope SET mass_grams=1100,revision=revision+1 WHERE order_id=${fourth.id};
+    PERFORM wp12_resync_declared_certificate(${fourth.id});
+  END $$`), { code: '23514', message: /declared certificate is not canonical/ }, 'a re-issue never certifies another service');
+  assert.equal((await h.db.one('SELECT service FROM orders WHERE id=?', fourth.id)).service, 'parcel');
+  assert.equal(Number((await h.db.one('SELECT revision FROM order_declared_scope WHERE order_id=?', fourth.id)).revision), 1, 'and nothing moved');
   const unscoped = await h.book();
   await h.call(`/jobs/${unscoped.id}/accept`, { token: h.d2.token, body: {} });
   await advance(h, h.d2.token, unscoped.id, 'assigned');
