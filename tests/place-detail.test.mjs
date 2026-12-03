@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { placeDetail, placeHours, placePhone, placeWebsite, spoken, websiteHost } from '../src/place-detail.ts';
-import { placeFormProblems, visibleText } from '../src/place-rules.ts';
+import { placeFormProblems, placePhoneDigits, visibleText } from '../src/place-rules.ts';
 import { holdsPhoneNumber } from '../src/model.ts';
 
 const LRI = '\u2066', RLI = '\u2067', FSI = '\u2068', PDI = '\u2069';
@@ -128,5 +128,10 @@ for (const [path, marker] of [['src/place-suggestion.tsx', 'point.latitude'], ['
   assert.match(source, /isolate\(city\(/, `${path} isolates the town separately`);
   assert.ok(source.includes(`ltr(\`\${${marker}.toFixed(5)}`), `${path} keeps latitude/longitude left to right`);
 }
+// Outgoing suggestion phones leave the client as ASCII digits so an older server after rollback accepts localized keyboard input.
+for (const localized of ['٠٩ ٢٦٧ ١٢٣٤', '۰۹ ۲۶۷ ۱۲۳۴', '０９ ２６７ １２３４'])
+  assert.equal(placePhoneDigits(visibleText(localized)), '09 267 1234');
+assert.ok(readFileSync(new URL('../src/place-suggestion.tsx', import.meta.url), 'utf8').includes('phone: placePhoneDigits(visibleText(phone))'),
+  'place-suggestion normalizes outgoing phone digits before submission');
 
 console.log('place details: ok');

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { api, errorCode } from './api';
 import { city, isolate, ltr, servedCity, type CityId, type Point } from './model';
-import { placeFormProblems, visibleText, type PlaceField } from './place-rules';
+import { placeFormProblems, placePhoneDigits, visibleText, type PlaceField } from './place-rules';
 import { BaselinePin } from './scene-map';
 import { Button, Card, Check, ErrorText, Field, Header, Screen, Txt, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
@@ -48,8 +48,9 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
     Keyboard.dismiss();
     try {
       const result = await api<{ suggestion?: { id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string } }>('/me/place-suggestions', { city: placeCity, latitude: point.latitude, longitude: point.longitude,
-        // The text as the person sees it, as the server stores it: an invisible-only English name is simply no English name.
-        nameAr: visibleText(nameAr), nameEn: visibleText(nameEn), phone: visibleText(phone), website: visibleText(website), hours: visibleText(hours), consent: true });
+        // The text as the person sees it, as the server stores it: an invisible-only English name is simply no English name,
+        // and localized phone digits leave the client as ASCII so rollback servers accept them too.
+        nameAr: visibleText(nameAr), nameEn: visibleText(nameEn), phone: placePhoneDigits(visibleText(phone)), website: visibleText(website), hours: visibleText(hours), consent: true });
       const added = result.suggestion; // absent when someone else already proposed this place
       if (!added) { setError(c.placeSuggestPending); return; } // already proposed by someone else: it waits for review; the form keeps its text
       setExisting(current => [added, ...current.filter(item => item.id !== added.id)]);
