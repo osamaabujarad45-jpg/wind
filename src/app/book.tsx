@@ -16,7 +16,8 @@ import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
 import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
-import { placeDetail, type EnrichedMapHit } from '../place-detail';
+import { pinCaption } from '../place-search';
+import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../place-detail';
 import { parseSharedLocation } from '../shared-location';
 import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
@@ -320,6 +321,8 @@ function BookForm() {
     setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setLocationError(''); setPinTools(false); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
+  const pinLine = pinCaption(pinLabel, pinNote, language);
+  const pinPhone = pinLabel ? placePhone(pinLabel) : '', pinWebsite = pinLabel ? placeWebsite(pinLabel) : '';
   useEffect(() => {
     if (step !== 'pin' || !pinPoint || pinMoving) return;
     let live = true;
@@ -786,14 +789,18 @@ function BookForm() {
           { bottom: keyboardInset, ...(side ? { top: 0 } : { maxHeight: Math.max(144, Math.min(height * 0.62, height - keyboardInset - 72)) }) }]}
         onLayout={e => setPinPanel(Math.ceil(e.nativeEvent.layout.height))}>
         <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={false}>
-          <View accessibilityLiveRegion="polite" style={styles.pinAddress}>
-            {pinMoving ? <ActivityIndicator color={palette.olive} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
-              : !pinServed ? <Txt variant="h2" header>{c.pinOutsideArea}</Txt>
-              : <>
-                <Txt variant="h2" header numberOfLines={2}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
-                {/* placeDetail marks each part's direction itself; isolate() would strip those marks and reverse its times in Arabic. */}
-                {!!(pinLabel?.detail || pinNote) && <Txt variant="caption" numberOfLines={1}>{pinNote ? isolate(pinLabel?.name ?? '') : pinLabel ? placeDetail(pinLabel, language) : ''}</Txt>}
-              </>}
+          <View style={[styles.pinAddressRow, { flexDirection: row }]}>
+            <View accessibilityLiveRegion="polite" style={styles.pinAddress}>
+              {pinMoving ? <ActivityIndicator color={palette.olive} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
+                : !pinServed ? <Txt variant="h2" header>{c.pinOutsideArea}</Txt>
+                : <>
+                  <Txt variant="h2" header numberOfLines={2}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
+                  {!!pinLine && <Txt variant="caption" numberOfLines={2}>{pinLine}</Txt>}
+                </>}
+            </View>
+            {/* The mapped place's phone and site, as on its search row: the pin is often how a place is found. */}
+            {!pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => { void Linking.openURL(`tel:${pinPhone}`); }} />}
+            {!pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => { void Linking.openURL(pinWebsite); }} />}
           </View>
           {!!locationError && <Txt variant="caption" style={{ marginBottom: 6 }}>{locationError}</Txt>}
           {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
@@ -1090,7 +1097,8 @@ const useStyles = themedStyles((palette, { sheetShadow }) => StyleSheet.create({
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
   locate: { position: 'absolute', gap: 2 },
-  pinAddress: { minHeight: 38, justifyContent: 'center', marginBottom: 8 },
+  pinAddressRow: { alignItems: 'center', gap: 8, marginBottom: 8 },
+  pinAddress: { flex: 1, minHeight: 38, justifyContent: 'center' },
   pinToolsBox: { paddingTop: 10, paddingBottom: 4 },
   pinFooter: { alignItems: 'center', gap: 4, borderTopWidth: 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: 4 },
   pinPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: palette.paper, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6, borderTopLeftRadius: 20, borderTopRightRadius: 20,

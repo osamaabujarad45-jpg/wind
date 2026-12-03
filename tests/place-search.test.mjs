@@ -2,8 +2,9 @@
 // English, empty/offline/out-of-area are answered, and choosing a hit only proposes it — a confirmed pin
 // survives until an explicit confirmation.
 import assert from 'node:assert/strict';
-import { cities } from '../src/model.ts';
-import { confirmPlace, mapChoices, placeAt, proposePlace, searchPlaces } from '../src/place-search.ts';
+import { readFileSync } from 'node:fs';
+import { cities, samePlace } from '../src/model.ts';
+import { confirmPlace, mapChoices, pinCaption, placeAt, proposePlace, searchPlaces } from '../src/place-search.ts';
 
 const places = [
   { id: 1, label: 'home', city: 'ramallah', note: 'Al-Manara' },
@@ -79,4 +80,30 @@ const hits = mapChoices([{ name: 'Birzeit University', detail: 'Birzeit', latitu
 assert.deepEqual(hits.map(h => [h.city, h.note, h.detail]), [['bireh', 'Birzeit University', 'Birzeit']]);
 assert.deepEqual(confirmPlace(proposePlace(accepted, hits[0])), { city: 'bireh', note: 'Birzeit University', point: { latitude: 31.9605, longitude: 35.183 } });
 
+// The wider map search drops only its copy of a place already listed: the same folded name within a few hundred metres.
+// A namesake in another town and a different place next door both stay (full project review 2 Dec, M2).
+const nour = { name: 'صيدلية النور', latitude: 32.3104, longitude: 35.0286 };
+assert.equal(samePlace(nour, { name: 'صيدليه النور', latitude: 32.311, longitude: 35.029 }), true, 'the same pharmacy, spelled with a plain ha, is one place');
+assert.equal(samePlace(nour, { ...nour, latitude: 31.9038, longitude: 35.2034 }), false, 'its namesake in Ramallah is another place');
+assert.equal(samePlace(nour, { name: 'مخبز الأمل', latitude: 32.3105, longitude: 35.0287 }), false, 'a different place next door stays');
+const sheet = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8');
+assert.ok(sheet.includes('wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit)))') && sheet.includes('{wideHits?.map('),
+  'the search sheet lists the wider results filtered with samePlace');
+
+// The pin's caption keeps the mapped place's facts whenever there are any (full project review 2 Dec, L8).
+const bare = text => text.replace(/[⁦-⁩‎‏]/g, '');
+const pharmacy = { name: 'صيدلية النور', detail: '', latitude: 32.3104, longitude: 35.0286, category: 'pharmacy', phone: '+970 9 267 1234' };
+assert.equal(pinCaption(null, '', 'ar'), '', 'nothing known yet: no caption');
+assert.equal(pinCaption(null, 'Near the clock', 'en'), '', 'a typed landmark alone leaves no empty caption line');
+assert.equal(pinCaption({ ...pharmacy, category: '', phone: '' }, '', 'ar'), '', 'a name with no facts leaves no caption');
+const facts = bare(pinCaption(pharmacy, '', 'en'));
+assert.ok(facts.includes('Pharmacy') && facts.includes('+970 9 267 1234'), `a place with no area line still shows its category and phone: ${facts}`);
+assert.equal(bare(pinCaption(pharmacy, 'صيدليه النور', 'en')), facts, 'a landmark that is the mapped place is not named twice');
+const other = bare(pinCaption(pharmacy, 'Near the clock', 'en'));
+assert.ok(other.startsWith('صيدلية النور · ') && other.endsWith(facts), `another landmark: the caption names the mapped place, then its facts: ${other}`);
+const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
+assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language);') && book.includes('{!!pinLine && <Txt variant="caption" numberOfLines={2}>{pinLine}</Txt>}'),
+  'Book shows the pin caption only when it has something to say');
+assert.ok(/!!pinPhone && <IconButton icon="call-outline"[^\n]*tel:\$\{pinPhone\}/.test(book) && /!!pinWebsite && <IconButton icon="globe-outline"[^\n]*openURL\(pinWebsite\)/.test(book),
+  'the pin offers the mapped place\'s call and website buttons, as its search row does');
 console.log('Place search: map hits, Arabic/English matching, empty/offline/outside feedback and pin safety passed');
