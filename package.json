@@ -92,7 +92,11 @@
     "zod": "4.6.7",
     "deepmerge": "$deepmerge",
     "picomatch@^2": "$picomatch",
-    "picomatch@^4": "$picomatch-4"
+    "picomatch@^4": "$picomatch-4",
+    "cross-spawn@^7": "7.1.2",
+    "ws@^7": "7.5.14",
+    "ws@^8": "8.23.1",
+    "minimatch@^11": "11.0.10"
   },
   "expo": {
     "install": {
