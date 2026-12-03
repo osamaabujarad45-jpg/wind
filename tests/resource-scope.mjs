@@ -575,12 +575,12 @@ try {
   await assert.rejects(r.db.run("UPDATE orders SET status='at_pickup' WHERE id=?", e.id), { code: '23514', message: /cannot return to at_pickup/ },
     'custody never returns to pickup directly');
   assert.equal(await statusOf(e.id), 'in_transit'); assert.equal((await reservedOf(e.id)).grams, 1000);
-  // An active certificate stays with its captain: the assignment guards skip an order without a driver, and capacity
-  // counts a reservation only beside its own driver, so neither custody nor the scope resume may drop the driver.
-  await assert.rejects(r.db.run('UPDATE orders SET driver_id=NULL WHERE id=?', e.id), { code: '23514', message: /keeps its driver/ },
+  // An active certificate stays with its captain: an active order always has a driver (orders_custody_check), so neither
+  // custody nor the scope resume can leave the reservation without the driver capacity counts it beside.
+  await assert.rejects(r.db.run('UPDATE orders SET driver_id=NULL WHERE id=?', e.id), { code: '23514', message: /orders_custody_check/ },
     'custody never drops its captain');
   await assert.rejects(r.db.run("UPDATE orders SET status='at_pickup',exception_reason=NULL,driver_id=NULL WHERE id=?", b.id),
-    { code: '23514', message: /keeps its driver/ }, 'a resumed scope mismatch keeps its captain');
+    { code: '23514', message: /cannot return to at_pickup/ }, 'a resumed scope mismatch keeps its captain (the resume exception needs the same driver)');
   assert.equal(await statusOf(b.id), 'on_hold');
   assert.equal(Number((await r.db.one('SELECT driver_id FROM orders WHERE id=?', e.id)).driver_id), r.d1.user.id);
   // The re-issue function grants nothing beyond the caller's own table rights, runs on the schema that created it, and PUBLIC cannot run it.
