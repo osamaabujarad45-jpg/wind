@@ -160,6 +160,10 @@ try {
     'the approved revision re-issues the active reservation in the same transaction');
   assert.equal((await h.call(`/orders/${first.id}`, { token: h.customer.token })).status, 'at_pickup');
   assert.deepEqual(await moneyOf(first.id), beforeMoney, 'an approved scope change still never mutates money');
+  // The re-issued certificate is for a parcel: the order (its captain's only active work) can never be relabelled afterwards.
+  await assert.rejects(h.db.run("UPDATE orders SET service='freight' WHERE id=?", first.id),
+    { code: '23514', message: /cannot change its service/ }, 'a certified order keeps the service its certificate was issued for');
+  assert.equal((await h.db.one('SELECT service FROM orders WHERE id=?', first.id)).service, 'parcel');
   await completeOrder(h, first);
   const second = await h.book({ declaredScope: parcelScope(h, { itemCount: 1, massGrams: 1000 }) });
   await approachDeclared(h, second); await accept(h, h.d1.token, second, 1); await advance(h, h.d1.token, second.id, 'assigned');
@@ -195,13 +199,19 @@ try {
   assert.deepEqual([refusedScope.massGrams, refusedScope.revision], [1000, 1], 'a refused scope change stores no revision');
   assert.equal(Number((await h.db.one('SELECT grams FROM capacity_reservations WHERE order_id=?', fourth.id)).grams), 1000, 'nor touches the reservation');
   // A re-issue certifies the order's own service. The paused job is its captain's only active work, so relabelling it as
-  // freight passes the driver-commitment guard; its parcel declaration still never becomes that order's certificate (the
-  // next assignment on the vehicle would trip over it).
-  await assert.rejects(h.db.run(`DO $$ BEGIN
+  // freight passes the driver-commitment guard, but a certified order never changes service; and even an order relabelled
+  // before these guards (the guard is switched off here to stand in for one) never has its parcel declaration re-issued as
+  // its certificate (the next assignment on the vehicle would trip over it).
+  const relabelAndReissue = `DO $$ BEGIN
     UPDATE orders SET service='freight' WHERE id=${fourth.id};
     UPDATE order_declared_scope SET mass_grams=1100,revision=revision+1 WHERE order_id=${fourth.id};
     PERFORM wp12_resync_declared_certificate(${fourth.id});
-  END $$`), { code: '23514', message: /declared certificate is not canonical/ }, 'a re-issue never certifies another service');
+  END $$`;
+  await assert.rejects(h.db.run(relabelAndReissue), { code: '23514', message: /cannot change its service/ }, 'a paused certified order keeps its service');
+  await h.db.run('ALTER TABLE orders DISABLE TRIGGER wp12_order_rewind_guard');
+  try {
+    await assert.rejects(h.db.run(relabelAndReissue), { code: '23514', message: /declared certificate is not canonical/ }, 'a re-issue never certifies another service');
+  } finally { await h.db.run('ALTER TABLE orders ENABLE TRIGGER wp12_order_rewind_guard'); }
   assert.equal((await h.db.one('SELECT service FROM orders WHERE id=?', fourth.id)).service, 'parcel');
   assert.equal(Number((await h.db.one('SELECT revision FROM order_declared_scope WHERE order_id=?', fourth.id)).revision), 1, 'and nothing moved');
   const unscoped = await h.book();

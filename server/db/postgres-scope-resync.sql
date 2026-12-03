@@ -42,7 +42,8 @@
 -- in custody or settled: a release or a block requeue moves an assigned or
 -- at_pickup order back to searching without its driver, a resolved pickup scope
 -- mismatch (a pause that starts only at pickup) resumes at at_pickup, and every
--- other rewind is refused.
+-- other rewind is refused. Past pre-assignment such an order also keeps its
+-- service, the one its certificate was issued for.
 -- Deferred constraint triggers check at commit every non-searching order
 -- (active or terminal) whose reservation, stops or declared scope changed in
 -- the transaction, and every inspected legacy reservation: it has exactly its
@@ -208,11 +209,20 @@ BEGIN
       OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
     RAISE EXCEPTION 'a scope mismatch pause starts only at pickup' USING ERRCODE='23514';
   END IF;
+  -- The certificate is the order's own service (wp05_assignment_guard compares them at acceptance, and the re-issue
+  -- does again), so once accepted an order holding one keeps its service: no server path relabels an order, and
+  -- a relabelled order would carry a certificate for another service.
+  IF NEW.service IS DISTINCT FROM OLD.service AND OLD.status NOT IN ('requested','searching')
+    AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
+    RAISE EXCEPTION 'an order holding a physical certificate cannot change its service' USING ERRCODE='23514';
+  END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS wp12_order_rewind_guard ON orders;
-CREATE TRIGGER wp12_order_rewind_guard BEFORE UPDATE OF status, exception_reason ON orders FOR EACH ROW
-  WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.exception_reason IS DISTINCT FROM NEW.exception_reason)
+CREATE TRIGGER wp12_order_rewind_guard BEFORE UPDATE OF status, exception_reason, service ON orders FOR EACH ROW
+  WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.exception_reason IS DISTINCT FROM NEW.exception_reason
+    OR OLD.service IS DISTINCT FROM NEW.service)
   EXECUTE FUNCTION wp12_order_rewind_guard();
 
 CREATE OR REPLACE FUNCTION wp12_reservation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
