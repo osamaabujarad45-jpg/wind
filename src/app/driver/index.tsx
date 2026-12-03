@@ -256,9 +256,12 @@ export default function Jobs() {
 
   const pageKey = `${pageScope}:${cursor ?? ''}`;
   const selectedOnPage = selection?.page === pageKey ? selection : null;
-  if (!selectedOnPage && jobs?.[0]) setSelection({ page: pageKey, id: jobs[0].id, chosen: false });
+  // Preserve canTake capacity for parcel/shared runs: only auto-select a compatible job while carrying an active trip.
+  const takeableJobs = jobs?.filter(job => !blocked(job)) ?? [];
+  const defaultJob = assigned ? takeableJobs[0] : jobs?.[0];
+  if (!selectedOnPage && defaultJob) setSelection({ page: pageKey, id: defaultJob.id, chosen: false });
   // A poll can remove the order someone was reading. Require a new selection before showing another decision.
-  const selected = jobs?.find(job => job.id === selectedOnPage?.id);
+  const selected = jobs?.find(job => job.id === selectedOnPage?.id && (!assigned || selectedOnPage?.chosen || !blocked(job)));
   const earn = (order: Order) => money(order.price - commissionOn(order.price, rate));
   const waiting = selected && acceptReason(selected);
   const priceForm = selected && offering?.id === selected.id && !selected.dispatch && selected.recommendedPrice != null
@@ -307,8 +310,10 @@ export default function Jobs() {
   };
   const offerClock = (order: Order) => order.dispatch?.myOffer && clock.current && <OfferClock key={order.dispatch.myOffer.offerId} focused={focused}
     seconds={secondsUntil(order.dispatch.myOffer.expiresAt, now, order.journey)} />;
-  const open = consentOpen || (manualOpen ?? (assigned || canBrowse && !jobs && !showPresence
-    || !!jobs?.length || cursors.length > 0 || pagingUnavailable || !!error || !!work.error || !!actionError));
+  // Active-trip captains lead with their current stop and primary action over the map instead of auto-expanding blocked offers;
+  // idle captains still open immediately on dispatched/available offers, and compatible parcel/shared offers stay 1-tap reachable.
+  const open = consentOpen || (manualOpen ?? (!assigned && (canBrowse && !jobs && !showPresence || !!jobs?.length)
+    || cursors.length > 0 || pagingUnavailable || !!error || !!work.error || !!actionError));
   const footer = primary || (!open && selected && <Button title={c.jobs} onPress={() => setManualOpen(true)} />);
 
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
@@ -342,7 +347,9 @@ export default function Jobs() {
             </View>
             <ServiceIcon service={selected.service} size={32} />
           </Row> : !showPresence && !profile && jobs?.length === 0 && !pagingUnavailable && cursors.length === 0 && <Txt variant="h1" header>{c.noJobs}</Txt>}
-          {!!jobs?.length && <Txt variant="caption">{c.noChangeDriver}</Txt>}
+          {assigned && !open && takeableJobs.length > 0 && <View testID="captain-open-offers" style={styles.rule}>
+            <ListRow icon="flash-outline" label={`${c.jobs} (${takeableJobs.length})`} onPress={() => setManualOpen(true)} />
+          </View>}
           {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
           <ErrorText>{actionError || ((error || work.error) && err(error || work.error))}</ErrorText>
           {assigned && work.known && <View accessibilityLiveRegion="polite">
@@ -377,9 +384,9 @@ export default function Jobs() {
         </View>}
         {connect && primary !== connect && <View style={styles.section}>{connect}</View>}
         {selected ? <View testID={`captain-job-decision-${selected.id}`} style={styles.decision}>
-          <Row gap={8} style={{ flexWrap: 'wrap' }}>
-            <Txt variant="title" style={{ flex: 1 }}>{c[selected.service]}</Txt>
-            <View style={{ flexShrink: 1 }}>
+          <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <Txt variant="title" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{c[selected.service]}</Txt>
+            <View style={{ flexShrink: 0, alignItems: rtl ? 'flex-start' : 'flex-end' }}>
               <Txt variant="caption">{c.earnLabel}</Txt>
               <Txt variant={assigned ? 'title' : 'display'} style={{ color: palette.olive, fontVariant: ['tabular-nums'] }}>{earn(selected)}</Txt>
             </View>
@@ -397,6 +404,7 @@ export default function Jobs() {
               ? fill(c.shopJobCash, { shop: isolate(selected.shop.merchantName), p: money(selected.shop.cashAgorot / 100) })
               : fill(selected.discount > 0 ? c.collectCash : c.customerPays, { p: money(selected.price - selected.discount) })}</Txt>
           </Row>
+          <Txt variant="caption">{c.noChangeDriver}</Txt>
           {selected.scheduledFor && <Row gap={8} style={styles.fact}>
             <Ionicons name="calendar-outline" size={iconSize.sm} color={palette.secondary} />
             <Txt variant="label" style={{ flex: 1 }}>{fill(c.pickupAt, { t: time(selected.scheduledFor) })}</Txt>
@@ -431,8 +439,8 @@ export default function Jobs() {
             {!priceForm.text && <Txt variant="caption">{fill(c.offerWhole, { lo: money(lo), hi: money(hi) })}</Txt>}
             {sendOfferButton}
             <Button title={c.cancel} variant="ghost" onPress={() => setOffering(null)} />
-          </View> : !selected.dispatch && selected.recommendedPrice != null && <Button title={c.offerPrice} icon="pricetags-outline" variant="ghost"
-            disabled={busy !== null || blocked(selected) || !work.known}
+          </View> : !selected.dispatch && selected.recommendedPrice != null && !(assigned && blocked(selected)) && <Button title={c.offerPrice} icon="pricetags-outline" variant="ghost"
+            disabled={busy !== null || blocked(selected) || !work.known || offline}
             onPress={() => setOffering({ id: selected.id, text: String(selected.myOffer?.price ?? selected.recommendedPrice) })} />}
         </View> : !!jobs?.length || profile && offline ? null : pagingUnavailable ? <View style={styles.section}>
           <Txt variant="h2" header>{c.jobsPagingTitle}</Txt><Txt>{c.jobsPagingUnavailable}</Txt>
@@ -450,14 +458,16 @@ export default function Jobs() {
         </View>
         {jobs?.filter(order => order.id !== selected?.id).map(order => <View key={order.id} testID={`captain-job-choice-${order.id}`} style={styles.rule}>
           <Press onPress={() => select(order)} accessibilityLabel={`${c[order.service]}, ${tripTitle(order, language, rtl)}, ${c.earnLabel} ${earn(order)}`} style={styles.offerRow}>
-            <Row gap={8}>
+            <Row gap={8} style={{ flexWrap: 'wrap' }}>
               <ServiceIcon service={order.service} size={28} />
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Txt variant="label">{tripTitle(order, language, rtl)}</Txt>
                 <Txt variant="caption">{c[order.service]}</Txt>
               </View>
-              <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{earn(order)}</Txt>
-              <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={16} color={palette.secondary} />
+              <Row gap={4} style={{ flexShrink: 0 }}>
+                <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{earn(order)}</Txt>
+                <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={16} color={palette.secondary} />
+              </Row>
             </Row>
           </Press>
           {offerClock(order)}
@@ -483,7 +493,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   statusAction: { minHeight: 44, justifyContent: 'center' },
   section: { paddingVertical: 12, gap: 8 },
   rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
-  decision: { paddingVertical: 16, gap: 8 },
+  decision: { backgroundColor: palette.card, borderRadius: 16, borderWidth: 1, borderColor: palette.line, padding: 16, marginVertical: 8, gap: 8 },
   fact: { alignItems: 'flex-start', paddingTop: 4 },
   offerRow: { minHeight: 44, paddingVertical: 10, justifyContent: 'center' },
   options: { marginTop: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
