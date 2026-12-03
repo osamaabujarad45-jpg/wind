@@ -595,8 +595,9 @@ for (const language of ['ar', 'en']) {
       const expand = page.getByRole('button', { name: t.sheetExpand, exact: true });
       if (await offers.count()) await offers.first().click();
       else if (await expand.count()) await expand.first().click();
-      await page.getByText(t.noChangeDriver, { exact: true }).waitFor();
       await unavailableJobAccepts(page, t);
+      // The exact-cash note sits on the job the captain is reading (every offer here is blocked, so none opens by itself).
+      await page.locator('[data-testid^="captain-job-decision-"]').getByText(t.noChangeDriver, { exact: true }).waitFor();
     }
     if (screen.id === 'driver-idle') {
       assert.equal(await page.getByRole('button', { name: copy[language].locationOff, exact: true }).count(), 0);
