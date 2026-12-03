@@ -51,9 +51,9 @@ assert.match(order, /icon="chatbubble-ellipses-outline" label=\{c\.messages\}/,
   'Live driver/customer card exposes 1-tap Chat beside Call');
 
 // 4. DOT-R5 MapSheet framing policy: hold collapsed peek while portrait sheet is expanded.
-assert.match(sheet, /const reported = useRef<\{ side: boolean; settled: boolean \} \| null>\(null\);/,
-  'MapSheet tracks the layout of its last peek report and whether its sizes were measured there');
-assert.match(sheet, /if \(side \|\| !open \|\| last\?\.side !== side \|\| !last\.settled\)/,
-  'MapSheet holds collapsed peek while portrait sheet is open, and reports after a rotation until fresh sizes arrive');
+assert.match(sheet, /const reported = useRef<\{ side: boolean; peek: number \} \| null>\(null\);/,
+  'MapSheet tracks the layout and value of its last peek report');
+assert.match(sheet, /if \(side \|\| !open \|\| last\?\.side !== side \|\| value > last\.peek\)/,
+  'MapSheet holds a smaller peek while a portrait sheet is open, and reports a rotation or a larger footprint');
 
 console.log('Slice 2 Home + LiveTracking + DOT-R5 regressions passed');

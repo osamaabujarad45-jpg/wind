@@ -206,72 +206,72 @@ check('DOT-R5: portrait scrollHeader sheet holds collapsed peek when snapped ope
   assert.equal(peeks.at(-1), 282, 'collapsing restores the collapsed peek inset');
 });
 
-check('DOT-R5: rotating an open side sheet to portrait reports the bottom sheet peek from portrait sizes', () => {
-  const dims = { width: 800, height: 360 }; // landscape phone: a side sheet
+const sheetParts = {
+  header: tree => children(children(find(tree, node => node.type === 'Animated.View'))[0])[1],
+  footer: tree => find(tree, node => node.type === 'View' && node.props.children === 'actions' && node.props.onLayout),
+  room: tree => find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end'),
+};
+
+check('DOT-R5: rotating an open side sheet to portrait reports portrait sizes as they arrive, then holds', () => {
+  const { header, footer, room } = sheetParts;
+  const dims = { width: 800, height: 340 }; // landscape phone: a 340-wide side sheet
   const view = renderer('map-sheet.tsx', false, dims);
   const peeks = [];
   const props = { header: 'summary', footer: 'actions', children: 'body', scrollHeader: true, open: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
-  const header = tree => children(children(find(tree, node => node.type === 'Animated.View'))[0])[1];
-  const footer = tree => find(tree, node => node.type === 'View' && node.props.children === 'actions' && node.props.onLayout);
-  const room = tree => find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end');
   let tree = view.render(view.exports.MapSheet, props);
-  layout(room(tree), 360); layout(header(tree), 80); layout(footer(tree), 70);
-  view.render(view.exports.MapSheet, props);
+  layout(room(tree), 340); layout(header(tree), 80); layout(footer(tree), 70);
+  tree = view.render(view.exports.MapSheet, props);
   assert.equal(peeks.at(-1), 0, 'an open side sheet leaves the map unframed at the bottom');
 
-  Object.assign(dims, { width: 390, height: 580 }); // rotated to portrait, sheet still open
+  Object.assign(dims, { width: 340, height: 640 }); // portrait as wide as the side sheet: the footer keeps its size and fires no onLayout
   tree = view.render(view.exports.MapSheet, props);
   assert.equal(peeks.at(-1), 48 + 80 + 70, 'the rotation reports at once instead of keeping the side sheet 0');
-  layout(room(tree), 580); layout(header(tree), 160); // the portrait header remeasures taller
+  layout(header(tree), 120); // the header remeasures under the portrait width while room is still the landscape 340
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 160 + 70, 'a portrait header remeasure after the rotation still reports');
-  layout(footer(tree), 90); // and the portrait footer
+  assert.equal(peeks.at(-1), 48 + 120 + 70);
+  layout(room(tree), 640); // the parent's portrait room arrives late; the scrollHeader limit grows and so does the header
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 160 + 90, 'the inset follows the portrait sizes, not the landscape ones');
+  layout(header(tree), 160);
+  tree = view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 48 + 160 + 70, 'a portrait size that grows after the rotation still reaches the map');
 
   const count = peeks.length;
-  layout(header(tree), 100); // an ordinary open-sheet remeasure in the settled portrait layout
-  view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.length, count, 'once the portrait sizes arrive, the open sheet holds its peek again (no bogus smaller inset)');
+  layout(header(tree), 100); // an ordinary open-sheet remeasure smaller
+  tree = view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.length, count, 'a smaller open footprint is held (no bogus smaller inset)');
+  view.render(view.exports.MapSheet, { ...props, open: false });
+  assert.equal(peeks.at(-1), 48 + 100 + 70, 'collapsing reports the exact footprint again');
 });
 
-check('DOT-R5: a rotation that leaves the footer size unchanged (no onLayout) still settles, then holds', () => {
-  const dims = { width: 800, height: 340 }; // landscape: a 340-wide side sheet
+check('DOT-R5: a portrait size smaller than the stale landscape one keeps the larger inset until collapse', () => {
+  const { header, footer } = sheetParts;
+  const dims = { width: 800, height: 360 };
   const view = renderer('map-sheet.tsx', false, dims);
   const peeks = [];
   const props = { header: 'summary', footer: 'actions', children: 'body', open: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
-  const header = tree => children(children(find(tree, node => node.type === 'Animated.View'))[0])[1];
-  const footer = tree => find(tree, node => node.type === 'View' && node.props.children === 'actions' && node.props.onLayout);
   let tree = view.render(view.exports.MapSheet, props);
-  layout(header(tree), 80); layout(footer(tree), 70);
+  layout(header(tree), 150); layout(footer(tree), 70); // the narrow side sheet wraps its summary onto more lines
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 0);
-  const measures = [];
-  header(tree).props.ref.current = { measure: callback => { measures.push('header'); callback(0, 0, 340, 120); } };
-  footer(tree).props.ref.current = { measure: callback => { measures.push('footer'); callback(0, 0, 340, 70); } }; // same size: no onLayout
-
-  Object.assign(dims, { width: 340, height: 640 }); // portrait as wide as the side sheet
+  Object.assign(dims, { width: 390, height: 580 });
   tree = view.render(view.exports.MapSheet, props);
-  assert.deepEqual(measures, ['header', 'footer'], 'a layout change measures both boxes instead of waiting for onLayout');
+  assert.equal(peeks.at(-1), 48 + 150 + 70);
+  layout(header(tree), 110); // wider in portrait, so shorter
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 120 + 70, 'the measured portrait sizes reach the map');
-  const count = peeks.length;
-  layout(header(tree), 100); // an ordinary open-sheet remeasure afterwards
-  view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.length, count, 'the confirmed portrait layout holds its peek again');
-  view.render(view.exports.MapSheet, props);
-  assert.equal(measures.length, 2, 'renders without a layout change do not measure again');
+  assert.equal(peeks.at(-1), 48 + 150 + 70, 'held: a larger inset frames the map higher but never hides it behind the sheet');
+  view.render(view.exports.MapSheet, { ...props, open: false });
+  assert.equal(peeks.at(-1), 48 + 110 + 70, 'collapsing reports the exact portrait footprint');
 });
 
-check('DOT-R5: a sheet that mounts open holds its peek only after the footer is measured', () => {
+check('DOT-R5: a sheet that mounts open still reports a footer measured after its header', () => {
+  const { header, footer } = sheetParts;
   const view = renderer('map-sheet.tsx', false, { width: 390, height: 580 });
   const peeks = [];
   const props = { header: 'summary', footer: 'actions', children: 'body', open: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
   let tree = view.render(view.exports.MapSheet, props);
-  layout(children(children(find(tree, node => node.type === 'Animated.View'))[0])[1], 120);
+  layout(header(tree), 120);
   tree = view.render(view.exports.MapSheet, props);
   assert.equal(peeks.at(-1), 48 + 120, 'the header alone reports first');
-  layout(find(tree, node => node.type === 'View' && node.props.children === 'actions' && node.props.onLayout), 80);
+  layout(footer(tree), 80);
   view.render(view.exports.MapSheet, props);
   assert.equal(peeks.at(-1), 48 + 120 + 80, 'the footer measured later still reaches the map');
 });
