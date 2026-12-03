@@ -43,7 +43,9 @@
 -- at_pickup order back to searching without its driver, a resolved pickup scope
 -- mismatch (a pause that starts only at pickup) resumes at at_pickup, and every
 -- other rewind is refused. Past pre-assignment such an order also keeps its
--- service, the one its certificate was issued for.
+-- service, the one its certificate was issued for. A settled order (completed,
+-- cancelled or returned) never leaves that state, and none settles as completed
+-- or returned straight from pre-assignment.
 -- Deferred constraint triggers check at commit every non-searching order
 -- (active or terminal) whose reservation, stops or declared scope changed in
 -- the transaction, every inspected legacy reservation, and every order that
@@ -74,30 +76,40 @@
 -- paused declaration revised before this migration.
 
 -- Upgrade fence. Before any DDL, the migration takes every table it installs
--- triggers on, row-locks or writes, in the lock order above, each with NOWAIT
--- inside a bounded retry. When a table is busy, the attempt releases whatever
--- it took and repeats 50 ms later. So the migration never waits while holding
--- one of these tables and cannot close a lock cycle with a live transaction.
--- (CREATE TRIGGER alone takes a mode that still admits row locks, so a
--- preflight waiting on an order row could deadlock with that row's holder.)
--- Once all are held, no other transaction holds or takes a row lock or write on
--- them, so neither the trigger DDL nor the preflight waits on one. Access
--- exclusive covers the triggers this file replaces (DROP TRIGGER takes it). The
--- captain, vehicle and run tables are only row-locked and written, so exclusive
--- mode keeps them readable.
+-- triggers on, row-locks or writes, in the lock order above, in a bounded
+-- retry. Each attempt waits at most 100 ms (lock_timeout) for the whole set,
+-- so readers and short writers queued behind it drain instead of starving it.
+-- When the set is still busy, or a deadlock check fires first, the attempt's
+-- subtransaction rolls back, releasing whatever it took, and the next attempt
+-- starts 50 ms later. So the migration never holds one of these tables while
+-- waiting more than 100 ms, and any lock cycle with a live transaction ends there
+-- with the migration's side released. (CREATE TRIGGER alone takes a mode that
+-- still admits row locks, so a preflight waiting on an order row could otherwise
+-- deadlock with that row's holder.) Once all are held, no other transaction
+-- holds or takes a row lock or write on them, so neither the trigger DDL nor the
+-- preflight waits on one. Access exclusive covers the triggers this file replaces
+-- (DROP TRIGGER takes it). The captain, vehicle and run tables are only
+-- row-locked and written, so exclusive mode keeps them readable. The migration
+-- first raises its own transaction's statement timeout to at least 60 s, so the
+-- fence's bound (about 30 s), not a caller's shorter timeout, decides when it
+-- gives up.
+SELECT set_config('statement_timeout', '60s', true) FROM pg_settings
+  WHERE name='statement_timeout' AND setting::bigint BETWEEN 1 AND 59999;
 DO $$
-DECLARE attempt INT := 0;
+DECLARE attempt INT := 0; caller_lock_timeout TEXT := current_setting('lock_timeout');
 BEGIN
   LOOP
     BEGIN
-      LOCK TABLE orders IN ACCESS EXCLUSIVE MODE NOWAIT;
-      LOCK TABLE users, vehicles, vehicle_runs IN EXCLUSIVE MODE NOWAIT;
-      LOCK TABLE order_declared_scope, capacity_reservations, capacity_stops, order_requirements IN ACCESS EXCLUSIVE MODE NOWAIT;
+      PERFORM set_config('lock_timeout', '100ms', true);
+      LOCK TABLE orders IN ACCESS EXCLUSIVE MODE;
+      LOCK TABLE users, vehicles, vehicle_runs IN EXCLUSIVE MODE;
+      LOCK TABLE order_declared_scope, capacity_reservations, capacity_stops, order_requirements IN ACCESS EXCLUSIVE MODE;
+      PERFORM set_config('lock_timeout', caller_lock_timeout, true);
       RETURN;
-    EXCEPTION WHEN lock_not_available THEN
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
       attempt := attempt + 1;
-      IF attempt >= 400 THEN
-        RAISE EXCEPTION 'migration 48: the order and capacity tables stayed busy for 20 s; run the upgrade again' USING ERRCODE='55P03';
+      IF attempt >= 200 THEN
+        RAISE EXCEPTION 'migration 48: could not take all the order and capacity tables at once in 200 attempts (about 30 s); live transactions kept at least one in use. Run the upgrade again when traffic is lower' USING ERRCODE='55P03';
       END IF;
       PERFORM pg_sleep(0.05);
     END;
@@ -236,6 +248,15 @@ BEGIN
     AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
       OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
     RAISE EXCEPTION 'an order holding a physical certificate cannot return to %', NEW.status USING ERRCODE='23514';
+  END IF;
+  -- A settled order stays settled, and only custody settles: an order holding a certificate never leaves completed,
+  -- cancelled or returned, and never reaches completed or returned straight from pre-assignment. (Cancelling a search
+  -- stays open; no server path does either of the others.) So no order turns active, or settles, around the checks.
+  IF ((OLD.status IN ('completed','cancelled','returned') AND NEW.status IS DISTINCT FROM OLD.status)
+      OR (OLD.status IN ('requested','searching') AND NEW.status IN ('completed','returned')))
+    AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
+    RAISE EXCEPTION 'an order holding a physical certificate cannot move from % to %', OLD.status, NEW.status USING ERRCODE='23514';
   END IF;
   IF NEW.status='on_hold' AND NEW.exception_reason IS NOT DISTINCT FROM 'scope_mismatch' AND OLD.status<>'at_pickup'
     AND NOT (OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch')
@@ -509,8 +530,8 @@ BEGIN
     OR (p.grams_delta,p.cm3_delta,p.pieces_delta) IS DISTINCT FROM (r.grams,r.cm3,r.pieces)
     OR (d.grams_delta,d.cm3_delta,d.pieces_delta) IS DISTINCT FROM (-r.grams,-r.cm3,-r.pieces)
     OR p.service_seconds IS DISTINCT FROM COALESCE(q.service_seconds,0) OR d.service_seconds IS DISTINCT FROM COALESCE(q.service_seconds,0)
-    OR d.not_before IS NULL OR p.not_before IS NULL OR p.not_after IS NULL
-    OR d.not_before<p.not_before OR d.not_before>p.not_after THEN
+    OR d.not_before IS NULL OR d.not_after IS NULL OR p.not_before IS NULL OR p.not_after IS NULL
+    OR d.not_before<p.not_before OR d.not_before>p.not_after OR d.not_before>d.not_after THEN
     RAISE EXCEPTION 'active capacity certificate and its stops diverged' USING ERRCODE='23514';
   END IF;
   IF q.order_id IS NULL THEN
@@ -572,10 +593,13 @@ BEGIN
   PERFORM wp12_assert_certificate(r, o.status IN ('assigned','at_pickup','in_transit','on_hold','returning'));
   RETURN NULL;
 END $$;
+-- It fires on every activation wp05_assignment_guard checks: an order entering an active state, or taking another
+-- captain while active.
 DROP TRIGGER IF EXISTS wp12_order_activation_consistent ON orders;
-CREATE CONSTRAINT TRIGGER wp12_order_activation_consistent AFTER UPDATE OF status ON orders
+CREATE CONSTRAINT TRIGGER wp12_order_activation_consistent AFTER UPDATE OF status, driver_id ON orders
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
-  WHEN (OLD.status IN ('requested','searching') AND NEW.status IN ('assigned','at_pickup','in_transit','on_hold','returning'))
+  WHEN (NEW.status IN ('assigned','at_pickup','in_transit','on_hold','returning')
+    AND (OLD.status NOT IN ('assigned','at_pickup','in_transit','on_hold','returning') OR OLD.driver_id IS DISTINCT FROM NEW.driver_id))
   EXECUTE FUNCTION wp12_order_activation_check();
 DROP TRIGGER IF EXISTS wp12_reservation_stops_consistent ON capacity_reservations;
 CREATE CONSTRAINT TRIGGER wp12_reservation_stops_consistent AFTER UPDATE ON capacity_reservations

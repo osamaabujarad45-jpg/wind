@@ -212,7 +212,30 @@ try {
     [`UPDATE capacity_stops SET not_before=not_before-86400000 WHERE order_id=${staged.id} AND position=1;`, 'with a dropoff opening before its pickup window'],
     [`DELETE FROM capacity_stops WHERE order_id=${staged.id};`, 'without its stops, even when cancelled right after', cancelled],
     [`DELETE FROM capacity_stops WHERE order_id=${staged.id} AND position=1;`, 'without its dropoff, even when cancelled right after', cancelled],
+    [`UPDATE capacity_stops SET not_after=not_before-1 WHERE order_id=${staged.id} AND position=1;`, 'with a dropoff closing before it opens'],
   ]) await assert.rejects(h.db.run(restage(tamper, after)), { code: '23514', message: /certificate and its stops diverged/ }, `an order never turns active ${label}`);
+  // Nor around the checks through a settled state. Here the staged reservation is canonical at the run the cancellation
+  // moves to, so the assignment guard admits the revival; an order holding a certificate never leaves a settled state,
+  // and never settles as completed or returned straight from searching.
+  const throughCancel = (status, extra = '') => `DO $$ DECLARE r capacity_reservations%ROWTYPE; BEGIN
+    UPDATE orders SET status='searching',driver_id=NULL WHERE id=${staged.id};
+    SELECT * INTO r FROM capacity_reservations WHERE order_id=${staged.id};
+    DELETE FROM capacity_reservations WHERE order_id=${staged.id};
+    r.run_revision:=(SELECT revision FROM vehicle_runs WHERE vehicle_id=r.vehicle_id)+1;
+    INSERT INTO capacity_reservations SELECT (r).*;
+    DELETE FROM capacity_stops WHERE order_id=${staged.id};
+    UPDATE orders SET status='cancelled' WHERE id=${staged.id};
+    UPDATE orders SET status='${status}',driver_id=${h.d1.user.id}${extra} WHERE id=${staged.id};
+  END $$`;
+  for (const [status, extra] of [['in_transit'], ['on_hold', ",exception_reason='support'"]])
+    await assert.rejects(h.db.run(throughCancel(status, extra)), { code: '23514', message: new RegExp(`cannot move from cancelled to ${status}`) },
+      `a cancelled order holding a certificate never returns to ${status}`);
+  for (const status of ['completed', 'returned'])
+    await assert.rejects(h.db.run(`DO $$ BEGIN
+      UPDATE orders SET status='searching',driver_id=NULL WHERE id=${staged.id};
+      DELETE FROM capacity_stops WHERE order_id=${staged.id};
+      UPDATE orders SET status='${status}',driver_id=${h.d1.user.id},completed_at=1 WHERE id=${staged.id};
+    END $$`), { code: '23514', message: new RegExp(`cannot move from searching to ${status}`) }, `a searching order holding a certificate never settles as ${status}`);
   assert.equal((await h.db.one('SELECT status FROM orders WHERE id=?', staged.id)).status, 'assigned');
   assert.deepEqual(await stopsOf(staged.id), acceptedStops, 'and keeps the stops it was accepted with');
   await advance(h, h.d1.token, staged.id, 'assigned'); await completeOrder(h, staged);
@@ -729,6 +752,14 @@ try {
   assert.deepEqual([(await reservedOf(b.id)).grams, (await reservedOf(c.id)).grams], [1350, 1260], 'and re-issues both');
   assert.deepEqual((await r.db.all(`SELECT tgname FROM pg_trigger WHERE tgrelid='orders'::regclass AND tgname LIKE 'wp12%' ORDER BY tgname`))
     .map(row => row.tgname), ['wp12_order_activation_consistent', 'wp12_order_rewind_guard'], 'and installs the order guards');
+  // The fence's bound decides, not a caller's shorter statement timeout: the upgrade raises its own transaction's to 60 s.
+  const caller = await r.db.pool.connect();
+  try {
+    await caller.query('BEGIN'); await caller.query("SET LOCAL statement_timeout='5s'"); await caller.query("SET LOCAL lock_timeout='7s'");
+    await caller.query(migration48);
+    assert.deepEqual((await caller.query("SELECT current_setting('statement_timeout') AS s,current_setting('lock_timeout') AS l")).rows[0],
+      { s: '1min', l: '7s' }, 'the upgrade runs under at least a 60 s statement timeout and restores the caller lock timeout');
+  } finally { await caller.query('ROLLBACK').catch(() => {}); caller.release(); }
   console.log('WP12 resource-scope: paused revisions re-issue the active certificate, fit-gated across the vehicle, immutable otherwise passed');
 } finally { await r.close(); }
 
