@@ -168,6 +168,7 @@ const suites = [
   "post-review-ui-regressions.test.mjs",
   "order-support-takeover.test.mjs",
   "authz-matrix.test.mjs",
+  "route-inventory.test.mjs",
   "cross-process-claims.test.mjs",
   "dependency-security.test.mjs",
   "audit-gate.test.mjs",
