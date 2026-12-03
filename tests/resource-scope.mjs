@@ -168,6 +168,34 @@ try {
   const second = await h.book({ declaredScope: parcelScope(h, { itemCount: 1, massGrams: 1000 }) });
   await approachDeclared(h, second); await accept(h, h.d1.token, second, 1); await advance(h, h.d1.token, second.id, 'assigned');
   await h.call(`/orders/${second.id}/pickup-check`, { token: h.d1.token, body: { actual: { itemCount: 1, massGrams: 5000, lengthMm: 100, widthMm: 100, heightMm: 100 } } });
+  // The pause ends only by its resolution (back at pickup) or in a return. The general resolve refuses a reattempt, and a
+  // direct write cannot resume the trip, settle the order or relabel the pause, not even by way of the return.
+  assert.equal((await h.call(`/admin/orders/${second.id}/resolve`, { token: h.admin.token, body: { action: 'reattempt', reason: 'Synthetic reattempt' }, expect: 409 })).error,
+    'cannot_resolve', 'a scope mismatch never resumes as a reattempt');
+  for (const [set, to] of [["status='in_transit'", 'in_transit'], ["status='completed',completed_at=1", 'completed'], ["status='returned',completed_at=1", 'returned'],
+    ["status='cancelled'", 'cancelled'], ["exception_reason='support'", 'on_hold'], ["status='at_pickup'", 'at_pickup']]) {
+    await assert.rejects(h.db.run(`UPDATE orders SET ${set} WHERE id=?`, second.id), { code: '23514', message: new RegExp(`scope mismatch pause cannot move to ${to}`) },
+      `a scope mismatch pause never moves to ${to} directly`);
+  }
+  await assert.rejects(h.db.run("UPDATE orders SET status='at_pickup',exception_reason=NULL WHERE id=?", second.id),
+    { code: '23514', message: /resumes only after a scope resolution/ }, 'a scope mismatch pause never resumes at pickup without a durable SCOPE_RESOLVED record');
+  await assert.rejects(h.db.run(`DO $$ BEGIN
+    UPDATE orders SET status='at_pickup',exception_reason=NULL WHERE id=${second.id};
+    INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(${h.admin.user.id},${second.id},'SCOPE_RESOLVED','{"action":"support_exception"}',1);
+    UPDATE orders SET status='in_transit' WHERE id=${second.id};
+  END $$`), { code: '23514', message: /resumes only at pickup/ }, 'a scope mismatch pause cannot chain through at_pickup to in_transit in one transaction');
+  const pausedTx = await h.db.pool.connect();
+  try {
+    await pausedTx.query('BEGIN');
+    await pausedTx.query("UPDATE orders SET status='returning',return_code='1234' WHERE id=$1", [second.id]);
+    for (const to of ['in_transit', 'on_hold', 'at_pickup', 'cancelled']) {
+      await pausedTx.query('SAVEPOINT s');
+      await assert.rejects(pausedTx.query(`UPDATE orders SET status='${to}' WHERE id=$1`, [second.id]), { code: '23514' }, `the return a pause starts never reaches ${to}`);
+      await pausedTx.query('ROLLBACK TO SAVEPOINT s');
+    }
+    await pausedTx.query("UPDATE orders SET status='returned',commission=0,completed_at=1 WHERE id=$1", [second.id]);
+  } finally { await pausedTx.query('ROLLBACK').catch(() => {}); pausedTx.release(); }
+  assert.deepEqual(await h.db.one('SELECT status,exception_reason FROM orders WHERE id=?', second.id), { status: 'on_hold', exception_reason: 'scope_mismatch' });
   assert.equal((await h.call(`/orders/${second.id}/scope/resolve`, { token: h.d1.token, body: { action: 'support', reason: 'Synthetic support exception' }, expect: 403 })).error, 'forbidden');
   assert.equal((await h.call(`/orders/${second.id}/scope/resolve`, { token: h.admin.token, body: { action: 'support', reason: 'Synthetic support exception' } })).resolution, 'support_exception');
   assert.equal((await h.call(`/orders/${second.id}`, { token: h.customer.token })).status, 'at_pickup');
@@ -482,11 +510,12 @@ try {
   END $$`), { code: '23514', message: /declared certificate is not canonical/ }, 'a declaration revised after its re-issue cannot commit');
   assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
   assert.equal((await reservedOf(b.id)).grams, 1000); assert.equal(await runOf(r.vehicle.id), runBeforeRevision);
-  // Terminalizing a paused order in the same transaction does not bypass the commit-time consistency check,
-  // neither for an un-resynced declared revision nor for a partial flagged re-issue that skipped its stops.
+  // Terminalizing a paused order in the same transaction (even via the canonical returning -> returned path) does not bypass
+  // the commit-time consistency check, neither for an un-resynced declared revision nor for a partial flagged re-issue that skipped its stops.
   await assert.rejects(r.db.run(`DO $$ BEGIN
     UPDATE order_declared_scope SET mass_grams=900,revision=revision+1 WHERE order_id=${b.id};
-    UPDATE orders SET status='completed',completed_at=1 WHERE id=${b.id};
+    UPDATE orders SET status='returning',return_code='1234' WHERE id=${b.id};
+    UPDATE orders SET status='returned',commission=0,completed_at=1 WHERE id=${b.id};
   END $$`), { code: '23514', message: /declared certificate is not canonical/ }, 'terminalizing a paused order after revising its declaration without re-issue cannot commit');
   await assert.rejects(r.db.run(`DO $$ DECLARE next_run BIGINT; BEGIN
     UPDATE order_declared_scope SET mass_grams=900,revision=revision+1 WHERE order_id=${b.id};
@@ -494,7 +523,8 @@ try {
     PERFORM set_config('wind.scope_resync','${b.id}',true);
     UPDATE capacity_reservations SET grams=900,run_revision=next_run,
       requirements_revision=(SELECT revision FROM order_declared_scope WHERE order_id=${b.id}) WHERE order_id=${b.id};
-    UPDATE orders SET status='completed',completed_at=1 WHERE id=${b.id};
+    UPDATE orders SET status='returning',return_code='1234' WHERE id=${b.id};
+    UPDATE orders SET status='returned',commission=0,completed_at=1 WHERE id=${b.id};
   END $$`), { code: '23514', message: /stops diverged/ }, 'terminalizing a paused order after a partial flagged re-issue without stops cannot commit');
   assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
   assert.equal(await statusOf(b.id), 'on_hold');
@@ -751,7 +781,7 @@ try {
   assert.equal(await upgrade, 'upgraded', 'the upgrade completes after the live transaction commits, without a deadlock');
   assert.deepEqual([(await reservedOf(b.id)).grams, (await reservedOf(c.id)).grams], [1350, 1260], 'and re-issues both');
   assert.deepEqual((await r.db.all(`SELECT tgname FROM pg_trigger WHERE tgrelid='orders'::regclass AND tgname LIKE 'wp12%' ORDER BY tgname`))
-    .map(row => row.tgname), ['wp12_order_activation_consistent', 'wp12_order_rewind_guard'], 'and installs the order guards');
+    .map(row => row.tgname), ['wp12_order_activation_consistent', 'wp12_order_rewind_guard', 'wp12_scope_pause_resume_consistent'], 'and installs the order guards');
   // The fence's bound decides, not a caller's shorter statement timeout: the upgrade raises its own transaction's to 60 s.
   const caller = await r.db.pool.connect();
   try {
@@ -760,6 +790,23 @@ try {
     assert.deepEqual((await caller.query("SELECT current_setting('statement_timeout') AS s,current_setting('lock_timeout') AS l")).rows[0],
       { s: '1min', l: '7s' }, 'the upgrade runs under at least a 60 s statement timeout and restores the caller lock timeout');
   } finally { await caller.query('ROLLBACK').catch(() => {}); caller.release(); }
+  // A table that never frees: the fence gives up on its own clock, about 30 s, with its own message, inside that timeout,
+  // whatever the caller's timeout and however many of the eight locks each attempt waits on.
+  const holder = await r.db.pool.connect(), blocked = await r.db.pool.connect();
+  try {
+    await holder.query('BEGIN'); await holder.query("SET LOCAL idle_in_transaction_session_timeout=0"); // the pool ends idle transactions at 10 s
+    await holder.query('LOCK TABLE capacity_stops IN ACCESS SHARE MODE');
+    await blocked.query('BEGIN'); await blocked.query("SET LOCAL statement_timeout='5s'");
+    const started = Date.now();
+    const failure = await blocked.query(migration48).then(() => null, error => error);
+    const seconds = (Date.now() - started) / 1000;
+    assert.ok(failure && failure.code === '55P03' && /could not take all the order and capacity tables at once within 30 s/.test(failure.message),
+      `a busy table ends the fence with its own message: ${failure?.code} ${failure?.message}`);
+    assert.ok(seconds >= 29 && seconds < 40, `the fence gives up after about 30 s of clock time (${seconds.toFixed(1)} s)`);
+  } finally {
+    await blocked.query('ROLLBACK').catch(() => {}); blocked.release();
+    await holder.query('ROLLBACK').catch(() => {}); holder.release();
+  }
   console.log('WP12 resource-scope: paused revisions re-issue the active certificate, fit-gated across the vehicle, immutable otherwise passed');
 } finally { await r.close(); }
 

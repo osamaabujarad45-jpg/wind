@@ -3758,6 +3758,9 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
     const startsSupportReturn = takeover && order.status !== from && await canStartSupportReturn(order);
     if (order.status !== from && !startsSupportReturn) fail(409, 'cannot_resolve');
     if (order.service === 'ride') fail(409, 'cannot_resolve'); // SRS §2.1: rides never hold or return
+    // A pickup scope mismatch resumes only through its own resolution, back at pickup (POST /api/orders/:id/scope/resolve):
+    // a reattempt would carry the load on the certificate the check found too small (PostgreSQL also refuses it, migration 48).
+    if (action === 'reattempt' && order.exception_reason === 'scope_mismatch') fail(409, 'cannot_resolve');
     if (confirmsReturn && privateSqliteCustody()) await safetyFree(id);
     await shop.guardResolve(id, confirmsReturn ? 'confirm_return' : action);
     if (body.action === 'reattempt' && (order.service === 'parcel' || order.service === 'freight') && exceptionReasons.includes(order.exception_reason)) {
