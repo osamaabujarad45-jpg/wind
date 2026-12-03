@@ -9,6 +9,8 @@ import { themedStyles, useTheme } from './theme-context';
 
 const GRIP = 48;
 const nativeDriver = Platform.OS !== 'web';
+/** A measured height and the layout it was measured in (true: side sheet); null until measured. */
+type Box = { height: number; side: boolean | null };
 /** A sideways phone has no height to spare: the sheet stands beside the map instead of over it. */
 export const SIDE_SHEET = 340;
 export function useSideSheet() {
@@ -36,7 +38,11 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const { height: screen } = useWindowDimensions();
   const side = useSideSheet();
   const insets = useSafeAreaInsets();
-  const [headerHeight, setHeaderHeight] = useState(0), [footerHeight, setFooterHeight] = useState(0);
+  // Each size remembers the layout (side or bottom) it was measured in, so a rotation can tell stale sizes from fresh ones.
+  // Unmeasured, a box has no layout, so a sheet that mounts open waits for its footer before holding a peek.
+  const [headerBox, setHeaderBox] = useState<Box>({ height: 0, side: null }), [footerBox, setFooterBox] = useState<Box>({ height: 0, side: null });
+  const headerHeight = headerBox.height, footerHeight = footerBox.height;
+  const box = (height: number) => (prev: Box): Box => prev.height === height && prev.side === side ? prev : { height, side };
   // The footer carries the bottom inset itself; a sheet without one must still clear the system navigation bar.
   const padBottom = safeBottom ? insets.bottom : 0;
   const sideStyle = side && (rtl ? styles.sideLeft : styles.side);
@@ -67,19 +73,23 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   useEffect(() => { if (measured) settleRef.current(open); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of state animates
   const onPeekRef = useRef(onPeek);
   useEffect(() => { onPeekRef.current = onPeek; });
-  const reportedSide = useRef<boolean | null>(null); // the layout of the last report; null before the first
+  // The layout of the last report, and whether its sizes were measured in that layout; null before the first.
+  const reported = useRef<{ side: boolean; settled: boolean } | null>(null);
+  const fresh = headerBox.side === side && (!footer || footerBox.side === side);
   // DOT-R5 sheet framing policy: report the collapsed footprint while closed (or 0 in side mode).
   // Expanding a portrait sheet covers ~86% of the screen (and with scrollHeader shrinks headerLimit 0.65 -> 0.36),
   // so intentionally hold the collapsed peek while open instead of emitting a bogus smaller inset or squeezing
   // markers into a thin top slit; collapsing restores the exact collapsed peek without moving a panned camera.
-  // A rotation between side and bottom layouts always reports, so an open bottom sheet never keeps the side sheet's 0.
+  // A rotation between side and bottom layouts reports at once and keeps reporting until the new layout's own
+  // measurements arrive, so an open bottom sheet keeps neither the side sheet's 0 nor its sizes.
   useEffect(() => {
     if (!measured) return;
-    if (side || !open || reportedSide.current !== side) {
-      reportedSide.current = side;
+    const last = reported.current;
+    if (side || !open || last?.side !== side || !last.settled) {
+      reported.current = { side, settled: fresh };
       onPeekRef.current?.(side ? 0 : peek);
     }
-  }, [measured, open, peek, side]);
+  }, [measured, open, peek, side, fresh]);
   // eslint-disable-next-line react-hooks/refs -- the handlers read the refs only when a gesture arrives, never during render
   const [pan] = useState(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
@@ -101,7 +111,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
               <View style={styles.grip} />
             </Pressable>
           </View>
-          <View onLayout={e => setHeaderHeight(Math.ceil(e.nativeEvent.layout.height))}>
+          <View onLayout={e => setHeaderBox(box(Math.ceil(e.nativeEvent.layout.height)))}>
             {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{header}</ScrollView> : header}
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
@@ -115,7 +125,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
         {/* React Native Web also applies the scroll style to its refresh wrapper. Reserve the footer height only once. */}
         {footer && <View style={{ height: footerHeight, flexShrink: 0 }} />}
       </Animated.View>
-      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: 10 + (keyboardUp ? 0 : padBottom) }]} onLayout={e => setFooterHeight(Math.ceil(e.nativeEvent.layout.height))}>{footer}</View>}
+      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: 10 + (keyboardUp ? 0 : padBottom) }]} onLayout={e => setFooterBox(box(Math.ceil(e.nativeEvent.layout.height)))}>{footer}</View>}
     </View>
   </KeyboardAvoidingView>;
 }

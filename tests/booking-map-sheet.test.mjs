@@ -206,27 +206,46 @@ check('DOT-R5: portrait scrollHeader sheet holds collapsed peek when snapped ope
   assert.equal(peeks.at(-1), 282, 'collapsing restores the collapsed peek inset');
 });
 
-check('DOT-R5: rotating an open side sheet to portrait reports the bottom sheet peek', () => {
+check('DOT-R5: rotating an open side sheet to portrait reports the bottom sheet peek from portrait sizes', () => {
   const dims = { width: 800, height: 360 }; // landscape phone: a side sheet
   const view = renderer('map-sheet.tsx', false, dims);
   const peeks = [];
-  const props = { header: 'summary', children: 'body', scrollHeader: true, open: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
+  const props = { header: 'summary', footer: 'actions', children: 'body', scrollHeader: true, open: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
+  const header = tree => children(children(find(tree, node => node.type === 'Animated.View'))[0])[1];
+  const footer = tree => find(tree, node => node.type === 'View' && node.props.children === 'actions' && node.props.onLayout);
+  const room = tree => find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end');
   let tree = view.render(view.exports.MapSheet, props);
-  layout(find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end'), 360);
-  layout(children(children(find(tree, node => node.type === 'Animated.View'))[0])[1], 120);
+  layout(room(tree), 360); layout(header(tree), 80); layout(footer(tree), 70);
   view.render(view.exports.MapSheet, props);
   assert.equal(peeks.at(-1), 0, 'an open side sheet leaves the map unframed at the bottom');
 
   Object.assign(dims, { width: 390, height: 580 }); // rotated to portrait, sheet still open
   tree = view.render(view.exports.MapSheet, props);
-  layout(find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end'), 580);
-  view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 120, 'the open portrait sheet reports its bottom footprint instead of keeping 0');
-  const count = peeks.length;
+  assert.equal(peeks.at(-1), 48 + 80 + 70, 'the rotation reports at once instead of keeping the side sheet 0');
+  layout(room(tree), 580); layout(header(tree), 160); // the portrait header remeasures taller
   tree = view.render(view.exports.MapSheet, props);
-  layout(children(children(find(tree, node => node.type === 'Animated.View'))[0])[1], 100);
+  assert.equal(peeks.at(-1), 48 + 160 + 70, 'a portrait header remeasure after the rotation still reports');
+  layout(footer(tree), 90); // and the portrait footer
+  tree = view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 48 + 160 + 90, 'the inset follows the portrait sizes, not the landscape ones');
+
+  const count = peeks.length;
+  layout(header(tree), 100); // an ordinary open-sheet remeasure in the settled portrait layout
   view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.length, count, 'once reported, the open portrait sheet holds that peek (no bogus smaller inset)');
+  assert.equal(peeks.length, count, 'once the portrait sizes arrive, the open sheet holds its peek again (no bogus smaller inset)');
+});
+
+check('DOT-R5: a sheet that mounts open holds its peek only after the footer is measured', () => {
+  const view = renderer('map-sheet.tsx', false, { width: 390, height: 580 });
+  const peeks = [];
+  const props = { header: 'summary', footer: 'actions', children: 'body', open: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
+  let tree = view.render(view.exports.MapSheet, props);
+  layout(children(children(find(tree, node => node.type === 'Animated.View'))[0])[1], 120);
+  tree = view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 48 + 120, 'the header alone reports first');
+  layout(find(tree, node => node.type === 'View' && node.props.children === 'actions' && node.props.onLayout), 80);
+  view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 48 + 120 + 80, 'the footer measured later still reaches the map');
 });
 
 if (failures.length) throw new Error(`${failures.length} booking map-sheet regression(s): ${failures.join(', ')}`);
