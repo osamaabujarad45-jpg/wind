@@ -235,6 +235,34 @@ check('DOT-R5: rotating an open side sheet to portrait reports the bottom sheet 
   assert.equal(peeks.length, count, 'once the portrait sizes arrive, the open sheet holds its peek again (no bogus smaller inset)');
 });
 
+check('DOT-R5: a rotation that leaves the footer size unchanged (no onLayout) still settles, then holds', () => {
+  const dims = { width: 800, height: 340 }; // landscape: a 340-wide side sheet
+  const view = renderer('map-sheet.tsx', false, dims);
+  const peeks = [];
+  const props = { header: 'summary', footer: 'actions', children: 'body', open: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
+  const header = tree => children(children(find(tree, node => node.type === 'Animated.View'))[0])[1];
+  const footer = tree => find(tree, node => node.type === 'View' && node.props.children === 'actions' && node.props.onLayout);
+  let tree = view.render(view.exports.MapSheet, props);
+  layout(header(tree), 80); layout(footer(tree), 70);
+  tree = view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 0);
+  const measures = [];
+  header(tree).props.ref.current = { measure: callback => { measures.push('header'); callback(0, 0, 340, 120); } };
+  footer(tree).props.ref.current = { measure: callback => { measures.push('footer'); callback(0, 0, 340, 70); } }; // same size: no onLayout
+
+  Object.assign(dims, { width: 340, height: 640 }); // portrait as wide as the side sheet
+  tree = view.render(view.exports.MapSheet, props);
+  assert.deepEqual(measures, ['header', 'footer'], 'a layout change measures both boxes instead of waiting for onLayout');
+  tree = view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 48 + 120 + 70, 'the measured portrait sizes reach the map');
+  const count = peeks.length;
+  layout(header(tree), 100); // an ordinary open-sheet remeasure afterwards
+  view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.length, count, 'the confirmed portrait layout holds its peek again');
+  view.render(view.exports.MapSheet, props);
+  assert.equal(measures.length, 2, 'renders without a layout change do not measure again');
+});
+
 check('DOT-R5: a sheet that mounts open holds its peek only after the footer is measured', () => {
   const view = renderer('map-sheet.tsx', false, { width: 390, height: 580 });
   const peeks = [];
