@@ -37,6 +37,8 @@ try {
   assert.equal((await call(`/orders/${order.id}/custody`, { token: driver.token, body: { kind: 'collected' }, expect: 409 })).error, 'scope_unavailable');
   assert.equal((await call(`/orders/${order.id}/pickup-check`, { token: driver.token, body: { actual: { itemCount: 1, massGrams: 1000, lengthMm: 100, widthMm: 100, heightMm: 100 } }, expect: 409 })).error, 'scope_unavailable');
   assert.equal((await call(`/orders/${order.id}/scope/resolve`, { token: admin.token, body: { action: 'support', reason: 'Synthetic support' }, expect: 409 })).error, 'scope_unavailable');
+  assert.equal((await call(`/orders/${order.id}/scope/resolve`, { token: admin.token, body: { action: 'inspect' }, expect: 409 })).error, 'scope_unavailable',
+    'inspection and its certificate re-issue are PostgreSQL-only');
   const objectBytes = Buffer.from('synthetic');
   const digest = await import('node:crypto').then(m => m.createHash('sha256').update(objectBytes).digest('hex'));
   assert.equal((await call(`/orders/${order.id}/objects`, { token: customer.token, body: { purpose: 'document', contentType: 'application/pdf', sizeBytes: objectBytes.length, sha256: digest, contentBase64: objectBytes.toString('base64') }, expect: 409 })).error, 'objects_unavailable');

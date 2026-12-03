@@ -183,6 +183,19 @@ function preassignmentScope(row: Row): Row {
 }
 
 type ActualLoad = { itemCount: number; massGrams: number; lengthMm: number; widthMm: number; heightMm: number };
+/** A declared certificate as admission reserves it (Eligibility.guard and the wp05 assignment trigger). */
+type CertifiedLoad = ActualLoad & { cm3: number; seats: number; equipment: string[]; hasDims: boolean };
+const ACTIVE = "('assigned','at_pickup','in_transit','on_hold','returning')";
+const tokens = (value: unknown): string[] => Array.isArray(value) ? value as string[]
+  : typeof value === 'string' ? JSON.parse(value) as string[] : [];
+
+function certifiedLoad(service: string, input: DeclaredScopeInput): CertifiedLoad {
+  return { itemCount: input.itemCount ?? 1, massGrams: input.massGrams ?? 0, lengthMm: input.lengthMm ?? 0,
+    widthMm: input.widthMm ?? 0, heightMm: input.heightMm ?? 0, cm3: input.volumeCm3 ?? 0,
+    seats: service === 'freight' ? input.crewCount ?? 1 : 0, hasDims: input.lengthMm !== null,
+    // Freight access constraints are enforced as equipment needs, exactly as at acceptance.
+    equipment: [...new Set([...input.equipment, ...input.accessConstraints])].sort() };
+}
 
 export class ResourceScope {
   private db: Persistence;
@@ -229,6 +242,112 @@ export class ResourceScope {
     return { ok: true, orderId: Number(order.id), status: 'at_pickup', resolution: action };
   }
 
+  /**
+   * Canonical lock order for every path that changes what a vehicle carries (driver accept, customer offer
+   * accept, offer, advance, dispatch, admin assignment, eligibility, a paused scope revision, an inspection):
+   *   orders(O) -> users(D) -> vehicles(V) -> vehicle_runs(V) -> order_declared_scope(O)
+   *   -> capacity_reservations(O) -> capacity_stops(O) -> driver_run_resources(D).
+   * The HTTP envelope and orderFor take the order row. Every assignment and driver transition locks the driver
+   * account before the vehicle and run (orders_assignment_guard takes it on each active status write), so this path
+   * takes the account before the vehicle too: resume() later writes the order status, whose trigger re-takes the held
+   * account and then driver_run_resources, which is only ever locked under that account. An acceptance on this
+   * vehicle holds the vehicle and run while its assignment trigger reads this order's certificate, so a scope change
+   * takes both before it writes that certificate and never waits for the vehicle while holding a certificate row (no
+   * AB-BA). driver_eligibility is read, never locked, here: acceptance locks it after the vehicle. Other orders on the
+   * vehicle and their drivers are read, never locked.
+   */
+  private async lockVehicle(order: Row): Promise<Row> {
+    if (order.driver_id == null) this.fail(409, 'vehicle_evidence_missing');
+    if (!(await this.db.one('SELECT id FROM users WHERE id=? FOR UPDATE', Number(order.driver_id)))) this.fail(409, 'vehicle_evidence_missing');
+    const reservation = await this.db.one('SELECT vehicle_id,driver_id FROM capacity_reservations WHERE order_id=?', Number(order.id));
+    const link = await this.db.one('SELECT vehicle_id FROM driver_eligibility WHERE driver_id=?', Number(order.driver_id));
+    if (!reservation || !link || Number(reservation.driver_id) !== Number(order.driver_id)
+      || Number(link.vehicle_id) !== Number(reservation.vehicle_id)) this.fail(409, 'vehicle_evidence_missing');
+    const vehicle = await this.db.one('SELECT * FROM vehicles WHERE id=? FOR UPDATE', Number(reservation!.vehicle_id));
+    if (!vehicle || !(await this.db.one('SELECT vehicle_id FROM vehicle_runs WHERE vehicle_id=? FOR UPDATE', Number(vehicle.id))))
+      this.fail(409, 'vehicle_evidence_missing');
+    return vehicle!;
+  }
+
+  /** Admission parity (Eligibility.guard, wp05_assignment_guard) for a load replacing this order's certificate
+   * on its locked vehicle, beside every other active load of the vehicle. Read-only: every refusal comes before
+   * the first write, because the HTTP envelope commits handled refusals. */
+  private async assertVehicleFits(order: Row, vehicle: Row, load: CertifiedLoad) {
+    if (await this.db.one(`SELECT o.id FROM orders o JOIN driver_vehicles dv ON dv.driver_id=o.driver_id
+        JOIN driver_eligibility selected ON selected.driver_id=dv.driver_id AND selected.vehicle_id=dv.vehicle_id
+        LEFT JOIN capacity_reservations r ON r.order_id=o.id AND r.vehicle_id=dv.vehicle_id AND r.driver_id=o.driver_id
+        WHERE dv.vehicle_id=? AND o.status IN ${ACTIVE} AND r.order_id IS NULL LIMIT 1`, Number(vehicle.id)))
+      this.fail(409, 'legacy_load_inspection_required');
+    const others = await this.db.all(`SELECT r.grams,r.cm3,r.pieces,r.seats,q.items reserved_items,
+        ds.length_mm declared_length_mm,ds.width_mm declared_width_mm,ds.height_mm declared_height_mm
+      FROM capacity_reservations r JOIN orders o ON o.id=r.order_id
+      LEFT JOIN order_requirements q ON q.order_id=r.order_id LEFT JOIN order_declared_scope ds ON ds.order_id=r.order_id
+      WHERE r.vehicle_id=? AND o.status IN ${ACTIVE} AND o.driver_id=r.driver_id AND o.id<>?`, Number(vehicle.id), Number(order.id));
+    const total = (key: string, own: number) => others.reduce((sum, r) => sum + Number(r[key]), own);
+    // An inspected load can exceed what a declaration may state (DECLARED_ITEM_MAX pieces, a bounding volume past the
+    // declared cap); that is a capacity refusal on this vehicle, never invalid input.
+    if (others.length >= 200 || total('pieces', load.itemCount) > Math.min(DECLARED_ITEM_MAX, Number(vehicle.max_pieces))) this.fail(409, 'piece_capacity_exceeded');
+    if (!Number.isSafeInteger(load.cm3) || load.cm3 > DECLARED_MASS_MAX_GRAMS
+      || total('grams', load.massGrams) > Number(vehicle.usable_grams) || total('cm3', load.cm3) > Number(vehicle.usable_cm3))
+      this.fail(409, 'measured_capacity_exceeded');
+    if (total('seats', load.seats) > Number(vehicle.seats)) this.fail(409, 'seats_unavailable');
+    const fitted = tokens(vehicle.equipment);
+    if (load.equipment.some(x => !fitted.includes(x))) this.fail(409, 'equipment_unavailable');
+    // fixed_axes_no_stacking: every piece keeps its own longitudinal slice at full width and height.
+    const items: { count: number; lengthMm: number; widthMm: number; heightMm: number }[] =
+      load.hasDims ? [{ count: load.itemCount, lengthMm: load.lengthMm, widthMm: load.widthMm, heightMm: load.heightMm }] : [];
+    for (const l of others) {
+      if (Array.isArray(l.reserved_items)) {
+        items.push(...(l.reserved_items as Row[]).map(i => ({ count: Number(i.count), lengthMm: Number(i.lengthMm), widthMm: Number(i.widthMm), heightMm: Number(i.heightMm) })));
+        continue;
+      }
+      if (l.declared_length_mm != null) {
+        items.push({ count: Number(l.pieces), lengthMm: Number(l.declared_length_mm), widthMm: Number(l.declared_width_mm), heightMm: Number(l.declared_height_mm) });
+        continue;
+      }
+      this.fail(409, 'measured_requirements_missing');
+    }
+    if (items.some(x => x.lengthMm > Number(vehicle.length_mm) || x.widthMm > Number(vehicle.width_mm) || x.heightMm > Number(vehicle.height_mm))
+      || items.reduce((sum, x) => sum + x.count * x.lengthMm, 0) > Number(vehicle.length_mm)) this.fail(409, 'dimensions_unavailable');
+  }
+
+  /** A paused revision changes the load, never the accepted schedule. The stops were certified at acceptance from
+   * these time terms (Eligibility.guard: the pickup window, then the dropoff deadline), and the re-issue keeps them and
+   * planned_end, so the revised terms must derive exactly the accepted stop windows. The migration 48 reservation
+   * trigger enforces the same equality. */
+  private async assertScheduleKept(orderId: number,
+    input: Pick<DeclaredScopeInput, 'pickupPromisedAfter' | 'pickupPromisedBefore' | 'dropoffPromisedBefore' | 'loadingAfter' | 'loadingBefore'>) {
+    const stops = await this.db.all('SELECT position,not_before,not_after FROM capacity_stops WHERE order_id=? ORDER BY position', orderId);
+    if (stops.length !== 2 || Number(stops[0].position) !== 0 || Number(stops[1].position) !== 1) this.fail(409, 'vehicle_evidence_missing');
+    const pickupAfter = input.pickupPromisedAfter ?? input.loadingAfter ?? 0;
+    const pickupBefore = input.pickupPromisedBefore ?? input.loadingBefore ?? MAX_TIME;
+    const dropoffBefore = input.dropoffPromisedBefore ?? input.pickupPromisedBefore ?? input.loadingBefore ?? MAX_TIME;
+    if (Number(stops[0].not_before) !== pickupAfter || Number(stops[0].not_after) !== pickupBefore || Number(stops[1].not_after) !== dropoffBefore)
+      this.fail(409, 'stop_window_infeasible');
+  }
+
+  /** Migration 48 is the only path allowed to re-issue an active capacity certificate. */
+  private async requireReissue() {
+    if (!(await this.db.one('SELECT version FROM schema_migrations WHERE version=48'))) this.fail(409, 'scope_unavailable');
+  }
+
+  /** The reported actual load of a paused declared order. An accepted measurement is immutable and wins over
+   * declared scope, so a paused measured order resolves only through a support exception. */
+  private async pausedActual(orderId: number): Promise<ActualLoad> {
+    if (await this.db.one('SELECT order_id FROM order_requirements WHERE order_id=?', orderId)) this.fail(409, 'accepted_requirements_immutable');
+    const latest = await this.db.one("SELECT * FROM order_scope_checks WHERE order_id=? AND outcome='mismatch' ORDER BY id DESC LIMIT 1", orderId);
+    if (!latest) this.fail(409, 'measured_requirements_missing');
+    return { itemCount: Number(latest!.actual_item_count), massGrams: Number(latest!.actual_mass_grams),
+      lengthMm: Number(latest!.actual_length_mm), widthMm: Number(latest!.actual_width_mm), heightMm: Number(latest!.actual_height_mm) };
+  }
+
+  /** After the new revision is written: the active reservation, its stops and the vehicle run move with it in
+   * this transaction (wp12_resync_declared_certificate; the reservation guard verifies the result), then the job resumes. */
+  private async reissueAndResume(order: Row, actor: Actor, action: string) {
+    await this.db.one('SELECT wp12_resync_declared_certificate(?) AS run_revision', Number(order.id));
+    return this.resume(order, actor, action);
+  }
+
   async putScope(actor: Actor, orderId: number, body: Row) {
     await this.requireAvailable();
     if (actor.role === 'driver') this.fail(403, 'forbidden');
@@ -238,21 +357,19 @@ export class ResourceScope {
     if (order.status !== 'searching' && !pausedMismatch) this.fail(409, 'order_changed');
     const input = validateDeclaredScope(String(order.service), body?.declaredScope ?? body, this.fail);
     if (body?.declaredScope !== undefined && Object.keys(body).some(k => k !== 'declaredScope')) this.fail(400, 'invalid_input');
-    const row = await saveDeclaredScope(this.db, this.fail, orderId, String(order.service), input);
-    if (pausedMismatch) {
-      const latest = await this.db.one("SELECT * FROM order_scope_checks WHERE order_id=? AND outcome='mismatch' ORDER BY id DESC LIMIT 1", orderId);
-      const measured = await this.db.one('SELECT order_id FROM order_requirements WHERE order_id=?', orderId);
-      const actual: ActualLoad | null = latest ? { itemCount: Number(latest.actual_item_count), massGrams: Number(latest.actual_mass_grams),
-        lengthMm: Number(latest.actual_length_mm), widthMm: Number(latest.actual_width_mm), heightMm: Number(latest.actual_height_mm) } : null;
-      // Customer-approved scope change: the revised declaration itself becomes
-      // the contract. Price and cash rows are never touched by a scope change.
-      if (actual && !measured && this.covers({ itemCount: input.itemCount ?? 1, massGrams: input.massGrams ?? 0,
-        lengthMm: input.lengthMm ?? 0, widthMm: input.widthMm ?? 0, heightMm: input.heightMm ?? 0 }, actual)) {
-        await this.resume(order, actor, 'customer_scope_change');
-        return { declaredScope: serializeScope((await declaredScopeRow(this.db, orderId))!), resumed: true };
-      }
-    }
-    return { declaredScope: serializeScope(row) };
+    if (!pausedMismatch) return { declaredScope: serializeScope(await saveDeclaredScope(this.db, this.fail, orderId, String(order.service), input)) };
+    // Customer-approved scope change on a paused job: the revision becomes the contract only when it covers the
+    // reported actual load, keeps the accepted schedule and fits the assigned vehicle beside its other active loads.
+    // Any other revision is refused and never stored. The revision, its re-issued certificate and the resume commit together.
+    await this.requireReissue();
+    const actual = await this.pausedActual(orderId);
+    const load = certifiedLoad(String(order.service), input);
+    if (!this.covers(load, actual)) this.fail(409, 'scope_mismatch');
+    await this.assertScheduleKept(orderId, input);
+    await this.assertVehicleFits(order, await this.lockVehicle(order), load);
+    await saveDeclaredScope(this.db, this.fail, orderId, String(order.service), input);
+    await this.reissueAndResume(order, actor, 'customer_scope_change');
+    return { declaredScope: serializeScope((await declaredScopeRow(this.db, orderId))!), resumed: true };
   }
 
   async getScope(actor: Actor, orderId: number) {
@@ -322,26 +439,34 @@ export class ResourceScope {
     if (body.action === 'support') {
       const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
       if (reason.length < 5 || reason.length > 500) this.fail(400, 'reason_required');
-    } else {
-      // Inspected capacity: support confirms the reported actual load still
-      // fits the assigned vehicle alongside its other reserved load.
-      const latest = await this.db.one("SELECT * FROM order_scope_checks WHERE order_id=? AND outcome='mismatch' ORDER BY id DESC LIMIT 1", orderId);
-      if (!latest) this.fail(409, 'measured_requirements_missing');
-      const actual: ActualLoad = { itemCount: Number(latest!.actual_item_count), massGrams: Number(latest!.actual_mass_grams),
-        lengthMm: Number(latest!.actual_length_mm), widthMm: Number(latest!.actual_width_mm), heightMm: Number(latest!.actual_height_mm) };
-      const link = await this.db.one('SELECT vehicle_id FROM driver_eligibility WHERE driver_id=?', Number(order.driver_id));
-      const vehicle = link && await this.db.one('SELECT * FROM vehicles WHERE id=?', link.vehicle_id);
-      if (!vehicle) this.fail(409, 'vehicle_evidence_missing');
-      const others = await this.db.all(`SELECT r.* FROM capacity_reservations r JOIN orders o ON o.id=r.order_id
-        WHERE r.vehicle_id=? AND o.status IN ('assigned','at_pickup','in_transit','on_hold','returning') AND o.id<>?`, vehicle!.id, orderId);
-      const volumeCm3 = actual.itemCount * Math.ceil(actual.lengthMm * actual.widthMm * actual.heightMm / 1000);
-      if (actual.lengthMm > Number(vehicle!.length_mm) || actual.widthMm > Number(vehicle!.width_mm) || actual.heightMm > Number(vehicle!.height_mm)
-        || others.reduce((s, r) => s + Number(r.grams), actual.massGrams) > Number(vehicle!.usable_grams)
-        || others.reduce((s, r) => s + Number(r.cm3), volumeCm3) > Number(vehicle!.usable_cm3)
-        || others.reduce((s, r) => s + Number(r.pieces), actual.itemCount) > Math.min(200, Number(vehicle!.max_pieces)))
-        this.fail(409, 'measured_capacity_exceeded');
+      return this.resume(order, actor, 'support_exception');
     }
-    return this.resume(order, actor, body.action === 'inspect' ? 'inspected_capacity' : 'support_exception');
+    // Inspected capacity: support certifies the reported actual load. The declared certificate is revised to
+    // cover it (the larger of declared and actual for each count, mass and axis) and must fit the assigned vehicle
+    // beside its other active loads, so the reservation, its stops and every later admission see the inspected
+    // load, never the smaller declaration it replaces. Money, value, crew, equipment and windows are unchanged.
+    await this.requireReissue();
+    const actual = await this.pausedActual(orderId);
+    const current = await declaredScopeRow(this.db, orderId);
+    if (!current) this.fail(409, 'measured_requirements_missing');
+    const itemCount = Math.max(Number(current!.item_count ?? 1), actual.itemCount);
+    const massGrams = Math.max(Number(current!.mass_grams ?? 0), actual.massGrams);
+    const lengthMm = Math.max(Number(current!.length_mm ?? 0), actual.lengthMm);
+    const widthMm = Math.max(Number(current!.width_mm ?? 0), actual.widthMm);
+    const heightMm = Math.max(Number(current!.height_mm ?? 0), actual.heightMm);
+    const kept = serializeScope(current!);
+    const covering: DeclaredScopeInput = { ...(Object.fromEntries(SCOPE_FIELDS.map(k => [k, kept[k]])) as DeclaredScopeInput),
+      itemCount, massGrams, lengthMm, widthMm, heightMm, volumeCm3: itemCount * Math.ceil(lengthMm * widthMm * heightMm / 1000) };
+    // A valid pickup report may exceed what a declaration can state (more than DECLARED_ITEM_MAX pieces, or a bounding
+    // volume past the declared cap). Admission runs on the covering load first, so such a load is refused with the
+    // vehicle's capacity error after the same evidence gates; only a load that fits is validated and stored.
+    await this.assertScheduleKept(orderId, covering);
+    await this.assertVehicleFits(order, await this.lockVehicle(order), certifiedLoad(String(order.service), covering));
+    const input = validateDeclaredScope(String(order.service), { ...Object.fromEntries(SCOPE_FIELDS
+      .filter(k => k !== 'volumeCm3' && kept[k] !== null).map(k => [k, kept[k]])), itemCount, massGrams, lengthMm, widthMm, heightMm }, this.fail);
+    // The merchant reference stays on the record: this is the operator's revision of the same contract.
+    await insertDeclaredScope(this.db, orderId, String(order.service), input, scopePayloadHash(input), Date.now());
+    return this.reissueAndResume(order, actor, 'inspected_capacity');
   }
 }
 

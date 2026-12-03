@@ -1,0 +1,403 @@
+-- Migration 48: WP12 paused-scope certificate re-issue.
+-- A customer-approved or inspected scope revision on a paused declared order
+-- (on_hold with scope_mismatch) must move the active capacity certificate in
+-- the same transaction. Otherwise an enlarged load stays invisible to later
+-- admission, and the next assignment on that vehicle fails the canonical
+-- assignment guard because the reservation no longer equals its certificate.
+--
+-- Every other UPDATE or DELETE of an active certificate stays immutable,
+-- exactly as wp08 enforced it, and its two stops and its declared scope are
+-- now immutable too. The one permitted change:
+--   * is requested transaction-locally for that exact order (wind.scope_resync,
+--     set and cleared by wp12_resync_declared_certificate, which refuses every
+--     order that is not a paused declared job before it locks or moves anything
+--     else);
+--   * applies only to a paused declared order (no measured certificate) of
+--     the same driver and vehicle; only such an order may revise its declared
+--     scope while active (same order and service, revision moved forward),
+--     no non-searching order may insert or delete one, no terminal order may
+--     insert a reservation, stop or measured certificate, no non-searching
+--     reserved order may insert a measured certificate, and no non-searching
+--     order may update or delete a measured certificate;
+--   * changes nothing on the reservation but the load columns, the
+--     requirements revision and the run revision, and nothing on the stops but
+--     their load deltas; the reservation equals the canonical declared
+--     certificate the wp05 assignment guard compares against, and each stop
+--     equals the reservation (+ at pickup, - at dropoff);
+--   * keeps the accepted schedule: the declared time terms still derive the
+--     stop windows certified at acceptance, and planned_end is unchanged;
+--   * moves the vehicle run revision, so open offers and approach evidence
+--     for that vehicle go stale; and
+--   * fits the vehicle beside every other active load (mass, volume, pieces,
+--     seats, equipment, each fixed axis and fixed_axes_no_stacking length),
+--     each other declared load still equal to its own declared certificate.
+-- Deferred constraint triggers check at commit every non-searching order
+-- (active or terminal) whose reservation, stops or declared scope changed in
+-- the transaction: it has exactly its two stops carrying the reserved load,
+-- and a declared certificate still equals its declared scope, keeps the
+-- accepted schedule and fits the vehicle (including every other active load
+-- while the order is active). Terminal reservations, stops and declared scopes
+-- stay immutable too. A caller that sets the flag and moves the reservation
+-- without its stops, or revises a paused declaration without re-issuing (or
+-- after re-issuing), cannot commit—even by terminalizing the order in the same
+-- transaction.
+--
+-- Lock order, shared with acceptance, driver transitions and the scope API:
+-- orders(O) -> users(D) -> vehicles(V) -> vehicle_runs(V) -> order_declared_scope(O)
+-- -> capacity_reservations(O) -> capacity_stops(O) -> driver_run_resources(D).
+-- PostgreSQL locks the target row before a BEFORE UPDATE or DELETE row trigger
+-- runs, so a guard that then waited for orders(O) would reverse this order for
+-- a direct SQL writer. The guards therefore take the order, driver, vehicle,
+-- run and declared scope with NOWAIT. Every canonical caller already holds
+-- them (a row lock held by the same transaction is granted at once), and a
+-- direct writer racing a canonical transaction fails with 55P03 instead of
+-- waiting, so no reversed wait edge exists. Other orders on the vehicle and
+-- their drivers are only read, never locked.
+
+-- A declared certificate (the reservation of an order with a declared scope
+-- and no measurement) as wp05_assignment_guard admits it: the declared load
+-- and revision, equipment and access constraints fitted on the vehicle, each
+-- fixed axis and the bounding volume, the stop windows certified at acceptance,
+-- and (when check_shared is true, i.e. while the order is active) the shared
+-- fit beside every other active load on the vehicle. Each other declared load
+-- must equal its own declared certificate too. Read-only.
+CREATE FUNCTION wp12_assert_declared_certificate(r capacity_reservations, check_shared BOOLEAN DEFAULT true) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE v vehicles%ROWTYPE; s order_declared_scope%ROWTYPE; q order_requirements%ROWTYPE;
+  other_scope order_declared_scope%ROWTYPE; other_load record; item jsonb;
+  e_grams numeric; e_cm3 numeric; e_pieces numeric; e_seats numeric;
+  o_grams numeric; o_cm3 numeric; o_pieces numeric; o_seats numeric;
+  total_grams numeric; total_volume numeric; total_pieces numeric; total_seats numeric; total_length numeric;
+BEGIN
+  SELECT * INTO s FROM order_declared_scope WHERE order_id=r.order_id;
+  SELECT * INTO v FROM vehicles WHERE id=r.vehicle_id;
+  IF s.order_id IS NULL OR v.id IS NULL THEN
+    RAISE EXCEPTION 'declared certificate is not canonical' USING ERRCODE='23514';
+  END IF;
+  e_grams:=COALESCE(s.mass_grams,0); e_cm3:=COALESCE(s.volume_cm3,0); e_pieces:=COALESCE(s.item_count,1);
+  e_seats:=CASE WHEN r.service='freight' THEN COALESCE(s.crew_count,1) ELSE 0 END;
+  IF s.service IS DISTINCT FROM r.service OR r.requirements_revision IS DISTINCT FROM s.revision
+    OR (r.grams,r.cm3,r.pieces,r.seats) IS DISTINCT FROM (e_grams,e_cm3,e_pieces,e_seats)
+    OR jsonb_typeof(s.equipment)<>'array' OR jsonb_typeof(s.access_constraints)<>'array' OR jsonb_typeof(v.equipment)<>'array'
+    OR NOT s.equipment <@ v.equipment OR NOT s.access_constraints <@ v.equipment
+    OR e_pieces<1 OR (r.service='parcel' AND e_seats<>0)
+    OR (s.length_mm IS NOT NULL AND (e_cm3<>e_pieces*ceil(s.length_mm::numeric*s.width_mm::numeric*s.height_mm::numeric/1000)
+      OR s.length_mm>v.length_mm OR s.width_mm>v.width_mm OR s.height_mm>v.height_mm)) THEN
+    RAISE EXCEPTION 'declared certificate is not canonical' USING ERRCODE='23514';
+  END IF;
+  -- The accepted schedule: acceptance derived the stop windows from these declared time terms.
+  IF NOT EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=r.order_id AND position=0
+      AND not_before=COALESCE(s.pickup_promised_after,s.loading_after,0)
+      AND not_after=COALESCE(s.pickup_promised_before,s.loading_before,9007199254740991))
+    OR NOT EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=r.order_id AND position=1
+      AND not_after=COALESCE(s.dropoff_promised_before,s.pickup_promised_before,s.loading_before,9007199254740991)) THEN
+    RAISE EXCEPTION 'declared certificate changes the accepted schedule' USING ERRCODE='23514';
+  END IF;
+  total_grams:=e_grams; total_volume:=e_cm3; total_pieces:=e_pieces; total_seats:=e_seats;
+  total_length:=CASE WHEN s.length_mm IS NULL THEN 0 ELSE e_pieces*s.length_mm END;
+  IF check_shared THEN
+    FOR other_load IN SELECT c.order_id,c.service,c.requirements_revision,c.grams,c.cm3,c.pieces,c.seats
+      FROM capacity_reservations c JOIN orders u ON u.id=c.order_id
+      WHERE c.vehicle_id=v.id AND u.driver_id=c.driver_id AND u.id<>r.order_id
+      AND u.status IN ('assigned','at_pickup','in_transit','on_hold','returning')
+    LOOP
+      total_grams:=total_grams+other_load.grams; total_volume:=total_volume+other_load.cm3;
+      total_pieces:=total_pieces+other_load.pieces; total_seats:=total_seats+other_load.seats;
+      SELECT * INTO q FROM order_requirements WHERE order_id=other_load.order_id;
+      IF q.order_id IS NOT NULL THEN
+        FOR item IN SELECT value FROM jsonb_array_elements(q.items) LOOP
+          IF (item->>'lengthMm')::numeric>v.length_mm OR (item->>'widthMm')::numeric>v.width_mm OR (item->>'heightMm')::numeric>v.height_mm THEN
+            RAISE EXCEPTION 'fixed axis dimensions exceeded' USING ERRCODE='23514'; END IF;
+          total_length:=total_length+(item->>'count')::numeric*(item->>'lengthMm')::numeric;
+        END LOOP;
+      ELSE
+        -- A reserved load with neither a measured nor a canonical declared certificate is unknown size: fail closed,
+        -- with wp05_assignment_guard's prior-load checks.
+        SELECT * INTO other_scope FROM order_declared_scope WHERE order_id=other_load.order_id;
+        IF other_scope.order_id IS NULL THEN
+          RAISE EXCEPTION 'invalid physical scope or unknown prior load' USING ERRCODE='23514';
+        END IF;
+        o_grams:=COALESCE(other_scope.mass_grams,0); o_cm3:=COALESCE(other_scope.volume_cm3,0); o_pieces:=COALESCE(other_scope.item_count,1);
+        o_seats:=CASE WHEN other_load.service='freight' THEN COALESCE(other_scope.crew_count,1) ELSE 0 END;
+        IF other_scope.service IS DISTINCT FROM other_load.service OR other_load.requirements_revision IS DISTINCT FROM other_scope.revision
+          OR (other_load.grams,other_load.cm3,other_load.pieces,other_load.seats) IS DISTINCT FROM (o_grams,o_cm3,o_pieces,o_seats)
+          OR jsonb_typeof(other_scope.equipment)<>'array' OR jsonb_typeof(other_scope.access_constraints)<>'array'
+          OR NOT other_scope.equipment <@ v.equipment OR NOT other_scope.access_constraints <@ v.equipment
+          OR o_pieces<1 OR (other_load.service='parcel' AND o_seats<>0)
+          OR (other_scope.length_mm IS NOT NULL
+            AND o_cm3<>o_pieces*ceil(other_scope.length_mm::numeric*other_scope.width_mm::numeric*other_scope.height_mm::numeric/1000)) THEN
+          RAISE EXCEPTION 'invalid physical scope or unknown prior load' USING ERRCODE='23514';
+        END IF;
+        IF other_scope.length_mm IS NOT NULL THEN
+          IF other_scope.length_mm>v.length_mm OR other_scope.width_mm>v.width_mm OR other_scope.height_mm>v.height_mm THEN
+            RAISE EXCEPTION 'fixed axis dimensions exceeded' USING ERRCODE='23514'; END IF;
+          total_length:=total_length+other_load.pieces*other_scope.length_mm;
+        END IF;
+      END IF;
+    END LOOP;
+  END IF;
+  IF total_grams>v.usable_grams OR total_volume>v.usable_cm3 OR total_pieces>least(200,v.max_pieces)
+    OR total_seats>v.seats OR total_length>v.length_mm THEN
+    RAISE EXCEPTION 'shared physical capacity exceeded' USING ERRCODE='23514';
+  END IF;
+END $$;
+
+CREATE FUNCTION wp12_reservation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; live_run BIGINT; order_status TEXT;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    SELECT * INTO o FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+    IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching','assigned','at_pickup','in_transit','on_hold','returning') THEN
+      RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT * INTO o FROM orders WHERE id=OLD.order_id FOR UPDATE NOWAIT;
+  IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching') THEN
+    IF TG_OP<>'UPDATE' OR current_setting('wind.scope_resync', true) IS DISTINCT FROM OLD.order_id::text THEN
+      RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+    IF o.status<>'on_hold' OR o.exception_reason IS DISTINCT FROM 'scope_mismatch' OR o.driver_id IS DISTINCT FROM OLD.driver_id
+      OR (to_jsonb(NEW) - ARRAY['requirements_revision','run_revision','grams','cm3','pieces','seats']::text[])
+        IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['requirements_revision','run_revision','grams','cm3','pieces','seats']::text[])
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.order_id) THEN
+      RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+    PERFORM id FROM users WHERE id=OLD.driver_id FOR UPDATE NOWAIT;
+    PERFORM id FROM vehicles WHERE id=OLD.vehicle_id FOR UPDATE NOWAIT;
+    SELECT revision INTO live_run FROM vehicle_runs WHERE vehicle_id=OLD.vehicle_id FOR UPDATE NOWAIT;
+    PERFORM order_id FROM order_declared_scope WHERE order_id=OLD.order_id FOR SHARE NOWAIT;
+    IF live_run IS NULL OR NEW.requirements_revision<=OLD.requirements_revision
+      OR NEW.run_revision<>live_run OR NEW.run_revision<=OLD.run_revision THEN
+      RAISE EXCEPTION 'declared certificate re-issue is not canonical' USING ERRCODE='23514';
+    END IF;
+    -- An active load on this vehicle without a canonical reservation is unknown size: nothing is certified around it.
+    IF EXISTS(SELECT 1 FROM orders u JOIN driver_vehicles dv ON dv.driver_id=u.driver_id
+      JOIN driver_eligibility sel ON sel.driver_id=dv.driver_id AND sel.vehicle_id=dv.vehicle_id
+      LEFT JOIN capacity_reservations c ON c.order_id=u.id AND c.vehicle_id=dv.vehicle_id AND c.driver_id=u.driver_id
+      WHERE dv.vehicle_id=OLD.vehicle_id AND u.status IN ('assigned','at_pickup','in_transit','on_hold','returning') AND c.order_id IS NULL) THEN
+      RAISE EXCEPTION 'unknown load cannot join measured vehicle' USING ERRCODE='23514';
+    END IF;
+    PERFORM wp12_assert_declared_certificate(NEW);
+    RETURN NEW;
+  END IF;
+  IF TG_OP='UPDATE' AND NEW.order_id IS DISTINCT FROM OLD.order_id THEN
+    SELECT status INTO order_status FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+    IF order_status IS NOT NULL AND order_status NOT IN ('requested','searching') THEN
+      RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER wp08_reservation_guard ON capacity_reservations;
+CREATE TRIGGER wp08_reservation_guard BEFORE INSERT OR UPDATE OR DELETE ON capacity_reservations FOR EACH ROW EXECUTE FUNCTION wp12_reservation_guard();
+
+-- The stops of a certificate are part of it. Acceptance replaces them only
+-- while the order is still searching, and a legacy inspection only inserts
+-- them while searching or active; both are unaffected. No terminal order may
+-- insert stops, and after acceptance only the flagged re-issue on a paused
+-- declared order may move the load deltas, each to its (already re-issued)
+-- reservation: + at pickup, - at dropoff.
+CREATE FUNCTION wp12_stops_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE; direction BIGINT; order_status TEXT;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    SELECT * INTO o FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+    IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching','assigned','at_pickup','in_transit','on_hold','returning') THEN
+      RAISE EXCEPTION 'active capacity stop is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT * INTO o FROM orders WHERE id=OLD.order_id FOR UPDATE NOWAIT;
+  IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching') THEN
+    IF TG_OP<>'UPDATE' OR current_setting('wind.scope_resync', true) IS DISTINCT FROM OLD.order_id::text
+      OR o.status<>'on_hold' OR o.exception_reason IS DISTINCT FROM 'scope_mismatch'
+      OR (to_jsonb(NEW) - ARRAY['grams_delta','cm3_delta','pieces_delta']::text[])
+        IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['grams_delta','cm3_delta','pieces_delta']::text[]) THEN
+      RAISE EXCEPTION 'active capacity stop is immutable' USING ERRCODE='23514';
+    END IF;
+    SELECT * INTO r FROM capacity_reservations WHERE order_id=OLD.order_id;
+    direction:=CASE WHEN OLD.position=0 THEN 1 ELSE -1 END;
+    IF r.order_id IS NULL OR (NEW.grams_delta,NEW.cm3_delta,NEW.pieces_delta) IS DISTINCT FROM (direction*r.grams,direction*r.cm3,direction*r.pieces) THEN
+      RAISE EXCEPTION 'active capacity stop must equal its certificate' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_OP='UPDATE' AND NEW.order_id IS DISTINCT FROM OLD.order_id THEN
+    SELECT status INTO order_status FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+    IF order_status IS NOT NULL AND order_status NOT IN ('requested','searching') THEN
+      RAISE EXCEPTION 'active capacity stop is immutable' USING ERRCODE='23514';
+    END IF;
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER wp12_stops_guard BEFORE INSERT OR UPDATE OR DELETE ON capacity_stops FOR EACH ROW EXECUTE FUNCTION wp12_stops_guard();
+
+-- The declared scope of an active order is part of its certificate too. An
+-- active order never gains one and never loses one. INSERT ... ON CONFLICT on
+-- an existing declaration fires the INSERT branch before the conflict is
+-- found; that row then takes the guarded UPDATE branch, and a plain INSERT
+-- fails on the primary key. Only a paused declared job (on_hold with
+-- scope_mismatch, no measured certificate, a reservation of its driver) may
+-- revise it, for the same order and service, and only by moving its revision
+-- forward. The certificate must then be re-issued in the same transaction:
+-- the commit-time check below refuses a declaration whose revision no longer
+-- equals its active reservation. The revision takes the driver, vehicle and
+-- run with NOWAIT, as the reservation guard does, so a direct writer that
+-- revises the declaration first never waits behind an acceptance on that
+-- vehicle (no AB-BA) and never revises beside a fit decision it cannot see.
+CREATE FUNCTION wp12_declared_scope_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE; order_status TEXT;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    SELECT * INTO o FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+    IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching')
+      AND NOT EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=NEW.order_id) THEN
+      RAISE EXCEPTION 'active declared scope is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT * INTO o FROM orders WHERE id=OLD.order_id FOR UPDATE NOWAIT;
+  IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching') THEN
+    IF TG_OP<>'UPDATE' OR o.status<>'on_hold' OR o.exception_reason IS DISTINCT FROM 'scope_mismatch'
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.order_id)
+      OR NEW.order_id IS DISTINCT FROM OLD.order_id OR NEW.service IS DISTINCT FROM OLD.service
+      OR NEW.revision<=OLD.revision THEN
+      RAISE EXCEPTION 'active declared scope is immutable' USING ERRCODE='23514';
+    END IF;
+    SELECT * INTO r FROM capacity_reservations WHERE order_id=OLD.order_id;
+    IF r.order_id IS NULL OR o.driver_id IS DISTINCT FROM r.driver_id THEN
+      RAISE EXCEPTION 'active declared scope is immutable' USING ERRCODE='23514';
+    END IF;
+    PERFORM id FROM users WHERE id=r.driver_id FOR UPDATE NOWAIT;
+    PERFORM id FROM vehicles WHERE id=r.vehicle_id FOR UPDATE NOWAIT;
+    PERFORM revision FROM vehicle_runs WHERE vehicle_id=r.vehicle_id FOR UPDATE NOWAIT;
+  END IF;
+  IF TG_OP='UPDATE' AND NEW.order_id IS DISTINCT FROM OLD.order_id THEN
+    SELECT status INTO order_status FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+    IF order_status IS NOT NULL AND order_status NOT IN ('requested','searching') THEN
+      RAISE EXCEPTION 'active declared scope is immutable' USING ERRCODE='23514';
+    END IF;
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER wp12_declared_scope_guard BEFORE INSERT OR UPDATE OR DELETE ON order_declared_scope FOR EACH ROW EXECUTE FUNCTION wp12_declared_scope_guard();
+
+-- A measured certificate is immutable after acceptance (active or terminal),
+-- and is never inserted on a terminal order or on an active order that already
+-- has a reservation: a declared certificate stays declared, so inserting a
+-- measurement cannot switch off the commit-time declared check below. The
+-- first legacy inspection inserts its measurement before its reservation while
+-- active, and a searching order is not active; both are unaffected.
+CREATE FUNCTION wp12_requirements_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; order_status TEXT;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    SELECT * INTO o FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+    IF o.status IS NOT NULL AND (
+      o.status NOT IN ('requested','searching','assigned','at_pickup','in_transit','on_hold','returning')
+      OR (o.status IN ('assigned','at_pickup','in_transit','on_hold','returning')
+        AND EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=NEW.order_id))
+    ) THEN
+      RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT * INTO o FROM orders WHERE id=OLD.order_id FOR UPDATE NOWAIT;
+  IF o.status IS NOT NULL AND o.status NOT IN ('requested','searching') THEN
+    RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+  END IF;
+  IF TG_OP='UPDATE' AND NEW.order_id IS DISTINCT FROM OLD.order_id THEN
+    SELECT status INTO order_status FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+    IF order_status IS NOT NULL AND order_status NOT IN ('requested','searching') THEN
+      RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER wp08_requirements_guard ON order_requirements;
+CREATE TRIGGER wp08_requirements_guard BEFORE INSERT OR UPDATE OR DELETE ON order_requirements FOR EACH ROW EXECUTE FUNCTION wp12_requirements_guard();
+
+-- Commit-time certificate consistency: whenever a reservation, a stop row or
+-- a declared scope changed in the transaction and its order is no longer
+-- pre-assignment (active or terminal) at commit, the order has exactly its two
+-- stops carrying the reserved load, and a declared certificate (no measurement)
+-- still equals its declared scope, keeps the accepted schedule and fits the
+-- vehicle (plus shared active-load fit while active). Pre-assignment orders
+-- (requested/searching) are not checked, so acceptance (which replaces the
+-- stops while searching) and a scope revision while searching are unaffected;
+-- normal terminal transitions never update these three tables, while a direct
+-- caller that revises a paused scope or reservation and terminalizes in the
+-- same transaction is still caught at commit.
+CREATE FUNCTION wp12_certificate_stops_check() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE order_status TEXT; r capacity_reservations%ROWTYPE; is_active BOOLEAN;
+BEGIN
+  SELECT status INTO order_status FROM orders WHERE id=NEW.order_id;
+  IF order_status IS NULL OR order_status IN ('requested','searching') THEN RETURN NULL; END IF;
+  is_active:=order_status IN ('assigned','at_pickup','in_transit','on_hold','returning');
+  SELECT * INTO r FROM capacity_reservations WHERE order_id=NEW.order_id;
+  IF r.order_id IS NULL THEN RETURN NULL; END IF;
+  IF (SELECT count(*) FROM capacity_stops WHERE order_id=r.order_id)<>2
+    OR NOT EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=r.order_id AND position=0 AND kind='pickup'
+      AND (grams_delta,cm3_delta,pieces_delta)=(r.grams,r.cm3,r.pieces))
+    OR NOT EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=r.order_id AND position=1 AND kind='dropoff'
+      AND (grams_delta,cm3_delta,pieces_delta)=(-r.grams,-r.cm3,-r.pieces)) THEN
+    RAISE EXCEPTION 'active capacity certificate and its stops diverged' USING ERRCODE='23514';
+  END IF;
+  IF NOT EXISTS(SELECT 1 FROM order_requirements WHERE order_id=r.order_id) THEN
+    PERFORM wp12_assert_declared_certificate(r, is_active);
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER wp12_reservation_stops_consistent AFTER UPDATE ON capacity_reservations
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
+CREATE CONSTRAINT TRIGGER wp12_stops_reservation_consistent AFTER UPDATE ON capacity_stops
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
+CREATE CONSTRAINT TRIGGER wp12_declared_scope_consistent AFTER UPDATE ON order_declared_scope
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
+
+-- The only writer of the permitted re-issue. Load values come from the
+-- declared certificate itself, never from the caller. Any order that is not a
+-- paused declared job is refused before the driver, vehicle or run is locked
+-- and before the run revision moves. The flag covers the reservation and both
+-- stop deltas, then is cleared.
+CREATE FUNCTION wp12_resync_declared_certificate(target_order BIGINT) RETURNS BIGINT LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE; s order_declared_scope%ROWTYPE; next_run BIGINT;
+  e_grams BIGINT; e_cm3 BIGINT; e_pieces BIGINT; e_seats BIGINT;
+BEGIN
+  SELECT * INTO o FROM orders WHERE id=target_order FOR UPDATE;
+  IF o.id IS NULL OR o.status IS DISTINCT FROM 'on_hold' OR o.exception_reason IS DISTINCT FROM 'scope_mismatch' THEN
+    RAISE EXCEPTION 'declared certificate re-issue requires a paused scope mismatch order' USING ERRCODE='23514';
+  END IF;
+  IF EXISTS(SELECT 1 FROM order_requirements WHERE order_id=target_order) THEN
+    RAISE EXCEPTION 'declared certificate re-issue requires a declared order' USING ERRCODE='23514';
+  END IF;
+  SELECT * INTO r FROM capacity_reservations WHERE order_id=target_order;
+  IF r.order_id IS NULL THEN
+    RAISE EXCEPTION 'declared certificate re-issue requires an active reservation' USING ERRCODE='23514';
+  END IF;
+  PERFORM id FROM users WHERE id=r.driver_id FOR UPDATE;
+  PERFORM id FROM vehicles WHERE id=r.vehicle_id FOR UPDATE;
+  PERFORM vehicle_id FROM vehicle_runs WHERE vehicle_id=r.vehicle_id FOR UPDATE;
+  SELECT * INTO s FROM order_declared_scope WHERE order_id=target_order FOR SHARE;
+  IF s.order_id IS NULL THEN
+    RAISE EXCEPTION 'declared certificate re-issue is not canonical' USING ERRCODE='23514';
+  END IF;
+  UPDATE vehicle_runs SET revision=revision+1 WHERE vehicle_id=r.vehicle_id RETURNING revision INTO next_run;
+  IF next_run IS NULL THEN
+    RAISE EXCEPTION 'declared certificate re-issue is not canonical' USING ERRCODE='23514';
+  END IF;
+  e_grams:=COALESCE(s.mass_grams,0); e_cm3:=COALESCE(s.volume_cm3,0); e_pieces:=COALESCE(s.item_count,1);
+  e_seats:=CASE WHEN r.service='freight' THEN COALESCE(s.crew_count,1) ELSE 0 END;
+  PERFORM set_config('wind.scope_resync', target_order::text, true);
+  UPDATE capacity_reservations SET requirements_revision=s.revision, run_revision=next_run,
+    grams=e_grams, cm3=e_cm3, pieces=e_pieces, seats=e_seats WHERE order_id=target_order;
+  UPDATE capacity_stops SET grams_delta=CASE WHEN position=0 THEN e_grams ELSE -e_grams END,
+    cm3_delta=CASE WHEN position=0 THEN e_cm3 ELSE -e_cm3 END,
+    pieces_delta=CASE WHEN position=0 THEN e_pieces ELSE -e_pieces END WHERE order_id=target_order;
+  PERFORM set_config('wind.scope_resync', '', true);
+  RETURN next_run;
+END $$;

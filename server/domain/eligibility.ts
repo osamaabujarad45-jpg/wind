@@ -93,6 +93,16 @@ export class Eligibility {
     await this.db.one('SELECT id FROM vehicles WHERE id=? FOR UPDATE',vehicleId);
     await this.db.one('SELECT vehicle_id FROM vehicle_runs WHERE vehicle_id=? FOR UPDATE',vehicleId);
   }
+  /** The captain account, then the linked vehicle and its run: the rows an accept holds before the policy row. A path that later
+   * takes the policy row and any of these takes them here first, so it never waits for them while holding the policy (no AB-BA
+   * with an accept). The account lock keeps the link: re-linking a captain takes the account first. */
+  async lockCaptain(driverId: number) {
+    await this.available();
+    await this.db.one('SELECT id FROM users WHERE id=? FOR UPDATE',driverId);
+    const link=await this.db.one('SELECT vehicle_id FROM driver_eligibility WHERE driver_id=?',driverId);
+    if (link) await this.lockResources(Number(link.vehicle_id));
+    return link ?? null;
+  }
   async lockPolicy(mode: 'update' | 'share' = 'update', { nowait = false } = {}) {
     await this.available();
     return (await this.db.one(`SELECT * FROM eligibility_policy WHERE id=1 FOR ${mode === 'share' ? 'SHARE' : 'UPDATE'}${nowait ? ' NOWAIT' : ''}`))!;
@@ -403,6 +413,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
   });
   route('POST','/api/driver/eligibility/activate',async({user,body})=>{
     driver(user); e.fields(body,['vehicleId','expectedRevision']);
+    await e.lockCaptain(user.id);
     const p=await e.lockPolicy(), d=await db.one('SELECT * FROM driver_eligibility WHERE driver_id=? FOR UPDATE',user.id);
     if (!d || d.vehicle_id!==e.int(body.vehicleId,1) || d.revision!==e.int(body.expectedRevision,1)) fail(409,'eligibility_changed');
     await e.base(user.id,p,false);
@@ -459,7 +470,8 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     await db.run('INSERT INTO vehicle_runs(vehicle_id) VALUES(?)',r!.id); await e.audit(user.id,'vehicle_created',r!.id,reason,ref); return r;
   }));
   route('PATCH','/api/admin/eligibility/vehicles/:id',mutation(async({user,body,params})=>{
-    admin(user); e.fields(body,vehicleFields); await e.lockPolicy(); const id=e.int(Number(params[0]),1),old=await db.one('SELECT * FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
+    admin(user); e.fields(body,vehicleFields); const id=e.int(Number(params[0]),1),old=await db.one('SELECT * FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
+    await e.lockResources(id); await e.lockPolicy(); // vehicle and run before the policy row, as an accept takes them
     if (old.revision!==e.int(body.expectedRevision,1)) fail(409,'eligibility_changed');
     const values=vehicleValues(body),reason=e.reason(body),ref=e.ref(body);
     if (await db.one('SELECT id FROM vehicles WHERE plate=? AND id<>?',values[0],id)) fail(409,'plate_in_use');
@@ -469,10 +481,11 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     await db.run('UPDATE vehicle_runs SET revision=revision+1 WHERE vehicle_id=?',id); await e.audit(user.id,'vehicle_revised',id,reason,ref); return await db.one('SELECT * FROM vehicles WHERE id=?',id);
   }));
   route('POST','/api/admin/eligibility/drivers/:id',mutation(async({user,body,params})=>{
-    admin(user); e.fields(body,['vehicleId','state','validUntil','expectedRevision','reason','evidenceRef']); await e.lockPolicy();
+    admin(user); e.fields(body,['vehicleId','state','validUntil','expectedRevision','reason','evidenceRef']);
     const id=e.int(Number(params[0]),1),vehicleId=e.int(body.vehicleId,1),state=e.choice(body.state,states),until=e.int(body.validUntil,1,Number.MAX_SAFE_INTEGER),reason=e.reason(body),ref=e.ref(body);
     const target=await db.one('SELECT * FROM users WHERE id=? FOR UPDATE',id); if (target?.role!=='driver') fail(404,'not_found');
     if (!await db.one('SELECT id FROM vehicles WHERE id=? FOR UPDATE',vehicleId)) fail(404,'not_found');
+    await e.lockPolicy(); // captain and vehicle before the policy row, as an accept takes them
     const old=await db.one('SELECT * FROM driver_eligibility WHERE driver_id=?',id);
     if ((old?.revision??0)!==e.int(body.expectedRevision)) fail(409,'eligibility_changed');
     if (old && old.vehicle_id!==vehicleId && await db.one(`SELECT id FROM orders WHERE driver_id=? AND status IN ${active} LIMIT 1`,id)) fail(409,'active_vehicle_custody');
@@ -484,12 +497,15 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     await e.audit(user.id,'driver_reviewed',id,reason,ref); return await db.one('SELECT * FROM driver_eligibility WHERE driver_id=?',id);
   }));
   route('POST','/api/admin/eligibility/checks',mutation(async({user,body})=>{
-    admin(user); e.fields(body,['driverId','vehicleId','kind','permitKey','outcome','validFrom','validUntil','method','issuer','reason','evidenceRef']); await e.lockPolicy();
+    admin(user); e.fields(body,['driverId','vehicleId','kind','permitKey','outcome','validFrom','validUntil','method','issuer','reason','evidenceRef']);
     const hasDriver=body.driverId!==undefined,hasVehicle=body.vehicleId!==undefined;
     if (hasDriver===hasVehicle) fail(400,'invalid_input');
     const id=e.int(hasDriver?body.driverId:body.vehicleId,1),kind=e.choice(body.kind,['driver_license','vehicle_registration','vehicle_inspection','permit']);
     if ((kind==='driver_license' && !hasDriver) || (['vehicle_registration','vehicle_inspection'].includes(kind) && !hasVehicle)) fail(400,'invalid_input');
-    const target=await db.one(hasDriver?"SELECT id FROM users WHERE id=? AND role='driver'":'SELECT id,revision FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
+    // The captain (whose key the check row references) or the vehicle and run before the policy row, as an accept takes them.
+    const target=await db.one(hasDriver?"SELECT id FROM users WHERE id=? AND role='driver' FOR KEY SHARE":'SELECT id,revision FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
+    if (hasVehicle) await e.lockResources(id);
+    await e.lockPolicy();
     const outcome=e.choice(body.outcome,['approved','rejected','invalid','suspended']),method=e.choice(body.method,['manual_in_person','operator_registry']),issuer=e.str(body.issuer,120),reason=e.reason(body),ref=e.ref(body),{from,until}=e.validity(body);
     const key=kind==='permit'?e.list([body.permitKey])[0]:'';
     if (kind!=='permit' && body.permitKey!==undefined) fail(400,'invalid_input');
@@ -504,7 +520,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
   }));
   route('POST','/api/admin/eligibility/orders/:id',mutation(async({user,body,params})=>{
     if (body.approach!==undefined) {
-      e.fields(body,['expectedRevision','approach','reason','evidenceRef']); await e.lockPolicy();
+      e.fields(body,['expectedRevision','approach','reason','evidenceRef']);
       const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
       if (order.status!=='searching') fail(409,'order_changed');
       // Approach evidence binds to the effective scope revision: measured
@@ -521,6 +537,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
       const v=await db.one('SELECT * FROM vehicles WHERE id=? FOR UPDATE',e.int(a.vehicleId,1))??fail(404,'not_found');
       await db.run('INSERT INTO vehicle_runs(vehicle_id) VALUES(?) ON CONFLICT DO NOTHING',v.id);
       const run=(await db.one('SELECT * FROM vehicle_runs WHERE vehicle_id=? FOR UPDATE',v.id))!;
+      await e.lockPolicy(); // order, vehicle and run before the policy row, as an accept takes them
       if (e.int(a.expectedVehicleRevision,1)!==v.revision || e.int(a.expectedRunRevision)!==run.revision) fail(409,'approach_evidence_changed');
       const from=e.point(a.from),to=e.point(a.to),seconds=e.int(a.seconds,1,86400),now=Date.now();
       const observed=e.int(a.observedAt,0,Number.MAX_SAFE_INTEGER),until=e.int(a.validUntil,1,Number.MAX_SAFE_INTEGER);
@@ -535,8 +552,11 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
       return {approachId:leg!.id,orderId:id,requirementsRevision:req!.revision,vehicleId:v.id,vehicleRevision:v.revision,runRevision:run.revision,method:a.method,seconds,observedAt:observed,validUntil:until};
     }
     admin(user); e.fields(body,['expectedRevision','items','seats','equipment','rotationPolicy','route','routeSeconds','serviceSeconds','pickupAfter','pickupBefore','dropoffBefore','reason','evidenceRef']);
-    const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found'); await e.lockPolicy();
+    const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
     if (!['searching','assigned','at_pickup','in_transit','on_hold','returning'].includes(order.status)) fail(409,'order_changed');
+    // Inspecting active legacy custody takes the captain, the linked vehicle and its run before the policy row, as an accept takes them.
+    const link=order.status!=='searching' && order.driver_id!=null ? await e.lockCaptain(Number(order.driver_id)) : null;
+    await e.lockPolicy();
     // Accepted requirements are immutable except the one-time inspection of previously unknown
     // legacy custody. Recording it is accounting, never retroactive legal/approval authority.
     if (order.status!=='searching' && await db.one('SELECT order_id FROM capacity_reservations WHERE order_id=?',id)) fail(409,'accepted_requirements_immutable');
@@ -572,6 +592,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
       id,grams,cm3,pieces,seats,JSON.stringify(items),JSON.stringify(equipment),body.rotationPolicy,routeGeometry,seconds,serviceSeconds,after,before,end,user.id,ref,reason,Date.now());
     if (order.status!=='searching') {
       const d=await db.one('SELECT * FROM driver_eligibility WHERE driver_id=? FOR UPDATE',order.driver_id)??fail(409,'vehicle_link_required');
+      if (Number(d.vehicle_id)!==Number(link?.vehicle_id)) fail(409,'eligibility_changed'); // the captain lock keeps the link on the locked vehicle
       const v=(await db.one('SELECT * FROM vehicles WHERE id=? FOR UPDATE',d.vehicle_id))!;
       const p=(await db.one('SELECT revision FROM eligibility_policy WHERE id=1'))!;
       const run=(await db.one('UPDATE vehicle_runs SET revision=revision+1 WHERE vehicle_id=? RETURNING revision',v.id))!;
@@ -587,7 +608,14 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
   }));
   route('POST','/api/admin/eligibility/orders/:id/recovery',mutation(async({user,body,params})=>{
     admin(user); e.fields(body,['action','reason','evidenceRef','expectedVersion','carrier']);
-    const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found'); await e.lockPolicy();
+    const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
+    // The captain account before the policy row: a hold or return re-takes it in assignment_guard, and an accept holds it first.
+    if (order.driver_id!=null) await db.one('SELECT id FROM users WHERE id=? FOR UPDATE',order.driver_id);
+    await e.available();
+    // Then the reserved vehicle and its run: a hold or return moves that run (orders_wp05_run_revision), and an accept holds them before the policy row.
+    const reservation=await db.one('SELECT vehicle_id FROM capacity_reservations WHERE order_id=?',id);
+    if (reservation) await e.lockResources(Number(reservation.vehicle_id));
+    await e.lockPolicy();
     if (e.int(body.expectedVersion,1)!==order.version) fail(409,'VERSION_CONFLICT');
     const reason=e.reason(body),ref=e.ref(body),action=e.choice(body.action,['hold','return','confirm_return']);
     if (order.service === 'ride' || !['in_transit','on_hold','returning'].includes(order.status)) fail(409,'custody_required');

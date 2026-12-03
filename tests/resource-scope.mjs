@@ -9,7 +9,7 @@ import { NON_LEGACY_TABLES } from '../server/migrate.ts';
 const parcelScope = (f, over = {}) => ({ itemCount: 2, lengthMm: 100, widthMm: 100, heightMm: 100, massGrams: 2000,
   declaredValueMinor: 5000, pickupPromisedAfter: f.now - 1000, pickupPromisedBefore: f.until - 10000,
   dropoffPromisedBefore: f.until - 1000, ...over });
-async function approachDeclared(f, order, vehicleId = f.vehicle.id) {
+async function approachDeclared(f, order, vehicleId = f.vehicle.id, seconds = 30) {
   const scope = await f.db.one('SELECT revision FROM order_declared_scope WHERE order_id=?', order.id);
   const measured = scope ? null : await f.db.one('SELECT revision FROM order_requirements WHERE order_id=?', order.id);
   const revision = scope?.revision ?? measured?.revision;
@@ -21,7 +21,7 @@ async function approachDeclared(f, order, vehicleId = f.vehicle.id) {
   const current = await f.db.one('SELECT pickup_lng,pickup_lat FROM orders WHERE id=?', order.id);
   return f.post(`/orders/${order.id}`, { expectedRevision: revision, approach: { vehicleId, expectedVehicleRevision: v.revision,
     expectedRunRevision: run.revision, from: { longitude: last?.dropoff_lng ?? 35.18, latitude: last?.dropoff_lat ?? 31.89 },
-    to: { longitude: current.pickup_lng, latitude: current.pickup_lat }, seconds: 30,
+    to: { longitude: current.pickup_lng, latitude: current.pickup_lat }, seconds,
     observedAt: Date.now() - 1000, validUntil: Date.now() + 3600000, method: 'operator_attested' } }); // 1 s: the API runs in another process and Windows clock corrections exceed 100 ms
 }
 const accept = (f, token, order, revision, expect = 200) =>
@@ -110,6 +110,22 @@ try {
   const precedenceCheck = await g.call(`/orders/${both.id}/pickup-check`, { token: g.d1.token, body: { actual: { itemCount: 1, massGrams: 5000, lengthMm: 100, widthMm: 100, heightMm: 100 } } });
   assert.equal(precedenceCheck.scopeSource, 'measured', 'pickup comparison also uses the measured scope first');
   assert.equal(precedenceCheck.outcome, 'mismatch', 'an actual load inside the declaration but beyond the measurement still pauses');
+  // A paused measured job resolves only through a support exception: its accepted measurement is immutable, so a
+  // declared revision and an inspection are both refused before any write.
+  const measuredState = async () => ({
+    scope: await g.db.one('SELECT revision,mass_grams FROM order_declared_scope WHERE order_id=?', both.id),
+    requirements: await g.db.one('SELECT revision,grams FROM order_requirements WHERE order_id=?', both.id),
+    reservation: await g.db.one('SELECT grams,requirements_revision,run_revision FROM capacity_reservations WHERE order_id=?', both.id),
+    stops: await g.db.all('SELECT grams_delta FROM capacity_stops WHERE order_id=? ORDER BY position', both.id),
+    run: await g.db.one('SELECT revision FROM vehicle_runs WHERE vehicle_id=?', g.vehicle.id),
+    status: (await g.db.one('SELECT status,exception_reason FROM orders WHERE id=?', both.id)) });
+  const measuredBefore = await measuredState();
+  assert.deepEqual(measuredBefore.status, { status: 'on_hold', exception_reason: 'scope_mismatch' });
+  assert.equal((await g.call(`/orders/${both.id}/scope`, { token: g.customer.token, body: parcelScope(g, { itemCount: 1, massGrams: 9500 }), expect: 409 })).error,
+    'accepted_requirements_immutable', 'a paused measured job takes no declared revision');
+  assert.equal((await g.call(`/orders/${both.id}/scope/resolve`, { token: g.admin.token, body: { action: 'inspect' }, expect: 409 })).error,
+    'accepted_requirements_immutable', 'inspection never overrides an accepted measurement');
+  assert.deepEqual(await measuredState(), measuredBefore, 'refusals on a paused measured job write nothing');
   console.log('WP12 resource-scope: planned-load reservation, precedence, append-only custody passed');
 } finally { await g.close(); }
 
@@ -138,6 +154,9 @@ try {
   assert.deepEqual(await moneyOf(first.id), beforeMoney, 'a mismatch never mutates price, commission or cash');
   const approved = await h.call(`/orders/${first.id}/scope`, { token: h.customer.token, body: parcelScope(h, { itemCount: 1, massGrams: 5000 }) });
   assert.equal(approved.resumed, true, 'a customer-approved scope change resumes the job');
+  const approvedReservation = await h.db.one('SELECT grams,requirements_revision FROM capacity_reservations WHERE order_id=?', first.id);
+  assert.deepEqual([Number(approvedReservation.grams), Number(approvedReservation.requirements_revision)], [5000, approved.declaredScope.revision],
+    'the approved revision re-issues the active reservation in the same transaction');
   assert.equal((await h.call(`/orders/${first.id}`, { token: h.customer.token })).status, 'at_pickup');
   assert.deepEqual(await moneyOf(first.id), beforeMoney, 'an approved scope change still never mutates money');
   await completeOrder(h, first);
@@ -153,17 +172,36 @@ try {
   await h.call(`/orders/${third.id}/pickup-check`, { token: h.d1.token, body: { actual: { itemCount: 1, massGrams: 9500, lengthMm: 100, widthMm: 100, heightMm: 100 } } });
   assert.equal((await h.call(`/orders/${third.id}/scope/resolve`, { token: h.admin.token, body: { action: 'inspect' } })).resolution, 'inspected_capacity',
     'support inspection against the assigned vehicle resumes the job');
+  const inspectedScope = await h.db.one('SELECT revision,mass_grams FROM order_declared_scope WHERE order_id=?', third.id);
+  assert.deepEqual([Number(inspectedScope.revision), Number(inspectedScope.mass_grams)], [2, 9500], 'inspection certifies the inspected load as the contract');
+  const inspectedReservation = await h.db.one('SELECT grams,requirements_revision FROM capacity_reservations WHERE order_id=?', third.id);
+  assert.deepEqual([Number(inspectedReservation.grams), Number(inspectedReservation.requirements_revision)], [9500, 2],
+    'the active reservation carries the inspected 9.5 kg, not the declared 1 kg');
+  assert.deepEqual((await h.db.all('SELECT grams_delta FROM capacity_stops WHERE order_id=? ORDER BY position', third.id)).map(stop => Number(stop.grams_delta)),
+    [9500, -9500], 'the stop deltas move with the reservation');
+  await completeOrder(h, third); // 9.5 kg of the 10 kg vehicle stays reserved until the inspected job finishes
   const fourth = await h.book({ declaredScope: parcelScope(h, { itemCount: 1, massGrams: 1000 }) });
   await approachDeclared(h, fourth);
   await accept(h, h.d1.token, fourth, 1); await advance(h, h.d1.token, fourth.id, 'assigned');
   await h.call(`/orders/${fourth.id}/pickup-check`, { token: h.d1.token, body: { actual: { itemCount: 1, massGrams: 20000, lengthMm: 100, widthMm: 100, heightMm: 100 } } });
   assert.equal((await h.call(`/orders/${fourth.id}/scope/resolve`, { token: h.admin.token, body: { action: 'inspect' }, expect: 409 })).error,
     'measured_capacity_exceeded', 'inspection cannot certify an overload');
+  assert.equal((await h.call(`/orders/${fourth.id}/scope`, { token: h.customer.token, body: parcelScope(h, { itemCount: 1, massGrams: 20000 }), expect: 409 })).error,
+    'measured_capacity_exceeded', 'customer scope re-declaration cannot bypass the vehicle-fit gate on an overload');
+  assert.equal((await h.call(`/orders/${fourth.id}`, { token: h.customer.token })).status, 'on_hold',
+    'an overloaded job remains on_hold after a refused customer scope change');
+  const refusedScope = (await h.call(`/orders/${fourth.id}/scope`, { token: h.customer.token })).declaredScope;
+  assert.deepEqual([refusedScope.massGrams, refusedScope.revision], [1000, 1], 'a refused scope change stores no revision');
+  assert.equal(Number((await h.db.one('SELECT grams FROM capacity_reservations WHERE order_id=?', fourth.id)).grams), 1000, 'nor touches the reservation');
   const unscoped = await h.book();
   await h.call(`/jobs/${unscoped.id}/accept`, { token: h.d2.token, body: {} });
   await advance(h, h.d2.token, unscoped.id, 'assigned');
   assert.equal((await h.call(`/orders/${unscoped.id}/pickup-check`, { token: h.d2.token, body: { actual: { itemCount: 1, massGrams: 1000, lengthMm: 100, widthMm: 100, heightMm: 100 } }, expect: 409 })).error,
     'measured_requirements_missing', 'legacy unknown size keeps the inspection gate and invents no dimensions');
+  await assert.rejects(h.db.run(`INSERT INTO order_declared_scope(order_id,service,item_count,length_mm,width_mm,height_mm,mass_grams,volume_cm3,
+      declared_value_minor,created_at,updated_at) VALUES(?,'parcel',1,100,100,100,1000,1000,0,0,0)`, unscoped.id),
+  { code: '23514', message: /active declared scope is immutable/ }, 'an active order never gains a declared scope');
+  assert.ok(!(await h.db.one('SELECT order_id FROM order_declared_scope WHERE order_id=?', unscoped.id)), 'no declared scope was stored');
   console.log('WP12 resource-scope: mismatch pause, no-fee invariant, approve/support/inspect resolutions passed');
 } finally { await h.close(); }
 
@@ -220,7 +258,291 @@ try {
   await q.call(`/jobs/${inspected.id}/offer`, { token: inspectedDriver.driver.token, body: { price: inspected.recommendedPrice, capacityProtocol: 1, expectedRequirementsRevision: 1 } });
   assert.equal((await q.call(`/orders/${inspected.id}/offers/${inspectedDriver.driver.user.id}/accept`, { token: q.customer.token, body: { capacityProtocol: 1, expectedRequirementsRevision: 1 } })).status, 'assigned');
   assert.equal(Number((await q.db.one('SELECT seats FROM capacity_reservations WHERE order_id=?', inspected.id)).seats), 1, 'SQL assignment guard and domain reserve inspected freight crew seats');
+  // A paused freight revision passes the same crew-seat and fitted-equipment gate as acceptance.
+  const pausedFreight = await freightDriver();
+  const cargo = await q.book({ service: 'freight', option: 'small', pricing: 'smart', declaredScope: freightScope() });
+  await approachDeclared(q, cargo, pausedFreight.vehicle.id, 600);
+  await q.call(`/jobs/${cargo.id}/offer`, { token: pausedFreight.driver.token, body: { price: cargo.recommendedPrice, capacityProtocol: 1, expectedRequirementsRevision: 1 } });
+  assert.equal((await q.call(`/orders/${cargo.id}/offers/${pausedFreight.driver.user.id}/accept`, { token: q.customer.token, body: { capacityProtocol: 1, expectedRequirementsRevision: 1 } })).status, 'assigned');
+  await advance(q, pausedFreight.driver.token, cargo.id, 'assigned');
+  assert.equal((await q.call(`/orders/${cargo.id}/pickup-check`, { token: pausedFreight.driver.token,
+    body: { actual: { itemCount: 1, massGrams: 600, lengthMm: 100, widthMm: 100, heightMm: 100 } } })).status, 'on_hold');
+  for (const [over, error, why] of [[{ crewCount: 10 }, 'seats_unavailable', 'crew beyond the cab'],
+    [{ equipment: ['refrigeration'] }, 'equipment_unavailable', 'equipment the vehicle lacks'],
+    [{ accessConstraints: ['tail_lift'] }, 'equipment_unavailable', 'an access constraint the vehicle cannot meet'],
+    [{ pickupPromisedAfter: q.now - 500 }, 'stop_window_infeasible', 'a promised pickup start over the loading window'],
+    [{ dropoffPromisedBefore: null }, 'stop_window_infeasible', 'a cleared dropoff deadline, which falls back to the loading deadline']])
+    assert.equal((await q.call(`/orders/${cargo.id}/scope`, { token: q.customer.token, body: freightScope({ massGrams: 600, ...over }), expect: 409 })).error,
+      error, `a paused freight revision cannot add ${why}`);
+  const keptFreight = await q.db.one('SELECT revision,crew_count,equipment,access_constraints FROM order_declared_scope WHERE order_id=?', cargo.id);
+  assert.deepEqual([Number(keptFreight.revision), Number(keptFreight.crew_count), keptFreight.equipment, keptFreight.access_constraints], [1, 2, ['straps'], []],
+    'refused freight revisions store nothing');
+  // Promised pickup terms that restate the loading window shadow it: the loading window may then move, because the
+  // effective stop bounds stay exactly the accepted ones.
+  const freightStops = await q.db.all('SELECT position,not_before,not_after FROM capacity_stops WHERE order_id=? ORDER BY position', cargo.id);
+  assert.equal((await q.call(`/orders/${cargo.id}/scope`, { token: q.customer.token, body: freightScope({ massGrams: 600, crewCount: 3,
+    pickupPromisedAfter: q.now - 1000, pickupPromisedBefore: q.until - 10000, loadingAfter: q.now - 5000, loadingBefore: q.until - 5000 }) })).resumed, true,
+  'a revision that moves only shadowed time terms keeps the accepted schedule');
+  assert.deepEqual(await q.db.all('SELECT position,not_before,not_after FROM capacity_stops WHERE order_id=? ORDER BY position', cargo.id), freightStops);
+  const crewReservation = await q.db.one('SELECT grams,seats,requirements_revision FROM capacity_reservations WHERE order_id=?', cargo.id);
+  assert.deepEqual([Number(crewReservation.grams), Number(crewReservation.seats), Number(crewReservation.requirements_revision)], [600, 3, 2],
+    'the re-issued freight certificate reserves the approved load and crew seats');
+  console.log('WP12 resource-scope: paused freight revisions keep the crew-seat and equipment gates passed');
 } finally { await q.close(); }
+
+// --- H4: paused scope revisions re-issue the active certificate ------------
+// One 10 kg, 2000 mm car (d1) carries two paused 1 kg parcels; a second car (d2) checks fixed-axes length.
+const r = await fixture('resresync');
+try {
+  await r.setupCoverage(); await r.verify();
+  const bed = await r.post('/vehicles', { ...r.vehicleBody, plate: 'SYNTHETIC-RESRESYNC-BED' });
+  await r.verify(r.d2, bed.id);
+  const scopeOf = async id => { const row = await r.db.one('SELECT revision,mass_grams,length_mm FROM order_declared_scope WHERE order_id=?', id);
+    return { revision: Number(row.revision), massGrams: Number(row.mass_grams), lengthMm: Number(row.length_mm) }; };
+  const reservedOf = async id => { const row = await r.db.one('SELECT grams,cm3,pieces,seats,requirements_revision,run_revision FROM capacity_reservations WHERE order_id=?', id);
+    return { grams: Number(row.grams), cm3: Number(row.cm3), pieces: Number(row.pieces), seats: Number(row.seats),
+      requirementsRevision: Number(row.requirements_revision), runRevision: Number(row.run_revision) }; };
+  const runOf = async vehicleId => Number((await r.db.one('SELECT revision FROM vehicle_runs WHERE vehicle_id=?', vehicleId)).revision);
+  const statusOf = async id => (await r.call(`/orders/${id}`, { token: r.customer.token })).status;
+  const take = async (driver, vehicleId, over = {}) => {
+    const order = await r.book({ declaredScope: parcelScope(r, { itemCount: 1, massGrams: 1000, ...over }) });
+    await approachDeclared(r, order, vehicleId, 600); // a 10-minute approach keeps every reservation ahead of the clock
+    assert.equal((await accept(r, driver.token, order, 1)).status, 'assigned');
+    return order;
+  };
+  const pause = async (driver, order, actual) => {
+    await advance(r, driver.token, order.id, 'assigned');
+    assert.equal((await r.call(`/orders/${order.id}/pickup-check`, { token: driver.token,
+      body: { actual: { itemCount: 1, massGrams: 1000, lengthMm: 100, widthMm: 100, heightMm: 100, ...actual } } })).status, 'on_hold');
+  };
+  const a = await take(r.d1, r.vehicle.id), b = await take(r.d1, r.vehicle.id);
+  await pause(r.d1, a, { massGrams: 8000 }); await pause(r.d1, b, { massGrams: 8000 });
+  const runBefore = await runOf(r.vehicle.id);
+  // (a) A revision that does not cover the reported load, or covers it but overloads the vehicle, is refused and never stored.
+  assert.equal((await r.call(`/orders/${a.id}/scope`, { token: r.customer.token,
+    body: parcelScope(r, { itemCount: 1, massGrams: 50000, lengthMm: 99 }), expect: 409 })).error, 'scope_mismatch',
+  'a paused revision that leaves the reported load uncovered is refused');
+  assert.equal((await r.call(`/orders/${a.id}/scope`, { token: r.customer.token,
+    body: parcelScope(r, { itemCount: 1, massGrams: 50000 }), expect: 409 })).error, 'measured_capacity_exceeded',
+  'a covering revision must still fit the vehicle');
+  // A covering, fitting load whose promised windows close before the accepted pickup would leave the kept stops uncertified.
+  const stopsBefore = await r.db.all('SELECT position,not_before,not_after FROM capacity_stops WHERE order_id=? ORDER BY position', a.id);
+  assert.equal((await r.call(`/orders/${a.id}/scope`, { token: r.customer.token, body: parcelScope(r, { itemCount: 1, massGrams: 8000,
+    pickupPromisedAfter: r.now - 3000, pickupPromisedBefore: r.now - 2000, dropoffPromisedBefore: r.now - 1500 }), expect: 409 })).error,
+  'stop_window_infeasible', 'a paused revision changes the load, never the accepted schedule');
+  // Any change to the effective stop bounds is refused, whichever term moves them, including a cleared term whose fallback differs.
+  for (const [over, why] of [[{ pickupPromisedBefore: r.until - 20000 }, 'a shortened pickup window'],
+    [{ pickupPromisedAfter: r.now - 500, pickupPromisedBefore: r.until - 9500 }, 'a shifted pickup window'],
+    [{ pickupPromisedAfter: r.now - 2000, dropoffPromisedBefore: r.until - 500 }, 'a widened window'],
+    [{ pickupPromisedAfter: null }, 'a cleared pickup start, which falls back to no bound'],
+    [{ dropoffPromisedBefore: null }, 'a cleared dropoff deadline, which falls back to the pickup deadline']])
+    assert.equal((await r.call(`/orders/${a.id}/scope`, { token: r.customer.token, body: parcelScope(r, { itemCount: 1, massGrams: 8000, ...over }), expect: 409 })).error,
+      'stop_window_infeasible', `a paused revision cannot carry ${why}`);
+  assert.deepEqual(await r.db.all('SELECT position,not_before,not_after FROM capacity_stops WHERE order_id=? ORDER BY position', a.id), stopsBefore);
+  assert.deepEqual(await scopeOf(a.id), { revision: 1, massGrams: 1000, lengthMm: 100 }, 'refused revisions store nothing');
+  assert.equal(await statusOf(a.id), 'on_hold');
+  assert.equal((await reservedOf(a.id)).grams, 1000);
+  assert.equal(await runOf(r.vehicle.id), runBefore, 'a refused revision moves nothing on the vehicle');
+  const approvedA = await r.call(`/orders/${a.id}/scope`, { token: r.customer.token, body: parcelScope(r, { itemCount: 1, massGrams: 8000 }) });
+  assert.equal(approvedA.resumed, true); assert.equal(approvedA.declaredScope.revision, 2);
+  const { runRevision: reissuedRun, ...reservedA } = await reservedOf(a.id);
+  assert.deepEqual(reservedA, { grams: 8000, cm3: 1000, pieces: 1, seats: 0, requirementsRevision: 2 }, 'the approved revision re-issues the active reservation');
+  assert.ok(reissuedRun > runBefore && await runOf(r.vehicle.id) >= reissuedRun, 're-issue moves the vehicle run, staling older offers and approaches');
+  assert.deepEqual((await r.db.all('SELECT grams_delta FROM capacity_stops WHERE order_id=? ORDER BY position', a.id)).map(stop => Number(stop.grams_delta)), [8000, -8000]);
+  // (b) Two paused jobs on one 10 kg vehicle cannot both grow to 8 kg.
+  assert.equal((await r.call(`/orders/${b.id}/scope`, { token: r.customer.token, body: parcelScope(r, { itemCount: 1, massGrams: 8000 }), expect: 409 })).error,
+    'measured_capacity_exceeded', 'the second revision counts the re-issued 8 kg of the first');
+  assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
+  assert.equal(await statusOf(b.id), 'on_hold'); assert.equal((await reservedOf(b.id)).grams, 1000);
+  assert.equal((await r.call(`/orders/${b.id}/scope/resolve`, { token: r.admin.token, body: { action: 'inspect' }, expect: 409 })).error,
+    'measured_capacity_exceeded', 'inspection cannot certify the second 8 kg either');
+  // (c) A later acceptance on the vehicle passes the canonical SQL assignment guard (no 23514) and counts the 8 kg.
+  const c = await take(r.d1, r.vehicle.id);
+  assert.equal((await reservedOf(c.id)).grams, 1000, '8 + 1 + 1 kg exactly fills the vehicle');
+  const d = await r.book({ declaredScope: parcelScope(r, { itemCount: 1, massGrams: 1000 }) });
+  await approachDeclared(r, d, r.vehicle.id, 600);
+  assert.equal((await accept(r, r.d1.token, d, 1, 409)).error, 'measured_capacity_exceeded', 'admission counts the approved 8 kg, not the original 1 kg');
+  // The re-issued certificate is immutable again; the re-issue flag admits only the canonical declared certificate of a paused job.
+  await assert.rejects(r.db.run('UPDATE capacity_reservations SET grams=0 WHERE order_id=?', a.id), { code: '23514' });
+  await assert.rejects(r.db.run('DELETE FROM capacity_reservations WHERE order_id=?', a.id), { code: '23514' });
+  const flagged = sql => `DO $$ BEGIN PERFORM set_config('wind.scope_resync','${b.id}',true); ${sql} END $$`;
+  await assert.rejects(r.db.run(flagged(`UPDATE capacity_reservations SET grams=1 WHERE order_id=${b.id};`)), { code: '23514' },
+    'a paused reservation never takes a non-canonical load');
+  await assert.rejects(r.db.run(flagged(`DELETE FROM capacity_reservations WHERE order_id=${b.id};`)), { code: '23514' });
+  await assert.rejects(r.db.one('SELECT wp12_resync_declared_certificate(?) AS run_revision', c.id), { code: '23514' }, 're-issue is only for a paused job');
+  assert.equal((await reservedOf(b.id)).grams, 1000); assert.equal((await reservedOf(c.id)).grams, 1000);
+  // The stops are part of the certificate: immutable while active, and the flag admits only deltas equal to the reservation.
+  await assert.rejects(r.db.run('UPDATE capacity_stops SET grams_delta=0 WHERE order_id=?', a.id), { code: '23514' });
+  await assert.rejects(r.db.run('DELETE FROM capacity_stops WHERE order_id=?', a.id), { code: '23514' });
+  await assert.rejects(r.db.run(flagged(`UPDATE capacity_stops SET grams_delta=1 WHERE order_id=${b.id} AND position=0;`)), { code: '23514' },
+    'a flagged stop never takes a load other than its reservation');
+  await assert.rejects(r.db.run(flagged(`UPDATE capacity_stops SET not_after=not_after+1 WHERE order_id=${b.id} AND position=0;`)), { code: '23514' },
+    'a flagged stop never moves its window');
+  // A direct caller that revises the declaration, moves the run and sets the flag can write a canonical reservation,
+  // but cannot commit it without the matching stops: the deferred certificate check rolls the whole transaction back.
+  const runBeforeBypass = await runOf(r.vehicle.id);
+  await assert.rejects(r.db.run(`DO $$ DECLARE next_run BIGINT; BEGIN
+    UPDATE order_declared_scope SET mass_grams=900,revision=revision+1 WHERE order_id=${b.id};
+    UPDATE vehicle_runs SET revision=revision+1 WHERE vehicle_id=${r.vehicle.id} RETURNING revision INTO next_run;
+    PERFORM set_config('wind.scope_resync','${b.id}',true);
+    UPDATE capacity_reservations SET grams=900,run_revision=next_run,
+      requirements_revision=(SELECT revision FROM order_declared_scope WHERE order_id=${b.id}) WHERE order_id=${b.id};
+  END $$`), { code: '23514', message: /stops diverged/ }, 'a flagged canonical re-issue that skips its stops cannot commit');
+  assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
+  assert.equal((await reservedOf(b.id)).grams, 1000); assert.equal(await runOf(r.vehicle.id), runBeforeBypass);
+  assert.deepEqual((await r.db.all('SELECT grams_delta FROM capacity_stops WHERE order_id=? ORDER BY position', b.id)).map(stop => Number(stop.grams_delta)), [1000, -1000]);
+  // The declared scope is part of the active certificate: only a paused job revises it, and no active job deletes it.
+  await assert.rejects(r.db.run('UPDATE order_declared_scope SET mass_grams=1 WHERE order_id=?', a.id), { code: '23514' },
+    'an active job at pickup keeps its declared scope');
+  await assert.rejects(r.db.run('UPDATE order_declared_scope SET declared_value_minor=1 WHERE order_id=?', c.id), { code: '23514' },
+    'an assigned job keeps even the declared fields that carry no load');
+  await assert.rejects(r.db.run('DELETE FROM order_declared_scope WHERE order_id=?', a.id), { code: '23514' }, 'an active declared scope is never deleted');
+  await assert.rejects(r.db.run('DELETE FROM order_declared_scope WHERE order_id=?', b.id), { code: '23514' }, 'nor a paused one');
+  // At commit the declaration still equals the re-issued certificate, so it cannot be revised again after the re-issue.
+  const runBeforeRevision = await runOf(r.vehicle.id);
+  await assert.rejects(r.db.run(`DO $$ BEGIN
+    UPDATE order_declared_scope SET mass_grams=900,revision=revision+1 WHERE order_id=${b.id};
+    PERFORM wp12_resync_declared_certificate(${b.id});
+    UPDATE order_declared_scope SET mass_grams=950,revision=revision+1 WHERE order_id=${b.id};
+  END $$`), { code: '23514', message: /declared certificate is not canonical/ }, 'a declaration revised after its re-issue cannot commit');
+  assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
+  assert.equal((await reservedOf(b.id)).grams, 1000); assert.equal(await runOf(r.vehicle.id), runBeforeRevision);
+  // Terminalizing a paused order in the same transaction does not bypass the commit-time consistency check,
+  // neither for an un-resynced declared revision nor for a partial flagged re-issue that skipped its stops.
+  await assert.rejects(r.db.run(`DO $$ BEGIN
+    UPDATE order_declared_scope SET mass_grams=900,revision=revision+1 WHERE order_id=${b.id};
+    UPDATE orders SET status='completed',completed_at=1 WHERE id=${b.id};
+  END $$`), { code: '23514', message: /declared certificate is not canonical/ }, 'terminalizing a paused order after revising its declaration without re-issue cannot commit');
+  await assert.rejects(r.db.run(`DO $$ DECLARE next_run BIGINT; BEGIN
+    UPDATE order_declared_scope SET mass_grams=900,revision=revision+1 WHERE order_id=${b.id};
+    UPDATE vehicle_runs SET revision=revision+1 WHERE vehicle_id=${r.vehicle.id} RETURNING revision INTO next_run;
+    PERFORM set_config('wind.scope_resync','${b.id}',true);
+    UPDATE capacity_reservations SET grams=900,run_revision=next_run,
+      requirements_revision=(SELECT revision FROM order_declared_scope WHERE order_id=${b.id}) WHERE order_id=${b.id};
+    UPDATE orders SET status='completed',completed_at=1 WHERE id=${b.id};
+  END $$`), { code: '23514', message: /stops diverged/ }, 'terminalizing a paused order after a partial flagged re-issue without stops cannot commit');
+  assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
+  assert.equal(await statusOf(b.id), 'on_hold');
+  assert.equal((await reservedOf(b.id)).grams, 1000); assert.equal(await runOf(r.vehicle.id), runBeforeRevision);
+  // Every paused revision moves the declared revision, so only a re-issue can make it commit: a same-revision change
+  // (here new fixed axes with the same bounding volume and load) is refused at once.
+  const reservedBeforeTamper = await reservedOf(b.id);
+  await assert.rejects(r.db.run('UPDATE order_declared_scope SET length_mm=200,width_mm=50 WHERE order_id=?', b.id),
+    { code: '23514', message: /active declared scope is immutable/ }, 'a same-revision paused declaration change is refused at once');
+  // An upsert on an existing active declaration takes the guarded update path.
+  await assert.rejects(r.db.run(`INSERT INTO order_declared_scope(order_id,service,item_count,length_mm,width_mm,height_mm,mass_grams,volume_cm3,
+      declared_value_minor,created_at,updated_at) VALUES(?,'parcel',1,100,100,100,1,1000,0,0,0)
+    ON CONFLICT(order_id) DO UPDATE SET mass_grams=excluded.mass_grams,revision=order_declared_scope.revision+1`, c.id),
+  { code: '23514', message: /active declared scope is immutable/ }, 'an assigned job cannot upsert its declared scope');
+  // A measurement inserted under the reservation would switch off the commit-time declared check: refused at once.
+  await assert.rejects(r.db.run(`DO $$ BEGIN
+    UPDATE order_declared_scope SET length_mm=200,width_mm=50,revision=revision+1 WHERE order_id=${b.id};
+    INSERT INTO order_requirements(order_id,grams,cm3,pieces,seats,items,equipment,rotation_policy,route,route_seconds,service_seconds,
+      pickup_after,pickup_before,dropoff_before,reviewer_id,evidence_ref,reason,created_at)
+    VALUES(${b.id},1000,1000,1,0,'[{"count":1,"gramsEach":1000,"lengthMm":200,"widthMm":50,"heightMm":100}]'::jsonb,'[]'::jsonb,
+      'fixed_axes_no_stacking',ST_SetSRID(ST_GeomFromText('LINESTRING(35.19 31.9,35.26 32.22)'),4326),600,0,0,1,2,
+      ${r.admin.user.id},'synthetic:tamper','Synthetic tamper',0);
+  END $$`), { code: '23514', message: /active physical certificate is immutable/ }, 'a reserved paused job never gains a measured certificate');
+  assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
+  assert.ok(!(await r.db.one('SELECT order_id FROM order_requirements WHERE order_id=?', b.id)), 'no measurement was stored');
+  assert.deepEqual(await reservedOf(b.id), reservedBeforeTamper, 'nor the reservation changed');
+  // A declaration-first direct writer never waits behind an acceptance that holds the driver, vehicle and run (no AB-BA):
+  // the guard takes them with NOWAIT. lock_timeout is off, so only NOWAIT yields 55P03; the statement timeout turns a
+  // regression into a failure (57014), never a hang.
+  const acceptance = await r.db.pool.connect(), writer = await r.db.pool.connect();
+  try {
+    await acceptance.query('BEGIN');
+    await acceptance.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [r.d1.user.id]);
+    await acceptance.query('SELECT id FROM vehicles WHERE id=$1 FOR UPDATE', [r.vehicle.id]);
+    await acceptance.query('SELECT vehicle_id FROM vehicle_runs WHERE vehicle_id=$1 FOR UPDATE', [r.vehicle.id]);
+    await writer.query('BEGIN');
+    await writer.query("SET LOCAL statement_timeout='5s'"); await writer.query('SET LOCAL lock_timeout=0');
+    await assert.rejects(writer.query('UPDATE order_declared_scope SET mass_grams=900,revision=revision+1 WHERE order_id=$1', [b.id]),
+      { code: '55P03', message: /could not obtain lock/ }, 'a declaration-first writer fails fast beside a concurrent acceptance');
+  } finally {
+    await writer.query('ROLLBACK').catch(() => {}); writer.release();
+    await acceptance.query('ROLLBACK').catch(() => {}); acceptance.release();
+  }
+  assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
+  // Without migration 48 a paused job is never revised or inspected (fail closed, as migration 28 gates freight crew).
+  await r.db.run('DELETE FROM schema_migrations WHERE version=48');
+  try {
+    assert.equal((await r.call(`/orders/${b.id}/scope`, { token: r.customer.token, body: parcelScope(r, { itemCount: 1, massGrams: 8000 }), expect: 409 })).error,
+      'scope_unavailable', 'a server without the re-issue migration refuses a paused revision');
+    assert.equal((await r.call(`/orders/${b.id}/scope/resolve`, { token: r.admin.token, body: { action: 'inspect' }, expect: 409 })).error,
+      'scope_unavailable', 'a server without the re-issue migration refuses an inspection');
+  } finally { await r.db.run('INSERT INTO schema_migrations(version,applied_at) VALUES(48,?)', Date.now()); }
+  assert.deepEqual(await scopeOf(b.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
+  assert.equal(await statusOf(b.id), 'on_hold'); assert.equal((await reservedOf(b.id)).grams, 1000);
+  // (e) fixed_axes_no_stacking: 2 x 750 mm fits the 2000 mm bed alone, not beside an active 600 mm piece.
+  await take(r.d2, bed.id, { lengthMm: 600 });
+  const crate = await take(r.d2, bed.id);
+  await pause(r.d2, crate, { itemCount: 2, lengthMm: 750 });
+  assert.equal((await r.call(`/orders/${crate.id}/scope`, { token: r.customer.token,
+    body: parcelScope(r, { itemCount: 2, massGrams: 1000, lengthMm: 750 }), expect: 409 })).error, 'dimensions_unavailable',
+  'itemCount x lengthMm is summed with every other active load on the vehicle');
+  assert.equal((await r.call(`/orders/${crate.id}/scope/resolve`, { token: r.admin.token, body: { action: 'inspect' }, expect: 409 })).error,
+    'dimensions_unavailable', 'inspection applies the same longitudinal gate');
+  assert.deepEqual(await scopeOf(crate.id), { revision: 1, massGrams: 1000, lengthMm: 100 });
+  // (f) A valid pickup report beyond what a declaration can state is a capacity refusal on inspection, never invalid input.
+  const many = await take(r.d2, bed.id);
+  await pause(r.d2, many, { itemCount: 250 });
+  assert.equal((await r.call(`/orders/${many.id}/scope/resolve`, { token: r.admin.token, body: { action: 'inspect' }, expect: 409 })).error,
+    'piece_capacity_exceeded', 'inspecting 250 reported pieces is a piece capacity refusal');
+  const huge = await take(r.d2, bed.id);
+  await pause(r.d2, huge, { itemCount: 2, lengthMm: 10000, widthMm: 10000, heightMm: 10000 });
+  assert.equal((await r.call(`/orders/${huge.id}/scope/resolve`, { token: r.admin.token, body: { action: 'inspect' }, expect: 409 })).error,
+    'measured_capacity_exceeded', 'inspecting a bounding volume past the declared cap is a capacity refusal');
+  assert.deepEqual([await scopeOf(many.id), await scopeOf(huge.id)], [{ revision: 1, massGrams: 1000, lengthMm: 100 }, { revision: 1, massGrams: 1000, lengthMm: 100 }],
+    'refused inspections store nothing');
+  // (g) Re-issue is only for a paused declared job: a completed or searching order is refused before the vehicle run moves.
+  await completeOrder(r, a);
+  assert.equal(await statusOf(a.id), 'completed');
+  const runBeforeRefusals = await runOf(r.vehicle.id), completedReservation = await reservedOf(a.id);
+  for (const order of [a, d])
+    await assert.rejects(r.db.one('SELECT wp12_resync_declared_certificate(?) AS run_revision', order.id),
+      { code: '23514', message: /paused scope mismatch/ }, `order ${order.id} is not a paused job and is never re-issued`);
+  assert.equal(await runOf(r.vehicle.id), runBeforeRefusals, 'a refused re-issue moves no vehicle run');
+  assert.deepEqual(await reservedOf(a.id), completedReservation, 'nor the completed reservation');
+  for (const sql of [
+    'UPDATE order_declared_scope SET mass_grams=900,revision=revision+1 WHERE order_id=?',
+    'DELETE FROM order_declared_scope WHERE order_id=?',
+    'UPDATE capacity_reservations SET grams=900 WHERE order_id=?',
+    'DELETE FROM capacity_reservations WHERE order_id=?',
+  ]) await assert.rejects(r.db.run(sql, a.id), { code: '23514' }, 'a completed order keeps its declared scope and reservation immutable');
+  assert.deepEqual(await reservedOf(a.id), completedReservation, 'completed reservation stays untouched');
+  // A terminal order without a certificate never gains a reservation, stop or measured certificate via direct INSERT.
+  await r.call(`/orders/${d.id}/cancel`, { token: r.customer.token, body: {} });
+  assert.equal(await statusOf(d.id), 'cancelled');
+  await assert.rejects(r.db.run(`INSERT INTO capacity_reservations(order_id,vehicle_id,driver_id,vehicle_revision,driver_revision,
+      policy_revision,requirements_revision,run_revision,grams,cm3,pieces,seats,service,planned_end,created_at)
+    VALUES(?,?,?,1,1,1,1,1,1000,1000,1,0,'parcel',1,0)`, d.id, r.vehicle.id, r.d1.user.id),
+  { code: '23514' }, 'a terminal order without a reservation never gains one via INSERT');
+  await assert.rejects(r.db.run(`INSERT INTO capacity_stops(order_id,position,kind,not_before,not_after,service_seconds,
+      grams_delta,cm3_delta,pieces_delta) VALUES(?,0,'pickup',0,1,0,1000,1000,1)`, d.id),
+  { code: '23514' }, 'a terminal order without stops never gains one via INSERT');
+  await assert.rejects(r.db.run(`INSERT INTO order_requirements(order_id,grams,cm3,pieces,seats,items,equipment,rotation_policy,
+      route,route_seconds,service_seconds,pickup_after,pickup_before,dropoff_before,reviewer_id,evidence_ref,reason,created_at)
+    VALUES(?,1000,1000,1,0,'[{"count":1,"gramsEach":1000,"lengthMm":100,"widthMm":100,"heightMm":100}]'::jsonb,'[]'::jsonb,
+      'fixed_axes_no_stacking',ST_SetSRID(ST_GeomFromText('LINESTRING(35.19 31.9,35.26 32.22)'),4326),600,0,0,1,2,
+      ?,'synthetic:terminal','Synthetic terminal',0)`, d.id, r.admin.user.id),
+  { code: '23514' }, 'a terminal order never gains a measured certificate via INSERT');
+  assert.ok(!(await r.db.one('SELECT order_id FROM capacity_reservations WHERE order_id=?', d.id)), 'cancelled order gained no reservation');
+  assert.deepEqual(await r.db.all('SELECT position FROM capacity_stops WHERE order_id=?', d.id), [], 'nor any stop');
+  assert.ok(!(await r.db.one('SELECT order_id FROM order_requirements WHERE order_id=?', d.id)), 'nor any measurement');
+  // A terminal order with an existing measured certificate keeps it immutable against UPDATE and DELETE.
+  const measuredTerm = await r.book();
+  await r.assess(measuredTerm, { items: [{ count: 1, gramsEach: 500, lengthMm: 100, widthMm: 100, heightMm: 100 }] });
+  await r.call(`/orders/${measuredTerm.id}/cancel`, { token: r.customer.token, body: {} });
+  assert.equal(await statusOf(measuredTerm.id), 'cancelled');
+  await assert.rejects(r.db.run('UPDATE order_requirements SET grams=0 WHERE order_id=?', measuredTerm.id), { code: '23514' },
+    'a terminal order keeps its measured certificate immutable against UPDATE');
+  await assert.rejects(r.db.run('DELETE FROM order_requirements WHERE order_id=?', measuredTerm.id), { code: '23514' },
+    'a terminal order keeps its measured certificate immutable against DELETE');
+  assert.equal(Number((await r.db.one('SELECT grams FROM order_requirements WHERE order_id=?', measuredTerm.id)).grams), 500,
+    'terminal measured certificate stays untouched');
+  console.log('WP12 resource-scope: paused revisions re-issue the active certificate, fit-gated across the vehicle, immutable otherwise passed');
+} finally { await r.close(); }
 
 // --- Browsing drivers see the load, never the value, reference or custody ----
 const v = await fixture('resview');
