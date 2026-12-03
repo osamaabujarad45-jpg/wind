@@ -12,12 +12,13 @@ import { openProfiles, ProfileDot, profilesLabel, useProfileUpdates } from '../.
 import { bookingService, lastShopAddress, personalServices, rememberHomeDestination, type PersonalService } from '../../personal-services';
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
 import { SceneMap } from '../../scene-map';
-import { OrderRow, ServiceIcon, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
+import { ServiceIcon, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from '../../place-detail';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
-import { BoundedFooter, ErrorText, fill, IconButton, iconSize, ListRow, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
+import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
+import { LiveStrip } from '../../wind-kit';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
@@ -141,9 +142,11 @@ export default function Home() {
     return () => request.abort();
   }, []);
 
-  const primaryInSheet = height < 660 || fontScale > wrapAbove;
-  const primaryCard = primary && <OrderRow order={primary} />;
-  const moreLabel = fill(c.personalMoreActive, { n: otherActive.length });
+  // P-HomeActive (G3): up to two live strips at the top of the peek, most urgent first, then a link to the rest in Orders.
+  const stripCount = height < 660 || fontScale > wrapAbove ? 1 : 2;
+  const strips = primary ? [primary, ...otherActive].slice(0, stripCount) : [];
+  const more = active.length - strips.length;
+  const moreLabel = fill(c.personalMoreActive, { n: more });
   const services = choice && <View accessibilityRole="radiogroup" accessibilityLabel={c.personalServices} style={styles.services}>
     <Row gap={8} style={{ flexWrap: 'wrap' }}>{lines.map(line => <Press key={line} accessibilityRole="radio" accessibilityState={{ checked: line === choice }}
       accessibilityLabel={label[line]} onPress={() => select(line)} style={[styles.service, { flexDirection: row }, line === choice && styles.serviceOn]}>
@@ -185,7 +188,6 @@ export default function Home() {
           <Ionicons name="trail-sign-outline" size={iconSize.md} color={palette.olive} />
           <Txt variant="label">{c.personalRoads}</Txt>
         </Press>
-        <IconButton icon="help-circle-outline" label={c.help} onPress={() => router.push('/help')} />
       </View>
     </SafeAreaView>
     <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 44) }]}>
@@ -197,19 +199,12 @@ export default function Home() {
     <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
       header={<View style={{ paddingBottom: 4 }}>
-        {!primaryInSheet && primaryCard}
-        {!open && <>
-          {primaryInSheet && primary && <ActiveRow order={primary} compact
-            moreCount={otherActive.length} moreLabel={moreLabel} onMore={otherActive.length > 0 ? () => setOpen(true) : undefined} />}
-          {!primaryInSheet && otherActive.length > 0 && <ListRow icon="layers-outline" label={moreLabel} onPress={() => setOpen(true)} expanded={false} />}
-          {renderPlaces(0, peekPlaces)}
-        </>}
+        {strips.length > 0 && <View style={styles.strips}>{strips.map(order => <LiveOrderStrip key={order.id} order={order} />)}</View>}
+        {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
+          <Txt variant="label" style={{ color: palette.olive }}>{moreLabel}</Txt>
+        </Press>}
+        {!open && renderPlaces(0, peekPlaces)}
       </View>}>
-      {primaryInSheet && primaryCard}
-      {otherActive.length > 0 && <>
-        <Section title={moreLabel} />
-        {otherActive.map(order => <ActiveRow key={order.id} order={order} />)}
-      </>}
       <VerifyEmailNudge />
       <ErrorText>{error && c.updatesPaused}</ErrorText>
       {!data && <Loading failed={!!error} onRetry={reload} />}
@@ -245,38 +240,18 @@ export default function Home() {
   </View>;
 }
 
-function ActiveRow({ order, compact = false, moreCount = 0, moreLabel, onMore }: { order: Order; compact?: boolean; moreCount?: number; moreLabel?: string; onMore?: () => void }) {
-  const { palette } = useTheme();
-  const styles = useStyles();
-  const { c, language, rtl, money } = useCopy();
+/** One live order as a strip: the state word, then who · plate · where (or the route before a captain is assigned). */
+function LiveOrderStrip({ order }: { order: Order }) {
+  const { c, language, rtl } = useCopy();
   const { time } = useFormat();
   const route = tripTitle(order, language, rtl);
-  const state = statusText(c, order);
-  const total = money(order.shop ? order.shop.cashAgorot / 100 : order.price);
-  const scheduled = order.scheduledFor && ['searching', 'assigned'].includes(order.status)
-    ? fill(c.scheduledFor, { t: time(order.scheduledFor) }) : undefined;
-  const hasMore = moreCount > 0 && !!onMore && !!moreLabel;
-  const rowPress = <Press accessibilityLabel={[orderCode(order.id), c[order.service], route, total, state, scheduled].filter(Boolean).join(', ')}
-    onPress={() => router.push(`/order/${order.id}`)} containerStyle={hasMore ? { flex: 1, minWidth: 0 } : undefined}>
-    <Row gap={hasMore ? 8 : 12} style={hasMore ? styles.placeInner : compact ? styles.placeCompact : styles.place}>
-      <ServiceIcon service={order.service} size={compact ? 24 : 28} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        {compact ? <Txt variant="label" clamp={1}>{`${state} · ${route}`}</Txt> : <>
-          <Txt variant="label" numberOfLines={2}>{route}</Txt>
-          <Txt variant="caption">{`${state} · ${total}`}</Txt>
-          {scheduled && <Txt variant="caption">{scheduled}</Txt>}
-        </>}
-      </View>
-      {!hasMore && <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />}
-    </Row>
-  </Press>;
-  if (!hasMore) return rowPress;
-  return <Row gap={8} style={styles.placeCompact}>
-    {rowPress}
-    <Press accessibilityLabel={moreLabel} accessibilityState={{ expanded: false }} onPress={onMore} style={styles.moreBadge}>
-      <Txt variant="label" clamp={1} style={{ color: palette.olive }}>{ltr(`+${moreCount}`)}</Txt>
-    </Press>
-  </Row>;
+  const scheduled = order.scheduledFor && ['searching', 'assigned'].includes(order.status) ? fill(c.scheduledFor, { t: time(order.scheduledFor) }) : undefined;
+  const who = order.driverName ? [isolate(order.driverName), order.driverPlate && ltr(order.driverPlate), isolate(city(order.dropoffCity)[language])] : [scheduled, route];
+  const subtitle = who.filter(Boolean).join(' · ');
+  const title = statusText(c, order);
+  // The shop asked about a change: the order waits on the customer, so the strip asks for attention, not patience.
+  return <LiveStrip status={order.status} attention={order.shop?.state === 'awaiting_approval'} title={title} subtitle={subtitle}
+    accessibilityLabel={[orderCode(order.id), c[order.service], title, subtitle].join(', ')} onPress={() => router.push(`/order/${order.id}`)} />;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
@@ -291,7 +266,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   service: { alignItems: 'center', gap: 6, minHeight: 48, paddingHorizontal: 4, borderBottomWidth: 2, borderBottomColor: 'transparent' },
   serviceOn: { borderBottomColor: palette.ink },
   place: { minHeight: 48, alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: palette.hair },
-  placeCompact: { minHeight: 48, alignItems: 'center', paddingVertical: 4, borderTopWidth: 1, borderTopColor: palette.hair },
-  placeInner: { minHeight: 44, alignItems: 'center' },
-  moreBadge: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12, paddingHorizontal: 10, backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.hair },
+  strips: { gap: 8, marginBottom: 4 },
+  more: { minHeight: 44, justifyContent: 'center' },
 }));

@@ -17,10 +17,12 @@ assert.match(home, /\{ bottom: \(side \? 0 : peek\) \+ \(rtl \? 12 : 44\) \}/,
   'Home locate button lifts above OSM (i) attribution in LTR portrait and landscape');
 assert.match(home, /search: \{[^}]*paddingVertical: 10/,
   'Home "Where to?" pill gives Arabic descenders/hamzas vertical breathing room');
-assert.match(home, /\{primaryInSheet && primary && <ActiveRow order=\{primary\} compact[\s\S]*?moreCount=\{otherActive\.length\} moreLabel=\{moreLabel\}/,
-  'Compact Home keeps the live primary order visible in one row with a trailing more-orders disclosure chip');
-assert.match(home, /moreBadge: \{ minWidth: 44, minHeight: 44,[^}]*borderRadius: 12/,
-  'Compact Home more-orders chip meets 44x44 touch target with Wind 12px radius');
+assert.match(home, /const strips = primary \? \[primary, \.\.\.otherActive\]\.slice\(0, stripCount\) : \[\];/,
+  'Home leads the peek with up to two live strips, most urgent first (P-HomeActive)');
+assert.match(home, /\{more > 0 && <Press accessibilityRole="link" accessibilityLabel=\{moreLabel\} onPress=\{\(\) => router\.push\('\/orders'\)\}/,
+  'Home sends the remaining live orders to Orders with a labelled link');
+assert.match(home, /more: \{ minHeight: 44,/,
+  'Home more-orders link meets the 44pt touch target');
 
 // 2. Shared OrderRow & EtaLine: route-vs-price gap and optional hero display ETA for live tracking.
 assert.match(parts, /<Row gap=\{8\} style=\{\{ justifyContent: 'space-between' \}\}>/,

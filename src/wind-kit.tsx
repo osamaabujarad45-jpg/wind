@@ -68,13 +68,14 @@ export function StateMark({ status }: { status: OrderStatus }) {
 }
 
 /** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */
-export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel }: { status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string }) {
+/** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change). */
+export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou }: { status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
   const { palette, shadow, stateLook } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
-  const attention = journeyState[status] === 'attention';
+  const attention = waitsOnYou || journeyState[status] === 'attention';
   return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, { flexDirection: row }]}>
-    <StateMark status={status} />
+    {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
     <View style={{ flex: 1 }}>
       <Txt variant="title" numberOfLines={1} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
       <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>

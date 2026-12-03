@@ -103,16 +103,17 @@ assert.equal(bare(pinCaption(pharmacy, 'صيدليه النور', 'en')), facts,
 const other = bare(pinCaption(pharmacy, 'Near the clock', 'en'));
 assert.ok(other.startsWith('صيدلية النور · ') && other.endsWith(facts), `another landmark: the caption names the mapped place, then its facts: ${other}`);
 const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
-assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language);') && book.includes('{!!pinLine && <Txt variant="caption" numberOfLines={2}>{pinLine}</Txt>}'),
-  'Book shows the pin caption only when it has something to say');
+// MAP-3: the pin panel keeps one height, so the caption always holds its one line (empty when
+// nothing is known) instead of appearing, wrapping and moving the pin.
+assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language);') && book.includes('<Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>')
+  && !book.includes('{!!pinLine && <Txt'),
+  'Book keeps the pin caption on one fixed line, so the panel height never changes');
 assert.ok(/!!pinPhone && <IconButton icon="call-outline"[^\n]*tel:\$\{pinPhone\}/.test(book) && /!!pinWebsite && <IconButton icon="globe-outline"[^\n]*openURL\(pinWebsite\)/.test(book),
   'the pin offers the mapped place\'s call and website buttons, as its search row does');
 // Programmatic pin moves (locate and typed coordinates) clear the previous place label immediately,
 // so stale caption/phone/website actions and stale place names cannot survive while reverse-geocode runs.
 const bookLf = book.replace(/\r\n/g, '\n');
 const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bookLf.indexOf('  // Opening the screen reuses consent'));
-const movePinSrc = bookLf.slice(bookLf.indexOf('  async function movePinTo('), bookLf.indexOf('  function confirmPinSpot() {'))
-  .replace('text: string', 'text').replace('api<Point>', 'api');
 {
   let label = pharmacy, movedTo = null;
   const ctx = {
@@ -127,18 +128,23 @@ const movePinSrc = bookLf.slice(bookLf.indexOf('  async function movePinTo('), b
   assert.deepEqual(movedTo, { latitude: 31.9038, longitude: 35.2034 }, 'locate moves the pin point');
   assert.equal(label, null, 'locate clears the previous place label immediately');
 }
+// MAP-3 moved typed coordinates, map links and Plus Codes out of the pin into Search (GEO-03), which
+// opens the pin at that point through openPin; it too clears the previous place label at once.
+assert.ok(!bookLf.includes('async function movePinTo('), 'the pin has no coordinates field of its own');
+const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.indexOf('  const pinServed ='));
 {
-  let label = pharmacy, movedTo = null;
+  let label = pharmacy, movedTo = null, step = 'search';
   const ctx = {
-    locationRequest: { current: null },
-    parseSharedLocation: () => ({ point: { latitude: 31.9045, longitude: 35.2041 } }),
-    servedCity: () => 'ramallah', setPinTypedError() {}, setLocating() {}, setLocationError() {},
-    setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving() {},
-    setPinTyped() {}, AccessibilityInfo: { announceForAccessibility() {} }, fill: s => s, c: { pinCoordinatesSpoken: '' },
+    locationRequest: { current: null }, pickupTouched: { current: false }, setLocating() {},
+    pickupChosen: false, pickupPoint: null, dropoffChosen: false, dropoffPoint: null, here: null, previewFrom: null,
+    city: () => ({ latitude: 31.9, longitude: 35.2 }), pickupCity: 'ramallah', dropoffCity: 'ramallah',
+    setPinFor() {}, setPinNote() {}, setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; },
+    setLocationError() {}, setStep(v) { step = v; },
   };
-  runInNewContext(movePinSrc + '\nglobalThis.movePinTo = movePinTo;', ctx);
-  await ctx.movePinTo('31.9045, 35.2041');
-  assert.deepEqual(movedTo, { latitude: 31.9045, longitude: 35.2041 }, 'movePinTo moves the pin point');
-  assert.equal(label, null, 'movePinTo clears the previous place label immediately');
+  runInNewContext(openPinSrc.replace(/\(which: TripField, shared\?: Point\)/, '(which, shared)') + '\nglobalThis.openPin = openPin;', ctx);
+  ctx.openPin('dropoff', { latitude: 31.9045, longitude: 35.2041 });
+  assert.deepEqual({ ...movedTo }, { latitude: 31.9045, longitude: 35.2041 }, 'a shared point opens the pin there');
+  assert.equal(label, null, 'opening the pin clears the previous place label immediately');
+  assert.equal(step, 'pin');
 }
 console.log('Place search: map hits, Arabic/English matching, empty/offline/outside feedback and pin safety passed');
