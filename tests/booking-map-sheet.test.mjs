@@ -239,8 +239,38 @@ check('DOT-R5: rotating an open side sheet to portrait reports portrait sizes as
   layout(header(tree), 100); // an ordinary open-sheet remeasure smaller
   tree = view.render(view.exports.MapSheet, props);
   assert.equal(peeks.length, count, 'a smaller open footprint is held (no bogus smaller inset)');
+  tree = view.render(view.exports.MapSheet, { ...props, open: false });
+  assert.equal(peeks.at(-1), 48 + 100 + 70, 'collapsing reports again at once');
+  layout(header(tree), 150); // the closed header then lays out under its larger limit
   view.render(view.exports.MapSheet, { ...props, open: false });
-  assert.equal(peeks.at(-1), 48 + 100 + 70, 'collapsing reports the exact footprint again');
+  assert.equal(peeks.at(-1), 48 + 150 + 70, 'and the closed layout corrects it to the exact collapsed footprint');
+});
+
+check('DOT-R5: keyboard and footer changes while open are held, and collapse reports the exact footprint', () => {
+  const { header, footer, room } = sheetParts;
+  const view = renderer('map-sheet.tsx', false, { width: 390, height: 640 });
+  const peeks = [];
+  const props = { header: 'summary', footer: 'actions', children: 'body', scrollHeader: true, open: false, onOpenChange() {}, onPeek: value => peeks.push(value) };
+  let tree = view.render(view.exports.MapSheet, props);
+  layout(room(tree), 640); layout(header(tree), 200); layout(footer(tree), 70);
+  tree = view.render(view.exports.MapSheet, props);
+  assert.equal(peeks.at(-1), 48 + 200 + 70);
+  const count = peeks.length;
+  tree = view.render(view.exports.MapSheet, { ...props, open: true });
+  layout(header(tree), 140); // opened: the scrollHeader limit shrinks
+  tree = view.render(view.exports.MapSheet, { ...props, open: true });
+  layout(room(tree), 300); // the keyboard takes the bottom of the screen
+  tree = view.render(view.exports.MapSheet, { ...props, open: true });
+  layout(header(tree), 90);
+  tree = view.render(view.exports.MapSheet, { ...props, open: true });
+  tree = view.render(view.exports.MapSheet, { ...props, open: true, footer: undefined }); // the action goes away
+  tree = view.render(view.exports.MapSheet, { ...props, open: true }); // and comes back
+  assert.equal(peeks.length, count, 'every smaller open footprint is held');
+  layout(room(tree), 640); // keyboard closed
+  tree = view.render(view.exports.MapSheet, { ...props, open: false });
+  layout(header(tree), 200);
+  view.render(view.exports.MapSheet, { ...props, open: false });
+  assert.equal(peeks.at(-1), 48 + 200 + 70, 'collapse reports the exact collapsed footprint');
 });
 
 check('DOT-R5: a portrait size smaller than the stale landscape one keeps the larger inset until collapse', () => {
