@@ -38,6 +38,24 @@ try {
       ST_SetSRID(ST_GeomFromText('LINESTRING(35.19 31.9,35.26 32.22)'),4326),600,0,0,1,2,?,'synthetic:partial','Synthetic partial inspection',0)`,legacy.id,f.admin.user.id),
   {code:'23514',message:/commits only with its inspected reservation/},'a standalone measurement on active custody rolls back at commit');
   assert.ok(!(await db.one('SELECT order_id FROM order_requirements WHERE order_id=?',legacy.id)),'no measurement was left to block the inspection below');
+  // Nor can it commit by ending the custody in the same transaction: a terminal order cannot keep a measurement it never inspected.
+  const measurement=(gramsEach)=>`INSERT INTO order_requirements(order_id,grams,cm3,pieces,seats,items,equipment,rotation_policy,route,route_seconds,service_seconds,
+      pickup_after,pickup_before,dropoff_before,reviewer_id,evidence_ref,reason,created_at)
+    VALUES(${legacy.id},1,1,1,0,'[{"count":1,"gramsEach":${gramsEach},"lengthMm":1,"widthMm":1,"heightMm":1}]'::jsonb,'[]'::jsonb,'fixed_axes_no_stacking',
+      ST_SetSRID(ST_GeomFromText('LINESTRING(35.19 31.9,35.26 32.22)'),4326),600,0,0,1,2,${f.admin.user.id},'synthetic:direct','Synthetic direct inspection',0);`;
+  await assert.rejects(db.run(`DO $$ BEGIN ${measurement(1)} UPDATE orders SET status='completed',completed_at=1 WHERE id=${legacy.id}; END $$`),
+    {code:'23514',message:/commits only with its inspected reservation/},'a standalone measurement cannot commit by terminalizing the custody');
+  assert.equal((await db.one('SELECT status FROM orders WHERE id=?',legacy.id)).status,before.status);
+  // A direct inspection records totals that are its items': an understated measurement and its matching reservation are refused, while the
+  // same certificate with honest totals passes this guard and stops only at commit for want of its two stops.
+  const directInspection=(gramsEach)=>db.run(`DO $$ BEGIN ${measurement(gramsEach)}
+    INSERT INTO capacity_reservations(order_id,vehicle_id,driver_id,vehicle_revision,driver_revision,policy_revision,requirements_revision,run_revision,
+      grams,cm3,pieces,seats,service,planned_end,created_at,evidence_kind)
+    VALUES(${legacy.id},${f.vehicle.id},${d1.user.id},${veh.revision},${link.revision},${pol.revision},1,${liveRun.revision},1,1,1,0,'${before.service}',2,0,'legacy_inspection');
+  END $$`);
+  await assert.rejects(directInspection(5000),{code:'23514',message:/active physical certificate is immutable/},'an understated direct inspection is refused');
+  await assert.rejects(directInspection(1),{code:'23514',message:/certificate and its stops diverged/},'the honest one reaches the commit-time stop check');
+  assert.ok(!(await db.one('SELECT order_id FROM order_requirements WHERE order_id=?',legacy.id)),'neither left a measurement behind');
   // Inspect retained over-capacity custody in place. Never shrink/drop it to make a constraint pass.
   await f.assess(legacy,{items:[{count:1,gramsEach:11000,lengthMm:100,widthMm:100,heightMm:100}]});
   assert.equal((await db.one('SELECT grams,evidence_kind FROM capacity_reservations WHERE order_id=?',legacy.id)).grams,11000);

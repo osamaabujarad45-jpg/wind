@@ -34,8 +34,10 @@
 -- After acceptance a reservation and its stops are inserted only by the
 -- one-time inspection of legacy custody, and only as that inspection writes
 -- them: the measured certificate just recorded, on the captain's linked
--- vehicle at its live revisions; a measurement inserted on active custody
--- commits only with that reservation. A certificate becomes mutable only while
+-- vehicle at its live revisions, with totals that are its measured items' in
+-- the service's terms; a measurement inserted on active custody commits only
+-- with that reservation, even if the order ends the transaction terminal. A
+-- certificate becomes mutable only while
 -- its order is pre-assignment, so an order never returns there once its load is
 -- in custody or settled: a release or a block requeue moves an assigned or
 -- at_pickup order back to searching without its driver, a resolved pickup scope
@@ -73,8 +75,12 @@
 -- and revision, equipment and access constraints fitted on the vehicle, each
 -- fixed axis and the bounding volume, the stop windows certified at acceptance,
 -- and (when check_shared is true, i.e. while the order is active) the shared
--- fit beside every other active load on the vehicle. Each other declared load
--- must equal its own declared certificate too. Read-only.
+-- fit beside every other active load on the vehicle. Each other load passes the
+-- assignment guard's prior-load checks first: a declared load equals its own
+-- declared certificate, and a measured load's reservation equals its
+-- measurement, whose totals are its items' (wp05_resources_valid), within the
+-- vehicle's equipment and the service's seat and piece terms, so the sum never
+-- counts an understated load. Read-only.
 CREATE OR REPLACE FUNCTION wp12_assert_declared_certificate(r capacity_reservations, check_shared BOOLEAN DEFAULT true) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE v vehicles%ROWTYPE; s order_declared_scope%ROWTYPE; q order_requirements%ROWTYPE;
   other_scope order_declared_scope%ROWTYPE; other_load record; item jsonb;
@@ -89,7 +95,7 @@ BEGIN
   END IF;
   e_grams:=COALESCE(s.mass_grams,0); e_cm3:=COALESCE(s.volume_cm3,0); e_pieces:=COALESCE(s.item_count,1);
   e_seats:=CASE WHEN r.service='freight' THEN COALESCE(s.crew_count,1) ELSE 0 END;
-  IF s.service IS DISTINCT FROM r.service OR r.requirements_revision IS DISTINCT FROM s.revision
+  IF s.service IS DISTINCT FROM r.service OR r.service='ride' OR r.requirements_revision IS DISTINCT FROM s.revision
     OR (r.grams,r.cm3,r.pieces,r.seats) IS DISTINCT FROM (e_grams,e_cm3,e_pieces,e_seats)
     OR jsonb_typeof(s.equipment)<>'array' OR jsonb_typeof(s.access_constraints)<>'array' OR jsonb_typeof(v.equipment)<>'array'
     OR NOT s.equipment <@ v.equipment OR NOT s.access_constraints <@ v.equipment
@@ -109,7 +115,8 @@ BEGIN
   total_grams:=e_grams; total_volume:=e_cm3; total_pieces:=e_pieces; total_seats:=e_seats;
   total_length:=CASE WHEN s.length_mm IS NULL THEN 0 ELSE e_pieces*s.length_mm END;
   IF check_shared THEN
-    FOR other_load IN SELECT c.order_id,c.service,c.requirements_revision,c.grams,c.cm3,c.pieces,c.seats
+    FOR other_load IN SELECT c.order_id,c.service,c.requirements_revision,c.grams,c.cm3,c.pieces,c.seats,
+        u.service AS order_service,u.option AS booked_option
       FROM capacity_reservations c JOIN orders u ON u.id=c.order_id
       WHERE c.vehicle_id=v.id AND u.driver_id=c.driver_id AND u.id<>r.order_id
       AND u.status IN ('assigned','at_pickup','in_transit','on_hold','returning')
@@ -117,7 +124,21 @@ BEGIN
       total_grams:=total_grams+other_load.grams; total_volume:=total_volume+other_load.cm3;
       total_pieces:=total_pieces+other_load.pieces; total_seats:=total_seats+other_load.seats;
       SELECT * INTO q FROM order_requirements WHERE order_id=other_load.order_id;
+      SELECT * INTO other_scope FROM order_declared_scope WHERE order_id=other_load.order_id;
       IF q.order_id IS NOT NULL THEN
+        -- A measured load as wp05_assignment_guard rechecks every prior one (freight counts its declared crew).
+        IF other_load.service='freight' THEN q.seats:=greatest(q.seats,COALESCE(other_scope.crew_count,0)); END IF;
+        IF other_load.service IS DISTINCT FROM other_load.order_service OR other_load.requirements_revision IS DISTINCT FROM q.revision
+          OR (other_load.grams,other_load.cm3,other_load.pieces,other_load.seats) IS DISTINCT FROM (q.grams,q.cm3,q.pieces,q.seats)
+          OR NOT wp05_resources_valid(q) OR NOT q.equipment <@ v.equipment
+          OR (other_load.service='ride' AND (q.seats<1 OR q.pieces<>0)) OR (other_load.service='parcel' AND (q.seats<>0 OR q.pieces<1))
+          OR (other_load.service='freight' AND q.pieces<1) THEN
+          RAISE EXCEPTION 'invalid physical scope or unknown prior load' USING ERRCODE='23514';
+        END IF;
+        IF other_load.service='ride' THEN
+          IF other_load.booked_option!~'^[0-9]{1,3}$' THEN RAISE EXCEPTION 'invalid booked seats' USING ERRCODE='23514'; END IF;
+          IF q.seats<other_load.booked_option::numeric THEN RAISE EXCEPTION 'booked seats understated' USING ERRCODE='23514'; END IF;
+        END IF;
         FOR item IN SELECT value FROM jsonb_array_elements(q.items) LOOP
           IF (item->>'lengthMm')::numeric>v.length_mm OR (item->>'widthMm')::numeric>v.width_mm OR (item->>'heightMm')::numeric>v.height_mm THEN
             RAISE EXCEPTION 'fixed axis dimensions exceeded' USING ERRCODE='23514'; END IF;
@@ -126,13 +147,13 @@ BEGIN
       ELSE
         -- A reserved load with neither a measured nor a canonical declared certificate is unknown size: fail closed,
         -- with wp05_assignment_guard's prior-load checks.
-        SELECT * INTO other_scope FROM order_declared_scope WHERE order_id=other_load.order_id;
         IF other_scope.order_id IS NULL THEN
           RAISE EXCEPTION 'invalid physical scope or unknown prior load' USING ERRCODE='23514';
         END IF;
         o_grams:=COALESCE(other_scope.mass_grams,0); o_cm3:=COALESCE(other_scope.volume_cm3,0); o_pieces:=COALESCE(other_scope.item_count,1);
         o_seats:=CASE WHEN other_load.service='freight' THEN COALESCE(other_scope.crew_count,1) ELSE 0 END;
-        IF other_scope.service IS DISTINCT FROM other_load.service OR other_load.requirements_revision IS DISTINCT FROM other_scope.revision
+        IF other_scope.service IS DISTINCT FROM other_load.service OR other_load.service IS DISTINCT FROM other_load.order_service
+          OR other_load.service='ride' OR other_load.requirements_revision IS DISTINCT FROM other_scope.revision
           OR (other_load.grams,other_load.cm3,other_load.pieces,other_load.seats) IS DISTINCT FROM (o_grams,o_cm3,o_pieces,o_seats)
           OR jsonb_typeof(other_scope.equipment)<>'array' OR jsonb_typeof(other_scope.access_constraints)<>'array'
           OR NOT other_scope.equipment <@ v.equipment OR NOT other_scope.access_constraints <@ v.equipment
@@ -216,6 +237,18 @@ BEGIN
       OR (NEW.grams,NEW.cm3,NEW.pieces,NEW.seats) IS DISTINCT FROM (q.grams,q.cm3,q.pieces,q.seats)
       OR NEW.service IS DISTINCT FROM o.service OR NEW.planned_end IS DISTINCT FROM q.dropoff_before THEN
       RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+    -- The measurement itself as the assessment route derives it and wp05_assignment_guard rechecks every prior measured
+    -- load: totals that are its items' (wp05_resources_valid), in the service's seat and piece terms. An understated
+    -- measurement would otherwise be counted at its stated size by every later fit on the vehicle.
+    IF NOT wp05_resources_valid(q) OR (o.service='ride' AND (q.seats<1 OR q.pieces<>0))
+      OR (o.service='parcel' AND (q.seats<>0 OR q.pieces<1))
+      OR (o.service='freight' AND (q.pieces<1 OR q.seats<COALESCE((SELECT crew_count FROM order_declared_scope WHERE order_id=NEW.order_id),0))) THEN
+      RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514';
+    END IF;
+    IF o.service='ride' THEN
+      IF o.option!~'^[0-9]{1,3}$' THEN RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514'; END IF;
+      IF q.seats<o.option::numeric THEN RAISE EXCEPTION 'active physical certificate is immutable' USING ERRCODE='23514'; END IF;
     END IF;
     RETURN NEW;
   END IF;
@@ -449,18 +482,20 @@ CREATE CONSTRAINT TRIGGER wp12_inspected_reservation_consistent AFTER INSERT ON 
 -- A measured certificate inserted on an active order is the legacy inspection's, and commits only with the
 -- reservation the inspection derives from it (whose stops the trigger above checks). A measurement left alone on
 -- active custody could never be replaced (an active measured certificate is immutable), so it would block the real
--- inspection for good.
+-- inspection for good. The same holds when the order ends the transaction terminal: a measurement can only be
+-- inserted while the order is pre-assignment or active, so a terminal one at commit was inserted on active custody,
+-- and it commits only beside its inspected reservation (an inspection followed by a cancellation keeps both).
 CREATE OR REPLACE FUNCTION wp12_inspected_requirements_check() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE order_status TEXT; r capacity_reservations%ROWTYPE; q order_requirements%ROWTYPE;
 BEGIN
   SELECT status INTO order_status FROM orders WHERE id=NEW.order_id;
-  IF order_status IS NULL OR order_status NOT IN ('assigned','at_pickup','in_transit','on_hold','returning') THEN RETURN NULL; END IF;
+  IF order_status IS NULL OR order_status IN ('requested','searching') THEN RETURN NULL; END IF;
   SELECT * INTO q FROM order_requirements WHERE order_id=NEW.order_id;
   SELECT * INTO r FROM capacity_reservations WHERE order_id=NEW.order_id;
   IF q.order_id IS NULL OR r.order_id IS NULL OR r.evidence_kind IS DISTINCT FROM 'legacy_inspection'
     OR r.requirements_revision IS DISTINCT FROM q.revision
     OR (r.grams,r.cm3,r.pieces,r.seats) IS DISTINCT FROM (q.grams,q.cm3,q.pieces,q.seats) THEN
-    RAISE EXCEPTION 'an active measured certificate commits only with its inspected reservation' USING ERRCODE='23514';
+    RAISE EXCEPTION 'a measured certificate inserted on custody commits only with its inspected reservation' USING ERRCODE='23514';
   END IF;
   RETURN NULL;
 END $$;

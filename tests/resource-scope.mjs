@@ -623,6 +623,33 @@ try {
   await assert.rejects(r.db.run(migration48), { code: '23514', message: /migration 48: paused order \d+ cannot re-issue .*shared physical capacity exceeded/ },
     'stale certificates that fit only one at a time fail the upgrade on the combined vehicle');
   assert.deepEqual([(await reservedOf(b.id)).grams, (await reservedOf(c.id)).grams], [1100, 1200], 'and roll back');
+  // The shared fit counts another measured load only as the assignment guard admits it: a measurement whose stated totals
+  // understate its own items (here 1 kg stated for a 9 kg item on the in-transit load, as data from before these guards could
+  // hold) fails the re-issue closed instead of being summed at its stated size.
+  await stale(b, 1300); await stale(c, 1250); // both fit beside the 1 kg in transit
+  const inTransit = await reservedOf(e.id);
+  const unguarded = async (sql, ...args) => {
+    await r.db.run('ALTER TABLE order_requirements DISABLE TRIGGER wp08_requirements_guard');
+    await r.db.run('ALTER TABLE order_requirements DISABLE TRIGGER wp12_inspected_requirements_consistent');
+    try { await r.db.run(sql, ...args); }
+    finally {
+      await r.db.run('ALTER TABLE order_requirements ENABLE TRIGGER wp08_requirements_guard');
+      await r.db.run('ALTER TABLE order_requirements ENABLE TRIGGER wp12_inspected_requirements_consistent');
+    }
+  };
+  await unguarded(`INSERT INTO order_requirements(order_id,revision,grams,cm3,pieces,seats,items,equipment,rotation_policy,route,route_seconds,service_seconds,
+      pickup_after,pickup_before,dropoff_before,reviewer_id,evidence_ref,reason,created_at)
+    VALUES(?,?,?,?,?,?,'[{"count":1,"gramsEach":9000,"lengthMm":100,"widthMm":100,"heightMm":100}]'::jsonb,'[]'::jsonb,'fixed_axes_no_stacking',
+      ST_SetSRID(ST_GeomFromText('LINESTRING(35.19 31.9,35.26 32.22)'),4326),600,0,0,1,2,?,'synthetic:understated','Synthetic understated measurement',0)`,
+    e.id, inTransit.requirementsRevision, inTransit.grams, inTransit.cm3, inTransit.pieces, inTransit.seats, r.admin.user.id);
+  await assert.rejects(r.db.run(migration48), { code: '23514', message: /migration 48: paused order \d+ cannot re-issue .*invalid physical scope or unknown prior load/ },
+    'an understated measured load beside the re-issue fails the upgrade closed');
+  assert.deepEqual([(await reservedOf(b.id)).grams, (await reservedOf(c.id)).grams], [1100, 1200], 'and rolls back');
+  await unguarded('DELETE FROM order_requirements WHERE order_id=?', e.id);
+  await r.db.run(migration48);
+  assert.deepEqual([(await reservedOf(b.id)).grams, (await reservedOf(c.id)).grams], [1300, 1250], 'without it the same upgrade re-issues both');
+  assert.equal(Number((await r.db.one(`SELECT count(*) AS n FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+    WHERE c.relname='order_requirements' AND c.relnamespace=current_schema()::regnamespace AND t.tgenabled='D'`)).n), 0, 'every measurement guard is enabled again');
   assert.ok(await r.db.one(`SELECT 1 AS ok FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
     WHERE t.tgname='wp12_order_rewind_guard' AND c.relnamespace=current_schema()::regnamespace`), 'and kept the installed guards');
   console.log('WP12 resource-scope: paused revisions re-issue the active certificate, fit-gated across the vehicle, immutable otherwise passed');
