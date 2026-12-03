@@ -29,7 +29,7 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
       useCallback: f => f,
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' }, StyleSheet: { create: x => x, hairlineWidth: 1 }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
+    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', Image: 'Image' }, StyleSheet: { create: x => x, hairlineWidth: 1 }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: () => {} },
     'react-native-safe-area-context': passthrough,
     '@expo/vector-icons': passthrough,
@@ -189,15 +189,18 @@ test('Orders hides unavailable filters and keeps orders from disabled services r
   assert.deepEqual(visibleOrderIds(active), [3]);
 });
 
-test('Welcome shows one card and Continue completes onboarding immediately', async () => {
+test('Welcome (Wind 4) is one screen: the line, one sentence, the three lines, and Let\'s go completes onboarding immediately', async () => {
   const h = harness({ enabled: ['parcel'] });
   const tree = await h.render('welcome');
-  assert.equal(nodes(tree).filter(n => n.type === 'Card').length, 1);
+  assert.equal(nodes(tree).filter(n => n.type === 'Card').length, 0, 'no card: the sheet is the screen');
   assert.ok(!nodes(tree).some(n => n.props.accessibilityRole === 'radio'));
+  // The hero illustration is decoration: screen readers skip it.
+  assert.ok(nodes(tree).some(n => n.type === 'Image' && n.props.accessible === false && n.props.importantForAccessibility === 'no'));
   // The switch is named in the language it switches to, and tagged with that language.
   assert.ok(nodes(tree).some(n => n.props.accessibilityLabel === 'اللغة: العربية' && n.props.accessibilityLanguage === 'ar'));
-  assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children.startsWith('See available services')));
-  nodes(tree).find(n => n.type === 'Button' && n.props.title === 'Continue').props.onPress();
+  assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children === 'The road between us'));
+  assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children.startsWith('Rides, parcels and local shops')));
+  nodes(tree).find(n => n.type === 'Button' && n.props.title === "Let's go").props.onPress();
   assert.equal(h.continued, 1);
 });
 

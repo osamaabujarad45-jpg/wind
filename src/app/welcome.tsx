@@ -1,56 +1,71 @@
-import { ScrollView, StyleSheet, View } from 'react-native';
+// Wind 4 first run: one screen, no carousel. The brand at dusk over the hills, one sentence of what Wind does, the three
+// lines, one button. Permissions are asked later, at the moment each is needed (location when a pickup is set, notifications
+// after the first booking), so nothing here asks for anything.
+import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../session';
 import { InstallLink } from '../install-link';
-import { Button, Card, Logo, Press, Row, Txt, useCopy } from '../ui';
+import { Button, iconSize, Logo, Press, Row, Txt, useCopy, type IconName } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
+import { colors } from '../theme';
+
+const HERO = require('../../assets/welcome-hills.jpg');
+const HERO_RATIO = 460 / 390; // the illustration's artboard; the image is sized explicitly (on web an absoluteFill image kept its 1170 px pixel size)
+const NIGHT_INK = colors.day.inverse, STONE = colors.day.onInverse; // the hero is the same in Day and Night: the brand at dusk
 
 export default function Welcome() {
   const { palette } = useTheme();
   const styles = useStyles();
+  const { width } = useWindowDimensions();
   const { finishOnboarding, language, setLanguage } = useSession();
-  const { c, rtl } = useCopy();
+  const { c } = useCopy();
+  const column = Math.min(width, 640);
+  const hero = Math.round(column * HERO_RATIO);
+  const lines: { icon: IconName; label: string }[] = [
+    { icon: 'car-outline', label: c.ride }, { icon: 'cube-outline', label: c.send }, { icon: 'bag-handle-outline', label: c.shop },
+  ];
 
-  return <SafeAreaView style={styles.safe}>
-    <Row gap={12} style={styles.header}>
-      <Logo size={36} decorative />
-      <Txt variant="h2" style={{ flex: 1 }}>{c.brand}</Txt>
-      {/* Written and spoken in the language it switches to, so a reader of that language finds it. */}
-      <Press accessibilityLabel={c.languageSwitch} accessibilityLanguage={language === 'ar' ? 'en' : 'ar'} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} style={styles.language}>
-        <Txt variant="label">{c.language}</Txt>
-      </Press>
-    </Row>
-    <ScrollView contentContainerStyle={styles.body}>
-      <Card style={styles.card}>
-        <View style={styles.map} aria-hidden>
-          <View style={styles.street} />
-          <View style={styles.crossStreet} />
-          <Row style={styles.route} gap={12}>
-            <View style={styles.start} />
-            <View style={styles.path} />
-            <Ionicons name="location" size={34} color={palette.clay} style={{ transform: [{ rotate: rtl ? '-14deg' : '14deg' }] }} />
+  return <View style={styles.root}>
+    <ScrollView bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
+      <View style={{ height: hero, width: column, alignSelf: 'center' }}>
+        <Image source={HERO} style={{ position: 'absolute', top: 0, left: 0, width: column, height: hero }} resizeMode="cover" accessibilityIgnoresInvertColors
+          accessible={false} importantForAccessibility="no" />
+        <SafeAreaView edges={['top']}>
+          <Row gap={10} style={styles.top}>
+            <Logo size={36} decorative />
+            <Txt variant="title" style={{ flex: 1, color: STONE }}>{c.brand}</Txt>
+            {/* Written and spoken in the language it switches to, so a reader of that language finds it. */}
+            <Press accessibilityLabel={c.languageSwitch} accessibilityLanguage={language === 'ar' ? 'en' : 'ar'}
+              onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} style={styles.language}>
+              <Txt variant="label" style={{ color: STONE }}>{c.language}</Txt>
+            </Press>
           </Row>
+        </SafeAreaView>
+      </View>
+      <SafeAreaView edges={['bottom']} style={[styles.sheet, { width: column }]}>
+        <Txt variant="h1" header>{c.welcomeTitle}</Txt>
+        <Txt style={{ color: palette.secondary }}>{c.welcomeBody}</Txt>
+        <Row gap={8} style={{ flexWrap: 'wrap' }}>
+          {lines.map(line => <Row key={line.icon} gap={6} style={styles.line}>
+            <Ionicons name={line.icon} size={iconSize.md} color={palette.clayInk} />
+            <Txt variant="label">{line.label}</Txt>
+          </Row>)}
+        </Row>
+        <View style={{ gap: 8, marginTop: 4 }}>
+          <Button title={c.welcomeStart} onPress={finishOnboarding} />
+          <InstallLink />
         </View>
-        <Txt variant="h1" header center>{c.welcomeTitle}</Txt>
-        <Txt center>{c.welcomeBody}</Txt>
-        <Button title={c.continue} onPress={finishOnboarding} />
-      </Card>
-      <InstallLink />
+      </SafeAreaView>
     </ScrollView>
-  </SafeAreaView>;
+  </View>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  safe: { flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center', backgroundColor: palette.paper },
-  header: { paddingVertical: 12, paddingHorizontal: 20 },
-  language: { paddingHorizontal: 14, minHeight: 44, minWidth: 44, borderRadius: 22, justifyContent: 'center', backgroundColor: palette.card },
-  body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 16, gap: 16 },
-  card: { gap: 16, padding: 18 },
-  map: { minHeight: 146, overflow: 'hidden', borderRadius: 16, justifyContent: 'center', backgroundColor: palette.mapWash },
-  street: { position: 'absolute', top: '23%', left: -12, right: -12, height: 16, transform: [{ rotate: '-12deg' }], backgroundColor: palette.card },
-  crossStreet: { position: 'absolute', bottom: '21%', left: -12, right: -12, height: 16, transform: [{ rotate: '8deg' }], backgroundColor: palette.card },
-  route: { paddingHorizontal: '14%' },
-  start: { width: 20, height: 20, borderRadius: 10, backgroundColor: palette.olive, borderWidth: 3, borderColor: palette.card },
-  path: { flex: 1, borderTopWidth: 4, borderStyle: 'dashed', borderColor: palette.olive },
+  root: { flex: 1, backgroundColor: NIGHT_INK },
+  top: { paddingVertical: 10, paddingHorizontal: 20 },
+  language: { paddingHorizontal: 14, minHeight: 44, minWidth: 44, borderRadius: 22, justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(245,239,229,0.45)' },
+  sheet: { flexGrow: 1, alignSelf: 'center', marginTop: -36, backgroundColor: palette.paper, borderTopLeftRadius: 28, borderTopRightRadius: 28,
+    paddingHorizontal: 24, paddingTop: 28, paddingBottom: 20, gap: 14 },
+  line: { alignItems: 'center', minHeight: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
 }));

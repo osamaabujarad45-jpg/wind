@@ -76,20 +76,30 @@ export const haptic = {
 // holding a clay destination dot. Geometry in a 0..100 box, the same numbers as scripts/brand-mark.mjs (icons, posters);
 // tests/brand-mark.test.mjs keeps them equal. Built from views: a bar, a clipped quarter circle and a ring, all one stroke.
 export const logoMark = {
-  stroke: 8.5,
-  ring: [63.75, 43.25, 12.5] as const, // centre x, centre y, stroke centreline radius
-  turn: [50.25, 43.25, 26] as const, // the quarter circle from the streak up into the ring (6 o'clock to 3 o'clock)
-  streakX: 23.75, // the streak's round left end
-  dot: 5, // radius, at the ring's centre
+  stroke: 10.5,
+  head: [63.6, 43.4, 18] as const, // centre x, centre y, radius of the clay ring (filled)
+  hole: 6.5, // radius of the ink hole at the head's centre
+  turn: [47.6, 43.4, 26] as const, // the quarter circle from the gust up into the head (6 o'clock to 3 o'clock)
+  streakX: 23.6, // the gust's round left end
   radius: 0.29, // tile corner, of the tile width
 };
 
 const markPart = (s: number, left: number, top: number, width: number, height: number): ViewStyle =>
   ({ position: 'absolute', left: left * s / 100, top: top * s / 100, width: width * s / 100, height: height * s / 100 });
 
-export const logoRingStyle = (s: number): ViewStyle => {
-  const [cx, cy, r] = logoMark.ring, o = r + logoMark.stroke / 2;
-  return { ...markPart(s, cx - o, cy - o, 2 * o, 2 * o), borderRadius: o * s / 100, borderWidth: logoMark.stroke * s / 100, borderColor: palette.lime };
+// The gust is the brand's limestone, one tone off the Day paper (#F5EFE5) so the logo is never mistaken for a Day surface on a
+// Night screen (screens.mjs checks Night shots for Day paper). Equal to BRAND.stone in scripts/brand-mark.mjs.
+const LOGO_GUST = '#F3ECE1';
+
+/** Wind 4: the head is a solid clay disc; the hole is drawn over it in the tile colour. */
+export const logoHeadStyle = (s: number): ViewStyle => {
+  const [cx, cy, r] = logoMark.head;
+  return { ...markPart(s, cx - r, cy - r, 2 * r, 2 * r), borderRadius: r * s / 100, backgroundColor: palette.clay };
+};
+
+export const logoHoleStyle = (s: number): ViewStyle => {
+  const [cx, cy] = logoMark.head, d = logoMark.hole;
+  return { ...markPart(s, cx - d, cy - d, 2 * d, 2 * d), borderRadius: d * s / 100, backgroundColor: palette.forest };
 };
 
 /** The turn: a full ring clipped to its lower-right quarter. Wrap logoTurnArcStyle in this. */
@@ -100,27 +110,21 @@ export const logoTurnClipStyle = (s: number): ViewStyle => {
 
 export const logoTurnArcStyle = (s: number): ViewStyle => {
   const [, , r] = logoMark.turn, o = r + logoMark.stroke / 2;
-  return { ...markPart(s, -o, -o, 2 * o, 2 * o), borderRadius: o * s / 100, borderWidth: logoMark.stroke * s / 100, borderColor: palette.lime };
+  return { ...markPart(s, -o, -o, 2 * o, 2 * o), borderRadius: o * s / 100, borderWidth: logoMark.stroke * s / 100, borderColor: LOGO_GUST };
 };
 
 export const logoStreakStyle = (s: number): ViewStyle => {
   const [cx, cy, r] = logoMark.turn, h = logoMark.stroke / 2, left = logoMark.streakX - h;
   // Half a unit into the turn, so no hairline shows where the bar meets the clipped arc.
   return { ...markPart(s, left, cy + r - h, cx - left + 0.5, logoMark.stroke), borderTopLeftRadius: h * s / 100,
-    borderBottomLeftRadius: h * s / 100, backgroundColor: palette.lime };
+    borderBottomLeftRadius: h * s / 100, backgroundColor: LOGO_GUST };
 };
 
-export const logoDotStyle = (s: number): ViewStyle => {
-  const [cx, cy] = logoMark.ring, d = logoMark.dot;
-  return { ...markPart(s, cx - d, cy - d, 2 * d, 2 * d), borderRadius: d * s / 100, backgroundColor: palette.clay };
-};
-
-/** The gust (streak, turn, ring) without the dot, for the intro, which moves the dot on its own. */
+/** The gust (streak and turn) without the head, for anything that moves the head on its own. */
 export function LogoGust({ size: s }: { size: number }) {
   return <>
     <View style={logoStreakStyle(s)} />
     <View style={logoTurnClipStyle(s)}><View style={logoTurnArcStyle(s)} /></View>
-    <View style={logoRingStyle(s)} />
   </>;
 }
 
@@ -128,14 +132,15 @@ export function Logo({ size: s = 36, decorative }: { size?: number; decorative?:
   const { c } = useCopy(); // the name is read in the reader's language: ويند in Arabic
   return <View {...decorative ? { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const } : { accessibilityRole: 'image' as const, accessibilityLabel: c.brand }} style={[logoTile, { width: s, height: s, borderRadius: s * logoMark.radius }]}>
     <LogoGust size={s} />
-    <View style={logoDotStyle(s)} />
+    <View style={logoHeadStyle(s)} />
+    <View style={logoHoleStyle(s)} />
   </View>;
 }
 
-// ---------- layout ----------
-
-// The brand tile is forest in both themes (the Night action is lime, but the logo never changes colour).
+// The brand tile is ink in both themes (the Night action is ember, but the logo never changes colour).
 const logoTile: ViewStyle = { backgroundColor: palette.forest, overflow: 'hidden' };
+
+// ---------- layout ----------
 
 // Design system v2: a desktop layout (Wind Control beside its side rail) lets pages use more than the phone column.
 export const WideContext = React.createContext(false);

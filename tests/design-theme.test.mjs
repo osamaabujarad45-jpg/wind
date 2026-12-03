@@ -51,7 +51,7 @@ for (const theme of ['day', 'night']) {
 }
 
 // clay is the brand pin and the destination only: no state uses it
-for (const theme of ['day', 'night']) for (const look of Object.values(stateLook[theme])) for (const v of [look.bg, look.fg, look.mark]) assert.notEqual(v.toUpperCase(), '#CB6845');
+for (const theme of ['day', 'night']) for (const look of Object.values(stateLook[theme])) for (const v of [look.bg, look.fg, look.mark]) assert.notEqual(v.toUpperCase(), '#E05A2B');
 
 // v1 palette keys (palettes in src/theme.ts; ui.tsx `palette` is the Day alias) and v2 roles must not drift apart
 const ui = readFileSync(new URL('../src/ui.tsx', import.meta.url), 'utf8');

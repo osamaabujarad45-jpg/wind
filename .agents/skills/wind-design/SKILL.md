@@ -9,7 +9,7 @@ A Wind screen reads like a **road sign**: glanced at in sunlight, by a captain a
 
 Behaviour comes from the SRS (`docs/requirements/`) and `docs/design/FLOWS-2026-11-26-one-app-profiles.md`. Colour, type scale, journey states and map style come from `src/theme.ts` and the Wind design system (claude.ai/artifact/RStqwTQ9eqkKgo5k5i7Y6u). Components come from `src/ui.tsx`. Where the older design system asks for more text or more boxes than this skill, this skill wins. The reasons are in `docs/design/DIRECTION-2026-11-27.md`.
 
-Layouts, every screen's design, the map contract and the component kit (design system 3, 3 December 2026) are in `docs/design/system-2026-12/` — start with its README, and read its MAP.md before touching any map screen, sheet or pin. The boards are on the design canvas claude.ai/artifact/WnPQQhPMucVDXmipsSCuhJ.
+The brand is **Wind 4** (3 December 2026): limestone, ink and clay; the waw mark with a clay ring head; Readex Pro; voice and accessibility rules in `docs/design/brand-4/README.md`, tokens in `docs/design/brand-4/tokens.json` (= `src/theme.ts`). The missing screens (first run, safety, help, accessibility, notifications, captain onboarding, release kit) are on the canvas claude.ai/artifact/9UnTGxknKpRWnBmLqQDnJD. Layouts, every screen's design, the map contract and the component kit (design system 3, 3 December 2026) are in `docs/design/system-2026-12/` — start with its README, and read its MAP.md before touching any map screen, sheet or pin. The boards are on the design canvas claude.ai/artifact/WnPQQhPMucVDXmipsSCuhJ.
 
 Check for another active session or worktree editing the same UI files before you start; one writer per file.
 
