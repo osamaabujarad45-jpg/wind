@@ -324,6 +324,13 @@ export default function Jobs() {
   const open = consentOpen || (manualOpen ?? (!assigned && !idleOffline && (canBrowse && !jobs && !showPresence || !!jobs?.length)
     || cursors.length > 0 || pagingUnavailable || !!error || !!work.error || !!actionError));
   const footer = primary || (!open && selected && <Button title={c.jobs} onPress={() => setManualOpen(true)} />);
+  const headingRow = <View style={styles.rule}>
+    <CaptainDisclosure icon="trail-sign-outline" label={c.headingTo} value={me?.user.heading ? city(me.user.heading.city)[language] : c.headingAny}
+      expanded={headingOpen} onPress={() => { setHeadingOpen(value => !value); setManualOpen(true); }} />
+    {headingOpen && <FilterChips items={[{ key: 'any' as const, label: c.headingAny }, ...cities.map(x => ({ key: x.id, label: x[language] }))]}
+      value={me?.user.heading?.city ?? 'any'} disabled={headingBusy} onChange={key => { void head(key); }} />}
+    {me?.user.heading && <Txt variant="caption">{fill(c.headingUntil, { city: city(me.user.heading.city)[language], t: time(me.user.heading.until) })}</Txt>}
+  </View>;
 
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
     {focused && <DriverMap active={work.presenceState === 'online' || assigned || locateOn || !!permission?.granted} bottom={peek} label={c.jobs} onHere={setHere} />}
@@ -387,6 +394,14 @@ export default function Jobs() {
             </Txt>}
             {profile.captain?.state !== 'approved' && <Txt variant="caption">{c.captainFinishWork}</Txt>}
           </View> : showPresence && presence.status}
+          {/* C-Offline (G1): Heading to and Today sit in the peek, above the docked Go online. */}
+          {idleOffline && <>
+            {headingRow}
+            <View testID="captain-today" style={styles.rule}>
+              <ListRow icon="wallet-outline" label={c.today} below onPress={() => router.push('/driver/earnings')}
+                value={earnings.data ? `${money(earnings.data.today.earnedNet ?? earnings.data.today.net)} · ${fill(c.tripsCount, { n: earnings.data.today.jobs })}` : undefined} />
+            </View>
+          </>}
         </>}
       </View>}>
 
@@ -465,17 +480,7 @@ export default function Jobs() {
           <Txt>{cursors.length ? c.jobsNoMoreDesc : c.noJobsDesc}</Txt>
         </View>}
 
-        <View style={styles.rule}>
-          <CaptainDisclosure icon="trail-sign-outline" label={c.headingTo} value={me?.user.heading ? city(me.user.heading.city)[language] : c.headingAny}
-            expanded={headingOpen} onPress={() => { setHeadingOpen(value => !value); setManualOpen(true); }} />
-          {headingOpen && <FilterChips items={[{ key: 'any' as const, label: c.headingAny }, ...cities.map(x => ({ key: x.id, label: x[language] }))]}
-            value={me?.user.heading?.city ?? 'any'} disabled={headingBusy} onChange={key => { void head(key); }} />}
-          {me?.user.heading && <Txt variant="caption">{fill(c.headingUntil, { city: city(me.user.heading.city)[language], t: time(me.user.heading.until) })}</Txt>}
-        </View>
-        {idleOffline && <View testID="captain-today" style={styles.rule}>
-          <ListRow icon="wallet-outline" label={c.today} below onPress={() => router.push('/driver/earnings')}
-            value={earnings.data ? `${money(earnings.data.today.earnedNet ?? earnings.data.today.net)} · ${fill(c.tripsCount, { n: earnings.data.today.jobs })}` : undefined} />
-        </View>}
+        {!idleOffline && headingRow}
         {!idleOffline && jobs?.filter(order => order.id !== selected?.id).map(order => <View key={order.id} testID={`captain-job-choice-${order.id}`} style={styles.rule}>
           <Press onPress={() => select(order)} accessibilityLabel={`${c[order.service]}, ${tripTitle(order, language, rtl)}, ${c.earnLabel} ${earn(order)}`} style={styles.offerRow}>
             <Row gap={8} style={{ flexWrap: 'wrap' }}>

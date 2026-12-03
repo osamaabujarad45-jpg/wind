@@ -77,7 +77,7 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
   return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, { flexDirection: row }]}>
     {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
     <View style={{ flex: 1 }}>
-      <Txt variant="title" numberOfLines={1} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
+      <Txt variant="title" numberOfLines={2} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
       <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>
     </View>
     <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.md} color={palette.secondary} />
