@@ -1,0 +1,227 @@
+// Wind design system 3: the components the redesigned screens are built from (docs/design/system-2026-12/COMPONENTS.md).
+// Each one matches a part of the "Components" board on the design canvas. Older primitives (Txt, Button, IconButton, Press,
+// ListRow, Badge, Pulse, Radar, Empty, CodeField, Choices, FilterChips, Stepper, TabBar) stay in ./ui and are used as they are.
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import type { OrderStatus, Service } from './model';
+import { journeyState, lineOf, type Line } from './theme';
+import { themedStyles, useTheme } from './theme-context';
+import { iconSize, Press, Pulse, Txt, useCopy, type IconName } from './ui';
+
+const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
+
+/** Floating controls over the map, stacked in the end corner, clear of the sheet's resting peek. */
+export function MapControls({ bottom, sideInset = 0, children }: { bottom: number; sideInset?: number; children: React.ReactNode }) {
+  const { rtl } = useCopy();
+  return <View pointerEvents="box-none" style={[{ position: 'absolute', gap: 8, bottom: bottom + 16 }, rtl ? { left: 16 + sideInset } : { right: 16 + sideInset }]}>{children}</View>;
+}
+
+/** A labelled pill floating on the map (identity, Roads, a step title). 44 tall, the float shadow, never a status. */
+export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
+  icon?: IconName; label: string; onPress?: () => void; leading?: React.ReactNode; accessibilityLabel?: string;
+}) {
+  const { palette, shadow } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" numberOfLines={1}>{label}</Txt></>;
+  return onPress
+    ? <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} style={[styles.chip, shadow, { flexDirection: row }]}>{body}</Press>
+    : <View style={[styles.chip, shadow, { flexDirection: row }]} accessibilityLabel={accessibilityLabel}>{body}</View>;
+}
+
+/** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13). */
+export function ServiceTabs({ value, onChange, items }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[] }) {
+  const { palette, lines } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  return <View accessibilityRole="tablist" style={[styles.tabs, { flexDirection: row }]}>
+    {items.map(({ line, label }) => {
+      const on = line === value;
+      return <Pressable key={line} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(line)} style={[styles.tab, { flexDirection: row }]}>
+        <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
+        <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
+        {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
+      </Pressable>;
+    })}
+  </View>;
+}
+
+/** The question of the home screen ("Where to?"), 52 tall, opening Search. */
+export function SearchPill({ label, onPress }: { label: string; onPress: () => void }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  return <Press onPress={onPress} accessibilityLabel={label} style={[styles.search, { flexDirection: row }]}>
+    <Ionicons name="search" size={iconSize.lg} color={palette.ink} />
+    <Txt variant="title" style={{ flex: 1 }}>{label}</Txt>
+  </Press>;
+}
+
+/** The mark of a journey state: a pulsing dot when live, an icon otherwise. Always next to the state's word. */
+export function StateMark({ status }: { status: OrderStatus }) {
+  const { stateLook } = useTheme();
+  const state = journeyState[status];
+  const look = stateLook[state];
+  if (state === 'live') return <Pulse color={look.mark} size={10} />;
+  const icon: IconName = state === 'wait' ? 'hourglass-outline' : state === 'attention' ? 'alert-circle-outline' : state === 'problem' ? 'close-circle-outline' : 'checkmark';
+  return <Ionicons name={icon} size={iconSize.lg} color={look.mark} />;
+}
+
+/** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */
+export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel }: { status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string }) {
+  const { palette, shadow, stateLook } = useTheme();
+  const styles = useStyles();
+  const { row, rtl } = useCopy();
+  const attention = journeyState[status] === 'attention';
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, { flexDirection: row }]}>
+    <StateMark status={status} />
+    <View style={{ flex: 1 }}>
+      <Txt variant="title" numberOfLines={1} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
+      <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>
+    </View>
+    <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.md} color={palette.secondary} />
+  </Press>;
+}
+
+/** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px forest edge. */
+export function OptionRow({ service, icon, title, subtitle, price, selected, onPress, disabled }: {
+  service?: Service; icon?: IconName; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean;
+}) {
+  const { palette, lines } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  const line = service ? lineOf[service] : null;
+  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={[title, subtitle, price].filter(Boolean).join(', ')}
+    style={[styles.option, { flexDirection: row, borderColor: selected ? palette.forest : palette.line, borderWidth: selected ? 2 : 1 }]}>
+    {line && <View style={[styles.tile, { backgroundColor: lines[line].tint }]}><Ionicons name={icon ?? lineIcon[line]} size={iconSize.lg} color={lines[line].color} /></View>}
+    <View style={{ flex: 1 }}>
+      <Txt variant="title" numberOfLines={1}>{title}</Txt>
+      {!!subtitle && <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>}
+    </View>
+    {!!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{price}</Txt>}
+  </Press>;
+}
+
+/** The other person on a job: name, rating, plate (LTR) and vehicle, with message and call. */
+export function PersonRow({ name, initial, detail, plate, onMessage, onCall, messageLabel, callLabel }: {
+  name: string; initial: string; detail?: string; plate?: string; onMessage?: () => void; onCall?: () => void; messageLabel: string; callLabel: string;
+}) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  return <View style={[styles.person, { flexDirection: row }]}>
+    <View style={[styles.avatar, { backgroundColor: palette.forest }]}><Txt variant="title" style={{ color: palette.lime }}>{initial}</Txt></View>
+    <View style={{ flex: 1 }}>
+      <Txt variant="title" numberOfLines={1}>{name}</Txt>
+      <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
+        {!!plate && <View style={[styles.plate, { borderColor: palette.field }]}><Txt variant="label" style={{ writingDirection: 'ltr' }}>{plate}</Txt></View>}
+        {!!detail && <Txt variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>{detail}</Txt>}
+      </View>
+    </View>
+    {onMessage && <Press onPress={onMessage} accessibilityLabel={messageLabel} style={[styles.round, { backgroundColor: palette.muted }]}><Ionicons name="chatbubble-ellipses-outline" size={iconSize.lg} color={palette.ink} /></Press>}
+    {onCall && <Press onPress={onCall} accessibilityLabel={callLabel} style={[styles.round, { backgroundColor: palette.muted }]}><Ionicons name="call-outline" size={iconSize.lg} color={palette.ink} /></Press>}
+  </View>;
+}
+
+/** Five beats shared by Ride, Send and Shop: booked, matched, on the way, arrived, done. */
+export function JourneyRail({ step, label }: { step: 0 | 1 | 2 | 3 | 4; label: string }) {
+  const { palette } = useTheme();
+  const { row } = useCopy();
+  return <View accessibilityRole="progressbar" accessibilityLabel={label} accessibilityValue={{ min: 0, max: 4, now: step }} style={{ flexDirection: row, gap: 4 }}>
+    {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= step ? palette.forest : palette.muted }} />)}
+  </View>;
+}
+
+/** A running deadline. The outcome sentence is required text (SRS A11Y-08): what happens when it ends, and how to extend it. */
+/** `total` is the share of the window still left, 0 to 1. */
+export function Countdown({ label, left, total, outcome, tone = 'attention' }: { label: string; left: string; total: number; outcome: string; tone?: 'attention' | 'live' }) {
+  const { palette, stateLook } = useTheme();
+  const { row } = useCopy();
+  const color = tone === 'attention' ? stateLook.attention.mark : palette.forest;
+  return <View accessibilityLiveRegion="polite">
+    <View style={{ flexDirection: row, justifyContent: 'space-between', alignItems: 'center' }}>
+      <Txt variant="label" style={{ color }}>{label}</Txt>
+      <Txt variant="title" style={{ color, fontVariant: ['tabular-nums'] }}>{left}</Txt>
+    </View>
+    <View style={{ height: 6, borderRadius: 3, backgroundColor: palette.muted, marginTop: 6, overflow: 'hidden' }}>
+      <View style={{ width: `${Math.round(Math.max(0, Math.min(1, total)) * 100)}%` as `${number}%`, height: 6, borderRadius: 3, backgroundColor: color }} />
+    </View>
+    <Txt variant="caption" style={{ marginTop: 6 }}>{outcome}</Txt>
+  </View>;
+}
+
+/** The blocker and its fix, in one line ("Location is off · Turn on"). Never a paragraph. */
+export function Banner({ icon, text, action, onAction, tone = 'attention' }: { icon: IconName; text: string; action?: string; onAction?: () => void; tone?: 'attention' | 'neutral' | 'problem' }) {
+  const { palette, stateLook } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  const look = tone === 'attention' ? { bg: stateLook.attention.bg, fg: stateLook.attention.fg } : tone === 'problem' ? { bg: stateLook.problem.bg, fg: stateLook.problem.fg } : { bg: palette.muted, fg: palette.ink };
+  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: row }]} accessibilityLiveRegion="polite">
+    <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
+    <Txt variant="label" style={{ flex: 1, color: look.fg }}>{text}</Txt>
+    {action && onAction && <Press onPress={onAction} accessibilityLabel={action} style={styles.bannerAction}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}
+  </View>;
+}
+
+/** A required fact in flow (cash, custody, consent): icon and one sentence, no box. */
+export function Note({ icon, children, tone }: { icon: IconName; children: string; tone?: 'attention' | 'problem' }) {
+  const { palette, stateLook } = useTheme();
+  const { row } = useCopy();
+  const color = tone === 'attention' ? stateLook.attention.mark : tone === 'problem' ? palette.error : palette.secondary;
+  return <View style={{ flexDirection: row, gap: 10, alignItems: 'flex-start' }}>
+    <Ionicons name={icon} size={iconSize.md} color={color} style={{ marginTop: 3 }} />
+    <Txt variant="label" style={{ flex: 1, color }}>{children}</Txt>
+  </View>;
+}
+
+/** Reserves the exact height of the text it stands for, so nothing moves when the text arrives. */
+export function Skeleton({ width, height, style }: { width: `${number}%` | number; height: number; style?: StyleProp<ViewStyle> }) {
+  const { palette } = useTheme();
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ width, height, borderRadius: 6, backgroundColor: palette.muted }, style]} />;
+}
+
+/** A handover, trip or return code to show (not type): one digit per cell, always left to right. */
+export function CodeCells({ code, label, size = 'md' }: { code: string; label: string; size?: 'md' | 'lg' }) {
+  const { palette } = useTheme();
+  const big = size === 'lg';
+  return <View accessible accessibilityLabel={`${label}: ${code.split('').join(' ')}`} style={{ flexDirection: 'row', gap: 8, direction: 'ltr' }}>
+    {code.split('').map((digit, i) => <View key={i} style={{ width: big ? 52 : 40, height: big ? 60 : 48, borderRadius: 12, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' }}>
+      <Txt variant="display" style={{ fontSize: big ? 26 : 22, lineHeight: big ? 44 : 38 }}>{digit}</Txt>
+    </View>)}
+  </View>;
+}
+
+/** Who is using the app, on the map's top start corner; opens the profile switcher. A dot means another profile needs you. */
+export function ProfileChip({ initial, name, state, dot, onPress, label }: { initial: string; name: string; state?: React.ReactNode; dot?: boolean; onPress: () => void; label: string }) {
+  const { palette, shadow } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  return <Press onPress={onPress} accessibilityLabel={label} style={[styles.chip, shadow, { flexDirection: row, paddingHorizontal: 6 }]}>
+    <View>
+      <View style={[styles.avatarSm, { backgroundColor: palette.forest }]}><Txt variant="label" style={{ color: palette.lime }}>{initial}</Txt></View>
+      {dot && <View style={[styles.dot, { backgroundColor: palette.error, borderColor: palette.card }]} />}
+    </View>
+    {state}
+    <Txt variant="label" numberOfLines={1}>{name}</Txt>
+    <Ionicons name="chevron-down" size={14} color={palette.secondary} style={{ marginEnd: 6 }} />
+  </Press>;
+}
+
+const useStyles = themedStyles(palette => StyleSheet.create({
+  chip: { minHeight: 44, borderRadius: 22, backgroundColor: palette.card, alignItems: 'center', gap: 8, paddingHorizontal: 14 },
+  tabs: { borderBottomWidth: 1, borderBottomColor: palette.hair },
+  tab: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
+  search: { minHeight: 52, borderRadius: 26, backgroundColor: palette.muted, alignItems: 'center', gap: 12, paddingHorizontal: 18 },
+  strip: { minHeight: 64, borderRadius: 16, backgroundColor: palette.card, alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  option: { minHeight: 72, borderRadius: 12, alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 10 },
+  tile: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  person: { minHeight: 64, alignItems: 'center', gap: 12 },
+  avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  avatarSm: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  dot: { position: 'absolute', top: -1, right: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
+  plate: { minHeight: 28, borderRadius: 6, borderWidth: 1, paddingHorizontal: 8, justifyContent: 'center' },
+  round: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  banner: { minHeight: 48, borderRadius: 12, alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  bannerAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+}));
