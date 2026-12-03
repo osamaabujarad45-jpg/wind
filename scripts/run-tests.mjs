@@ -119,6 +119,7 @@ const suites = [
   "booking-freight-fields.test.mjs",
   "booking-controls.test.mjs",
   "booking-map-sheet.test.mjs",
+  "home-tracking-slice2.test.mjs",
   "booking-map-feedback.test.mjs",
   "driver-scope.test.mjs",
   "sqlite-review.test.mjs",
