@@ -185,6 +185,32 @@ try {
   assert.deepEqual((await h.db.all('SELECT grams_delta FROM capacity_stops WHERE order_id=? ORDER BY position', third.id)).map(stop => Number(stop.grams_delta)),
     [9500, -9500], 'the stop deltas move with the reservation');
   await completeOrder(h, third); // 9.5 kg of the 10 kg vehicle stays reserved until the inspected job finishes
+  // An order turns active only with its whole certificate. While searching, a reservation and its stops stay mutable,
+  // and the assignment guard reads only the reservation. So a direct writer releases an accepted job, stages a canonical
+  // reservation at the live run, drops or bends the stops, and assigns the job again in one transaction. That never commits.
+  const staged = await h.book({ declaredScope: parcelScope(h, { itemCount: 1, massGrams: 1000 }) });
+  await approachDeclared(h, staged, h.vehicle.id, 600); await accept(h, h.d1.token, staged, 1);
+  const stopsOf = async id => (await h.db.all(`SELECT position,kind,not_before,not_after,service_seconds,grams_delta FROM capacity_stops
+    WHERE order_id=? ORDER BY position`, id)).map(stop => Object.values(stop).map(String).join('|'));
+  const acceptedStops = await stopsOf(staged.id);
+  const restage = tamper => `DO $$ DECLARE r capacity_reservations%ROWTYPE; BEGIN
+    UPDATE orders SET status='searching',driver_id=NULL WHERE id=${staged.id};
+    SELECT * INTO r FROM capacity_reservations WHERE order_id=${staged.id};
+    DELETE FROM capacity_reservations WHERE order_id=${staged.id};
+    r.run_revision:=(SELECT revision FROM vehicle_runs WHERE vehicle_id=r.vehicle_id);
+    INSERT INTO capacity_reservations SELECT (r).*;
+    ${tamper}
+    UPDATE orders SET status='assigned',driver_id=${h.d1.user.id} WHERE id=${staged.id};
+  END $$`;
+  for (const [tamper, label] of [
+    [`DELETE FROM capacity_stops WHERE order_id=${staged.id};`, 'without its stops'],
+    [`DELETE FROM capacity_stops WHERE order_id=${staged.id} AND position=1;`, 'without its dropoff'],
+    [`UPDATE capacity_stops SET service_seconds=600 WHERE order_id=${staged.id};`, 'with service time its declaration never had'],
+    [`UPDATE capacity_stops SET not_before=not_before-86400000 WHERE order_id=${staged.id} AND position=1;`, 'with a dropoff opening before its pickup window'],
+  ]) await assert.rejects(h.db.run(restage(tamper)), { code: '23514', message: /certificate and its stops diverged/ }, `an order never turns active ${label}`);
+  assert.equal((await h.db.one('SELECT status FROM orders WHERE id=?', staged.id)).status, 'assigned');
+  assert.deepEqual(await stopsOf(staged.id), acceptedStops, 'and keeps the stops it was accepted with');
+  await advance(h, h.d1.token, staged.id, 'assigned'); await completeOrder(h, staged);
   const fourth = await h.book({ declaredScope: parcelScope(h, { itemCount: 1, massGrams: 1000 }) });
   await approachDeclared(h, fourth);
   await accept(h, h.d1.token, fourth, 1); await advance(h, h.d1.token, fourth.id, 'assigned');
@@ -672,6 +698,32 @@ try {
     WHERE c.relname='order_requirements' AND c.relnamespace=current_schema()::regnamespace AND t.tgenabled='D'`)).n), 0, 'every measurement guard is enabled again');
   assert.ok(await r.db.one(`SELECT 1 AS ok FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
     WHERE t.tgname='wp12_order_rewind_guard' AND c.relnamespace=current_schema()::regnamespace`), 'and kept the installed guards');
+  // A first upgrade beside a live order transaction. Before migration 48 the orders table has none of its triggers, and
+  // CREATE TRIGGER alone still admits row locks. A live transaction holds a stale paused order and then writes it. The
+  // upgrade waits for it without holding any of the tables, so neither side deadlocks, and then re-issues both.
+  await stale(b, 1350); await stale(c, 1260);
+  for (const { tgname } of await r.db.all(`SELECT tgname FROM pg_trigger WHERE tgrelid='orders'::regclass AND tgname LIKE 'wp12%'`))
+    await r.db.run(`DROP TRIGGER ${tgname} ON orders`); // as a database at migration 47
+  const live = await r.db.pool.connect();
+  let upgrade;
+  try {
+    await live.query('BEGIN');
+    await live.query('SELECT id FROM orders WHERE id=$1 FOR UPDATE', [c.id]);
+    upgrade = r.db.run(migration48).then(() => 'upgraded', error => error);
+    let waiting = false;
+    for (let tries = 0; tries < 200 && !waiting; tries++) {
+      waiting = !!(await r.db.one(`SELECT 1 AS ok FROM pg_stat_activity WHERE datname=current_database() AND state='active'
+        AND query LIKE '-- Migration 48%' AND wait_event_type IN ('Lock','Timeout')`));
+      if (!waiting) await new Promise(done => setTimeout(done, 50));
+    }
+    assert.ok(waiting, 'the upgrade waits for the live order transaction');
+    await live.query('UPDATE orders SET updated_at=updated_at WHERE id=$1', [c.id]);
+    await live.query('COMMIT');
+  } finally { await live.query('ROLLBACK').catch(() => {}); live.release(); }
+  assert.equal(await upgrade, 'upgraded', 'the upgrade completes after the live transaction commits, without a deadlock');
+  assert.deepEqual([(await reservedOf(b.id)).grams, (await reservedOf(c.id)).grams], [1350, 1260], 'and re-issues both');
+  assert.deepEqual((await r.db.all(`SELECT tgname FROM pg_trigger WHERE tgrelid='orders'::regclass AND tgname LIKE 'wp12%' ORDER BY tgname`))
+    .map(row => row.tgname), ['wp12_order_activation_consistent', 'wp12_order_rewind_guard'], 'and installs the order guards');
   console.log('WP12 resource-scope: paused revisions re-issue the active certificate, fit-gated across the vehicle, immutable otherwise passed');
 } finally { await r.close(); }
 

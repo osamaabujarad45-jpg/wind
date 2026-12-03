@@ -46,8 +46,10 @@
 -- service, the one its certificate was issued for.
 -- Deferred constraint triggers check at commit every non-searching order
 -- (active or terminal) whose reservation, stops or declared scope changed in
--- the transaction, and every inspected legacy reservation: it has exactly its
--- two stops carrying the reserved load, and a declared certificate still equals
+-- the transaction, every inspected legacy reservation, and every order that
+-- became active in the transaction: it has exactly its two stops carrying the
+-- reserved load, its service time and a dropoff inside the pickup window (a
+-- measured certificate also its measured windows and load), and a declared certificate still equals
 -- its declared scope, keeps the accepted schedule and fits the vehicle
 -- (including every other active load while the order is active). Terminal
 -- reservations, stops and declared scopes stay immutable too. A caller that
@@ -70,6 +72,37 @@
 -- Every statement is rerunnable (CREATE OR REPLACE, DROP ... IF EXISTS), and
 -- the upgrade preflight at the end re-issues certificates left stale by a
 -- paused declaration revised before this migration.
+
+-- Upgrade fence. Before any DDL, the migration takes every table it installs
+-- triggers on, row-locks or writes, in the lock order above, each with NOWAIT
+-- inside a bounded retry. When a table is busy, the attempt releases whatever
+-- it took and repeats 50 ms later. So the migration never waits while holding
+-- one of these tables and cannot close a lock cycle with a live transaction.
+-- (CREATE TRIGGER alone takes a mode that still admits row locks, so a
+-- preflight waiting on an order row could deadlock with that row's holder.)
+-- Once all are held, no other transaction holds or takes a row lock or write on
+-- them, so neither the trigger DDL nor the preflight waits on one. Access
+-- exclusive covers the triggers this file replaces (DROP TRIGGER takes it). The
+-- captain, vehicle and run tables are only row-locked and written, so exclusive
+-- mode keeps them readable.
+DO $$
+DECLARE attempt INT := 0;
+BEGIN
+  LOOP
+    BEGIN
+      LOCK TABLE orders IN ACCESS EXCLUSIVE MODE NOWAIT;
+      LOCK TABLE users, vehicles, vehicle_runs IN EXCLUSIVE MODE NOWAIT;
+      LOCK TABLE order_declared_scope, capacity_reservations, capacity_stops, order_requirements IN ACCESS EXCLUSIVE MODE NOWAIT;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      attempt := attempt + 1;
+      IF attempt >= 400 THEN
+        RAISE EXCEPTION 'migration 48: the order and capacity tables stayed busy for 20 s; run the upgrade again' USING ERRCODE='55P03';
+      END IF;
+      PERFORM pg_sleep(0.05);
+    END;
+  END LOOP;
+END $$;
 
 -- A declared certificate (the reservation of an order with a declared scope
 -- and no measurement) as wp05_assignment_guard admits it: the declared load
@@ -190,7 +223,8 @@ END $$;
 -- no order in custody (or held for another reason) becomes a scope mismatch, and
 -- custody can never reach at_pickup or searching by chaining the two. Getting
 -- from searching back to an active state is an assignment, which
--- wp05_assignment_guard checks against the certificate in full.
+-- wp05_assignment_guard checks against the reservation and the commit-time
+-- activation check below checks against the whole certificate.
 -- The resume keeps its captain: an active order always has a driver (orders_custody_check), and a different one is an
 -- assignment that wp05_assignment_guard checks against the certificate.
 CREATE OR REPLACE FUNCTION wp12_order_rewind_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -455,11 +489,48 @@ END $$;
 DROP TRIGGER IF EXISTS wp08_requirements_guard ON order_requirements;
 CREATE TRIGGER wp08_requirements_guard BEFORE INSERT OR UPDATE OR DELETE ON order_requirements FOR EACH ROW EXECUTE FUNCTION wp12_requirements_guard();
 
+-- The certificate in full, as acceptance or the legacy inspection writes it:
+-- exactly a pickup at position 0 and a dropoff at position 1, carrying the
+-- reserved load (+ at pickup, - at dropoff) with the service time it was
+-- accepted with (the measurement's; none for a declaration), and a dropoff that
+-- opens inside the pickup window (acceptance opens it at the planned pickup, an
+-- inspection at the measured window's start). A measured certificate also keeps
+-- the measured windows and equals its measurement (freight counting its declared
+-- crew), as wp05_assignment_guard admits it. A declared certificate is checked
+-- against its declaration. Read-only.
+CREATE OR REPLACE FUNCTION wp12_assert_certificate(r capacity_reservations, is_active BOOLEAN) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE q order_requirements%ROWTYPE; p capacity_stops%ROWTYPE; d capacity_stops%ROWTYPE; crew BIGINT;
+BEGIN
+  SELECT * INTO q FROM order_requirements WHERE order_id=r.order_id;
+  SELECT * INTO p FROM capacity_stops WHERE order_id=r.order_id AND position=0;
+  SELECT * INTO d FROM capacity_stops WHERE order_id=r.order_id AND position=1;
+  IF (SELECT count(*) FROM capacity_stops WHERE order_id=r.order_id)<>2 OR p.order_id IS NULL OR d.order_id IS NULL
+    OR p.kind IS DISTINCT FROM 'pickup' OR d.kind IS DISTINCT FROM 'dropoff'
+    OR (p.grams_delta,p.cm3_delta,p.pieces_delta) IS DISTINCT FROM (r.grams,r.cm3,r.pieces)
+    OR (d.grams_delta,d.cm3_delta,d.pieces_delta) IS DISTINCT FROM (-r.grams,-r.cm3,-r.pieces)
+    OR p.service_seconds IS DISTINCT FROM COALESCE(q.service_seconds,0) OR d.service_seconds IS DISTINCT FROM COALESCE(q.service_seconds,0)
+    OR d.not_before IS NULL OR p.not_before IS NULL OR p.not_after IS NULL
+    OR d.not_before<p.not_before OR d.not_before>p.not_after THEN
+    RAISE EXCEPTION 'active capacity certificate and its stops diverged' USING ERRCODE='23514';
+  END IF;
+  IF q.order_id IS NULL THEN
+    PERFORM wp12_assert_declared_certificate(r, is_active);
+    RETURN;
+  END IF;
+  SELECT crew_count INTO crew FROM order_declared_scope WHERE order_id=r.order_id;
+  IF (p.not_before,p.not_after,d.not_after) IS DISTINCT FROM (q.pickup_after,q.pickup_before,q.dropoff_before)
+    OR r.requirements_revision IS DISTINCT FROM q.revision
+    OR (r.grams,r.cm3,r.pieces,r.seats) IS DISTINCT FROM
+      (q.grams,q.cm3,q.pieces,CASE WHEN r.service='freight' THEN greatest(q.seats,COALESCE(crew,0)) ELSE q.seats END) THEN
+    RAISE EXCEPTION 'active capacity certificate and its stops diverged' USING ERRCODE='23514';
+  END IF;
+END $$;
+
 -- Commit-time certificate consistency: whenever a reservation, a stop row or
 -- a declared scope changed in the transaction (or an inspection inserted a
 -- legacy reservation) and its order is no longer pre-assignment (active or
--- terminal) at commit, the order has exactly its two stops carrying the
--- reserved load, and a declared certificate (no measurement) still equals its
+-- terminal) at commit, the order has the certificate wp12_assert_certificate
+-- checks: its two stops in full, and a declared certificate (no measurement) still equals its
 -- declared scope, keeps the accepted schedule and fits the vehicle (plus shared
 -- active-load fit while active). Pre-assignment orders (requested/searching)
 -- are not checked, so acceptance (which replaces the stops while searching)
@@ -468,25 +539,40 @@ CREATE TRIGGER wp08_requirements_guard BEFORE INSERT OR UPDATE OR DELETE ON orde
 -- revises a paused scope or reservation and terminalizes in the same
 -- transaction is still caught at commit.
 CREATE OR REPLACE FUNCTION wp12_certificate_stops_check() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE order_status TEXT; r capacity_reservations%ROWTYPE; is_active BOOLEAN;
+DECLARE order_status TEXT; r capacity_reservations%ROWTYPE;
 BEGIN
   SELECT status INTO order_status FROM orders WHERE id=NEW.order_id;
   IF order_status IS NULL OR order_status IN ('requested','searching') THEN RETURN NULL; END IF;
-  is_active:=order_status IN ('assigned','at_pickup','in_transit','on_hold','returning');
   SELECT * INTO r FROM capacity_reservations WHERE order_id=NEW.order_id;
   IF r.order_id IS NULL THEN RETURN NULL; END IF;
-  IF (SELECT count(*) FROM capacity_stops WHERE order_id=r.order_id)<>2
-    OR NOT EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=r.order_id AND position=0 AND kind='pickup'
-      AND (grams_delta,cm3_delta,pieces_delta)=(r.grams,r.cm3,r.pieces))
-    OR NOT EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=r.order_id AND position=1 AND kind='dropoff'
-      AND (grams_delta,cm3_delta,pieces_delta)=(-r.grams,-r.cm3,-r.pieces)) THEN
-    RAISE EXCEPTION 'active capacity certificate and its stops diverged' USING ERRCODE='23514';
-  END IF;
-  IF NOT EXISTS(SELECT 1 FROM order_requirements WHERE order_id=r.order_id) THEN
-    PERFORM wp12_assert_declared_certificate(r, is_active);
-  END IF;
+  PERFORM wp12_assert_certificate(r, order_status IN ('assigned','at_pickup','in_transit','on_hold','returning'));
   RETURN NULL;
 END $$;
+
+-- An order becomes active only with its certificate in full. Acceptance
+-- writes the reservation and its stops while the order is still searching
+-- (where both stay mutable). wp05_assignment_guard admits the reservation as the
+-- order turns active, but never reads the stops. So an order that leaves
+-- pre-assignment for an active state in the transaction commits only with the
+-- certificate above, whatever was staged while it was searching. A reservation
+-- of another captain (left by a release) certifies nothing for this
+-- assignment and is not checked. wp05_assignment_guard refuses such an order
+-- for an enrolled captain, and no fit counts that reservation.
+CREATE OR REPLACE FUNCTION wp12_order_activation_check() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; r capacity_reservations%ROWTYPE;
+BEGIN
+  SELECT * INTO o FROM orders WHERE id=NEW.id;
+  IF o.id IS NULL OR o.status IN ('requested','searching') THEN RETURN NULL; END IF;
+  SELECT * INTO r FROM capacity_reservations WHERE order_id=NEW.id;
+  IF r.order_id IS NULL OR r.driver_id IS DISTINCT FROM o.driver_id THEN RETURN NULL; END IF;
+  PERFORM wp12_assert_certificate(r, o.status IN ('assigned','at_pickup','in_transit','on_hold','returning'));
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS wp12_order_activation_consistent ON orders;
+CREATE CONSTRAINT TRIGGER wp12_order_activation_consistent AFTER UPDATE OF status ON orders
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (OLD.status IN ('requested','searching') AND NEW.status IN ('assigned','at_pickup','in_transit','on_hold','returning'))
+  EXECUTE FUNCTION wp12_order_activation_check();
 DROP TRIGGER IF EXISTS wp12_reservation_stops_consistent ON capacity_reservations;
 CREATE CONSTRAINT TRIGGER wp12_reservation_stops_consistent AFTER UPDATE ON capacity_reservations
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
