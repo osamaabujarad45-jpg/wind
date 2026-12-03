@@ -165,10 +165,19 @@ END $$;
 -- custody can never reach at_pickup or searching by chaining the two. Getting
 -- from searching back to an active state is an assignment, which
 -- wp05_assignment_guard checks against the certificate in full.
+-- The certificate belongs to its captain while the order is active: the assignment guards check an order only when it
+-- has a driver, and capacity counts a reservation only beside its own driver, so an active order holding a
+-- certificate never drops its driver (the resume keeps it too). Only a release or requeue to searching clears it.
 CREATE OR REPLACE FUNCTION wp12_order_rewind_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF NEW.status IN ('assigned','at_pickup','in_transit','on_hold','returning') AND NEW.driver_id IS NULL
+    AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
+    RAISE EXCEPTION 'an active order holding a physical certificate keeps its driver' USING ERRCODE='23514';
+  END IF;
   IF ((NEW.status IN ('requested','searching','assigned','at_pickup') AND OLD.status NOT IN ('requested','searching','assigned','at_pickup')
-        AND NOT (OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch' AND NEW.status='at_pickup'))
+        AND NOT (OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch' AND NEW.status='at_pickup'
+          AND NEW.driver_id IS NOT DISTINCT FROM OLD.driver_id))
       OR (NEW.status IN ('requested','searching') AND OLD.status IN ('assigned','at_pickup') AND NEW.driver_id IS NOT NULL))
     AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
       OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
@@ -183,8 +192,8 @@ BEGIN
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS wp12_order_rewind_guard ON orders;
-CREATE TRIGGER wp12_order_rewind_guard BEFORE UPDATE OF status, exception_reason ON orders FOR EACH ROW
-  WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.exception_reason IS DISTINCT FROM NEW.exception_reason)
+CREATE TRIGGER wp12_order_rewind_guard BEFORE UPDATE OF status, exception_reason, driver_id ON orders FOR EACH ROW
+  WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.exception_reason IS DISTINCT FROM NEW.exception_reason OR OLD.driver_id IS DISTINCT FROM NEW.driver_id)
   EXECUTE FUNCTION wp12_order_rewind_guard();
 
 CREATE OR REPLACE FUNCTION wp12_reservation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
