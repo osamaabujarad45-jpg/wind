@@ -1,0 +1,181 @@
+// Slice 3 Captain Night & Dispatch/Earnings regressions (DOT-N4):
+// Verifies canTake-aware parcel/shared capacity preservation, current-trip-first collapse,
+// reachable explicit Offers path for allowed offers, idle dispatched timed offer auto-open,
+// exhausted-capacity suppression of auto-opened blocked cards, Night elevated decision/hero surfaces,
+// and long-text wrapping on Jobs and Earnings.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import { copy } from '../src/copy.ts';
+import * as model from '../src/model.ts';
+import * as rideFlow from '../src/ride-flow.ts';
+import { themeModules } from './theme-mock.mjs';
+
+const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharing', presenceState = 'online', language = 'ar' } = {}) {
+  let states = [], cursor = 0, changed = false;
+  const jsx = (type, props) => ({ type, props });
+  const c = copy[language];
+  const modules = {
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    react: {
+      useCallback: f => f,
+      useRef: current => { const i = cursor++; return states[i] ??= { current }; },
+      useState: initial => {
+        const i = cursor++;
+        if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial;
+        return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; changed = true; }];
+      },
+    },
+    'react-native': { Linking: { openSettings: async () => {}, openURL: async () => {}, sendIntent: async () => {} }, Platform: { OS: 'android' }, StyleSheet: { create: x => x, hairlineWidth: 1 }, View: 'View' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    'expo-router': { router: { push() {} }, useFocusEffect() {} },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    '../../api': { api: async () => ({}), ApiError: Error, apiSessionRevision: () => 1, SUPPORT_URL: '', useApi: path => path?.startsWith('/jobs') ? { data: { version: 1, jobs, nextCursor: null }, reload: async () => {} } : { data: { eligibleForMatching: true }, reload: async () => {} } },
+    '../../model': model,
+    '../../map-sheet': { MapSheet: 'MapSheet', SIDE_SHEET: 340, useSideSheet: () => false },
+    '../../driver-map': { DriverMap: 'DriverMap' },
+    '../../pickup-location': { pickupLocation: async () => { throw new Error('unused'); } },
+    '../../driver-work': { acceptPosition: async () => null, useDriverWork: () => ({ orders: carrying, known: true, tracking, presenceState, presenceConsentAccepted: true, presencePending: false, presenceError: null, permission: { granted: true, canAskAgain: true }, diagnostics: {}, reload: async () => {}, update() {}, prepareTracking: async () => true, enablePresence: async () => {}, disablePresence: async () => {}, requestBackgroundTracking: async () => 'granted' }) },
+    '../../freight-details': { FreightDetails: 'FreightDetails' },
+    '../../ride-flow': rideFlow,
+    '../../driver-presence-card': { BackgroundLocationAction: 'BackgroundLocationAction', useDriverPresencePanel: () => ({ status: null, disclosure: null, connect: null, disconnect: null }) },
+    '../../captain-next-stop': { CaptainNextStop: 'CaptainNextStop' },
+    '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
+    '../../parts': { RouteLine: 'RouteLine', ServiceIcon: 'ServiceIcon', tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
+    '../../use-second-tick': { useSecondTick: () => ({ now: 1_000_000, current: true }) },
+    '../../local-alert': { localAlert() {}, useNewIds() {} },
+    '../../session': { useSession: () => ({ me: { user: { id: 7, status: 'active', vehicle, phone: '0599000002' }, plan: 'plus', settings: model.defaultSettings, capabilities: { driverPresence: true } }, refresh: async () => {}, setCaptainOnline: async () => {} }) },
+    '../../driver-support-card': { DriverSupportCard: 'DriverSupportCard' },
+    '../../driver-offer-clock': { OfferClock: 'OfferClock' },
+    '../../profile-switch': { ProfileButton: 'ProfileButton' },
+    '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
+    ...themeModules('../../'),
+  };
+  const sandbox = { exports: {}, require: name => { assert.ok(name in modules, `missing stub: ${name}`); return modules[name]; }, AbortController };
+  runInNewContext(ts.transpileModule(read('../src/app/driver/index.tsx'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  }).outputText, sandbox);
+  const render = () => {
+    for (let pass = 0; pass < 4; pass++) {
+      cursor = 0; changed = false;
+      const tree = sandbox.exports.default();
+      if (!changed) return tree;
+    }
+    assert.fail('driver/index.tsx did not settle');
+  };
+  return { render };
+}
+
+function walk(node) {
+  if (Array.isArray(node)) return node.flatMap(walk);
+  if (!node?.props) return [];
+  return [node, ...walk(node.props.header), ...walk(node.props.children), ...walk(node.props.footer)];
+}
+
+const makeOrder = (id, service, extra = {}) => ({
+  id, service, status: 'searching', pickupCity: 'ramallah', dropoffCity: 'nablus',
+  pickupNote: 'دوار المنارة', dropoffNote: 'دوار الشهداء', price: 40, discount: 0,
+  option: service === 'ride' ? '1' : 'small', shared: false, ...extra,
+});
+
+test('DOT-N4 fixture 1: active parcel load with one blocked ride + one allowed parcel puts current trip first and exposes explicit Offers path to the allowed parcel', () => {
+  const activeParcel = makeOrder(1, 'parcel', { status: 'in_transit' });
+  const blockedRide = makeOrder(2, 'ride', { shared: false, option: '2' });
+  const allowedParcel = makeOrder(3, 'parcel');
+  const h = harness({ carrying: [activeParcel], jobs: [blockedRide, allowedParcel] });
+  const collapsed = h.render();
+  const sheet = walk(collapsed).find(n => n.type === 'MapSheet');
+  assert.equal(sheet.props.open, false, 'active trip stays collapsed over the Night map by default');
+  assert.ok(walk(sheet.props.header).some(n => n.type === 'CaptainNextStop'), 'current trip leads the collapsed sheet');
+  const openOffers = walk(sheet.props.header).find(n => n.props.testID === 'captain-open-offers');
+  assert.ok(openOffers, 'explicit Offers path is reachable in the collapsed header when compatible capacity exists');
+  const openRow = walk(openOffers).find(n => n.type === 'ListRow');
+  assert.ok(openRow.props.label.includes('(1)'), 'counts only takeable offers');
+
+  // Tap explicit Offers path -> sheet opens with the allowed parcel (id=3), NOT the blocked ride (id=2)
+  openRow.props.onPress();
+  const expanded = h.render();
+  const expandedSheet = walk(expanded).find(n => n.type === 'MapSheet');
+  assert.equal(expandedSheet.props.open, true);
+  assert.ok(walk(expanded).some(n => n.props.testID === 'captain-job-decision-3'), 'allowed parcel is selected in decision card');
+  assert.ok(walk(expanded).some(n => n.props.testID === 'captain-job-choice-2'), 'blocked ride remains inspectable as a secondary choice');
+});
+
+test('DOT-N4 fixture 2: active shared ride with free seats preserves compatible shared ride offers', () => {
+  const activeShared = makeOrder(10, 'ride', { status: 'in_transit', shared: true, option: '1' });
+  const blockedPrivate = makeOrder(11, 'ride', { shared: false, option: '1' });
+  const allowedShared = makeOrder(12, 'ride', { shared: true, option: '1' });
+  const h = harness({ carrying: [activeShared], jobs: [blockedPrivate, allowedShared], vehicle: 'car' });
+  const tree = h.render();
+  const sheet = walk(tree).find(n => n.type === 'MapSheet');
+  assert.equal(sheet.props.open, false);
+  const openOffers = walk(sheet.props.header).find(n => n.props.testID === 'captain-open-offers');
+  assert.ok(openOffers, 'shared-seat capacity keeps explicit Offers reachable');
+  walk(openOffers).find(n => n.type === 'ListRow').props.onPress();
+  const opened = h.render();
+  assert.ok(walk(opened).some(n => n.props.testID === 'captain-job-decision-12'), 'compatible shared ride is pre-selected');
+});
+
+test('DOT-N4 fixture 3: idle captain with dispatched timed offer still opens immediately on the offer decision card', () => {
+  const timedOffer = makeOrder(20, 'ride', { dispatch: { state: 'open', myOffer: { offerId: 'o1', leaseNonce: 'n1', expiresAt: 1_030_000 } } });
+  const h = harness({ carrying: [], jobs: [timedOffer] });
+  const tree = h.render();
+  const sheet = walk(tree).find(n => n.type === 'MapSheet');
+  assert.equal(sheet.props.open, true, 'idle timed offer auto-opens');
+  assert.ok(walk(tree).some(n => n.props.testID === 'captain-job-decision-20'));
+  assert.ok(walk(tree).some(n => n.type === 'OfferClock'));
+});
+
+test('DOT-N4 fixture 4: exhausted capacity (active exclusive ride) keeps sheet collapsed, suppresses auto-selected blocked decision card, and preserves GPS diagnostics', () => {
+  const activeRide = makeOrder(30, 'ride', { status: 'in_transit', shared: false, option: '2' });
+  const blockedOffer = makeOrder(31, 'parcel');
+  const h = harness({ carrying: [activeRide], jobs: [blockedOffer] });
+  const tree = h.render();
+  const sheet = walk(tree).find(n => n.type === 'MapSheet');
+  assert.equal(sheet.props.open, false, 'exhausted capacity never auto-opens blocked offers');
+  assert.equal(walk(sheet.props.header).find(n => n.props.testID === 'captain-open-offers'), undefined, 'no Offers shortcut when zero offers are takeable');
+  assert.equal(walk(tree).find(n => n.props.testID === 'captain-job-decision-31'), undefined, 'blocked offer is not auto-expanded into a decision card');
+  assert.ok(walk(tree).some(n => n.type === 'DriverSupportCard'), 'GPS diagnostics stay mounted and accessible');
+});
+
+test('Fixture 5: with location off, the collapsed sheet still opens the active job (footer is Use location)', () => {
+  const activeParcel = makeOrder(40, 'parcel', { status: 'in_transit' });
+  const allowedParcel = makeOrder(41, 'parcel');
+  const h = harness({ carrying: [activeParcel], jobs: [allowedParcel], tracking: 'off' });
+  const c = copy.ar;
+  const label = n => n.type === 'ListRow' && n.props.label === c.activeOrder;
+  const tree = h.render();
+  const sheet = walk(tree).find(n => n.type === 'MapSheet');
+  assert.equal(sheet.props.open, false);
+  assert.ok(walk(sheet.props.footer).some(n => n.type === 'Button' && n.props.title === c.useLocation), 'location is the primary action');
+  const row = walk(sheet.props.header).find(n => n.props.testID === 'captain-active-order');
+  assert.ok(row && walk(row).some(label), 'the active job stays one tap away in the collapsed header');
+  assert.equal(walk(tree).filter(label).length, 1, 'one active-job row while collapsed');
+  walk(sheet.props.header).find(n => n.props.testID === 'captain-open-offers').props.children.props.onPress();
+  const opened = h.render();
+  const openSheet = walk(opened).find(n => n.type === 'MapSheet');
+  assert.equal(openSheet.props.open, true);
+  assert.equal(walk(openSheet.props.header).find(n => n.props.testID === 'captain-active-order'), undefined);
+  assert.equal(walk(opened).filter(label).length, 1, 'expanded, the row moves into the sheet body instead of repeating');
+});
+
+test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in Jobs and Earnings', () => {
+  const jobs = read('../src/app/driver/index.tsx');
+  const earnings = read('../src/app/driver/earnings.tsx');
+  assert.match(jobs, /decision: \{ backgroundColor: palette\.card, borderRadius: 16, borderWidth: 1, borderColor: palette\.line, padding: 16/,
+    'selected job decision card uses elevated Night/Day card surface with border');
+  assert.match(jobs, /disabled=\{busy !== null \|\| blocked\(selected\) \|\| !work\.known \|\| offline\}/,
+    'Offer your price button respects offline guard');
+  assert.doesNotMatch(jobs.split('header={<View style={styles.summary}>')[1].split('</View>}>')[0], /c\.noChangeDriver/,
+    'c.noChangeDriver moved out of sticky sheet header into decision card');
+  assert.match(earnings, /hero: \{ backgroundColor: palette\.card, borderRadius: 16, borderWidth: 1, borderColor: palette\.line, padding: 16/,
+    'Earnings hero uses elevated Night/Day card surface');
+  assert.match(earnings, /flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start'/,
+    'Earnings LedgerLine wraps cleanly at large text without clipping amounts');
+  assert.match(earnings, /choice: \{ minHeight: 48/,
+    'Earnings handover radio choices meet the 48dp touch floor');
+});

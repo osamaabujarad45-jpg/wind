@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { farJump, fitBounds, glideMs, routeFramePoints, turn } from './map-math';
+import { farJump, fitBounds, glideMs, overviewFrame, routeFramePoints, turn, type OverviewFrame } from './map-math';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { mapReadyMs } from './runtime-config';
 import { fill, maxScale, useCopy } from './ui';
@@ -42,6 +42,34 @@ const ARROW = 'M 0 -12 L 8 10 L 0 4 L -8 10 Z';
 
 // The live camera: the car is centred at street level (Uber keeps it in the middle, not zoomed in and out).
 const FOLLOW_ZOOM = 15;
+const DEFAULT_FIT_MARGIN = 44;
+const MIN_FIT_SPAN = 40;
+const TARGET_FIT_SPAN = 80;
+
+/** Preserve measured overlay insets and shrink only discretionary margin on short/narrow surfaces; null when 0x0 or collapsed. */
+function webFitPadding(
+  size: { width: number; height: number },
+  insets?: RouteMapProps['insets'],
+  margin?: number,
+): { top: number; right: number; bottom: number; left: number } | null {
+  if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width <= 0 || size.height <= 0) return null;
+  const topInset = Math.max(0, insets?.top ?? 0);
+  const rightInset = Math.max(0, insets?.right ?? 0);
+  const bottomInset = Math.max(0, insets?.bottom ?? 0);
+  const leftInset = Math.max(0, insets?.left ?? 0);
+  const clearWidth = size.width - leftInset - rightInset;
+  const clearHeight = size.height - topInset - bottomInset;
+  if (clearWidth < MIN_FIT_SPAN || clearHeight < MIN_FIT_SPAN) return null;
+  const requested = Math.max(0, margin ?? DEFAULT_FIT_MARGIN);
+  const sideMargin = Math.min(requested, Math.max(0, Math.floor((clearWidth - TARGET_FIT_SPAN) / 2)));
+  const vertMargin = Math.min(requested, Math.max(0, Math.floor((clearHeight - TARGET_FIT_SPAN) / 2)));
+  return {
+    top: topInset + vertMargin,
+    right: rightInset + sideMargin,
+    bottom: bottomInset + vertMargin,
+    left: leftInset + sideMargin,
+  };
+}
 
 /** Read live at each animation: the user can change the setting while the map is open. */
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -51,8 +79,10 @@ export default function RouteMap(props: RouteMapProps) {
   const { pickup, dropoff, driver, height = 220 } = props;
   const { c, rtl } = useCopy();
   const host = useRef<View>(null);
-  const state = useRef<{ map?: GMap; maps?: any; ls: Listener[]; road?: any; approach?: any; closed: any[];
-    driver?: any; halo?: any; shown?: { latitude: number; longitude: number }; at?: number; rotation?: number; frame?: number; moved?: boolean }>(
+  const state = useRef<{ map?: GMap; maps?: any; el?: { clientWidth?: number; clientHeight?: number };
+    size?: { width: number; height: number }; ls: Listener[]; road?: any; approach?: any; closed: any[];
+    driver?: any; halo?: any; shown?: { latitude: number; longitude: number }; at?: number; rotation?: number;
+    frame?: number; moved?: boolean; overview?: OverviewFrame | null; following?: string; routeFrame?: string }>(
     { ls: [], closed: [] });
   const [failed, setFailed] = useState(false);
   // A terminal failure goes to the provider boundary, which owns fallback and retry for this attempt.
@@ -62,14 +92,29 @@ export default function RouteMap(props: RouteMapProps) {
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [moved, setMoved] = useState(false);
+  const [size, setSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const movedRef = useRef(false);
   const terminal = useRef(false);
+  const stop = props.focus === 'pickup' ? pickup : props.focus === 'dropoff' ? dropoff : undefined;
   const points = routeFramePoints({ pickup, dropoff, driver, focus: props.focus, road: props.road, approach: props.approach });
+  const pointsKey = JSON.stringify(points);
   const roadKey = JSON.stringify([props.road, props.approach, props.stale]);
   const closedKey = (props.closed ?? []).map(p => `${p.latitude},${p.longitude}`).join('|');
   const driverKey = driver ? `${driver.latitude},${driver.longitude},${driver.heading},${driver.accuracy},${props.focus}` : '';
-  const latest = useRef({ points, drawLines, drawClosed, drawDriver });
-  useEffect(() => { latest.current = { points, drawLines, drawClosed, drawDriver }; });
+  const recordSize = (width: number, heightValue: number) => {
+    const w = Math.max(0, Math.round(width)), h = Math.max(0, Math.round(heightValue));
+    state.current.size = { width: w, height: h };
+    setSize(prev => prev.width === w && prev.height === h ? prev : { width: w, height: h });
+  };
+  const measuredSize = (): { width: number; height: number } => {
+    const s = state.current;
+    if (typeof s.el?.clientWidth === 'number' && typeof s.el?.clientHeight === 'number')
+      return { width: s.el.clientWidth, height: s.el.clientHeight };
+    if (s.size) return s.size;
+    return size;
+  };
+  const latest = useRef({ points, drawLines, drawClosed, drawDriver, frameCamera });
+  useEffect(() => { latest.current = { points, drawLines, drawClosed, drawDriver, frameCamera }; });
 
   useEffect(() => {
     let disposed = false;
@@ -85,9 +130,33 @@ export default function RouteMap(props: RouteMapProps) {
         clickableIcons: false, keyboardShortcuts: false,
       });
       const s = state.current;
-      s.map = map; s.maps = maps; s.ls = []; s.closed = [];
+      s.map = map; s.maps = maps; s.el = el; s.ls = []; s.closed = [];
+      const syncSize = () => {
+        if (disposed || terminal.current) return;
+        if (typeof el.clientWidth === 'number' && typeof el.clientHeight === 'number')
+          recordSize(el.clientWidth, el.clientHeight);
+      };
+      if (typeof ResizeObserver === 'function') {
+        const observer = new ResizeObserver(entries => {
+          if (disposed || terminal.current) return;
+          const rect = entries[0]?.contentRect;
+          if (rect) recordSize(rect.width, rect.height);
+          else syncSize();
+        });
+        observer.observe(el);
+        s.ls.push({ remove: () => observer.disconnect() });
+      }
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('resize', syncSize);
+        s.ls.push({ remove: () => window.removeEventListener('resize', syncSize) });
+      }
+      syncSize();
       // Any user gesture (drag, wheel zoom, pinch) stops the camera following until Recenter.
-      const stopFollow = () => { s.moved = movedRef.current = true; setMoved(true); };
+      const stopFollow = () => {
+        s.moved = movedRef.current = true;
+        s.overview = null; s.following = undefined; s.routeFrame = undefined;
+        setMoved(true);
+      };
       s.ls.push(map.addListener('dragstart', stopFollow));
       el.addEventListener('wheel', stopFollow, { passive: true });
       el.addEventListener('touchstart', stopFollow, { passive: true });
@@ -96,7 +165,7 @@ export default function RouteMap(props: RouteMapProps) {
       // draws tiles, and the deadline below turns that into the labelled fallback.
       const tiles = map.addListener('tilesloaded', () => { if (disposed || terminal.current) return; tiles.remove(); setReady(true); });
       s.ls.push(tiles);
-      map.fitBounds(toBounds(maps, fitBounds(latest.current.points)));
+      latest.current.frameCamera();
       s.road = new maps.Polyline({ map, path: [], strokeColor: onMap.forest, strokeOpacity: 0.85, strokeWeight: 4 });
       s.approach = new maps.Polyline({ map, path: [], strokeColor: onMap.blue, strokeOpacity: 0.9, strokeWeight: 5 });
       s.halo = new maps.Circle({ map, center: toLng(maps, pickup), radius: 0, fillColor: onMap.blue, fillOpacity: 0.12,
@@ -125,17 +194,63 @@ export default function RouteMap(props: RouteMapProps) {
     return () => clearTimeout(timer);
   }, [ready, failed, attempt]);
 
-  // The camera rides along until the user grabs the map, like the other renderers.
-  useEffect(() => {
+  // Customer mode keeps driver and active stop in view via shared overviewFrame; captain follow stays on the car at street level.
+  function frameCamera() {
     const s = state.current;
-    if (!s.map || moved) return;
+    if (!s.map || !s.maps || failed || terminal.current || moved || movedRef.current || s.moved) return;
+    const viewport = measuredSize();
+    if (!Number.isFinite(viewport.width) || !Number.isFinite(viewport.height) || viewport.width <= 0 || viewport.height <= 0) {
+      // Google Maps fitBounds is a no-op on a 0x0 / display:none container: never cache an unapplied fit.
+      s.overview = null;
+      s.following = undefined;
+      s.routeFrame = undefined;
+      return;
+    }
     if (driver) {
-      s.map.setZoom(FOLLOW_ZOOM);
-      const still = reducedMotion();
-      if (still) s.map.setCenter({ lat: driver.latitude, lng: driver.longitude });
-      else s.map.panTo({ lat: driver.latitude, lng: driver.longitude });
-    } else s.map.fitBounds(toBounds(s.maps, fitBounds(points)));
-  }, [driverKey, roadKey, moved, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+      s.routeFrame = undefined;
+      if (!props.follow && stop) {
+        s.following = undefined;
+        const padding = webFitPadding(viewport, props.insets, props.padding);
+        if (!padding) return;
+        const frameKey = JSON.stringify([props.focus, stop.latitude, stop.longitude, viewport.width, viewport.height,
+          padding.top, padding.right, padding.bottom, padding.left]);
+        const next = overviewFrame(s.overview ?? null, frameKey, driver, stop);
+        if (next !== s.overview) {
+          s.map.fitBounds(toBounds(s.maps, fitBounds([driver, stop])), padding);
+          s.overview = next;
+        }
+        return;
+      }
+      s.overview = null;
+      const coordKey = `${driver.latitude},${driver.longitude}`;
+      const entering = s.following === undefined;
+      if (entering || (typeof s.map.getZoom === 'function' && s.map.getZoom() !== FOLLOW_ZOOM))
+        s.map.setZoom(FOLLOW_ZOOM);
+      if (entering || s.following !== coordKey) {
+        const still = reducedMotion();
+        if (still) s.map.setCenter({ lat: driver.latitude, lng: driver.longitude });
+        else s.map.panTo({ lat: driver.latitude, lng: driver.longitude });
+        s.following = coordKey;
+      }
+      return;
+    }
+    s.overview = null;
+    s.following = undefined;
+    const padding = webFitPadding(viewport, props.insets, props.padding);
+    if (!padding) return;
+    const key = `${pointsKey}|${viewport.width}x${viewport.height}|${padding.top},${padding.right},${padding.bottom},${padding.left}`;
+    if (s.routeFrame !== key) {
+      s.map.fitBounds(toBounds(s.maps, fitBounds(points)), padding);
+      s.routeFrame = key;
+    }
+  }
+
+  useEffect(() => {
+    frameCamera();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [driver?.latitude, driver?.longitude, props.follow, props.focus, stop?.latitude, stop?.longitude,
+    props.insets?.top, props.insets?.right, props.insets?.bottom, props.insets?.left, props.padding,
+    size.width, size.height, pointsKey, moved, ready, failed]);
 
   function drawLines() {
     const s = state.current;
@@ -202,13 +317,22 @@ export default function RouteMap(props: RouteMapProps) {
 
   function recenter() {
     const s = state.current;
+    s.overview = null; s.following = undefined; s.routeFrame = undefined;
     setMoved(false); movedRef.current = false; s.moved = false;
     // The moved-state effect performs exactly one camera operation.
   }
 
-  const retry = () => { setReady(false); setFailed(false); setMoved(false); movedRef.current = false; setAttempt(n => n + 1); };
+  const retry = () => {
+    const s = state.current;
+    s.overview = null; s.following = undefined; s.routeFrame = undefined; s.moved = false;
+    setReady(false); setFailed(false); setMoved(false); movedRef.current = false; setAttempt(n => n + 1);
+  };
   // Only the map surface is the labelled image: a labelled container would hide Retry and Recenter from screen readers.
-  return <View style={props.fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
+  return <View style={props.fill ? StyleSheet.absoluteFill : { height, width: '100%' }}
+    onLayout={event => {
+      const { width, height: measuredHeight } = event.nativeEvent.layout;
+      recordSize(width, measuredHeight);
+    }}>
     {!ready && !failed && <View style={[StyleSheet.absoluteFill, styles.placeholder]} pointerEvents="none"
       accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
       <RoutePreview {...props} plain />

@@ -304,6 +304,12 @@ export function isServiceStop(id: CityId, point?: Point | null): boolean {
   return isServiceCity(id) && (point == null || withinCityRange(id, point));
 }
 
+const PLACE_DIACRITICS = /[ً-ٰٟـ​-‏‪-‮⁦-⁩]/g;
+/** Arabic keyboards vary hamza, alef and ta-marbuta; digits may be Arabic-Indic. */
+export const foldPlace = (text: string) => text.toLowerCase().replace(PLACE_DIACRITICS, '')
+  .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+
 /** Straight-line km (haversine). */
 export function crowKm(a: Point, b: Point): number {
   const rad = (deg: number) => deg * Math.PI / 180;
@@ -311,6 +317,10 @@ export function crowKm(a: Point, b: Point): number {
     Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
+
+/** The same place listed twice: the same folded name within a few hundred metres (also the server's rule for approved
+ * suggestions, server/domain/place-index.ts). A namesake in another town, or a different place next door, is a different place. */
+export const samePlace = (a: Point & { name: string }, b: Point & { name: string }) => foldPlace(a.name) === foldPlace(b.name) && crowKm(a, b) < 0.3;
 
 // ponytail: straight-line km x1.3 road factor; swap for a routing API once West Bank road data is validated.
 export function distanceKm(a: Point, b: Point): number {

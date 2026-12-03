@@ -7,7 +7,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useApi } from '../../api';
 import { pickupErrorKey } from '../../customer-location';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
-import { activeStatuses, city, currentRank, isolate, isOpen, isServiceStop, orderCode, servedCity, type Order, type Places, type Point, type Service } from '../../model';
+import { activeStatuses, city, currentRank, isolate, isOpen, isServiceStop, ltr, orderCode, servedCity, type Order, type Places, type Point, type Service } from '../../model';
 import { openProfiles, ProfileDot, profilesLabel, useProfileUpdates } from '../../profile-switch';
 import { bookingService, lastShopAddress, personalServices, rememberHomeDestination, type PersonalService } from '../../personal-services';
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
@@ -87,7 +87,7 @@ export default function Home() {
         title: order.dropoffNote, icon: 'time-outline' as const, params: { again: String(order.id), keep: 'dropoff' as const } }];
     }).slice(0, 3),
   ];
-  const peekPlaces = fontScale > wrapAbove || height < 740 ? 0 : 1;
+  const peekPlaces = primary || fontScale > wrapAbove || height < 740 ? 0 : 1;
   const renderPlaces = (start: number, end?: number) => {
     const visible = quickPlaces.slice(start, end);
     if (!visible.length || !service || service === 'shop') return null;
@@ -188,10 +188,10 @@ export default function Home() {
         <IconButton icon="help-circle-outline" label={c.help} onPress={() => router.push('/help')} />
       </View>
     </SafeAreaView>
-    <View style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: side ? 12 : peek + 12 }]}>
+    <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 44) }]}>
       <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
     </View>
-    {!!locationNote && <View style={[styles.note, shadow, { bottom: peek + 66 }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
+    {!!locationNote && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 66 : 98) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
     <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
@@ -199,8 +199,9 @@ export default function Home() {
       header={<View style={{ paddingBottom: 4 }}>
         {!primaryInSheet && primaryCard}
         {!open && <>
-          {primaryInSheet && primary && <ActiveRow order={primary} />}
-          {otherActive.length > 0 && <ListRow icon="layers-outline" label={moreLabel} onPress={() => setOpen(true)} expanded={false} />}
+          {primaryInSheet && primary && <ActiveRow order={primary} compact
+            moreCount={otherActive.length} moreLabel={moreLabel} onMore={otherActive.length > 0 ? () => setOpen(true) : undefined} />}
+          {!primaryInSheet && otherActive.length > 0 && <ListRow icon="layers-outline" label={moreLabel} onPress={() => setOpen(true)} expanded={false} />}
           {renderPlaces(0, peekPlaces)}
         </>}
       </View>}>
@@ -244,7 +245,7 @@ export default function Home() {
   </View>;
 }
 
-function ActiveRow({ order }: { order: Order }) {
+function ActiveRow({ order, compact = false, moreCount = 0, moreLabel, onMore }: { order: Order; compact?: boolean; moreCount?: number; moreLabel?: string; onMore?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, language, rtl, money } = useCopy();
@@ -254,18 +255,28 @@ function ActiveRow({ order }: { order: Order }) {
   const total = money(order.shop ? order.shop.cashAgorot / 100 : order.price);
   const scheduled = order.scheduledFor && ['searching', 'assigned'].includes(order.status)
     ? fill(c.scheduledFor, { t: time(order.scheduledFor) }) : undefined;
-  return <Press accessibilityLabel={[orderCode(order.id), c[order.service], route, total, state, scheduled].filter(Boolean).join(', ')}
-    onPress={() => router.push(`/order/${order.id}`)}>
-    <Row gap={12} style={styles.place}>
-      <ServiceIcon service={order.service} size={28} />
-      <View style={{ flex: 1 }}>
-        <Txt variant="label" numberOfLines={2}>{route}</Txt>
-        <Txt variant="caption">{`${state} · ${total}`}</Txt>
-        {scheduled && <Txt variant="caption">{scheduled}</Txt>}
+  const hasMore = moreCount > 0 && !!onMore && !!moreLabel;
+  const rowPress = <Press accessibilityLabel={[orderCode(order.id), c[order.service], route, total, state, scheduled].filter(Boolean).join(', ')}
+    onPress={() => router.push(`/order/${order.id}`)} containerStyle={hasMore ? { flex: 1, minWidth: 0 } : undefined}>
+    <Row gap={hasMore ? 8 : 12} style={hasMore ? styles.placeInner : compact ? styles.placeCompact : styles.place}>
+      <ServiceIcon service={order.service} size={compact ? 24 : 28} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        {compact ? <Txt variant="label" clamp={1}>{`${state} · ${route}`}</Txt> : <>
+          <Txt variant="label" numberOfLines={2}>{route}</Txt>
+          <Txt variant="caption">{`${state} · ${total}`}</Txt>
+          {scheduled && <Txt variant="caption">{scheduled}</Txt>}
+        </>}
       </View>
-      <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
+      {!hasMore && <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />}
     </Row>
   </Press>;
+  if (!hasMore) return rowPress;
+  return <Row gap={8} style={styles.placeCompact}>
+    {rowPress}
+    <Press accessibilityLabel={moreLabel} accessibilityState={{ expanded: false }} onPress={onMore} style={styles.moreBadge}>
+      <Txt variant="label" clamp={1} style={{ color: palette.olive }}>{ltr(`+${moreCount}`)}</Txt>
+    </Press>
+  </Row>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
@@ -275,9 +286,12 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   roads: { minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 22, backgroundColor: palette.card },
   locate: { position: 'absolute', maxWidth: '85%' },
   note: { position: 'absolute', left: 12, right: 12, backgroundColor: palette.card, borderRadius: 12, padding: 10 },
-  search: { alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 28, backgroundColor: palette.forest, paddingHorizontal: 20, paddingVertical: 4 },
+  search: { alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 28, backgroundColor: palette.forest, paddingHorizontal: 20, paddingVertical: 10 },
   services: { marginBottom: 8 },
   service: { alignItems: 'center', gap: 6, minHeight: 48, paddingHorizontal: 4, borderBottomWidth: 2, borderBottomColor: 'transparent' },
   serviceOn: { borderBottomColor: palette.ink },
   place: { minHeight: 48, alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: palette.hair },
+  placeCompact: { minHeight: 48, alignItems: 'center', paddingVertical: 4, borderTopWidth: 1, borderTopColor: palette.hair },
+  placeInner: { minHeight: 44, alignItems: 'center' },
+  moreBadge: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12, paddingHorizontal: 10, backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.hair },
 }));

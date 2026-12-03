@@ -217,6 +217,7 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
   route('POST', '/api/admin/place-suggestions/:id/approve', ctx => decide({ ...ctx, action: 'approve' }));
   route('POST', '/api/admin/place-suggestions/:id/hide', ctx => decide({ ...ctx, action: 'hide' }));
   route('POST', '/api/admin/place-suggestions/:id/decision', async ctx => {
+    guards.need(ctx.user, 'admin');
     if (ctx.body.action === 'approve') return decide({ ...ctx, action: 'approve' });
     if (ctx.body.action === 'hide') return decide({ ...ctx, action: 'hide' });
     return guards.fail(400, 'invalid_input');

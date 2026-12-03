@@ -67,7 +67,22 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   useEffect(() => { if (measured) settleRef.current(open); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of state animates
   const onPeekRef = useRef(onPeek);
   useEffect(() => { onPeekRef.current = onPeek; });
-  useEffect(() => { if (measured) onPeekRef.current?.(side ? 0 : peek); }, [measured, peek, side]);
+  const reported = useRef<{ side: boolean; peek: number } | null>(null); // the last report; null before the first
+  // DOT-R5 sheet framing policy: report the collapsed footprint while closed (or 0 in side mode).
+  // Expanding a portrait sheet covers ~86% of the screen (and with scrollHeader shrinks headerLimit 0.65 -> 0.36),
+  // so intentionally hold the collapsed peek while open instead of emitting a bogus smaller inset or squeezing
+  // markers into a thin top slit; collapsing restores the exact collapsed peek without moving a panned camera.
+  // While open, only a larger footprint is reported: a smaller one is that bogus inset, while a larger one is real
+  // (a rotation's portrait sizes, a room or footer measured late, header content that grew) and must not stay hidden.
+  // A rotation between side and bottom layouts always reports, so an open bottom sheet never keeps the side sheet's 0.
+  useEffect(() => {
+    if (!measured) return;
+    const last = reported.current, value = side ? 0 : peek;
+    if (side || !open || last?.side !== side || value > last.peek) {
+      reported.current = { side, peek: value };
+      onPeekRef.current?.(value);
+    }
+  }, [measured, open, peek, side]);
   // eslint-disable-next-line react-hooks/refs -- the handlers read the refs only when a gesture arrives, never during render
   const [pan] = useState(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),

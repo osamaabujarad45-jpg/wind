@@ -19,6 +19,43 @@ try {
   assert.equal((await call(`/jobs/${candidate.id}/accept`,{token:d1.token,body:{capacityProtocol:1,expectedRequirementsRevision:1},expect:409})).error,'measured_cohort_required');
   assert.deepEqual(await db.one('SELECT * FROM orders WHERE id=?',legacy.id),before,'enrollment failure preserves custody and all order fields');
   assert.deepEqual(await db.one('SELECT * FROM proof_attempts WHERE order_id=?',legacy.id),proof);assert.deepEqual(await db.all('SELECT * FROM cash_entries'),cash);
+  // After acceptance only the inspection inserts a certificate, and only the one it measured: a direct writer cannot attach an
+  // arbitrary reservation or stops to active custody (which would also block the real inspection on the primary key).
+  const link=await db.one('SELECT revision FROM driver_eligibility WHERE driver_id=?',d1.user.id),veh=await db.one('SELECT revision FROM vehicles WHERE id=?',f.vehicle.id);
+  const liveRun=await db.one('SELECT revision FROM vehicle_runs WHERE vehicle_id=?',f.vehicle.id),pol=await db.one('SELECT revision FROM eligibility_policy WHERE id=1');
+  for(const kind of ['legacy_inspection','new_acceptance'])
+    await assert.rejects(db.run(`INSERT INTO capacity_reservations(order_id,vehicle_id,driver_id,vehicle_revision,driver_revision,policy_revision,requirements_revision,run_revision,
+      grams,cm3,pieces,seats,service,planned_end,created_at,evidence_kind) VALUES(?,?,?,?,?,?,1,?,1,1,1,0,?,?,0,?)`,
+      legacy.id,f.vehicle.id,d1.user.id,veh.revision,link.revision,pol.revision,liveRun.revision,before.service,f.until,kind),
+    {code:'23514',message:/active physical certificate is immutable/},`active custody gains no unmeasured ${kind} reservation`);
+  await assert.rejects(db.run(`INSERT INTO capacity_stops(order_id,position,kind,not_before,not_after,service_seconds,grams_delta,cm3_delta,pieces_delta)
+    VALUES(?,0,'pickup',0,1,0,1,1,1)`,legacy.id),{code:'23514',message:/active capacity stop is immutable/},'active custody gains no stop without its inspected reservation');
+  assert.equal((await db.one('SELECT count(*) n FROM capacity_stops WHERE order_id=?',legacy.id)).n,0);
+  // A measurement alone on active custody cannot commit: it could never be replaced, so the real inspection would stay blocked.
+  await assert.rejects(db.run(`INSERT INTO order_requirements(order_id,grams,cm3,pieces,seats,items,equipment,rotation_policy,route,route_seconds,service_seconds,
+      pickup_after,pickup_before,dropoff_before,reviewer_id,evidence_ref,reason,created_at)
+    VALUES(?,1,1,1,0,'[{"count":1,"gramsEach":1,"lengthMm":1,"widthMm":1,"heightMm":1}]'::jsonb,'[]'::jsonb,'fixed_axes_no_stacking',
+      ST_SetSRID(ST_GeomFromText('LINESTRING(35.19 31.9,35.26 32.22)'),4326),600,0,0,1,2,?,'synthetic:partial','Synthetic partial inspection',0)`,legacy.id,f.admin.user.id),
+  {code:'23514',message:/commits only with its inspected reservation/},'a standalone measurement on active custody rolls back at commit');
+  assert.ok(!(await db.one('SELECT order_id FROM order_requirements WHERE order_id=?',legacy.id)),'no measurement was left to block the inspection below');
+  // Nor can it commit by ending the custody in the same transaction: a terminal order cannot keep a measurement it never inspected.
+  const measurement=(gramsEach)=>`INSERT INTO order_requirements(order_id,grams,cm3,pieces,seats,items,equipment,rotation_policy,route,route_seconds,service_seconds,
+      pickup_after,pickup_before,dropoff_before,reviewer_id,evidence_ref,reason,created_at)
+    VALUES(${legacy.id},1,1,1,0,'[{"count":1,"gramsEach":${gramsEach},"lengthMm":1,"widthMm":1,"heightMm":1}]'::jsonb,'[]'::jsonb,'fixed_axes_no_stacking',
+      ST_SetSRID(ST_GeomFromText('LINESTRING(35.19 31.9,35.26 32.22)'),4326),600,0,0,1,2,${f.admin.user.id},'synthetic:direct','Synthetic direct inspection',0);`;
+  await assert.rejects(db.run(`DO $$ BEGIN ${measurement(1)} UPDATE orders SET status='completed',completed_at=1 WHERE id=${legacy.id}; END $$`),
+    {code:'23514',message:/commits only with its inspected reservation/},'a standalone measurement cannot commit by terminalizing the custody');
+  assert.equal((await db.one('SELECT status FROM orders WHERE id=?',legacy.id)).status,before.status);
+  // A direct inspection records totals that are its items': an understated measurement and its matching reservation are refused, while the
+  // same certificate with honest totals passes this guard and stops only at commit for want of its two stops.
+  const directInspection=(gramsEach)=>db.run(`DO $$ BEGIN ${measurement(gramsEach)}
+    INSERT INTO capacity_reservations(order_id,vehicle_id,driver_id,vehicle_revision,driver_revision,policy_revision,requirements_revision,run_revision,
+      grams,cm3,pieces,seats,service,planned_end,created_at,evidence_kind)
+    VALUES(${legacy.id},${f.vehicle.id},${d1.user.id},${veh.revision},${link.revision},${pol.revision},1,${liveRun.revision},1,1,1,0,'${before.service}',2,0,'legacy_inspection');
+  END $$`);
+  await assert.rejects(directInspection(5000),{code:'23514',message:/active physical certificate is immutable/},'an understated direct inspection is refused');
+  await assert.rejects(directInspection(1),{code:'23514',message:/certificate and its stops diverged/},'the honest one reaches the commit-time stop check');
+  assert.ok(!(await db.one('SELECT order_id FROM order_requirements WHERE order_id=?',legacy.id)),'neither left a measurement behind');
   // Inspect retained over-capacity custody in place. Never shrink/drop it to make a constraint pass.
   await f.assess(legacy,{items:[{count:1,gramsEach:11000,lengthMm:100,widthMm:100,heightMm:100}]});
   assert.equal((await db.one('SELECT grams,evidence_kind FROM capacity_reservations WHERE order_id=?',legacy.id)).grams,11000);

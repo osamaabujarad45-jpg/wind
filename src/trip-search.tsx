@@ -5,7 +5,7 @@ import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Linking, Platform, S
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, errorCode } from './api';
-import { city, isServiceStop, isolate, servedCity, serviceCities, type CityId, type Places, type Point, type Service } from './model';
+import { city, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service } from './model';
 import { ServiceIcon } from './parts';
 import { searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
@@ -113,6 +113,8 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     if (near_) pick({ city: near_, point, note: hit.name });
   };
   const wide = wider?.term === term ? wider : null;
+  // The wider search repeats places already listed; only those copies are dropped, never a namesake elsewhere or a neighbour.
+  const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit)));
   const searchWider = () => {
     setWider({ term, hits: null });
     api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
@@ -172,7 +174,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
-        {wide?.hits?.filter(hit => !shown?.hits.some(known => known.name === hit.name || Math.abs(known.latitude - hit.latitude) + Math.abs(known.longitude - hit.longitude) < 0.002)).map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
+        {wideHits?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
           detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&

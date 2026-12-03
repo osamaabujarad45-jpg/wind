@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView, Linking, Platform, View } from 'react-native';
 import { api, ApiError, SUPPORT_URL } from '../api';
 import { isolate, vehicles, type AccountMode, type Vehicle } from '../model';
@@ -10,7 +10,7 @@ import { Avatar, BoundedFooter, Button, Choices, ErrorText, Field, fill, Header,
 const home = { personal: '/', captain: '/driver', shop: '/merchant' } as const;
 
 export default function Profiles() {
-  const { me, switchMode, refresh } = useSession();
+  const { me, switchMode, refresh, refreshAccount } = useSession();
   const { c, err } = useCopy();
   const profile = me?.accountProfile;
   const { notice: noticeRef } = useLocalSearchParams<{ notice?: string }>();
@@ -28,19 +28,62 @@ export default function Profiles() {
   const [plate, setPlate] = useState('');
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  const refreshing = useRef(false);
+  const mounted = useRef(true);
+  const focused = useRef(false);
+  const pendingRefresh = useRef<null | 'focused' | 'always'>(null);
+  const validNotice = typeof noticeRef === 'string' && /^[A-Za-z0-9_-]{24}$/.test(noticeRef) ? noticeRef : null;
+  const hasProfile = !!profile;
+  const focusGate = useRef({ hasProfile, validNotice, done });
+  useEffect(() => { focusGate.current = { hasProfile, validNotice, done }; });
+  useEffect(() => () => { mounted.current = false; }, []);
+  const refreshOnce = useCallback((onlyWhileFocused = false) => {
+    if (sending.current) return;
+    if (refreshing.current) {
+      pendingRefresh.current = pendingRefresh.current === 'always' ? 'always' : onlyWhileFocused ? 'focused' : 'always';
+      return;
+    }
+    refreshing.current = true;
+    pendingRefresh.current = null;
+    void (async () => {
+      try {
+        while (true) {
+          try { await Promise.resolve(refreshAccount()); } catch {}
+          const queued = pendingRefresh.current;
+          pendingRefresh.current = null;
+          const gate = focusGate.current;
+          if (!queued || !mounted.current || !focused.current || sending.current || !gate.hasProfile || gate.done) break;
+          if (queued === 'focused' && gate.validNotice) break;
+        }
+      } finally {
+        refreshing.current = false;
+      }
+    })();
+  }, [refreshAccount]);
 
   useEffect(() => {
     if (done && profile?.mode === done && !noticeRef) router.replace(home[done]);
   }, [done, profile?.mode, noticeRef]);
 
+  // Refocusing the mounted switcher pulls fresh server-authorized Captain/Shop state without polling or duplicating in-flight refreshes.
+  useFocusEffect(useCallback(() => {
+    focused.current = true;
+    const gate = focusGate.current;
+    if (gate.hasProfile && !gate.validNotice && !gate.done) refreshOnce(true);
+    return () => {
+      focused.current = false;
+      pendingRefresh.current = null;
+    };
+  }, [refreshOnce]));
+
   const mode = profile?.mode;
   useEffect(() => {
-    if (!mode || typeof noticeRef !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(noticeRef)) return;
+    if (!mode || !validNotice) return;
     let current = true;
-    void api<{ mode: AccountMode; path: string | null }>(`/session/notifications?ref=${noticeRef}`).then(target => {
+    void api<{ mode: AccountMode; path: string | null }>(`/session/notifications?ref=${validNotice}`).then(target => {
       if (!current) return;
       if (target.path) router.replace(target.path as never);
-      else { setTargetNotice({ ref: noticeRef, mode: target.mode }); void refresh(); }
+      else { setTargetNotice({ ref: validNotice, mode: target.mode }); refreshOnce(); }
     }, cause => {
       if (!current) return;
       if (cause instanceof ApiError && cause.status === 404) {
@@ -48,12 +91,12 @@ export default function Profiles() {
         setTargetNotice(null);
         setError(c.profileUpdateUnavailable);
         router.setParams({ notice: undefined });
-        void refresh();
+        refreshOnce();
       } else if (done === mode) router.replace(home[mode]);
       else setError(c.profileUpdateUnavailable);
     });
     return () => { current = false; };
-  }, [done, mode, noticeRef, refresh, c.profileUpdateUnavailable]);
+  }, [done, mode, validNotice, refreshOnce, c.profileUpdateUnavailable]);
 
   if (!profile) return <Redirect href="/" />;
   // "Current · Online": which profile is in use, then what is happening in it.

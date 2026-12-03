@@ -68,7 +68,7 @@ for (const path of tsxFiles(srcDir)) {
 // 4. Fixed `height:` / `lineHeight:` in the style sheets of the shared kit and the order screen is for icons, dots and bars only.
 // Expressions count as much as literals. A lineHeight set together with its fontSize is fine (it
 // scales with the font), so they are exempt.
-const iconOnly = new Set(['iconButton', 'stepperKey', 'listIcon', 'emptyIcon', 'barPill', 'grip', 'send', 'segment']);
+const iconOnly = new Set(['iconButton', 'iconButtonCompactFace', 'stepperKey','listIcon', 'emptyIcon', 'barPill', 'grip', 'send', 'segment']);
 for (const file of ['../src/ui.tsx', '../src/app/order/[id].tsx']) {
   for (const [, name, style] of read(file).matchAll(/\n  (\w+): \{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
     const pins = /(?<![A-Za-z])(height|lineHeight)\s*:/g;

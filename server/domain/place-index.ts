@@ -4,9 +4,12 @@
 // ponytail: a linear scan of about 27k rows per keystroke takes a few ms; add a token index if the corpus grows tenfold.
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { city, crowKm, nearestCity, servedCity, withinCityRange, type Point } from '../../src/model.ts';
+import { city, crowKm, foldPlace, nearestCity, servedCity, withinCityRange, type Point } from '../../src/model.ts';
 import { approvedPlaceSuggestions, contributionDetail } from './place-contributions.ts';
 import { publicWebsite } from './public-url.ts';
+
+// The app dedupes wider search results with the same rule (src/trip-search.tsx), so it lives in src/model.ts.
+export { foldPlace };
 
 type Register = (method: string, path: string, handler: (ctx: { user: { id: number }; query: URLSearchParams }) => Promise<unknown>) => unknown;
 type Guards = {
@@ -23,11 +26,6 @@ type Lang = 'ar' | 'en';
 type Row = { ar: string; en: string; latitude: number; longitude: number; kind: PlaceKind; rank: number; phone: string; website: string; hours: string; category: string; tokens: string[]; folded: string; keys: string[]; squashed: string[]; samples?: number[] };
 type PlaceTuple = [string, string, number, number, PlaceKind, number, string?, string?, string?, string?];
 
-const DIACRITICS = /[ً-ٰٟـ​-‏‪-‮⁦-⁩]/g;
-/** Arabic keyboards vary hamza, alef and ta-marbuta; digits may be Arabic-Indic. */
-export const foldPlace = (text: string) => text.toLowerCase().replace(DIACRITICS, '')
-  .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
-  .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 // "ال" is optional when people type: مستشفى finds المستشفى and the reverse.
 const stripAl = (token: string) => token.startsWith('ال') && token.length > 3 ? token.slice(2) : token;
 // OSM often glues the Latin article on ("Albireh", "Elbireh"): index the bare word too, so "bireh" finds the city.

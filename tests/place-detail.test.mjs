@@ -74,6 +74,24 @@ assert.equal(placePhone({ phone: '٠٩ ٢٦٧ ١٢٣٤' }), '092671234', 'Arabic
 assert.equal(placePhone({ phone: '０９ ２６７ １２３４' }), '092671234', 'fullwidth phone digits dial as ASCII');
 assert.equal(placeWebsite({ ...hit, website: 'https://xn--mgbh0fb.xn--ygbi2ammx/' }), 'https://xn--mgbh0fb.xn--ygbi2ammx/', 'an Arabic domain (punycode) opens');
 
+// Dialable phone extraction: slash-separated and multi-+ OSM values dial the first valid number only.
+assert.equal(placePhone({ ...hit, phone: '+970 599 51 1800 / +970 2 2963470' }), '+970599511800');
+assert.equal(placePhone({ ...hit, phone: '+972 2-627-9128 / +972 2-627-9179' }), '+97226279128');
+assert.equal(placePhone({ ...hit, phone: '+970 2 2967021/2/3/4' }), '+97022967021');
+assert.equal(placePhone({ ...hit, phone: '+970 599 51 1800 · +970 2 2963470' }), '+970599511800');
+assert.equal(placePhone({ ...hit, phone: '+970 599 51 1800; +970 2 2963470' }), '+970599511800');
+assert.equal(placePhone({ ...hit, phone: '+970 599 51 1800 +970 2 2963470' }), '+970599511800');
+assert.equal(placePhone({ ...hit, phone: '+970 ( +972)-2-241-2020' }), '+97222412020');
+assert.equal(placePhone({ ...hit, phone: '+972 (0)2 626 7800' }), '+97226267800');
+assert.equal(placePhone({ ...hit, phone: '+/72-2-5696569' }), '');
+assert.equal(placePhone({ ...hit, phone: '+970' }), '');
+assert.equal(placePhone({ ...hit, phone: '00970' }), '');
+assert.equal(placePhone({ ...hit, phone: '0599123456 0599654321' }), '');
+assert.equal(placePhone({ ...hit, phone: '101' }), '101');
+assert.equal(placePhone({ ...hit, phone: '09 267 1234' }), '092671234');
+assert.equal(placePhone({ ...hit, phone: '+' }), '');
+assert.equal(placePhone({ ...hit, phone: undefined }), '');
+
 // The suggestion form's rules (the server's own, src/place-rules.ts): each broken field is named.
 assert.equal(visibleText(' مخبز\u200B\u202E  الأمل \n'), 'مخبز الأمل');
 assert.deepEqual(placeFormProblems({ nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery', phone: '09 267 1234', website: 'amal-bakery.ps', hours: '06:00-22:00' }), []);

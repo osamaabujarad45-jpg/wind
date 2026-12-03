@@ -1,7 +1,8 @@
 // Local place search (T16): the towns in model.ts and the customer's saved places are the whole corpus.
 // It is pure and offline-safe — nothing here calls Google Places — and a hit is only ever a proposal:
 // the accepted place and its pin change on explicit confirmation, never on a search tap.
-import { city, isServiceStop, servedCity, serviceCities, type CityId, type Point, type SavedPlace } from './model.ts';
+import { city, foldPlace, isolate, isServiceStop, servedCity, serviceCities, type CityId, type Point, type SavedPlace } from './model.ts';
+import { placeDetail, type EnrichedMapHit } from './place-detail.ts';
 
 /** A place the booking form could accept: a town, a saved landmark, or a confirmed map pin. */
 export type PlaceCandidate = { city: CityId; note: string; point: Point | null };
@@ -67,3 +68,13 @@ export function proposePlace(accepted: PlaceCandidate | null, choice: PlaceCandi
 
 /** The customer's explicit tap: the proposal, and only it, becomes the accepted place. */
 export const confirmPlace = ({ city: placeCity, note, point }: PlaceProposal): PlaceCandidate => ({ city: placeCity, note, point });
+
+/** The caption under a map pin's name: the mapped place's facts (area, category, hours, phone, site) whenever there are any, not
+ * only with an area line. A typed landmark heads the panel; the caption then also names the mapped place, unless it is that
+ * landmark. placeDetail marks each part's direction; isolate() would strip those marks and reverse Arabic times. */
+export function pinCaption(label: EnrichedMapHit | null, note: string, language: 'ar' | 'en'): string {
+  const facts = label ? placeDetail(label, language) : '';
+  if (!note) return facts;
+  const other = label?.name && foldPlace(label.name) !== foldPlace(note) ? isolate(label.name) : '';
+  return [other, facts].filter(Boolean).join(' · ');
+}
