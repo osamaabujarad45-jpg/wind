@@ -45,7 +45,13 @@
 -- other rewind is refused. Past pre-assignment such an order also keeps its
 -- service, the one its certificate was issued for. A settled order (completed,
 -- cancelled or returned) never leaves that state, and none settles as completed
--- or returned straight from pre-assignment.
+-- or returned straight from pre-assignment. A pickup scope-mismatch pause
+-- starts only at pickup with a fresh PICKUP_SCOPE_MISMATCH audit event and ends
+-- only by its resolution (at_pickup with exception_reason cleared and a fresh
+-- SCOPE_RESOLVED event, committing still at pickup even if deferred constraints
+-- are flushed mid-transaction) or in a return, and a return only settles as
+-- returned, so the certificate a pause found too small never travels. Both
+-- scope-pause audit events are append-only and state-gated.
 -- Deferred constraint triggers check at commit every non-searching order
 -- (active or terminal) whose reservation, stops or declared scope changed in
 -- the transaction, every inspected legacy reservation, and every order that
@@ -77,13 +83,15 @@
 
 -- Upgrade fence. Before any DDL, the migration takes every table it installs
 -- triggers on, row-locks or writes, in the lock order above, in a bounded
--- retry. Each attempt waits at most 100 ms (lock_timeout) for the whole set,
--- so readers and short writers queued behind it drain instead of starving it.
--- When the set is still busy, or a deadlock check fires first, the attempt's
--- subtransaction rolls back, releasing whatever it took, and the next attempt
--- starts 50 ms later. So the migration never holds one of these tables while
--- waiting more than 100 ms, and any lock cycle with a live transaction ends there
--- with the migration's side released. (CREATE TRIGGER alone takes a mode that
+-- retry. Each attempt waits at most 100 ms (lock_timeout) for each of the
+-- nine tables, so readers and short writers queued behind it drain instead of
+-- starving it. When a table is still busy, or a deadlock check fires first, the
+-- attempt's subtransaction rolls back, releasing whatever it took, and the next
+-- attempt starts 50 ms later. So the migration never holds one of these tables
+-- while waiting more than 100 ms, and any lock cycle with a live transaction ends
+-- there with the migration's side released. No attempt starts after 30 s of
+-- clock time and one lasts at most 0.95 s, so the fence gives up with its own
+-- message (55P03) well inside the 60 s statement timeout below. (CREATE TRIGGER alone takes a mode that
 -- still admits row locks, so a preflight waiting on an order row could otherwise
 -- deadlock with that row's holder.) Once all are held, no other transaction
 -- holds or takes a row lock or write on them, so neither the trigger DDL nor the
@@ -91,26 +99,24 @@
 -- (DROP TRIGGER takes it). The captain, vehicle and run tables are only
 -- row-locked and written, so exclusive mode keeps them readable. The migration
 -- first raises its own transaction's statement timeout to at least 60 s, so the
--- fence's bound (about 30 s), not a caller's shorter timeout, decides when it
--- gives up.
+-- fence's clock bound, not a caller's shorter timeout, decides when it gives up.
 SELECT set_config('statement_timeout', '60s', true) FROM pg_settings
   WHERE name='statement_timeout' AND setting::bigint BETWEEN 1 AND 59999;
 DO $$
-DECLARE attempt INT := 0; caller_lock_timeout TEXT := current_setting('lock_timeout');
+DECLARE deadline TIMESTAMPTZ := clock_timestamp() + interval '30 seconds'; caller_lock_timeout TEXT := current_setting('lock_timeout');
 BEGIN
   LOOP
+    IF clock_timestamp() >= deadline THEN
+      RAISE EXCEPTION 'migration 48: could not take all the order and capacity tables at once within 30 s; live transactions kept at least one in use. Run the upgrade again when traffic is lower' USING ERRCODE='55P03';
+    END IF;
     BEGIN
       PERFORM set_config('lock_timeout', '100ms', true);
       LOCK TABLE orders IN ACCESS EXCLUSIVE MODE;
       LOCK TABLE users, vehicles, vehicle_runs IN EXCLUSIVE MODE;
-      LOCK TABLE order_declared_scope, capacity_reservations, capacity_stops, order_requirements IN ACCESS EXCLUSIVE MODE;
+      LOCK TABLE order_declared_scope, capacity_reservations, capacity_stops, order_requirements, security_events IN ACCESS EXCLUSIVE MODE;
       PERFORM set_config('lock_timeout', caller_lock_timeout, true);
       RETURN;
     EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
-      attempt := attempt + 1;
-      IF attempt >= 200 THEN
-        RAISE EXCEPTION 'migration 48: could not take all the order and capacity tables at once in 200 attempts (about 30 s); live transactions kept at least one in use. Run the upgrade again when traffic is lower' USING ERRCODE='55P03';
-      END IF;
       PERFORM pg_sleep(0.05);
     END;
   END LOOP;
@@ -226,6 +232,23 @@ BEGIN
   END IF;
 END $$;
 
+-- True only when a visible tuple's xmin belongs to the current transaction or
+-- one of its non-rolled-back subtransactions (including after RELEASE SAVEPOINT).
+-- MVCC hides other backends' uncommitted rows, so an in-progress xmin on a
+-- visible row can only be our own.
+CREATE OR REPLACE FUNCTION wp12_row_in_current_tx(row_xmin xid) RETURNS BOOLEAN LANGUAGE plpgsql AS $$
+DECLARE cur BIGINT := pg_current_xact_id()::text::bigint; row_low BIGINT := row_xmin::text::bigint;
+  cur_low BIGINT := cur & 4294967295; epoch BIGINT := cur >> 32; full_xid BIGINT;
+BEGIN
+  IF row_low < 3 THEN RETURN false; END IF;
+  IF row_low - cur_low > 2147483647 THEN epoch := epoch - 1;
+  ELSIF cur_low - row_low > 2147483647 THEN epoch := epoch + 1;
+  END IF;
+  IF epoch < 0 THEN RETURN false; END IF;
+  full_xid := (epoch << 32) + row_low;
+  RETURN pg_xact_status(full_xid::text::xid8) = 'in progress';
+END $$;
+
 -- A certificate is mutable only while its order is pre-assignment, so no order
 -- holding one returns there (or to a pre-pickup state) from custody or a
 -- terminal state. The canonical rewinds stay: a captain release or an admin
@@ -263,6 +286,35 @@ BEGIN
     AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
       OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
     RAISE EXCEPTION 'a scope mismatch pause starts only at pickup' USING ERRCODE='23514';
+  END IF;
+  -- The pause ends only by its resolution, back at pickup with its captain and exception_reason cleared (the first check
+  -- above plus the deferred resume check below), or in the return a custody path starts (a captain block, a support
+  -- return). It never resumes the trip, settles or turns into another hold, so the certificate it found too small never
+  -- travels unresolved: support's resolution that keeps that certificate also resumes at pickup (resource-scope.ts
+  -- resolveScope), and the general resolve refuses a reattempt here (server/main.ts). A returning order only ever settles
+  -- as returned, so no chain through the return reaches the trip either.
+  IF OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch'
+    AND NOT ((NEW.status='at_pickup' AND NEW.exception_reason IS NULL)
+      OR NEW.status='returning'
+      OR (NEW.status='on_hold' AND NEW.exception_reason IS NOT DISTINCT FROM 'scope_mismatch'))
+    AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
+    RAISE EXCEPTION 'a scope mismatch pause cannot move to % (%)', NEW.status, coalesce(NEW.exception_reason, 'no reason') USING ERRCODE='23514';
+  END IF;
+  IF OLD.status='returning' AND NEW.status NOT IN ('returning','returned')
+    AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id)) THEN
+    RAISE EXCEPTION 'a returning order holding a physical certificate cannot move to %', NEW.status USING ERRCODE='23514';
+  END IF;
+  -- Even if a transaction flushes the deferred resume check early via SET CONSTRAINTS ALL IMMEDIATE after inserting
+  -- SCOPE_RESOLVED at at_pickup, that row's xmin remains in progress until commit (whether top-level xid or a
+  -- released savepoint subxid), so leaving at_pickup in the same transaction is still refused immediately.
+  IF OLD.status='at_pickup' AND (NEW.status IS DISTINCT FROM 'at_pickup' OR NEW.exception_reason IS NOT NULL)
+    AND (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=OLD.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=OLD.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=OLD.id))
+    AND EXISTS(SELECT 1 FROM security_events e
+      WHERE e.order_id=OLD.id AND e.action='SCOPE_RESOLVED' AND wp12_row_in_current_tx(e.xmin)) THEN
+    RAISE EXCEPTION 'a scope mismatch pause resumes only at pickup' USING ERRCODE='23514';
   END IF;
   -- The certificate is the order's own service (wp05_assignment_guard compares them at acceptance, and the re-issue
   -- does again), so once accepted an order holding one keeps its service: no server path relabels an order, and
@@ -601,6 +653,97 @@ CREATE CONSTRAINT TRIGGER wp12_order_activation_consistent AFTER UPDATE OF statu
   WHEN (NEW.status IN ('assigned','at_pickup','in_transit','on_hold','returning')
     AND (OLD.status NOT IN ('assigned','at_pickup','in_transit','on_hold','returning') OR OLD.driver_id IS DISTINCT FROM NEW.driver_id))
   EXECUTE FUNCTION wp12_order_activation_check();
+-- Scope-pause audit events (PICKUP_SCOPE_MISMATCH and SCOPE_RESOLVED) are
+-- append-only, state-gated, and monotonically paired: a mismatch event can be
+-- recorded only while the order is paused on scope_mismatch with an id after
+-- any prior resolution, and a resolution event only once the order has resumed
+-- at pickup with exception_reason cleared to close an unresolved mismatch with
+-- an id after it. This prevents pre-seeding or forging a resolution event,
+-- backdating event ids, or deleting a mismatch event to resurrect an earlier
+-- resolution.
+CREATE OR REPLACE FUNCTION wp12_scope_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; latest_mismatch BIGINT; latest_resolved BIGINT;
+BEGIN
+  IF TG_OP IN ('UPDATE','DELETE') THEN
+    IF OLD.action IN ('PICKUP_SCOPE_MISMATCH','SCOPE_RESOLVED')
+      OR (TG_OP='UPDATE' AND NEW.action IN ('PICKUP_SCOPE_MISMATCH','SCOPE_RESOLVED')) THEN
+      RAISE EXCEPTION 'scope pause audit events are append-only' USING ERRCODE='23514';
+    END IF;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.action NOT IN ('PICKUP_SCOPE_MISMATCH','SCOPE_RESOLVED') THEN RETURN NEW; END IF;
+  SELECT * INTO o FROM orders WHERE id=NEW.order_id FOR UPDATE NOWAIT;
+  SELECT COALESCE(max(id), 0) INTO latest_mismatch FROM security_events WHERE order_id=NEW.order_id AND action='PICKUP_SCOPE_MISMATCH';
+  SELECT COALESCE(max(id), 0) INTO latest_resolved FROM security_events WHERE order_id=NEW.order_id AND action='SCOPE_RESOLVED';
+  IF NEW.action='PICKUP_SCOPE_MISMATCH' THEN
+    IF o.id IS NULL OR o.status IS DISTINCT FROM 'on_hold' OR o.exception_reason IS DISTINCT FROM 'scope_mismatch'
+      OR NEW.id IS NULL OR NEW.id<=latest_resolved THEN
+      RAISE EXCEPTION 'a scope mismatch event requires a paused scope mismatch order' USING ERRCODE='23514';
+    END IF;
+  ELSIF o.id IS NULL OR o.status IS DISTINCT FROM 'at_pickup' OR o.exception_reason IS NOT NULL
+    OR latest_mismatch<=latest_resolved OR NEW.id IS NULL OR NEW.id<=latest_mismatch THEN
+    RAISE EXCEPTION 'a scope resolution event requires an order resumed at pickup' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS wp12_scope_events_guard ON security_events;
+CREATE TRIGGER wp12_scope_events_guard BEFORE INSERT OR UPDATE OR DELETE ON security_events FOR EACH ROW
+  EXECUTE FUNCTION wp12_scope_events_guard();
+
+-- Entering a pickup scope-mismatch pause requires a fresh PICKUP_SCOPE_MISMATCH
+-- audit event strictly newer than any earlier SCOPE_RESOLVED event, so an older
+-- resolution marker can never unlock a repeat pause.
+CREATE OR REPLACE FUNCTION wp12_scope_pause_enter_check() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; latest_resolved BIGINT;
+BEGIN
+  SELECT * INTO o FROM orders WHERE id=NEW.id;
+  IF o.id IS NULL THEN RETURN NULL; END IF;
+  IF NOT (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=o.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=o.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=o.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=o.id)) THEN
+    RETURN NULL;
+  END IF;
+  SELECT COALESCE(max(id), 0) INTO latest_resolved FROM security_events WHERE order_id=o.id AND action='SCOPE_RESOLVED';
+  IF NOT EXISTS(SELECT 1 FROM security_events WHERE order_id=o.id AND action='PICKUP_SCOPE_MISMATCH' AND id>latest_resolved) THEN
+    RAISE EXCEPTION 'a scope mismatch pause requires a pickup mismatch event' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS wp12_scope_pause_enter_consistent ON orders;
+CREATE CONSTRAINT TRIGGER wp12_scope_pause_enter_consistent AFTER UPDATE OF status, exception_reason ON orders
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (NEW.status='on_hold' AND NEW.exception_reason IS NOT DISTINCT FROM 'scope_mismatch'
+    AND (OLD.status IS DISTINCT FROM 'on_hold' OR OLD.exception_reason IS DISTINCT FROM 'scope_mismatch'))
+  EXECUTE FUNCTION wp12_scope_pause_enter_check();
+
+-- A pickup scope-mismatch pause resumes at pickup only with a durable
+-- SCOPE_RESOLVED record written after its latest PICKUP_SCOPE_MISMATCH event,
+-- and commits still at pickup with exception_reason cleared. So no direct SQL
+-- transaction can chain on_hold/scope_mismatch -> at_pickup -> in_transit (or
+-- settle) in one transaction, nor resume at pickup without the resolution marker.
+CREATE OR REPLACE FUNCTION wp12_scope_pause_resume_check() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o orders%ROWTYPE; latest_mismatch BIGINT;
+BEGIN
+  SELECT * INTO o FROM orders WHERE id=NEW.id;
+  IF o.id IS NULL THEN RETURN NULL; END IF;
+  IF NOT (EXISTS(SELECT 1 FROM capacity_reservations WHERE order_id=o.id) OR EXISTS(SELECT 1 FROM capacity_stops WHERE order_id=o.id)
+      OR EXISTS(SELECT 1 FROM order_requirements WHERE order_id=o.id) OR EXISTS(SELECT 1 FROM order_declared_scope WHERE order_id=o.id)) THEN
+    RETURN NULL;
+  END IF;
+  IF o.status IS DISTINCT FROM 'at_pickup' OR o.exception_reason IS NOT NULL THEN
+    RAISE EXCEPTION 'a scope mismatch pause resumes only at pickup' USING ERRCODE='23514';
+  END IF;
+  SELECT COALESCE(max(id), 0) INTO latest_mismatch FROM security_events WHERE order_id=o.id AND action='PICKUP_SCOPE_MISMATCH';
+  IF NOT EXISTS(SELECT 1 FROM security_events WHERE order_id=o.id AND action='SCOPE_RESOLVED' AND id>latest_mismatch) THEN
+    RAISE EXCEPTION 'a scope mismatch pause resumes only after a scope resolution' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS wp12_scope_pause_resume_consistent ON orders;
+CREATE CONSTRAINT TRIGGER wp12_scope_pause_resume_consistent AFTER UPDATE OF status, exception_reason ON orders
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (OLD.status='on_hold' AND OLD.exception_reason IS NOT DISTINCT FROM 'scope_mismatch' AND NEW.status='at_pickup')
+  EXECUTE FUNCTION wp12_scope_pause_resume_check();
 DROP TRIGGER IF EXISTS wp12_reservation_stops_consistent ON capacity_reservations;
 CREATE CONSTRAINT TRIGGER wp12_reservation_stops_consistent AFTER UPDATE ON capacity_reservations
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wp12_certificate_stops_check();
