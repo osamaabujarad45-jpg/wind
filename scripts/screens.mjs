@@ -405,6 +405,11 @@ async function mapsReady(page, where) {
 
 // Only the selected offer has decision controls. Check each offer on the board, then restore the capture's first offer.
 async function unavailableJobAccepts(page, c) {
+  // During an active trip the sheet stays collapsed (slice 3): open the offers the way a captain does.
+  const offers = page.getByTestId('captain-open-offers').getByRole('button');
+  const expand = page.getByRole('button', { name: c.sheetExpand, exact: true });
+  if (await offers.count()) await offers.first().click();
+  else if (await expand.count()) await expand.first().click();
   const decisions = '[data-testid^="captain-job-decision-"]';
   const choices = '[data-testid^="captain-job-choice-"]';
   const initialChoice = page.locator(choices).first();
@@ -590,11 +595,6 @@ for (const language of ['ar', 'en']) {
     if (screen.id === 'driver-jobs') {
       const t = copy[language];
       await page.getByRole('button', { name: t.activeOrder, exact: true }).waitFor();
-      // During an active trip the sheet stays collapsed (slice 3): open the offers the way a captain does.
-      const offers = page.getByTestId('captain-open-offers').getByRole('button');
-      const expand = page.getByRole('button', { name: t.sheetExpand, exact: true });
-      if (await offers.count()) await offers.first().click();
-      else if (await expand.count()) await expand.first().click();
       await unavailableJobAccepts(page, t);
       // The exact-cash note sits on the job the captain is reading (every offer here is blocked, so none opens by itself).
       await page.locator('[data-testid^="captain-job-decision-"]').getByText(t.noChangeDriver, { exact: true }).waitFor();
