@@ -347,6 +347,9 @@ export default function Jobs() {
             </View>
             <ServiceIcon service={selected.service} size={32} />
           </Row> : !showPresence && !profile && jobs?.length === 0 && !pagingUnavailable && cursors.length === 0 && <Txt variant="h1" header>{c.noJobs}</Txt>}
+          {assigned && !open && primary !== resume && <View testID="captain-active-order" style={styles.rule}>
+            <ListRow icon="navigate-outline" label={activeLabel} onPress={openActive} />
+          </View>}
           {assigned && !open && takeableJobs.length > 0 && <View testID="captain-open-offers" style={styles.rule}>
             <ListRow icon="flash-outline" label={`${c.jobs} (${takeableJobs.length})`} onPress={() => setManualOpen(true)} />
           </View>}
@@ -376,7 +379,7 @@ export default function Jobs() {
 
       {consentOpen ? presence.disclosure : <>
         <VerifyEmailNudge />
-        {assigned && primary !== resume && <View style={styles.rule}>
+        {assigned && open && primary !== resume && <View style={styles.rule}>
           <ListRow icon="navigate-outline" label={activeLabel} onPress={openActive} />
         </View>}
         {assigned && work.known && <View style={styles.rule}>

@@ -590,6 +590,11 @@ for (const language of ['ar', 'en']) {
     if (screen.id === 'driver-jobs') {
       const t = copy[language];
       await page.getByRole('button', { name: t.activeOrder, exact: true }).waitFor();
+      // During an active trip the sheet stays collapsed (slice 3): open the offers the way a captain does.
+      const offers = page.getByTestId('captain-open-offers').getByRole('button');
+      const expand = page.getByRole('button', { name: t.sheetExpand, exact: true });
+      if (await offers.count()) await offers.first().click();
+      else if (await expand.count()) await expand.first().click();
       await page.getByText(t.noChangeDriver, { exact: true }).waitFor();
       await unavailableJobAccepts(page, t);
     }

@@ -142,6 +142,27 @@ test('DOT-N4 fixture 4: exhausted capacity (active exclusive ride) keeps sheet c
   assert.ok(walk(tree).some(n => n.type === 'DriverSupportCard'), 'GPS diagnostics stay mounted and accessible');
 });
 
+test('Fixture 5: with location off, the collapsed sheet still opens the active job (footer is Use location)', () => {
+  const activeParcel = makeOrder(40, 'parcel', { status: 'in_transit' });
+  const allowedParcel = makeOrder(41, 'parcel');
+  const h = harness({ carrying: [activeParcel], jobs: [allowedParcel], tracking: 'off' });
+  const c = copy.ar;
+  const label = n => n.type === 'ListRow' && n.props.label === c.activeOrder;
+  const tree = h.render();
+  const sheet = walk(tree).find(n => n.type === 'MapSheet');
+  assert.equal(sheet.props.open, false);
+  assert.ok(walk(sheet.props.footer).some(n => n.type === 'Button' && n.props.title === c.useLocation), 'location is the primary action');
+  const row = walk(sheet.props.header).find(n => n.props.testID === 'captain-active-order');
+  assert.ok(row && walk(row).some(label), 'the active job stays one tap away in the collapsed header');
+  assert.equal(walk(tree).filter(label).length, 1, 'one active-job row while collapsed');
+  walk(sheet.props.header).find(n => n.props.testID === 'captain-open-offers').props.children.props.onPress();
+  const opened = h.render();
+  const openSheet = walk(opened).find(n => n.type === 'MapSheet');
+  assert.equal(openSheet.props.open, true);
+  assert.equal(walk(openSheet.props.header).find(n => n.props.testID === 'captain-active-order'), undefined);
+  assert.equal(walk(opened).filter(label).length, 1, 'expanded, the row moves into the sheet body instead of repeating');
+});
+
 test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in Jobs and Earnings', () => {
   const jobs = read('../src/app/driver/index.tsx');
   const earnings = read('../src/app/driver/earnings.tsx');
