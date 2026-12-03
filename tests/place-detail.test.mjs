@@ -2,7 +2,7 @@
 // own direction (an Arabic line rendered "16:00-08:00" and "1234 267 09" before), a website shows its host and opens only when it
 // is a plain public address, and the suggestion form names the field that breaks the server's rules.
 import assert from 'node:assert/strict';
-import { placeDetail, placeHours, placeWebsite, spoken, websiteHost } from '../src/place-detail.ts';
+import { placeDetail, placeHours, placePhone, placeWebsite, spoken, websiteHost } from '../src/place-detail.ts';
 import { placeFormProblems, visibleText } from '../src/place-rules.ts';
 import { holdsPhoneNumber } from '../src/model.ts';
 
@@ -67,6 +67,24 @@ for (const website of ['http://info@eyecenter.ps', 'https://bank.ps\\@evil.examp
   'http://212.14.238.196:81/LoginPage.aspx', 'http://localhost:8080/admin', 'http://facebook/AbuAbdallah/.com']) // even from a server before the rule
   assert.equal(placeWebsite({ ...hit, website }), '', `${website} is never opened`);
 assert.equal(placeWebsite({ ...hit, website: 'https://xn--mgbh0fb.xn--ygbi2ammx/' }), 'https://xn--mgbh0fb.xn--ygbi2ammx/', 'an Arabic domain (punycode) opens');
+
+// Dialable phone extraction: slash-separated and multi-+ OSM values dial the first valid number only.
+assert.equal(placePhone({ ...hit, phone: '+970 599 51 1800 / +970 2 2963470' }), '+970599511800');
+assert.equal(placePhone({ ...hit, phone: '+972 2-627-9128 / +972 2-627-9179' }), '+97226279128');
+assert.equal(placePhone({ ...hit, phone: '+970 2 2967021/2/3/4' }), '+97022967021');
+assert.equal(placePhone({ ...hit, phone: '+970 599 51 1800 · +970 2 2963470' }), '+970599511800');
+assert.equal(placePhone({ ...hit, phone: '+970 599 51 1800; +970 2 2963470' }), '+970599511800');
+assert.equal(placePhone({ ...hit, phone: '+970 599 51 1800 +970 2 2963470' }), '+970599511800');
+assert.equal(placePhone({ ...hit, phone: '+970 ( +972)-2-241-2020' }), '+97222412020');
+assert.equal(placePhone({ ...hit, phone: '+972 (0)2 626 7800' }), '+97226267800');
+assert.equal(placePhone({ ...hit, phone: '+/72-2-5696569' }), '');
+assert.equal(placePhone({ ...hit, phone: '+970' }), '');
+assert.equal(placePhone({ ...hit, phone: '00970' }), '');
+assert.equal(placePhone({ ...hit, phone: '0599123456 0599654321' }), '');
+assert.equal(placePhone({ ...hit, phone: '101' }), '101');
+assert.equal(placePhone({ ...hit, phone: '09 267 1234' }), '092671234');
+assert.equal(placePhone({ ...hit, phone: '+' }), '');
+assert.equal(placePhone({ ...hit, phone: undefined }), '');
 
 // The suggestion form's rules (the server's own, src/place-rules.ts): each broken field is named.
 assert.equal(visibleText(' مخبز\u200B\u202E  الأمل \n'), 'مخبز الأمل');

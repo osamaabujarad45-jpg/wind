@@ -197,6 +197,9 @@ async function reserve(f,order,overrides={},driver=f.d1) {
   const q=await f.db.one('SELECT * FROM order_requirements WHERE order_id=?',order.id),d=await f.db.one('SELECT * FROM driver_eligibility WHERE driver_id=?',driver.user.id),v=await f.db.one('SELECT * FROM vehicles WHERE id=?',f.vehicle.id),p=await f.db.one('SELECT revision FROM eligibility_policy'),run=await f.db.one('SELECT revision FROM vehicle_runs WHERE vehicle_id=?',v.id);
   const r={grams:q.grams,cm3:q.cm3,pieces:q.pieces,seats:q.seats,service:order.service,...overrides};
   await f.db.run(`INSERT INTO capacity_reservations(order_id,vehicle_id,driver_id,vehicle_revision,driver_revision,policy_revision,requirements_revision,run_revision,grams,cm3,pieces,seats,service,planned_end,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,order.id,v.id,d.driver_id,v.revision,d.revision,p.revision,q.revision,run.revision,r.grams,r.cm3,r.pieces,r.seats,r.service,Date.now()+600000,Date.now());
+  // The two stops as acceptance writes them: an order turns active only with its whole certificate.
+  for(const position of [0,1])await f.db.run(`INSERT INTO capacity_stops(order_id,position,kind,not_before,not_after,service_seconds,grams_delta,cm3_delta,pieces_delta) VALUES(?,?,?,?,?,?,?,?,?)`,
+    order.id,position,position?'dropoff':'pickup',q.pickup_after,position?q.dropoff_before:q.pickup_before,q.service_seconds,(position?-1:1)*r.grams,(position?-1:1)*r.cm3,(position?-1:1)*r.pieces);
 }
 for(const [label,extra,corrupt] of [
   ['weight',{items:[{count:1,gramsEach:10001,lengthMm:1,widthMm:1,heightMm:1}]}],

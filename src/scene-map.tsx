@@ -14,6 +14,7 @@ export type SceneMapInsets = MapInsets;
 
 export type SceneMapProps = {
   mode: 'browse' | 'pin' | 'route';
+  pinKind?: 'pickup' | 'dropoff';
   center?: Point | null; zoom?: number;
   pickup?: Point | null; dropoff?: Point | null;
   driver?: RouteMapProps['driver']; road?: RouteMapProps['road']; approach?: RouteMapProps['approach']; closed?: RouteMapProps['closed'];
@@ -24,7 +25,7 @@ export type SceneMapProps = {
   label?: string; height?: number; fill?: boolean;
   /** Margin kept around framed stops, in points. */
   padding?: number;
-  onCenter?: (point: Point) => void; onGesture?: () => void; onMoving?: () => void; onReady?: () => void; onFail?: () => void;
+  onCenter?: (point: Point) => void; onZoom?: (zoom: number) => void; onGesture?: () => void; onMoving?: () => void; onReady?: () => void; onFail?: () => void;
   /** What a failed map shows behind Retry; a plain panel when absent. */
   fallback?: React.ReactNode;
 };
@@ -32,7 +33,7 @@ export type SceneMapProps = {
 export function SceneMap(props: SceneMapProps) {
   const theme = useTheme(), { palette } = theme;
   const styles = useStyles();
-  const { mode, height = 220, fill, center, zoom, pickup, dropoff, driver, road, approach, closed, focus, stale, follow, user, insets, labels, eta, label, cars } = props;
+  const { mode, pinKind, height = 220, fill, center, zoom, pickup, dropoff, driver, road, approach, closed, focus, stale, follow, user, insets, labels, eta, label, cars } = props;
   const { c, language } = useCopy();
   const still = useReducedMotion();
   const [failed, setFailed] = useState(false);
@@ -52,11 +53,11 @@ export function SceneMap(props: SceneMapProps) {
   </View>;
   const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null } : null;
   const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
-  const config = { mode, fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
+  const config = { mode, ...(pinKind && { pinKind }), fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
     // the frame's name on the web, in the reader's language
     accessibleTitle: mode === 'pin' ? c.setOnMap : label ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
     padding: props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))) }; // markers clear of the edges without zooming a short map out
-  const update = { mode, ...(center && { center }), ...(Number.isFinite(zoom) && { zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
+  const update = { mode, ...(pinKind && { pinKind }), ...(center && { center }), ...(Number.isFinite(zoom) && { zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
     closed: closed ?? [], focus, stale: !!stale, follow: !!follow, user: dot, ...(insets && { insets }), labels: labels ?? null, eta: eta ?? null, ...(label && { label }),
     // Always send the collection so a later empty response removes markers from the page.
     cars: (cars ?? []).map(car => ({ latitude: car.latitude, longitude: car.longitude })) };
@@ -66,7 +67,7 @@ export function SceneMap(props: SceneMapProps) {
       accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
       <ActivityIndicator color={palette.olive} />
     </View>}
-    <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onGesture={props.onGesture} onMoving={props.onMoving}
+    <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving}
       onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailed(true); props.onFail?.(); }} />
   </View>;
 }

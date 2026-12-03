@@ -3,15 +3,16 @@ import { useEffect, useRef, useState } from 'react';
 import type { Point } from './model';
 import { mapReadyMs } from './runtime-config';
 
-export type MapMessage = { type: 'ready' | 'failed' | 'drawing' | 'gesture' | 'moving' } | { type: 'center'; latitude: number; longitude: number };
+export type MapMessage = { type: 'ready' | 'failed' | 'drawing' | 'gesture' | 'moving' } | { type: 'center'; latitude: number; longitude: number } | { type: 'zoom'; zoom: number };
 export type MapEvents = {
-  onCenter?: (point: Point) => void; onGesture?: () => void; onMoving?: () => void; onFail: () => void; onReady?: () => void;
+  onCenter?: (point: Point) => void; onZoom?: (zoom: number) => void; onGesture?: () => void; onMoving?: () => void; onFail: () => void; onReady?: () => void;
 };
 
 /** Sends `update` across the bridge when it changes and reads what the page says. A user's own map movement is never
  * echoed back as a camera command, and the page's old viewport is ignored while a fresh centre is crossing the bridge. */
 export function useMapBridge(update: object | undefined, inject: (json: string) => void, events: MapEvents) {
   const reported = useRef<Point | null>(null);
+  const reportedZoom = useRef<number | null>(null);
   const expectedCenter = useRef<Point | null>(null);
   const armed = useRef(''), sent = useRef(''); // the last centre that set the guard / the last update that crossed
   const cameraSent = useRef<{ center: Point; zoom?: number } | null>(null);
@@ -52,7 +53,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     // Keep the centre in the message when only the zoom changed. Dropping it makes
     // the page update its state without calling centerPin, so the +/- controls appear dead.
     const previous = cameraSent.current;
-    const sameZoom = previous?.zoom === parsed.zoom;
+    const sameZoom = previous?.zoom === parsed.zoom || (Number.isFinite(parsed.zoom) && reportedZoom.current !== null && Math.abs(reportedZoom.current - parsed.zoom!) < 0.01);
     const sameCenter = previous && center && previous.center.latitude === center.latitude && previous.center.longitude === center.longitude;
     const reportedCenter = center && reported.current && reported.current.latitude === center.latitude && reported.current.longitude === center.longitude;
     const sameCamera = center && sameZoom && (sameCenter || reportedCenter);
@@ -71,6 +72,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     else if (m.type === 'drawing') setState('drawing');
     else if (m.type === 'gesture') { expectedCenter.current = null; events.onGesture?.(); }
     else if (m.type === 'moving') events.onMoving?.();
+    else if (m.type === 'zoom' && Number.isFinite(m.zoom)) { reportedZoom.current = m.zoom; events.onZoom?.(m.zoom); }
     else if (m.type === 'center' && Number.isFinite(m.latitude) && Number.isFinite(m.longitude)) {
       const expected = expectedCenter.current;
       // Ignore the old viewport while a fresh fix is still crossing the bridge.

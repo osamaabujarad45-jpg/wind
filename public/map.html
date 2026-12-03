@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-vIVCGitatAGuNsYcX+bDpOO0Yo30gavG48TZarHDtkk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eoBpZOZFdS7TQGWheiqyK/ffZieAXhT9A8+GKL9WhMs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -168,7 +168,7 @@ try { ml = await import('/vendor/maplibre-6.12.0/maplibre-gl.mjs'); }
 catch { clearTimeout(timer); fail(); await new Promise(() => {}); } // the app shows its fallback and Retry; nothing more this page can do
 ml.setRTLTextPlugin('/vendor/mapbox-gl-rtl-text.js', true).catch(() => undefined);
 
-const state = { mode: config.mode ?? 'route', pickup: config.pickup ?? null, dropoff: config.dropoff ?? null, center: config.center ?? null,
+const state = { mode: config.mode ?? 'route', pinKind: config.pinKind === 'pickup' ? 'pickup' : 'dropoff', pickup: config.pickup ?? null, dropoff: config.dropoff ?? null, center: config.center ?? null,
   driver: config.driver ?? null, road: null, approach: null, closed: [], focus: undefined, user: config.user ?? null,
   insets: { top: 0, bottom: 0, ...config.insets }, labels: null, eta: null };
 const pinning = () => state.mode === 'pin';
@@ -247,6 +247,7 @@ window.wind = update => {
   const oldLabelTop = labelTop();
   Object.assign(state, update);
   if (update.insets) { state.insets = { top: 0, bottom: 0, ...update.insets }; insetCss(); }
+  if ('pinKind' in update) { state.pinKind = update.pinKind === 'pickup' ? 'pickup' : 'dropoff'; drawPin(); }
   if (free() && update.center) pinDragged = false;
   if (ready) {
     applyMode();
@@ -314,7 +315,14 @@ const recenter = document.getElementById('recenter');
 recenter.setAttribute('aria-label', config.recenter ?? 'Recenter');
 if (config.language === 'ar') { recenter.style.right = 'auto'; recenter.style.left = 'calc(var(--inset-left) + 10px)'; } // mirrored like the app's useCopy().rtl
 recenter.style.color = M.control;
-pinEl.querySelector('path').setAttribute('fill', C.clay);
+function drawPin() {
+  const kind = state.pinKind === 'pickup' ? 'pickup' : 'dropoff';
+  pinEl.dataset.pinKind = kind;
+  pinEl.innerHTML = kind === 'pickup'
+    ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16.5V22.5" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M12 16.5V22.5" stroke="${M.ring}" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="9.5" r="7.5" fill="#fff"/><circle cx="12" cy="9.5" r="6" fill="${NIGHT ? '#121F1A' : '#fff'}" stroke="${M.ring}" stroke-width="3.2"/></svg>`
+    : `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="${C.clay}" stroke="#fff" stroke-width="1" d="M12 1.5c-4.1 0-7.5 3.2-7.5 7.3 0 5.5 7.5 13.7 7.5 13.7s7.5-8.2 7.5-13.7c0-4.1-3.4-7.3-7.5-7.3zm0 10a2.8 2.8 0 1 1 0-5.6 2.8 2.8 0 0 1 0 5.6z"/></svg>`;
+}
+drawPin();
 
 function restyle() {
   const paint = (id, property, value) => { try { map.setPaintProperty(id, property, value); } catch { /* the style changed: leave its own colour */ } };
@@ -383,6 +391,7 @@ function applyMode() {
   const was = drawnMode;
   drawnMode = state.mode;
   if (map.getMinZoom() !== minZoom()) map.setMinZoom(minZoom());
+  drawPin();
   pinEl.hidden = pinBase.hidden = !pinning();
   canvasLabel();
   if (free()) {
@@ -441,6 +450,7 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
     const p = map.getCenter();
     send({ type: 'center', latitude: p.lat, longitude: p.lng });
   });
+  map.on('zoomend', () => { if (pinning()) send({ type: 'zoom', zoom: Math.round(map.getZoom() * 100) / 100 }); });
   const userMoved = () => { if (state.mode === 'route') { moved = true; recenter.style.display = 'flex'; } };
   recenter.onclick = () => {
     moved = false; recenter.style.display = 'none';

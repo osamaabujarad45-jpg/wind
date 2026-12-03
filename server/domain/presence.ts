@@ -76,6 +76,7 @@ export class Presence {
     return token;
   }
   private async valid(ctx:Context,sessionId:string,deviceId:string) {
+    await this.eligibility.lockCaptain(ctx.user.id); // captain, vehicle and run before the policy row, as an accept takes them
     const policy=await this.eligibility.lockPolicy('share'),{d,v}=await this.eligibility.base(ctx.user.id,policy),token=await this.actor(ctx);
     const s=await this.db.one('SELECT * FROM driver_presence_sessions WHERE driver_id=? FOR UPDATE',ctx.user.id);
     if(!s||s.id!==sessionId||s.device_hash!==hash(`wp07-device:${deviceId}`)||s.auth_session_hash!==token)this.fail(409,'presence_session_changed');
@@ -122,6 +123,7 @@ export class Presence {
     this.fields(ctx.body,['commandId','deviceId','consentVersion']);const commandId=this.id(ctx.body.commandId),deviceId=this.id(ctx.body.deviceId);
     if(ctx.body.consentVersion!==1)this.fail(400,'consent_required');this.driver(ctx);await this.available();
     return this.command(ctx,commandId,'online',{deviceId,consentVersion:1},async()=>{
+      await this.eligibility.lockCaptain(ctx.user.id); // captain, vehicle and run before the policy row, as an accept takes them
       const policy=await this.eligibility.lockPolicy('share'),{d,v}=await this.eligibility.base(ctx.user.id,policy),token=await this.actor(ctx);
       const prior=await this.db.one('SELECT * FROM driver_presence_sessions WHERE driver_id=? FOR UPDATE',ctx.user.id),now=Date.now(),device=hash(`wp07-device:${deviceId}`);
       if(prior?.state==='online' && prior.lease_until>now) {

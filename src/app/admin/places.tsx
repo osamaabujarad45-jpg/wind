@@ -29,7 +29,7 @@ export default function AdminPlaces() {
       <Button title={c.placeSuggestApproved} size="sm" variant={status === 'approved' ? 'primary' : 'ghost'} onPress={() => setStatus('approved')} />
     </Row>
     <ErrorText>{failure || (list.error ? err(list.error) : '')}</ErrorText>
-    {!list.data && !list.error ? <Loading /> : !suggestions.length ? <Empty icon="map-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
+    {!list.data ? <Loading failed={!!list.error} onRetry={reload} /> : !suggestions.length ? <Empty icon="map-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
       <Section title={`${status === 'pending' ? c.placeSuggestPending : c.placeSuggestApproved} · ${suggestions.length}`} />
       {suggestions.map(item => <Card key={item.id}>
         <Txt variant="title">{isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}</Txt>

@@ -773,6 +773,31 @@
         { "method": "POST", "path": "/api/captain/application", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/session/notifications", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "WP18-place-index",
+      "source": "server/domain/place-index.ts",
+      "registrar": "registerPlaceIndexRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/places/suggest", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/places/nearby", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/places/reverse", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "WP18-place-contributions",
+      "source": "server/domain/place-contributions.ts",
+      "registrar": "registerPlaceContributionRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/me/place-suggestions", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/me/places/suggestions", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/me/place-suggestions", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/me/places/suggestions", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/place-suggestions", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/place-suggestions/:id/approve", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/place-suggestions/:id/hide", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/place-suggestions/:id/decision", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

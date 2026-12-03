@@ -46,6 +46,8 @@ type Session = {
   signOut: () => Promise<void>;
   forget: () => Promise<void>;
   refresh: (reportFailure?: boolean) => Promise<void>;
+  /** Read-only /me re-read on the active credential; never calls /auth/login or rewrites token storage. */
+  refreshAccount: () => Promise<void>;
   switchMode: (mode: AccountMode) => Promise<void>;
   setCaptainOnline: (online: boolean) => Promise<void>;
 };
@@ -63,10 +65,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [offlineSummary, setOfflineSummary] = useState<OfflineSummary | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const revokedCredential = useRef<string | null>(null);
+  const endingCredential = useRef<{ credential: string; revision: number } | null>(null);
   const [endingSession, setEndingSession] = useState(false);
   const [locationCleanupRequired, setLocationCleanupRequired] = useState(false);
   const appliedProfile = useRef<{ credential: string | null; profile: NonNullable<Me['accountProfile']> } | null>(null);
   const cleanupFloor = useRef<number | null>(null);
+  const syncInFlight = useRef<{ revision: number; seq: number; run: Promise<void> } | null>(null);
+  const accountReadSeq = useRef(0);
+  const appliedAccountSeq = useRef(0);
   const signedInUser = useRef<number | null>(null);
   useEffect(() => { if (me) signedInUser.current = me.user.id; }, [me]);
   const [onboarded, setOnboarded] = useState(false);
@@ -101,6 +107,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     configureApi(null, () => {});
     appliedProfile.current = null;
     cleanupFloor.current = null;
+    syncInFlight.current = null;
+    endingCredential.current = null;
+    appliedAccountSeq.current = ++accountReadSeq.current;
     setLocationCleanupRequired(locationStopPending.current);
     accountLoaded.current = false;
     setMe(null);
@@ -167,11 +176,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // The 401 carries no reason (it must not tell a stolen token whose account it was); sign-in does, once the password is right.
   const expired = useCallback(() => { setAuthNotice(copy[languageRef.current].sessionEndedNotice); void ended(); }, [ended]);
 
-  const receiveAccount = useCallback(async (data: Me, requestRevision = apiSessionRevision()) => {
+  const receiveAccount = useCallback(async (data: Me, requestRevision = apiSessionRevision(), readSeq?: number) => {
     const credential = apiSessionCredential();
     const previous = appliedProfile.current;
     const profile = data.accountProfile;
-    if (!credential || credential === revokedCredential.current || requestRevision !== apiSessionRevision()) return false;
+    if (!credential || credential === revokedCredential.current || endingCredential.current?.credential === credential || requestRevision !== apiSessionRevision()) return false;
+    if (readSeq !== undefined && readSeq < appliedAccountSeq.current) return false;
     if (previous && previous.credential === credential && profile && profile.revision < previous.profile.revision) return false;
     if (profile && cleanupFloor.current != null && previous?.credential === credential && profile.revision < cleanupFloor.current) return false;
     if (previous?.profile.mode === 'captain' && (profile?.mode !== 'captain' || previous.credential !== credential || cleanupFloor.current != null)) {
@@ -179,15 +189,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       suspendPresence();
       try { await stopBackgroundLocation(); }
       catch {
-        if (requestRevision !== apiSessionRevision() || credential !== apiSessionCredential()) return false;
+        if (credential === revokedCredential.current || endingCredential.current?.credential === credential || requestRevision !== apiSessionRevision() || credential !== apiSessionCredential()) return false;
         setLocationCleanupRequired(true);
         throw new ApiError('profile_location_cleanup');
       }
-      if (requestRevision !== apiSessionRevision() || credential !== apiSessionCredential()) return false;
+      if (credential === revokedCredential.current || endingCredential.current?.credential === credential || requestRevision !== apiSessionRevision() || credential !== apiSessionCredential()) return false;
+      if (readSeq !== undefined && readSeq < appliedAccountSeq.current) return false;
     }
     cleanupFloor.current = null;
     setLocationCleanupRequired(locationStopPending.current);
     appliedProfile.current = profile ? { credential, profile } : null;
+    if (readSeq !== undefined && readSeq > appliedAccountSeq.current) appliedAccountSeq.current = readSeq;
     configureApiModeRevision(data.accountProfile?.revision);
     configureRecoveryActor(data.user);
     setMe(data);
@@ -196,31 +208,51 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async (reportFailure = false) => {
     const revision = apiSessionRevision();
+    syncInFlight.current = null;
     try {
       // Test icons obtain real, role-scoped sessions through the regular login API.
       // A cold launch also recovers after testing logout or password/session revocation.
       let data: Me;
+      let readSeq: number;
+      let configuredRevision = revision;
       if (phoneTest) {
+        if (revokedCredential.current || endingCredential.current) return;
         await finishLocationCleanup();
+        if (revision !== apiSessionRevision() || revokedCredential.current || endingCredential.current) return;
         const { token, ...account } = await api<Me & { token: string }>('/auth/login', {
           identifier: phoneTest.identifier, password: phoneTest.password,
         });
         if (account.user.role !== phoneTest.role) throw new Error('Phone test role mismatch');
-        configureApi(token, expired);
-        await storage.set('token', token);
+        const saved = await storage.exclusive(async () => {
+          if (revision !== apiSessionRevision() || revokedCredential.current || endingCredential.current) return false;
+          const previousStored = await storage.get('token').catch(() => null);
+          if (revision !== apiSessionRevision() || revokedCredential.current || endingCredential.current) return false;
+          await storage.set('token', token);
+          if (revision !== apiSessionRevision() || revokedCredential.current || endingCredential.current) {
+            await storage.set('token', previousStored).catch(() => {});
+            return false;
+          }
+          configureApi(token, expired);
+          configuredRevision = apiSessionRevision();
+          return true;
+        });
+        if (!saved || configuredRevision !== apiSessionRevision() || revokedCredential.current || endingCredential.current || token !== apiSessionCredential()) return;
+        readSeq = ++accountReadSeq.current;
         data = account;
       } else {
         // The launch request clears server availability even while the native task is stopping.
         const credential = apiSessionCredential();
-        const account = credential && credential !== revokedCredential.current ? api<Me>(firstAccountLoad.current ? '/me?launch=1' : '/me') : null;
+        readSeq = ++accountReadSeq.current;
+        const account = credential && credential !== revokedCredential.current && endingCredential.current?.credential !== credential
+          ? api<Me>(firstAccountLoad.current ? '/me?launch=1' : '/me') : null;
         const [restored, cleanup] = await Promise.allSettled([account, finishLocationCleanup()]);
         if (cleanup.status === 'rejected') throw cleanup.reason;
         if (restored.status === 'rejected') throw restored.reason;
         if (!restored.value) return;
         data = restored.value;
       }
-      if (!phoneTest && revision !== apiSessionRevision()) return;
-      if (!await receiveAccount(data, phoneTest ? apiSessionRevision() : revision)) return;
+      if (configuredRevision !== apiSessionRevision()) return;
+      if (!await receiveAccount(data, configuredRevision, readSeq)) return;
       firstAccountLoad.current = false;
       setOffline(false);
       setOfflineSummary(null);
@@ -237,6 +269,23 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (reportFailure === true) throw error;
     }
   }, [expired, receiveAccount, finishLocationCleanup]);
+
+  // Read-only account sync for an already-authenticated session (including dedicated phone QA builds):
+  // reads GET /me through receiveAccount() without posting /auth/login, reconfiguring credentials, or
+  // writing token storage, and deduplicates concurrent in-flight reads per session revision.
+  const refreshAccount = useCallback(async () => {
+    const credential = apiSessionCredential();
+    if (!credential || credential === revokedCredential.current || endingCredential.current?.credential === credential) return;
+    const revision = apiSessionRevision();
+    if (syncInFlight.current?.revision === revision && syncInFlight.current.seq === accountReadSeq.current) return syncInFlight.current.run;
+    const seq = ++accountReadSeq.current;
+    const run = api<Me>('/me')
+      .then(data => receiveAccount(data, revision, seq))
+      .then(() => undefined, () => undefined)
+      .finally(() => { if (syncInFlight.current?.run === run) syncInFlight.current = null; });
+    syncInFlight.current = { revision, seq, run };
+    return run;
+  }, [receiveAccount]);
   useEffect(() => {
     if (!offline) return;
     const timer = setInterval(() => { void refresh(); }, 6_000);
@@ -292,6 +341,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       accountLoaded.current = false;
       appliedProfile.current = null;
       cleanupFloor.current = null;
+      syncInFlight.current = null;
+      endingCredential.current = null;
+      appliedAccountSeq.current = ++accountReadSeq.current;
       setLocationCleanupRequired(false);
       setMe(null); setOffline(false); setOfflineSummary(null);
       void stopBackgroundLocation().catch(() => {}); void stopPresence().catch(() => {});
@@ -325,9 +377,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     // Updater form: a reply landing after sign-out must not bring the session back.
     const quiet = () => {
       const credential = apiSessionCredential();
-      if (!credential || credential === revokedCredential.current) return;
+      if (!credential || credential === revokedCredential.current || endingCredential.current?.credential === credential) return;
       const revision = apiSessionRevision();
-      void api<Me>('/me').then(data => receiveAccount(data, revision)).catch(() => {});
+      syncInFlight.current = null;
+      const seq = ++accountReadSeq.current;
+      void api<Me>('/me').then(data => receiveAccount(data, revision, seq)).catch(() => {});
       void api<unknown>('/runtime/configuration').then(config => {
         if (revision === apiSessionRevision()) configureRuntime(config, Date.now() + serverOffset());
       }).catch(() => {});
@@ -350,6 +404,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!me?.accountProfile) throw new ApiError('profile_not_active');
     const credential = apiSessionCredential();
     const revision = apiSessionRevision();
+    syncInFlight.current = null;
+    const seq = ++accountReadSeq.current;
     let data: Me;
     try { data = await api<Me>(path, { ...input, expectedRevision: me.accountProfile.revision }); }
     catch (error) {
@@ -357,19 +413,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const ambiguous = error instanceof ApiError && ((error.status ?? 0) >= 500 || ['network', 'mode_changed', 'session_changed'].includes(code));
       if (!ambiguous || credential !== apiSessionCredential()) throw error;
       const recoveryRevision = apiSessionRevision();
+      const recoverySeq = ++accountReadSeq.current;
       data = await api<Me>('/me');
-      if (credential !== apiSessionCredential() || !await receiveAccount(data, recoveryRevision)) throw new ApiError('session_changed');
+      if (credential !== apiSessionCredential() || !await receiveAccount(data, recoveryRevision, recoverySeq)) throw new ApiError('session_changed');
       if (!arrived(data.accountProfile)) {
         throw error;
       }
       return;
     }
-    if (credential !== apiSessionCredential() || !await receiveAccount(data, revision)) throw new ApiError('session_changed');
+    if (credential !== apiSessionCredential() || !await receiveAccount(data, revision, seq)) throw new ApiError('session_changed');
   }
 
   const value: Session = {
     // Sign-in requests use the API session revision. Wait until the old credential is detached before exposing Auth.
-    ready: ready && !endingSession, offline, locationCleanupRequired, offlineSummary, me, language, refresh, forget: ended, onboarded,
+    ready: ready && !endingSession, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, forget: ended, onboarded,
     switchMode: mode => updateProfile('/session/mode', { mode }, profile => profile?.mode === mode),
     setCaptainOnline: online => updateProfile('/session/captain/availability', { online }, profile => profile?.mode === 'captain' && profile.captainOnline === online),
     finishOnboarding: () => { setOnboarded(true); void storage.set('onboarded', '1').catch(() => {}); },
@@ -380,10 +437,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       resetRuntime(); retryMapProviders(); setOfflineSummary(null);
       clientDiagnostics.clear();
       configureApi(token, expired);
+      endingCredential.current = null;
+      syncInFlight.current = null;
       void storage.set('onboarded', '1').catch(() => {});
       setOnboarded(true);
       firstAccountLoad.current = false;
-      if (!await receiveAccount(data)) return;
+      if (!await receiveAccount(data, apiSessionRevision(), ++accountReadSeq.current)) return;
       accountLoaded.current = true;
       setOffline(false);
       void registerNativePush(language, data.user.role !== 'customer' ? 'always' : false);
@@ -391,21 +450,29 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     signOut: async () => {
       takeAuthNotice(); // a normal sign-out never shows a leftover session-ended message
       const endedCredential = apiSessionCredential();
+      syncInFlight.current = null;
       invalidateApiSessionActions();
       const revision = apiSessionRevision();
+      if (endedCredential) endingCredential.current = { credential: endedCredential, revision };
       const current = async () => {
         if (revision !== apiSessionRevision() || endedCredential !== apiSessionCredential()) return false;
         let stored: string | null;
-        try { stored = await storage.get('token', true); } catch { throw new ApiError('session_remove_failed'); }
+        try { stored = await storage.exclusive(() => storage.get('token', true)); } catch { throw new ApiError('session_remove_failed'); }
         return revision === apiSessionRevision() && endedCredential === apiSessionCredential() && stored === endedCredential;
       };
-      if (!await current()) return;
-      // Give the server a short opportunity to revoke, but never hold sign-out on a failed network.
-      await Promise.race([stopPresence().catch(() => false), new Promise(resolve => setTimeout(resolve, 5000))]);
-      if (!await current()) return;
-      await unregisterNativePush().catch(() => {});
-      if (!await current()) return;
-      await forget(true);
+      try {
+        if (!await current()) return;
+        // Give the server a short opportunity to revoke, but never hold sign-out on a failed network.
+        await Promise.race([stopPresence().catch(() => false), new Promise(resolve => setTimeout(resolve, 5000))]);
+        if (!await current()) return;
+        await unregisterNativePush().catch(() => {});
+        if (!await current()) return;
+        await forget(true);
+      } finally {
+        if (endedCredential && endingCredential.current?.credential === endedCredential && endingCredential.current.revision === revision) {
+          endingCredential.current = null;
+        }
+      }
     },
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;

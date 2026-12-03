@@ -88,14 +88,14 @@ export default function Earnings() {
         <LedgerLine label={balance.owedCents < 0 ? c.windOwesYou : c.cashOwed} amount={money(Math.abs(balance.owedCents) / 100)} />
         {remaining !== undefined && (remaining > 0
           ? <LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />
-          : <Txt variant="label" style={[styles.note, { color: tones.error.fg }]}>{c.cashCapReached}</Txt>)}
+          : <View style={styles.capAlert}><Txt variant="label" style={{ color: tones.error.fg }}>{c.cashCapReached}</Txt></View>)}
         {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
         {pending.length > 1 || (!handover && pending.length > 0) ? <View accessibilityRole="radiogroup" accessibilityLabel={c.cashAwaitingYou}>
           <Txt variant="label" style={styles.heading}>{c.cashAwaitingYou}</Txt>
           {pending.map(entry => {
             const checked = handover?.id === entry.id;
-            return <Press key={entry.id} style={[styles.rule, styles.choice]} accessibilityRole="radio" accessibilityLabel={handoverValue(entry)}
+            return <Press key={entry.id} style={[styles.rule, styles.choice, checked && styles.choiceOn]} accessibilityRole="radio" accessibilityLabel={handoverValue(entry)}
               accessibilityState={{ checked }} disabled={busy !== null} onPress={() => { setSelected(entry.id); setFailure(''); }}>
               <Row gap={8}>
                 <Ionicons name={checked ? 'radio-button-on-outline' : 'radio-button-off-outline'} size={20} color={checked ? palette.olive : palette.secondary} />
@@ -134,8 +134,8 @@ export default function Earnings() {
 function LedgerLine({ label, amount, detail, status }: { label: string; amount: string; detail?: string; status?: { label: string; color: string } }) {
   const styles = useStyles();
   return <View style={[styles.rule, styles.line]}>
-    <Row gap={8} style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-      <Txt variant="label" style={{ flex: 1 }}>{label}</Txt>
+    <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{label}</Txt>
       <Txt variant="title" style={styles.amount}>{amount}</Txt>
     </Row>
     {!!detail && <Txt variant="caption">{detail}</Txt>}
@@ -147,14 +147,16 @@ function LedgerLine({ label, amount, detail, status }: { label: string; amount: 
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  hero: { paddingVertical: 12 },
+  hero: { backgroundColor: palette.card, borderRadius: 16, borderWidth: 1, borderColor: palette.line, padding: 16, marginTop: 4, marginBottom: 12 },
   note: { marginBottom: 8 },
+  capAlert: { backgroundColor: palette.errorPale, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginVertical: 6 },
   section: { marginTop: 16 },
   heading: { marginBottom: 8 },
   rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
   line: { paddingVertical: 8 },
-  choice: { minHeight: 44, justifyContent: 'center', paddingVertical: 8 },
-  amount: { fontVariant: ['tabular-nums'], flexShrink: 1 },
+  choice: { minHeight: 48, justifyContent: 'center', paddingVertical: 8, paddingHorizontal: 8 },
+  choiceOn: { backgroundColor: palette.olivePale, borderRadius: 12 },
+  amount: { fontVariant: ['tabular-nums'], flexShrink: 0 },
   dot: { height: 6, width: 6, borderRadius: 3 },
   actions: { gap: 4 },
 }));
