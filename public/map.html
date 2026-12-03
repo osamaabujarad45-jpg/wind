@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eoBpZOZFdS7TQGWheiqyK/ffZieAXhT9A8+GKL9WhMs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-MyM3ipPTlAf/vKAvEkS69K4SsjjOfeXUo9fYSb629C0='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -21,12 +21,12 @@
   html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; touch-action: none; overscroll-behavior: contain; user-select: none; }
   /* The pin's point sits at the centre of the map area the app's chrome leaves visible. */
   #pin { position: absolute; left: calc(50% + (var(--inset-left) - var(--inset-right)) / 2); top: calc(50% + (var(--inset-top) - var(--inset-bottom)) / 2); width: 44px; height: 44px;
-    margin: -42px 0 0 -22px; pointer-events: none; transition: transform .16s ease-out; }
+    margin: -42px 0 0 -22px; pointer-events: none; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
   #pin[hidden], #pin-base[hidden] { display: none; }
   #pin svg { width: 100%; height: 100%; }
   #pin.lift { transform: translateY(-12px); }
   #pin-base { position: absolute; left: calc(50% + (var(--inset-left) - var(--inset-right)) / 2); top: calc(50% + (var(--inset-top) - var(--inset-bottom)) / 2); width: 10px; height: 4px; margin: -2px 0 0 -5px;
-    border-radius: 50%; background: rgba(0,0,0,.35); pointer-events: none; }
+    border-radius: 50%; background: rgba(0,0,0,.35); pointer-events: none; transition: top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
   #recenter { position: absolute; bottom: calc(var(--inset-bottom) + 34px); right: calc(var(--inset-right) + 10px); width: 48px; height: 48px; border-radius: 24px; border: 0; background: #fff;
     box-shadow: 0 2px 8px rgba(0,0,0,.18); display: none; align-items: center; justify-content: center; padding: 0; }
   .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: var(--inset-bottom); }
@@ -46,7 +46,7 @@
   .night #recenter { background: #121F1A; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
   .night .stop-label { background: #121F1A; color: #EEF1EA; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
   .night .stop-label b { background: #D3F27A; color: #0E1F19; }
-  @media (prefers-reduced-motion: reduce) { #pin { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #pin, #pin-base { transition: none; } }
 </style>
 </head>
 <body>
@@ -236,6 +236,18 @@ map.on('sourcedata', e => {
   if (e.tile?.state === 'loaded') { baseTileLoaded = window.windBaseTile = true; announceReady(); } // screens.mjs waits on windBaseTile
 });
 map.once('load', () => { mapLoaded = true; announceReady(); });
+// MAP-2 (design system 2026-12): a finger on the map owns the camera. Padding that arrives mid-gesture (a sheet settling,
+// a panel resizing) waits for moveend, then eases in 240ms with the pin's CSS, so the point under the finger never jumps.
+let gesture = false, padLater = false;
+const padTo = p => { if (still() || !announcedReady) map.setPadding(p); else map.easeTo({ padding: p, duration: 240, easing: t => 1 - Math.pow(1 - t, 3) }); };
+const samePad = (a, b) => ['top', 'bottom', 'left', 'right'].every(k => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.5);
+map.on('movestart', e => { if (e.originalEvent) gesture = true; });
+map.on('moveend', () => {
+  if (!gesture && !padLater) return;
+  gesture = padLater = false;
+  // Free modes always want freePadding(); this also finishes an ease the finger interrupted.
+  if (free() && !samePad(map.getPadding(), freePadding())) padTo(freePadding());
+});
 
 const pinEl = document.getElementById('pin'), pinBase = document.getElementById('pin-base');
 let ready = false, moved = false, pinDragged = false, marker, arrow, shown, frame, at, turned, lineAt = 0, haloAt = 0, userMarker, drawnMode = '';
@@ -251,7 +263,12 @@ window.wind = update => {
   if (free() && update.center) pinDragged = false;
   if (ready) {
     applyMode();
-    if (refit_ && free()) { map.setPadding(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
+    if (refit_ && free()) {
+      // An untouched pin or a new centre jumps with its padding; anything else eases, or waits for the finger to lift.
+      if ((pinning() && !pinDragged && state.center) || update.center) { padLater = false; map.setPadding(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
+      else if (gesture || map.isMoving()) padLater = true;
+      else padTo(freePadding());
+    }
     if (free() && update.center) centerPin(update.center, update.zoom);
     else if (refit_ && !free()) { framed = ''; }
     draw(refit_ || oldLabelTop !== labelTop());
