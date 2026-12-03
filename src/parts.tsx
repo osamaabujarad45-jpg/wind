@@ -644,5 +644,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.olive },
   square: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
   spine: { flex: 1, width: 2, borderRadius: 1, backgroundColor: palette.line, marginTop: 4 },
-  etaHero: { fontSize: 24, lineHeight: 36, fontFamily: face.semibold, fontVariant: ['tabular-nums'], color: palette.ink },
+  etaHero: { fontSize: 24, lineHeight: 42, fontFamily: face.semibold, fontVariant: ['tabular-nums'], color: palette.ink },
 }));

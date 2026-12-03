@@ -29,7 +29,7 @@ assert.match(parts, /export function EtaLine\([^)]*hero = false/,
   'EtaLine supports hero display mode for live tracking');
 assert.match(parts, /testID="eta-line"/,
   'EtaLine exposes a deterministic test hook');
-assert.match(parts, /etaHero: \{ fontSize: 24, lineHeight: 36/,
+assert.match(parts, /etaHero: \{ fontSize: 24, lineHeight: 42/,
   'EtaLine hero uses 24px tabular-nums display typography');
 
 // 3. Live Order Tracking (Claude Wind Design System):
