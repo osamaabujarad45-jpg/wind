@@ -184,7 +184,7 @@ export function Skeleton({ width, height, style }: { width: `${number}%` | numbe
 export function CodeCells({ code, label, size = 'md' }: { code: string; label: string; size?: 'md' | 'lg' }) {
   const { palette } = useTheme();
   const big = size === 'lg';
-  return <View accessible accessibilityLabel={`${label}: ${code.split('').join(' ')}`} style={{ flexDirection: 'row', gap: 8, direction: 'ltr' }}>
+  return <View accessible accessibilityLabel={`${label}: ${code.split('').join(' ')}`} style={{ flexDirection: 'row', gap: 8, direction: 'ltr' }}>{/* ltr: a code is read digit by digit, left to right, in both languages */}
     {code.split('').map((digit, i) => <View key={i} style={{ width: big ? 52 : 40, height: big ? 60 : 48, borderRadius: 12, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' }}>
       <Txt variant="display" style={{ fontSize: big ? 26 : 22, lineHeight: big ? 44 : 38 }}>{digit}</Txt>
     </View>)}
