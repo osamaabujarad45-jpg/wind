@@ -24,12 +24,12 @@ import { Ledger, ledgerAvailable, registerLedgerRoutes, RETURN_NO_FARE } from '.
 import { codGoodsMinor, createPayments, registerPaymentsRoutes } from './domain/payments.ts';
 import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
 import { needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
-import { NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes, URGENT_KINDS } from './domain/native-push.ts';
+import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes } from './domain/native-push.ts';
 import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
-import { pendingShopRequests, registerShop, shopTables } from './domain/shop.ts';
+import { pendingShopRequests, registerShop, shopTables, type ShopBatch } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
@@ -346,7 +346,7 @@ const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.pho
   LEFT JOIN driver_locations l ON l.driver_id = o.driver_id AND l.updated_at >= COALESCE(o.assigned_at, 0) LEFT JOIN order_disputes od ON od.order_id = o.id`;
 
 type JobCardData = { customers: Map<number, { rating: number | null; trips: number }>;
-  offers: Map<number, { price: number; createdAt: number }> };
+  offers: Map<number, { price: number; createdAt: number }>; shop?: ShopBatch };
 
 const privateSqliteCustody = () => persistence.backend === 'sqlite' && privateAdminEnabled();
 async function canStartSupportReturn(order: Row) {
@@ -356,7 +356,7 @@ async function canStartSupportReturn(order: Row) {
     && !!(await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", order.id));
 }
 
-async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order> {
+async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: ShopBatch): Promise<Order> {
   const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
   const owner = viewer.role === 'admin' || personal;
   const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
@@ -439,15 +439,17 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData): Promise<Order
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
-    ...(r.service === 'shop' && { shop: (await shop.view(r, viewer, driverTrackingEnded)) ?? undefined }),
+    ...(r.service === 'shop' && { shop: (await shop.view(r, viewer, driverTrackingEnded, shopBatch ?? cards?.shop)) ?? undefined }),
   };
 }
 
 async function toOrders(rows: Row[], viewer: User): Promise<Order[]> {
+  const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
+  const shopBatch = shopIds.length ? await shop.preload(shopIds) : undefined;
   const orders: Order[] = [];
   // Bound database-backed serialization and leave room in the pool for other readers.
   for (let start = 0; start < rows.length; start += 4) {
-    orders.push(...await Promise.all(rows.slice(start, start + 4).map(row => toOrder(row, viewer))));
+    orders.push(...await Promise.all(rows.slice(start, start + 4).map(row => toOrder(row, viewer, undefined, shopBatch))));
   }
   return orders;
 }
@@ -488,7 +490,9 @@ async function jobCardData(rows: Row[], driverId: number): Promise<JobCardData> 
   const rowsWithOffers = await all(`SELECT order_id, price, created_at FROM order_offers
     WHERE driver_id = ? AND created_at > ? AND order_id IN (${orderIds.map(() => '?').join(',')})`, driverId, Date.now() - OFFER_TTL, ...orderIds);
   for (const row of rowsWithOffers) offers.set(Number(row.order_id), { price: Number(row.price), createdAt: Number(row.created_at) });
-  return { customers, offers };
+  const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
+  const shopBatch = shopIds.length ? await shop.preload(shopIds) : undefined;
+  return { customers, offers, shop: shopBatch };
 }
 const offersFor = async (orderId: number): Promise<Offer[]> => {
   const order = await one('SELECT service, shared, option FROM orders WHERE id = ?', orderId);
@@ -1438,10 +1442,9 @@ route('GET', '/api/me', async ({ user, query, req }) => {
   const token = bearer(req);
   if (!accountModes) return me(user, query.get('payroll') === '1', token && sha(token), true);
   const sessionHash = sha(token!);
-  const current = await authenticate(req, false) ?? fail(401, 'unauthorized');
-  // only the launch reset writes, so plain polls skip the write lock
-  if (current.accountMode !== 'captain' || query.get('launch') !== '1')
-    return me(current, query.get('payroll') === '1', sessionHash, true);
+  // Request authentication already ran for this GET; only the launch reset needs the write lock and re-read.
+  if (user.accountMode !== 'captain' || query.get('launch') !== '1')
+    return me(user, query.get('payroll') === '1', sessionHash, true);
   return emailTransaction(async () => {
     const locked = await authenticate(req, false) ?? fail(401, 'unauthorized');
     if (locked.accountMode === 'captain')
@@ -2029,6 +2032,10 @@ async function resolveProfileNotification({ req, query }: Pick<Ctx, 'req' | 'que
       notice.waiting = true;
       return { mode: notice.mode, path: null };
     }
+    if (notice.kind === 'support_reply') {
+      clearWaitingProfileNotice(notice);
+      return { mode: notice.mode, path: '/support' };
+    }
     if (notice.orderId) {
       if (notice.kind === 'job' && !await captainOnline(persistence, user.id)) {
         clearWaitingProfileNotice(notice);
@@ -2059,16 +2066,21 @@ async function livePushSession(userId: number, sessionHash: string | null) {
 async function profilePushTarget(userId: number, sessionHash: string | null, kind: PushKind, orderId: number, url: string, context: PushContext) {
   // Existing browser and native subscriptions can belong to a device outside Wind Control.
   if (privateAdminEnabled() && await one("SELECT 1 FROM users WHERE id = ? AND role = 'admin'", userId)) return null;
-  const full = { kind, order: orderId, url };
+  // Preserve urgency from the source event kind even when cross-profile privacy rewrites target.kind.
+  const urgent = isUrgentPushKind(kind);
+  const full = { kind, order: orderId, url, urgent };
   if (!accountModes) return full;
-  const neutral = (kind: string) => ({ kind, order: 0, url: '/profiles' });
+  const neutral = (quietKind: string) => ({ kind: quietKind, order: 0, url: '/profiles', urgent });
   const session = await livePushSession(userId, sessionHash);
   if (!session) return null;
-  if (session.role === 'admin') return sessionHash ? full : { kind: 'account_update', order: 0, url: '/admin' };
+  if (session.role === 'admin') return sessionHash ? full : { kind: 'account_update', order: 0, url: '/admin', urgent };
+  // Support inbox is account-wide at /support: deliver cleanly for shop owners, customers and captains without order-party filtering.
+  if (kind === 'support_reply' || url === '/support') return sessionHash ? { kind, order: 0, url: '/support', urgent } : neutral('profile_update');
   const scoped = (mode: AccountMode, quietKind: string, id = orderId) => ({
     ...(sessionHash && session.active_mode === mode ? full : neutral(quietKind)),
     url: `/profiles?notice=${profileNoticeRef({ userId, mode, kind, orderId: id, ...context,
       waiting: !!sessionHash && session.active_mode !== mode })}`,
+    urgent,
   });
   if (kind === 'job') {
     const order = await one("SELECT id, service FROM orders WHERE id = ? AND status = 'searching'", orderId);
@@ -2129,7 +2141,7 @@ export async function alertMissedBackup(now = Date.now()) {
 async function sendPush(userIds: number[], kind: PushKind, order: number, path: string | undefined, context: PushContext) {
   const url = path ?? (kind === 'job' ? '/driver' : `/order/${order}`);
   const ids = userIds.map(() => '?').join(',');
-  const urgent = URGENT_KINDS.includes(kind), ttl = kind === 'job' ? 300 : kind === 'offer' ? OFFER_TTL / 1000 : 3600;
+  const urgent = isUrgentPushKind(kind), ttl = kind === 'job' ? 300 : kind === 'offer' ? OFFER_TTL / 1000 : 3600;
   for (const s of (await all(`SELECT * FROM push_subscriptions WHERE user_id IN (${ids})`, ...userIds)))
     void persistence.detached(() => capped(() => deliverWebPush(s, kind, order, url, urgent ? 'high' : 'normal', ttl, context)));
   // Ending a session removes its token (foreign key), and blocking an account ends its sessions, so each row here is live.
@@ -2140,7 +2152,10 @@ async function sendPush(userIds: number[], kind: PushKind, order: number, path: 
           t.token_hash, t.user_id, t.auth_session_hash, t.device_hash);
         if (current && !nativeSuppression(current.prefs_json, kind, current.disabled_at)) {
           const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, order, url, context);
-          if (target) await deliverNative(current, JSON.stringify({ ...target, lang: current.lang }), ttl, urgent);
+          if (target) {
+            const { urgent: targetUrgent, ...payload } = target;
+            await deliverNative(current, JSON.stringify({ ...payload, lang: current.lang }), ttl, targetUrgent);
+          }
         }
       }));
 }
@@ -2170,13 +2185,14 @@ async function deliverWebPush(original: Row, kind: PushKind, order: number, url:
       else {
         const session = await livePushSession(s.user_id, sessionHash);
         if (session && !suppressAdminPush(session.role))
-          target = sessionHash ? { kind, order, url } : { kind: 'account_update', order: 0, url: '/' };
+          target = sessionHash ? { kind, order, url, urgent: urgency === 'high' } : { kind: 'account_update', order: 0, url: '/', urgent: urgency === 'high' };
       }
       if (!target) return;
-      const message = JSON.stringify({ ...target, kind: webPushKind(target.kind), lang: s.lang });
+      const { urgent: targetUrgent, ...payload } = target;
+      const message = JSON.stringify({ ...payload, kind: webPushKind(payload.kind), lang: s.lang });
       const response = fetch(s.endpoint as string, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
         body: encrypt(Buffer.from(message), Buffer.from(s.p256dh as string, 'base64url'), Buffer.from(s.auth as string, 'base64url')),
-        headers: { TTL: String(ttl), Urgency: urgency, 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: vapid(s.endpoint as string, publicRaw, privateKey, PUSH_SUBJECT()) } }).catch(() => null);
+        headers: { TTL: String(ttl), Urgency: targetUrgent ? 'high' : 'normal', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: vapid(s.endpoint as string, publicRaw, privateKey, PUSH_SUBJECT()) } }).catch(() => null);
       return { s, response };
     }, { commandId: randomUUID() });
     const res = await attempt?.response;
@@ -2190,13 +2206,17 @@ async function deliverWebPush(original: Row, kind: PushKind, order: number, url:
 }
 /** A new job reaches free, approved drivers whose vehicle can take it (at most 100 per order). */
 async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number) {
+  if (order.service === 'shop') {
+    if (accountModes ? await shop.driverExcluded(order.id, driverId) : await shop.jobPaused(order.id))
+      return 'shop_job_unavailable';
+  }
   if (!accountModes) return null;
   if (await one('SELECT 1 FROM orders WHERE id = ? AND customer_id = ?', order.id, driverId)) return 'own_order';
-  if (order.service === 'shop' && await shop.driverExcluded(order.id, driverId)) return 'shop_job_unavailable';
   return await captainOnline(persistence, driverId) ? null : 'captain_offline';
 }
 
 async function newJobPush(service: Service, orderId: number, customerId: number, exceptDriver = 0) {
+  if (service === 'shop' && await shop.jobPaused(orderId)) return false;
   // Booking is never refused for this, but one account cannot keep 100 drivers' phones ringing: 5 job alerts per 10 minutes.
   try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
   const job = await one('SELECT shared, option FROM orders WHERE id = ?', orderId);
@@ -3308,15 +3328,33 @@ type RoadRow = { id: number; name: string; cities: CityId[]; point: Point | null
 // the answer on (the ETA route needs the checkpoints three times).
 async function roads(): Promise<RoadRow[]> {
   const since = Date.now() - ROAD_FRESH;
-  const rows = (await Promise.all((await all('SELECT id, name, cities, lat, lng FROM checkpoints WHERE active = 1 ORDER BY name, id')).map(async c => {
-    // Blocked (and deleted) accounts stop counting; each person counts once however often they report.
-    const recent = `FROM checkpoint_reports r JOIN users u ON u.id = r.reporter_id WHERE r.checkpoint_id = ? AND r.created_at > ? AND u.status <> 'blocked'`;
-    const latest = (await one(`SELECT r.status, r.note, r.created_at ${recent} ORDER BY r.created_at DESC, r.id DESC LIMIT 1`, c.id, since));
-    const agreeing = latest ? (await one(`SELECT COUNT(DISTINCT r.reporter_id) n ${recent} AND r.status = ?`, c.id, since, latest.status))!.n : 0;
+  const checkpoints = await all('SELECT id, name, cities, lat, lng FROM checkpoints WHERE active = 1 ORDER BY name, id');
+  if (!checkpoints.length) return [];
+  const ids = checkpoints.map(c => Number(c.id));
+  // Blocked (and deleted) accounts stop counting; each person counts once however often they report.
+  const reports = await all(`SELECT r.checkpoint_id, r.reporter_id, r.status, r.note, r.created_at
+    FROM checkpoint_reports r JOIN users u ON u.id = r.reporter_id
+    WHERE r.checkpoint_id IN (${ids.map(() => '?').join(',')}) AND r.created_at > ? AND u.status <> 'blocked'
+    ORDER BY r.checkpoint_id, r.created_at DESC, r.id DESC`, ...ids, since);
+  const latestBy = new Map<number, Row>();
+  const agreeingBy = new Map<number, Set<number>>();
+  for (const r of reports) {
+    const cid = Number(r.checkpoint_id);
+    let latest = latestBy.get(cid);
+    if (!latest) {
+      latest = r;
+      latestBy.set(cid, latest);
+      agreeingBy.set(cid, new Set([Number(r.reporter_id)]));
+    } else if (r.status === latest.status) {
+      agreeingBy.get(cid)!.add(Number(r.reporter_id));
+    }
+  }
+  return checkpoints.map(c => {
+    const cid = Number(c.id);
+    const latest = latestBy.get(cid);
     return { id: c.id, name: c.name, cities: JSON.parse(c.cities), point: c.lat == null ? null : { latitude: c.lat, longitude: c.lng },
-      status: latest?.status ?? null, note: latest?.note ?? '', reportedAt: latest?.created_at ?? null, agreeing };
-  })));
-  return rows;
+      status: latest?.status ?? null, note: latest?.note ?? '', reportedAt: latest?.created_at ?? null, agreeing: agreeingBy.get(cid)?.size ?? 0 };
+  });
 }
 route('GET', '/api/roads', async () => (await roads()));
 route('POST', '/api/roads/:id/report', async ({ user, params, body }) => {
@@ -3414,15 +3452,17 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
     if (!Number.isSafeInteger(at) || !Number.isSafeInteger(id) || id < 1) fail(400, 'invalid_input');
     cursor = [at, id];
   }
+  const hasShop = allowed.includes('shop') && await shopTables(persistence);
   const rows = await all(`${orderSelect} WHERE o.status = 'searching' AND o.service IN (${allowed.map(() => '?').join(',')})
     ${oversized.length ? `AND (o.service <> 'ride' OR COALESCE(o.option, '1') NOT IN (${oversized.map(() => '?').join(',')}))` : ''}
     AND (o.scheduled_for IS NULL OR o.scheduled_for <= ?) AND (? = '' OR o.dropoff_city = ?${way.length ? ` OR (o.pickup_city IN (${way.map(() => '?').join(',')}) AND o.dropoff_city IN (${way.map(() => '?').join(',')}))` : ''})
     AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id = o.id AND r.driver_id = ?)
-    ${accountModes ? `AND o.customer_id <> ? AND NOT EXISTS (SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id
-      WHERE s.order_id = o.id AND (m.owner_user_id = ? OR s.paused_at IS NOT NULL OR s.merchant_state = 'awaiting_approval'))` : ''}
+    ${accountModes ? 'AND o.customer_id <> ?' : ''}
+    ${hasShop ? `AND NOT EXISTS (SELECT 1 FROM shop_orders s ${accountModes ? 'JOIN merchants m ON m.id = s.merchant_id' : ''}
+      WHERE s.order_id = o.id AND (${accountModes ? 'm.owner_user_id = ? OR ' : ''}s.paused_at IS NOT NULL OR s.merchant_state = 'awaiting_approval'))` : ''}
     ${cursor ? 'AND (COALESCE(o.scheduled_for, o.created_at) > ? OR (COALESCE(o.scheduled_for, o.created_at) = ? AND o.id > ?))' : ''}
     ORDER BY COALESCE(o.scheduled_for, o.created_at), o.id LIMIT ${paging ? pageSize + 1 : pageSize}`, ...allowed, ...oversized, Date.now() + RELEASE_BEFORE, heading, heading, ...way, ...way, user.id,
-    ...(accountModes ? [user.id, user.id] : []), ...(cursor ? [cursor[0], cursor[0], cursor[1]] : []));
+    ...(accountModes ? [user.id] : []), ...(hasShop && accountModes ? [user.id] : []), ...(cursor ? [cursor[0], cursor[0], cursor[1]] : []));
   // The town list keeps a job whose two ends are on the way; the direction check drops one that would go backwards.
   const fits = (r: Row) => !origin || r.dropoff_city === heading || alongTheWay(origin, heading as CityId, { pickupCity: r.pickup_city as CityId, dropoffCity: r.dropoff_city as CityId });
   const page = rows.slice(0, pageSize), visible = page.filter(fits);
@@ -3582,8 +3622,24 @@ registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, t
   db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
+// Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
+const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]> => {
+  if (!ids.length) return [];
+  const rows = await all(`${orderSelect} WHERE o.id IN (${ids.map(() => '?').join(',')}) ORDER BY o.id DESC`, ...ids);
+  const orders = await toOrders(rows, viewer);
+  const stats = new Map<number, number | null>();
+  for (const order of orders) {
+    const personal = (!viewer.accountMode || viewer.accountMode === 'personal') && order.customerId === viewer.id;
+    const captain = (!viewer.accountMode || viewer.accountMode === 'captain') && order.driverId === viewer.id;
+    if (order.driverId && (viewer.role === 'admin' || personal || captain)) {
+      if (!stats.has(order.driverId)) stats.set(order.driverId, (await driverStats(order.driverId)).rating);
+      order.driverRating = stats.get(order.driverId) ?? null;
+    }
+  }
+  return orders;
+};
 const shop = registerShop(route, { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
-  enabled: () => enabledServices.includes('shop'), queuePush, getOrder, adminIds,
+  enabled: () => enabledServices.includes('shop'), queuePush, getOrder, getOrders: getShopOrdersBatch, adminIds,
   dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0, flushPush, journal: postShopJournal,
   driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes });
@@ -4431,7 +4487,8 @@ registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, 
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: id => dispatch.hasOpenOffer(id), guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
   permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
-  modeRefusal: accountModes ? profileAssignmentRefusal : undefined, eligibility, measured: () => measuredCapability(persistence) });
+  modeRefusal: profileAssignmentRefusal, orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
+  profileSwitching: accountModes, eligibility, measured: () => measuredCapability(persistence) });
 
 route('GET', '/api/driver/cash', async ({ user, query }) => {
   need(user, 'driver');
@@ -5217,13 +5274,18 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     if (req.method === 'GET' && serveWeb(url.pathname, req, res)) return;
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');
-    if (!match.isPublic && !(await authenticate(req))) fail(401, 'unauthorized');
+    const hasBody = req.method === 'POST' || req.method === 'PATCH';
+    let user = !match.isPublic ? (await authenticate(req)) ?? fail(401, 'unauthorized') : null;
     // Count the address before reading a body: a flood of large sign-in bodies is refused before it is buffered.
     const perAddress = publicAuthLimits[url.pathname];
     if (perAddress) (await limit(identityKey(url.pathname, clientAddress(req)), perAddress, 10 * 60_000));
-    const body = req.method === 'POST' || req.method === 'PATCH' ? await readBody(req) : {};
-    let user = (await authenticate(req)); // a slow body cannot retain authority revoked while it was uploading
-    if (!match.isPublic && !user) fail(401, 'unauthorized');
+    const body = hasBody ? await readBody(req) : {};
+    if (hasBody) {
+      user = await authenticate(req); // a slow body cannot retain authority revoked while it was uploading
+      if (!match.isPublic && !user) fail(401, 'unauthorized');
+    } else if (match.isPublic && bearer(req)) {
+      user = await authenticate(req);
+    }
 
     const invoke = async () => {
       const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(url.pathname);

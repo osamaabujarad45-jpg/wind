@@ -172,7 +172,7 @@ export function initializeSqliteModeSwitching(db: DatabaseSync, shopsEnabled: bo
       BEGIN DELETE FROM order_offers WHERE driver_id = OLD.user_id; ${recordEnd} END;
       DROP TRIGGER IF EXISTS captain_session_demoted;
       CREATE TRIGGER captain_session_demoted AFTER UPDATE OF active_mode ON sessions
-      WHEN OLD.active_mode = 'captain' AND NEW.active_mode = 'personal'
+      WHEN OLD.active_mode = 'captain' AND (NEW.active_mode IS NULL OR NEW.active_mode <> 'captain')
       BEGIN DELETE FROM order_offers WHERE driver_id = OLD.user_id; ${recordEnd} END;`);
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }

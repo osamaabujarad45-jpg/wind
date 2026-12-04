@@ -38,11 +38,23 @@ export default function MerchantOrder() {
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
+  const liveIds = new Set(live.map(l => l.id));
+  const prunePacking = (bags: { sealed: boolean; lineIds: number[] }[], valid: Set<number>) =>
+    bags.map(p => ({ sealed: p.sealed, lineIds: p.sealed ? [] : p.lineIds.filter(lineId => valid.has(lineId)) }));
+  const cleanPacking = prunePacking(packing, liveIds);
   function act(key: string, path: string, body: object = {}) {
     if (busy) return;
     return once(async () => {
       setBusy(key); setFailure(null);
-      try { setData(await api<Order>(path, body)); setEditing(null); setGrams(''); setSubstitute(''); }
+      try {
+        const updated = await api<Order>(path, body);
+        setData(updated);
+        if (updated.shop) {
+          const valid = new Set(updated.shop.lines.filter(l => !l.removed).map(l => l.id));
+          setPacking(prev => prunePacking(prev, valid));
+        }
+        setEditing(null); setGrams(''); setSubstitute('');
+      }
       catch (e) { setFailure({ action: key, message: err(e) }); }
       finally { setBusy(''); }
     });
@@ -50,7 +62,7 @@ export default function MerchantOrder() {
   const code = `W-${String(order.id).padStart(5, '0')}`;
   const name = (l: Pick<ShopLine, 'nameAr' | 'nameEn'>) => language === 'ar' ? l.nameAr : l.nameEn;
   const missingWeight = live.filter(l => l.byWeight && l.finalAgorot == null);
-  const packingOk = packing.length > 0 && (packing.some(p => p.sealed) || live.every(l => packing.some(p => !p.sealed && p.lineIds.includes(l.id))));
+  const packingOk = cleanPacking.length > 0 && (cleanPacking.some(p => p.sealed) || live.every(l => cleanPacking.some(p => !p.sealed && p.lineIds.includes(l.id))));
   const readyReason = s.change ? c.err_change_pending : missingWeight.length ? fill(c.merchantWeighFirst, { items: missingWeight.map(name).join('، ') }) : !packingOk ? c.err_packing_required : '';
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
     : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
@@ -136,7 +148,13 @@ export default function MerchantOrder() {
               items={(catalogue.data?.items ?? []).filter(i => i.available && i.id !== l.itemId).map(i => ({ key: String(i.id), label: `${isolate(name(i))} ${money(i.priceAgorot / 100)}` }))} />
             {!!catalogue.error && <><ErrorText>{err(catalogue.error)}</ErrorText><Button title={c.retry} variant="ghost" onPress={catalogue.reload} /></>}
             <Button title={l.policy === 'ask_first' ? c.merchantAskCustomer : c.merchantSubstituteSave} size="sm" variant="outline" disabled={!substitute} loading={busy === `s${l.id}`}
-              onPress={() => act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute) })} />
+              onPress={() => {
+                const chosen = (catalogue.data?.items ?? []).find(i => i.id === Number(substitute));
+                const qtyMilli = chosen
+                  ? (chosen.byWeight ? Math.min(50_000, Math.max(50, l.qtyMilli)) : Math.min(99_000, Math.max(1000, Math.round(l.qtyMilli / 1000) * 1000)))
+                  : undefined;
+                act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, qtyMilli === undefined ? { substituteItemId: Number(substitute) } : { substituteItemId: Number(substitute), qtyMilli });
+              }} />
             <ErrorText>{lineFailure(`s${l.id}`)}</ErrorText>
           </>}
           <Button title={c.merchantRemoveLine} size="sm" variant="danger" loading={busy === `r${l.id}`}
@@ -149,21 +167,21 @@ export default function MerchantOrder() {
     {s.state === 'preparing' && <View style={{ marginBottom: 20 }}>
       <Section title={c.merchantPacking} />
       <Txt variant="caption">{c.merchantPackingHint}</Txt>
-      {packing.map((p, i) => <View key={i} style={{ marginTop: 8 }}>
+      {cleanPacking.map((p, i) => <View key={i} style={{ marginTop: 8 }}>
         <Choices label={fill(c.merchantPackageN, { n: i + 1 })} value={p.sealed ? 'sealed' : 'open'}
-          onChange={k => setPacking(packing.map((x, j) => j === i ? { sealed: k === 'sealed', lineIds: k === 'sealed' ? [] : x.lineIds } : x))}
+          onChange={k => setPacking(cleanPacking.map((x, j) => j === i ? { sealed: k === 'sealed', lineIds: k === 'sealed' ? [] : x.lineIds } : x))}
           items={[{ key: 'sealed', label: fill(c.merchantSealed, { n: i + 1 }) }, { key: 'open', label: fill(c.merchantOpenBag, { n: i + 1 }) }]} />
         {!p.sealed && live.map(l => <Check key={l.id} label={isolate(name(l))} checked={p.lineIds.includes(l.id)}
-          onChange={checked => setPacking(packing.map((x, j) => j === i ? { ...x, lineIds: checked ? [...x.lineIds, l.id] : x.lineIds.filter(y => y !== l.id) } : x))} />)}
+          onChange={checked => setPacking(cleanPacking.map((x, j) => j === i ? { ...x, lineIds: checked ? [...x.lineIds, l.id] : x.lineIds.filter(y => y !== l.id) } : x))} />)}
       </View>)}
       <Row style={{ marginTop: 8, flexWrap: 'wrap' }}>
-        <Button title={c.merchantAddPackage} size="sm" variant="outline" onPress={() => setPacking([...packing, { sealed: true, lineIds: [] }])} />
-        {packing.length > 1 && <Button title={c.merchantRemovePackage} size="sm" variant="ghost" onPress={() => setPacking(packing.slice(0, -1))} />}
+        <Button title={c.merchantAddPackage} size="sm" variant="outline" onPress={() => setPacking([...cleanPacking, { sealed: true, lineIds: [] }])} />
+        {cleanPacking.length > 1 && <Button title={c.merchantRemovePackage} size="sm" variant="ghost" onPress={() => setPacking(cleanPacking.slice(0, -1))} />}
       </Row>
       <View style={{ marginTop: 12 }}>
         <ErrorText>{actionError}</ErrorText>
         <Button title={c.merchantReady} icon="bag-check-outline" loading={busy === 'ready'} disabled={!!readyReason || !!busy} reason={readyReason || undefined}
-          onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: packing })} />
+          onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: cleanPacking })} />
       </View>
     </View>}
     {!(requested || requestFailure) && <View style={{ marginBottom: 16 }}><ShopLines order={order} totalsOnly /></View>}

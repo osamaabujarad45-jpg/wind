@@ -223,7 +223,8 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
       // The same reply sent twice at once replays; otherwise the person opened a new conversation in the meantime.
       return (await replay()) ?? fail(409, 'already_open');
     }
-    await deps.queuePush([t.user_id as number], 'support_reply', t.order_id ?? 0, '/support');
+    // Support inbox is account-wide at /support: never pass t.order_id here, or cross-profile / shop-linked order filters drop or misroute the reply.
+    await deps.queuePush([t.user_id as number], 'support_reply', 0, '/support');
     return reread(user, t.id as number);
   });
 

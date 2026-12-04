@@ -18,6 +18,8 @@ export const NONESSENTIAL_KINDS = ['job', 'offer', 'message', 'released', 'appro
 /** Kinds that wake the phone at high urgency; every sender reads this one list. */
 export const URGENT_KINDS = ['job', 'message', 'offer', 'offer_accepted', 'on_hold', 'returning', 'decided', 'attention', 'safety',
   'destination_request', 'destination_accepted', 'destination_declined', 'admin_assigned', 'admin_unassigned', 'merchant_order', 'shop_consent'];
+/** Urgency belongs to the source event kind, even if cross-profile privacy rewrites the delivered kind to a neutral profile_update. */
+export const isUrgentPushKind = (kind: string) => URGENT_KINDS.includes(kind);
 export type NativePrefs = { nonessentialMuted: boolean; mutedKinds: string[]; quietHours: { startMinute: number; endMinute: number; utcOffsetMinutes: number } | null };
 export const defaultPrefs = (): NativePrefs => ({ nonessentialMuted: false, mutedKinds: [], quietHours: null });
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
