@@ -256,14 +256,16 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   calls.length = 0; ctx.still = () => false; padding = { top: 60, bottom: 240, left: 0, right: 0 };
   ctx.startPadEase(); calls.length = 0;
   fire('moveend');
-  assert.equal(calls.length, 0, 'the stop itself decides nothing');
+  assert.deepEqual(calls, [['pin', { top: 60, bottom: 240, left: 0, right: 0 }, false]],
+    'the stop moves no camera: it only stops the drawn pin where the map stopped (its CSS ease would run on, then jump back)');
   flush();
   assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'an interrupted padding ease is finished a frame later');
   // An animated camera move stops it: that move's own moveend re-pads.
   calls.length = 0; padding = { top: 60, bottom: 240, left: 0, right: 0 };
   ctx.startPadEase(); calls.length = 0;
   fire('moveend'); moving = true; flush();
-  assert.equal(calls.length, 0, 'no second ease starts inside a running camera move');
+  assert.deepEqual(calls, [['pin', { top: 60, bottom: 240, left: 0, right: 0 }, false]],
+    'the stop only stops the drawn pin: no second ease starts inside a running camera move');
   moving = false; fire('moveend'); flush();
   assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the move that interrupted it re-pads when it ends');
   const release = type => (listeners[type] ?? []).forEach(fn => fn({}));
@@ -273,9 +275,9 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   calls.length = 0; padding = { ...stopped };
   ctx.startPadEase(); calls.length = 0;
   pressed = true; fire('moveend'); flush();
-  assert.deepEqual(calls, [], 'nothing eases in the frame before the first move: the landing drag survives');
+  assert.deepEqual(calls, [['pin', stopped, false]], 'the drawn pin stops with the map at the touch, and nothing eases before the first move: the landing drag survives');
   fire('movestart', { originalEvent: {} });
-  assert.deepEqual(calls, [['pin', stopped, false]], 'the first move stops the pin with the map');
+  assert.deepEqual(calls, [['pin', stopped, false]], 'the first move finds the pin already stopped: no jump');
   for (let i = 0; i < 5; i++) fire('move');
   assert.equal(calls.filter(c => c[0] === 'ease').length, 0, 'dragging never re-eases the padding');
   pressed = false; release('touchend'); fire('moveend'); flush();
@@ -286,10 +288,13 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
     calls.length = 0; padding = { ...stopped };
     ctx.startPadEase(); calls.length = 0;
     pressed = true; fire('moveend'); flush();
-    assert.deepEqual(calls, [], `a held press (${type}) keeps the padding where the ease stopped`);
+    assert.deepEqual(calls, [['pin', stopped, false]], `a held press (${type}) keeps the padding, and the pin, where the ease stopped`);
     pressed = false; release(type); flush();
     assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], `its release (${type}) finishes the padding`);
   }
+  // The last release's padding ease arrives: a finished ease already matches, so its moveend touches nothing.
+  calls.length = 0; padding = { ...want }; fire('moveend'); flush();
+  assert.deepEqual(calls, [], 'a padding ease that finishes leaves the pin alone');
   // A camera move carries pending insets (padLater) and a finger lands on it: the stop's moveend eases nothing under the finger.
   calls.length = 0; padding = { ...stopped };
   ctx.later(); pressed = true; fire('moveend');
