@@ -29,7 +29,7 @@ export default function MerchantHome() {
   const orders = inbox.data?.orders;
   const [filter, setFilter] = useState<MerchantFilter>('all');
   const [saved, setSaved] = useState<MerchantSnapshot | null>(null);
-  const actorId = me?.user.id, merchantId = merchant?.id;
+  const actorId = me?.user?.id, merchantId = merchant?.id;
   // The shop's own orders are kept encrypted for this session, so a lost connection mid-preparation still shows the counter.
   useEffect(() => {
     if (actorId !== undefined && merchantId !== undefined && orders) void cacheMerchantOrders(actorId, merchantId, orders);
@@ -93,7 +93,7 @@ export default function MerchantHome() {
     {!!inbox.error && inbox.data && <ErrorText>{err(inbox.error)}</ErrorText>}
     {inbox.data && <FilterChips label={c.merchantInbox} value={filter} onChange={setFilter}
       items={merchantFilters.map(key => ({ key, label: `${c[`merchantFilter_${key}`]} ${counts[key]}` }))} />}
-    {!inbox.data ? (offline && saved?.orders.length ? <SavedOrders rows={saved.orders} onRetry={inbox.reload} /> : <Loading failed={!!inbox.error} onRetry={inbox.reload} />)
+    {!inbox.data ? (offline && saved && actorId !== undefined && merchantId !== undefined && saved.actorId === actorId && saved.merchantId === merchantId && saved.orders.length ? <SavedOrders rows={saved.orders} onRetry={inbox.reload} /> : <Loading failed={!!inbox.error} onRetry={inbox.reload} />)
       : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
       : shown.map(order => <InboxRow key={order.id} order={order} />)}
     {!shopProfile && <>

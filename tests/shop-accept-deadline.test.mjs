@@ -48,11 +48,12 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
     announcements: { announce: text => notices.push(text) },
     'native-push': { registerNativePush() {} },
     'merchant-settings': { useMerchantStatement: () => ({}), merchantStatus: () => '' },
+    'merchant-offline': { cacheMerchantOrders: async () => {}, savedMerchantOrders: async () => null },
     parts: { useFormat: () => ({}) },
     api: { api: send, apiSessionRevision: () => 1, useApi: path => ({ data: path === '/merchant' ? { merchant: { name: 'Shop', status: 'active' } }
       : path === '/merchant/orders' ? { orders: feed } : path.startsWith('/orders/') ? order : undefined }) },
   };
-  const files = { 'shop-ui': 'src/shop-ui.tsx', 'use-once': 'src/use-once.ts' };
+  const files = { 'shop-ui': 'src/shop-ui.tsx', 'use-once': 'src/use-once.ts', 'merchant-orders': 'src/merchant-orders.ts' };
   const add = (run, delay, repeat) => { timers.set(++id, { run, at: now + delay, repeat }); return id; };
   function load(path) {
     if (modules.has(path)) return modules.get(path);
