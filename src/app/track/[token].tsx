@@ -11,12 +11,13 @@ import type { JourneyEta } from '../../journey-contracts';
 import { etaRange, fromDriver } from '../../map-math';
 import { city, isolate, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
 import { EtaLine, RouteLine, statusText } from '../../parts';
+import { shopStepOpen, trackShopKey, type TrackShopState } from '../../track-shop';
 import RouteMap from '../../route-map';
 import { BoundedFooter, Button, Empty, ErrorText, fill, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 
 type Tracking = { orderCode: string; status: OrderStatus; service: Service; pickupCity: CityId; dropoffCity: CityId; updatedAt: number; scheduledFor?: number | null;
-  driverTrackingEnded?: true;
+  driverTrackingEnded?: true; shopState?: TrackShopState;
   driver: { firstName: string; vehicle: Vehicle | null; ref: string } | null;
   driverLocation: { latitude: number; longitude: number; updatedAt: number; ageSeconds?: number; heading?: number | null } | null };
 
@@ -97,6 +98,7 @@ export default function TrackScreen() {
       </Row>
       {showEta && <EtaLine eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)}
         now={now} slow={delayed} toPickup={toPickup} />}
+      {data.shopState && shopStepOpen(data.status) && <Txt variant="label">{c[trackShopKey(data.shopState)]}</Txt>}
       {showEta && delayed && <Txt variant="caption" style={{ color: palette.warn }}>{c.trackDelayed}</Txt>}
     </View>
     <View style={styles.map}>

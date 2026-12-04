@@ -3,6 +3,8 @@ import { router } from 'expo-router';
 import { View } from 'react-native';
 import { ApiError, api, useApi } from '../../api';
 import { serverNow } from '../../api-clock';
+import { cacheMerchantOrders, savedMerchantOrders } from '../../merchant-offline';
+import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
 import { MerchantControls, MerchantHours, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, shopCategories, type CityId, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
@@ -10,7 +12,7 @@ import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
 import { shopAcceptDeadline, shopAcceptable, useCountdown } from '../../shop-ui';
-import { Badge, Button, Choices, Empty, ErrorText, Field, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { Badge, Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 
 export default function MerchantHome() {
@@ -25,6 +27,20 @@ export default function MerchantHome() {
   const inbox = useApi<{ merchant: Merchant; orders: Order[] }>(working ? '/merchant/orders' : null, 10_000);
   const statement = useMerchantStatement(working && !shopProfile);
   const orders = inbox.data?.orders;
+  const [filter, setFilter] = useState<MerchantFilter>('all');
+  const [saved, setSaved] = useState<MerchantSnapshot | null>(null);
+  const actorId = me?.user?.id, merchantId = merchant?.id;
+  // The shop's own orders are kept encrypted for this session, so a lost connection mid-preparation still shows the counter.
+  useEffect(() => {
+    if (actorId !== undefined && merchantId !== undefined && orders) void cacheMerchantOrders(actorId, merchantId, orders);
+  }, [actorId, merchantId, orders]);
+  const offline = !!inbox.error && !orders;
+  useEffect(() => {
+    if (!offline || actorId === undefined || merchantId === undefined) return;
+    let current = true;
+    void savedMerchantOrders(actorId, merchantId).then(snapshot => { if (current) setSaved(snapshot); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [offline, actorId, merchantId]);
   const [now, setNow] = useState(serverNow);
   useLayoutEffect(() => {
     const deadlines = orders?.map(order => {
@@ -53,6 +69,8 @@ export default function MerchantHome() {
   const open = (orders ?? []).filter(isOpen);
   const fresh = open.filter(order => shopAcceptable(order, now));
   const ordered = [...fresh, ...open.filter(order => !fresh.includes(order)), ...(orders ?? []).filter(order => !isOpen(order))];
+  const counts = bucketCounts(ordered);
+  const shown = filterOrders(ordered, filter);
   const freshLabel = fresh.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: fresh.length });
 
   const footer = fresh.length > 0
@@ -73,9 +91,11 @@ export default function MerchantHome() {
       <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label">{open.length}</Txt>
     </Row>}
     {!!inbox.error && inbox.data && <ErrorText>{err(inbox.error)}</ErrorText>}
-    {!inbox.data ? <Loading failed={!!inbox.error} onRetry={inbox.reload} />
-      : ordered.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
-      : ordered.map(order => <InboxRow key={order.id} order={order} />)}
+    {inbox.data && <FilterChips label={c.merchantInbox} value={filter} onChange={setFilter}
+      items={merchantFilters.map(key => ({ key, label: `${c[`merchantFilter_${key}`]} ${counts[key]}` }))} />}
+    {!inbox.data ? (offline && saved && actorId !== undefined && merchantId !== undefined && saved.actorId === actorId && saved.merchantId === merchantId && saved.orders.length ? <SavedOrders rows={saved.orders} onRetry={inbox.reload} /> : <Loading failed={!!inbox.error} onRetry={inbox.reload} />)
+      : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
+      : shown.map(order => <InboxRow key={order.id} order={order} />)}
     {!shopProfile && <>
       <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: 16, marginBottom: 20 }}>
         <ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} />
@@ -85,6 +105,24 @@ export default function MerchantHome() {
       <MerchantStatement {...statement} />
     </>}
   </Screen>;
+}
+
+/** The last orders saved on this phone while the connection is down: what is on the counter, and the code a captain will ask for. */
+function SavedOrders({ rows, onRetry }: { rows: MerchantSnapshot['orders']; onRetry: () => void }) {
+  const { palette } = useTheme();
+  const { c, money } = useCopy();
+  return <View>
+    <Txt variant="label" style={{ marginBottom: 8 }}>{c.merchantOffline}</Txt>
+    {rows.map(row => <View key={row.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 12, gap: 4 }}>
+      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Txt variant="title">{ltr(`W-${String(row.id).padStart(5, '0')}`)}</Txt>
+        <Txt variant="label">{c[`merchantFilter_${row.bucket}`]}</Txt>
+      </Row>
+      <Txt variant="caption">{fill(c.merchantLines, { n: row.lines, r: money(row.goodsAgorot / 100) })}</Txt>
+      {!!row.pickupCode && <Txt variant="label">{`${c.shopPickupCode}: ${ltr(row.pickupCode)}`}</Txt>}
+    </View>)}
+    <Button title={c.retry} variant="ghost" icon="refresh-outline" onPress={onRetry} />
+  </View>;
 }
 
 function InboxRow({ order }: { order: Order }) {

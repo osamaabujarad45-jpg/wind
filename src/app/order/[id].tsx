@@ -13,6 +13,7 @@ import { storage } from '../../storage';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
 import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason } from '../../model';
+import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
@@ -374,6 +375,19 @@ function OrderDetail({ me }: { me: Me | null }) {
   const canExtend = isWaiting && isCustomer && order.ride?.graceExtended === false && order.recovery?.assignmentEpoch != null && waitingLeft > 0;
   const repeat = canOrderAgain(order, role) ? <Button title={c.orderAgain} icon="refresh-outline"
     onPress={() => router.push({ pathname: '/book', params: { again: String(order.id) } })} /> : undefined;
+  // The handover code goes only into a message the customer sends on purpose, while the order is live; /track never shows it.
+  const codeToShare = isCustomer && live && !order.safetyHold && !['returning', 'on_hold'].includes(order.status) ? shareableCode(order.service, order.handoverCode) : null;
+  const shareOrder = async (key: 'share' | 'share-wa' | 'share-code', withCode: boolean, phone: string | null) => {
+    if (acting.current) return; // a second tap before the re-render would mint and share twice
+    acting.current = true; setBusy(key); setActionError('');
+    try {
+      const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
+      if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); setData({ ...order, sharing: true }); }
+      // WhatsApp first (+970/+972 alike); when it cannot open, the system share sheet takes the same text. The link stays visible to copy.
+      await sendToRecipient(phone, shareMessage(c, order.service, url, withCode ? codeToShare : null),
+        { open: link => Linking.openURL(link), share: message => Share.share({ message }).catch(() => undefined) });
+    } catch (e) { setActionError(err(e)); } finally { acting.current = false; setBusy(null); }
+  };
   const toDropoffForMaps = order.status === 'in_transit' || order.status === 'on_hold';
   const mapPoint = toDropoffForMaps ? order.dropoffPoint : order.pickupPoint;
   const navigate = () => openMaps(mapPoint ?? null, (toDropoffForMaps ? to : from)[language],
@@ -711,25 +725,11 @@ function OrderDetail({ me }: { me: Me | null }) {
         <Txt variant="caption">{c.shareHint}</Txt>
         {sharedUrl?.id === id && <Txt variant="caption" selectable>{sharedUrl.url}</Txt>}
         {live && <Button title={c.shareTracking} icon="share-social-outline" variant="outline" loading={busy === 'share'} disabled={!!busy} reason={c.wait_busy}
-          onPress={async () => {
-            if (acting.current) return; // a second tap before the re-render would mint and share twice
-            acting.current = true; setBusy('share'); setActionError('');
-            try {
-              const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
-              if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); setData({ ...order, sharing: true }); }
-              await Share.share({ message: fill(c.shareMessage, { url }) }).catch(() => undefined); // the link stays visible to copy
-            } catch (e) { setActionError(err(e)); } finally { acting.current = false; setBusy(null); }
-          }} />}
-        {live && !!order.recipientPhone && <Button title={c.shareRecipient} icon="logo-whatsapp" variant="ghost" loading={busy === 'share-wa'} disabled={!!busy} reason={c.wait_busy}
-          onPress={async () => { // the recipient gets the live link on WhatsApp, no SMS provider (SPEC-parcel-recipient.md)
-            if (acting.current) return;
-            acting.current = true; setBusy('share-wa'); setActionError('');
-            try {
-              const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
-              if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); setData({ ...order, sharing: true }); }
-              await Linking.openURL(`https://wa.me/970${order.recipientPhone!.slice(1)}?text=${encodeURIComponent(fill(c.shareMessage, { url }))}`);
-            } catch (e) { setActionError(err(e)); } finally { acting.current = false; setBusy(null); }
-          }} />}
+          onPress={() => shareOrder('share', false, null)} />}
+        {live && !!order.recipientPhone && <Button title={codeToShare ? c.shareWithCode : c.shareRecipient} icon="logo-whatsapp" variant="ghost" loading={busy === 'share-wa'} disabled={!!busy} reason={c.wait_busy}
+          onPress={() => shareOrder('share-wa', true, order.recipientPhone ?? null)} />}{/* the recipient gets the live link on WhatsApp, no SMS provider (SPEC-parcel-recipient.md) */}
+        {live && !order.recipientPhone && !!codeToShare && <Button title={c.shareWithCode} icon="share-social-outline" variant="ghost" loading={busy === 'share-code'} disabled={!!busy}
+          onPress={() => shareOrder('share-code', true, null)} />}
         {order.sharing && <Button title={c.stopSharing} variant="ghost" size="sm" loading={busy === 'unshare'}
           onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); setData({ ...order, sharing: false }); })} />}
         </View>
