@@ -117,11 +117,11 @@ function load(file, modules, extra = {}) {
     './map-host-state': state, './scene-map': { SceneMapView: 'SceneMapView' }, ...themeModules('./'),
   }, { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].fn = () => {}; } });
   let tree;
-  const render = () => { tree = h.run(() => host.MapHostProvider({ children: 'screens' })); };
+  const render = () => { tree = h.run(() => host.MapHostProvider({ children: 'screens', enabled: true })); };
   const map = () => tree.props.children[0]?.props.children;
   render();
   const hub = state.currentMapHost();
-  assert.ok(hub && state.mapHostActive(), 'Android registers the host while rendering, before the screens run their effects');
+  assert.ok(hub && state.mapHostActive(), 'an enabled host registers while rendering, before the screens run their effects');
   assert.ok(!tree.props.children[0], 'no page until a screen asks for one');
   let homeReady = 0, bookReady = 0, orderReady = 0;
   hub.claim(1, { mode: 'browse', label: 'Home', onReady: () => homeReady++ }); render();
@@ -145,6 +145,21 @@ function load(file, modules, extra = {}) {
   assert.equal(tree.props.children[0].props.pointerEvents, 'box-none', 'a returning screen gets the live page back, no reboot');
   h.unmount();
   assert.equal(state.currentMapHost(), null, 'unmounting the provider unregisters it');
+}
+
+// 3a. The host stays off on Android by default: a screen above it took every touch, so the map could not be dragged (A53).
+{
+  const h = hooks(), state = load('map-host-state.ts', {});
+  const host = load('map-host.tsx', {
+    react: h.react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+    'react-native': { Platform: { OS: 'android' }, StyleSheet: { create: s => s, absoluteFill: { position: 'absolute' } }, View: 'View' },
+    './map-host-state': state, './scene-map': { SceneMapView: 'SceneMapView' }, ...themeModules('./'),
+  });
+  assert.equal(host.mapHostSupported(), false, 'Android keeps one map per screen');
+  const tree = h.run(() => host.MapHostProvider({ children: 'screens' }));
+  assert.equal(state.currentMapHost(), null, 'nothing registers, so every SceneMap boots its own page');
+  assert.ok(!state.mapHostActive() && !tree.props.children[0], 'no hidden page sits under the screens');
+  h.unmount();
 }
 
 // 4. SceneMap uses the host only for a full-screen shared map; the coordinate remount key is gone for the baseline renderer.
@@ -313,7 +328,7 @@ function hostHarness() {
   }, { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].fn = () => {}; } });
   let tree;
   const out = { hub: null, timers, host,
-    render() { tree = h.run(() => host.MapHostProvider({ children: 'screens' })); return out; },
+    render() { tree = h.run(() => host.MapHostProvider({ children: 'screens', enabled: true })); return out; },
     layer: () => tree.props.children[0], map: () => tree.props.children[0]?.props.children, unmount: () => h.unmount() };
   out.render(); out.hub = state.currentMapHost();
   return out;
