@@ -168,7 +168,7 @@ test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart,
     assert.equal(cartMod.useCart(), null);
     assert.equal(store.has(cartMod.shopCartKey(101)), false, 'sign-out removes user 101 stored cart');
     assert.equal(store.has(cartMod.shopCartKey(202)), true, 'sign-out leaves other user storage untouched');
-    // Calling sign-out clear with an explicit userId also clears that user when the active scope is signed_out / legacy.
+    // Calling sign-out clear with an explicit userId also clears that user while the active scope is signed_out.
     await cartMod.clearShopCartForSignOut(202);
     assert.equal(store.has(cartMod.shopCartKey(202)), false, 'explicit userId clears user 202 cart even without opening shop');
     // Explicit userId sign-out must NOT delete another active user's cart if that user already signed in.
