@@ -1209,7 +1209,7 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8 },
+  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8, zIndex: 2 },
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   topPill: { flexShrink: 1, backgroundColor: palette.card, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 6 },
   topActions: { alignItems: 'center', gap: 8 },

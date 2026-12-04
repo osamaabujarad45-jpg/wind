@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15512,
+    "copyWords": 15411,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -225,14 +225,19 @@
       "words": 72,
       "reasons": 0
     },
+    "src/app/tour.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
     "src/app/track/[token].tsx": {
       "explanations": 3,
       "words": 57,
       "reasons": 0
     },
     "src/app/welcome.tsx": {
-      "explanations": 1,
-      "words": 25,
+      "explanations": 0,
+      "words": 0,
       "reasons": 0
     },
     "src/captain-disclosure.tsx": {
@@ -291,6 +296,11 @@
       "reasons": 0
     },
     "src/google-map.web.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
+    "src/guide-coach.tsx": {
       "explanations": 0,
       "words": 0,
       "reasons": 0
@@ -426,6 +436,11 @@
       "reasons": 0
     },
     "src/ui.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
+    "src/welcome-carousel.tsx": {
       "explanations": 0,
       "words": 0,
       "reasons": 0

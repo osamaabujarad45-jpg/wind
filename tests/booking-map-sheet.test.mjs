@@ -306,5 +306,26 @@ check('DOT-R5: a sheet that mounts open still reports a footer measured after it
   assert.equal(peeks.at(-1), 48 + 120 + 80, 'the footer measured later still reaches the map');
 });
 
+check('an open portrait sheet dims the map behind it, a tap there collapses it, and the sheet has a 1px rim', () => {
+  const view = renderer('map-sheet.tsx', false, { width: 390, height: 640 });
+  const changes = [];
+  const props = { header: 'summary', footer: 'action', children: 'form', open: false, onOpenChange: value => changes.push(value), onPeek() {} };
+  const dim = tree => find(tree, node => node.props?.testID === 'map-sheet-dim');
+  let tree = view.render(view.exports.MapSheet, props);
+  assert.equal(dim(tree), null, 'a closed sheet leaves the map undimmed');
+  const sheet = flatten(find(tree, node => node.type === 'Animated.View').props.style);
+  assert.equal(sheet.borderTopWidth, 1);
+  assert.equal(sheet.borderTopColor, 'rgba(255,255,255,0.72)', 'the Day rim is a translucent highlight');
+  tree = view.render(view.exports.MapSheet, { ...props, open: true });
+  const scrim = dim(tree);
+  assert.equal(flatten(scrim.props.style).backgroundColor, 'rgba(14,31,25,0.18)');
+  assert.equal(scrim.props.accessible, false, 'the grip names the collapse; the dim stays out of the accessibility tree');
+  assert.equal(scrim.props.importantForAccessibility, 'no-hide-descendants');
+  scrim.props.onPress();
+  assert.deepEqual(changes, [false]);
+  const side = renderer('map-sheet.tsx', false, { width: 800, height: 360 });
+  assert.equal(dim(side.render(side.exports.MapSheet, { ...props, open: true })), null, 'a side sheet leaves the map beside it undimmed');
+});
+
 if (failures.length) throw new Error(`${failures.length} booking map-sheet regression(s): ${failures.join(', ')}`);
 console.log('Booking map-sheet regressions passed');

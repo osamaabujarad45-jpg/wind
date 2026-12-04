@@ -143,9 +143,20 @@ export type Palette = { [K in keyof typeof palettes.day]: string };
 
 // Cards lift with a soft shadow by day; a shadow is invisible on the Night ground, so there a 1 px edge (a spread shadow, which
 // takes no layout room) carries the card instead.
+// `float` lifts what floats over the map (44 px controls, coach pills): a tighter contact shadow under a wide soft one by day,
+// and at night the same 1 px edge as a card plus a deep shadow that still reads on the dark map.
 export const shadows = {
-  day: { card: '0px 1px 2px rgba(14,31,25,0.06), 0px 4px 14px rgba(14,31,25,0.06)', sheet: '0px -2px 16px rgba(14,31,25,0.16)' },
-  night: { card: `0px 0px 0px 1px ${colors.night.cardEdge}`, sheet: `0px -1px 0px 0px ${colors.night.line}, 0px -2px 16px rgba(0,0,0,0.5)` },
+  day: { card: '0px 1px 2px rgba(14,31,25,0.06), 0px 4px 14px rgba(14,31,25,0.06)', sheet: '0px -2px 16px rgba(14,31,25,0.16)',
+    float: '0px 1px 3px rgba(14,31,25,0.12), 0px 8px 24px rgba(14,31,25,0.14)' },
+  night: { card: `0px 0px 0px 1px ${colors.night.cardEdge}`, sheet: `0px -1px 0px 0px ${colors.night.line}, 0px -2px 16px rgba(0,0,0,0.5)`,
+    float: `0px 0px 0px 1px ${colors.night.line}, 0px 8px 24px rgba(0,0,0,0.55)` },
+} as const;
+
+// An open map sheet sits a layer above the map: a 1 px rim catches the light on its top edge, and the map behind it dims a
+// little (design system 3, COMPONENTS §4: tapping the dim collapses the sheet). The dim is the same ink wash in both themes.
+export const sheetDepth = {
+  dim: 'rgba(14,31,25,0.18)',
+  rim: { day: 'rgba(255,255,255,0.72)', night: colors.night.line },
 } as const;
 
 // ---------- scales ----------

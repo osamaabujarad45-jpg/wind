@@ -10,6 +10,7 @@ import { shopAddressForOrder } from '../src/personal-services.ts';
 function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}, orders = [] } = {}) {
   const modules = new Map(), effects = [], pushes = [], saved = new Map(Object.entries(initial));
   let state = [], cursor = 0, continued = 0;
+  const languages = [];
   let writeGate;
   const element = (type, props) => ({ type, props });
   const passthrough = new Proxy({}, { get: (_, key) => key });
@@ -29,7 +30,8 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
       useCallback: f => f,
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' }, StyleSheet: { create: x => x, hairlineWidth: 1 }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
+    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' }, StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: {} },
+      PanResponder: { create: config => ({ panHandlers: {}, config }) }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: () => {} },
     'react-native-safe-area-context': passthrough,
     '@expo/vector-icons': passthrough,
@@ -39,7 +41,9 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
     'src/theme-context.tsx': { useTheme: () => ({ palette: {} }), themedStyles: make => () => make({}, {}) },
     'src/parts.tsx': { OrderRow: 'OrderRow', ServiceIcon: 'ServiceIcon', useOrders: () => ({ data: orders }), tripTitle: () => 'Route' },
     'src/api.ts': { useApi: path => ({ data: path === '/orders' ? orders : undefined }) },
-    'src/session.tsx': { useSession: () => ({ me: { user: { id: 1, name: 'Layla' }, settings: {}, capabilities: { enabledServices: enabled } }, language: 'en', finishOnboarding: () => { continued++; } }) },
+    'src/session.tsx': { useSession: () => ({ me: { user: { id: 1, name: 'Layla' }, settings: {}, capabilities: { enabledServices: enabled } }, language: 'en', finishOnboarding: () => { continued++; },
+      setLanguage: language => languages.push(language) }) },
+    'src/install-link.tsx': { InstallLink: 'InstallLink' },
     'src/storage.ts': { storage: {
       get: async key => saved.get(key) ?? null,
       set: async (key, value) => { if (writeGate) await writeGate; saved.set(key, value); },
@@ -69,16 +73,18 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
     return mod.exports;
   }
   return {
-    async render(route) {
+    // `deep` also renders the welcome tour the route returns, so its controls can be selected.
+    async render(route, { deep = false } = {}) {
       const component = load(`src/app/${route}.tsx`).default;
-      cursor = 0; component();
+      const draw = () => { const tree = component(); return deep && typeof tree?.type === 'function' ? tree.type(tree.props) : tree; };
+      cursor = 0; draw();
       for (const effect of effects.splice(0)) effect();
       await new Promise(resolve => setImmediate(resolve));
-      cursor = 0; return component();
+      cursor = 0; return draw();
     },
     remount() { state = []; effects.length = 0; },
     holdWrites() { let release; writeGate = new Promise(resolve => { release = resolve; }); return release; },
-    pushes, get continued() { return continued; },
+    pushes, languages, get continued() { return continued; },
   };
 }
 
@@ -195,16 +201,35 @@ test('Orders hides unavailable filters and keeps orders from disabled services r
   assert.deepEqual(visibleOrderIds(active), [3]);
 });
 
-test('Welcome shows one card and Continue completes onboarding immediately', async () => {
+test('Welcome is the tour: it shows the enabled lines, Get started or Skip completes onboarding', async () => {
   const h = harness({ enabled: ['parcel'] });
-  const tree = await h.render('welcome');
-  assert.equal(nodes(tree).filter(n => n.type === 'Card').length, 1);
+  const text = tree => nodes(tree).map(n => n.props.children).filter(child => typeof child === 'string');
+  const button = (tree, title) => nodes(tree).find(n => n.type === 'Button' && n.props.title === title);
+  let tree = await h.render('welcome', { deep: true });
+  assert.equal(tree.type, 'SafeAreaView', 'the route renders the tour');
+  assert.ok(!nodes(tree).some(n => n.type === 'Card'), 'no card: the scene and the words stand on the ground');
   assert.ok(!nodes(tree).some(n => n.props.accessibilityRole === 'radio'));
   // The switch is named in the language it switches to, and tagged with that language.
-  assert.ok(nodes(tree).some(n => n.props.accessibilityLabel === 'اللغة: العربية' && n.props.accessibilityLanguage === 'ar'));
-  assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children.startsWith('See available services')));
-  nodes(tree).find(n => n.type === 'Button' && n.props.title === 'Continue').props.onPress();
+  const language = nodes(tree).find(n => n.props.accessibilityLabel === 'اللغة: العربية' && n.props.accessibilityLanguage === 'ar');
+  language.props.onPress();
+  assert.deepEqual(h.languages, ['ar']);
+  // Only Send is enabled: no Ride or Shop slide (SRS ONE-13); cash and the live map always close the tour.
+  assert.ok(text(tree).includes('Inter-city parcels'));
+  assert.ok(!text(tree).includes('West Bank rides') && !text(tree).includes('Local shop delivery'));
+  assert.ok(nodes(tree).some(n => n.props.accessibilityLabel === 'Slide 1 of 2'));
+  assert.equal(button(tree, 'Get started'), undefined, 'the finish button waits for the last slide');
+  button(tree, 'Next').props.onPress();
+  tree = await h.render('welcome', { deep: true });
+  assert.ok(text(tree).includes('Pay cash, track live'));
+  assert.ok(nodes(tree).some(n => n.props.accessibilityLabel === 'Slide 2 of 2'));
+  assert.ok(!nodes(tree).some(n => n.props.accessibilityLabel === 'Skip'), 'Skip leaves on the last slide');
+  assert.ok(nodes(tree).some(n => n.type === 'InstallLink'), 'the install link stays on the first launch, at the end');
+  button(tree, 'Get started').props.onPress();
   assert.equal(h.continued, 1);
+
+  const skipper = harness({ enabled: ['parcel'] });
+  nodes(await skipper.render('welcome', { deep: true })).find(n => n.props.accessibilityLabel === 'Skip').props.onPress();
+  assert.equal(skipper.continued, 1, 'Skip on the first slide completes onboarding at once');
 });
 
 test('Nearby places explains its loading, empty and failed states', () => {

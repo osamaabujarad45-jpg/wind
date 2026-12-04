@@ -50,6 +50,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../local-alert': { localAlert() {}, useNewIds() {} },
     '../../session': { useSession: () => ({ me: { user: { id: 7, status: 'active', vehicle, phone: '0599000002' }, plan: 'plus', settings: model.defaultSettings, capabilities: { driverPresence: true } }, refresh: async () => {}, setCaptainOnline: async () => {} }) },
     '../../driver-support-card': { DriverSupportCard: 'DriverSupportCard' },
+    '../../guide-coach': { CaptainOnlineGuide: 'CaptainOnlineGuide' },
     '../../driver-offer-clock': { OfferClock: 'OfferClock' },
     '../../profile-switch': { ProfileButton: 'ProfileButton' },
     '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
