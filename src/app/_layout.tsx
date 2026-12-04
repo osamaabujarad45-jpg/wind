@@ -115,7 +115,8 @@ function Routes() {
   const role = me?.user.role;
   const profile = me?.accountProfile;
   // Each role only has its own screens; landing on another role's route redirects to the first allowed one.
-  // FLOWS D7: Home, Book and a live order share one map page, drawn by the host under the stack; their screens let it show through.
+  // FLOWS D7: where the map host is on, Home, Book and a live order share one page under the stack and let it show through.
+  // It is off everywhere for now (mapHostSupported), so these screens keep their opaque ground and own maps.
   const onMap = mapHostSupported() ? { contentStyle: { backgroundColor: 'transparent' } } : undefined;
   return <NavigationThemed><MapHostProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
     <Stack.Protected guard={!me && !onboarded}>
