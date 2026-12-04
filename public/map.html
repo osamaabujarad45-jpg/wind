@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-JZlwGoTQP1tSOMIfjNt8Mi3iRymJbwIMvMBFu4Qyn+I='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-YoDnJb0Lk1jOD0svSK+hdz3QcORtRFsgP2ewnuigtZ4='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -254,12 +254,21 @@ const padTo = p => { if (still() || !announcedReady) { padEasing = false; map.se
 const samePad = (a, b) => ['top', 'bottom', 'left', 'right'].every(k => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.5);
 // A finger stops an ease mid-way: the drawn pin stops with the map's padding, not at the ease's target.
 map.on('movestart', e => { if (!e.originalEvent) return; gesture = true; const now = map.getPadding(); if (!samePad(now, pinPad)) pinAt(now); });
+// Free modes always want freePadding(); this also finishes an ease a finger or another camera move interrupted.
+const settlePad = () => {
+  if (!free()) return;
+  if (!samePad(map.getPadding(), freePadding())) padTo(freePadding());
+  else if (!samePad(pinPad, freePadding())) pinAt(freePadding(), true); // the map arrived without a stop: bring the pin too
+};
 map.on('moveend', () => {
   if (!gesture && !padLater && !padEasing) return;
+  // Only our own padding ease ended. MapLibre stops it, and fires this moveend, before a landing finger's movestart or a new
+  // camera move starts, so decide a frame later: a finger then owns the camera (its lift re-pads), a moving camera re-pads at
+  // its own moveend, and otherwise the padding is finished here. Re-easing now would move the padding under the finger.
+  const ownEase = padEasing && !gesture && !padLater;
   gesture = padLater = padEasing = false;
-  // Free modes always want freePadding(); this also finishes an ease a finger or programmatic move interrupted.
-  if (free() && !samePad(map.getPadding(), freePadding())) padTo(freePadding());
-  else if (free() && !samePad(pinPad, freePadding())) pinAt(freePadding(), true); // the map arrived without a stop: bring the pin too
+  if (ownEase) requestAnimationFrame(() => { if (gesture || map.isMoving()) padLater = true; else settlePad(); });
+  else settlePad();
 });
 
 const pinEl = document.getElementById('pin'), pinBase = document.getElementById('pin-base');

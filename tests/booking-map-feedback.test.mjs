@@ -207,16 +207,18 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.match(refit, /else if \(gesture \|\| map\.isMoving\(\)\) padLater = true;\s*else padTo\(freePadding\(\)\);/, 'padding never lands during a gesture');
   assert.match(refit, /\(pinning\(\) && !pinDragged && state\.center\) \|\| update\.center\) \{ padLater = padEasing = false; map\.setPadding\(freePadding\(\)\); pinAt\(freePadding\(\)\);/, 'an untouched pin or a new centre jumps, and the drawn pin snaps with it');
   const block = segment('let gesture = false, padLater = false, padEasing = false;', 'const pinEl =');
-  const handlers = {}, calls = [];
-  let padding = { top: 0, bottom: 300, left: 0, right: 0 };
+  const handlers = {}, calls = [], frames = [];
+  let padding = { top: 0, bottom: 300, left: 0, right: 0 }, moving = false;
+  const flush = () => frames.splice(0).forEach(fn => fn());
   const ctx = {
+    requestAnimationFrame: fn => frames.push(fn),
     still: () => false, announcedReady: true, free: () => true, pinPad: { top: 0, bottom: 300, left: 0, right: 0 },
     pinAt: (p, ease) => { ctx.pinPad = p; calls.push(['pin', p, !!ease]); }, freePadding: () => ({ top: 60, bottom: 188, left: 0, right: 0 }),
-    map: { on: (name, fn) => { (handlers[name] ??= []).push(fn); }, getPadding: () => padding,
+    map: { on: (name, fn) => { (handlers[name] ??= []).push(fn); }, getPadding: () => padding, isMoving: () => moving,
       setPadding: p => { calls.push(['set', p]); padding = p; }, easeTo: o => { calls.push(['ease', o.padding, o.duration]); } },
   };
   runInNewContext(`${block}; globalThis.flag = () => ({ gesture, padLater, padEasing }); globalThis.later = () => { padLater = true; }; globalThis.startPadEase = () => padTo(freePadding());`, ctx);
-  const fire = (name, e) => handlers[name].forEach(fn => fn(e));
+  const fire = (name, e) => (handlers[name] ?? []).forEach(fn => fn(e));
   fire('movestart', {}); fire('moveend');
   assert.equal(calls.length, 0, 'a programmatic move with no pending padding changes nothing');
   fire('movestart', { originalEvent: {} });
@@ -248,13 +250,33 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   ctx.still = () => false; ctx.pinPad = { top: 60, bottom: 240, left: 0, right: 0 }; padding = { top: 60, bottom: 188, left: 0, right: 0 };
   fire('movestart', {}); ctx.later(); fire('moveend');
   assert.deepEqual(calls.at(-1), ['pin', { top: 60, bottom: 188, left: 0, right: 0 }, true], 'the pin follows a map that already arrived');
-  // A programmatic move (tap/recenter) that interrupts an active padding ease mid-flight still finishes aligning padding on moveend.
+  // MapLibre's order when something stops our padding ease: stop -> moveend (synchronous) -> then the new input or camera move.
+  const want = { top: 60, bottom: 188, left: 0, right: 0 };
+  // An instant camera call (jumpTo after a tap) stops the ease: a frame later nothing is moving, so the padding is finished.
   calls.length = 0; ctx.still = () => false; padding = { top: 60, bottom: 240, left: 0, right: 0 };
   ctx.startPadEase(); calls.length = 0;
-  fire('movestart', {}); fire('moveend');
-  assert.deepEqual(calls.slice(-2), [['ease', { top: 60, bottom: 188, left: 0, right: 0 }, 240], ['pin', { top: 60, bottom: 188, left: 0, right: 0 }, true]],
-    'programmatic interruption of a padding ease finishes aligning map padding and pin');
+  fire('moveend');
+  assert.equal(calls.length, 0, 'the stop itself decides nothing');
+  flush();
+  assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'an interrupted padding ease is finished a frame later');
+  // An animated camera move stops it: that move's own moveend re-pads.
+  calls.length = 0; padding = { top: 60, bottom: 240, left: 0, right: 0 };
+  ctx.startPadEase(); calls.length = 0;
+  fire('moveend'); moving = true; flush();
+  assert.equal(calls.length, 0, 'no second ease starts inside a running camera move');
+  moving = false; fire('moveend');
+  assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the move that interrupted it re-pads when it ends');
+  // A finger lands during the ease: stop, moveend, then movestart with the touch. The padding waits under the finger.
+  calls.length = 0; padding = { top: 60, bottom: 240, left: 0, right: 0 };
+  ctx.startPadEase(); calls.length = 0;
+  fire('moveend'); fire('movestart', { originalEvent: {} }); flush();
+  assert.deepEqual(calls, [['pin', { top: 60, bottom: 240, left: 0, right: 0 }, false]], 'only the pin stops with the map; no ease under the finger');
+  for (let i = 0; i < 5; i++) fire('move');
+  assert.equal(calls.filter(c => c[0] === 'ease').length, 0, 'dragging never re-eases the padding');
+  fire('moveend');
+  assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the lift eases padding and pin together');
   assert.match(page, /#pin \{[^}]*transition: transform \.16s ease-out, top \.24s/, 'the drawn pin follows the eased padding');
-  assert.match(page, /#pin, #pin-base \{ transition: none; \}/, 'reduced motion: the pin jumps');
+  assert.match(page, /@media \(prefers-reduced-motion: reduce\) \{ html\.pin-snap #pin, #pin, #pin-base \{ transition: none; \} \}/,
+    'reduced motion: the pin jumps, also over the snap rule (html.pin-snap #pin outranks #pin)');
 }
 console.log('Booking map padding, tap/search alternatives, swap feedback, quote stability and pin-retry recovery passed');
