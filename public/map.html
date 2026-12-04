@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-wsD6DbtnN3iVRfbz4ZgYp88jtW2F9HgzWuUx7Hvg49g='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-6XA6KZaqgovQPjHp+GnHNDu3ia5vIOV9eYf1qXHKZNE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -201,8 +201,10 @@ const insetCss = () => {
   document.documentElement.style.setProperty('--inset-right', `${state.insets.right ?? 0}px`);
 };
 // The drawn pin follows the map's padding, never the insets ahead of it: snap when the padding snaps, ease with its 240ms ease.
+let pinPad = { top: 0, bottom: 0, left: 0, right: 0 };
 const pinAt = (p, ease = false) => {
   const root = document.documentElement;
+  pinPad = p;
   root.classList.toggle('pin-snap', !ease || still());
   for (const k of ['top', 'bottom', 'left', 'right']) root.style.setProperty(`--pin-${k}`, `${p[k] ?? 0}px`);
 };
@@ -250,7 +252,8 @@ map.once('load', () => { mapLoaded = true; announceReady(); });
 let gesture = false, padLater = false;
 const padTo = p => { if (still() || !announcedReady) { map.setPadding(p); pinAt(p); } else { map.easeTo({ padding: p, duration: 240, easing: t => 1 - Math.pow(1 - t, 3) }); pinAt(p, true); } };
 const samePad = (a, b) => ['top', 'bottom', 'left', 'right'].every(k => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.5);
-map.on('movestart', e => { if (e.originalEvent) gesture = true; });
+// A finger stops an ease mid-way: the drawn pin stops with the map's padding, not at the ease's target.
+map.on('movestart', e => { if (!e.originalEvent) return; gesture = true; const now = map.getPadding(); if (!samePad(now, pinPad)) pinAt(now); });
 map.on('moveend', () => {
   if (!gesture && !padLater) return;
   gesture = padLater = false;

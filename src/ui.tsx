@@ -343,7 +343,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   const look = off ? { bg: palette.muted, fg: palette.secondary } : tone; // solid, never dashed: a dashed edge read as an empty drop zone
   // The reason is also the hint, so focusing the dimmed button says why it waits. The line under it stays readable: VoiceOver and
   // TalkBack users can turn hints off, and it has no live region, so it is heard again only by swiping on to it.
-  const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} accessibilityHint={off ? reason ?? hint : undefined} onPress={onPress} disabled={disabled || loading} dim={false}
+  const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} accessibilityHint={off ? reason || hint : undefined} onPress={onPress} disabled={disabled || loading} dim={false}
     accessibilityState={{ busy: !!loading }} style={[styles.button, small && styles.buttonSmall, { backgroundColor: look.bg, flexDirection: row }, off ? styles.buttonOff : variant === 'outline' || variant === 'soft' ? styles.outline : variant === 'danger' && styles.dangerEdge,
       trailing ? { justifyContent: 'space-between' } : null]}>
     <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1 }}>

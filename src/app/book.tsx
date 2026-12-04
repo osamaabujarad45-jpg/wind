@@ -806,7 +806,7 @@ function BookForm() {
           {mapFailed ? <Txt variant="caption">{c.pinUnavailable}</Txt>
             : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
               // The skeleton above is the visible reason; focusing the dimmed button says it too, without a second line on screen.
-              hint={locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea : undefined} />}
+              hint={locating ? c.locating : !mapReady ? c.pin_wait : pinMoving ? undefined : !pinServed ? c.pinOutsideArea : undefined} />}
         </ScrollView>
         <View style={[styles.pinFooter, { flexDirection: row }]}>
           <View style={{ flex: 1 }}>

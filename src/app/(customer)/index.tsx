@@ -22,7 +22,7 @@ import { LiveStrip } from '../../wind-kit';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
-// Attention before live before waiting (P-HomeActive); among equals a live ride leads, so the map can follow its car.
+// Attention before live before waiting (P-HomeActive); among equals a live ride leads. (The Home map does not follow that car yet: DELTA G3.)
 const urgency = (order: Order) => order.shop?.state === 'awaiting_approval' ? 3 : currentRank(order);
 const liveRide = (order: Order) => order.service === 'ride' && activeStatuses.includes(order.status) ? 1 : 0;
 const book = (service: Service, place?: { saved: string } | { again: string; keep: 'dropoff' }) =>

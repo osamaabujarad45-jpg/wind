@@ -210,7 +210,8 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   const handlers = {}, calls = [];
   let padding = { top: 0, bottom: 300, left: 0, right: 0 };
   const ctx = {
-    still: () => false, announcedReady: true, free: () => true, pinAt: (p, ease) => calls.push(['pin', p, !!ease]), freePadding: () => ({ top: 60, bottom: 188, left: 0, right: 0 }),
+    still: () => false, announcedReady: true, free: () => true, pinPad: { top: 0, bottom: 300, left: 0, right: 0 },
+    pinAt: (p, ease) => { ctx.pinPad = p; calls.push(['pin', p, !!ease]); }, freePadding: () => ({ top: 60, bottom: 188, left: 0, right: 0 }),
     map: { on: (name, fn) => { (handlers[name] ??= []).push(fn); }, getPadding: () => padding,
       setPadding: p => { calls.push(['set', p]); padding = p; }, easeTo: o => { calls.push(['ease', o.padding, o.duration]); } },
   };
@@ -227,6 +228,13 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   calls.length = 0; padding = { top: 60, bottom: 188, left: 0, right: 0 };
   fire('movestart', { originalEvent: {} }); fire('moveend');
   assert.equal(calls.length, 0, 'padding that already matches is left alone');
+  // A finger stops an ease part-way: the drawn pin snaps to where the map's padding stopped, not to the ease's target.
+  padding = { top: 60, bottom: 240, left: 0, right: 0 };
+  fire('movestart', { originalEvent: {} });
+  assert.deepEqual(calls.at(-1), ['pin', { top: 60, bottom: 240, left: 0, right: 0 }, false], 'an interrupted ease stops the pin with the map');
+  fire('moveend');
+  assert.deepEqual(calls.slice(-2).map(c => c[0]), ['ease', 'pin'], 'and the lifted finger eases both to the wanted padding');
+  calls.length = 0; padding = { top: 60, bottom: 188, left: 0, right: 0 };
   ctx.still = () => true; padding = { top: 0, bottom: 0, left: 0, right: 0 }; ctx.later(); fire('moveend');
   assert.deepEqual(calls.slice(-2).map(c => c[0]), ['set', 'pin'], 'reduced motion sets padding without an ease');
   assert.equal(calls.at(-1)[2], false, 'and the drawn pin snaps');
