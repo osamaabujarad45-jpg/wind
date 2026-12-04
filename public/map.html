@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-OWPkkyppKbfr3F8zUlMemPzyU6A1suzBPHN/XcUZQtI='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-WjKgpv7XxMsUbGvlknERvFxR/N/cy83TcAkTJAH+mdw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -265,8 +265,6 @@ const settlePad = () => {
 // A finger still down after a pinch is a press too, though MapLibre no longer drags with it; every touchstart recounts.
 let fingers = 0;
 for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener(type, e => { fingers = e.touches?.length ?? 0; }, true);
-// A touch that ends while the app is away never reports its end: leaving the page lets go of every finger.
-const letGo = () => { fingers = 0; afterPress(); };
 const held = () => gesture || fingers > 0 || map.isMoving() || map.dragPan.isActive();
 map.on('moveend', () => {
   if (!gesture && !padLater && !padEasing) return;
@@ -280,8 +278,6 @@ map.on('moveend', () => {
 // A press that never moved ends with no moveend: its release settles what waited for it.
 const afterPress = () => requestAnimationFrame(() => { if (padLater && !held()) { padLater = false; settlePad(); } });
 for (const type of ['touchend', 'touchcancel', 'mouseup', 'pointerup', 'pointercancel']) document.addEventListener(type, afterPress, true);
-window.addEventListener('blur', letGo);
-document.addEventListener('visibilitychange', () => { if (document.hidden) letGo(); });
 
 const pinEl = document.getElementById('pin'), pinBase = document.getElementById('pin-base');
 let ready = false, moved = false, pinDragged = false, marker, arrow, shown, frame, at, turned, lineAt = 0, haloAt = 0, userMarker, drawnMode = '';
