@@ -204,17 +204,17 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
 // MAP-2: a finger on the map owns the camera. Padding that arrives mid-gesture waits for moveend, then eases.
 {
   const refit = page.slice(page.indexOf('if (refit_ && free()) {'), page.indexOf('draw(refit_ ||'));
-  assert.match(refit, /else if \(gesture \|\| map\.isMoving\(\)\) padLater = true;\s*else padTo\(freePadding\(\)\);/, 'padding never lands during a gesture');
+  assert.match(refit, /else if \(held\(\)\) padLater = true;\s*else padTo\(freePadding\(\)\);/, 'padding never lands during a press or a gesture');
   assert.match(refit, /\(pinning\(\) && !pinDragged && state\.center\) \|\| update\.center\) \{ padLater = padEasing = false; map\.setPadding\(freePadding\(\)\); pinAt\(freePadding\(\)\);/, 'an untouched pin or a new centre jumps, and the drawn pin snaps with it');
   const block = segment('let gesture = false, padLater = false, padEasing = false;', 'const pinEl =');
-  const handlers = {}, calls = [], frames = [];
-  let padding = { top: 0, bottom: 300, left: 0, right: 0 }, moving = false;
+  const handlers = {}, calls = [], frames = [], listeners = {};
+  let padding = { top: 0, bottom: 300, left: 0, right: 0 }, moving = false, pressed = false;
   const flush = () => frames.splice(0).forEach(fn => fn());
   const ctx = {
-    requestAnimationFrame: fn => frames.push(fn),
+    requestAnimationFrame: fn => frames.push(fn), document: { addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); } },
     still: () => false, announcedReady: true, free: () => true, pinPad: { top: 0, bottom: 300, left: 0, right: 0 },
     pinAt: (p, ease) => { ctx.pinPad = p; calls.push(['pin', p, !!ease]); }, freePadding: () => ({ top: 60, bottom: 188, left: 0, right: 0 }),
-    map: { on: (name, fn) => { (handlers[name] ??= []).push(fn); }, getPadding: () => padding, isMoving: () => moving,
+    map: { on: (name, fn) => { (handlers[name] ??= []).push(fn); }, getPadding: () => padding, isMoving: () => moving, dragPan: { isActive: () => pressed },
       setPadding: p => { calls.push(['set', p]); padding = p; }, easeTo: o => { calls.push(['ease', o.padding, o.duration]); } },
   };
   runInNewContext(`${block}; globalThis.flag = () => ({ gesture, padLater, padEasing }); globalThis.later = () => { padLater = true; }; globalThis.startPadEase = () => padTo(freePadding());`, ctx);
@@ -266,15 +266,34 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.equal(calls.length, 0, 'no second ease starts inside a running camera move');
   moving = false; fire('moveend');
   assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the move that interrupted it re-pads when it ends');
-  // A finger lands during the ease: stop, moveend, then movestart with the touch. The padding waits under the finger.
-  calls.length = 0; padding = { top: 60, bottom: 240, left: 0, right: 0 };
+  const release = type => (listeners[type] ?? []).forEach(fn => fn({}));
+  // A finger lands during the ease. MapLibre's real order: touchstart arms the drag (dragPan active) and stops the ease, which
+  // fires moveend; a frame passes; only the first touchmove emits movestart. An ease in that frame would reset the armed drag.
+  const stopped = { top: 60, bottom: 240, left: 0, right: 0 };
+  calls.length = 0; padding = { ...stopped };
   ctx.startPadEase(); calls.length = 0;
-  fire('moveend'); fire('movestart', { originalEvent: {} }); flush();
-  assert.deepEqual(calls, [['pin', { top: 60, bottom: 240, left: 0, right: 0 }, false]], 'only the pin stops with the map; no ease under the finger');
+  pressed = true; fire('moveend'); flush();
+  assert.deepEqual(calls, [], 'nothing eases in the frame before the first move: the landing drag survives');
+  fire('movestart', { originalEvent: {} });
+  assert.deepEqual(calls, [['pin', stopped, false]], 'the first move stops the pin with the map');
   for (let i = 0; i < 5; i++) fire('move');
   assert.equal(calls.filter(c => c[0] === 'ease').length, 0, 'dragging never re-eases the padding');
-  fire('moveend');
+  pressed = false; release('touchend'); fire('moveend'); flush();
   assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the lift eases padding and pin together');
+  assert.equal(calls.filter(c => c[0] === 'ease').length, 1, 'once');
+  // A press that rests, or a mouse click, never moves: no moveend follows, so its release settles the padding.
+  for (const type of ['touchend', 'mouseup']) {
+    calls.length = 0; padding = { ...stopped };
+    ctx.startPadEase(); calls.length = 0;
+    pressed = true; fire('moveend'); flush();
+    assert.deepEqual(calls, [], `a held press (${type}) keeps the padding where the ease stopped`);
+    pressed = false; release(type); flush();
+    assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], `its release (${type}) finishes the padding`);
+  }
+  // Insets that change under a resting finger wait for it too (window.wind).
+  assert.match(segment('window.wind = update => {', 'function centerPin('), /else if \(held\(\)\) padLater = true;/, 'window.wind waits for a held press');
+  assert.match(page, /const held = \(\) => gesture \|\| map\.isMoving\(\) \|\| map\.dragPan\.isActive\(\);/);
+  for (const type of ['touchend', 'touchcancel', 'mouseup', 'pointerup', 'pointercancel']) assert.ok(listeners[type]?.length, `release listens to ${type}`);
   assert.match(page, /#pin \{[^}]*transition: transform \.16s ease-out, top \.24s/, 'the drawn pin follows the eased padding');
   assert.match(page, /@media \(prefers-reduced-motion: reduce\) \{ html\.pin-snap #pin, #pin, #pin-base \{ transition: none; \} \}/,
     'reduced motion: the pin jumps, also over the snap rule (html.pin-snap #pin outranks #pin)');
