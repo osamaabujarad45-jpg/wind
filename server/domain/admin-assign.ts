@@ -27,6 +27,8 @@ type Deps = RefusalDeps & {
   eligibility: { guard: (driverId: number, orderId: number, kind: 'accept', requested: unknown) => Promise<void> };
   // true on PostgreSQL once the measured schema is installed (measuredCapability)
   measured: () => Promise<boolean>;
+  orderPaused?: (order: RefusalOrder) => Promise<boolean>;
+  profileSwitching?: boolean;
 };
 
 const ASSIGNABLE = ['searching', 'assigned', 'at_pickup'];
@@ -40,14 +42,16 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
     deps.need(user, 'admin');
     const order = (await one('SELECT * FROM orders WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
     if (!ASSIGNABLE.includes(order.status as string)) fail(409, 'cannot_assign');
+    if (deps.orderPaused && await deps.orderPaused(refusalOrder(order))) return [];
     // In the profile pilot, apply mode eligibility before capping the list of captains.
     const drivers = await all(`SELECT id, name, phone, vehicle, plate, role, status, approved_at FROM users
-      WHERE role = 'driver' AND status = 'active' AND id <> ? ORDER BY name, id ${deps.modeRefusal ? '' : 'LIMIT 100'}`, order.driver_id ?? 0);
+      WHERE role = 'driver' AND status = 'active' AND id <> ? ORDER BY name, id ${deps.profileSwitching ? '' : 'LIMIT 100'}`, order.driver_id ?? 0);
     const rows = [];
+    const driverDeps = { ...deps, modeRefusal: undefined };
     for (const driver of drivers) {
-      if (deps.modeRefusal && await deps.modeRefusal(refusalOrder(order), Number(driver.id))) continue;
+      if (deps.profileSwitching && deps.modeRefusal && await deps.modeRefusal(refusalOrder(order), Number(driver.id))) continue;
       // Advisory: the legacy checks only. The measured guard writes reservations, so it runs on assign, not in this read.
-      const reason = await driverRefusal(deps, refusalOrder(order), driver, await deps.driverRate(Number(driver.id)));
+      const reason = await driverRefusal(driverDeps, refusalOrder(order), driver, await deps.driverRate(Number(driver.id)));
       rows.push({ id: driver.id, name: driver.name, phone: driver.phone, vehicle: driver.vehicle, plate: driver.plate ?? null, eligible: reason === null, reason, advisory: true });
       if (rows.length === 100) break;
     }

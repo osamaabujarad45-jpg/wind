@@ -352,6 +352,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
     './chat-outbox': { outboxKey: id => `outbox.${id}` },
+    './shop-cart': { clearShopCartForSignOut: noop, setShopCartUser: noop },
     './deadline-wake': { deadlineWake: { clear: noop, subscribe: () => ({ remove() {} }) } },
     './deadline-recovery': { createDeadlineReconciler: () => noop },
     './copy': { copy: { ar: { sessionEndedNotice: 'ended' }, en: { sessionEndedNotice: 'ended' } } },
