@@ -64,6 +64,18 @@
     },
     {
       "type": "index",
+      "name": "idx_orders_customer_status_id",
+      "tableName": "orders",
+      "sql": "CREATE INDEX idx_orders_customer_status_id ON orders(customer_id, status, id DESC)"
+    },
+    {
+      "type": "index",
+      "name": "idx_orders_driver_status_id",
+      "tableName": "orders",
+      "sql": "CREATE INDEX idx_orders_driver_status_id ON orders(driver_id, status, id DESC)"
+    },
+    {
+      "type": "index",
       "name": "merchant_items_merchant",
       "tableName": "merchant_items",
       "sql": "CREATE INDEX merchant_items_merchant ON merchant_items(merchant_id, section, sort)"

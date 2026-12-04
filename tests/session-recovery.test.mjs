@@ -54,6 +54,7 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
     useState(value) { const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value };
       return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
     useCallback(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, fn }; return slots[i].fn; },
+    useMemo(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
     useEffect(fn, deps) { const i = cursor++, old = slots[i]; if (!same(old?.deps, deps)) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); },
   };
   const modules = {

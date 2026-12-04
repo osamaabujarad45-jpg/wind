@@ -1,0 +1,485 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import { ApiError, parseRetryAfterMs, request } from '../src/api-client.ts';
+import { initializeSqlite } from '../server/db/sqlite-schema.ts';
+
+const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const compile = rel => ts.transpileModule(read(rel), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+
+test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-area vars and touch polish', () => {
+  const html = read('../public/index.html');
+  assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"\s*\/>/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F3F2EC"\s*\/>/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0D1915"\s*\/>/);
+  assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon\.png\?v=mark2"\s*\/>/);
+  assert.match(html, /--sat:\s*env\(safe-area-inset-top,\s*0px\)/);
+  assert.match(html, /--sab:\s*env\(safe-area-inset-bottom,\s*0px\)/);
+  assert.match(html, /--sal:\s*env\(safe-area-inset-left,\s*0px\)/);
+  assert.match(html, /--sar:\s*env\(safe-area-inset-right,\s*0px\)/);
+  assert.match(html, /min-height:\s*100vh;\s*min-height:\s*100dvh;/);
+  assert.match(html, /overscroll-behavior-y:\s*none;/);
+  assert.match(html, /-webkit-tap-highlight-color:\s*transparent;/);
+});
+
+test('public/install.html and install.css provide bilingual AR+EN iPhone Safari and iOS 16.4+ Web Push guidance', () => {
+  const html = read('../public/install.html');
+  const css = read('../public/install.css');
+  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=pilot1204a">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F3F2EC">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0D1915">/);
+  const iphoneSection = html.slice(html.indexOf('<section id="iphone"'), html.indexOf('</section>', html.indexOf('<section id="iphone"')));
+  assert.match(iphoneSection, /id="ios-push-guide"/);
+  assert.match(iphoneSection, /iOS 16\.4/);
+  assert.match(iphoneSection, /data-ar="[^"]*الشاشة الرئيسية[^"]*الإشعارات[^"]*المتصفح[^"]*"/);
+  assert.match(iphoneSection, /data-en="[^"]*Install from Safari[^"]*Home Screen[^"]*Sign in[^"]*Enable notifications[^"]*Browser tab notifications are unavailable until opened from the Home Screen[^"]*"/);
+  assert.match(css, /\.push-guide\s*\{/);
+  assert.match(css, /min-height:\s*100dvh;/);
+  assert.match(css, /overscroll-behavior-y:\s*none;/);
+  assert.match(css, /@media\s*\(prefers-color-scheme:\s*dark\)/);
+  assert.match(css, /--paper:#0D1915/);
+});
+
+test('public/sw.js caches only immutable static assets, bypasses API/HTML/manifest/sw.js, and cleans old caches on activate', async () => {
+  const swSource = read('../public/sw.js');
+  const listeners = new Map();
+  const store = new Map([
+    ['wind-static-v0', new Map([['old', 'stale']])],
+    ['wind-static-v1', new Map()],
+  ]);
+  let claimed = false;
+  const fetchCalls = [];
+  const makeResponse = (body, contentType = 'application/javascript', ok = true, type = 'basic', status = ok ? 200 : 500) => ({
+    body, ok, type, status,
+    headers: { get: name => name.toLowerCase() === 'content-type' ? contentType : null },
+    clone() { return makeResponse(body, contentType, ok, type, status); },
+  });
+  const cachesApi = {
+    async keys() { return [...store.keys()]; },
+    async delete(key) { return store.delete(key); },
+    async open(name) {
+      if (!store.has(name)) store.set(name, new Map());
+      const bucket = store.get(name);
+      return {
+        async match(req) { return bucket.get(req.url); },
+        async put(req, res) { bucket.set(req.url, res); },
+      };
+    },
+  };
+  const self = {
+    location: { origin: 'https://wind.example' },
+    clients: { async claim() { claimed = true; }, async matchAll() { return []; }, async openWindow() {} },
+    registration: { async showNotification() {} },
+    addEventListener(name, fn) { listeners.set(name, fn); },
+  };
+  let nextResponse = makeResponse('console.log(1)');
+  runInNewContext(swSource, {
+    self,
+    URL,
+    caches: cachesApi,
+    fetch: async req => { fetchCalls.push(req.url); return nextResponse; },
+  });
+
+  // 1. Activate cleans up old caches and claims clients.
+  let activatePromise;
+  listeners.get('activate')({ waitUntil: p => { activatePromise = p; } });
+  await activatePromise;
+  assert.equal(claimed, true);
+  assert.equal(store.has('wind-static-v0'), false, 'old cache is deleted on activate');
+  assert.equal(store.has('wind-static-v1'), true, 'active static cache is retained');
+
+  const dispatchFetch = req => {
+    let responded = null;
+    listeners.get('fetch')({ request: req, respondWith: p => { responded = p; } });
+    return responded;
+  };
+
+  // 2. Strictly bypassed paths (network-only; respondWith is never invoked).
+  for (const req of [
+    { method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' },
+    { method: 'GET', url: 'https://wind.example/index.html', mode: 'cors', destination: 'document' },
+    { method: 'GET', url: 'https://wind.example/install.html', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/map/v1/map.html', mode: 'cors', destination: 'iframe' },
+    { method: 'GET', url: 'https://wind.example/manifest.webmanifest', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/sw.js', mode: 'cors', destination: 'script' },
+    { method: 'GET', url: 'https://wind.example/api/orders', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/api/me', mode: 'cors', destination: '' },
+    { method: 'POST', url: 'https://wind.example/_expo/static/js/web/app.js', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://other.example/vendor/maplibre-6.12.0/maplibre-gl.js', mode: 'cors', destination: 'script' },
+  ]) {
+    assert.equal(dispatchFetch(req), null, `must bypass ${req.method} ${req.url}`);
+  }
+
+  // 3. Narrow allowlisted immutable static paths are cached and served cache-first.
+  for (const url of [
+    'https://wind.example/vendor/maplibre-6.12.0/maplibre-gl.js',
+    'https://wind.example/vendor/mapbox-gl-rtl-text.js',
+    'https://wind.example/_expo/static/js/web/entry-hash123.js',
+  ]) {
+    const before = fetchCalls.length;
+    nextResponse = makeResponse(`asset:${url}`, 'application/javascript');
+    const first = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.equal(first.body, `asset:${url}`);
+    assert.equal(fetchCalls.length, before + 1, `cold fetch for ${url}`);
+    const second = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.equal(second.body, `asset:${url}`);
+    assert.equal(fetchCalls.length, before + 1, `warm hit serves ${url} from cache without network`);
+  }
+
+  // 4. HTML content-type, non-OK, opaque, and 206 partial responses are never cached.
+  nextResponse = makeResponse('<!doctype html>404', 'text/html; charset=utf-8');
+  const htmlFallbackUrl = 'https://wind.example/_expo/static/missing.js';
+  await dispatchFetch({ method: 'GET', url: htmlFallbackUrl, mode: 'cors', destination: 'script' });
+  assert.equal(store.get('wind-static-v1').has(htmlFallbackUrl), false, 'HTML response must never be stored in cache');
+  for (const [label, res] of [
+    ['opaque', makeResponse('x', 'application/javascript', true, 'opaque', 200)],
+    ['non-ok', makeResponse('err', 'application/javascript', false, 'basic', 500)],
+    ['partial-206', makeResponse('part', 'application/javascript', true, 'basic', 206)],
+  ]) {
+    nextResponse = res;
+    const url = `https://wind.example/_expo/static/reject-${label}.js`;
+    await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.equal(store.get('wind-static-v1').has(url), false, `${label} response must never be stored in cache`);
+  }
+});
+
+test('sqlite-schema.ts adds composite customer/driver order indexes with user_version=3 and EXPLAIN QUERY PLAN uses them', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    initializeSqlite(db);
+    assert.equal(Number(db.prepare('PRAGMA user_version').get().user_version), 3);
+
+    const indexes = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'orders'").all();
+    const byName = new Map(indexes.map(row => [row.name, row.sql]));
+    assert.equal(byName.get('idx_orders_customer_status_id'), 'CREATE INDEX idx_orders_customer_status_id ON orders(customer_id, status, id DESC)');
+    assert.equal(byName.get('idx_orders_driver_status_id'), 'CREATE INDEX idx_orders_driver_status_id ON orders(driver_id, status, id DESC)');
+
+    const now = Date.now();
+    db.prepare("INSERT INTO users(id, phone, name, password, role, status, created_at) VALUES (1, '0599000001', 'Customer', 'pw', 'customer', 'active', ?)").run(now);
+    db.prepare("INSERT INTO users(id, phone, name, password, role, status, vehicle, created_at) VALUES (2, '0599000002', 'Captain', 'pw', 'driver', 'active', 'car', ?)").run(now);
+    const insertOrder = db.prepare(`INSERT INTO orders(customer_id, driver_id, service, shared, pickup_city, dropoff_city,
+      pickup_note, dropoff_note, contact, detail, option, loading_help, price, status, created_at, updated_at)
+      VALUES (?, ?, 'parcel', 0, 'ramallah', 'nablus', 'a', 'b', '0599', 'd', 'small', 0, 20, ?, ?, ?)`);
+    for (let i = 0; i < 40; i++) {
+      insertOrder.run(1, 2, i % 4 === 0 ? 'assigned' : 'completed', now + i, now + i);
+    }
+
+    const customerPlan = db.prepare('EXPLAIN QUERY PLAN SELECT * FROM orders WHERE customer_id = ? AND status = ? ORDER BY id DESC LIMIT 20')
+      .all(1, 'assigned').map(r => r.detail).join(' | ');
+    assert.match(customerPlan, /USING INDEX idx_orders_customer_status_id/, `customer feed plan: ${customerPlan}`);
+    assert.doesNotMatch(customerPlan, /TEMP B-TREE FOR ORDER BY/, `customer feed avoids sort temp b-tree: ${customerPlan}`);
+
+    const driverPlan = db.prepare('EXPLAIN QUERY PLAN SELECT * FROM orders WHERE driver_id = ? AND status = ? ORDER BY id DESC LIMIT 20')
+      .all(2, 'assigned').map(r => r.detail).join(' | ');
+    assert.match(driverPlan, /USING INDEX idx_orders_driver_status_id/, `driver feed plan: ${driverPlan}`);
+    assert.doesNotMatch(driverPlan, /TEMP B-TREE FOR ORDER BY/, `driver feed avoids sort temp b-tree: ${driverPlan}`);
+  } finally {
+    db.close();
+  }
+});
+
+test('api-client parses Retry-After headers into ApiError.retryAfterMs', async () => {
+  const now = Date.UTC(2026, 11, 4, 1, 0, 0);
+  assert.equal(parseRetryAfterMs('12', now), 12_000);
+  assert.equal(parseRetryAfterMs('0', now), 0);
+  assert.equal(parseRetryAfterMs(new Date(now + 15_000).toUTCString(), now), 15_000);
+  assert.equal(parseRetryAfterMs(new Date(now - 5_000).toUTCString(), now), 0);
+  assert.equal(parseRetryAfterMs('not-a-date', now), undefined);
+  assert.equal(parseRetryAfterMs(null, now), undefined);
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: 'rate_limited' }), {
+      status: 429,
+      headers: { 'Content-Type': 'application/json', 'Retry-After': '14' },
+    });
+    await assert.rejects(
+      request('https://wind.example/api/orders'),
+      error => error instanceof ApiError && error.status === 429 && error.retryAfterMs === 14_000,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('useApi skips redundant setData on byte-identical polls and applies Retry-After + bounded exponential backoff with focus reset', async () => {
+  const state = {
+    refs: [], cursor: 0, sets: [], calls: 0, listener: null, focus: null,
+    response: () => ({ id: 1, status: 'searching' }),
+  };
+  globalThis.__perfApiTest = state;
+  const modules = {
+    react: `const s=globalThis.__perfApiTest;
+      export const useRef=v=>s.refs[s.cursor++]??=({current:v});
+      export const useState=v=>[typeof v==='function'?v():v,n=>{s.sets.push(n);}];
+      export const useEffect=fn=>fn(); export const useCallback=fn=>fn;`,
+    'react-native': `const s=globalThis.__perfApiTest;export const Platform={OS:'web'};
+      export const AppState={currentState:'active',addEventListener:(_e,fn)=>{s.listener=fn;return {remove:()=>{s.listener=null;}};}};`,
+    'expo-constants': `export default {expoConfig:{}};`,
+    'expo-router': `export const useFocusEffect=fn=>{globalThis.__perfApiTest.focus=fn;};`,
+    './api-client': `const s=globalThis.__perfApiTest;
+      export class ApiError extends Error{constructor(m,status,f,r,retryAfterMs){super(m);this.status=status;this.retryAfterMs=retryAfterMs;}}
+      export const errorCode=e=>e instanceof ApiError?e.message:'server_error';
+      export const request=async ()=>{s.calls++;return s.response();};
+      export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const invalidateApiSessionActions=()=>{};`,
+    './offline-recovery': `export const cacheOrderSummaries=()=>Promise.resolve();`,
+    './storage': `export const storage={get:async()=>null,set:async()=>{}};`,
+    './wire-contracts': `export const readOrder=v=>v;`,
+  };
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (context.parentURL?.includes('/src/api.ts') && specifier in modules)
+        return { url: 'perf-api:' + specifier, shortCircuit: true };
+      return next(specifier, context);
+    },
+    load(url, context, next) {
+      if (url.startsWith('perf-api:')) return { format: 'module', source: modules[url.slice(9)], shortCircuit: true };
+      return next(url, context);
+    },
+  });
+  const origSetTimeout = globalThis.setTimeout, origClearTimeout = globalThis.clearTimeout;
+  const timers = new Map();
+  globalThis.setTimeout = (fn, delay) => { timers.set(fn, delay); return fn; };
+  globalThis.clearTimeout = handle => { timers.delete(handle); };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const fireNext = async () => {
+    const [fn, delay] = [...timers.entries()][0];
+    timers.delete(fn);
+    fn();
+    await flush();
+    return delay;
+  };
+  let cleanup = () => {};
+  try {
+    const { useApi, nextPollDelayMs } = await import('../src/api.ts?perfTest=1');
+    assert.equal(nextPollDelayMs(4_000, 0), 4_000);
+    assert.equal(nextPollDelayMs(4_000, 1), 8_000);
+    assert.equal(nextPollDelayMs(4_000, 2), 16_000);
+    assert.equal(nextPollDelayMs(4_000, 5), 60_000, 'exponential backoff is bounded');
+    assert.equal(nextPollDelayMs(4_000, 1, 14_000), 14_000, 'Retry-After extends short backoff');
+    assert.equal(nextPollDelayMs(4_000, 1, 120_000), 60_000, 'Retry-After is bounded');
+
+    useApi('/orders/1', 4_000);
+    cleanup = state.focus();
+    await flush();
+    const dataSets = () => state.sets.filter(item => item && typeof item === 'object' && 'value' in item && typeof item.value === 'object');
+    assert.equal(dataSets().length, 1, 'initial load sets data once');
+
+    // Byte-identical second and third polls produce ZERO React state updates.
+    assert.equal(await fireNext(), 4_000);
+    assert.equal(await fireNext(), 4_000);
+    assert.equal(dataSets().length, 1, 'identical polls skip setResult completely');
+
+    // Changed payload updates state once.
+    state.response = () => ({ id: 1, status: 'assigned' });
+    await fireNext();
+    assert.equal(dataSets().length, 2, 'changed payload triggers setResult');
+
+    // 429 with Retry-After: 12s schedules next poll at 12_000 ms.
+    const { ApiError: HookApiError } = await import('perf-api:./api-client');
+    state.response = () => { throw new HookApiError('rate_limited', 429, undefined, undefined, 12_000); };
+    await fireNext();
+    assert.deepEqual([...timers.values()], [12_000], 'Retry-After header controls backoff delay');
+
+    // Second failure without Retry-After uses exponential backoff (4_000 * 2^2 = 16_000).
+    state.response = () => { throw new HookApiError('network', 503); };
+    await fireNext();
+    assert.deepEqual([...timers.values()], [16_000], 'consecutive transient failure applies exponential backoff');
+
+    // Returning to foreground immediately resets backoff and polls now.
+    state.response = () => ({ id: 1, status: 'assigned' });
+    state.listener('background');
+    assert.equal(timers.size, 0);
+    state.listener('active');
+    await flush();
+    assert.deepEqual([...timers.values()], [4_000], 'foreground recovery resets poll interval to base');
+  } finally {
+    cleanup();
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    hooks.deregister();
+    delete globalThis.__perfApiTest;
+  }
+});
+
+test('SessionProvider memoizes context value, stabilizes callbacks, and skips identical /me and /runtime/configuration updates', async () => {
+  const slots = [];
+  let cursor = 0, effects = [], meSetCount = 0, runtimeConfigureCount = 0, revision = 0, credential = null;
+  const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const mePayload = () => ({
+    user: { id: 7, name: 'Nour', role: 'customer', status: 'active' },
+    plan: null, subscription: null, settings: { currency: 'ILS' },
+  });
+  const runtimePayload = () => ({ schemaVersion: 1, revision: '0123456789abcdef', issuedAt: 1000, expiresAt: 60_000, values: {}, mapProviders: { initialMapProvider: 'baseline', fallbackMapProviders: ['baseline'], missingProviderDefault: 'baseline' } });
+  const react = {
+    createContext: () => ({ Provider: 'Provider' }),
+    useRef(value) { return slots[cursor++] ??= { current: value }; },
+    useState(value) {
+      const idx = cursor++;
+      const slot = slots[idx] ??= { value: typeof value === 'function' ? value() : value };
+      return [slot.value, next => {
+        const resolved = typeof next === 'function' ? next(slot.value) : next;
+        if (resolved && typeof resolved === 'object' && 'user' in resolved) meSetCount++;
+        slot.value = resolved;
+      }];
+    },
+    useCallback(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, fn }; return slots[i].fn; },
+    useMemo(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
+    useEffect(fn, deps) { const i = cursor++, old = slots[i]; if (!same(old?.deps, deps)) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); },
+  };
+  let intervalFn = null;
+  const noop = async () => {};
+  const modules = {
+    react: { ...react, __esModule: true, default: react },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'react-native': { Platform: { OS: 'web' }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'expo-localization': { getLocales: () => [{ languageCode: 'en' }] },
+    'expo-constants': { __esModule: true, default: { expoConfig: {} } },
+    './api': {
+      API_URL: 'http://localhost', ApiError, errorCode: () => 'server_error',
+      api: async path => path === '/runtime/configuration' ? runtimePayload() : mePayload(),
+      configureApi(next) { if (credential !== next) revision++; credential = next; },
+      invalidateApiSessionActions() { revision++; },
+      storage: { exclusive: fn => fn(), get: async key => key === 'token' ? 'tok-1' : null, set: noop },
+    },
+    './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision, configureApiModeRevision() {}, serverOffset: () => 0 },
+    './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
+    './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
+    './chat-outbox': { outboxKey: id => `outbox.${id}` },
+    './deadline-wake': { deadlineWake: { clear: noop, subscribe: () => ({ remove() {} }) } },
+    './deadline-recovery': { createDeadlineReconciler: () => noop },
+    './copy': { copy: { ar: { sessionEndedNotice: 'ended' }, en: { sessionEndedNotice: 'ended' } } },
+    './phone/notice': { setAuthNotice() {}, takeAuthNotice: () => null },
+    './map-failures': { retryMapProviders() {} },
+    './runtime-config': { configureRuntime() { runtimeConfigureCount++; }, effectiveRuntime: () => ({ values: { offlineMaxAgeMs: 60_000 } }), resetRuntime() {} },
+    './client-diagnostics': { clientDiagnostics: { record() {}, clear() {} } },
+    './diagnostic-client': { startDiagnosticDelivery: () => () => {} },
+    './phone-test': { phoneTestConfig: () => null },
+    './push': { dropLocalPush: noop, refreshPush: noop },
+    './native-push': { registerNativePush: noop, unregisterNativePush: noop },
+    './background-location': { stopBackgroundLocation: noop },
+    './driver-presence-runtime': { stopPresence: noop, suspendPresence() {}, validatePresenceContextOnLaunch: noop },
+  };
+  const sandbox = {
+    exports: {},
+    require: name => { assert.ok(name in modules, name); return modules[name]; },
+    Date, Promise,
+    window: { addEventListener() {}, removeEventListener() {} },
+    document: { documentElement: {} },
+    setInterval: fn => { intervalFn = fn; return 1; },
+    clearInterval() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+  };
+  runInNewContext(compile('../src/session.tsx'), sandbox);
+  const render = () => { cursor = 0; effects = []; const tree = sandbox.exports.SessionProvider({ children: null }); effects.forEach(fn => fn()); return tree.props.value; };
+  const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+
+  render();
+  await flush();
+  const first = render();
+  await flush();
+  const second = render();
+  assert.equal(first, second, 'memoized context value keeps identical reference when no state changed');
+  assert.equal(first.switchMode, second.switchMode);
+  assert.equal(first.signIn, second.signIn);
+  assert.equal(first.signOut, second.signOut);
+  assert.equal(first.setLanguage, second.setLanguage);
+
+  const meBefore = meSetCount;
+  const runtimeBefore = runtimeConfigureCount;
+  assert.ok(intervalFn, '60s quiet refresh interval is registered for signed-in session');
+  intervalFn();
+  await flush();
+  assert.equal(meSetCount, meBefore, 'identical /me payload on 60s refresh triggers zero setMe calls');
+  assert.equal(runtimeConfigureCount, runtimeBefore, 'identical /runtime/configuration payload triggers zero configureRuntime calls');
+
+  // In-place credential replacement with identical /me payload MUST still call setMe so web push rebinds.
+  await first.signIn({ token: 'tok-2', ...mePayload() });
+  await flush();
+  assert.equal(meSetCount, meBefore + 1, 'replacing credential with identical /me payload still triggers setMe');
+});
+
+test('DriverWorkProvider does zero background polling for non-captains and memoizes provider value', () => {
+  const driverWork = read('../src/driver-work.tsx');
+  assert.match(driverWork, /const isCaptain = me\?\.user\.role === 'driver' && \(!me\.accountProfile \|\| me\.accountProfile\.mode === 'captain'\);/);
+  assert.match(driverWork, /if \(actor === null \|\| !foreground\) return invalidate;/);
+  assert.match(driverWork, /const sameOrders = /);
+  assert.match(driverWork, /const update = useCallback\(/);
+  assert.match(driverWork, /const value = useMemo<Work>\(/);
+  assert.match(driverWork, /if \(actorRef\.current === null\) return;/);
+
+  // Execute DriverWorkProvider for a customer session and confirm zero intervals and stable context value.
+  const slots = [];
+  let cursor = 0, effects = [], intervals = 0, apiCalls = 0;
+  const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const react = {
+    createContext: () => ({ Provider: 'Provider' }),
+    useContext: () => null,
+    useRef(value) { return slots[cursor++] ??= { current: value }; },
+    useState(value) { const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value }; return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
+    useCallback(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, fn }; return slots[i].fn; },
+    useMemo(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
+    useEffect(fn, deps) { const i = cursor++, old = slots[i]; if (!same(old?.deps, deps)) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); },
+    useLayoutEffect(fn, deps) { const i = cursor++, old = slots[i]; if (!same(old?.deps, deps)) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); },
+  };
+  const stableAskPermission = async () => ({ granted: false });
+  const stableGetPermission = async () => ({ granted: false });
+  const modules = {
+    react: { ...react, __esModule: true, default: react },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'react-native': { Platform: { OS: 'web' }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'expo-location': { Accuracy: { High: 4 }, useForegroundPermissions: () => [null, stableAskPermission, stableGetPermission], hasServicesEnabledAsync: async () => false, getBackgroundPermissionsAsync: async () => ({ granted: false }) },
+    './api': { api: async () => { apiCalls++; return []; }, ApiError, apiSessionRevision: () => 0, errorCode: () => 'server_error' },
+    './model': { activeStatuses: ['assigned', 'at_pickup', 'in_transit', 'on_hold', 'returning'] },
+    './session': { useSession: () => ({ me: { user: { id: 9, role: 'customer', status: 'active' } }, ready: true, locationCleanupRequired: false }) },
+    './background-location': { activeGpsTestEnabled: false, backgroundLocationDiagnostics: async () => ({}), backgroundLocationState: async () => 'off', startBackgroundLocation: async () => {}, stopBackgroundLocation: async () => {} },
+    './location-delivery': { MIN_GAP: 1000, locationCadence: () => 5000, movingHeading: () => null },
+    './driver-location-diagnostics': { driverLocationDiagnostics: () => ({ mode: 'idle' }), sameDiagnostics: () => true },
+    './driver-presence-runtime': { deliverPresenceFix: async () => {}, startPresence: async () => false, stopPresence: async () => {}, subscribePresence: () => () => {}, subscribePresenceError: () => () => {}, suspendPresence() {} },
+    './background-permission': { requestBackgroundTracking: async () => 'unavailable' },
+    './presence-start-guard': { createPresenceStartGuard: () => ({ invalidate() {}, snapshot: () => 0, allows: () => false }) },
+    './location-web-clock': { createLocationWebClock: () => ({}) },
+    './location-permission-timeout': { boundedPermission: fn => fn() },
+  };
+  const sandbox = {
+    exports: {},
+    require: name => { assert.ok(name in modules, name); return modules[name]; },
+    Promise, Date,
+    setInterval: () => { intervals++; return intervals; },
+    clearInterval() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+  };
+  runInNewContext(compile('../src/driver-work.tsx'), sandbox);
+  const render = () => { cursor = 0; effects = []; const tree = sandbox.exports.DriverWorkProvider({ children: null }); effects.forEach(fn => fn()); return tree.props.value; };
+  const first = render();
+  const second = render();
+  assert.equal(intervals, 0, 'non-captain session schedules zero 3s/10s polling intervals');
+  assert.equal(apiCalls, 0, 'non-captain session performs zero /orders polls');
+  assert.equal(first, second, 'DriverWorkProvider memoizes context value');
+  assert.equal(first.orders, second.orders, 'empty orders array keeps stable reference');
+  assert.equal(first.diagnostics, second.diagnostics, 'fallback diagnostics keeps stable reference');
+});
+
+test('shop catalogue pre-groups sections with useMemo, memoizes item rows, and web map-page uses /map/v1/map.html', () => {
+  const shop = read('../src/app/shop/[id].tsx');
+  assert.match(shop, /const CatalogueItemRow = memo\(function CatalogueItemRow/);
+  assert.match(shop, /const groupedSections = useMemo\(/);
+  assert.match(shop, /new Map<string, MerchantItem\[\]>\(\)/);
+  assert.doesNotMatch(shop, /data\.items\.filter\(i => i\.section === section\)/);
+  assert.match(shop, /const change = useCallback\(/);
+  assert.match(shop, /useLayoutEffect\(\(\) => \{ latest\.current =/);
+  assert.doesNotMatch(shop, /currentCart!\./);
+
+  const mapPage = read('../src/map-page.tsx');
+  assert.match(mapPage, /export function webMapPath\(/);
+  assert.match(mapPage, /return new URL\(apiUrl, pageOrigin\)\.origin === pageOrigin \? '\/map\/v1\/map\.html' : '\/map\.html'/);
+  assert.match(mapPage, /\$\{webMapPath\(\)\}#\$\{encodeURIComponent/);
+});

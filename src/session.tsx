@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { getLocales } from 'expo-localization';
 import Constants from 'expo-constants';
@@ -64,6 +64,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const locationStop = useRef<Promise<void> | null>(null);
   const [offlineSummary, setOfflineSummary] = useState<OfflineSummary | null>(null);
   const [me, setMe] = useState<Me | null>(null);
+  const meRef = useRef<Me | null>(null);
+  const lastMe = useRef<{ credential: string; json: string } | null>(null);
+  const lastRuntimeJson = useRef<string | null>(null);
   const revokedCredential = useRef<string | null>(null);
   const endingCredential = useRef<{ credential: string; revision: number } | null>(null);
   const [endingSession, setEndingSession] = useState(false);
@@ -74,7 +77,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const accountReadSeq = useRef(0);
   const appliedAccountSeq = useRef(0);
   const signedInUser = useRef<number | null>(null);
-  useEffect(() => { if (me) signedInUser.current = me.user.id; }, [me]);
+  useEffect(() => { meRef.current = me; if (me) signedInUser.current = me.user.id; }, [me]);
   const [onboarded, setOnboarded] = useState(false);
   const [language, setLanguageState] = useState<Language>(getLocales()[0]?.languageCode === 'en' ? 'en' : 'ar');
   useEffect(() => {
@@ -109,6 +112,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     cleanupFloor.current = null;
     syncInFlight.current = null;
     endingCredential.current = null;
+    lastMe.current = null;
+    lastRuntimeJson.current = null;
+    meRef.current = null;
     appliedAccountSeq.current = ++accountReadSeq.current;
     setLocationCleanupRequired(locationStopPending.current);
     accountLoaded.current = false;
@@ -157,6 +163,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!dead || revokedCredential.current === dead) return;
     revokedCredential.current = dead;
     // Native cleanup can finish before SecureStore deletes the token. Remove the account before either operation starts.
+    lastMe.current = null;
+    meRef.current = null;
     setEndingSession(true);
     setMe(null);
     setOffline(false);
@@ -202,8 +210,21 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (readSeq !== undefined && readSeq > appliedAccountSeq.current) appliedAccountSeq.current = readSeq;
     configureApiModeRevision(data.accountProfile?.revision);
     configureRecoveryActor(data.user);
-    setMe(data);
+    const serialized = JSON.stringify(data);
+    if (meRef.current === null || lastMe.current?.credential !== credential || lastMe.current.json !== serialized) {
+      lastMe.current = { credential, json: serialized };
+      meRef.current = data;
+      setMe(data);
+    }
     return true;
+  }, []);
+
+  const applyRuntimeConfig = useCallback((config: unknown, expectedRevision: number) => {
+    if (expectedRevision !== apiSessionRevision()) return;
+    const serialized = JSON.stringify(config);
+    if (lastRuntimeJson.current === serialized) return;
+    configureRuntime(config, Date.now() + serverOffset());
+    lastRuntimeJson.current = serialized;
   }, []);
 
   const refresh = useCallback(async (reportFailure = false) => {
@@ -258,7 +279,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setOfflineSummary(null);
       const configRevision = apiSessionRevision();
       void api<unknown>('/runtime/configuration').then(config => {
-        if (configRevision === apiSessionRevision()) configureRuntime(config, Date.now() + serverOffset());
+        applyRuntimeConfig(config, configRevision);
       }).catch(() => {});
       accountLoaded.current = true;
     } catch (error) {
@@ -268,7 +289,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (!accountLoaded.current && (phoneTest || errorCode(error) === 'network' || (error instanceof ApiError && (error.status ?? 0) >= 500))) setOffline(true);
       if (reportFailure === true) throw error;
     }
-  }, [expired, receiveAccount, finishLocationCleanup]);
+  }, [expired, receiveAccount, finishLocationCleanup, applyRuntimeConfig]);
 
   // Read-only account sync for an already-authenticated session (including dedicated phone QA builds):
   // reads GET /me through receiveAccount() without posting /auth/login, reconfiguring credentials, or
@@ -343,6 +364,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       cleanupFloor.current = null;
       syncInFlight.current = null;
       endingCredential.current = null;
+      lastMe.current = null;
+      lastRuntimeJson.current = null;
+      meRef.current = null;
       appliedAccountSeq.current = ++accountReadSeq.current;
       setLocationCleanupRequired(false);
       setMe(null); setOffline(false); setOfflineSummary(null);
@@ -383,7 +407,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const seq = ++accountReadSeq.current;
       void api<Me>('/me').then(data => receiveAccount(data, revision, seq)).catch(() => {});
       void api<unknown>('/runtime/configuration').then(config => {
-        if (revision === apiSessionRevision()) configureRuntime(config, Date.now() + serverOffset());
+        applyRuntimeConfig(config, revision);
       }).catch(() => {});
     };
     quiet();
@@ -398,16 +422,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       void registerNativePush(language, false);
     });
     return () => { stopDiagnostics(); clearInterval(timer); sub.remove(); };
-  }, [signedIn, language, askAtSignIn, receiveAccount]);
+  }, [signedIn, language, askAtSignIn, receiveAccount, applyRuntimeConfig]);
 
-  async function updateProfile(path: string, input: object, arrived: (profile: Me['accountProfile']) => boolean) {
-    if (!me?.accountProfile) throw new ApiError('profile_not_active');
+  const updateProfile = useCallback(async (path: string, input: object, arrived: (profile: Me['accountProfile']) => boolean) => {
+    const activeProfile = meRef.current?.accountProfile;
+    if (!activeProfile) throw new ApiError('profile_not_active');
     const credential = apiSessionCredential();
     const revision = apiSessionRevision();
     syncInFlight.current = null;
     const seq = ++accountReadSeq.current;
     let data: Me;
-    try { data = await api<Me>(path, { ...input, expectedRevision: me.accountProfile.revision }); }
+    try { data = await api<Me>(path, { ...input, expectedRevision: activeProfile.revision }); }
     catch (error) {
       const code = errorCode(error);
       const ambiguous = error instanceof ApiError && ((error.status ?? 0) >= 500 || ['network', 'mode_changed', 'session_changed'].includes(code));
@@ -422,59 +447,78 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (credential !== apiSessionCredential() || !await receiveAccount(data, revision, seq)) throw new ApiError('session_changed');
-  }
+  }, [receiveAccount]);
 
-  const value: Session = {
-    // Sign-in requests use the API session revision. Wait until the old credential is detached before exposing Auth.
-    ready: ready && !endingSession, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, forget: ended, onboarded,
-    switchMode: mode => updateProfile('/session/mode', { mode }, profile => profile?.mode === mode),
-    setCaptainOnline: online => updateProfile('/session/captain/availability', { online }, profile => profile?.mode === 'captain' && profile.captainOnline === online),
-    finishOnboarding: () => { setOnboarded(true); void storage.set('onboarded', '1').catch(() => {}); },
-    setLanguage: next => { setLanguageState(next); void storage.set('language', next).catch(() => {}); },
-    signIn: async ({ token, ...data }) => {
-      try { await storage.exclusive(() => storage.set('token', token, true)); } catch { throw new ApiError('session_save_failed'); }
-      // Old recovery records remain encrypted under the old credential if sign-in replaces it.
-      resetRuntime(); retryMapProviders(); setOfflineSummary(null);
-      clientDiagnostics.clear();
-      configureApi(token, expired);
-      endingCredential.current = null;
-      syncInFlight.current = null;
-      void storage.set('onboarded', '1').catch(() => {});
-      setOnboarded(true);
-      firstAccountLoad.current = false;
-      if (!await receiveAccount(data, apiSessionRevision(), ++accountReadSeq.current)) return;
-      accountLoaded.current = true;
-      setOffline(false);
-      void registerNativePush(language, data.user.role !== 'customer' ? 'always' : false);
-    },
-    signOut: async () => {
-      takeAuthNotice(); // a normal sign-out never shows a leftover session-ended message
-      const endedCredential = apiSessionCredential();
-      syncInFlight.current = null;
-      invalidateApiSessionActions();
-      const revision = apiSessionRevision();
-      if (endedCredential) endingCredential.current = { credential: endedCredential, revision };
-      const current = async () => {
-        if (revision !== apiSessionRevision() || endedCredential !== apiSessionCredential()) return false;
-        let stored: string | null;
-        try { stored = await storage.exclusive(() => storage.get('token', true)); } catch { throw new ApiError('session_remove_failed'); }
-        return revision === apiSessionRevision() && endedCredential === apiSessionCredential() && stored === endedCredential;
-      };
-      try {
-        if (!await current()) return;
-        // Give the server a short opportunity to revoke, but never hold sign-out on a failed network.
-        await Promise.race([stopPresence().catch(() => false), new Promise(resolve => setTimeout(resolve, 5000))]);
-        if (!await current()) return;
-        await unregisterNativePush().catch(() => {});
-        if (!await current()) return;
-        await forget(true);
-      } finally {
-        if (endedCredential && endingCredential.current?.credential === endedCredential && endingCredential.current.revision === revision) {
-          endingCredential.current = null;
-        }
+  const switchMode = useCallback((mode: AccountMode) =>
+    updateProfile('/session/mode', { mode }, profile => profile?.mode === mode), [updateProfile]);
+
+  const setCaptainOnline = useCallback((online: boolean) =>
+    updateProfile('/session/captain/availability', { online }, profile => profile?.mode === 'captain' && profile.captainOnline === online), [updateProfile]);
+
+  const finishOnboarding = useCallback(() => {
+    setOnboarded(true);
+    void storage.set('onboarded', '1').catch(() => {});
+  }, []);
+
+  const setLanguage = useCallback((next: Language) => {
+    languageRef.current = next;
+    setLanguageState(next);
+    void storage.set('language', next).catch(() => {});
+  }, []);
+
+  const signIn = useCallback(async ({ token, ...data }: Me & { token: string }) => {
+    try { await storage.exclusive(() => storage.set('token', token, true)); } catch { throw new ApiError('session_save_failed'); }
+    // Old recovery records remain encrypted under the old credential if sign-in replaces it.
+    resetRuntime(); retryMapProviders(); setOfflineSummary(null);
+    lastRuntimeJson.current = null;
+    clientDiagnostics.clear();
+    configureApi(token, expired);
+    endingCredential.current = null;
+    syncInFlight.current = null;
+    void storage.set('onboarded', '1').catch(() => {});
+    setOnboarded(true);
+    firstAccountLoad.current = false;
+    if (!await receiveAccount(data, apiSessionRevision(), ++accountReadSeq.current)) return;
+    accountLoaded.current = true;
+    setOffline(false);
+    void registerNativePush(languageRef.current, data.user.role !== 'customer' ? 'always' : false);
+  }, [expired, receiveAccount]);
+
+  const signOut = useCallback(async () => {
+    takeAuthNotice(); // a normal sign-out never shows a leftover session-ended message
+    const endedCredential = apiSessionCredential();
+    syncInFlight.current = null;
+    invalidateApiSessionActions();
+    const revision = apiSessionRevision();
+    if (endedCredential) endingCredential.current = { credential: endedCredential, revision };
+    const current = async () => {
+      if (revision !== apiSessionRevision() || endedCredential !== apiSessionCredential()) return false;
+      let stored: string | null;
+      try { stored = await storage.exclusive(() => storage.get('token', true)); } catch { throw new ApiError('session_remove_failed'); }
+      return revision === apiSessionRevision() && endedCredential === apiSessionCredential() && stored === endedCredential;
+    };
+    try {
+      if (!await current()) return;
+      // Give the server a short opportunity to revoke, but never hold sign-out on a failed network.
+      await Promise.race([stopPresence().catch(() => false), new Promise(resolve => setTimeout(resolve, 5000))]);
+      if (!await current()) return;
+      await unregisterNativePush().catch(() => {});
+      if (!await current()) return;
+      await forget(true);
+    } finally {
+      if (endedCredential && endingCredential.current?.credential === endedCredential && endingCredential.current.revision === revision) {
+        endingCredential.current = null;
       }
-    },
-  };
+    }
+  }, [forget]);
+
+  const isReady = ready && !endingSession;
+  const value = useMemo<Session>(() => ({
+    // Sign-in requests use the API session revision. Wait until the old credential is detached before exposing Auth.
+    ready: isReady, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, forget: ended, onboarded,
+    switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut,
+  }), [isReady, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, ended, onboarded,
+    switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

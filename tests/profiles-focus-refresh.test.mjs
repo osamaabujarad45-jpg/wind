@@ -236,6 +236,11 @@ function makeReactHarness(getContext) {
         if (!same(slots[i]?.deps, deps)) slots[i] = { deps, fn };
         return slots[i].fn;
       },
+      useMemo(fn, deps) {
+        const i = cursor++;
+        if (!same(slots[i]?.deps, deps)) slots[i] = { deps, value: fn() };
+        return slots[i].value;
+      },
       useEffect(fn, deps) {
         const i = cursor++, old = slots[i];
         if (!same(old?.deps, deps)) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; });

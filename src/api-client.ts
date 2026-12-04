@@ -3,14 +3,32 @@ import { clientDiagnostics } from './client-diagnostics.ts';
 import { noteResponseClock, noteServerDate, serverOffset } from './api-clock.ts';
 export { noteServerDate, serverOffset } from './api-clock.ts';
 
+const RAW_TEXT = Symbol.for('wind.api.rawText');
+
+/** Parses HTTP Retry-After (delta-seconds or HTTP-date) into milliseconds, or undefined when absent/invalid. */
+export function parseRetryAfterMs(header: string | null | undefined, now = Date.now()): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? seconds * 1000 : undefined;
+  }
+  const at = Date.parse(trimmed);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
 export class ApiError extends Error {
   readonly status?: number;
   readonly offerFailure?: import('./journey-contracts.ts').OfferFailure;
   /** The server's log id for a failure it recorded; shown to the person so support can find the request. */
   readonly reference?: string;
-  constructor(message: string, status?: number, failure?: import('./journey-contracts.ts').OfferFailure, reference?: unknown) {
+  /** Server-requested retry delay from HTTP Retry-After header, in milliseconds. */
+  readonly retryAfterMs?: number;
+  constructor(message: string, status?: number, failure?: import('./journey-contracts.ts').OfferFailure, reference?: unknown, retryAfterMs?: number) {
     super(message); this.status = status; this.offerFailure = failure;
     if (typeof reference === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(reference)) this.reference = reference;
+    if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -87,9 +105,17 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     }
     const receivedAt = Date.now();
     responseStatus = res.status;
-    let data;
-    try { data = await res.json(); }
-    catch { throw new ApiError(controller.signal.aborted ? 'network' : 'server_error', res.ok ? 502 : res.status); }
+    const retryAfterMs = !res.ok ? parseRetryAfterMs(res.headers?.get?.('retry-after'), receivedAt) : undefined;
+    let data, rawText: string | undefined;
+    try {
+      if (typeof res.text === 'function') {
+        rawText = await res.text();
+        data = JSON.parse(rawText);
+      } else {
+        data = await res.json();
+      }
+    }
+    catch { throw new ApiError(controller.signal.aborted ? 'network' : 'server_error', res.ok ? 502 : res.status, undefined, undefined, retryAfterMs); }
     if (res.status === 426 && data?.error === 'client_update_required' && !updateRequired) {
       updateRequired = true;
       for (const listener of updateListeners) listener();
@@ -105,12 +131,15 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
       const valid = failure?.schemaVersion === 1 && ['accept','decline'].includes(failure.verb)
         && failure.code === data?.error && ['invalid','authentication','unavailable','conflict','transient'].includes(failure.category)
         && ['review','sign_in','stop','refresh','reconcile'].includes(failure.recovery);
-      throw new ApiError(typeof data?.error === 'string' ? data.error : 'server_error', res.status, valid ? failure : undefined, data?.reference);
+      throw new ApiError(typeof data?.error === 'string' ? data.error : 'server_error', res.status, valid ? failure : undefined, data?.reference, retryAfterMs);
     }
     try { validateApiResponse(url, data, verb, receivedAt + serverOffset()); }
     catch { throw new ApiError('invalid_response', 502); }
     noteResponseClock(data, Math.max(0, performance.now() - startedMonotonic));
     succeeded = true;
+    if (rawText !== undefined && data && typeof data === 'object') {
+      Object.defineProperty(data, RAW_TEXT, { value: rawText, configurable: true });
+    }
     return data as T;
   } finally {
     clearTimeout(timeout); signal?.removeEventListener('abort', abandon);

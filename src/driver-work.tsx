@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { api, ApiError, apiSessionRevision, errorCode } from './api';
@@ -29,11 +29,17 @@ type Work = { order: Order | null; orders: Order[]; known: boolean; error?: stri
   presenceState: PresenceState | 'permission_denied'; presencePending:boolean; presenceError?:string|ApiError; presenceConsentAccepted:boolean;
   enablePresence:()=>Promise<void>; disablePresence:()=>Promise<void>; backgroundGranted: boolean | null; requestBackgroundTracking:()=>Promise<BackgroundResult> };
 const Context = createContext<Work | null>(null);
+const EMPTY_ORDERS: Order[] = [];
+const sameOrders = (a: Order[], b: Order[]) =>
+  a === b || (a.length === b.length && (a.length === 0 || JSON.stringify(a) === JSON.stringify(b)));
+const samePermission = (a: NonNullable<Work['permission']> | undefined, b: NonNullable<Work['permission']>) =>
+  a !== undefined && a.granted === b.granted && a.status === b.status && a.canAskAgain === b.canAskAgain && a.expires === b.expires;
 
 // One assignment source for offer availability and foreground tracking, including the order screen.
 export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const { me, ready, locationCleanupRequired } = useSession();
-  const actor = !locationCleanupRequired && me?.user.role === 'driver' && me.user.status === 'active' ? me.user.id : null;
+  const isCaptain = me?.user.role === 'driver' && (!me.accountProfile || me.accountProfile.mode === 'captain');
+  const actor = !locationCleanupRequired && isCaptain && me.user.status === 'active' ? me.user.id : null;
   const actorRef = useRef(actor);
   useLayoutEffect(() => { actorRef.current = actor; }, [actor]);
   const mounted = useRef(true);
@@ -65,20 +71,30 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const presenceGeneration=useRef(0),presenceRunning=useRef(false);
   const [presenceStartGuard]=useState(createPresenceStartGuard);
 
+  const updatePresenceResult = useCallback((nextActor: number | null, revision: number, state: PresenceState | 'permission_denied') => {
+    setPresenceResult(previous =>
+      previous?.actor === nextActor && previous.revision === revision && previous.state === state
+        ? previous : { actor: nextActor, revision, state });
+  }, []);
+
   useEffect(()=>{
     const generationRef=presenceGeneration,current=++generationRef.current;presenceRunning.current=false;suspendPresence();
     void Promise.resolve().then(()=>{if(generationRef.current===current){setPresenceConsentAccepted(false);setPresenceError(undefined);setPresencePending(false);}});
-    const unsubscribe=subscribePresence(state=>setPresenceResult(previous=>{
-      const revision=lifecycleRef.current.revision;
-      return previous?.actor===actor&&previous.state===state&&previous.revision===revision?previous:{actor,revision,state};
+    if(actor===null)return ()=>{generationRef.current++;};
+    setLifecycle(previous=>previous.active===lifecycleRef.current.active&&previous.revision===lifecycleRef.current.revision?previous:lifecycleRef.current);
+    const unsubscribe=subscribePresence(state=>updatePresenceResult(actor,lifecycleRef.current.revision,state));
+    const unsubscribeError=subscribePresenceError(error=>setPresenceError(previous=>{
+      const next=error??undefined;
+      return previous===next?previous:next;
     }));
-    const unsubscribeError=subscribePresenceError(error=>setPresenceError(error??undefined));
     return ()=>{generationRef.current++;unsubscribe();unsubscribeError();suspendPresence();};
-  },[actor]);
+  },[actor,updatePresenceResult]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
-      const next={active:state==='active',revision:lifecycleRef.current.revision+1};lifecycleRef.current=next;setLifecycle(next);
+      const next={active:state==='active',revision:lifecycleRef.current.revision+1};lifecycleRef.current=next;
+      if (actorRef.current === null) return;
+      setLifecycle(next);
       presenceStartGuard.invalidate();
       if(!next.active)void stopPresence().catch(()=>{});
     });
@@ -88,7 +104,9 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const current = ++permissionGeneration.current;
     if (actor !== null && foreground) getPermission().then(value => {
-      if (permissionGeneration.current === current) setPermissionResult({ actor, revision: lifecycle.revision, value });
+      if (permissionGeneration.current === current) setPermissionResult(previous =>
+        previous?.actor === actor && previous.revision === lifecycle.revision && samePermission(previous.value, value)
+          ? previous : { actor, revision: lifecycle.revision, value });
     }).catch(() => {}); // unknown permission keeps GPS off until the next foreground check or explicit request
     return invalidatePermission;
   }, [actor, foreground, lifecycle.revision, getPermission, invalidatePermission]);
@@ -97,7 +115,9 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     const current = ++permissionGeneration.current;
     const value = await askPermission();
     if (permissionGeneration.current === current && actor !== null && foreground)
-      setPermissionResult({ actor, revision: lifecycle.revision, value });
+      setPermissionResult(previous =>
+        previous?.actor === actor && previous.revision === lifecycle.revision && samePermission(previous.value, value)
+          ? previous : { actor, revision: lifecycle.revision, value });
     return value;
   }, [actor, foreground, lifecycle.revision, askPermission]);
 
@@ -106,10 +126,14 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     if (actor === null || !foreground) return false;
     try {
       const enabled = await Location.hasServicesEnabledAsync();
-      if (servicesGeneration.current === current) setServicesResult({ actor, revision: lifecycle.revision, enabled });
+      if (servicesGeneration.current === current) setServicesResult(previous =>
+        previous?.actor === actor && previous.revision === lifecycle.revision && previous.enabled === enabled
+          ? previous : { actor, revision: lifecycle.revision, enabled });
       return enabled;
     } catch {
-      if (servicesGeneration.current === current) setServicesResult({ actor, revision: lifecycle.revision, enabled: false });
+      if (servicesGeneration.current === current) setServicesResult(previous =>
+        previous?.actor === actor && previous.revision === lifecycle.revision && previous.enabled === false
+          ? previous : { actor, revision: lifecycle.revision, enabled: false });
       return false;
     }
   }, [actor, foreground, lifecycle.revision]);
@@ -163,11 +187,22 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       if (generation.current === current) {
         const active=orders.filter(order => order.driverId === actor && activeStatuses.includes(order.status));
         if(active.length)presenceStartGuard.invalidate();
-        setResult({ actor, revision: lifecycle.revision, orders:active });
+        setResult(previous =>
+          previous && previous.actor === actor && previous.revision === lifecycle.revision
+            && previous.error === undefined && sameOrders(previous.orders, active)
+            ? previous : { actor, revision: lifecycle.revision, orders: active });
       }
     }, error => {
-      if (generation.current === current) {presenceStartGuard.invalidate();setResult(previous => ({ actor, revision: lifecycle.revision,
-        orders: previous?.actor === actor ? previous.orders : [], error: errorCode(error) }));}
+      if (generation.current === current) {
+        presenceStartGuard.invalidate();
+        const code = errorCode(error);
+        setResult(previous => {
+          const orders = previous?.actor === actor ? previous.orders : EMPTY_ORDERS;
+          if (previous && previous.actor === actor && previous.revision === lifecycle.revision
+            && previous.error === code && previous.orders === orders) return previous;
+          return { actor, revision: lifecycle.revision, orders, error: code };
+        });
+      }
     }).finally(() => { if (pending.current?.generation === current) pending.current = null; });
     pending.current = { generation: current, promise };
     return promise;
@@ -175,22 +210,28 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     invalidate();
-    reload();
-    const timer = actor !== null && foreground ? setInterval(reload, 10_000) : undefined;
-    return () => { invalidate(); if (timer) clearInterval(timer); };
+    if (actor === null || !foreground) return invalidate;
+    void reload();
+    const timer = setInterval(reload, 10_000);
+    return () => { invalidate(); clearInterval(timer); };
   }, [actor, foreground, reload, invalidate]);
 
-  const update = (order: Order) => {
-    if (actor === null || order.driverId !== actor) return;
+  const update = useCallback((order: Order) => {
+    const currentActor = actorRef.current;
+    const currentRevision = lifecycleRef.current.revision;
+    if (currentActor === null || order.driverId !== currentActor) return;
     if(activeStatuses.includes(order.status))presenceStartGuard.invalidate();
     generation.current++; // acknowledged mutations win over an earlier poll
     setResult(previous => {
-      const others = (previous?.actor === actor && previous.revision === lifecycle.revision ? previous.orders : []).filter(o => o.id !== order.id);
-      return { actor, revision: lifecycle.revision, orders: activeStatuses.includes(order.status) ? [order, ...others] : others };
+      const others = (previous?.actor === currentActor && previous.revision === currentRevision ? previous.orders : EMPTY_ORDERS).filter(o => o.id !== order.id);
+      const nextOrders = activeStatuses.includes(order.status) ? [order, ...others] : others;
+      if (previous && previous.actor === currentActor && previous.revision === currentRevision
+        && previous.error === undefined && sameOrders(previous.orders, nextOrders)) return previous;
+      return { actor: currentActor, revision: currentRevision, orders: nextOrders };
     });
-  };
+  }, [presenceStartGuard]);
   const own = result?.actor === actor && result.revision === lifecycle.revision ? result : undefined;
-  const orders = own?.orders ?? [];
+  const orders = own?.orders ?? EMPTY_ORDERS;
   const order = orders[0] ?? null; // one location stream serves every order the driver carries
   const activeOrderId=order?.id;
   const presenceOrdersKnown=!!own && !own.error;
@@ -201,13 +242,13 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     if(actor===null || !foreground || activeOrderId!==undefined || !presenceOrdersKnown || presenceRunning.current)return;
     const current=presenceGeneration.current,askedAt=lifecycleRef.current.revision;let ticket=presenceStartGuard.snapshot();presenceRunning.current=true;setPresencePending(true);setPresenceError(undefined);
     try {
-      if(!await prepareTracking()) {if(current===presenceGeneration.current)setPresenceResult({actor,revision:lifecycleRef.current.revision,state:'permission_denied'});return;}
+      if(!await prepareTracking()) {if(current===presenceGeneration.current)updatePresenceResult(actor,lifecycleRef.current.revision,'permission_denied');return;}
       if(lifecycleRef.current.revision!==askedAt)ticket=presenceStartGuard.snapshot(); // the permission sheet paused the app, which voids the first ticket; prepareTracking already judged the return
       if(current!==presenceGeneration.current || !presenceStartGuard.allows(ticket,{foreground:lifecycleRef.current.active,known:presenceOrdersKnown,hasOrder:activeOrderId!==undefined}))return;
       if(await startPresence(true) && current===presenceGeneration.current)setPresenceConsentAccepted(true);
     } catch(error) {if(current===presenceGeneration.current)setPresenceError(errorCode(error));}
     finally {if(current===presenceGeneration.current){presenceRunning.current=false;setPresencePending(false);}}
-  },[actor,foreground,activeOrderId,presenceOrdersKnown,prepareTracking,presenceStartGuard]);
+  },[actor,foreground,activeOrderId,presenceOrdersKnown,prepareTracking,presenceStartGuard,updatePresenceResult]);
   const disablePresence=useCallback(async()=>{
     presenceStartGuard.invalidate();
     const current=presenceGeneration.current;presenceRunning.current=true;setPresencePending(true);setPresenceError(undefined);
@@ -220,8 +261,8 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   useEffect(()=>{
     if(actor===null||!foreground||!permission || !['stale','online','reconnecting'].includes(presenceState))return;
     const state=!permission.granted?'permission_denied':servicesResult?.actor===actor && servicesResult.revision===lifecycle.revision && !servicesResult.enabled?'unavailable':undefined;
-    if(state){const current=presenceGeneration.current;void stopPresence().catch(()=>{});void Promise.resolve().then(()=>{if(current===presenceGeneration.current)setPresenceResult({actor,revision:lifecycleRef.current.revision,state});});}
-  },[actor,foreground,permission,presenceState,servicesResult,lifecycle.revision]);
+    if(state){const current=presenceGeneration.current;void stopPresence().catch(()=>{});void Promise.resolve().then(()=>{if(current===presenceGeneration.current)updatePresenceResult(actor,lifecycleRef.current.revision,state);});}
+  },[actor,foreground,permission,presenceState,servicesResult,lifecycle.revision,updatePresenceResult]);
 
   // Presence uses its own consented, foreground-only watch. It never writes to the active-job channel.
   useEffect(()=>{
@@ -232,7 +273,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       const geo=navigator.geolocation,options={enableHighAccuracy:true,maximumAge:0,timeout:20000};
       const receive=(position:GeolocationPosition)=>publish({timestamp:position.timestamp,coords:{latitude:position.coords.latitude,longitude:position.coords.longitude,
         accuracy:position.coords.accuracy,altitude:position.coords.altitude,altitudeAccuracy:position.coords.altitudeAccuracy,heading:position.coords.heading,speed:position.coords.speed}});
-      const fail=(error:GeolocationPositionError)=>{if(error.code===1&&!stopped){void stopPresence().catch(()=>{});setPresenceResult({actor,revision:lifecycleRef.current.revision,state:'permission_denied'});}};
+      const fail=(error:GeolocationPositionError)=>{if(error.code===1&&!stopped){void stopPresence().catch(()=>{});updatePresenceResult(actor,lifecycleRef.current.revision,'permission_denied');}};
       const watch=geo.watchPosition(receive,fail,options);
       const timer=setInterval(()=>{if(!stopped&&Date.now()-lastObservedAt>=15000)geo.getCurrentPosition(receive,fail,options);},15000);
       return ()=>{stopped=true;clearInterval(timer);geo.clearWatch(watch);};
@@ -240,13 +281,13 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     let subscription:Location.LocationSubscription|undefined;
     void Location.watchPositionAsync({accuracy:Location.Accuracy.High,timeInterval:5000,distanceInterval:0},publish).then(value=>{
       if(stopped)value.remove();else subscription=value;
-    }).catch(()=>{if(!stopped){void stopPresence().catch(()=>{});setPresenceResult({actor,revision:lifecycleRef.current.revision,state:'unavailable'});}});
+    }).catch(()=>{if(!stopped){void stopPresence().catch(()=>{});updatePresenceResult(actor,lifecycleRef.current.revision,'unavailable');}});
     const timer=setInterval(()=>{
       if(stopped||refreshing||Date.now()-lastObservedAt<15000)return;
       refreshing=true;void Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}).then(publish,()=>{}).finally(()=>{refreshing=false;});
     },15000);
     return ()=>{stopped=true;clearInterval(timer);subscription?.remove();};
-  },[actor,foreground,presenceOrdersKnown,activeOrderId,permission,servicesEnabled,presenceState]);
+  },[actor,foreground,presenceOrdersKnown,activeOrderId,permission,servicesEnabled,presenceState,updatePresenceResult]);
 
   // Web, foreground only. The browser's own watch, not Expo's: Expo 57 on web drops errors and high accuracy,
   // clears the wrong watch ID and serves a cached first fix of any age. "sharing" only after the API accepts a fix.
@@ -266,8 +307,14 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     const monotonic = () => globalThis.performance?.now?.() ?? Date.now();
     const setState = (value: Exclude<Tracking, 'idle'>, session = apiSessionRevision()) => {
       if (diagnosticReceipt) webReceipt.current = { actor, orderId, receipt: diagnosticReceipt };
-      if (!stopped && actorRef.current === actor && apiSessionRevision() === session) setTrackingResult({ actor, orderId, value,
-        diagnostics: driverLocationDiagnostics(diagnosticReceipt, value !== 'off', null, 'web'), revision: lifecycle.revision, session });
+      if (!stopped && actorRef.current === actor && apiSessionRevision() === session) {
+        const nextDiagnostics = driverLocationDiagnostics(diagnosticReceipt, value !== 'off', null, 'web');
+        setTrackingResult(previous =>
+          previous?.actor === actor && previous.orderId === orderId && previous.value === value
+            && previous.revision === lifecycle.revision && previous.session === session
+            && sameDiagnostics(previous.diagnostics, nextDiagnostics)
+            ? previous : { actor, orderId, value, diagnostics: nextDiagnostics, revision: lifecycle.revision, session });
+      }
     };
     // Keep only the latest fresh callback while a request or cadence window is active.
     const later = () => { if (!wait && queued && !stopped) wait = setTimeout(flush, Math.max(0, Math.max(MIN_GAP, locationCadence(queued.coords.speed,queued.coords.accuracy)) - clock.sinceAttempt(monotonic()))); };
@@ -351,10 +398,14 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       }).catch(() => {});
     };
     if (activeGpsTestEnabled) void stopBackgroundLocation().catch(() => {});
-    void Location.getBackgroundPermissionsAsync().then(p => { if (!cancelled) setBgResult({ actor, granted: p.granted }); }).catch(() => {});
+    void Location.getBackgroundPermissionsAsync().then(p => {
+      if (!cancelled) setBgResult(previous => previous?.actor === actor && previous.granted === p.granted ? previous : { actor, granted: p.granted });
+    }).catch(() => {});
     void startBackgroundLocation(actor, nativeOrderId, activeGpsTestEnabled ? activeOrderKey.split(',').map(Number) : undefined,
       () => !cancelled && lifecycleRef.current.active && lifecycleRef.current.revision === lifecycle.revision).then(status).catch(() => {
-      if (!cancelled) setTrackingResult({ actor, orderId: nativeOrderId, value: 'off' });
+      if (!cancelled) setTrackingResult(previous =>
+        previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === 'off' && previous.diagnostics === undefined
+          ? previous : { actor, orderId: nativeOrderId, value: 'off' });
     });
     const timer = setInterval(status, 3_000);
     return () => { cancelled = true; clearInterval(timer); };
@@ -362,12 +413,23 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
 
   const savedTracking = trackingResult?.actor === actor && trackingResult.orderId === order?.id ? trackingResult.value : undefined;
   const tracking: Tracking = !order ? 'idle' : !foreground || !permission?.granted || !servicesEnabled ? 'off' : savedTracking ?? 'starting';
+  const hasOrder = !!order;
+  const fallbackDiagnostics = useMemo(() => driverLocationDiagnostics(null, hasOrder ? null : false, null, Platform.OS), [hasOrder]);
   const diagnostics = trackingResult?.actor === actor && trackingResult.orderId === order?.id && trackingResult.revision === lifecycle.revision
     && trackingResult.session === apiSessionRevision() && foreground && permission?.granted && servicesEnabled && trackingResult.diagnostics
-    ? trackingResult.diagnostics : driverLocationDiagnostics(null, order ? null : false, null, Platform.OS);
+    ? trackingResult.diagnostics : fallbackDiagnostics;
+  const known = !!own && !own.error;
+  const error = own?.error;
+  const backgroundGranted = bgResult?.actor === actor ? bgResult.granted : null;
+  const value = useMemo<Work>(() => ({
+    order, orders, known, error, tracking, diagnostics, reload, update, permission, requestPermission, prepareTracking,
+    presenceState, presencePending, presenceError, presenceConsentAccepted, enablePresence, disablePresence,
+    requestBackgroundTracking: requestBackgroundPermission, backgroundGranted,
+  }), [order, orders, known, error, tracking, diagnostics, reload, update, permission, requestPermission, prepareTracking,
+    presenceState, presencePending, presenceError, presenceConsentAccepted, enablePresence, disablePresence,
+    requestBackgroundPermission, backgroundGranted]);
 
-  return <Context.Provider value={{ order, orders, known: !!own && !own.error, error: own?.error, tracking, diagnostics, reload, update, permission, requestPermission, prepareTracking,
-    presenceState,presencePending,presenceError,presenceConsentAccepted,enablePresence,disablePresence,requestBackgroundTracking:requestBackgroundPermission, backgroundGranted: bgResult?.actor === actor ? bgResult.granted : null }}>{children}</Context.Provider>;
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 export function useDriverWork() {
