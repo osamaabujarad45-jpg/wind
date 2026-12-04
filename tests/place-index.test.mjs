@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { foldPlace, nearbyPlaces, pinLabel, registerPlaceIndexRoutes, streetName, suggestPlaces } from '../server/domain/place-index.ts';
 import { publicWebsite } from '../server/domain/public-url.ts';
-import { city, servedCity } from '../src/model.ts';
+import { classify as buildClassify, detail as buildDetail, names as buildNames } from '../scripts/build-places-index.mjs';
+import { city, isServiceStop, servedCity, WEST_BANK_BORDER_POCKETS, withinCityRange } from '../src/model.ts';
 
 const tulkarm = { latitude: 32.3116, longitude: 35.0279 }, ramallah = { latitude: 31.9038, longitude: 35.2034 };
 assert.equal(foldPlace('أَريحا'), 'اريحا', 'hamza and vowel signs fold');
@@ -119,7 +120,7 @@ assert.ok(nearbyPlaces(ramallahBoundary, 'en').every(hit => !hit.detail.includes
 assert.equal(streetName('No Such Street 123', 'ar'), 'No Such Street 123', 'an unknown street keeps the router\'s name');
 
 const payload = JSON.parse(gunzipSync(readFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url))).toString('utf8'));
-assert.ok(payload.places.every(row => row.length === 10 || row.length === 6), 'old and enriched tuples have supported lengths');
+assert.ok(payload.places.every(row => row.length === 11 || row.length === 10 || row.length === 6), 'old and enriched tuples have supported lengths');
 for (const row of payload.places) for (const value of row.slice(6)) assert.doesNotMatch(value ?? '', /[<>\"]/,
   'place details cannot carry markup delimiters');
 const detailRow = payload.places.find(row => row[6]);
@@ -161,7 +162,259 @@ assert.equal(publicWebsite('https://xn--mgbh0fb.xn--ygbi2ammx/'), 'https://xn--m
 const named = suggestPlaces('شارع السكة', 'ar', tulkarm)[0]?.name;
 assert.ok(named, 'a Tulkarm street is in the index');
 assert.equal(streetName(named, 'ar'), named);
+
+// ---- Wave 1A: Complete West Bank coverage, bilingual/transliteration/city-qualified search & speed ----
+
+// All 12 West Bank governorates (AR + EN), including East Jerusalem and Bethlehem.
+for (const [ar, en] of [
+  ['القدس', 'East Jerusalem'], ['رام الله', 'Ramallah'], ['البيرة', 'Al-Bireh'], ['نابلس', 'Nablus'],
+  ['الخليل', 'Hebron'], ['بيت لحم', 'Bethlehem'], ['جنين', 'Jenin'], ['طولكرم', 'Tulkarm'],
+  ['قلقيلية', 'Qalqilya'], ['أريحا', 'Jericho'], ['سلفيت', 'Salfit'], ['طوباس', 'Tubas'],
+]) {
+  const arHit = suggestPlaces(ar, 'ar', null)[0];
+  assert.ok(arHit && arHit.kind === 'town', `AR governorate "${ar}" resolves as town: ${JSON.stringify(arHit)}`);
+  const enHit = suggestPlaces(en, 'en', null)[0];
+  assert.ok(enHit && enHit.kind === 'town', `EN governorate "${en}" resolves as town: ${JSON.stringify(enHit)}`);
+}
+assert.equal(suggestPlaces('Jerusalem', 'en', null)[0]?.kind, 'town', 'Jerusalem alias resolves East Jerusalem');
+
+// East Jerusalem neighbourhoods and landmarks.
+for (const [q, lang, allowedCities] of [
+  ['الرام', 'ar', ['jerusalem', 'ramallah', 'bireh']], ['كفر عقب', 'ar', ['jerusalem', 'ramallah', 'bireh']],
+  ['شعفاط', 'ar', ['jerusalem']], ['بيت حنينا', 'ar', ['jerusalem']], ['سلوان', 'ar', ['jerusalem']],
+  ['الطور', 'ar', ['jerusalem']], ['الشيخ جراح', 'ar', ['jerusalem']], ['وادي الجوز', 'ar', ['jerusalem']],
+  ['صور باهر', 'ar', ['jerusalem', 'bethlehem']], ['العيسوية', 'ar', ['jerusalem']],
+  ['باب العامود', 'ar', ['jerusalem']], ['Damascus Gate', 'en', ['jerusalem']],
+  ['مستشفى المطلع', 'ar', ['jerusalem']], ['Augusta Victoria Hospital', 'en', ['jerusalem']],
+  ['مستشفى المقاصد', 'ar', ['jerusalem']], ['Al-Makassed Hospital', 'en', ['jerusalem']],
+]) {
+  const hits = suggestPlaces(q, lang, null);
+  assert.ok(hits.length > 0 && allowedCities.includes(servedCity(hits[0])), `East Jerusalem anchor "${q}" (${lang}) found: ${JSON.stringify(hits[0])}`);
+}
+
+// Major hospitals across all West Bank governorates (AR + EN + aliases).
+for (const [q, lang, expectedCity] of [
+  ['مستشفى ثابت ثابت', 'ar', 'tulkarm'], ['Thabet Thabet', 'en', 'tulkarm'],
+  ['An-Najah Hospital', 'en', 'nablus'], ['مستشفى النجاح الوطني الجامعي', 'ar', 'nablus'],
+  ['مجمع فلسطين الطبي', 'ar', 'ramallah'], ['Palestine Medical Complex', 'en', 'ramallah'],
+  ['Istishari Arab Hospital', 'en', 'ramallah'],
+  ['مستشفى عالية', 'ar', 'hebron'], ['Queen Alia Hospital', 'en', 'hebron'],
+  ['المستشفى الأهلي', 'ar', 'hebron'], ['Al-Ahli Hospital', 'en', 'hebron'],
+  ['Al-Mezan Hospital', 'en', 'hebron'],
+  ['مستشفى الحسين', 'ar', 'bethlehem'], ['Beit Jala Hospital', 'en', 'bethlehem'],
+  ['Khalil Suleiman', 'en', 'jenin'],
+  ['Darwish Nazzal', 'en', 'qalqilya'],
+  ['مستشفى أريحا الحكومي', 'ar', 'jericho'],
+  ['مستشفى الشهيد ياسر عرفات', 'ar', 'salfit'],
+  ['مستشفى طوباس التركي', 'ar', 'tubas'],
+]) {
+  const hits = suggestPlaces(q, lang, null);
+  assert.ok(hits.some(h => h.kind === 'health' && servedCity(h) === expectedCity),
+    `Hospital "${q}" (${lang}) found in ${expectedCity}: ${JSON.stringify(hits.slice(0, 2))}`);
+}
+
+// Major universities and abbreviations.
+for (const [q, lang, expectedCity] of [
+  ['PTUK', 'en', 'tulkarm'], ['خضوري', 'ar', 'tulkarm'],
+  ['AAUP', 'en', 'jenin'], ['الجامعة العربية الأمريكية', 'ar', 'jenin'],
+  ['BZU', 'en', 'ramallah'], ['جامعة بيرزيت', 'ar', 'ramallah'],
+  ['NNU', 'en', 'nablus'], ['جامعة النجاح', 'ar', 'nablus'],
+  ['PPU', 'en', 'hebron'], ['جامعة بوليتكنك فلسطين', 'ar', 'hebron'],
+  ['Hebron University', 'en', 'hebron'],
+  ['Bethlehem University', 'en', 'bethlehem'],
+  ['Al-Quds University', 'en', 'jerusalem'],
+]) {
+  const hits = suggestPlaces(q, lang, null);
+  assert.ok(hits[0]?.kind === 'education' && servedCity(hits[0]) === expectedCity,
+    `University "${q}" (${lang}) resolves top hit in ${expectedCity}: ${JSON.stringify(hits[0])}`);
+}
+
+// Major roundabouts, Arabic roundabout synonyms (دوار/ميدان/ساحة), transit hubs and Al-Karama crossing.
+for (const [q, near, expectedCity] of [
+  ['دوار جمال عبد الناصر', tulkarm, 'tulkarm'],
+  ['دوار شويكة', tulkarm, 'tulkarm'],
+  ['دوار الشهداء', city('nablus'), 'nablus'],
+  ['دوار المنارة', ramallah, 'ramallah'],
+  ['ساحة المنارة', ramallah, 'ramallah'],
+  ['دوار الساعة', ramallah, 'ramallah'],
+  ['دوار ابن رشد', city('hebron'), 'hebron'],
+  ['ميدان ابن رشد', city('hebron'), 'hebron'],
+  ['دوار السينما', city('jenin'), 'jenin'],
+]) {
+  const hits = suggestPlaces(q, 'ar', near);
+  assert.ok(hits.length > 0 && servedCity(hits[0]) === expectedCity,
+    `Roundabout "${q}" resolves in ${expectedCity}: ${JSON.stringify(hits[0])}`);
+}
+for (const [q, lang] of [['معبر الكرامة', 'ar'], ['جسر الملك حسين', 'ar'], ['Allenby Bridge', 'en'], ['King Hussein Bridge', 'en']]) {
+  const hits = suggestPlaces(q, lang, null);
+  assert.ok(hits[0]?.kind === 'transit' && servedCity(hits[0]) === 'jericho', `Crossing "${q}" resolves in Jericho: ${JSON.stringify(hits[0])}`);
+}
+for (const [q, expectedCity] of [['كراج رام الله', 'ramallah'], ['كراج نابلس', 'nablus'], ['كراج الخليل', 'hebron'], ['كراج جنين المركزي', 'jenin']]) {
+  const hits = suggestPlaces(q, 'ar', null);
+  assert.ok(hits.some(h => h.kind === 'transit' && servedCity(h) === expectedCity), `Transit hub "${q}" in ${expectedCity}`);
+}
+
+// Border villages (Jordan Valley, West Ramallah/Salfit, South Hebron Hills) are served without admitting non-WB points.
+for (const [q, lang, expectedCity] of [
+  ['Al-Jiftlik', 'en', 'tubas'], ['الجفتلك', 'ar', 'tubas'],
+  ["Marj Na'ja", 'en', 'tubas'], ['Az-Zubaidat', 'en', 'tubas'], ['Marj Al-Ghazal', 'en', 'tubas'],
+  ['Jisr Damia', 'en', 'jericho'],
+  ['Budrus', 'en', 'ramallah'], ['بدرس', 'ar', 'ramallah'],
+  ['Qibya', 'en', 'salfit'], ['قبيا', 'ar', 'salfit'],
+  ['Al-Burj', 'en', 'hebron'], ['Somara', 'en', 'hebron'], ['عناب الكبير', 'ar', 'hebron'],
+  ['Dkaika', 'en', 'hebron'], ['Ramadin', 'en', 'hebron'],
+]) {
+  const hits = suggestPlaces(q, lang, null);
+  assert.ok(hits.length > 0 && servedCity(hits[0]) === expectedCity && isServiceStop(expectedCity, hits[0]) && withinCityRange(expectedCity, hits[0]),
+    `Border village "${q}" (${lang}) is served and bookable under ${expectedCity}: ${JSON.stringify(hits[0])}`);
+}
+// Non-West-Bank / Israeli interior & Jordan points (including east of the Jordan River and south of Green Line) stay unserved.
+for (const [name, pt] of [
+  ['Tel Aviv', { latitude: 32.0853, longitude: 34.7818 }],
+  ['Beer Sheva', { latitude: 31.252, longitude: 34.7915 }],
+  ['Ein Gedi', { latitude: 31.4528, longitude: 35.3853 }],
+  ['Arad', { latitude: 31.2588, longitude: 35.2128 }],
+  ['Haifa', { latitude: 32.794, longitude: 34.9896 }],
+  ['Amman', { latitude: 31.9539, longitude: 35.9106 }],
+  ['Jordan east of Damia', { latitude: 32.10, longitude: 35.55 }],
+  ['Jordan valley east bank', { latitude: 32.16579, longitude: 35.56636 }],
+  ['South of Green Line Hebron', { latitude: 31.365, longitude: 35.245 }],
+]) {
+  assert.equal(servedCity(pt), null, `${name} stays outside served West Bank bounds`);
+}
+// Curated anchors never merge onto unrelated neighboring gardens/hostels/cinemas/gates.
+for (const [q, lang, expectedKind, expectedPattern] of [
+  ['المسجد الأقصى', 'ar', 'worship', /المسجد الأقصى/],
+  ['الحرم الإبراهيمي', 'ar', 'worship', /الحرم الإبراهيمي/],
+  ['مجمع أريحا المركزي', 'ar', 'transit', /مجمع أريحا/],
+  ['دوار أريحا', 'ar', 'junction', /دوار أريحا/],
+  ['دوار السينما', 'ar', 'junction', /دوار السينما/],
+  ['مخيم الأمعري', 'ar', 'area', /الأمعري/],
+]) {
+  const hit = suggestPlaces(q, lang, null)[0];
+  assert.ok(hit && hit.kind === expectedKind && expectedPattern.test(hit.name),
+    `Curated anchor "${q}" keeps its true name & kind (${expectedKind}): ${JSON.stringify(hit)}`);
+}
+// Prefix index recall on city + 1-char primary queries and multi-word compound queries.
+assert.ok(suggestPlaces('Nablus h', 'en', null).some(h => h.kind === 'health' && servedCity(h) === 'nablus'),
+  '"Nablus h" still recalls Nablus hospitals via city-qualified scan');
+assert.ok(suggestPlaces('bir zeit museum', 'en', null).length > 0,
+  '"bir zeit museum" matches compound "Birzeit Museum"');
+
+// City-qualified queries return accurate top hits in the requested city.
+assert.equal(servedCity(suggestPlaces('مستشفى رام الله', 'ar', null)[0]), 'ramallah', '"مستشفى رام الله" returns a Ramallah hospital first');
+assert.equal(suggestPlaces('مستشفى رام الله', 'ar', null)[0]?.kind, 'health');
+const nablusHosp = suggestPlaces('Nablus hospital', 'en', null);
+assert.ok(nablusHosp.length >= 2 && nablusHosp.slice(0, 2).every(h => h.kind === 'health' && servedCity(h) === 'nablus'),
+  `"Nablus hospital" returns Nablus hospitals at top: ${JSON.stringify(nablusHosp.slice(0, 3))}`);
+const ahliHebron = suggestPlaces('المستشفى الأهلي الخليل', 'ar', null)[0];
+assert.ok(ahliHebron?.kind === 'health' && servedCity(ahliHebron) === 'hebron', `"المستشفى الأهلي الخليل" returns Hebron's Al-Ahli Hospital first`);
+const saaRamallah = suggestPlaces('دوار الساعة رام الله', 'ar', city('nablus'))[0];
+assert.ok(saaRamallah && servedCity(saaRamallah) === 'ramallah', `"دوار الساعة رام الله" returns Ramallah even when near Nablus: ${JSON.stringify(saaRamallah)}`);
+
+// Apostrophe handling, space-insensitive compound matching & Levantine Latin transliteration.
+assert.equal(foldPlace("Ya'bad"), 'yabad', 'apostrophe joins transliterated syllables');
+assert.ok(suggestPlaces('Yabad', 'en', null)[0]?.kind === 'town', '"Yabad" finds Ya\'bad town');
+assert.ok(suggestPlaces('Birzeit', 'en', null)[0]?.kind === 'town', '"Birzeit" matches OSM "Bir Zeit"');
+assert.ok(suggestPlaces('Bir Zeit', 'en', null)[0]?.kind === 'town', '"Bir Zeit" matches Birzeit');
+for (const [q, expectedCity] of [
+  ['Bidya', 'salfit'], ['Dheisha', 'bethlehem'], ['Khadouri', 'tulkarm'],
+  ['Shweika', 'tulkarm'], ['Tulkarem', 'tulkarm'], ['Qalqilia', 'qalqilya'], ['Beit Sahour', 'bethlehem'],
+]) {
+  const hit = suggestPlaces(q, 'en', null)[0];
+  assert.ok(hit && servedCity(hit) === expectedCity, `Transliteration "${q}" finds place in ${expectedCity}: ${JSON.stringify(hit)}`);
+}
+
+// Proximity-bounded deduplication: nearby duplicates collapse (Al-Bireh near Ramallah, East Jerusalem town+area,
+// يعبد town+street, القدس town+street), while distinct same-named villages in other governorates stay searchable.
+const birehHits = suggestPlaces('bireh', 'en', ramallah);
+assert.equal(birehHits.filter(h => h.kind === 'town' && /bireh/i.test(h.name) && servedCity(h) !== 'hebron').length, 1,
+  'Al-Bireh does not duplicate locally');
+assert.ok(suggestPlaces('al bireh', 'en', city('hebron')).some(h => servedCity(h) === 'hebron'),
+  'Distinct Hebron village al Bireh stays searchable');
+const ejHits = suggestPlaces('east jerusalem', 'en', null);
+assert.equal(ejHits.filter(h => foldPlace(h.name) === 'east jerusalem').length, 1,
+  'East Jerusalem [town] and [area] dedupe cleanly');
+const yabadHits = suggestPlaces('يعبد', 'ar', null);
+assert.equal(yabadHits.filter(h => foldPlace(h.name) === 'يعبد').length, 1, 'يعبد [town] and [street] do not duplicate');
+const qudsHits = suggestPlaces('القدس', 'ar', city('jerusalem'));
+assert.equal(qudsHits.filter(h => foldPlace(h.name) === 'القدس' && servedCity(h) === 'jerusalem').length, 1, 'القدس [town] and [street] do not duplicate in Jerusalem');
+
+// Distinct nearby curated landmarks never merge into each other (Hebron Al-Manara Roundabout vs Ibn Rushd Roundabout).
+const hebronManaraAr = suggestPlaces('دوار المنارة', 'ar', city('hebron'))[0];
+assert.ok(hebronManaraAr && /المنار/.test(hebronManaraAr.name) && !/ابن رشد/.test(hebronManaraAr.name),
+  `Hebron دوار المنارة stays distinct from دوار ابن رشد: ${JSON.stringify(hebronManaraAr)}`);
+const hebronManaraEn = suggestPlaces('Manara Roundabout Hebron', 'en', city('hebron'))[0];
+assert.ok(hebronManaraEn && /manara/i.test(hebronManaraEn.name) && !/ibn rushd/i.test(hebronManaraEn.name),
+  `Hebron Al-Manara Roundabout stays distinct from Ibn Rushd Roundabout: ${JSON.stringify(hebronManaraEn)}`);
+
+// Every vertex and sampled edge point of all West Bank border pockets sits strictly inside infra/osrm/west-bank.geojson.
+{
+  const wbGeo = JSON.parse(readFileSync(new URL('../infra/osrm/west-bank.geojson', import.meta.url), 'utf8'));
+  const wbPolys = [];
+  const collectPolys = g => {
+    if (!g) return;
+    if (g.type === 'FeatureCollection') g.features.forEach(f => collectPolys(f.geometry));
+    else if (g.type === 'Feature') collectPolys(g.geometry);
+    else if (g.type === 'Polygon') wbPolys.push(g.coordinates);
+    else if (g.type === 'MultiPolygon') g.coordinates.forEach(p => wbPolys.push(p));
+  };
+  collectPolys(wbGeo);
+  const inRing = ([x, y], ring) => {
+    let hit = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+    }
+    return hit;
+  };
+  const inWestBank = pt => wbPolys.some(poly => inRing(pt, poly[0]) && !poly.slice(1).some(hole => inRing(pt, hole)));
+  for (let p = 0; p < WEST_BANK_BORDER_POCKETS.length; p++) {
+    const ring = WEST_BANK_BORDER_POCKETS[p];
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      for (let s = 0; s <= 20; s++) {
+        const pt = [a[0] + (b[0] - a[0]) * (s / 20), a[1] + (b[1] - a[1]) * (s / 20)];
+        assert.ok(inWestBank(pt), `Border pocket ${p} edge ${i} sample ${s} (${pt.join(',')}) must lie inside west-bank.geojson`);
+      }
+    }
+  }
+  assert.equal(servedCity({ latitude: 31.454, longitude: 34.903 }), null, 'Point west of Green Line near South Hebron is excluded');
+  assert.equal(servedCity({ latitude: 32.188, longitude: 35.56 }), null, 'Point east of Jordan River boundary is excluded');
+}
+
+// Zero checkpoint noise & zero 1-char/pure-numeric garbage rows.
+for (const [q, lang] of [['حاجز', 'ar'], ['checkpoint', 'en'], ['Shoufa blocker', 'en'], ['معبر ترقوميا', 'ar'], ['معبر ايال', 'ar'], ['123', 'ar'], ['1868', 'en']]) {
+  assert.deepEqual(suggestPlaces(q, lang, null), [], `Noise query "${q}" returns zero hits`);
+}
+
+// Future PBF rebuild rules in scripts/build-places-index.mjs.
+assert.deepEqual(buildNames({ name: 'ירושלים', 'name:ar': 'القدس', 'name:en': 'Jerusalem', alt_name: 'Al-Quds' }),
+  { ar: 'القدس', en: 'Jerusalem', aliases: 'Al-Quds' }, 'name:ar/name:en extracted before rejecting Hebrew default name');
+assert.equal(buildNames({ name: 'ירושלים' }), null, 'Hebrew-only rows stay excluded');
+assert.equal(buildNames({ name: '1234' }), null, 'pure numeric names stay excluded');
+assert.equal(buildNames({ name: 'a' }), null, '1-char names stay excluded');
+assert.equal(buildNames({ name: 'حاجز شوفة' }), null, 'checkpoint names stay excluded');
+assert.ok(buildNames({ name: 'معبر الكرامة', 'name:en': 'King Hussein Bridge' }), 'lawful civilian crossing stays included');
+assert.deepEqual(buildClassify({ junction: 'roundabout' }), { rank: 2, kind: 'junction' }, 'roundabouts promoted');
+assert.deepEqual(buildClassify({ place: 'square' }), { rank: 2, kind: 'junction' }, 'squares promoted');
+assert.deepEqual(buildClassify({ highway: 'bus_stop' }), { rank: 2, kind: 'transit' }, 'bus stops promoted');
+assert.deepEqual(buildClassify({ public_transport: 'station' }), { rank: 2, kind: 'transit' }, 'transit stations promoted');
+assert.equal(buildClassify({ barrier: 'checkpoint' }), null, 'barrier=checkpoint excluded');
+assert.equal(buildClassify({ barrier: 'border_control' }), null, 'barrier=border_control excluded');
+assert.equal(buildClassify({ military: 'base' }), null, 'military=* excluded');
+assert.equal(buildDetail({ building: 'yes' }, 'category'), '', 'raw "yes" category excluded');
+
+// Warm search performance: average across mixed queries stays well under 10 ms (typically < 0.5 ms).
+const benchQueries = [
+  ['مستشفى الزكاة', 'ar', tulkarm], ['مستشفى رام الله', 'ar', ramallah], ['Nablus hospital', 'en', null],
+  ['دوار المنارة', 'ar', ramallah], ['PTUK', 'en', null], ['Bidya', 'en', null],
+  ['مستشفى المطلع', 'ar', null], ['Al-Jiftlik', 'en', null], ['المستشفى الأهلي الخليل', 'ar', null],
+  ['Birzeit', 'en', null],
+];
+for (const [q, lang, near] of benchQueries) suggestPlaces(q, lang, near); // warmup
 const started = performance.now();
-for (let i = 0; i < 20; i++) suggestPlaces('مستشفى الزكاة', 'ar', tulkarm);
-assert.ok((performance.now() - started) / 20 < 60, 'fast enough for every keystroke');
-console.log('Place index: Arabic folding, service area, closest-first, Tulkarm places and pin labels passed');
+for (let r = 0; r < 5; r++) for (const [q, lang, near] of benchQueries) suggestPlaces(q, lang, near);
+const avgMs = (performance.now() - started) / (benchQueries.length * 5);
+assert.ok(avgMs < 10, `warm suggestPlaces average must be < 10 ms (got ${avgMs.toFixed(2)} ms)`);
+console.log(`Place index: all West Bank coverage, bilingual/city-qualified/transliteration, dedupe, noise-free and speed (${avgMs.toFixed(2)} ms) checks passed`);

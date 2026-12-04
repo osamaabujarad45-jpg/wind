@@ -2,22 +2,24 @@
 // OpenStreetMap extract. Rerun when OSM has improved enough to matter (data © OpenStreetMap contributors, ODbL):
 //   curl -L -o ip.pbf https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf
 //   npm i --no-save osm-pbf-parser && node scripts/build-places-index.mjs ip.pbf
-// Keeps what is inside the outlines below and has an Arabic or Latin name; names mapped in Hebrew are dropped.
+// Keeps what is inside the outlines below and has an Arabic or Latin name; Hebrew-only names are dropped, while
+// multilingual rows (such as East Jerusalem) retain their clean name:ar / name:en / alt_name tags.
 import { createReadStream, writeFileSync } from 'node:fs';
 import { Writable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { publicWebsite } from '../server/domain/public-url.ts'; // the rule a customer's suggested website meets (Node 24 runs .ts)
 
-const require = createRequire(import.meta.url);
-const parser = require('osm-pbf-parser');
-const file = process.argv[2];
-if (!file) throw new Error('usage: build-places-index.mjs <extract.osm.pbf>');
-
-const ARABIC = /[؀-ۿ]/, LATIN = /[A-Za-z]/, HEBREW = /[֐-׿]/;
+const ARABIC = /[؀-ۿ]/, LATIN = /[A-Za-z]/, HEBREW = /[֐-׿]/, HAS_LETTER = /\p{L}/u;
 // Direction marks and vowel signs come from copied text; OSM also has places named only with their kind.
 const clean = v => typeof v === 'string' ? v.replace(/[​-‏‪-‮⁦-⁩﻿ً-ٰٟ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 90) : '';
-const detail = (tags, field) => {
+const RAW_CATEGORY_SKIP = new Set(['yes', 'no', 'true', 'false']);
+const LAWFUL_CROSSING = /معبر\s+الكرام[ةه]|جسر\s+الملك\s+حسين|allenby\s+bridge|king\s+hussein\s+bridge|karama\s+crossing/i;
+const CHECKPOINT_NOISE = /حاجز|ممغنط|معبر|\b(?:checkpoint|check\s*point|blocker|border[\s_-]?control|cross[\s_-]?border)\b/i;
+
+export const detail = (tags, field) => {
   const safe = value => clean(value).replace(/[<>\"]/g, '');
   if (field === 'phone') {
     const value = tags.phone ?? tags['contact:phone'];
@@ -33,15 +35,48 @@ const detail = (tags, field) => {
     const value = typeof tags.opening_hours === 'string' ? tags.opening_hours.replace(/\s+/g, ' ').trim() : '';
     return value.length <= 120 ? value.replace(/[<>"]/g, '') : '';
   }
-  return safe(tags.amenity || tags.shop || tags.tourism || tags.office || tags.leisure || tags.craft || tags.historic || tags.healthcare || tags.building).toLowerCase();
+  const candidates = [tags.amenity, tags.shop, tags.tourism, tags.office, tags.leisure, tags.craft, tags.historic, tags.healthcare, tags.building];
+  for (const raw of candidates) {
+    const value = safe(raw).toLowerCase();
+    if (value && !RAW_CATEGORY_SKIP.has(value)) return value;
+  }
+  if (tags.highway === 'bus_stop' || tags.public_transport === 'station') return 'bus_station';
+  return '';
 };
+
 const GENERIC = new Set(['مسجد', 'جامع', 'بقالة', 'مدرسة', 'صيدلية', 'مني ماركت', 'ميني ماركت', 'سوبر ماركت', 'مخبز', 'مطعم', 'كافيه', 'مقهى', 'محل', 'روضة', 'بنك', 'عيادة', 'مقبرة', 'mosque', 'school', 'shop', 'market', 'pharmacy', 'restaurant', 'cafe']);
-function names(tags) {
-  const name = clean(tags.name);
-  if (HEBREW.test(name) || GENERIC.has(name.toLowerCase())) return null;
-  const ar = clean(tags['name:ar']) || (ARABIC.test(name) ? name : ''), en = clean(tags['name:en']) || (LATIN.test(name) ? name : '');
-  return ar || en ? { ar, en } : null;
+const validPart = value => value.length >= 2 && HAS_LETTER.test(value) && !HEBREW.test(value) && !GENERIC.has(value.toLowerCase());
+const splitAlias = value => clean(value).split(/[;|]/).map(s => s.trim()).filter(validPart);
+
+export function names(tags) {
+  // Extract name:ar and name:en BEFORE inspecting tags.name so Hebrew default names in East Jerusalem never drop AR/EN rows.
+  const rawAr = clean(tags['name:ar']);
+  const rawEn = clean(tags['name:en']);
+  const rawName = clean(tags.name);
+  const safeName = HEBREW.test(rawName) ? '' : rawName;
+  const arCandidate = validPart(rawAr) ? rawAr : (ARABIC.test(safeName) && validPart(safeName) ? safeName : '');
+  const enCandidate = validPart(rawEn) ? rawEn : (LATIN.test(safeName) && validPart(safeName) ? safeName : '');
+
+  const aliasList = [];
+  const seen = new Set([arCandidate.toLowerCase(), enCandidate.toLowerCase()].filter(Boolean));
+  for (const key of ['alt_name', 'alt_name:ar', 'alt_name:en', 'short_name', 'short_name:ar', 'short_name:en', 'loc_name', 'loc_name:ar', 'loc_name:en']) {
+    if (!tags[key]) continue;
+    for (const part of splitAlias(tags[key])) {
+      const lower = part.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      aliasList.push(part);
+    }
+  }
+  const ar = arCandidate || aliasList.find(a => ARABIC.test(a)) || '';
+  const en = enCandidate || aliasList.find(a => LATIN.test(a)) || '';
+  if (!ar && !en) return null;
+  const combined = `${ar} ${en}`;
+  if (CHECKPOINT_NOISE.test(combined) && !LAWFUL_CROSSING.test(combined)) return null;
+  const aliases = aliasList.filter(a => a !== ar && a !== en).slice(0, 6).join('|').replace(/[<>"]/g, '');
+  return { ar, en, aliases };
 }
+
 // Coarse West Bank (with East Jerusalem) and Gaza outlines, a little outside the 1949 line: a served circle also covers
 // towns across it, and those are not place suggestions yet. OSM's own Palestine relation only holds Areas A and B.
 const OUTLINES = [
@@ -59,8 +94,12 @@ const inside = (lat, lng) => OUTLINES.some(ring => {
 // Search rank (lower first) and the short kind the app shows an icon for. Unlisted amenities are ordinary POIs.
 const PLACE = { city: 0, town: 0, village: 1, suburb: 1, neighbourhood: 2, quarter: 2, hamlet: 2, locality: 3, isolated_dwelling: 4, square: 2 };
 const MAJOR = new Set(['hospital', 'university', 'college', 'bus_station', 'marketplace', 'townhall', 'courthouse', 'police', 'fuel', 'clinic', 'school', 'mosque', 'place_of_worship', 'bank', 'pharmacy']);
-function classify(tags) {
-  if (tags.military === 'checkpoint') return null; // positioned by the Roads screen, never offered as a destination
+const EXCLUDED_BARRIERS = new Set(['border_control', 'checkpoint', 'sally_port']);
+
+export function classify(tags) {
+  if (tags.military || EXCLUDED_BARRIERS.has(tags.barrier)) return null; // positioned by the Roads screen, never offered as a destination
+  if (tags.junction === 'roundabout' || tags.place === 'square') return { rank: 2, kind: 'junction' };
+  if (tags.highway === 'bus_stop' || tags.public_transport === 'station') return { rank: 2, kind: 'transit' };
   if (tags.place && PLACE[tags.place] !== undefined) return { rank: PLACE[tags.place], kind: tags.place === 'city' || tags.place === 'town' || tags.place === 'village' ? 'town' : 'area' };
   if (tags.amenity) {
     const kind = { hospital: 'health', clinic: 'health', doctors: 'health', pharmacy: 'health', dentist: 'health', university: 'education', college: 'education', school: 'education', kindergarten: 'education',
@@ -77,54 +116,70 @@ function classify(tags) {
   return null;
 }
 
-const coords = new Map(); // node id -> [lat, lng], only inside the served area
-const pois = [], roads = [];
-const add = (tags, lat, lng) => {
-  const n = names(tags), c = n && classify(tags);
-  if (n && c) pois.push([n.ar, n.en, +lat.toFixed(5), +lng.toFixed(5), c.kind, c.rank,
-    detail(tags, 'phone'), detail(tags, 'website'), detail(tags, 'hours'), detail(tags, 'category')]);
-};
-const STEP = 0.0012; // about 130 m between a road's reverse-geocoding samples
-await new Promise((resolve, reject) => {
-  createReadStream(file).pipe(parser()).pipe(new Writable({ objectMode: true, write(items, _, next) {
-    for (const item of items) {
-      if (item.type === 'node') {
-        if (!inside(item.lat, item.lon)) continue;
-        coords.set(item.id, [item.lat, item.lon]);
-        if (Object.keys(item.tags).length) add(item.tags, item.lat, item.lon);
-      } else if (item.type === 'way') {
-        const line = item.refs.map(id => coords.get(id)).filter(Boolean);
-        if (!line.length) continue;
-        const [lat, lng] = line[line.length >> 1];
-        if (item.tags.highway) {
-          const n = names(item.tags);
-          if (!n) continue;
-          const samples = [];
-          let last = null;
-          for (const [a, b] of line) if (!last || Math.abs(a - last[0]) + Math.abs(b - last[1]) >= STEP) { samples.push(+a.toFixed(5), +b.toFixed(5)); last = [a, b]; }
-          roads.push({ ar: n.ar, en: n.en, samples });
-        } else add(item.tags, lat, lng);
-      }
-    }
-    next();
-  } })).on('finish', resolve).on('error', reject);
-});
+const self = fileURLToPath(import.meta.url);
+if (process.argv[1] && resolve(process.argv[1]) === self) {
+  const require = createRequire(import.meta.url);
+  const parser = require('osm-pbf-parser');
+  const file = process.argv[2];
+  if (!file) throw new Error('usage: build-places-index.mjs <extract.osm.pbf>');
 
-// One row per place: the same name mapped twice close together (a building and its node) is one result.
-const seen = new Set();
-const places = pois.sort((a, b) => a[5] - b[5]).filter(p => {
-  const key = `${p[0] || p[1]}:${p[2].toFixed(2)},${p[3].toFixed(2)}`;
-  if (seen.has(key)) return false;
-  seen.add(key);
-  return true;
-});
-const streetIndex = new Map(), streets = [], points = [];
-for (const road of roads) {
-  const key = road.ar || road.en;
-  let i = streetIndex.get(key);
-  if (i === undefined) { i = streets.length; streetIndex.set(key, i); streets.push([road.ar, road.en]); }
-  for (let k = 0; k < road.samples.length; k += 2) points.push(i, road.samples[k], road.samples[k + 1]);
+  const coords = new Map(); // node id -> [lat, lng], only inside the served area
+  const pois = [], roads = [];
+  const add = (tags, lat, lng) => {
+    const n = names(tags), c = n && classify(tags);
+    if (n && c) {
+      const tuple = [n.ar, n.en, +lat.toFixed(5), +lng.toFixed(5), c.kind, c.rank,
+        detail(tags, 'phone'), detail(tags, 'website'), detail(tags, 'hours'), detail(tags, 'category')];
+      if (n.aliases) tuple.push(n.aliases);
+      pois.push(tuple);
+    }
+  };
+  const STEP = 0.0012; // about 130 m between a road's reverse-geocoding samples
+  await new Promise((resolveDone, reject) => {
+    createReadStream(file).pipe(parser()).pipe(new Writable({ objectMode: true, write(items, _, next) {
+      for (const item of items) {
+        if (item.type === 'node') {
+          if (!inside(item.lat, item.lon)) continue;
+          coords.set(item.id, [item.lat, item.lon]);
+          if (Object.keys(item.tags).length) add(item.tags, item.lat, item.lon);
+        } else if (item.type === 'way') {
+          const line = item.refs.map(id => coords.get(id)).filter(Boolean);
+          if (!line.length) continue;
+          const [lat, lng] = line[line.length >> 1];
+          // Named roundabouts and public_transport stations on highway ways are landmarks/POIs, not street lines.
+          if (item.tags.junction === 'roundabout' || item.tags.public_transport === 'station') {
+            add(item.tags, lat, lng);
+          } else if (item.tags.highway) {
+            if (item.tags.military || EXCLUDED_BARRIERS.has(item.tags.barrier)) continue;
+            const n = names(item.tags);
+            if (!n) continue;
+            const samples = [];
+            let last = null;
+            for (const [a, b] of line) if (!last || Math.abs(a - last[0]) + Math.abs(b - last[1]) >= STEP) { samples.push(+a.toFixed(5), +b.toFixed(5)); last = [a, b]; }
+            roads.push({ ar: n.ar, en: n.en, samples });
+          } else add(item.tags, lat, lng);
+        }
+      }
+      next();
+    } })).on('finish', resolveDone).on('error', reject);
+  });
+
+  // One row per place: the same name mapped twice close together (a building and its node) is one result.
+  const seen = new Set();
+  const places = pois.sort((a, b) => a[5] - b[5]).filter(p => {
+    const key = `${p[0] || p[1]}:${p[2].toFixed(2)},${p[3].toFixed(2)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const streetIndex = new Map(), streets = [], points = [];
+  for (const road of roads) {
+    const key = road.ar || road.en;
+    let i = streetIndex.get(key);
+    if (i === undefined) { i = streets.length; streetIndex.set(key, i); streets.push([road.ar, road.en]); }
+    for (let k = 0; k < road.samples.length; k += 2) points.push(i, road.samples[k], road.samples[k + 1]);
+  }
+  const out = gzipSync(JSON.stringify({ built: new Date().toISOString().slice(0, 10), places, streets, points }), { level: 9 });
+  writeFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url), out);
+  console.log(`${places.length} places, ${streets.length} streets, ${points.length / 3} street samples, ${(out.length / 1e6).toFixed(2)} MB`);
 }
-const out = gzipSync(JSON.stringify({ built: new Date().toISOString().slice(0, 10), places, streets, points }), { level: 9 });
-writeFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url), out);
-console.log(`${places.length} places, ${streets.length} streets, ${points.length / 3} street samples, ${(out.length / 1e6).toFixed(2)} MB`);

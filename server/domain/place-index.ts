@@ -1,10 +1,10 @@
 // Instant place suggestions and "what is under this pin", answered from memory out of an OpenStreetMap extract
-// (server/data/places-ps.json.gz, built by scripts/build-places-index.mjs). No upstream call, so the app can search per
-// keystroke, which public Nominatim forbids. /api/places/search (Nominatim) remains the wider, slower fallback.
-// ponytail: a linear scan of about 27k rows per keystroke takes a few ms; add a token index if the corpus grows tenfold.
+// (server/data/places-ps.json.gz, built by scripts/build-places-index.mjs) merged with the curated West Bank gazetteer
+// overlay (server/data/places-wb-curated.json). No upstream call, so the app can search per keystroke, which public
+// Nominatim forbids. /api/places/search (Nominatim) remains the wider, slower fallback.
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { city, crowKm, foldPlace, nearestCity, servedCity, withinCityRange, type Point } from '../../src/model.ts';
+import { city, crowKm, foldPlace, nearestCity, servedCity, serviceCities, withinCityRange, type CityId, type Point } from '../../src/model.ts';
 import { approvedPlaceSuggestions, contributionDetail } from './place-contributions.ts';
 import { publicWebsite } from './public-url.ts';
 
@@ -23,60 +23,392 @@ export type SuggestHit = { name: string; detail: string; latitude: number; longi
 export type PinLabel = { name: string; detail: string; phone?: string; website?: string; hours?: string; category?: string };
 type Lang = 'ar' | 'en';
 // A place, or a street at the sample closest to the query's `near`.
-type Row = { ar: string; en: string; latitude: number; longitude: number; kind: PlaceKind; rank: number; phone: string; website: string; hours: string; category: string; tokens: string[]; folded: string; keys: string[]; squashed: string[]; samples?: number[] };
-type PlaceTuple = [string, string, number, number, PlaceKind, number, string?, string?, string?, string?];
+// Literal tokens occupy indices [0, literalCount) of `tokens`; expanded transliteration/synonym/compound tokens follow.
+type Row = {
+  ar: string; en: string; aliases: string[]; latitude: number; longitude: number; kind: PlaceKind; rank: number;
+  phone: string; website: string; hours: string; category: string; served: CityId;
+  tokens: string[]; literalCount: number; areaTokens: string[];
+  keys: string[]; latinKeys: string[]; squashed: string[]; latinSquashed: string[];
+  samples?: number[];
+};
+type PlaceTuple = [string, string, number, number, PlaceKind, number, string?, string?, string?, string?, string?];
+type CuratedPlace = { ar: string; en: string; aliases?: string[]; lat: number; lng: number; kind: PlaceKind; rank: number; category?: string; phone?: string; website?: string; hours?: string };
 
 // "ال" is optional when people type: مستشفى finds المستشفى and the reverse.
-const stripAl = (token: string) => token.startsWith('ال') && token.length > 3 ? token.slice(2) : token;
+const stripAl = (token: string) => token.length > 3 && token.startsWith('ال') ? token.slice(2) : token;
 // OSM often glues the Latin article on ("Albireh", "Elbireh"): index the bare word too, so "bireh" finds the city.
 // Five letters at least after the article, so "alpha", "almond" and "aleppo" do not grow fake words ("pha", "mond").
-const stripLatinAl = (token: string) => /^(al|el)[a-z]{5,}$/.test(token) ? token.slice(2) : token;
-const tokensOf = (text: string) => foldPlace(text).split(' ').filter(Boolean).flatMap(token => {
-  const bare = stripLatinAl(stripAl(token));
-  return bare === token ? [token] : [token, bare];
-});
+const ASCII_ALPHA = /^[a-z]+$/;
+const stripLatinAl = (token: string) => token.length >= 7 && (token.startsWith('al') || token.startsWith('el')) && ASCII_ALPHA.test(token) ? token.slice(2) : token;
 const ARTICLES = new Set(['al', 'el', 'ال']);
+const ROUNDABOUT_SYNS = ['دوار', 'ميدان', 'ساحه'] as const;
+const ROUNDABOUT_SET = new Set<string>(ROUNDABOUT_SYNS);
+const ASCII_WORD_4 = /^[a-z]{4,}$/;
+const LATIN_FOLD_RE = /ou|oo|ee|ie|ei|ai|ay|uw|eh|ah|dh|th|ph|q|e|(?<=[a-z])y/g;
+const LATIN_FOLD_MAP: Record<string, string> = {
+  ou: 'u', oo: 'u', ee: 'i', ie: 'i', ei: 'i', ai: 'i', ay: 'i', uw: 'w',
+  eh: 'a', ah: 'a', dh: 'd', th: 't', ph: 'f', q: 'k', e: 'i', y: 'i',
+};
+const DOUBLE_ALPHA = /([a-z])\1+/g;
+const EPENTHETIC_RM = /([a-z]{4,}r)[ia]m$/;
+
+/** Levantine Latin transliteration equivalence: ou/oo↔u, ee/ie/ei/ai↔i, eh/ah↔a, q↔k, kh↔h/k, collapsed doubles. */
+let latinFoldCache: Map<string, string[]> | null = null;
+function foldLatinVariants(word: string): string[] {
+  if (word.length < 4 || word.charCodeAt(0) > 122 || !ASCII_WORD_4.test(word)) return [];
+  const cached = latinFoldCache?.get(word);
+  if (cached) return cached;
+  const base = word.replace(LATIN_FOLD_RE, m => LATIN_FOLD_MAP[m]!).replace(DOUBLE_ALPHA, '$1');
+  const hasKh = base.includes('kh');
+  const hForm = hasKh ? base.replace(/kh/g, 'h').replace(DOUBLE_ALPHA, '$1') : base;
+  const out: string[] = [];
+  if (hForm !== word && hForm.length >= 2) out.push(hForm);
+  if (hasKh) {
+    const kForm = base.replace(/kh/g, 'k').replace(DOUBLE_ALPHA, '$1');
+    if (kForm !== hForm && kForm !== word && kForm.length >= 2) out.push(kForm);
+  }
+  const noEpenthetic = hForm.replace(EPENTHETIC_RM, '$1m');
+  if (noEpenthetic !== hForm && noEpenthetic !== word && noEpenthetic.length >= 2) out.push(noEpenthetic);
+  latinFoldCache?.set(word, out);
+  return out;
+}
+
 /** One spelling for a whole name: "al bireh", "Al-Bireh", "Albireh" and "bireh" are the same place name. */
 const nameKey = (name: string) => stripLatinAl(stripAl(name.replace(/ /g, '')));
 
+// Military/barrier checkpoints are managed by the Roads screen, never offered as destinations.
+// Lawful civilian international crossing (Al-Karama / King Hussein Bridge) stays searchable.
+const LAWFUL_CROSSING = /معبر\s+الكرام[ةه]|جسر\s+الملك\s+حسين|allenby\s+bridge|king\s+hussein\s+bridge|karama\s+crossing/i;
+const CHECKPOINT_NOISE = /حاجز|ممغنط|معبر|\b(?:checkpoint|check\s*point|blocker|border[\s_-]?control|cross[\s_-]?border)\b/i;
+function isCheckpointNoise(ar: string, en: string, category: string): boolean {
+  if (category === 'checkpoint' || category === 'border_control') return true;
+  if (!((ar && CHECKPOINT_NOISE.test(ar)) || (en && CHECKPOINT_NOISE.test(en)))) return false;
+  return !(LAWFUL_CROSSING.test(ar) || LAWFUL_CROSSING.test(en));
+}
+
+const HAS_LETTER = /\p{L}/u;
+const validFolded = (folded: string) => folded.length >= 2 && HAS_LETTER.test(folded);
+
+// Generic words excluded when checking whether a curated overlay entry matches an existing nearby OSM row.
+const GENERIC_MERGE_WORDS = new Set([
+  'مستشفي', 'مشفي', 'حكومي', 'التخصصي', 'تخصصي', 'مجمع', 'مركز', 'طبي', 'جامعه', 'كليه', 'دوار', 'ميدان', 'ساحه',
+  'مخيم', 'محطه', 'كراج', 'موقف', 'باصات', 'تكسيات', 'مركزي', 'بلديه', 'مسجد', 'كنيسه', 'شارع', 'القديم', 'الجديد',
+  'حديقه', 'باب', 'سينما', 'معلومات', 'مكتب',
+  'hospital', 'governmental', 'government', 'specialized', 'medical', 'complex', 'center', 'centre', 'university',
+  'college', 'square', 'roundabout', 'rotary', 'camp', 'refugee', 'rc', 'bus', 'taxi', 'station', 'central',
+  'mosque', 'church', 'cinema', 'garden', 'park', 'gate', 'bab', 'information', 'office', 'al', 'el', 'the', 'of', 'for',
+]);
+for (const c of serviceCities) {
+  for (const rawName of [c.ar, c.en]) {
+    for (const part of foldPlace(rawName).split(' ')) {
+      if (part) {
+        GENERIC_MERGE_WORDS.add(part);
+        GENERIC_MERGE_WORDS.add(stripLatinAl(stripAl(part)));
+      }
+    }
+  }
+}
+
+// Only allow an OSM 'poi' row to merge into a specialized curated kind when its category is empty or compatible.
+const POI_MERGE_ALLOWED_CATEGORIES: Partial<Record<PlaceKind, ReadonlySet<string>>> = {
+  worship: new Set(['mosque', 'church', 'place_of_worship', 'shrine']),
+  junction: new Set(['square', 'roundabout', 'junction', 'monument', 'memorial', 'clock']),
+  transit: new Set(['bus_station', 'bus_stop', 'station', 'taxi', 'public_transport', 'border_control']),
+  health: new Set(['hospital', 'clinic', 'doctors', 'pharmacy', 'healthcare']),
+  education: new Set(['university', 'college', 'school', 'campus']),
+};
+
+// Generic/placeholder OSM display names upgraded when a curated entry matches the same place.
+const UPGRADEABLE_AR = new Set(['مستشفي', 'وسط البلد', 'المقاصد', 'محطه باصات', 'موقف باصات', 'موقف تكسيات', 'الحدود الفلسطينيه']);
+const UPGRADEABLE_EN = new Set(['clock tower', 'albireh', 'ar ram', 'al eizariya', 'bedia', 'shuweikha', 'beit sahur', 'deheisheh refugee camp', 'government jenin hospital', 'dr darwish government hospital', 'service station']);
+
+const pushUnique = (arr: string[], val: string) => { if (val && !arr.includes(val)) arr.push(val); };
+
+function describeFolded(foldedList: string[]) {
+  const tokens: string[] = [];
+  const extra: string[] = [];
+  const keys: string[] = [];
+  const latinKeys: string[] = [];
+  const squashed: string[] = [];
+  const latinSquashed: string[] = [];
+  for (let i = 0; i < foldedList.length; i++) {
+    const f = foldedList[i]!;
+    if (!f) continue;
+    const parts = f.split(' ');
+    for (let j = 0; j < parts.length; j++) {
+      const token = parts[j]!;
+      if (!token) continue;
+      pushUnique(tokens, token);
+      const bare = stripLatinAl(stripAl(token));
+      if (bare !== token) pushUnique(tokens, bare);
+      if (ROUNDABOUT_SET.has(bare)) for (let s = 0; s < ROUNDABOUT_SYNS.length; s++) pushUnique(extra, ROUNDABOUT_SYNS[s]!);
+      if (token.length >= 4 && token.charCodeAt(0) <= 122) {
+        const vs = foldLatinVariants(token);
+        for (let k = 0; k < vs.length; k++) pushUnique(extra, vs[k]!);
+        if (bare !== token && bare.length >= 4) {
+          const bvs = foldLatinVariants(bare);
+          for (let k = 0; k < bvs.length; k++) pushUnique(extra, bvs[k]!);
+        }
+      }
+    }
+    const multi = parts.length > 1;
+    const sq = multi ? parts.join('') : f;
+    const k = nameKey(sq);
+    pushUnique(squashed, sq);
+    pushUnique(keys, k);
+    if (multi) {
+      if (sq.length >= 4) pushUnique(extra, sq);
+      if (k.length >= 4) pushUnique(extra, k);
+    }
+    if (sq.length >= 4 && sq.charCodeAt(0) <= 122) {
+      const vs = foldLatinVariants(sq);
+      for (let m = 0; m < vs.length; m++) {
+        pushUnique(latinSquashed, vs[m]!);
+        if (multi && vs[m]!.length >= 4) pushUnique(extra, vs[m]!);
+      }
+      if (k === sq) {
+        for (let m = 0; m < vs.length; m++) pushUnique(latinKeys, vs[m]!);
+      } else if (k.length >= 4) {
+        const kvs = foldLatinVariants(k);
+        for (let m = 0; m < kvs.length; m++) {
+          pushUnique(latinKeys, kvs[m]!);
+          if (multi && kvs[m]!.length >= 4) pushUnique(extra, kvs[m]!);
+        }
+      }
+    }
+  }
+  const literalCount = tokens.length;
+  for (let i = 0; i < extra.length; i++) pushUnique(tokens, extra[i]!);
+  return { tokens, literalCount, keys, latinKeys, squashed, latinSquashed };
+}
+
+const CITY_TOKENS = new Map<CityId, string[]>();
+const ALL_AREA_PREFIXES = new Set<string>();
+for (const c of serviceCities) {
+  const desc = describeFolded([foldPlace(c.ar), foldPlace(c.en)]);
+  CITY_TOKENS.set(c.id, desc.tokens);
+  for (const t of desc.tokens) {
+    if (t.length >= 2) ALL_AREA_PREFIXES.add(t.slice(0, 2));
+    if (t.length >= 3) ALL_AREA_PREFIXES.add(t.slice(0, 3));
+  }
+}
+
 const BUCKET = 0.01; // about a kilometre
-const bucketKey = (lat: number, lng: number) => `${Math.floor(lat / BUCKET)}:${Math.floor(lng / BUCKET)}`;
+const bucketKey = (lat: number, lng: number) => Math.floor(lat / BUCKET) * 100_000 + Math.floor(lng / BUCKET);
 type StreetSample = Point & { row: Row };
-type Index = { rows: Row[]; pois: Map<string, Row[]>; areas: Map<string, Row[]>; streets: Map<string, StreetSample[]> };
+type Index = { rows: Row[]; pois: Map<number, Row[]>; areas: Map<number, Row[]>; streets: Map<number, StreetSample[]>; byPrefix: Map<string, Row[]> };
 let loaded: Index | null = null;
+
 function index(): Index {
   if (loaded) return loaded;
+  latinFoldCache = new Map();
+  try {
   const raw = JSON.parse(gunzipSync(readFileSync(new URL('../data/places-ps.json.gz', import.meta.url))).toString('utf8')) as
     { places: PlaceTuple[]; streets: [string, string][]; points: number[] };
-  const pois = new Map<string, Row[]>(), areas = new Map<string, Row[]>(), streets = new Map<string, StreetSample[]>();
-  const put = <T,>(map: Map<string, T[]>, key: string, value: T) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
-  const describe = (ar: string, en: string) => {
-    const names = [foldPlace(ar), foldPlace(en)].filter(Boolean);
-    // Computed once here, not per keystroke: the scorer compares whole names without spaces, with and without the article.
-    return { tokens: [...new Set([...tokensOf(ar), ...tokensOf(en)])], folded: `${foldPlace(ar)} | ${foldPlace(en)}`,
-      keys: names.map(nameKey), squashed: names.map(name => name.replace(/ /g, '')) };
-  };
-  const rows: Row[] = raw.places.map(([ar, en, latitude, longitude, kind, rank, phone = '', website = '', hours = '', category = '']) => {
+  const curated = JSON.parse(readFileSync(new URL('../data/places-wb-curated.json', import.meta.url), 'utf8')) as CuratedPlace[];
+  const pois = new Map<number, Row[]>(), areas = new Map<number, Row[]>(), streets = new Map<number, StreetSample[]>();
+  const putNum = <T,>(map: Map<number, T[]>, key: number, value: T) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
+  const putStr = <T,>(map: Map<string, T[]>, key: string, value: T) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
+
+  const rows: Row[] = [];
+  for (let i = 0; i < raw.places.length; i++) {
+    const [rawAr, rawEn, latitude, longitude, kind, rank, phone = '', website = '', hours = '', rawCategory = '', rawAliases = ''] = raw.places[i]!;
+    const served = servedCity({ latitude, longitude });
+    if (!served) continue; // skip inactive Gaza rows and out-of-area entries from the active West Bank scan index
+    const category = rawCategory === 'yes' ? '' : rawCategory;
+    if (isCheckpointNoise(rawAr, rawEn, category)) continue;
+    const fAr = rawAr ? foldPlace(rawAr) : '', fEn = rawEn ? foldPlace(rawEn) : '';
+    const ar = validFolded(fAr) ? rawAr : '';
+    const en = validFolded(fEn) ? rawEn : '';
+    if (!ar && !en) continue;
+    const foldedList: string[] = [];
+    if (ar) foldedList.push(fAr);
+    if (en) foldedList.push(fEn);
+    const aliases: string[] = [];
+    if (rawAliases) {
+      for (const part of rawAliases.split('|')) {
+        const trimmed = part.trim();
+        const fp = trimmed ? foldPlace(trimmed) : '';
+        if (validFolded(fp)) { aliases.push(trimmed); foldedList.push(fp); }
+      }
+    }
     // OpenStreetMap websites meet the rule a customer's suggestion meets (public-url.ts): an e-mail, a user name or an IP address
     // before the path, or anything else that is not a plain public address, is not offered. Parsing also rejects broken links;
     // a valid link is never discarded just because the old 90-character build happened to end there.
-    const row: Row = { ar, en, latitude, longitude, kind, rank, phone, website: publicWebsite(website), hours, category, ...describe(ar, en) };
-    put(kind === 'town' || kind === 'area' ? areas : pois, bucketKey(latitude, longitude), row);
-    return row;
-  });
-  const streetRows: Row[] = raw.streets.map(([ar, en]) => ({ ar, en, latitude: 0, longitude: 0, kind: 'street', rank: 3, phone: '', website: '', hours: '', category: '', samples: [], ...describe(ar, en) }));
-  for (let i = 0; i < raw.points.length; i += 3) {
-    const row = streetRows[raw.points[i]!]!, latitude = raw.points[i + 1]!, longitude = raw.points[i + 2]!;
-    row.samples!.push(latitude, longitude);
-    put(streets, bucketKey(latitude, longitude), { row, latitude, longitude });
+    const row: Row = {
+      ar, en, aliases, latitude, longitude, kind, rank, phone, website: website ? publicWebsite(website) : '', hours, category, served,
+      areaTokens: CITY_TOKENS.get(served) ?? [],
+      ...describeFolded(foldedList),
+    };
+    putNum(kind === 'town' || kind === 'area' ? areas : pois, bucketKey(latitude, longitude), row);
+    rows.push(row);
   }
-  for (const row of streetRows) if (row.samples!.length) rows.push(row);
-  return loaded = { rows, pois, areas, streets };
+
+  // Merge curated West Bank anchors: enrich matching OSM rows within 250 m without discarding OSM contacts/hours, or append cleanly.
+  const nearbyRows = (pt: Point) => {
+    const out: Row[] = [], lat = Math.floor(pt.latitude / BUCKET), lng = Math.floor(pt.longitude / BUCKET);
+    for (let a = lat - 1; a <= lat + 1; a++) for (let b = lng - 1; b <= lng + 1; b++) {
+      const k = a * 100_000 + b;
+      const p = pois.get(k); if (p) out.push(...p);
+      const r = areas.get(k); if (r) out.push(...r);
+    }
+    return out;
+  };
+  const compatibleKind = (existing: Row, cur: PlaceKind) => {
+    if (existing.kind === cur) return true;
+    if (existing.kind === 'town') return cur === 'town' || cur === 'area';
+    if (cur === 'town') return existing.kind === 'area';
+    if (existing.kind === 'area') return cur === 'junction' || cur === 'area';
+    if (existing.kind === 'poi') {
+      const allowed = POI_MERGE_ALLOWED_CATEGORIES[cur];
+      if (!allowed) return false;
+      return !existing.category || allowed.has(existing.category);
+    }
+    return false;
+  };
+  const DISTINCT_SUBFEATURE = /\b(?:garden|park|gate|bab|hostel|information|cinema|parking|office)\b|حديقه|باب|معلومات|مكتب|كراج|موقف/;
+
+  const enrichedRows = new Set<Row>();
+  for (const cur of curated) {
+    const point = { latitude: cur.lat, longitude: cur.lng };
+    const served = servedCity(point);
+    if (!served) continue;
+    const primaryFolded = [cur.ar, cur.en].map(foldPlace).filter(Boolean);
+    const aliasFolded = (cur.aliases ?? []).map(foldPlace).filter(Boolean);
+    const primaryDesc = describeFolded(primaryFolded);
+    const allDesc = describeFolded([...primaryFolded, ...aliasFolded]);
+    const curKeys = new Set([...allDesc.keys, ...allDesc.latinKeys]);
+    const curPrimaryFolded4 = primaryFolded.filter(s => s.length >= 4);
+    const curSigTokens = new Set(primaryDesc.tokens.slice(0, primaryDesc.literalCount).filter(t => t.length >= 3 && !GENERIC_MERGE_WORDS.has(t)));
+    const curIsSubfeature = primaryFolded.some(f => DISTINCT_SUBFEATURE.test(f));
+
+    let bestMatch: { row: Row; score: number; km: number } | null = null;
+    for (const candidate of nearbyRows(point)) {
+      if (enrichedRows.has(candidate) || !compatibleKind(candidate, cur.kind)) continue;
+      const km = crowKm(point, candidate);
+      if (km > 0.25) continue;
+      const candFolded = [candidate.ar, candidate.en].map(foldPlace).filter(s => s.length >= 4);
+      const candIsSubfeature = candFolded.some(f => DISTINCT_SUBFEATURE.test(f));
+      if (candIsSubfeature && !curIsSubfeature) continue;
+      let matchScore = 0;
+      if (candidate.keys.some(k => curKeys.has(k)) || candidate.latinKeys.some(k => curKeys.has(k))) matchScore = 3;
+      else if (candFolded.some(cf => curPrimaryFolded4.some(kf => cf === kf || (candidate.kind === cur.kind && (cf.includes(kf) || kf.includes(cf)))))) matchScore = 2;
+      else if (candidate.kind === cur.kind && curSigTokens.size > 0 && candidate.tokens.slice(0, candidate.literalCount).some(t => curSigTokens.has(t))) matchScore = 1;
+      if (matchScore > 0) {
+        if (candidate.kind === cur.kind) matchScore += 0.5;
+        if (!bestMatch || matchScore > bestMatch.score || (matchScore === bestMatch.score && km < bestMatch.km)) {
+          bestMatch = { row: candidate, score: matchScore, km };
+        }
+      }
+    }
+
+    if (bestMatch) {
+      const existing = bestMatch.row;
+      enrichedRows.add(existing);
+      const prevAr = existing.ar, prevEn = existing.en;
+      if (!existing.ar || UPGRADEABLE_AR.has(foldPlace(existing.ar))) existing.ar = cur.ar;
+      if (!existing.en || UPGRADEABLE_EN.has(foldPlace(existing.en))) existing.en = cur.en;
+      const mergedAliases = new Set<string>([...existing.aliases, ...(cur.aliases ?? []), cur.ar, cur.en, prevAr, prevEn].filter(Boolean));
+      mergedAliases.delete(existing.ar);
+      mergedAliases.delete(existing.en);
+      existing.aliases = [...mergedAliases];
+      existing.rank = Math.min(existing.rank, cur.rank);
+      if (existing.kind === 'poi' && cur.kind !== 'poi') existing.kind = cur.kind;
+      if (!existing.category && cur.category) existing.category = cur.category;
+      if (!existing.phone && cur.phone) existing.phone = cur.phone;
+      if (!existing.website && cur.website) existing.website = publicWebsite(cur.website);
+      if (!existing.hours && cur.hours) existing.hours = cur.hours;
+      Object.assign(existing, describeFolded([existing.ar, existing.en, ...existing.aliases].map(foldPlace).filter(Boolean)));
+    } else {
+      const aliases = (cur.aliases ?? []).filter(Boolean);
+      const row: Row = {
+        ar: cur.ar, en: cur.en, aliases, latitude: cur.lat, longitude: cur.lng, kind: cur.kind, rank: cur.rank,
+        phone: cur.phone ?? '', website: cur.website ? publicWebsite(cur.website) : '', hours: cur.hours ?? '', category: cur.category ?? '', served,
+        areaTokens: CITY_TOKENS.get(served) ?? [],
+        ...allDesc,
+      };
+      enrichedRows.add(row);
+      putNum(cur.kind === 'town' || cur.kind === 'area' ? areas : pois, bucketKey(cur.lat, cur.lng), row);
+      rows.push(row);
+    }
+  }
+
+  const streetRows: (Row | null)[] = raw.streets.map(([rawAr, rawEn]) => {
+    if (isCheckpointNoise(rawAr, rawEn, '')) return null;
+    const fAr = rawAr ? foldPlace(rawAr) : '', fEn = rawEn ? foldPlace(rawEn) : '';
+    const ar = validFolded(fAr) ? rawAr : '';
+    const en = validFolded(fEn) ? rawEn : '';
+    if (!ar && !en) return null;
+    const foldedList: string[] = [];
+    if (ar) foldedList.push(fAr);
+    if (en) foldedList.push(fEn);
+    return {
+      ar, en, aliases: [], latitude: 0, longitude: 0, kind: 'street' as const, rank: 3,
+      phone: '', website: '', hours: '', category: '', served: 'ramallah' as CityId,
+      areaTokens: [], samples: [], ...describeFolded(foldedList),
+    };
+  });
+  const streetCities = new Map<Row, Set<CityId>>();
+  for (let i = 0; i < raw.points.length; i += 3) {
+    const row = streetRows[raw.points[i]!];
+    if (!row) continue;
+    const latitude = raw.points[i + 1]!, longitude = raw.points[i + 2]!;
+    const served = servedCity({ latitude, longitude });
+    if (!served) continue;
+    row.samples!.push(latitude, longitude);
+    let set = streetCities.get(row);
+    if (!set) { set = new Set(); streetCities.set(row, set); }
+    set.add(served);
+    putNum(streets, bucketKey(latitude, longitude), { row, latitude, longitude });
+  }
+  for (const row of streetRows) {
+    if (!row || !row.samples!.length) continue;
+    const sc = streetCities.get(row)!;
+    row.served = sc.values().next().value!;
+    if (sc.size === 1) {
+      row.areaTokens = CITY_TOKENS.get(row.served) ?? [];
+    } else {
+      const areaToks = new Set<string>();
+      for (const cid of sc) for (const t of CITY_TOKENS.get(cid) ?? []) areaToks.add(t);
+      row.areaTokens = [...areaToks];
+    }
+    rows.push(row);
+  }
+
+  // Lightweight 2-char and 3-char prefix inverted index over primary tokens/keys/squashed for < 1 ms warm suggestPlaces().
+  const byPrefix = new Map<string, Row[]>();
+  const prefixMark = new Map<string, number>();
+  const addPrefixes = (row: Row, mark: number, list: string[]) => {
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]!;
+      if (s.length >= 2) {
+        const p2 = s.slice(0, 2);
+        if (prefixMark.get(p2) !== mark) { prefixMark.set(p2, mark); putStr(byPrefix, p2, row); }
+        if (s.length >= 3) {
+          const p3 = s.slice(0, 3);
+          if (prefixMark.get(p3) !== mark) { prefixMark.set(p3, mark); putStr(byPrefix, p3, row); }
+        }
+      }
+    }
+  };
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    addPrefixes(row, i, row.tokens);
+    if (row.squashed.length) addPrefixes(row, i, row.squashed);
+  }
+
+  return loaded = { rows, pois, areas, streets, byPrefix };
+  } finally {
+    latinFoldCache = null;
+  }
 }
 
-const nearby = <T extends Point>(map: Map<string, T[]>, point: Point, reach: number) => {
+const nearby = <T extends Point>(map: Map<number, T[]>, point: Point, reach: number) => {
   const out: T[] = [], lat = Math.floor(point.latitude / BUCKET), lng = Math.floor(point.longitude / BUCKET);
-  for (let a = lat - reach; a <= lat + reach; a++) for (let b = lng - reach; b <= lng + reach; b++) out.push(...(map.get(`${a}:${b}`) ?? []));
+  for (let a = lat - reach; a <= lat + reach; a++) for (let b = lng - reach; b <= lng + reach; b++) {
+    const list = map.get(a * 100_000 + b);
+    if (list) for (let i = 0; i < list.length; i++) out.push(list[i]!);
+  }
   return out;
 };
 const closest = <T extends Point>(list: T[], point: Point) => list.reduce<{ item: T; km: number } | null>((best, item) => {
@@ -104,39 +436,160 @@ const streetPoint = (row: Row, near: Point | null): Point => {
   return { latitude: samples[best]!, longitude: samples[best + 1]! };
 };
 
+const prefixOf = (s: string) => s.length >= 3 ? s.slice(0, 3) : s.slice(0, 2);
+
 export function suggestPlaces(query: string, lang: Lang, near: Point | null, limit = 8): SuggestHit[] {
   const whole = foldPlace(query), terms = whole.split(' ').filter(Boolean).map(stripAl), wholeKey = nameKey(whole), typed = whole.replace(/ /g, '');
   if (!terms.length) return [];
   // A lone article is optional ("el bireh" finds "Albireh"), unless it is all that was typed.
   const words = terms.filter(term => !ARTICLES.has(term)), required = words.length ? words : terms;
-  const scored: { row: Row; point: Point; score: number }[] = [];
-  for (const row of index().rows) {
-    let exactWord = 0, ok = true;
-    for (const term of required) {
-      let hit = false;
-      // An article on its own ("al", "el", "ال") is not a word that tells places apart: it never earns the exact-word bonus.
-      for (const token of row.tokens) if (token.startsWith(term)) { hit = true; if (token === term && !ARTICLES.has(term)) exactWord++; break; }
-      if (!hit) { ok = false; break; }
+  const data = index();
+
+  const termInfo = required.map(term => {
+    const stripped = stripLatinAl(term);
+    const variants = [...new Set([term, ...(stripped !== term ? [stripped] : []), ...foldLatinVariants(term), ...(stripped !== term ? foldLatinVariants(stripped) : [])])];
+    const prefixes = [...new Set(variants.filter(v => v.length >= 2).map(prefixOf))];
+    const mayBeArea = prefixes.some(p => ALL_AREA_PREFIXES.has(p));
+    return { term, variants, prefixes, mayBeArea };
+  });
+  const typedLatin = foldLatinVariants(typed);
+  const wholeKeyLatin = foldLatinVariants(wholeKey);
+
+  // Retrieve candidate rows using the prefix inverted index.
+  const collectPrefixes = (prefixes: string[]) => {
+    if (prefixes.length === 1) return data.byPrefix.get(prefixes[0]!) ?? [];
+    const set = new Set<Row>();
+    for (const p of prefixes) {
+      const list = data.byPrefix.get(p);
+      if (list) for (let i = 0; i < list.length; i++) set.add(list[i]!);
     }
-    if (!ok) continue;
+    return [...set];
+  };
+
+  let candidates: Iterable<Row>;
+  const primaryOnly = termInfo.filter(ti => !ti.mayBeArea && ti.prefixes.length > 0);
+  const compoundPrefixes = required.length > 1 && typed.length >= 3
+    ? [...new Set([prefixOf(typed), prefixOf(wholeKey), ...typedLatin.map(prefixOf), ...wholeKeyLatin.map(prefixOf)].filter(p => p.length >= 2))]
+    : [];
+  if (primaryOnly.length > 0) {
+    let smallest: Row[] | null = null;
+    for (const ti of primaryOnly) {
+      const list = collectPrefixes(ti.prefixes);
+      if (!smallest || list.length < smallest.length) smallest = list;
+    }
+    if (compoundPrefixes.length > 0) {
+      const set = new Set<Row>(smallest ?? []);
+      for (const p of compoundPrefixes) {
+        const list = data.byPrefix.get(p);
+        if (list) for (let i = 0; i < list.length; i++) set.add(list[i]!);
+      }
+      candidates = set;
+    } else {
+      candidates = smallest ?? [];
+    }
+  } else if (termInfo.some(ti => ti.prefixes.length === 0)) {
+    // City term paired with a 1-character primary term (e.g. "Nablus h"): byPrefix omits areaTokens, so scan all West Bank rows.
+    candidates = data.rows;
+  } else {
+    const allPrefixes = [...new Set([...termInfo.flatMap(ti => ti.prefixes), ...compoundPrefixes])];
+    candidates = allPrefixes.length ? collectPrefixes(allPrefixes) : data.rows;
+  }
+
+  const scored: { row: Row; point: Point; score: number }[] = [];
+  for (const row of candidates) {
+    let exactLiteral = 0, exactFolded = 0, primaryMatched = 0, areaMatched = 0, exactArea = 0, ok = true;
+    for (let tIdx = 0; tIdx < termInfo.length; tIdx++) {
+      const ti = termInfo[tIdx]!;
+      let hitPrimary = false, litExact = false, foldExact = false;
+      for (let i = 0; i < row.tokens.length; i++) {
+        const token = row.tokens[i]!;
+        for (let j = 0; j < ti.variants.length; j++) {
+          const v = ti.variants[j]!;
+          if (token.startsWith(v)) {
+            hitPrimary = true;
+            if (token === v && !ARTICLES.has(ti.term)) {
+              foldExact = true;
+              if (v === ti.term && i < row.literalCount) litExact = true;
+            }
+            if (litExact) break;
+          }
+        }
+        if (litExact) break;
+      }
+      if (hitPrimary) {
+        primaryMatched++;
+        if (litExact) exactLiteral++;
+        else if (foldExact) exactFolded++;
+        continue;
+      }
+      let hitArea = false, areaExact = false;
+      for (let i = 0; i < row.areaTokens.length; i++) {
+        const token = row.areaTokens[i]!;
+        for (let j = 0; j < ti.variants.length; j++) {
+          const v = ti.variants[j]!;
+          if (token.startsWith(v)) {
+            hitArea = true;
+            if (token === v && !ARTICLES.has(ti.term)) areaExact = true;
+            break;
+          }
+        }
+        if (areaExact) break;
+      }
+      if (hitArea) {
+        areaMatched++;
+        if (areaExact) exactArea++;
+      } else {
+        ok = false;
+        break;
+      }
+    }
+
+    let compoundMatch = false;
+    if (!ok || primaryMatched === 0) {
+      // Space-insensitive compound match: "Bir Zeit" finds "Birzeit" and "Al Bireh" finds "Albireh".
+      if (required.length > 1 && typed.length >= 3) {
+        compoundMatch = row.squashed.some(s => s.startsWith(typed)) || row.keys.some(k => k.startsWith(wholeKey))
+          || (typedLatin.length > 0 && row.latinSquashed.some(s => typedLatin.some(v => s.startsWith(v))))
+          || (wholeKeyLatin.length > 0 && row.latinKeys.some(k => wholeKeyLatin.some(v => k.startsWith(v))));
+      }
+      if (!compoundMatch) continue;
+    }
+
     const point = row.samples ? streetPoint(row, near) : row;
     const km = near ? crowKm(near, point) : 0;
     // Closeness decides most ties: the Manara you mean is the one in your town. A town itself may be far away.
     const distance = row.kind === 'town' ? Math.min(km, 40) * 0.2 : Math.min(km, 60) * 0.8;
-    // Whole name: the same place name in any spelling (60). Name so far: what was typed, as typed, starts the name with or
-    // without its article (30), so "alb" and "البي" keep the city while the word is still being typed.
-    const prefix = row.squashed.some(name => name.startsWith(typed)) || row.keys.some(key => key.startsWith(typed));
-    const score = (row.keys.includes(wholeKey) ? 60 : prefix ? 30 : 0) + exactWord * 6 - row.rank * 5 - distance;
+    // Whole name: the same place name in any spelling (60 literal / 52 Latin-folded). Name so far: what was typed, as typed,
+    // starts the name with or without its article (30 literal / 24 Latin-folded), so "alb" and "البي" keep the city while typing.
+    const exactWhole = row.keys.includes(wholeKey);
+    const exactLatinWhole = !exactWhole && wholeKeyLatin.length > 0 && row.latinKeys.some(k => wholeKeyLatin.includes(k));
+    const literalPrefix = !exactWhole && (row.squashed.some(name => name.startsWith(typed)) || row.keys.some(key => key.startsWith(typed)));
+    const latinPrefix = !exactWhole && !exactLatinWhole && !literalPrefix && (
+      (typedLatin.length > 0 && row.latinSquashed.some(name => typedLatin.some(v => name.startsWith(v))))
+      || (wholeKeyLatin.length > 0 && row.latinKeys.some(key => wholeKeyLatin.some(v => key.startsWith(v))))
+    );
+    const wholeBonus = exactWhole ? 60 : exactLatinWhole ? 52 : literalPrefix ? 30 : latinPrefix ? 24 : 0;
+    const score = wholeBonus + exactLiteral * 7 + exactFolded * 4 + primaryMatched * 2 + areaMatched * 1.5 + exactArea * 2 - row.rank * 5 - distance;
     scored.push({ row, point, score });
   }
   scored.sort((a, b) => b.score - a.score);
-  const seen = new Set<string>(), hits: SuggestHit[] = [];
+
+  const emitted: { key: string; latinKey: string; kind: PlaceKind; point: Point }[] = [];
+  const hits: SuggestHit[] = [];
   for (const { row, point } of scored) {
     if (!servedCity(point)) continue;
-    // A town mapped twice (a node and an outline) is one result; two shops of one chain in two places are two.
-    const name = label(row, lang), key = row.kind === 'town' ? `town:${name}` : `${name}:${point.latitude.toFixed(2)}:${point.longitude.toFixed(2)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    // Dedupe cleanly by folded nameKey + proximity so "Albireh" + "al Bireh" and "يعبد [town]" + "[street]" never duplicate,
+    // while two branches of a shop/bank or roundabouts in different towns stay separate.
+    const name = label(row, lang);
+    const fk = nameKey(foldPlace(name));
+    const lk = foldLatinVariants(fk)[0] ?? fk;
+    const duplicate = emitted.some(e => {
+      if (e.key !== fk && e.latinKey !== lk) return false;
+      const limitKm = (row.kind === 'town' || row.kind === 'area' || e.kind === 'town' || e.kind === 'area') ? 3.5 : 1.5;
+      return crowKm(e.point, point) < limitKm;
+    });
+    if (duplicate) continue;
+    emitted.push({ key: fk, latinKey: lk, kind: row.kind, point });
     hits.push({ name, detail: areaLine(point, lang, name), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
       ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
       ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}) });
@@ -176,7 +629,7 @@ export function streetName(name: string, lang: Lang) {
 export function areaName(point: Point, lang: Lang) {
   const area = closest(nearby(index().areas, point, 3), point);
   const town = nearestCity(point);
-  return area && area.km < 2.5 ? label(area.item, lang) : withinCityRange(town, point) ? city(town)[lang] : '';
+  return area && area.km < 2.5 ? label(area.item, lang) : (withinCityRange(town, point) || servedCity(point) === town) ? city(town)[lang] : '';
 }
 
 /** Small, local-only discovery list for the home map. It never calls a geocoder and never changes a booking pin. */
