@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-G4e5SC8T1Eyzu7baqkwCdfwr2l1DUZ7+PsOAZeR/pP8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-WjKgpv7XxMsUbGvlknERvFxR/N/cy83TcAkTJAH+mdw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -262,7 +262,10 @@ const settlePad = () => {
 };
 // A press owns the camera from first contact, before it moves: MapLibre arms its drag then, and any camera call before the
 // first move resets the handlers and loses the drag. dragPan.isActive() is true from touchstart/mousedown until release.
-const held = () => gesture || map.isMoving() || map.dragPan.isActive();
+// A finger still down after a pinch is a press too, though MapLibre no longer drags with it; every touchstart recounts.
+let fingers = 0;
+for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener(type, e => { fingers = e.touches?.length ?? 0; }, true);
+const held = () => gesture || fingers > 0 || map.isMoving() || map.dragPan.isActive();
 map.on('moveend', () => {
   if (!gesture && !padLater && !padEasing) return;
   gesture = padLater = padEasing = false;

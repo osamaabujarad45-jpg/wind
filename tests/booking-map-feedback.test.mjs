@@ -298,13 +298,22 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.deepEqual(calls, [], 'nor in the frame while the finger rests');
   pressed = false; release('touchend'); flush();
   assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the release finishes the pending insets');
+  // A pinch ends with one finger lifted: MapLibre ends the move and no longer drags, but the other finger is still down.
+  const touch = (type, n) => (listeners[type] ?? []).forEach(fn => fn({ touches: { length: n } }));
+  calls.length = 0; padding = { ...stopped };
+  touch('touchstart', 2); pressed = true; fire('movestart', { originalEvent: {} }); calls.length = 0;
+  touch('touchend', 1); pressed = false; fire('moveend'); flush();
+  assert.deepEqual(calls, [], 'no padding eases under the finger left after a pinch');
+  touch('touchend', 0); flush();
+  assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the last finger up finishes the padding');
   // Nothing settles synchronously in a moveend: a jumpTo's stop must not start a padding ease that carries the old centre back.
   { const end = page.slice(page.indexOf("map.on('moveend', () => {"), page.indexOf('const afterPress ='));
     assert.equal(end.match(/settlePad\(\)/g)?.length, 1, 'moveend settles in one place');
     assert.match(end, /requestAnimationFrame\(\(\) => \{ if \(held\(\)\) padLater = true; else settlePad\(\); \}\);/, 'and only a frame later, after the press check'); }
   // Insets that change under a resting finger wait for it too (window.wind).
   assert.match(segment('window.wind = update => {', 'function centerPin('), /else if \(held\(\)\) padLater = true;/, 'window.wind waits for a held press');
-  assert.match(page, /const held = \(\) => gesture \|\| map\.isMoving\(\) \|\| map\.dragPan\.isActive\(\);/);
+  assert.match(page, /const held = \(\) => gesture \|\| fingers > 0 \|\| map\.isMoving\(\) \|\| map\.dragPan\.isActive\(\);/);
+  for (const type of ['touchstart', 'touchend', 'touchcancel']) assert.ok(listeners[type]?.length, `fingers are counted on ${type}`);
   for (const type of ['touchend', 'touchcancel', 'mouseup', 'pointerup', 'pointercancel']) assert.ok(listeners[type]?.length, `release listens to ${type}`);
   assert.match(page, /#pin \{[^}]*transition: transform \.16s ease-out, top \.24s/, 'the drawn pin follows the eased padding');
   assert.match(page, /@media \(prefers-reduced-motion: reduce\) \{ html\.pin-snap #pin, #pin, #pin-base \{ transition: none; \} \}/,
