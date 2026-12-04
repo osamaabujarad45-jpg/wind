@@ -133,6 +133,7 @@ const suites = [
   "shop-flow.test.mjs",
   "shop-rules.test.mjs",
   "shop-gate.test.mjs",
+  "pilot50-3in1-flows.test.mjs",
   "recipient.test.mjs",
   "driver-signup-alert.test.mjs",
   "account-status.test.mjs",

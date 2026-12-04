@@ -182,9 +182,25 @@ try {
     await err(`/merchant/orders/${order.id}/reject`, { token: owner.token, body: { reason: 'out_of_stock' } }, 409, 'accept_expired');
   } finally { Date.now = rejectClock; }
 
+  // ---- the public page names the shop's step and nothing else: no shop, phone, goods or codes (TRK-05, Wave 3B) ----
+  const { token: shopShare } = await call(`/orders/${order.id}/share`, { token: customer.token, body: {} });
+  const publicStep = async state => {
+    const view = await call(`/track/${shopShare}`);
+    assert.equal(view.shopState, state);
+    const mine = await call(`/orders/${order.id}`, { token: customer.token });
+    const text = JSON.stringify(view);
+    assert.match(mine.handoverCode, /^\d{4}$/);
+    assert.ok(!text.includes(`"${mine.handoverCode}"`), 'the delivery code is never on the public page');
+    for (const secret of [mine.contact, owner.user.phone, 'Fresh Bakery', 'Second floor']) assert.ok(!text.includes(secret), `the public page never carries ${secret}`);
+    const allowed = ['orderCode', 'status', 'service', 'pickupCity', 'dropoffCity', 'updatedAt', 'scheduledFor', 'driver', 'driverLocation', 'driverTrackingEnded', 'shopState'];
+    assert.deepEqual(Object.keys(view).filter(key => !allowed.includes(key)), [], 'the public page keeps its allowlist');
+  };
+  await publicStep('pending');
+
   // ---- accept and prepare (DLV-07, DLV-08); free cancel ends at acceptance (D-2) ----
   order = await call(`/merchant/orders/${order.id}/accept`, { token: owner.token, body: { prepMinutes: 30 } });
   assert.equal(order.shop.state, 'accepted');
+  await publicStep('accepted');
   assert.deepEqual(await pendingRequests(), { count: 0, newest: null });
   await err(`/orders/${order.id}/cancel`, { token: customer.token, body: {} }, 409, 'cancel_refused');
   await err(`/orders/${order.id}/shop/edit`, { token: customer.token, body: { lines: basket } }, 409, 'edit_closed');
@@ -236,6 +252,7 @@ try {
   order = await call(`/merchant/orders/${order.id}/ready`, { token: owner.token, body: { packages: [{ sealed: true }, { sealed: false, lineIds: [labnehLine, breadLine] }] } });
   assert.equal(order.shop.state, 'ready');
   assert.equal(order.status, 'searching');
+  await publicStep('ready');
   const [job] = await call('/jobs', { token: captain.token });
   assert.equal(job.id, order.id);
   assert.equal(job.shop.pickupCode, null);

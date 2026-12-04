@@ -14,8 +14,9 @@ import PinSheet from '../../pin-sheet';
 import { recoveryStorage } from '../../recovery-storage';
 import { useSession } from '../../session';
 import { cartGoods, clearCart, refreshCart, setPolicy, setQuantity, storedCart, useCart } from '../../shop-cart';
+import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
 import { QtyControl } from '../../shop-ui';
-import { Button, Choices, Empty, ErrorText, Field, fill, Header, ListRow, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 
 const deliveryRecoveryMs = 60 * 60_000;
@@ -286,6 +287,7 @@ export default function ShopCart() {
         <Button title={c.retry} variant="ghost" onPress={() => void reloadSelectedOrder()} />
       </> : (!exactPath || selectedOrder || selectedError) && <Txt variant="caption">{c.placeUnavailable}</Txt>)}
       {!destinationOrder && !point && !note && <ShopAddressSuggestion key={key} town={cart.city} onSelect={setDeliveryAddress} />}
+      <ShopSavedPlaces key={`saved-${key}`} town={cart.city} point={point} note={note} onSelect={setDeliveryAddress} />
       {point && <Button title={c.shopPinChange} variant="outline" icon="location-outline" onPress={openPin} />}
       <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} />
       <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" />
@@ -312,6 +314,18 @@ export default function ShopCart() {
         setDeliveryAddress({ point: p, note: pinAddress.note }); setError('');
       }} />}
   </Screen>;
+}
+
+// Home, Work and other places pinned for a ride or a parcel, in one tap (same-town pins only).
+function ShopSavedPlaces({ town, point, note, onSelect }: { town: CityId; point: Point | null; note: string; onSelect: (address: { point: Point; note: string }) => void }) {
+  const { c } = useCopy();
+  const { data } = useApi<Places>('/me/places', 60_000);
+  const choices = shopPlaceChoices(data?.saved, town);
+  if (!choices.length) return null;
+  const selected = selectedShopPlace(choices, point, note);
+  return <FilterChips label={c.shopDeliverTo} value={selected === null ? '' : String(selected)}
+    items={choices.map(choice => ({ key: String(choice.id), label: c[`place_${choice.label}`] }))}
+    onChange={id => { const choice = choices.find(item => String(item.id) === id); if (choice) onSelect({ point: choice.point, note: choice.note }); }} />;
 }
 
 function ShopAddressSuggestion({ town, onSelect }: { town: CityId; onSelect: (address: { point: Point; note: string }) => void }) {

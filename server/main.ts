@@ -74,6 +74,7 @@ import {
   type AccountMode, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
+import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
 import { createOpencode, registerOpencodeRoutes } from './domain/opencode.ts';
 import { backtracks, nearLine } from '../src/map-math.ts';
 import { b64url, encrypt, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
@@ -3142,12 +3143,15 @@ async function trackView(token: string) {
   const driver = r.driver_id && open && !supportHasGoods ? { firstName: String(r.driver_name ?? '').trim().split(/\s+/)[0], vehicle: r.driver_vehicle ?? null,
     ref: shareDriverRef(token, r) } : null; // opaque per link: tells a reassignment apart, names no one
   const fresh = driver && activeStatuses.includes(r.status) && r.loc_lat != null && Date.now() - r.loc_at <= 120_000;
+  // A shop order says only how far the shop has got: no merchant, items, code or customer detail (TRK-05, SPEC-trip-share-link.md).
+  const shopState = r.service === 'shop' && shopStepOpen(r.status) ? publicShopState((await one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', r.id))?.merchant_state) : null;
   return { orderId: r.id, driverId: r.driver_id as number | null, row: r, view: {
     orderCode: orderCode(r.id), status: r.status, service: r.service, pickupCity: r.pickup_city, dropoffCity: r.dropoff_city,
     updatedAt: r.updated_at, scheduledFor: r.scheduled_for ?? null, // the recipient's page says booked ahead, as the sender's does
     driver,
     driverLocation: fresh ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, heading: r.loc_heading ?? null } : null,
     ...(supportHasGoods && { driverTrackingEnded: true }),
+    ...(shopState && { shopState }),
   } };
 }
 
