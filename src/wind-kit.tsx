@@ -76,7 +76,7 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
   const attention = waitsOnYou || journeyState[status] === 'attention';
   return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, { flexDirection: row }]}>
     {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={2} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
       <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>
     </View>
@@ -95,7 +95,7 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={[title, subtitle, price].filter(Boolean).join(', ')}
     style={[styles.option, { flexDirection: row, borderColor: selected ? palette.forest : palette.line, borderWidth: selected ? 2 : 1 }]}>
     {line && <View style={[styles.tile, { backgroundColor: lines[line].tint }]}><Ionicons name={icon ?? lineIcon[line]} size={iconSize.lg} color={lines[line].color} /></View>}
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{title}</Txt>
       {!!subtitle && <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>}
     </View>
@@ -112,7 +112,7 @@ export function PersonRow({ name, initial, detail, plate, onMessage, onCall, mes
   const { row } = useCopy();
   return <View style={[styles.person, { flexDirection: row }]}>
     <View style={[styles.avatar, { backgroundColor: palette.forest }]}><Txt variant="title" style={{ color: palette.lime }}>{initial}</Txt></View>
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{name}</Txt>
       <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
         {!!plate && <View style={[styles.plate, { borderColor: palette.field }]}><Txt variant="label" style={{ writingDirection: 'ltr' }}>{plate}</Txt></View>}
@@ -187,7 +187,7 @@ export function CodeCells({ code, label, size = 'md' }: { code: string; label: s
   const big = size === 'lg';
   return <View accessible accessibilityLabel={`${label}: ${code.split('').join(' ')}`} style={{ flexDirection: 'row', gap: 8, direction: 'ltr' }}>{/* ltr: a code is read digit by digit, left to right, in both languages */}
     {code.split('').map((digit, i) => <View key={i} style={{ minWidth: big ? 52 : 40, minHeight: big ? 60 : 48, paddingHorizontal: 4, borderRadius: 12, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' }}>
-      <Txt variant="display" style={{ fontSize: big ? 26 : 22, lineHeight: big ? 44 : 38 }}>{digit}</Txt>
+      <Txt variant="display" style={{ fontSize: big ? 26 : 22, lineHeight: big ? 45 : 38 }}>{digit}</Txt>
     </View>)}
   </View>;
 }

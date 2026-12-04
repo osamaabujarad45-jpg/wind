@@ -268,7 +268,8 @@ export default function Jobs() {
   const selected = jobs?.find(job => job.id === selectedOnPage?.id && (!assigned || selectedOnPage?.chosen || !blocked(job)));
   const earn = (order: Order) => money(order.price - commissionOn(order.price, rate));
   // C-ToPickup (G4): the cash the next stop's order collects sits under the stop's name, in the job card's words.
-  const nextOrder = assigned ? nextCaptainStop(carrying)?.order : undefined;
+  const nextStop = assigned ? nextCaptainStop(carrying) : undefined;
+  const nextOrder = nextStop && nextStop.stage !== 'return' ? nextStop.order : undefined;
   const nextCash = nextOrder && (nextOrder.shop
     ? fill(c.shopJobCash, { shop: isolate(nextOrder.shop.merchantName), p: money(nextOrder.shop.cashAgorot / 100) })
     : fill(nextOrder.discount > 0 ? c.collectCash : c.customerPays, { p: money(nextOrder.price - nextOrder.discount) }));
@@ -376,7 +377,7 @@ export default function Jobs() {
           </View>}
           {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
           <ErrorText>{actionError || ((error || work.error) && err(error || work.error))}</ErrorText>
-          {assigned && work.known && (located || locating) && <View accessibilityLiveRegion="polite">
+          {assigned && work.known && (located || locating || (permission?.canAskAgain === false && !permission.granted)) && <View accessibilityLiveRegion="polite">
             {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
             {located && work.backgroundGranted === false && <View style={{ gap: 4 }}>
               <Txt variant="caption">{c.backgroundTrackingWarn}</Txt>

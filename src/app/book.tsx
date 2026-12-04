@@ -300,7 +300,7 @@ function BookForm() {
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
-      setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setStep('pin');
+      setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
       return;
     }
     if (which === 'pickup') {

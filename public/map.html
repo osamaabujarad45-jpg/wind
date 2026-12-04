@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-6XA6KZaqgovQPjHp+GnHNDu3ia5vIOV9eYf1qXHKZNE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-JZlwGoTQP1tSOMIfjNt8Mi3iRymJbwIMvMBFu4Qyn+I='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -48,7 +48,7 @@
   .night #recenter { background: #121F1A; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
   .night .stop-label { background: #121F1A; color: #EEF1EA; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
   .night .stop-label b { background: #D3F27A; color: #0E1F19; }
-  @media (prefers-reduced-motion: reduce) { #pin, #pin-base { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { html.pin-snap #pin, #pin, #pin-base { transition: none; } }
 </style>
 </head>
 <body>
@@ -249,16 +249,17 @@ map.on('sourcedata', e => {
 map.once('load', () => { mapLoaded = true; announceReady(); });
 // MAP-2 (design system 2026-12): a finger on the map owns the camera. Padding that arrives mid-gesture (a sheet settling,
 // a panel resizing) waits for moveend, then eases in 240ms with the pin's CSS, so the point under the finger never jumps.
-let gesture = false, padLater = false;
-const padTo = p => { if (still() || !announcedReady) { map.setPadding(p); pinAt(p); } else { map.easeTo({ padding: p, duration: 240, easing: t => 1 - Math.pow(1 - t, 3) }); pinAt(p, true); } };
+let gesture = false, padLater = false, padEasing = false;
+const padTo = p => { if (still() || !announcedReady) { padEasing = false; map.setPadding(p); pinAt(p); } else { padEasing = true; map.easeTo({ padding: p, duration: 240, easing: t => 1 - Math.pow(1 - t, 3) }); pinAt(p, true); } };
 const samePad = (a, b) => ['top', 'bottom', 'left', 'right'].every(k => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.5);
 // A finger stops an ease mid-way: the drawn pin stops with the map's padding, not at the ease's target.
 map.on('movestart', e => { if (!e.originalEvent) return; gesture = true; const now = map.getPadding(); if (!samePad(now, pinPad)) pinAt(now); });
 map.on('moveend', () => {
-  if (!gesture && !padLater) return;
-  gesture = padLater = false;
-  // Free modes always want freePadding(); this also finishes an ease the finger interrupted.
+  if (!gesture && !padLater && !padEasing) return;
+  gesture = padLater = padEasing = false;
+  // Free modes always want freePadding(); this also finishes an ease a finger or programmatic move interrupted.
   if (free() && !samePad(map.getPadding(), freePadding())) padTo(freePadding());
+  else if (free() && !samePad(pinPad, freePadding())) pinAt(freePadding(), true); // the map arrived without a stop: bring the pin too
 });
 
 const pinEl = document.getElementById('pin'), pinBase = document.getElementById('pin-base');
@@ -277,7 +278,7 @@ window.wind = update => {
     applyMode();
     if (refit_ && free()) {
       // An untouched pin or a new centre jumps with its padding; anything else eases, or waits for the finger to lift.
-      if ((pinning() && !pinDragged && state.center) || update.center) { padLater = false; map.setPadding(freePadding()); pinAt(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
+      if ((pinning() && !pinDragged && state.center) || update.center) { padLater = padEasing = false; map.setPadding(freePadding()); pinAt(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
       else if (gesture || map.isMoving()) padLater = true;
       else padTo(freePadding());
     }

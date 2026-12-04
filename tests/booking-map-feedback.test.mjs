@@ -205,8 +205,8 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
 {
   const refit = page.slice(page.indexOf('if (refit_ && free()) {'), page.indexOf('draw(refit_ ||'));
   assert.match(refit, /else if \(gesture \|\| map\.isMoving\(\)\) padLater = true;\s*else padTo\(freePadding\(\)\);/, 'padding never lands during a gesture');
-  assert.match(refit, /\(pinning\(\) && !pinDragged && state\.center\) \|\| update\.center\) \{ padLater = false; map\.setPadding\(freePadding\(\)\); pinAt\(freePadding\(\)\);/, 'an untouched pin or a new centre jumps, and the drawn pin snaps with it');
-  const block = segment('let gesture = false, padLater = false;', 'const pinEl =');
+  assert.match(refit, /\(pinning\(\) && !pinDragged && state\.center\) \|\| update\.center\) \{ padLater = padEasing = false; map\.setPadding\(freePadding\(\)\); pinAt\(freePadding\(\)\);/, 'an untouched pin or a new centre jumps, and the drawn pin snaps with it');
+  const block = segment('let gesture = false, padLater = false, padEasing = false;', 'const pinEl =');
   const handlers = {}, calls = [];
   let padding = { top: 0, bottom: 300, left: 0, right: 0 };
   const ctx = {
@@ -215,7 +215,7 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
     map: { on: (name, fn) => { (handlers[name] ??= []).push(fn); }, getPadding: () => padding,
       setPadding: p => { calls.push(['set', p]); padding = p; }, easeTo: o => { calls.push(['ease', o.padding, o.duration]); } },
   };
-  runInNewContext(`${block}; globalThis.flag = () => ({ gesture, padLater }); globalThis.later = () => { padLater = true; };`, ctx);
+  runInNewContext(`${block}; globalThis.flag = () => ({ gesture, padLater, padEasing }); globalThis.later = () => { padLater = true; }; globalThis.startPadEase = () => padTo(freePadding());`, ctx);
   const fire = (name, e) => handlers[name].forEach(fn => fn(e));
   fire('movestart', {}); fire('moveend');
   assert.equal(calls.length, 0, 'a programmatic move with no pending padding changes nothing');
@@ -243,6 +243,17 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.match(wind, /insetCss\(\); if \(!ready\) pinAt\(freePadding\(\)\);/, 'before the map is ready the pin takes the insets directly');
   assert.doesNotMatch(segment('const insetCss = () => {', '};'), /--pin-/, 'insetCss never moves the pin');
   assert.match(page, /html\.pin-snap #pin \{ transition: transform \.16s ease-out; \}/, 'a snapped padding snaps the pin');
+  assert.match(segment('const pinAt = (', '};'), /pinPad = p;/, 'pinAt records what the pin shows (the stub above mirrors it)');
+  // The map reached the wanted padding but the pin was snapped short of it (a gesture with no camera stop): bring the pin.
+  ctx.still = () => false; ctx.pinPad = { top: 60, bottom: 240, left: 0, right: 0 }; padding = { top: 60, bottom: 188, left: 0, right: 0 };
+  fire('movestart', {}); ctx.later(); fire('moveend');
+  assert.deepEqual(calls.at(-1), ['pin', { top: 60, bottom: 188, left: 0, right: 0 }, true], 'the pin follows a map that already arrived');
+  // A programmatic move (tap/recenter) that interrupts an active padding ease mid-flight still finishes aligning padding on moveend.
+  calls.length = 0; ctx.still = () => false; padding = { top: 60, bottom: 240, left: 0, right: 0 };
+  ctx.startPadEase(); calls.length = 0;
+  fire('movestart', {}); fire('moveend');
+  assert.deepEqual(calls.slice(-2), [['ease', { top: 60, bottom: 188, left: 0, right: 0 }, 240], ['pin', { top: 60, bottom: 188, left: 0, right: 0 }, true]],
+    'programmatic interruption of a padding ease finishes aligning map padding and pin');
   assert.match(page, /#pin \{[^}]*transition: transform \.16s ease-out, top \.24s/, 'the drawn pin follows the eased padding');
   assert.match(page, /#pin, #pin-base \{ transition: none; \}/, 'reduced motion: the pin jumps');
 }
