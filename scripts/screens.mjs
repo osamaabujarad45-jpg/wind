@@ -283,7 +283,8 @@ await new Promise(resolve => web.listen(WEB_PORT, resolve));
 // theme: 'night' captures the Night theme (design system v2); every other shot pins Day, so a run after sunset still matches.
 const screens = [
   { id: 'intro', group: 'Launch', name: 'Branded launch frame', route: '/', file: 'src/intro.tsx', role: 'customer', holdSession: true },
-  { id: 'welcome', group: 'Launch', name: 'Welcome', route: '/', file: 'src/app/welcome.tsx', role: null, fresh: true },
+  { id: 'welcome', group: 'Launch', name: 'Welcome', route: '/', file: 'src/welcome-carousel.tsx', role: null, fresh: true },
+  { id: 'tour', group: 'Launch', name: 'App tour (from Help)', route: '/tour', file: 'src/welcome-carousel.tsx', role: 'customer' },
   { id: 'sign-in', group: 'Launch', name: 'Sign in', route: '/auth', file: 'src/app/auth.tsx', role: null },
   { id: 'sign-up', group: 'Launch', name: 'Create account (driver)', route: '/auth', file: 'src/app/auth.tsx', role: null, clicks: ['signUp', 'driver'] },
   { id: 'sign-up-customer', group: 'Launch', name: 'Create account (customer)', route: '/auth', file: 'src/app/auth.tsx', role: null, clicks: ['signUp'] },

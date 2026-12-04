@@ -182,6 +182,7 @@ const suites = [
   "native-push-navigation.test.mjs",
   "install-locale.test.mjs",
   "perf-and-ios-pwa.test.mjs",
+  "onboarding-guides.test.mjs",
   "map-host-3d.test.mjs",
   "locale-format.test.mjs",
   "shop-checkout-retry.test.mjs",

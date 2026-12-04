@@ -13,7 +13,7 @@ export function themeKit(name = 'day') {
     statusTone: Object.fromEntries(Object.entries(journeyState).map(([status, state]) => [status, stateLook[name][state]])),
     tones: { olive: { bg: p.olivePale, fg: p.olive }, blue: { bg: p.bluePale, fg: p.blue }, muted: { bg: p.muted, fg: p.secondary },
       error: { bg: p.errorPale, fg: p.error }, warn: { bg: p.warnPale, fg: p.warn }, shop: { bg: p.shopPale, fg: p.shop } },
-    shadow: { boxShadow: shadows[name].card }, sheetShadow: { boxShadow: shadows[name].sheet },
+    shadow: { boxShadow: shadows[name].card }, sheetShadow: { boxShadow: shadows[name].sheet }, floatShadow: { boxShadow: shadows[name].float },
   };
 }
 

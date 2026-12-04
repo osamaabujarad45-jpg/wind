@@ -72,6 +72,7 @@ export default function Help() {
       {SUPPORT_URL?.startsWith('https://wa.me/') && <ListRow label={c.sendFeedback} multiline icon="create-outline"
         onPress={() => openLink(`${SUPPORT_URL}?text=${encodeURIComponent(c.feedbackMessage)}`)} />}
       <ListRow label={c.privacy} icon="shield-checkmark-outline" onPress={() => openLink(privacyUrl(language))} />
+      <ListRow label={c.appTour} icon="compass-outline" onPress={() => router.push('/tour')} />
     </ListGroup>
     {(me || !contact) && <ErrorText>{linkFailed ? c.err_link_open_failed : undefined}</ErrorText>}{/* else it sits above the footer's Support */}
     <InstallLink />

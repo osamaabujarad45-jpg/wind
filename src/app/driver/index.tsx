@@ -19,6 +19,7 @@ import { useSecondTick } from '../../use-second-tick';
 import { localAlert, useNewIds } from '../../local-alert';
 import { useSession } from '../../session';
 import { DriverSupportCard } from '../../driver-support-card';
+import { CaptainOnlineGuide } from '../../guide-coach';
 import { OfferClock } from '../../driver-offer-clock';
 import { ProfileButton } from '../../profile-switch';
 import { BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, IconButton, iconSize, ListRow, Loading, Press, Reason, Row, Screen, Txt, useCopy } from '../../ui';
@@ -396,6 +397,7 @@ export default function Jobs() {
             </Txt>}
             {profile.captain?.state !== 'approved' && <Txt variant="caption">{c.captainFinishWork}</Txt>}
           </View> : showPresence && presence.status}
+          {profile?.captainOnline && !assigned && <CaptainOnlineGuide />}
           {/* C-Offline (G1): Heading to and Today sit in the peek, above the docked Go online. */}
           {idleOffline && <>
             {headingRow}
@@ -513,7 +515,7 @@ export default function Jobs() {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8 },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, zIndex: 2 },
   title: { backgroundColor: palette.card, borderRadius: 24, paddingHorizontal: 16, justifyContent: 'center', minHeight: 44 },
   approval: { gap: 12, paddingVertical: 24 },
   summary: { paddingBottom: 12, gap: 8 },

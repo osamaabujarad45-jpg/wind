@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from './motion';
 import { useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
+import { sheetDepth } from './theme';
 
 const GRIP = 48;
 const nativeDriver = Platform.OS !== 'web';
@@ -98,7 +99,13 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     },
     onPanResponderTerminate: () => settleRef.current(latest.current.open),
   }));
-  return <KeyboardAvoidingView pointerEvents="box-none" style={StyleSheet.absoluteFill} behavior="padding">
+  return <>
+    {/* Open, the map behind dims a little and a tap on it collapses the sheet (COMPONENTS §4). The grip already names that
+        action for screen readers, so the dim stays out of the accessibility tree. A side sheet leaves the map undimmed.
+        zIndex 1 sits behind screen top bars (zIndex 2) and the sheet container (zIndex 3), so visible top controls stay tappable. */}
+    {open && expandable && !side && <Pressable testID="map-sheet-dim" onPress={() => onOpenChange(false)} focusable={false} accessible={false}
+      importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={[StyleSheet.absoluteFill, styles.dim, { zIndex: 1 }]} />}
+    <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 3 }]} behavior="padding">
     <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end' }} onLayout={e => setRoom(Math.floor(e.nativeEvent.layout.height))}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
         <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea]}>
@@ -123,12 +130,15 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
       </Animated.View>
       {footer && <View style={[styles.footer, sideStyle, { paddingBottom: 10 + (keyboardUp ? 0 : padBottom) }]} onLayout={e => setFooterHeight(Math.ceil(e.nativeEvent.layout.height))}>{footer}</View>}
     </View>
-  </KeyboardAvoidingView>;
+  </KeyboardAvoidingView>
+  </>;
 }
 
-const useStyles = themedStyles((palette, { sheetShadow }) => StyleSheet.create({
+const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.create({
+  // The rim: a 1 px highlight on the top edge lifts the sheet off the map by day; at night it is the line colour.
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: 640, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: 20, borderTopRightRadius: 20,
-    ...sheetShadow },
+    borderTopWidth: 1, borderTopColor: sheetDepth.rim[name], ...sheetShadow },
+  dim: { backgroundColor: sheetDepth.dim },
   side: { left: 'auto', right: 0, width: SIDE_SHEET, alignSelf: 'auto' },
   sideLeft: { left: 0, right: 'auto', width: SIDE_SHEET, alignSelf: 'auto' },
   handleArea: { paddingHorizontal: 16, cursor: 'grab', touchAction: 'none' } as object,

@@ -24,6 +24,7 @@ import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
+import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
@@ -795,6 +796,10 @@ function BookForm() {
             <Button title={c.presence_open_settings} size="sm" variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
         </View>
       </View>}
+      {/* First pin on this device: one line on dragging the map, clearing the controls edge; the first drag puts it away. */}
+      {mapReady && !mapFailed && !side && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: pinPanel + 12 }]}>
+        <PinDragCoach moving={pinMoving} />
+      </View>}
       <SafeAreaView edges={side ? ['top', 'bottom'] : ['bottom']}
         style={[styles.pinPanel, side ? (rtl ? styles.pinPanelSideLeft : styles.pinPanelSide) : null, side ? { top: 0 } : { height: pinPanel }]}>
         <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
@@ -1094,7 +1099,7 @@ const useStyles = themedStyles((palette, { sheetShadow }) => StyleSheet.create({
   quoteWindow: { minHeight: 48, flexGrow: 0 },
   quote: { justifyContent: 'center', flexGrow: 1 },
   cashTerms: { paddingBottom: 8 },
-  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8 },
+  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8, zIndex: 2 },
   topCard: { alignItems: 'center', gap: 8, backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 },
   pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 10, paddingTop: 6 },
   pinTopRow: { alignItems: 'center', gap: 6 },
@@ -1105,6 +1110,7 @@ const useStyles = themedStyles((palette, { sheetShadow }) => StyleSheet.create({
   pinAddressRow: { alignItems: 'center', gap: 8, marginBottom: 8 },
   pinAddress: { flex: 1, justifyContent: 'center' },
   pinNotice: { position: 'absolute', left: 10, right: 10 },
+  pinCoach: { position: 'absolute', alignItems: 'center' },
   pinNoticeCard: { alignItems: 'center', gap: 10, backgroundColor: palette.card, borderRadius: 16, paddingStart: 14, paddingEnd: 6, paddingVertical: 6, minHeight: 48 },
   skeleton: { borderRadius: 6, backgroundColor: palette.hair },
   pinFooter: { alignItems: 'center', gap: 4, borderTopWidth: 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: 4 },
