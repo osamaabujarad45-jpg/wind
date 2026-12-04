@@ -212,6 +212,7 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   const flush = () => frames.splice(0).forEach(fn => fn());
   const ctx = {
     requestAnimationFrame: fn => frames.push(fn), document: { addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); } },
+    window: { addEventListener: (type, fn) => { (listeners[`window:${type}`] ??= []).push(fn); } },
     still: () => false, announcedReady: true, free: () => true, pinPad: { top: 0, bottom: 300, left: 0, right: 0 },
     pinAt: (p, ease) => { ctx.pinPad = p; calls.push(['pin', p, !!ease]); }, freePadding: () => ({ top: 60, bottom: 188, left: 0, right: 0 }),
     map: { on: (name, fn) => { (handlers[name] ??= []).push(fn); }, getPadding: () => padding, isMoving: () => moving, dragPan: { isActive: () => pressed },
@@ -306,6 +307,16 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.deepEqual(calls, [], 'no padding eases under the finger left after a pinch');
   touch('touchend', 0); flush();
   assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the last finger up finishes the padding');
+  // A finger whose end never arrives (the app went away mid-touch) is let go when the page loses focus or is hidden.
+  for (const away of ['window:blur', 'visibilitychange']) {
+    calls.length = 0; padding = { ...stopped };
+    touch('touchstart', 1); ctx.later(); flush();
+    assert.deepEqual(calls, [], 'a finger that is down holds the pending padding');
+    ctx.document.hidden = away === 'visibilitychange';
+    (listeners[away] ?? []).forEach(fn => fn({})); flush();
+    assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], `leaving the page (${away}) lets the finger go`);
+  }
+  ctx.document.hidden = false;
   // Nothing settles synchronously in a moveend: a jumpTo's stop must not start a padding ease that carries the old centre back.
   { const end = page.slice(page.indexOf("map.on('moveend', () => {"), page.indexOf('const afterPress ='));
     assert.equal(end.match(/settlePad\(\)/g)?.length, 1, 'moveend settles in one place');
