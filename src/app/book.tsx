@@ -1,8 +1,8 @@
 import { deadlineMilliseconds, serverOffset } from '../api-clock';
 // Route, service details, payment and one confirm action; uncertain submissions keep their identity.
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, AppState, BackHandler, Keyboard, Linking, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { AccessibilityInfo, AppState, BackHandler, Keyboard, Linking, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '../api';
@@ -15,17 +15,20 @@ import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
-import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
+import { TripSearch, type TripField, type TripPlace } from '../trip-search';
 import { pinCaption } from '../place-search';
 import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../place-detail';
-import { parseSharedLocation } from '../shared-location';
 import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
 import { bookingService, readHomeDestination } from '../personal-services';
-import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
+import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
+
+// MAP-3: the pin panel's one height at 100% text, its growth per 100% of OS text scale, and its address slot (h2 + caption).
+// 10 top + 54 address + 8 + 48 confirm + 61 search footer + 6 bottom; the safe-area inset is added at render.
+const PIN_PANEL = 188, PIN_PANEL_GROWTH = 80, PIN_ADDRESS = 54;
 
 type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'contact' | 'scope' | 'schedule';
 
@@ -43,7 +46,7 @@ function BookForm() {
   const { me, refresh } = useSession();
   const { c, language, money, err, row, rtl } = useCopy();
   const { time } = useFormat();
-  const { height } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const [service, setService] = useState<Service>(params.service === 'ride' || params.service === 'freight' ? params.service : 'parcel');
   const [freight, setFreight] = useState(emptyFreightDraft);
   const [loadingHours, setLoadingHours] = useState(2);
@@ -67,18 +70,14 @@ function BookForm() {
   const [pinPoint, setPinPoint] = useState<Point | null>(null);
   const pinPointRef = useRef<Point | null>(null);
   useEffect(() => { pinPointRef.current = pinPoint; }, [pinPoint]);
-  // UX-03 (Fable): the pin without a drag gesture. Zoom buttons TalkBack and a keyboard can use, the pin's coordinates read
-  // aloud, and a field that takes coordinates, a Google Maps link or a Plus Code (GEO-03's parser). The pin still waits for
-  // the same confirm button, so a typed point is never booked unseen.
+  // UX-03 (Fable): the pin without a drag gesture. Zoom buttons TalkBack and a keyboard can use and the pin's coordinates read
+  // aloud. Coordinates, a Google Maps link or a Plus Code go in Search (GEO-03's parser), which opens this pin at the point,
+  // so a typed point still waits for the same confirm button and is never booked unseen.
   const [pinZoomState, setPinZoomState] = useState<{ stop: TripField; zoom: number }>({ stop: 'dropoff', zoom: 15 });
   const pinZoom = pinZoomState.stop === pinFor ? pinZoomState.zoom : 15;
   const setPinZoom = (next: number | ((z: number) => number)) =>
     setPinZoomState(cur => ({ stop: pinFor, zoom: typeof next === 'function' ? next(cur.stop === pinFor ? cur.zoom : 15) : next }));
-  const [pinTyped, setPinTyped] = useState('');
-  const [pinTypedError, setPinTypedError] = useState('');
-  const [pinTools, setPinTools] = useState(false);
-  // The pin panel sits on the map's bottom edge; the window does not resize under it (A53, 1.1.1 QA), so the keyboard would
-  // cover the coordinate field and its Move button. Lift the panel and the map buttons by the keyboard's height instead.
+  // The window does not resize under the keyboard (A53, 1.1.1 QA); the trip sheet reads its height to keep its actions clear.
   const [keyboardInset, setKeyboardInset] = useState(0);
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', e => setKeyboardInset(e.endCoordinates.height));
@@ -95,7 +94,9 @@ function BookForm() {
   const [sheetPeek, setSheetPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const [pinTopHeight, setPinTopHeight] = useState(0);
-  const [pinPanel, setPinPanel] = useState(0);
+  // MAP-3 (design system 2026-12): the pin panel has one height. It is never measured, so nothing it shows (an address
+  // arriving, a skeleton, an error) changes the map's padding and moves the pin under the customer's finger.
+  const safe = useSafeAreaInsets();
   useEffect(() => { if (step !== 'pin') Keyboard.dismiss(); }, [step]);
   const pickupTouched = useRef(isServiceCity(params.from) || (!!params.again && params.keep !== 'dropoff')); // the customer chose: GPS must not move it
   const [locating, setLocating] = useState(false);
@@ -299,7 +300,7 @@ function BookForm() {
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
-      setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinTools(false); setStep('pin');
+      setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
       return;
     }
     if (which === 'pickup') {
@@ -318,7 +319,7 @@ function BookForm() {
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
     const start = shared ?? chosen ?? here ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
     const at = { latitude: start.latitude, longitude: start.longitude };
-    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setLocationError(''); setPinTools(false); setStep('pin');
+    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
   const pinLine = pinCaption(pinLabel, pinNote, language);
@@ -332,19 +333,6 @@ function BookForm() {
     return () => { live = false; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- describe only closes over the language, which re-renders this anyway
   }, [step, pinPoint, pinMoving, language]);
-  // Move the pin to typed coordinates, a map link or a Plus Code; short links are read by the server (GEO-03).
-  async function movePinTo(text: string) {
-    const read = parseSharedLocation(text);
-    let point = read && 'point' in read ? read.point : null;
-    if (read && 'shortLink' in read) {
-      point = await api<Point>(`/places/resolve-link?url=${encodeURIComponent(read.shortLink)}`, undefined, 'GET').catch(() => null);
-      if (point && !servedCity(point)) { setPinTypedError(c.sharedLocationOutside); return; }
-    }
-    if (!point) { setPinTypedError(c[read && 'error' in read ? sharedMessage[read.error] : 'sharedLocationNoLink']); return; }
-    locationRequest.current?.abort(); setLocating(false); setLocationError('');
-    setPinCenter(point); setPinPoint(point); setPinLabel(null); setPinMoving(false); setPinTyped(''); setPinTypedError('');
-    AccessibilityInfo.announceForAccessibility(fill(c.pinCoordinatesSpoken, { lat: point.latitude.toFixed(5), lng: point.longitude.toFixed(5) }));
-  }
   function confirmPinSpot() {
     if (locating || !mapReady || !pinPoint || !pinServed || pinMoving) return;
     haptic.success();
@@ -712,6 +700,8 @@ function BookForm() {
   const camera = step === 'pin' ? pinCenter ?? previewFrom : here ?? previewFrom;
   const side = useSideSheet();
   const PIN_SIDE_SHEET = 280;
+  const pinScale = Math.min(fontScale, maxScale);
+  const pinPanel = side ? 0 : Math.round(PIN_PANEL + PIN_PANEL_GROWTH * (pinScale - 1)) + safe.bottom;
   function reveal(section: FormSection) {
     setSheetOpen(true);
     if (section === 'schedule') setScheduleOpen(true);
@@ -746,7 +736,7 @@ function BookForm() {
       <SceneMap fill mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
         pickup={routeChosen ? previewFrom : null} dropoff={routeChosen ? previewTo : null} road={preview?.line} closed={preview?.closed} user={here}
         insets={step === 'pin'
-          ? (side ? { top: pinTopHeight, bottom: keyboardInset, ...(rtl ? { left: PIN_SIDE_SHEET } : { right: PIN_SIDE_SHEET }) } : { top: pinTopHeight, bottom: pinPanel + keyboardInset })
+          ? (side ? { top: pinTopHeight, bottom: 0, ...(rtl ? { left: PIN_SIDE_SHEET } : { right: PIN_SIDE_SHEET }) } : { top: pinTopHeight, bottom: pinPanel })
           : { top: topBar, bottom: sheetPeek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={40}
         labels={step === 'trip' && routeChosen ? { pickup: pickupTitle, dropoff: dropoffTitle } : null}
         eta={step === 'trip' && routeChosen ? eta : null}
@@ -779,47 +769,49 @@ function BookForm() {
         </View>
       </SafeAreaView>
       <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: (side ? PIN_SIDE_SHEET : 0) + 10 } : { right: (side ? PIN_SIDE_SHEET : 0) + 10 },
-        { bottom: (side ? keyboardInset : pinPanel + keyboardInset) + (rtl ? 12 : 44) }, side && { flexDirection: row }]}>
+        { bottom: pinPanel + (rtl ? 12 : 44) }, side && { flexDirection: row }]}>
         <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
         <IconButton compact icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 18} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(18, Math.floor(z) + 1)); }} />
         <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, Math.ceil(z) - 1)); }} />
       </View>
-      <SafeAreaView edges={keyboardInset ? [] : side ? ['top', 'bottom'] : ['bottom']}
-        style={[styles.pinPanel, side ? (rtl ? styles.pinPanelSideLeft : styles.pinPanelSide) : null,
-          { bottom: keyboardInset, ...(side ? { top: 0 } : { maxHeight: Math.max(144, Math.min(height * 0.62, height - keyboardInset - 72)) }) }]}
-        onLayout={e => setPinPanel(Math.ceil(e.nativeEvent.layout.height))}>
-        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={false}>
-          <View style={[styles.pinAddressRow, { flexDirection: row }]}>
-            <View accessibilityLiveRegion="polite" style={styles.pinAddress}>
-              {pinMoving ? <ActivityIndicator color={palette.olive} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
-                : !pinServed ? <Txt variant="h2" header>{c.pinOutsideArea}</Txt>
+      {!!locationError && <View pointerEvents="box-none" style={[styles.pinNotice, { top: pinTopHeight + 4 }, side && (rtl ? { left: PIN_SIDE_SHEET + 10 } : { right: PIN_SIDE_SHEET + 10 })]}>
+        <View accessibilityLiveRegion="polite" style={[styles.pinNoticeCard, shadow, { flexDirection: row }]}>
+          <Ionicons name="alert-circle" size={18} color={palette.warn} />
+          <Txt variant="caption" numberOfLines={2} style={{ flex: 1, color: palette.ink }}>{locationError}</Txt>
+          {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
+            <Button title={c.presence_open_settings} size="sm" variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
+        </View>
+      </View>}
+      <SafeAreaView edges={side ? ['top', 'bottom'] : ['bottom']}
+        style={[styles.pinPanel, side ? (rtl ? styles.pinPanelSideLeft : styles.pinPanelSide) : null, side ? { top: 0 } : { height: pinPanel }]}>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+          <View style={[styles.pinAddressRow, { flexDirection: row, minHeight: Math.round(PIN_ADDRESS * pinScale) }]}>
+            <View accessible accessibilityLiveRegion="polite" style={styles.pinAddress}
+              accessibilityLabel={locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
+                : [pinNote || pinLabel?.name || city(pinServed)[language], pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. ')}>
+              {locating || pinMoving || !mapReady ? <>
+                <View style={[styles.skeleton, { width: '62%', height: 20, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
+                <View style={[styles.skeleton, { width: '38%', height: 12, marginTop: 12, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
+              </>
+                : !pinServed ? <Txt variant="label" numberOfLines={2}>{c.pinOutsideArea}</Txt>
                 : <>
-                  <Txt variant="h2" header numberOfLines={2}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
-                  {!!pinLine && <Txt variant="caption" numberOfLines={2}>{pinLine}</Txt>}
+                  <Txt variant="h2" header numberOfLines={1}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
+                  <Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>
                 </>}
             </View>
             {/* The mapped place's phone and site, as on its search row: the pin is often how a place is found. */}
-            {!pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => { void Linking.openURL(`tel:${pinPhone}`); }} />}
-            {!pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => { void Linking.openURL(pinWebsite); }} />}
+            {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => { void Linking.openURL(`tel:${pinPhone}`); }} />}
+            {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => { void Linking.openURL(pinWebsite); }} />}
           </View>
-          {!!locationError && <Txt variant="caption" style={{ marginBottom: 6 }}>{locationError}</Txt>}
-          {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
-            <Button title={c.presence_open_settings} variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
           {mapFailed ? <Txt variant="caption">{c.pinUnavailable}</Txt>
-            : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} reason={locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : undefined} onPress={confirmPinSpot} />}
-          {pinTools && <View style={styles.pinToolsBox}>
-            {pinPoint && !pinMoving && <Txt variant="micro" selectable accessibilityLabel={fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })}>
-              {isolate(`${pinPoint.latitude.toFixed(5)}, ${pinPoint.longitude.toFixed(5)}`)}</Txt>}
-            <Field label={c.pinTypedLabel} value={pinTyped} onChangeText={text => { setPinTyped(text); setPinTypedError(''); }}
-              onSubmitEditing={() => { void movePinTo(pinTyped); }} error={pinTypedError || undefined} />
-            <Button title={c.pinTypedMove} variant="outline" disabled={!pinTyped.trim()} onPress={() => { void movePinTo(pinTyped); }} />
-          </View>}
+            : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
+              // The skeleton above is the visible reason; focusing the dimmed button says it too, without a second line on screen.
+              hint={locating ? c.locating : !mapReady ? c.pin_wait : pinMoving ? undefined : !pinServed ? c.pinOutsideArea : undefined} />}
         </ScrollView>
         <View style={[styles.pinFooter, { flexDirection: row }]}>
           <View style={{ flex: 1 }}>
-            <Button title={c.searchLabel} size="sm" variant="ghost" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
+            <Button title={c.searchLabel} icon="search" size="sm" variant="ghost" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
           </View>
-          <IconButton compact tone={pinTools ? 'forest' : 'muted'} icon="navigate-outline" label={pinTools ? c.details : c.pinTypedLabel} onPress={() => { if (pinTools) Keyboard.dismiss(); setPinTools(!pinTools); }} />
         </View>
       </SafeAreaView>
     </>}
@@ -1098,8 +1090,10 @@ const useStyles = themedStyles((palette, { sheetShadow }) => StyleSheet.create({
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
   locate: { position: 'absolute', gap: 2 },
   pinAddressRow: { alignItems: 'center', gap: 8, marginBottom: 8 },
-  pinAddress: { flex: 1, minHeight: 38, justifyContent: 'center' },
-  pinToolsBox: { paddingTop: 10, paddingBottom: 4 },
+  pinAddress: { flex: 1, justifyContent: 'center' },
+  pinNotice: { position: 'absolute', left: 10, right: 10 },
+  pinNoticeCard: { alignItems: 'center', gap: 10, backgroundColor: palette.card, borderRadius: 16, paddingStart: 14, paddingEnd: 6, paddingVertical: 6, minHeight: 48 },
+  skeleton: { borderRadius: 6, backgroundColor: palette.hair },
   pinFooter: { alignItems: 'center', gap: 4, borderTopWidth: 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: 4 },
   pinPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: palette.paper, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6, borderTopLeftRadius: 20, borderTopRightRadius: 20,
     ...sheetShadow },

@@ -43,7 +43,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../freight-details': { FreightDetails: 'FreightDetails' },
     '../../ride-flow': rideFlow,
     '../../driver-presence-card': { BackgroundLocationAction: 'BackgroundLocationAction', useDriverPresencePanel: () => ({ status: null, disclosure: null, connect: null, disconnect: null }) },
-    '../../captain-next-stop': { CaptainNextStop: 'CaptainNextStop' },
+    '../../captain-next-stop': { CaptainNextStop: 'CaptainNextStop', nextCaptainStop: orders => orders.length ? { order: orders[0] } : undefined },
     '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
     '../../parts': { RouteLine: 'RouteLine', ServiceIcon: 'ServiceIcon', tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
     '../../use-second-tick': { useSecondTick: () => ({ now: 1_000_000, current: true }) },
@@ -151,7 +151,7 @@ test('Fixture 5: with location off, the collapsed sheet still opens the active j
   const tree = h.render();
   const sheet = walk(tree).find(n => n.type === 'MapSheet');
   assert.equal(sheet.props.open, false);
-  assert.ok(walk(sheet.props.footer).some(n => n.type === 'Button' && n.props.title === c.useLocation), 'location is the primary action');
+  assert.ok(walk(sheet.props.footer).some(n => n.type === 'Button' && n.props.title === c.locationTurnOn), 'turning location on is the primary action');
   const row = walk(sheet.props.header).find(n => n.props.testID === 'captain-active-order');
   assert.ok(row && walk(row).some(label), 'the active job stays one tap away in the collapsed header');
   assert.equal(walk(tree).filter(label).length, 1, 'one active-job row while collapsed');

@@ -125,20 +125,26 @@ test('Personal home only shows enabled lines and sends freight through Send', as
   assert.ok(labels(tree).includes('Roads'), 'the Roads button has the visible label in its accessible name');
 });
 
-test('Personal home puts a live ride first, then orders that need the customer', async () => {
+test('Personal home leads with the order that needs the customer, then a live ride before other live work', async () => {
   const trip = { pickupCity: 'ramallah', dropoffCity: 'nablus' };
   const parcel = { ...trip, id: 3, service: 'parcel', status: 'assigned' };
   const shop = { ...trip, id: 2, service: 'shop', status: 'requested', shop: { state: 'awaiting_approval' } };
   const ride = { ...trip, id: 1, service: 'ride', status: 'in_transit' };
   const search = { ...trip, id: 4, service: 'parcel', status: 'searching' };
   const later = { ...trip, id: 5, service: 'parcel', status: 'searching', scheduledFor: Date.now() + 3_600_000 };
-  const rowIds = tree => nodes(tree).filter(n => typeof n.type === 'function' && n.type.name === 'ActiveRow').map(n => n.props.order.id);
-  const first = await harness({ orders: [later, search, parcel, shop, ride] }).render(home);
-  assert.deepEqual(visibleOrderIds(first), [1], 'one active card leads');
-  assert.deepEqual(rowIds(first), [2, 3, 4, 5], 'secondary orders keep their priority in flat rows');
+  const stripIds = tree => nodes(tree).filter(n => typeof n.type === 'function' && n.type.name === 'LiveOrderStrip').map(n => n.props.order.id);
+  const moreLink = tree => nodes(tree).find(n => n.props.accessibilityRole === 'link' && /Other current orders|طلبات جارية أخرى/.test(n.props.accessibilityLabel ?? ''));
+  const h = harness({ orders: [later, search, parcel, shop, ride] });
+  const first = await h.render(home);
+  assert.deepEqual(stripIds(first), [2, 1], 'two live strips lead: the timed consent, then the live ride (not the assigned parcel)');
+  assert.deepEqual(visibleOrderIds(first), [], 'no full order card competes with the strips');
+  const more = moreLink(first);
+  assert.ok(more, 'the rest are one link away');
+  more.props.onPress();
+  assert.equal(h.pushes.at(-1), '/orders');
   const second = await harness({ orders: [parcel, shop] }).render(home);
-  assert.deepEqual(visibleOrderIds(second), [2]);
-  assert.deepEqual(rowIds(second), [3]);
+  assert.deepEqual(stripIds(second), [2, 3]);
+  assert.equal(moreLink(second), undefined, 'no more link when every live order has a strip');
 });
 
 test('Orders filters current and past work by service, including old loads under Send', async () => {

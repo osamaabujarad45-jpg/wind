@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eoBpZOZFdS7TQGWheiqyK/ffZieAXhT9A8+GKL9WhMs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-JZlwGoTQP1tSOMIfjNt8Mi3iRymJbwIMvMBFu4Qyn+I='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -17,16 +17,18 @@
   /* One face from assets/fonts, cut to the letters of Arabic and English place names (others use the system font).
      Fetched only by a labelled route. */
   @font-face { font-family: "Readex Pro"; font-weight: 600; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2") format("woff2"); }
-  :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; }
+  :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; --pin-top: 0px; --pin-bottom: 0px; --pin-left: 0px; --pin-right: 0px; }
   html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; touch-action: none; overscroll-behavior: contain; user-select: none; }
-  /* The pin's point sits at the centre of the map area the app's chrome leaves visible. */
-  #pin { position: absolute; left: calc(50% + (var(--inset-left) - var(--inset-right)) / 2); top: calc(50% + (var(--inset-top) - var(--inset-bottom)) / 2); width: 44px; height: 44px;
-    margin: -42px 0 0 -22px; pointer-events: none; transition: transform .16s ease-out; }
+  /* The pin's point sits at the centre of the map's padding (--pin-*, set with the padding itself), so it moves only when the map does. */
+  #pin { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 44px; height: 44px;
+    margin: -42px 0 0 -22px; pointer-events: none; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
   #pin[hidden], #pin-base[hidden] { display: none; }
   #pin svg { width: 100%; height: 100%; }
   #pin.lift { transform: translateY(-12px); }
-  #pin-base { position: absolute; left: calc(50% + (var(--inset-left) - var(--inset-right)) / 2); top: calc(50% + (var(--inset-top) - var(--inset-bottom)) / 2); width: 10px; height: 4px; margin: -2px 0 0 -5px;
-    border-radius: 50%; background: rgba(0,0,0,.35); pointer-events: none; }
+  #pin-base { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 10px; height: 4px; margin: -2px 0 0 -5px;
+    border-radius: 50%; background: rgba(0,0,0,.35); pointer-events: none; transition: top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
+  html.pin-snap #pin { transition: transform .16s ease-out; }
+  html.pin-snap #pin-base { transition: none; }
   #recenter { position: absolute; bottom: calc(var(--inset-bottom) + 34px); right: calc(var(--inset-right) + 10px); width: 48px; height: 48px; border-radius: 24px; border: 0; background: #fff;
     box-shadow: 0 2px 8px rgba(0,0,0,.18); display: none; align-items: center; justify-content: center; padding: 0; }
   .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: var(--inset-bottom); }
@@ -46,7 +48,7 @@
   .night #recenter { background: #121F1A; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
   .night .stop-label { background: #121F1A; color: #EEF1EA; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
   .night .stop-label b { background: #D3F27A; color: #0E1F19; }
-  @media (prefers-reduced-motion: reduce) { #pin { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { html.pin-snap #pin, #pin, #pin-base { transition: none; } }
 </style>
 </head>
 <body>
@@ -198,7 +200,16 @@ const insetCss = () => {
   document.documentElement.style.setProperty('--inset-left', `${state.insets.left ?? 0}px`);
   document.documentElement.style.setProperty('--inset-right', `${state.insets.right ?? 0}px`);
 };
+// The drawn pin follows the map's padding, never the insets ahead of it: snap when the padding snaps, ease with its 240ms ease.
+let pinPad = { top: 0, bottom: 0, left: 0, right: 0 };
+const pinAt = (p, ease = false) => {
+  const root = document.documentElement;
+  pinPad = p;
+  root.classList.toggle('pin-snap', !ease || still());
+  for (const k of ['top', 'bottom', 'left', 'right']) root.style.setProperty(`--pin-${k}`, `${p[k] ?? 0}px`);
+};
 insetCss();
+pinAt(freePadding());
 const map = new ml.Map({
   container: 'map', style: 'https://tiles.openfreemap.org/styles/liberty',
   ...(free() ? { center: [state.center.longitude, state.center.latitude], zoom: config.zoom ?? 16 } : { bounds: fitBounds(firstPoints), fitBoundsOptions: { padding: fitPadding(), maxZoom: 15 } }),
@@ -236,6 +247,20 @@ map.on('sourcedata', e => {
   if (e.tile?.state === 'loaded') { baseTileLoaded = window.windBaseTile = true; announceReady(); } // screens.mjs waits on windBaseTile
 });
 map.once('load', () => { mapLoaded = true; announceReady(); });
+// MAP-2 (design system 2026-12): a finger on the map owns the camera. Padding that arrives mid-gesture (a sheet settling,
+// a panel resizing) waits for moveend, then eases in 240ms with the pin's CSS, so the point under the finger never jumps.
+let gesture = false, padLater = false, padEasing = false;
+const padTo = p => { if (still() || !announcedReady) { padEasing = false; map.setPadding(p); pinAt(p); } else { padEasing = true; map.easeTo({ padding: p, duration: 240, easing: t => 1 - Math.pow(1 - t, 3) }); pinAt(p, true); } };
+const samePad = (a, b) => ['top', 'bottom', 'left', 'right'].every(k => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.5);
+// A finger stops an ease mid-way: the drawn pin stops with the map's padding, not at the ease's target.
+map.on('movestart', e => { if (!e.originalEvent) return; gesture = true; const now = map.getPadding(); if (!samePad(now, pinPad)) pinAt(now); });
+map.on('moveend', () => {
+  if (!gesture && !padLater && !padEasing) return;
+  gesture = padLater = padEasing = false;
+  // Free modes always want freePadding(); this also finishes an ease a finger or programmatic move interrupted.
+  if (free() && !samePad(map.getPadding(), freePadding())) padTo(freePadding());
+  else if (free() && !samePad(pinPad, freePadding())) pinAt(freePadding(), true); // the map arrived without a stop: bring the pin too
+});
 
 const pinEl = document.getElementById('pin'), pinBase = document.getElementById('pin-base');
 let ready = false, moved = false, pinDragged = false, marker, arrow, shown, frame, at, turned, lineAt = 0, haloAt = 0, userMarker, drawnMode = '';
@@ -246,12 +271,17 @@ window.wind = update => {
   const refit_ = 'insets' in update && JSON.stringify(update.insets) !== JSON.stringify(state.insets);
   const oldLabelTop = labelTop();
   Object.assign(state, update);
-  if (update.insets) { state.insets = { top: 0, bottom: 0, ...update.insets }; insetCss(); }
+  if (update.insets) { state.insets = { top: 0, bottom: 0, ...update.insets }; insetCss(); if (!ready) pinAt(freePadding()); }
   if ('pinKind' in update) { state.pinKind = update.pinKind === 'pickup' ? 'pickup' : 'dropoff'; drawPin(); }
   if (free() && update.center) pinDragged = false;
   if (ready) {
     applyMode();
-    if (refit_ && free()) { map.setPadding(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
+    if (refit_ && free()) {
+      // An untouched pin or a new centre jumps with its padding; anything else eases, or waits for the finger to lift.
+      if ((pinning() && !pinDragged && state.center) || update.center) { padLater = padEasing = false; map.setPadding(freePadding()); pinAt(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
+      else if (gesture || map.isMoving()) padLater = true;
+      else padTo(freePadding());
+    }
     if (free() && update.center) centerPin(update.center, update.zoom);
     else if (refit_ && !free()) { framed = ''; }
     draw(refit_ || oldLabelTop !== labelTop());
@@ -402,7 +432,7 @@ function applyMode() {
     for (const id of ['road', 'road-casing-source', 'approach', 'stop-guard']) map.getSource(id)?.setData(empty);
     drawnLines = ''; drawnClosed = ''; framed = '';
     recenter.style.display = 'none';
-    map.setPadding(freePadding());
+    map.setPadding(freePadding()); pinAt(freePadding());
     if (state.center) map.jumpTo({ center: [state.center.longitude, state.center.latitude], ...(was === 'route' ? { zoom: config.zoom ?? 16 } : {}) });
   } else {
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });

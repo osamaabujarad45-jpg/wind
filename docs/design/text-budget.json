@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15537,
+    "copyWords": 15512,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -11,6 +11,11 @@
       "reasons": 1
     },
     "src/admin-layout.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
+    "src/announcements.tsx": {
       "explanations": 0,
       "words": 0,
       "reasons": 0
@@ -47,7 +52,7 @@
     },
     "src/app/admin/approvals.tsx": {
       "explanations": 4,
-      "words": 63,
+      "words": 55,
       "reasons": 0
     },
     "src/app/admin/cash.tsx": {
@@ -75,6 +80,11 @@
       "words": 89,
       "reasons": 2
     },
+    "src/app/admin/places.tsx": {
+      "explanations": 1,
+      "words": 9,
+      "reasons": 0
+    },
     "src/app/admin/settings.tsx": {
       "explanations": 3,
       "words": 52,
@@ -82,7 +92,7 @@
     },
     "src/app/admin/subscriptions.tsx": {
       "explanations": 1,
-      "words": 24,
+      "words": 16,
       "reasons": 0
     },
     "src/app/admin/support.tsx": {
@@ -92,7 +102,7 @@
     },
     "src/app/admin/users.tsx": {
       "explanations": 11,
-      "words": 262,
+      "words": 255,
       "reasons": 7
     },
     "src/app/auth.tsx": {
@@ -101,9 +111,9 @@
       "reasons": 4
     },
     "src/app/book.tsx": {
-      "explanations": 43,
-      "words": 908,
-      "reasons": 3
+      "explanations": 42,
+      "words": 896,
+      "reasons": 2
     },
     "src/app/driver/_layout.tsx": {
       "explanations": 0,
@@ -166,9 +176,14 @@
       "reasons": 0
     },
     "src/app/order/[id].tsx": {
-      "explanations": 94,
-      "words": 2070,
+      "explanations": 93,
+      "words": 2041,
       "reasons": 16
+    },
+    "src/app/place-suggest.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
     },
     "src/app/profile.tsx": {
       "explanations": 7,
@@ -332,7 +347,7 @@
     },
     "src/parts.tsx": {
       "explanations": 15,
-      "words": 277,
+      "words": 275,
       "reasons": 2
     },
     "src/phone-card.tsx": {
@@ -349,6 +364,11 @@
       "explanations": 9,
       "words": 343,
       "reasons": 1
+    },
+    "src/place-suggestion.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
     },
     "src/profile-switch.tsx": {
       "explanations": 0,
@@ -410,7 +430,7 @@
       "words": 0,
       "reasons": 0
     },
-    "src/announcements.tsx": {
+    "src/wind-kit.tsx": {
       "explanations": 0,
       "words": 0,
       "reasons": 0

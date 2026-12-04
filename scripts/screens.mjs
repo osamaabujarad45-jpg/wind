@@ -11,7 +11,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative } from 'node:path';
@@ -607,8 +607,10 @@ for (const language of ['ar', 'en']) {
       assert.equal(await page.getByText(t.locationOff, { exact: true }).count(), 0);
       assert.equal(await page.getByText(t.sharingLocation, { exact: true }).count(), 0);
       await page.getByRole('button', { name: t.presence_go_online, exact: true }).waitFor();
-      await page.getByText(t.accept_go_online, { exact: true }).waitFor();
-      await unavailableJobAccepts(page, t);
+      // C-Offline (G1): Heading to, Today and Go online; no job card, so nothing to accept until online.
+      await page.getByTestId('captain-today').waitFor();
+      assert.equal(await page.locator('[data-testid^="captain-job-decision-"], [data-testid^="captain-job-choice-"]').count(), 0);
+      assert.equal(await page.getByRole('button', { name: t.accept, exact: true, includeHidden: true }).count(), 0);
     }
     // A closed sheet's body is inert: includeHidden keeps this "never offered to a customer" check from passing for that reason alone.
     if (screen.id === 'order-parcel-live')
@@ -1095,18 +1097,14 @@ if (!only || only.includes('personal-home-narrow')) {
       { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Hebron' }),
     { locale: language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB', stamp: scheduled.scheduledFor });
     const scheduledLabel = t.scheduledFor.replace('{t}', scheduledTime);
+    // P-HomeActive (G3): live strips sit in the sheet's header, so they stay in the peek. At 620 px tall one fits; the
+    // scheduled parcel and the other orders wait behind "Other current orders", which opens Orders.
+    const moreLink = page.getByRole('link', { name: t.personalMoreActive.split(' (')[0] });
+    await moreLink.waitFor({ state: 'visible' });
+    assert.equal(await page.getByText(scheduledLabel).count(), 0, 'one strip fits this height; the scheduled parcel is not a second card');
     await page.getByRole('button', { name: t.sheetExpand, exact: true }).click();
-    const scheduledCard = page.getByRole('button', { name: scheduledLabel });
-    await scheduledCard.waitFor({ state: 'visible' });
-    assert.ok(await scheduledCard.getByText(scheduledLabel, { exact: true }).isVisible(), 'the pickup time is printed in the compact card');
-    const activeCard = await scheduledCard.elementHandle();
     await page.getByRole('button', { name: t.sheetCollapse, exact: true }).click();
-    assert.equal(await scheduledCard.count(), 0, 'the collapsed sheet removes hidden cards from the accessibility tree');
-    assert.equal(await activeCard.evaluate(node => {
-      node.focus();
-      return document.activeElement === node;
-    }), false, 'the collapsed sheet prevents focus on an offscreen card');
-    await activeCard.dispose();
+    await moreLink.waitFor({ state: 'visible' });
     await page.getByRole('radio', { name: t.personalShop, exact: true }).click();
     const entry = page.getByRole('button', { name: t.personalShopWhere.replace('{address}', `\u2068${address}\u2069`), exact: true });
     await entry.waitFor();

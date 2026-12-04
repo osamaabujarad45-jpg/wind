@@ -806,7 +806,7 @@ const ar = {
   seats: 'عدد المقاعد',
   sharedPriceLabel: 'السعر المقترح لمقاعدك ({n})',
   tripCode: 'رمز إنهاء الرحلة',
-  tripCodeHint: 'ادفع للسائق عند الوصول، ثم أعطه هذا الرمز لينهي الرحلة.',
+  tripCodePay: 'ادفع {p} نقداً، ثم أعطه الرمز',
   codeFromRider: 'رمز الرحلة من الراكب (بعد الدفع)',
   rideNoCode: 'الراكب ليس معه الرمز',
   rideNoCodeConfirm: 'إنهاء الرحلة بدون رمز؟ استخدمه فقط إذا وصل الراكب ودفع لكن لم يستطع إعطاءك الرمز. سيُسجَّل ذلك ويتصل الدعم بالراكب.',
@@ -836,6 +836,7 @@ const ar = {
   total: 'المجموع',
   locating: 'جارٍ تحديد موقعك…',
   useLocation: 'استخدم موقعي الحالي',
+  locationTurnOn: 'شغّل الموقع',
   located: 'نقطة الاستلام من موقعك',
   yourPlaces: 'أماكنك',
   cities: 'المدن',
@@ -1528,7 +1529,6 @@ const ar = {
   // help
   help: 'المساعدة والدعم',
   helpWithOrder: 'مساعدة بخصوص هذا الطلب',
-  searchingFor: 'نبحث منذ {n} د',
   driverApproved: 'كابتن معتمد من ويند',
   guideTitle: 'أول طلب؟ هكذا يعمل ويند',
   guideStepPlace: 'اختر الخدمة وحدّد مكان الاستلام والتسليم.',
@@ -1974,8 +1974,6 @@ const ar = {
   // UX-03 accessible pin (begin)
   pinZoomIn: 'تكبير الخريطة',
   pinZoomOut: 'تصغير الخريطة',
-  pinTypedLabel: 'إحداثيات أو رابط خرائط أو Plus Code',
-  pinTypedMove: 'انقل الدبوس إلى هنا',
   pinCoordinatesSpoken: 'الدبوس عند خط العرض {lat} وخط الطول {lng}',
   // UX-03 accessible pin (end)
   sharedLocationUse: 'استخدم هذا الموقع المشارك',
@@ -2800,7 +2798,7 @@ const en: Copy = {
   seats: 'Seats',
   sharedPriceLabel: 'Suggested price for your seats ({n})',
   tripCode: 'Trip code',
-  tripCodeHint: 'Pay the driver when you arrive, then give them this code to end the trip.',
+  tripCodePay: 'Pay {p} cash, then give it',
   codeFromRider: 'Trip code from the rider (after payment)',
   rideNoCode: 'The rider has no code',
   rideNoCodeConfirm: 'End the trip without the code? Use this only if the rider arrived and paid but could not give you the code. It is recorded and support will phone the rider.',
@@ -2830,6 +2828,7 @@ const en: Copy = {
   total: 'Total',
   locating: 'Finding your location…',
   useLocation: 'Use my current location',
+  locationTurnOn: 'Turn on location',
   located: 'Pickup set from your location',
   yourPlaces: 'Your places',
   cities: 'Cities',
@@ -3505,7 +3504,6 @@ const en: Copy = {
   scheduledMissed: 'Your pickup time has passed and no driver has taken your order yet. We are still looking, and you can cancel.',
   help: 'Help & support',
   helpWithOrder: 'Help with this order',
-  searchingFor: 'Searching for {n} min',
   driverApproved: 'Captain approved by Wind',
   guideTitle: 'First order? Here is how Wind works',
   guideStepPlace: 'Pick a service and set the pickup and drop-off.',
@@ -3943,8 +3941,6 @@ const en: Copy = {
   // UX-03 accessible pin (begin)
   pinZoomIn: 'Zoom in',
   pinZoomOut: 'Zoom out',
-  pinTypedLabel: 'Coordinates, map link or Plus Code',
-  pinTypedMove: 'Move the pin here',
   pinCoordinatesSpoken: 'Pin at latitude {lat}, longitude {lng}',
   // UX-03 accessible pin (end)
   sharedLocationUse: 'Use this shared location',

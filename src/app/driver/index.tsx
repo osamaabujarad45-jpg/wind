@@ -12,7 +12,7 @@ import { acceptPosition, useDriverWork } from '../../driver-work';
 import { FreightDetails } from '../../freight-details';
 import { capacityCommand, dispatchAcceptance, secondsUntil } from '../../ride-flow';
 import { BackgroundLocationAction, useDriverPresencePanel } from '../../driver-presence-card';
-import { CaptainNextStop } from '../../captain-next-stop';
+import { CaptainNextStop, nextCaptainStop } from '../../captain-next-stop';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { RouteLine, ServiceIcon, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { useSecondTick } from '../../use-second-tick';
@@ -106,6 +106,10 @@ export default function Jobs() {
   const pooledLoad = carrying.every(poolable); // a shared run: a refusal is about seats, not about finishing first
   // With presence on, an offline idle captain takes no work from any surface: accept, offer or detail (H-02, Sol R2-M5).
   const offline = profile ? !profile.captainOnline : presenceOn && !assigned && work.presenceState !== 'online';
+  // C-Offline (design system 3, G1): an offline captain with nothing in hand sees no job cards, only Heading to, Today and
+  // Go online; the jobs near them show as the count on the map chip. Accept and Offer appear once they are online.
+  const idleOffline = offline && !assigned;
+  const earnings = useApi<{ today: { jobs: number; net: number; earnedNet?: number } }>(active && idleOffline ? '/driver/earnings' : null);
 
   async function toggleAvailability() {
     if (!profile || availabilityPending) return;
@@ -229,7 +233,7 @@ export default function Jobs() {
   const presence = useDriverPresencePanel({
     state: work.presenceState, consentAccepted: work.presenceConsentAccepted,
     requestsOn: work.presenceState === 'online' && matching.data?.eligibleForMatching === true,
-    lead: !assigned && !jobs?.length,
+    lead: !assigned && (!jobs?.length || offline),
     pending: work.presencePending, error: work.presenceError ? err(work.presenceError) : null,
     startDisabled: !work.known || assigned, startReason: !work.known ? c.presence_reason_status : assigned ? c.presence_reason_job : undefined,
     onConsentAndEnable: () => { void work.enablePresence(); },
@@ -263,6 +267,12 @@ export default function Jobs() {
   // A poll can remove the order someone was reading. Require a new selection before showing another decision.
   const selected = jobs?.find(job => job.id === selectedOnPage?.id && (!assigned || selectedOnPage?.chosen || !blocked(job)));
   const earn = (order: Order) => money(order.price - commissionOn(order.price, rate));
+  // C-ToPickup (G4): the cash the next stop's order collects sits under the stop's name, in the job card's words.
+  const nextStop = assigned ? nextCaptainStop(carrying) : undefined;
+  const nextOrder = nextStop && nextStop.stage !== 'return' ? nextStop.order : undefined;
+  const nextCash = nextOrder && (nextOrder.shop
+    ? fill(c.shopJobCash, { shop: isolate(nextOrder.shop.merchantName), p: money(nextOrder.shop.cashAgorot / 100) })
+    : fill(nextOrder.discount > 0 ? c.collectCash : c.customerPays, { p: money(nextOrder.price - nextOrder.discount) }));
   const waiting = selected && acceptReason(selected);
   const priceForm = selected && offering?.id === selected.id && !selected.dispatch && selected.recommendedPrice != null
     ? { order: selected, text: offering.text, recommended: selected.recommendedPrice } : null;
@@ -291,7 +301,7 @@ export default function Jobs() {
     variant={sendIsPrimary ? 'primary' : 'outline'} />;
   // A blocked board points to the action that clears the block. An active job remains reachable during a location failure.
   const primary = consentOpen ? null
-    : needsTracking ? <Button title={permission?.canAskAgain === false && !permission.granted ? c.presence_open_settings : c.useLocation}
+    : needsTracking ? <Button title={permission?.canAskAgain === false && !permission.granted ? c.presence_open_settings : c.locationTurnOn}
         icon="location-outline" onPress={() => { void enableTracking(); }} />
     : connect && (offline || !assigned && !selected) ? connect
     : waiting === c.dispatchExpired && !resumeFirst && !priceForm ? <Button title={c.retry} icon="refresh-outline" onPress={reload} />
@@ -312,9 +322,17 @@ export default function Jobs() {
     seconds={secondsUntil(order.dispatch.myOffer.expiresAt, now, order.journey)} />;
   // Active-trip captains lead with their current stop and primary action over the map instead of auto-expanding blocked offers;
   // idle captains still open immediately on dispatched/available offers, and compatible parcel/shared offers stay 1-tap reachable.
-  const open = consentOpen || (manualOpen ?? (!assigned && (canBrowse && !jobs && !showPresence || !!jobs?.length)
+  const open = consentOpen || (manualOpen ?? (!assigned && !idleOffline && (canBrowse && !jobs && !showPresence || !!jobs?.length)
     || cursors.length > 0 || pagingUnavailable || !!error || !!work.error || !!actionError));
-  const footer = primary || (!open && selected && <Button title={c.jobs} onPress={() => setManualOpen(true)} />);
+  // Offline and idle, the sheet lists no jobs (C-Offline), so there is nothing for a Jobs button to open.
+  const footer = primary || (!open && selected && !idleOffline && <Button title={c.jobs} onPress={() => setManualOpen(true)} />);
+  const headingRow = <View style={styles.rule}>
+    <CaptainDisclosure icon="trail-sign-outline" label={c.headingTo} value={me?.user.heading ? city(me.user.heading.city)[language] : c.headingAny}
+      expanded={headingOpen} onPress={() => { setHeadingOpen(value => !value); setManualOpen(true); }} />
+    {headingOpen && <FilterChips items={[{ key: 'any' as const, label: c.headingAny }, ...cities.map(x => ({ key: x.id, label: x[language] }))]}
+      value={me?.user.heading?.city ?? 'any'} disabled={headingBusy} onChange={key => { void head(key); }} />}
+    {me?.user.heading && <Txt variant="caption">{fill(c.headingUntil, { city: city(me.user.heading.city)[language], t: time(me.user.heading.until) })}</Txt>}
+  </View>;
 
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
     {focused && <DriverMap active={work.presenceState === 'online' || assigned || locateOn || !!permission?.granted} bottom={peek} label={c.jobs} onHere={setHere} />}
@@ -340,13 +358,17 @@ export default function Jobs() {
       </BoundedFooter>}
       header={<View style={styles.summary}>
         {consentOpen ? <Txt variant="h1" header>{c.presence_consent_title}</Txt> : <>
-          {assigned ? <CaptainNextStop orders={carrying} /> : selected && !open ? <Row gap={12}>
+          {assigned ? <CaptainNextStop orders={carrying} /> : selected && !open && !idleOffline ? <Row gap={12}>
             <View style={{ flex: 1 }}>
               <Txt variant="label">{c.earnLabel}</Txt>
               <Txt variant="display" header style={{ color: palette.olive }}>{earn(selected)}</Txt>
             </View>
             <ServiceIcon service={selected.service} size={32} />
           </Row> : !showPresence && !profile && jobs?.length === 0 && !pagingUnavailable && cursors.length === 0 && <Txt variant="h1" header>{c.noJobs}</Txt>}
+          {nextCash && <Row gap={8} style={styles.fact}>
+            <Ionicons name="cash-outline" size={iconSize.sm} color={palette.olive} />
+            <Txt variant="label" style={{ flex: 1 }}>{nextCash}</Txt>
+          </Row>}
           {assigned && !open && primary !== resume && <View testID="captain-active-order" style={styles.rule}>
             <ListRow icon="navigate-outline" label={activeLabel} onPress={openActive} />
           </View>}
@@ -355,7 +377,7 @@ export default function Jobs() {
           </View>}
           {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
           <ErrorText>{actionError || ((error || work.error) && err(error || work.error))}</ErrorText>
-          {assigned && work.known && <View accessibilityLiveRegion="polite">
+          {assigned && work.known && (located || locating || (permission?.canAskAgain === false && !permission.granted)) && <View accessibilityLiveRegion="polite">
             {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
             {located && work.backgroundGranted === false && <View style={{ gap: 4 }}>
               <Txt variant="caption">{c.backgroundTrackingWarn}</Txt>
@@ -366,7 +388,7 @@ export default function Jobs() {
           {profile ? <View accessibilityLiveRegion="polite">
             <Row gap={8}>
               <Ionicons name={profile.captainOnline ? 'radio-outline' : 'power-outline'} size={16} color={profile.captainOnline ? palette.olive : palette.secondary} />
-              <Txt variant={!assigned && !selected ? 'h1' : 'label'} style={{ flex: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
+              <Txt variant={!assigned && (!selected || idleOffline) ? 'h1' : 'label'} style={{ flex: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
             </Row>
             {!profile.captainOnline && profile.captainOfflineReason && <Txt variant="caption">
               {profile.captainOfflineReason === 'idle' ? c.captainIdleNotice
@@ -374,6 +396,14 @@ export default function Jobs() {
             </Txt>}
             {profile.captain?.state !== 'approved' && <Txt variant="caption">{c.captainFinishWork}</Txt>}
           </View> : showPresence && presence.status}
+          {/* C-Offline (G1): Heading to and Today sit in the peek, above the docked Go online. */}
+          {idleOffline && <>
+            {headingRow}
+            <View testID="captain-today" style={styles.rule}>
+              <ListRow icon="wallet-outline" label={c.today} below onPress={() => router.push('/driver/earnings')}
+                value={earnings.data ? `${money(earnings.data.today.earnedNet ?? earnings.data.today.net)} · ${fill(c.tripsCount, { n: earnings.data.today.jobs })}` : undefined} />
+            </View>
+          </>}
         </>}
       </View>}>
 
@@ -386,7 +416,7 @@ export default function Jobs() {
           <DriverSupportCard diagnostics={work.diagnostics} open={supportOpen} onToggle={() => setSupportOpen(value => !value)} />
         </View>}
         {connect && primary !== connect && <View style={styles.section}>{connect}</View>}
-        {selected ? <View testID={`captain-job-decision-${selected.id}`} style={styles.decision}>
+        {idleOffline ? null : selected ? <View testID={`captain-job-decision-${selected.id}`} style={styles.decision}>
           <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <Txt variant="title" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{c[selected.service]}</Txt>
             <View style={{ flexShrink: 0, alignItems: rtl ? 'flex-start' : 'flex-end' }}>
@@ -452,14 +482,8 @@ export default function Jobs() {
           <Txt>{cursors.length ? c.jobsNoMoreDesc : c.noJobsDesc}</Txt>
         </View>}
 
-        <View style={styles.rule}>
-          <CaptainDisclosure icon="trail-sign-outline" label={c.headingTo} value={me?.user.heading ? city(me.user.heading.city)[language] : c.headingAny}
-            expanded={headingOpen} onPress={() => { setHeadingOpen(value => !value); setManualOpen(true); }} />
-          {headingOpen && <FilterChips items={[{ key: 'any' as const, label: c.headingAny }, ...cities.map(x => ({ key: x.id, label: x[language] }))]}
-            value={me?.user.heading?.city ?? 'any'} disabled={headingBusy} onChange={key => { void head(key); }} />}
-          {me?.user.heading && <Txt variant="caption">{fill(c.headingUntil, { city: city(me.user.heading.city)[language], t: time(me.user.heading.until) })}</Txt>}
-        </View>
-        {jobs?.filter(order => order.id !== selected?.id).map(order => <View key={order.id} testID={`captain-job-choice-${order.id}`} style={styles.rule}>
+        {!idleOffline && headingRow}
+        {!idleOffline && jobs?.filter(order => order.id !== selected?.id).map(order => <View key={order.id} testID={`captain-job-choice-${order.id}`} style={styles.rule}>
           <Press onPress={() => select(order)} accessibilityLabel={`${c[order.service]}, ${tripTitle(order, language, rtl)}, ${c.earnLabel} ${earn(order)}`} style={styles.offerRow}>
             <Row gap={8} style={{ flexWrap: 'wrap' }}>
               <ServiceIcon service={order.service} size={28} />
@@ -475,9 +499,9 @@ export default function Jobs() {
           </Press>
           {offerClock(order)}
         </View>)}
-        {pagingUnavailable && !!jobs?.length && <Txt variant="caption" style={styles.section}>{c.jobsPagingUnavailable}</Txt>}
-        {cursors.length > 0 && <Button title={c.jobsPreviousPage} variant="ghost" onPress={() => changePage(cursors.slice(0, -1))} />}
-        {page?.nextCursor && !badCursor && <Button title={c.jobsNextPage} variant="ghost" onPress={() => changePage([...cursors, page.nextCursor!])} />}
+        {!idleOffline && pagingUnavailable && !!jobs?.length && <Txt variant="caption" style={styles.section}>{c.jobsPagingUnavailable}</Txt>}
+        {!idleOffline && cursors.length > 0 && <Button title={c.jobsPreviousPage} variant="ghost" onPress={() => changePage(cursors.slice(0, -1))} />}
+        {!idleOffline && page?.nextCursor && !badCursor && <Button title={c.jobsNextPage} variant="ghost" onPress={() => changePage([...cursors, page.nextCursor!])} />}
         <View style={styles.options}>
           {primary !== disconnect && disconnect}
           <BackgroundLocationAction onRequest={() => work.requestBackgroundTracking()}

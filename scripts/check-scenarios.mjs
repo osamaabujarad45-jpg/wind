@@ -792,9 +792,10 @@ try {
 
   await openPickupPin(customerPage);
   const typedPoint = { latitude: 31.9048, longitude: 35.2044 };
-  await button(customerPage, c.pinTypedLabel).click();
-  await bookingField(customerPage, c.pinTypedLabel).fill(`${typedPoint.latitude}, ${typedPoint.longitude}`);
-  await button(customerPage, c.pinTypedMove).click();
+  // UX-03 + GEO-03: typed coordinates go through Search, which reopens the same pin at the point for the same confirm.
+  await button(customerPage, c.searchLabel).click();
+  await customerPage.getByRole('textbox', { name: new RegExp(`^${c.pickup}`) }).fill(`${typedPoint.latitude}, ${typedPoint.longitude}`);
+  await customerPage.getByRole('button', { name: new RegExp(`^${c.sharedLocationUse}`) }).click();
   const typedQuote = customerPage.waitForRequest(r => new URL(r.url()).pathname === '/api/price' && r.postDataJSON()?.pickupPoint?.latitude === typedPoint.latitude);
   await confirmPin.click();
   assert.deepEqual((await typedQuote).postDataJSON().pickupPoint, typedPoint, 'The typed coordinates reach the quote exactly');

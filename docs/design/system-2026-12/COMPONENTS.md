@@ -1,0 +1,103 @@
+# Components
+
+Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked; `LiveStrip` (Home) and `CodeCells` (order codes) are in use since 1.1.14, the rest wait for their slices). Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
+
+## 1. Token additions (`src/theme.ts`)
+
+Everything else is unchanged. Add:
+
+```ts
+export const sizes = { touchMin: 44, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64,
+  sheetPeek: 176, pinPanel: 188, adminRail: 248, contentMax: 640 } as const;      // controlLg, rowTall, pinPanel are new
+export const sheet = { peekMax: 0.45, full: 0.92, radius: 24, grip: { width: 36, height: 4, area: 48 }, dim: 'rgba(14,31,25,0.18)' } as const;
+export const motion = {
+  press: { scale: 0.97, ms: 120 }, choice: 160, appear: { ms: 240, stagger: 40 },
+  sheetSpring: { damping: 30, stiffness: 300, mass: 0.9, overshootClamping: true },
+  padding: 240, pinLift: { px: 14, ms: 160 }, cameraFit: 600, livePulse: 900, searchRings: 2400,
+  ease: [0.23, 1, 0.32, 1] as const,
+} as const;
+/** Paint order over the map. Anything floating is pointerEvents="box-none" outside its own hit area. */
+export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, sheet: 5, dock: 6, modal: 7, toast: 8 } as const;
+```
+
+`map-sheet.tsx` already exports `PEEK_MAX` and `FULL_RATIO`; when `sheet` lands in `theme.ts`, read them from there.
+
+## 2. Composition rules
+
+- **One hero** per screen (ETA, fare, the decision or the question), `display` 28/48 or larger on a decision screen (44/64 for the cash to collect and the price to offer).
+- **One primary** per screen. On a map screen it sits in the sheet's footer (`controlLg` 56, full width, price as a trailing figure in lime). Second choices are `secondary` (soft fill) or `outline`; destructive ones are text in the danger colour, never filled.
+- **Rows, not cards.** A list is rows on the ground with hairlines. A card is only the live object (Home's live strip) or the decision (an offer, a consent request). Never a card in a card, never a grey panel on a grey ground.
+- **Shape means something.** Pill: primary buttons and anything floating on the map. 12: fields and selectable options. Underline: switching a view. A tinted tile only behind a service-line glyph.
+- **State is a mark and the fixed word** (`StateMark` + the vocabulary in the design-system README). A filled badge only for live and problem.
+- **Floating on the map:** 44 px, `surface`, `shadow-float`. Top start: identity or back; top end: Roads, Help or Report; end corner above the peek: locate, zoom, Recenter, Safety.
+
+## 3. Catalogue
+
+| Component | File | Status | Used on boards |
+| --- | --- | --- | --- |
+| `MapSheet` (detents, resting-peek padding, dim) | `map-sheet.tsx` | **changed** (done) | every map screen |
+| Pin panel (fixed height) | `app/book.tsx` | **changed** (done) | P-Pin, MapPin |
+| `MapControls` | `wind-kit.tsx` | new | all map screens |
+| `MapChip` | `wind-kit.tsx` | new | P-Home (Roads), C-* (Report), step titles |
+| `ProfileChip` | `wind-kit.tsx` | new | P-Home, C-Offline, C-Online |
+| `ServiceTabs` | `wind-kit.tsx` | new — replaces the segmented Ride/Send/Shop on Home | P-Home, P-HomeActive |
+| `SearchPill` | `wind-kit.tsx` | new | P-Home |
+| `LiveStrip` + `StateMark` | `wind-kit.tsx` | new — replaces Home's order card | P-HomeActive |
+| `OptionRow` | `wind-kit.tsx` | new — replaces the service `Press` blocks in `book.tsx` | P-Review, P-SendDetails |
+| `PersonRow` | `wind-kit.tsx` | new | P-Matched … P-OnTheWay, C-ToPickup … C-InTrip |
+| `JourneyRail` | `wind-kit.tsx` | new | P-Searching, C-Apply, S-Open |
+| `Countdown` | `wind-kit.tsx` | new — the outcome sentence is required | P-AtPickup, P-Consent, C-Offer, C-AtPickup |
+| `Banner` | `wind-kit.tsx` | new — the blocker and its fix in one line | P-SystemStates, C-Offline (GPS off) |
+| `Note` | `wind-kit.tsx` | new — cash, custody, safety facts in flow | P-Review, P-Cart, P-TripExceptions |
+| `Skeleton` | `wind-kit.tsx` | new | P-Pin, every loading list |
+| `CodeCells` | `wind-kit.tsx` | new (read-only); typing stays `CodeField` | P-OnTheWay, P-Arrived, P-ParcelLive |
+| `Button` `variant="secondary"`, `size="lg"` | `ui.tsx` | **to add** (below) | everywhere |
+| `Txt`, `IconButton`, `Press`, `ListRow`, `Badge`, `Pulse`, `Radar`, `Empty`, `CodeField`, `Choices`, `FilterChips`, `Stepper`, `TabBar`, `Field`, `Check` | `ui.tsx` | keep | — |
+| `RouteLine` | `parts.tsx` | keep, restyle as the floating route card (board P-Review): ring/square marks, 36 px lines, swap at the end | P-Review |
+| `OrderRow` | `parts.tsx` | keep; trailing column = money over the state word | P-Orders, C-Trips |
+
+### `Button` additions (`src/ui.tsx`)
+
+```ts
+// variant: add 'secondary' — the soft second choice that is clearly enabled (action-soft fill, on-action-soft label, 7:1).
+secondary: { bg: palette.olivePale, fg: colors[name].onActionSoft },
+// size: add 'lg' — the one docked primary on a map screen.
+const large = s === 'lg';   // style: { minHeight: sizes.controlLg, borderRadius: 28 }, label 16 semibold
+```
+Keep `soft` as the outline it is today (the 17 Nov review), so existing screens do not change until their slice.
+
+## 4. Component specs
+
+**MapSheet** — props `header`, `footer`, `children`, `open`, `onOpenChange`, `onPeek`, `scrollHeader`, `safeBottom`, `expandedRatio`, `onRefresh`. Peek = grip 48 + header + footer; capped at 45% (header scrolls past that). Full = 92%. A drag never reports padding; release reports once. Open: the map gets an 18% dim that collapses the sheet on tap. Landscape under 520 high: 340 side sheet on the reading end, no dim. Back (Android) collapses an open sheet first.
+
+**Pin panel** — one height (`PIN_PANEL` 188 + text-size growth + safe area). Row 1: ring (pickup) or clay square (destination) + the step's word. Row 2: address `h2` one line + area caption one line, or two skeletons; a 44 px search button at the end. Row 3: the primary (Confirm / Search when outside or map failed). No field, no coordinates text, no second button.
+
+**MapControls** — end corner, 16 from the edge and from the sheet's resting peek; 44 buttons with 8 between; in landscape add the side sheet's width. Children are `IconButton`s (locate, zoom in, zoom out, Recenter, Safety).
+
+**ServiceTabs** — three equal tabs, 48 tall, underline 3 px forest under the selected one, glyph in the line colour, label ink when selected and ink-secondary otherwise. Only enabled lines appear (ONE-13). The choice is remembered.
+
+**SearchPill** — 52 tall, sunken fill, search icon, the question in `title`. Its words follow the service: "Where to?", "Where are you sending it?", "Deliver to …".
+
+**LiveStrip** — card, 64 min height: state mark, title (state word + the one number: "On the way · 12 min"), one caption line (who · plate · where), chevron. At most two on Home, then "N more current orders" as a text link. Attention states colour the title amber.
+
+**OptionRow** — 72 min, radius 12, 1 px line edge, 2 px forest edge when selected, line tile, title, one caption, price at the end. Radio semantics.
+
+**PersonRow** — 64: avatar (forest with lime initial), name and rating, plate (LTR, outlined) and vehicle, message and call as 44 round buttons on the sunken fill.
+
+**Countdown** — label and mm:ss in the state's colour, a 6 px meter, and the outcome sentence: what happens at zero ("If time runs out, it goes to another captain."). Server clock (`serverOffset()`), never the device clock (finding §7.1).
+
+**Banner** — 48 min, radius 12: icon, one line, the fix as a text action. Attention (amber) for things the person can fix now; neutral for information; problem (solid red) only for a real failure.
+
+**Note** — icon and one sentence in flow, no box. For required facts: cash and change, custody, prohibited goods, what a confirm starts.
+
+**CodeCells** — 40×48 (in a sheet) or 52×60 (the arrival screen), sunken fill, `display` digits, LTR, read as separate digits.
+
+**ProfileChip** — 44 pill: avatar 32 (with the red dot when another profile needs you), optional state (captain: dot + Online/Offline), name, chevron. Opens Switch profile.
+
+## 5. Accessibility, every component
+
+- Touch targets 44 minimum with 8 between; text 4.5:1 in Day and Night; focus ring 2 px `focus` with 2 px offset on web.
+- Icon-only buttons have an `accessibilityLabel`; decorative icons are hidden.
+- Live regions announce state changes once (the order screen's announcer pattern).
+- Reduced motion: no pulse, no rings (one static ring), no pin lift; padding and camera changes are instant.
+- Arabic: layout mirrors through `row`/`rtl` from `useCopy()`; directional icons flip; numbers, codes, plates and phones stay LTR; user-written names go through `isolate()`.

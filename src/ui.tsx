@@ -319,10 +319,11 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   </Pressable>;
 }
 
-export function Button({ title, onPress, variant = 'primary', icon, loading, disabled, size: s = 'md', trailing, label, reason }: {
+export function Button({ title, onPress, variant = 'primary', icon, loading, disabled, size: s = 'md', trailing, label, reason, hint }: {
   title: string; onPress: () => void; variant?: 'primary' | 'soft' | 'danger' | 'ghost' | 'outline'; icon?: IconName; loading?: boolean; disabled?: boolean;
   size?: 'md' | 'sm'; trailing?: string; label?: string;
   reason?: string; // why it waits, shown under it only while disabled and not busy itself (design §10)
+  hint?: string; // why it waits, spoken only: for a screen whose reason is already visible elsewhere (the pin's skeleton)
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -342,7 +343,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   const look = off ? { bg: palette.muted, fg: palette.secondary } : tone; // solid, never dashed: a dashed edge read as an empty drop zone
   // The reason is also the hint, so focusing the dimmed button says why it waits. The line under it stays readable: VoiceOver and
   // TalkBack users can turn hints off, and it has no live region, so it is heard again only by swiping on to it.
-  const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} accessibilityHint={off && reason ? reason : undefined} onPress={onPress} disabled={disabled || loading} dim={false}
+  const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} accessibilityHint={off ? reason || hint : undefined} onPress={onPress} disabled={disabled || loading} dim={false}
     accessibilityState={{ busy: !!loading }} style={[styles.button, small && styles.buttonSmall, { backgroundColor: look.bg, flexDirection: row }, off ? styles.buttonOff : variant === 'outline' || variant === 'soft' ? styles.outline : variant === 'danger' && styles.dangerEdge,
       trailing ? { justifyContent: 'space-between' } : null]}>
     <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1 }}>

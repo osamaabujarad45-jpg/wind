@@ -126,7 +126,7 @@ export default function RouteMap(props: RouteMapProps) {
       (host.current as unknown as HTMLElement).appendChild(el);
       const map = new maps.Map(el, {
         center: { lat: pickup.latitude, lng: pickup.longitude }, zoom: 12,
-        gestureHandling: 'cooperative', mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
+        gestureHandling: 'greedy', mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
         clickableIcons: false, keyboardShortcuts: false,
       });
       const s = state.current;
