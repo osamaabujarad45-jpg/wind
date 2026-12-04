@@ -1,11 +1,13 @@
 // Receipt for a finished order (requirement U7): what was moved, where, by whom, what it cost, and how it was handed over.
+import { useState } from 'react';
 import { Platform, Share, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { Redirect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
 import { city, commissionOn, isolate, ltr, orderCode, type Order } from '../../model';
 import { statusText, useFormat } from '../../parts';
 import { fareLines, paymentLine, receiptTotal } from '../../receipt-payment';
-import { qtyLabel } from '../../shop-ui';
+import { receiptActions } from '../../receipt-actions';
+import { qtyLabel, reorderShop } from '../../shop-ui';
 import { useSession } from '../../session';
 import { Appear, Badge, Button, ErrorText, fill, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -20,6 +22,8 @@ export default function Receipt() {
   const stacked = fontScale >= 1.6;
   const { time } = useFormat();
   const { data: order, error, reload } = useApi<Order>(`/orders/${id}`);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
 
   if (!order || !me) return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen>;
 
@@ -52,6 +56,14 @@ export default function Receipt() {
     [c.payWith, paymentLine(c, role, order.collected, money, fill)],
     [c.proof, order.service === 'ride' ? c.proofRide : c.proofCode],
   ];
+
+  const next = receiptActions(order, role);
+  async function orderShopAgain() {
+    if (busy) return;
+    setBusy(true); setActionError('');
+    try { await reorderShop({ id: order!.id, customerId: me?.user.id ?? null }, { c, language, money, err }, setActionError); }
+    finally { setBusy(false); }
+  }
 
   async function share() {
     const text = [`${c.brand} · ${c.receipt}`, ...lines.map(([k, v]) => `${k}: ${v}`), `${c.total}: ${money(cash)}`].join('\n')
@@ -93,7 +105,11 @@ export default function Receipt() {
       </View>
     </Appear>
     {/* Web has no reliable share sheet; the page itself can be printed or screenshotted. */}
+    {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" loading={busy} disabled={busy}
+      onPress={() => next.again?.kind === 'shop' ? void orderShopAgain() : next.again && router.push(next.again.href)} />}
+    <ErrorText>{actionError}</ErrorText>
     {Platform.OS !== 'web' && <Button title={c.shareReceipt} icon="share-outline" variant="soft" onPress={share} />}
+    {next.report && <Button title={c.reportIssue} icon="flag-outline" variant="ghost" onPress={() => router.push(next.report!)} />}
   </Screen>;
 }
 

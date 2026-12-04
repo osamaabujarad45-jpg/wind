@@ -7,8 +7,10 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
-import { handoverExceptions, hhmm, isolate, latinDigits, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine, type ShopPolicy } from './model';
+import { handoverExceptions, hhmm, isolate, latinDigits, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine } from './model';
 import { currentCart, replaceCart } from './shop-cart';
+import { canEditShopLines, canEditShopNote, draftQty, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
+import { fetchReorder, reorderChanges } from './shop-reorder';
 import { newRequestId } from './booking';
 import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
@@ -122,6 +124,25 @@ function Money({ label, value, strong }: { label: string; value: string; strong?
   </Row>;
 }
 
+/** "Order again" (DLV-18) from the order screen and the receipt: rebuild the basket from today's items, ask before replacing another
+ *  shop's cart, then open the cart with what changed. It never places by itself. Failures go to `fail`. */
+export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { c: Record<string, string>; language: string; money: (shekels: number) => string; err: (e: unknown) => string },
+  fail: (message: string) => void) {
+  const { c } = t;
+  try {
+    const { again, cart } = await fetchReorder(order.id, api);
+    const changes = reorderChanges(again, t.language, c.shopNowUnavailable, t.money);
+    if (!cart.lines.length) { fail(c.shopNoItems); return; }
+    const openCart = () => {
+      if (!replaceCart(cart)) { fail(t.err(new ApiError('invalid_response', 502))); return; }
+      router.push({ pathname: '/shop/cart', params: changes ? { changes } : {} });
+    };
+    const existing = await currentCart(order.customerId ?? undefined);
+    if (existing) confirm(fill(c.shopReplaceCart, { shop: existing.merchantName }), openCart, c.shopClearYes, c.cancel);
+    else openCart();
+  } catch (e) { fail(t.err(e)); }
+}
+
 /** Customer decision and basket on the order detail. */
 export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
   const { palette } = useTheme();
@@ -144,22 +165,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   function again() { return onceAgain(rebuildCart); }
   async function rebuildCart() {
     setBusy('again'); setError('');
-    try {
-      const r = await api<{ merchant: Pick<Merchant, 'id' | 'name' | 'city' | 'minOrderAgorot' | 'deliveryFeeAgorot' | 'serviceFeeAgorot'>;
-        lines: { itemId: number; qtyMilli: number; policy: ShopPolicy }[]; changes: { itemId: number; nameAr: string; nameEn: string; kind: string; toAgorot: number | null }[] }>(`/orders/${order.id}/shop/again`, {});
-      const items = await api<{ items: MerchantItem[] }>(`/shop/merchants/${r.merchant.id}`);
-      const rebuilt = { merchantId: r.merchant.id, merchantName: r.merchant.name, city: r.merchant.city, minOrderAgorot: r.merchant.minOrderAgorot,
-        deliveryFeeAgorot: r.merchant.deliveryFeeAgorot, serviceFeeAgorot: r.merchant.serviceFeeAgorot,
-        lines: r.lines.flatMap(l => { const i = items.items.find(x => x.id === l.itemId); return i ? [{ itemId: i.id, nameAr: i.nameAr, nameEn: i.nameEn, unitAgorot: i.priceAgorot, byWeight: i.byWeight, qtyMilli: l.qtyMilli, policy: l.policy }] : []; }) };
-      const openCart = () => {
-        if (!replaceCart(rebuilt)) { setError(err(new ApiError('invalid_response', 502))); return; }
-        router.push({ pathname: '/shop/cart', params: r.changes.length ? { changes: r.changes.map(x => `${language === 'ar' ? x.nameAr : x.nameEn}: ${x.kind === 'unavailable' ? c.shopNowUnavailable : money((x.toAgorot ?? 0) / 100)}`).join('\n') } : {} });
-      };
-      if (!rebuilt.lines.length) { setError(c.shopNoItems); return; }
-      const existing = await currentCart(order.customerId ?? undefined);
-      if (existing) confirm(fill(c.shopReplaceCart, { shop: existing.merchantName }), openCart, c.shopClearYes, c.cancel);
-      else openCart();
-    } catch (e) { setError(err(e)); }
+    try { await reorderShop(order, { c, language, money, err }, setError); }
     finally { setBusy(''); }
   }
   // After a failed delivery (DLV-20) the order status says where the goods are, not the last shop step.
@@ -199,6 +205,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
       {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
       {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
       <ShopLines order={order} />
+      {(canEditShopNote(order) || canEditShopLines(order)) && <ShopEditor order={order} onChange={onChange} />}
       {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
         onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
       {!s.canCancel && s.state === 'accepted' && <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCancelSupport}</Txt>}
@@ -212,6 +219,42 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
       {!change && <ErrorText>{error}</ErrorText>}
     </View>
   </>;
+}
+
+/** DLV-11: the customer's own changes: the drop-off note until the captain collects, the basket until the shop accepts. */
+function ShopEditor({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
+  const { c, language, err } = useCopy();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<ShopEditDraft>({ note: order.dropoffNote ?? '', qty: {} });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const once = useOnce();
+  const lines = canEditShopLines(order);
+  const body = shopEditBody(order, draft);
+  const close = () => { setOpen(false); setError(''); setDraft({ note: order.dropoffNote ?? '', qty: {} }); };
+  if (!open) return <Button title={lines ? c.shopEditOrder : c.shopEditNote} variant="ghost" icon="create-outline" onPress={() => { setDraft({ note: order.dropoffNote ?? '', qty: {} }); setOpen(true); }} />;
+  function save() {
+    if (busy || !body) return;
+    return once(async () => {
+      setBusy(true); setError('');
+      try { onChange(await api<Order>(`/orders/${order.id}/shop/edit`, body)); haptic.success(); setOpen(false); }
+      catch (e) { setError(err(e)); }
+      finally { setBusy(false); }
+    });
+  }
+  return <View style={{ marginTop: 8 }}>
+    {lines && order.shop!.lines.filter(l => !l.removed).map(l => {
+      const name = lineName(l, language);
+      return <Row key={l.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 4 }}>
+        <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}</Txt>
+        <QtyControl item={l} qtyMilli={draftQty(order, draft, l.id)} name={name} onChange={q => setDraft(setDraftQty(order, draft, l.id, q))} />
+      </Row>;
+    })}
+    <Field label={c.shopLandmark} value={draft.note} onChangeText={note => setDraft({ ...draft, note })} maxLength={200} />
+    <ErrorText>{error}</ErrorText>
+    <Button title={c.save} icon="checkmark" loading={busy} disabled={!body} onPress={save} />
+    <Button title={c.cancel} variant="ghost" disabled={busy} onPress={close} />
+  </View>;
 }
 
 function AcceptClock({ until }: { until: number }) {

@@ -3,10 +3,26 @@ import { useEffect, useRef, useState } from 'react';
 import type { Point } from './model';
 import { mapReadyMs } from './runtime-config';
 
-export type MapMessage = { type: 'ready' | 'failed' | 'drawing' | 'gesture' | 'moving' } | { type: 'center'; latitude: number; longitude: number } | { type: 'zoom'; zoom: number };
+/** A mapped place the user tapped in browse mode (P-Place); the map does not move. */
+export type MapPlaceTap = Point & { name: string; class: string };
+export type MapMessage = { type: 'ready' | 'failed' | 'drawing' | 'gesture' | 'moving' } | { type: 'center'; latitude: number; longitude: number } | { type: 'zoom'; zoom: number }
+  | ({ type: 'poi' } & MapPlaceTap);
 export type MapEvents = {
   onCenter?: (point: Point) => void; onZoom?: (zoom: number) => void; onGesture?: () => void; onMoving?: () => void; onFail: () => void; onReady?: () => void;
+  onPoi?: (place: MapPlaceTap) => void;
 };
+
+/** The top-level fields of `next` whose JSON differs from what already crossed (all of them the first time). Large
+ * unchanged fields — an OSRM road of hundreds of points — are not serialised into the page again on every render. */
+export function changedFields(next: Record<string, unknown>, crossed: Record<string, string> | null) {
+  const changed: Record<string, unknown> = {}, seen: Record<string, string> = { ...crossed };
+  for (const [key, value] of Object.entries(next)) {
+    const json = JSON.stringify(value);
+    if (!crossed || crossed[key] !== json) changed[key] = value;
+    seen[key] = json;
+  }
+  return { changed, seen };
+}
 
 /** Sends `update` across the bridge when it changes and reads what the page says. A user's own map movement is never
  * echoed back as a camera command, and the page's old viewport is ignored while a fresh centre is crossing the bridge. */
@@ -17,7 +33,10 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
   const armed = useRef(''), sent = useRef(''); // the last centre that set the guard / the last update that crossed
   const cameraSent = useRef<{ center: Point; zoom?: number } | null>(null);
   const modeSent = useRef<string | undefined>(undefined);
+  const sceneSent = useRef<unknown>(undefined); // a shared map host hands the page to another screen: its camera is sent again
+  const crossed = useRef<Record<string, string> | null>(null); // each field as the page last received it; null until the first full snapshot
   const [state, setState] = useState<'loading' | 'drawing' | 'ready'>('loading');
+  const [boot, setBoot] = useState(0); // a page that draws again after a reload is a new page: it gets the full snapshot
   const failed = useRef(events.onFail);
   const terminal = useRef(false);
   useEffect(() => { failed.current = events.onFail; });
@@ -35,7 +54,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
   useEffect(() => {
     // The page can take updates as soon as its style is parsed; the tiles may still be loading.
     if (!json) return;
-    const parsed = JSON.parse(json) as { center?: Point; zoom?: number; mode?: string };
+    const parsed = JSON.parse(json) as { center?: Point; zoom?: number; mode?: string; scene?: unknown } & Record<string, unknown>;
     const { center, ...rest } = parsed;
     // Only a new centre re-arms the guard: another field changing, or drawing→ready, must not undo a gesture that already took over.
     const centerKey = center ? JSON.stringify(center) : '';
@@ -48,8 +67,8 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     // A gesture report is already on screen, and a centre already sent must not pull the camera back when another field
     // changes: only a centre that is new, and not the one the map just reported, crosses as a camera command. Entering a
     // mode always carries it: the page goes back to the last centre it was told, which may be older than the camera.
-    const entered = rest.mode !== modeSent.current;
-    modeSent.current = rest.mode;
+    const entered = rest.mode !== modeSent.current || rest.scene !== sceneSent.current;
+    modeSent.current = rest.mode; sceneSent.current = rest.scene;
     // Keep the centre in the message when only the zoom changed. Dropping it makes
     // the page update its state without calling centerPin, so the +/- controls appear dead.
     const previous = cameraSent.current;
@@ -59,9 +78,16 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     const sameCamera = center && sameZoom && (sameCenter || reportedCenter);
     const echo = !center || (!entered && sameCamera);
     if (center) cameraSent.current = { center, zoom: parsed.zoom };
-    if (echo && !Object.keys(rest).length) return;
-    send.current(echo ? JSON.stringify(rest) : json);
-  }, [state, json]);
+    // Only fields that changed cross again; the page's first message (a fresh boot or reload) gets the whole snapshot.
+    const { changed, seen } = changedFields(rest, crossed.current);
+    crossed.current = seen;
+    // Entering a mode resets the page's map label: it is sent with the mode even when its words did not change.
+    if (('mode' in changed || 'scene' in changed) && 'label' in rest) changed.label = rest.label;
+    // A camera command carries its zoom, so the page centres and zooms in one move.
+    const message = echo ? changed : { ...changed, center, ...(Number.isFinite(parsed.zoom) && { zoom: parsed.zoom }) };
+    if (!Object.keys(message).length) return;
+    send.current(JSON.stringify(message));
+  }, [state, json, boot]);
   const receive = (data: unknown) => {
     if (terminal.current) return;
     let m: MapMessage;
@@ -69,10 +95,16 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     if (m.type === 'ready') { setState('ready'); events.onReady?.(); }
     else if (m.type === 'failed') fail();
     // The style is parsed and the map is drawing: the tiles may still be coming, but the map works.
-    else if (m.type === 'drawing') setState('drawing');
+    else if (m.type === 'drawing') {
+      // A reloaded page re-arms the centre guard too: its old viewport must not be reported over the centre it is sent.
+      if (crossed.current) { crossed.current = null; sent.current = ''; armed.current = ''; modeSent.current = undefined; sceneSent.current = undefined; cameraSent.current = null; setBoot(n => n + 1); }
+      setState('drawing');
+    }
     else if (m.type === 'gesture') { expectedCenter.current = null; events.onGesture?.(); }
     else if (m.type === 'moving') events.onMoving?.();
     else if (m.type === 'zoom' && Number.isFinite(m.zoom)) { reportedZoom.current = m.zoom; events.onZoom?.(m.zoom); }
+    else if (m.type === 'poi' && typeof m.name === 'string' && m.name.trim() && Number.isFinite(m.latitude) && Number.isFinite(m.longitude))
+      events.onPoi?.({ name: m.name.trim().slice(0, 120), latitude: m.latitude, longitude: m.longitude, class: typeof m.class === 'string' ? m.class.slice(0, 40) : '' });
     else if (m.type === 'center' && Number.isFinite(m.latitude) && Number.isFinite(m.longitude)) {
       const expected = expectedCenter.current;
       // Ignore the old viewport while a fresh fix is still crossing the bridge.

@@ -15,6 +15,8 @@ import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
+import { mapHostActive } from '../map-host-state';
+import { reversePlace } from '../reverse-place';
 import { TripSearch, type TripField, type TripPlace } from '../trip-search';
 import { pinCaption } from '../place-search';
 import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../place-detail';
@@ -42,7 +44,7 @@ export default function Book() {
 function BookForm() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
-  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
+  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
   const { me, refresh } = useSession();
   const { c, language, money, err, row, rtl } = useCopy();
@@ -99,7 +101,7 @@ function BookForm() {
   // arriving, a skeleton, an error) changes the map's padding and moves the pin under the customer's finger.
   const safe = useSafeAreaInsets();
   useEffect(() => { if (step !== 'pin') Keyboard.dismiss(); }, [step]);
-  const pickupTouched = useRef(isServiceCity(params.from) || (!!params.again && params.keep !== 'dropoff')); // the customer chose: GPS must not move it
+  const pickupTouched = useRef(isServiceCity(params.from) || !!params.fromLat || (!!params.again && params.keep !== 'dropoff')); // the customer chose: GPS must not move it
   const [locating, setLocating] = useState(false);
   const [pickupNote, setPickupNote] = useState('');
   const [dropoffNote, setDropoffNote] = useState('');
@@ -242,7 +244,8 @@ function BookForm() {
   const savePlace = (label: SavedPlace['label'], placeCity: CityId, note: string, point: Point | null, pinOnly = false) => api<Places>('/me/places', { label, city: placeCity, note: note.trim(), ...(point && { point }) })
     .then(next => { setPlaces(next); haptic.success(); AccessibilityInfo.announceForAccessibility(pinOnly ? c.pinSaved : c.placeSaved); }).catch(e => setError(err(e)));
 
-  const describe = (point: Point) => api<EnrichedMapHit>(`/places/reverse?at=${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}&lang=${language}`);
+  // Cached per ~11 m cell and language (src/reverse-place.ts); a request the customer dragged away from is aborted.
+  const describe = (point: Point, signal?: AbortSignal) => reversePlace(point, language, signal);
   // Where the customer is becomes the pickup until they choose another, like every ride app. A note they typed stays.
   const adoptFix = (fix: { city: CityId; point: Point; accuracy: number }) => {
     setPickupCity(fix.city); setPickupChosen(true); setPickupPoint(fix.point); setGpsPoint(fix.point);
@@ -313,6 +316,7 @@ function BookForm() {
     }
   };
   const applyHomeDestination = useEffectEvent((place: TripPlace) => applyPlace('dropoff', place));
+  const applyHomePickup = useEffectEvent((place: TripPlace) => applyPlace('pickup', place)); // P-Place "Set as pickup"
   // A shared location (GEO-03) starts the pin at its point; the customer still confirms it on the map.
   const openPin = (which: TripField, shared?: Point) => {
     locationRequest.current?.abort(); setLocating(false);
@@ -327,11 +331,12 @@ function BookForm() {
   const pinPhone = pinLabel ? placePhone(pinLabel) : '', pinWebsite = pinLabel ? placeWebsite(pinLabel) : '';
   useEffect(() => {
     if (step !== 'pin' || !pinPoint || pinMoving) return;
-    let live = true;
+    // moveend already waits for the pan's inertia to settle: a short pause is enough. Dragging again or leaving aborts the request.
+    const request = new AbortController();
     const timer = setTimeout(() => {
-      describe(pinPoint).then(label => { if (live) setPinLabel(label); }).catch(() => { if (live) setPinLabel(null); });
-    }, 200);
-    return () => { live = false; clearTimeout(timer); };
+      describe(pinPoint, request.signal).then(label => { if (!request.signal.aborted) setPinLabel(label); }).catch(() => { if (!request.signal.aborted) setPinLabel(null); });
+    }, 100);
+    return () => { request.abort(); clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- describe only closes over the language, which re-renders this anyway
   }, [step, pinPoint, pinMoving, language]);
   function confirmPinSpot() {
@@ -417,6 +422,13 @@ function BookForm() {
         copied.current = `map:${params.toLat},${params.toLng}`;
         if (point && isServiceCity(params.to) && isServiceStop(params.to, point)) applyHomeDestination({ city: params.to, note: params.toNote ?? '', point });
         else setError(c.placeUnavailable);
+      } else if (!params.saved && !params.again && params.fromCity && params.fromLat && params.fromLng && copied.current !== `pickup:${params.fromLat},${params.fromLng}`) {
+        // P-Place "Set as pickup": the tapped place starts the trip; the destination is asked next.
+        const latitude = Number(params.fromLat), longitude = Number(params.fromLng);
+        const point = Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : null;
+        copied.current = `pickup:${params.fromLat},${params.fromLng}`;
+        if (point && isServiceCity(params.fromCity) && isServiceStop(params.fromCity, point)) applyHomePickup({ city: params.fromCity, note: params.fromNote ?? '', point });
+        else setError(c.placeUnavailable);
       } else if (params.saved && copied.current !== `saved:${params.saved}`) {
         const places = await placesRequest.current?.catch(() => null);
         if (!mounted) return;
@@ -460,7 +472,7 @@ function BookForm() {
       setReady(true);
     }).catch(() => { if (mounted) setError(c.bookingStorageError); });
     return () => { mounted = false; };
-  }, [accountId, savedKey, checkPending, c.bookingStorageError, c.err_invalid_city, c.orderAgainFailed, c.placeUnavailable, homeDestination, params.again, params.keep, params.saved, params.to, params.toLat, params.toLng, params.toNote, storageAttempt]);
+  }, [accountId, savedKey, checkPending, c.bookingStorageError, c.err_invalid_city, c.orderAgainFailed, c.placeUnavailable, homeDestination, params.again, params.fromCity, params.fromLat, params.fromLng, params.fromNote, params.keep, params.saved, params.to, params.toLat, params.toLng, params.toNote, storageAttempt]);
 
   // An unknown answer becomes a real absence at the command's deadline: check again then, so Edit and Discard unlock by themselves.
   const settlesAt = pending && outcome?.state === 'unknown' ? pendingSettlesAt(pending) : null;
@@ -727,14 +739,15 @@ function BookForm() {
   const quoteStatus = ready && available && !pending && (quoting || quoteFailed) ? requestReason : null;
   const serviceControlsLocked = busy || !!pending || !ready || locating;
   const holdReason = pending ? undefined : requestReason ?? (!missingStop ? missingField?.reason : undefined);
-  if (!ready && homeDestination) return <Screen>
+  // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
+  if (!ready && homeDestination) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen>
     <Header title={service === 'ride' ? c.whereTo : c.personalSendWhere} back />
     <ErrorText>{error}</ErrorText>
     <Loading failed={!!error} onRetry={retryStorage} />
-  </Screen>;
-  return <View style={{ flex: 1, backgroundColor: palette.paper }}>
-    <View style={StyleSheet.absoluteFill} accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
-      <SceneMap fill mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
+  </Screen></View>;
+  return <View style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
+      <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip'} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
         pickup={routeChosen ? previewFrom : null} dropoff={routeChosen ? previewTo : null} road={preview?.line} closed={preview?.closed} user={here}
         insets={step === 'pin'
           ? (side ? { top: pinTopHeight, bottom: 0, ...(rtl ? { left: PIN_SIDE_SHEET } : { right: PIN_SIDE_SHEET }) } : { top: pinTopHeight, bottom: pinPanel })

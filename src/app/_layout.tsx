@@ -18,6 +18,7 @@ import { statusText } from '../copy';
 import type { OfflineSummary } from '../offline-summary';
 import { ThemeProvider, useTheme } from '../theme-context';
 import { AnnouncementRegion } from '../announcements';
+import { MapHostProvider, mapHostSupported } from '../map-host';
 
 SplashScreen.preventAutoHideAsync();
 // Native builds embed the heading fonts (expo-font plugin in app.json); the web loads them separately.
@@ -114,7 +115,9 @@ function Routes() {
   const role = me?.user.role;
   const profile = me?.accountProfile;
   // Each role only has its own screens; landing on another role's route redirects to the first allowed one.
-  return <NavigationThemed><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
+  // FLOWS D7: Home, Book and a live order share one map page, drawn by the host under the stack; their screens let it show through.
+  const onMap = mapHostSupported() ? { contentStyle: { backgroundColor: 'transparent' } } : undefined;
+  return <NavigationThemed><MapHostProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
     <Stack.Protected guard={!me && !onboarded}>
       <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
     </Stack.Protected>
@@ -122,8 +125,8 @@ function Routes() {
       <Stack.Screen name="auth" options={{ animation: 'fade' }} />
     </Stack.Protected>
     <Stack.Protected guard={role === 'customer' && profile?.mode !== 'shop'}>
-      <Stack.Screen name="(customer)" />
-      <Stack.Screen name="book" />
+      <Stack.Screen name="(customer)" options={onMap} />
+      <Stack.Screen name="book" options={onMap} />
       <Stack.Screen name="place-suggest" />
       <Stack.Screen name="shop/index" />
       <Stack.Screen name="shop/[id]" />
@@ -139,7 +142,7 @@ function Routes() {
       <Stack.Screen name="admin" />
     </Stack.Protected>
     <Stack.Protected guard={!!me}>
-      <Stack.Screen name="order/[id]" />
+      <Stack.Screen name="order/[id]" options={onMap} />
       <Stack.Screen name="receipt/[id]" />
       <Stack.Screen name="profile" />
       <Stack.Screen name="roads" />
@@ -152,7 +155,7 @@ function Routes() {
     <Stack.Screen name="tour" options={{ animation: 'fade' }} />
     {/* A shared trip link opens for anyone, signed in or not. */}
     <Stack.Screen name="track/[token]" />
-  </Stack></NavigationThemed>;
+  </Stack></MapHostProvider></NavigationThemed>;
 }
 
 // The navigators paint their own ground (tab scenes, transitions) from the navigation theme: without it a Night screen showed
