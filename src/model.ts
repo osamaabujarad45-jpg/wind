@@ -293,7 +293,28 @@ export function nearestCity(point: Point): CityId {
 
 // ponytail: 20 km as the crow flies from a served city centre stands in for real service zones; the app and the API share the one bound.
 export const SERVICE_KM = 20;
-export const withinCityRange = (id: CityId, point: Point) => crowKm(city(id), point) <= SERVICE_KM;
+// West Bank border pockets strictly inside infra/osrm/west-bank.geojson (1949 Armistice Line and west of the Jordan River)
+// whose villages sit 20–30 km from their nearest governorate seat (Jordan Valley, West Ramallah/Salfit, South Hebron Hills).
+export const WEST_BANK_BORDER_POCKETS: readonly (readonly (readonly [number, number])[])[] = [
+  [[35.36, 32.02], [35.515, 32.02], [35.515, 32.04], [35.524, 32.06], [35.5334, 32.10], [35.531, 32.107], [35.537, 32.14], [35.545, 32.16], [35.552, 32.18], [35.555, 32.20], [35.556, 32.22], [35.553, 32.25], [35.46, 32.25], [35.36, 32.09]],
+  [[35.002, 31.955], [35.04, 31.955], [35.04, 31.99], [35.001, 31.99], [34.997, 31.98], [34.994, 31.965]],
+  [[34.902, 31.365], [35.16, 31.365], [35.20, 31.373], [35.242, 31.386], [35.242, 31.455], [34.920, 31.455], [34.902, 31.436]],
+];
+const WEST_BANK_POCKET_MAX_KM = 31;
+function inWestBankBorderPocket(point: Point): boolean {
+  const { latitude: lat, longitude: lng } = point;
+  return WEST_BANK_BORDER_POCKETS.some(ring => {
+    let hit = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i]!, [xj, yj] = ring[j]!;
+      if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) hit = !hit;
+    }
+    return hit;
+  });
+}
+export const withinCityRange = (id: CityId, point: Point) =>
+  crowKm(city(id), point) <= SERVICE_KM ||
+  (isServiceCity(id) && inWestBankBorderPocket(point) && nearestCity(point) === id && crowKm(city(id), point) <= WEST_BANK_POCKET_MAX_KM);
 export function servedCity(point: Point): CityId | null {
   const near = nearestCity(point);
   return isServiceStop(near, point) ? near : null;
@@ -301,12 +322,14 @@ export function servedCity(point: Point): CityId | null {
 
 /** Pinned and unpinned stops for new bookings. Nearby cities may have overlapping pin bounds. */
 export function isServiceStop(id: CityId, point?: Point | null): boolean {
-  return isServiceCity(id) && (point == null || withinCityRange(id, point));
+  if (!isServiceCity(id)) return false;
+  return point == null || withinCityRange(id, point);
 }
 
 const PLACE_DIACRITICS = /[ً-ٰٟـ​-‏‪-‮⁦-⁩]/g;
-/** Arabic keyboards vary hamza, alef and ta-marbuta; digits may be Arabic-Indic. */
-export const foldPlace = (text: string) => text.toLowerCase().replace(PLACE_DIACRITICS, '')
+const PLACE_APOSTROPHES = /['’‘ʻʼ`]/g;
+/** Arabic keyboards vary hamza, alef and ta-marbuta; digits may be Arabic-Indic; apostrophes join transliterated syllables. */
+export const foldPlace = (text: string) => text.toLowerCase().replace(PLACE_DIACRITICS, '').replace(PLACE_APOSTROPHES, '')
   .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
   .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 
