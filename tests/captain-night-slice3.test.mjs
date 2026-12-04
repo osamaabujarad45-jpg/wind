@@ -43,7 +43,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../freight-details': { FreightDetails: 'FreightDetails' },
     '../../ride-flow': rideFlow,
     '../../driver-presence-card': { BackgroundLocationAction: 'BackgroundLocationAction', useDriverPresencePanel: () => ({ status: null, disclosure: null, connect: null, disconnect: null }) },
-    '../../captain-next-stop': { CaptainNextStop: 'CaptainNextStop', nextCaptainStop: orders => orders.length ? { order: orders[0] } : undefined },
+    '../../captain-next-stop': { CaptainNextStop: 'CaptainNextStop', nextCaptainStop: orders => orders.length ? { order: orders[0], stage: orders[0].status === 'returning' ? 'return' : 'deliver' } : undefined },
     '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
     '../../parts': { RouteLine: 'RouteLine', ServiceIcon: 'ServiceIcon', tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
     '../../use-second-tick': { useSecondTick: () => ({ now: 1_000_000, current: true }) },
@@ -161,6 +161,15 @@ test('Fixture 5: with location off, the collapsed sheet still opens the active j
   assert.equal(openSheet.props.open, true);
   assert.equal(walk(openSheet.props.header).find(n => n.props.testID === 'captain-active-order'), undefined);
   assert.equal(walk(opened).filter(label).length, 1, 'expanded, the row moves into the sheet body instead of repeating');
+});
+
+test('C-ToPickup (G4): the next stop names the cash to collect, except on a return to the sender', () => {
+  const c = copy.ar;
+  const pays = n => n.type === 'Txt' && n.props.children === c.customerPays.replace('{p}', '₪ 40');
+  const going = walk(harness({ carrying: [makeOrder(50, 'parcel', { status: 'in_transit' })] }).render());
+  assert.ok(going.some(pays), 'a delivery shows what the customer pays');
+  const returning = walk(harness({ carrying: [makeOrder(51, 'parcel', { status: 'returning' })] }).render());
+  assert.ok(!returning.some(pays), 'a return goes back to the sender: no cash line');
 });
 
 test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in Jobs and Earnings', () => {
