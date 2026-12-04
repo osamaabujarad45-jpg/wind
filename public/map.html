@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-mkuxkSAKVOoJz2Pw2ZNehK7PgHDVsVRcF6KBtlF0JFs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Jp4jnfWeYkdv2fotCVNbZp6crCCayFbm5SygpAZYq6U='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -282,6 +282,9 @@ for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventL
 const held = () => gesture || fingers > 0 || map.isMoving() || map.dragPan.isActive();
 map.on('moveend', () => {
   if (!gesture && !padLater && !padEasing) return;
+  // A stopped padding ease stops the drawn pin with it: its CSS ease would run on under the finger, then jump back at the
+  // first move. (A finished ease already matches.)
+  if (padEasing) { const now = map.getPadding(); if (!samePad(now, pinPad)) pinAt(now); }
   gesture = padLater = padEasing = false;
   // MapLibre fires moveend inside the stop of whatever comes next (a landing press, a jumpTo, a new ease), before that has
   // happened, so never ease here: a padding ease started inside the stop would reset an armed drag or carry the old centre
