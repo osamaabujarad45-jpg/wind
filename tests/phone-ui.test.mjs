@@ -101,7 +101,9 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
   const config = scene.slice(scene.indexOf('const config = {'), scene.indexOf('const update ='));
   assert.match(config, /(?:\{|,)\s*language\s*,/, 'the map page receives the selected language');
-  assert.match(scene, /const run = `\$\{language\}:\$\{night \? 'night' : 'day'\}:\$\{attempt\}`/); // a language or theme change redraws the page
+  assert.match(scene, /const run = `\$\{language\}:\$\{attempt\}`/); // a language change or Retry boots the page again
+  assert.doesNotMatch(scene.slice(scene.indexOf('const run ='), scene.indexOf('\n', scene.indexOf('const run ='))), /night/, 'a theme change restyles the running page, never reboots it');
+  assert.match(scene, /theme: night \? 'night' as const : 'day' as const/, 'the theme travels in the live update');
 }
 for (const [input, expected] of [
   ['٠١٢٣٤٥', '012345'], ['٦٧٨٩', '6789'], ['۰۱۲۳۴۵', '012345'], ['۶۷۸۹', '6789'],

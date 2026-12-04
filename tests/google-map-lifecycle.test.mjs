@@ -64,8 +64,10 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, './map-math': math, './route-preview': { __esModule: true, default: 'RoutePreview' },
     ...themeModules('./'),
-    './ui': { Button: 'Button', Txt: 'Txt', fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside' } }) },
-    './route-map': { PinMap: 'PinMap' }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside', pinCoordinatesSpoken: 'Pin at {lat}, {lng}' } }) },
+    './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    // The full-screen pin names what is under it; the request is a boundary here (src/reverse-place.ts has its own test).
+    './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text },
     './customer-location': require('../src/customer-location.ts'),
     'react-native-webview': { WebView: 'WebView' }, './api': { API_URL: 'https://api.example.test' },
     './google-map.native': { __esModule: true, default: 'GoogleRouteMap', PinMap: 'GooglePinMap' },
@@ -261,6 +263,35 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
   h.render(h.exports.default, { start: first, onConfirm() {} });
   assert.equal(h.tree.props.animationType, 'none', 'reduced motion disables the picker slide');
   h.unmount();
+}
+{ // Wave 1B review, finding 4: +/- only where the renderer takes a zoom; the address scrolls above Confirm; the pin's spot is spoken.
+  const all = (node, type, out = []) => { if (!node || typeof node !== 'object') return out; if (node.type === type) out.push(node.props);
+    for (const child of [node.props?.children].flat()) all(child, type, out); return out; };
+  for (const zoom of [true, false]) {
+    const h = harness('pin-sheet.tsx', false, { zoom });
+    h.render(h.exports.default, { start: first, onConfirm() {} });
+    assert.equal(all(h.tree, 'IconButton').filter(b => b.icon === 'add' || b.icon === 'remove').length, zoom ? 2 : 0,
+      zoom ? 'the baseline page has working zoom buttons' : 'Apple and Google pins show no zoom buttons that would do nothing');
+    const scroll = find(h.tree, 'ScrollView');
+    assert.ok(scroll && find({ props: scroll }, 'View')?.accessible, 'the address sits in a scroll view at large text');
+    h.unmount();
+  }
+  const h = harness('pin-sheet.tsx');
+  h.render(h.exports.default, { start: first, onConfirm() {} });
+  find(h.tree, 'PinMap').onReady(); h.render();
+  const address = all(h.tree, 'View').find(v => v.accessible);
+  assert.match(address.accessibilityLabel, /Pin at 31\.90000, 35\.20000$/, 'TalkBack hears where the pin is');
+  h.unmount();
+}
+{ // Apple and Google pins (no camera padding) centre their own frame on the free area, so the drawn pin is the reported centre.
+  for (const [file, name] of [['route-map.native.tsx', 'TestPin'], ['google-map.native.tsx', 'PinMap'], ['google-map.web.tsx', 'PinMap']]) {
+    const h = harness(file);
+    h.render(h.exports[name], { center: first, onChange() {}, height: 800, insets: { top: 80, bottom: 240 } });
+    const frame = [h.tree.props.children].flat()[0];
+    assert.deepEqual(plain(frame.props.style), { position: 'absolute', top: 0, bottom: 160, left: 0, right: 0 },
+      `${file}: the map's frame is centred between the top bar and the panel`);
+    h.unmount();
+  }
 }
 {
   const h = harness('pin-sheet.tsx'); const requests = [];
