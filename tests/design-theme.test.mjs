@@ -124,7 +124,7 @@ for (const rel of themed) {
 // map page: Night is opt-in by the exact string, and its route uses the Night action colour (lime on the dark map)
 const mapPage = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
 assert.match(mapPage, /const NIGHT = config\.theme === 'night';/);
-const nightMap = mapPage.match(/const M = NIGHT\s*\?\s*\{([^}]+)\}/)[1];
+const nightMap = mapPage.match(/\bnight: \{([^}]+)\}/)[1]; // THEMES.night: both palettes stay loaded for a live Day/Night switch
 assert.match(nightMap, new RegExp(`route: '${colors.night.route}'`, 'i'));
 assert.match(nightMap, new RegExp(`routeCasing: '${colors.night.routeCasing}'`, 'i'));
 assert.match(mapPage, /paint: \{ 'line-color': M\.route, 'line-width': 4\.5 \}/, 'the route reads the theme, not a fixed colour');

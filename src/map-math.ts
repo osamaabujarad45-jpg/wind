@@ -81,6 +81,13 @@ export function glider(start: Pose) {
   };
 }
 
+/** A pin map's own frame inside its full-screen box: offset so its centre (where the pin is drawn and the centre the map
+ * reports) is the centre of what the top bar and panel leave visible. Renderers without camera padding use it (Apple, Google). */
+export function pinFrame(insets?: { top?: number; bottom?: number; left?: number; right?: number } | null) {
+  const top = insets?.top ?? 0, bottom = insets?.bottom ?? 0, left = insets?.left ?? 0, right = insets?.right ?? 0;
+  return { position: 'absolute' as const, top: Math.max(0, top - bottom), bottom: Math.max(0, bottom - top), left: Math.max(0, left - right), right: Math.max(0, right - left) };
+}
+
 /** [[west, south], [east, north]] around the points, never smaller than ~1 km so one point still frames a street. */
 export function fitBounds(points: Point[]): [[number, number], [number, number]] {
   const lats = points.map(p => p.latitude), lngs = points.map(p => p.longitude);

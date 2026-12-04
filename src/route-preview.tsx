@@ -33,9 +33,13 @@ export type RouteMapProps = {
   eta?: string | null; stopLabels?: { pickup?: string; dropoff?: string } | null;
   /** Internal adapter failure signal; the shared provider boundary owns fallback and retry. */
   onFail?: () => void;
+  /** Baseline only: draw in the persistent map host (FLOWS D7), and offer the 3D/2D control. Other renderers ignore both. */
+  shared?: boolean; tilt?: boolean;
 };
 export type PinMapProps = { center: Point; onChange: (point: Point) => void; onGesture?: () => void; onMoving?: () => void; onLoading?: () => void; onReady?: () => void; onFail?: () => void; height?: number;
   fill?: boolean; insets?: MapInsets; user?: UserDot | null;
+  /** Baseline only: the camera zoom, and the zoom the user's pinch settled on (the zoom buttons of a full-screen pin). */
+  zoom?: number; onZoom?: (zoom: number) => void;
   /** Public surfaces draw the baseline renderer only. */
   forceBaseline?: boolean };
 

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { farJump, fitBounds, glideMs, overviewFrame, routeFramePoints, turn, type OverviewFrame } from './map-math';
+import { farJump, fitBounds, glideMs, overviewFrame, pinFrame, routeFramePoints, turn, type OverviewFrame } from './map-math';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { mapReadyMs } from './runtime-config';
 import { fill, maxScale, useCopy } from './ui';
@@ -357,7 +357,7 @@ export default function RouteMap(props: RouteMapProps) {
 }
 
 /** Fixed centre pin over a draggable Google map; reports the centre when the map stops moving. */
-export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 320 }: PinMapProps) {
+export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 320, insets }: PinMapProps) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c } = useCopy();
@@ -416,10 +416,13 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
     if (Math.abs(p.lat() - center.latitude) + Math.abs(p.lng() - center.longitude) > 0.000001)
       map.setCenter({ lat: center.latitude, lng: center.longitude });
   }, [center.latitude, center.longitude]);
+  // The map's centre is the pin: its frame is centred on what the top bar and the panel leave visible.
   return <View style={{ height, width: '100%' }}>
-    <View ref={host} style={StyleSheet.absoluteFill} />
-    <View pointerEvents="none" style={[styles.pin, failed && { opacity: 0 }]}>
-      <Ionicons name="location-sharp" size={44} color={palette.clay} />
+    <View style={pinFrame(insets)}>
+      <View ref={host} style={StyleSheet.absoluteFill} />
+      <View pointerEvents="none" style={[styles.pin, failed && { opacity: 0 }]}>
+        <Ionicons name="location-sharp" size={44} color={palette.clay} />
+      </View>
     </View>
     {failed && <View style={[StyleSheet.absoluteFill, styles.failure]}>
       <Pressable onPress={() => { setReady(false); setFailed(false); setAttempt(n => n + 1); }} accessibilityRole="button" style={styles.retry}>

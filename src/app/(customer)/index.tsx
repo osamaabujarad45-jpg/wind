@@ -12,6 +12,9 @@ import { openProfiles, ProfileDot, profilesLabel, useProfileUpdates } from '../.
 import { bookingService, lastShopAddress, personalServices, rememberHomeDestination, type PersonalService } from '../../personal-services';
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
 import { SceneMap } from '../../scene-map';
+import { mapHostActive } from '../../map-host-state';
+import type { MapPlaceTap } from '../../map-bridge';
+import { PlaceSheet } from '../../place-sheet';
 import { ServiceIcon, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from '../../place-detail';
 import { useSession } from '../../session';
@@ -116,7 +119,8 @@ export default function Home() {
   const [topBar, setTopBar] = useState(0);
   const side = useSideSheet();
   const [focused, setFocused] = useState(true);
-  useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
+  const [place, setPlace] = useState<MapPlaceTap | null>(null); // P-Place: a place tapped on the map
+  useFocusEffect(useCallback(() => { setFocused(true); return () => { setFocused(false); setPlace(null); }; }, []));
   const lastCity = orders[0]?.pickupCity;
   const camera = here ? { latitude: here.latitude, longitude: here.longitude } : lastCity ? { latitude: city(lastCity).latitude, longitude: city(lastCity).longitude } : { latitude: 31.95, longitude: 35.05 };
   const nearbyAt = here && enabled.includes('ride') && focused ? `${here.latitude.toFixed(3)},${here.longitude.toFixed(3)}` : null;
@@ -169,8 +173,8 @@ export default function Home() {
       <Ionicons name={rtl ? 'arrow-back' : 'arrow-forward'} size={iconSize.lg} color={palette.lime} />
     </Press>
     : <Txt variant="label">{c.serviceUnavailable}</Txt>;
-  return <View style={{ flex: 1, backgroundColor: palette.paper }}>
-    {focused && <SceneMap fill mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
+  return <View style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
+    {focused && <SceneMap fill shared tilt onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">
@@ -197,7 +201,9 @@ export default function Home() {
     {!!locationNote && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 66 : 98) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
-    <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
+    {place ? <PlaceSheet place={place} here={here} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
+      onClose={() => setPlace(null)} onPeek={setPeek} />
+    : <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
       header={<View style={{ paddingBottom: 4 }}>
         {strips.length > 0 && <View style={styles.strips}>{strips.map(order => <LiveOrderStrip key={order.id} order={order} />)}</View>}
@@ -237,7 +243,7 @@ export default function Home() {
         </View>)}
         {(nearbyPlaces.data?.hits.length ?? 0) > 0 && <Txt variant="micro">{c.mapCredit}</Txt>}
       </>}
-    </MapSheet>
+    </MapSheet>}
   </View>;
 }
 

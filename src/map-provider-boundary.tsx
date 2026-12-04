@@ -9,6 +9,12 @@ import { maxScale, useCopy } from './ui';
 import { useTheme } from './theme-context';
 import { face } from './theme';
 
+/** Which renderer a map on this platform draws with now ('google', 'maplibre', 'apple', or null once every attempt failed). */
+export function useMapRenderer(platform: string, forceBaseline?: boolean) {
+  const [mode] = useMapMode();
+  return effectiveMapProvider(platform, Constants.expoConfig?.extra?.googleMaps, mode, forceBaseline).renderer;
+}
+
 /** One owner for provider attempts: each attempt mounts the Google or the platform's baseline map fresh, and
  * renderers never retry or revive a failed policy attempt. Pass route or pin; google/baseline draw that kind. */
 export function MapProviderBoundary({ platform, route, pin, google: Google, baseline: Baseline }: {
@@ -40,8 +46,10 @@ export function MapProviderBoundary({ platform, route, pin, google: Google, base
   const { c } = useCopy();
   if (choice.renderer) {
     const Map = (choice.renderer === 'google' ? Google : Baseline) as ComponentType<RouteMapProps & PinMapProps>;
-    if (route) return <Map key={`${route.pickup.latitude},${route.pickup.longitude},${route.dropoff.latitude},${route.dropoff.longitude}:${attemptKey}`}
-      {...route as RouteMapProps & PinMapProps} onFail={fail} />;
+    // The baseline page takes new stops in place (a destination edit never reboots MapLibre). The Google web renderer
+    // places its stop markers once per map, so it alone starts again for new stops.
+    const stops = route && choice.renderer === 'google' ? `${route.pickup.latitude},${route.pickup.longitude},${route.dropoff.latitude},${route.dropoff.longitude}:` : '';
+    if (route) return <Map key={`${stops}${attemptKey}`} {...route as RouteMapProps & PinMapProps} onFail={fail} />;
     if (pin) return <Map key={attemptKey} {...pin as RouteMapProps & PinMapProps} onFail={fail}
       onReady={() => { if (current()) callbacks.current?.onReady?.(); }}
       onGesture={() => { if (current()) callbacks.current?.onGesture?.(); }}

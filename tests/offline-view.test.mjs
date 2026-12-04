@@ -18,6 +18,7 @@ const modules = {
   'expo-status-bar': {}, 'expo-splash-screen': { preventAutoHideAsync() {} }, 'expo-font': { loadAsync: async () => {} },
   '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../driver-work': {}, '../session': { useSession: () => session }, '../api': {}, '../api-client': {},
   '../native-push': { syncNativePushNavigation: ready => { navigationReady = ready; } },
+  '../map-host': { MapHostProvider: 'MapHostProvider', mapHostSupported: () => false },
   '../model': model, '../parts': { useFormat: () => ({ time: () => 'saved-time' }) }, '../copy': copy, '../ui': ui, ...themeModules('../'),
 };
 const source = ts.transpileModule(readFileSync(new URL('../src/app/_layout.tsx', import.meta.url), 'utf8'),

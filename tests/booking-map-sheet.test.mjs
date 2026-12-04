@@ -55,6 +55,8 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }) {
     ...themeModules('./'),
     './ui': { useCopy: () => ({ c: copy, rtl: state.rtl, language: state.language }) },
     './map-page': { MAP_GROUND: 'ground', MapPage: 'MapPage' },
+    './map-host-state': { currentMapHost: () => null }, // no persistent host: the screen boots its own page
+    'expo-router': { useIsFocused: () => true },
     './route-preview': { default: 'RoutePreview' },
   };
   const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
@@ -155,24 +157,24 @@ check('Arabic landscape sheet is on the reading end and expanded body remains us
 check('map Retry is 48dp and translates into the inset-visible map region', () => {
   const view = renderer('scene-map.tsx');
   const props = { mode: 'route', fill: true, insets: { top: 80, bottom: 220, right: 340 } };
-  let tree = view.render(view.exports.SceneMap, props);
+  let tree = view.render(view.exports.SceneMapView, props);
   find(tree, node => node.type === 'MapPage').props.onFail();
-  tree = view.render(view.exports.SceneMap, props);
+  tree = view.render(view.exports.SceneMapView, props);
   const retry = find(tree, node => node.type === 'Pressable');
   const style = flatten(retry.props.style);
   assert.equal(style.minHeight, 48);
   assert.equal(style.minWidth, 48);
   assert.deepEqual(style.transform, [{ translateX: -170 }, { translateY: -70 }], 'top/bottom/right booking overlays cannot cover Retry');
   retry.props.onPress();
-  tree = view.render(view.exports.SceneMap, props);
-  assert.equal(find(tree, node => node.type === 'MapPage').key, 'en:day:1', 'Retry advances only the map attempt generation');
+  tree = view.render(view.exports.SceneMapView, props);
+  assert.equal(find(tree, node => node.type === 'MapPage').key, 'en:1', 'Retry advances only the map attempt generation');
 
   view.state.rtl = true; view.state.language = 'ar';
   const arabic = { ...props, insets: { top: 80, bottom: 0, left: 340 } };
-  tree = view.render(view.exports.SceneMap, arabic);
-  assert.equal(find(tree, node => node.type === 'MapPage').key, 'ar:day:1', 'language remains part of the map generation');
+  tree = view.render(view.exports.SceneMapView, arabic);
+  assert.equal(find(tree, node => node.type === 'MapPage').key, 'ar:1', 'language remains part of the map generation');
   find(tree, node => node.type === 'MapPage').props.onFail();
-  tree = view.render(view.exports.SceneMap, arabic);
+  tree = view.render(view.exports.SceneMapView, arabic);
   assert.deepEqual(flatten(find(tree, node => node.type === 'Pressable').props.style).transform, [{ translateX: 170 }, { translateY: 40 }], 'a left-side Arabic sheet leaves Retry on its right');
 });
 

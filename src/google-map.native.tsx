@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
-import { fitBounds, overviewFrame, routeFramePoints, type OverviewFrame } from './map-math';
+import { fitBounds, overviewFrame, pinFrame, routeFramePoints, type OverviewFrame } from './map-math';
 import { useReducedMotion } from './motion';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { mapReadyMs } from './runtime-config';
@@ -116,7 +116,7 @@ export default function RouteMap(props: RouteMapProps) {
 }
 
 /** Fixed centre pin over a draggable Google map; reports the centre when the map stops moving. */
-export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 320 }: PinMapProps) {
+export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 320, insets }: PinMapProps) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c } = useCopy();
@@ -151,7 +151,8 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
       <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text>
     </Pressable>
   </View>;
-  return <View style={{ height, width: '100%' }}>
+  // The map's centre is the pin: its frame is centred on what the top bar and the panel leave visible.
+  return <View style={{ height, width: '100%' }}><View style={pinFrame(insets)}>
     <MapView key={attempt} ref={view} style={StyleSheet.absoluteFill} provider={PROVIDER_GOOGLE}
       accessibilityLabel={c.pinHint}
       initialRegion={{ ...center, latitudeDelta: 0.01, longitudeDelta: 0.01 }}
@@ -166,7 +167,7 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
     <View pointerEvents="none" style={{ position: 'absolute', left: '50%', top: '50%', marginLeft: -22, marginTop: -42 }}>
       <Ionicons name="location-sharp" size={44} color={palette.clay} />
     </View>
-  </View>;
+  </View></View>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({

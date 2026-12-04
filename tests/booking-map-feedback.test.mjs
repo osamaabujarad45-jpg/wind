@@ -123,7 +123,7 @@ assert.ok(page.includes(`'sha256-${createHash('sha256').update(inline).digest('b
 {
   const drawPinFn = segment('function drawPin()', 'drawPin();');
   const pinEl = { dataset: {}, innerHTML: '' };
-  const pinCtx = { state: { pinKind: 'pickup' }, pinEl, NIGHT: false, M: { ring: '#12342A' }, C: { clay: '#CB6845' } };
+  const pinCtx = { state: { pinKind: 'pickup' }, pinEl, night: false, M: { ring: '#12342A' }, C: { clay: '#CB6845' } };
   runInNewContext(`${drawPinFn} globalThis.drawPin = drawPin;`, pinCtx);
   pinCtx.drawPin();
   assert.equal(pinEl.dataset.pinKind, 'pickup');
