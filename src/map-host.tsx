@@ -8,9 +8,12 @@ import { registerMapHost, type MapHost } from './map-host-state';
 import { SceneMapView, type SceneMapProps } from './scene-map';
 import { useTheme } from './theme-context';
 
-/** Android only for now: its native touch dispatch passes a touch on a transparent screen through to the page below.
- * iOS and the web hit-test the covering screen instead, so they keep one map per screen until that is solved there. */
-export const mapHostSupported = () => Platform.OS === 'android';
+/** Off everywhere for now, so each screen boots its own map. No platform passes a touch on a transparent screen through to
+ * a page below: on Android every full-screen React view above the host (react-native-screens' ScreenContentWrapper, which
+ * takes no pointerEvents prop, and the screen's own root) claims the touch in onTouchEvent, so the map could not be dragged
+ * (A53, 4 Dec). iOS and the web hit-test the covering screen too. Turn a platform on only after a device drag reaches the page. */
+const HOST_PLATFORMS: readonly string[] = [];
+export const mapHostSupported = () => HOST_PLATFORMS.includes(Platform.OS);
 /** A screen hands the page over in the same navigation; the page waits this long for the next claim before hiding. */
 export const HANDOVER_MS = 600;
 /** Unclaimed this long (the customer is in Orders, Account, Shop…), the page is freed; the next map screen boots one. */
@@ -60,8 +63,7 @@ function hostStore(setClaim: (claim: Claim | null) => void, setShown: (shown: bo
   return store;
 }
 
-export function MapHostProvider({ children }: { children: ReactNode }) {
-  const enabled = mapHostSupported();
+export function MapHostProvider({ children, enabled = mapHostSupported() }: { children: ReactNode; enabled?: boolean }) {
   const { palette } = useTheme();
   const [claim, setClaim] = useState<Claim | null>(null);
   const [shown, setShown] = useState(false);
