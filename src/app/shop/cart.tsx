@@ -28,7 +28,7 @@ export default function ShopCart() {
   const { c, err, language, money } = useCopy();
   const { me } = useSession();
   const { changes, destinationOrder } = useLocalSearchParams<{ changes?: string; destinationOrder?: string }>();
-  const cart = useCart();
+  const cart = useCart(me?.user.id ?? null);
   const accountId = me?.user.role === 'customer' ? me.user.id : null;
   const [shortcut] = useState(() => {
     const address = accountId !== null && destinationOrder ? readHomeDestination(accountId, `shop:${destinationOrder}`) : null;

@@ -7,6 +7,7 @@ import { apiSessionCredential, apiSessionRevision, configureApiModeRevision, ser
 import { configureRecoveryActor, savedOfflineSummary } from './offline-recovery';
 import { acknowledgeRecoveryWake, pendingRecoveryWake, recoveryStorage } from './recovery-storage';
 import { outboxKey } from './chat-outbox';
+import { clearShopCartForSignOut, setShopCartUser } from './shop-cart';
 import { deadlineWake } from './deadline-wake';
 import { createDeadlineReconciler } from './deadline-recovery';
 import { copy } from './copy';
@@ -115,6 +116,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     lastMe.current = null;
     lastRuntimeJson.current = null;
     meRef.current = null;
+    signedInUser.current = null;
+    setShopCartUser(null);
     appliedAccountSeq.current = ++accountReadSeq.current;
     setLocationCleanupRequired(locationStopPending.current);
     accountLoaded.current = false;
@@ -124,6 +127,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const forget = useCallback(async (revoke = false) => {
     const endedCredential = apiSessionCredential();
+    const endedUser = signedInUser.current;
     invalidateApiSessionActions();
     const revision = apiSessionRevision();
     const current = () => revision === apiSessionRevision() && endedCredential === apiSessionCredential();
@@ -149,8 +153,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!removed) return;
     // Only now: until the token is gone this session is still open, and a failed sign-out must leave its records readable.
     if (endedCredential) await recoveryStorage.clear(endedCredential).catch(() => {});
-    // Choosing to sign out also removes this account's unsent chat texts from the device (a forced sign-out keeps them).
-    if (revoke && signedInUser.current) await storage.set(outboxKey(signedInUser.current), null).catch(() => {});
+    if (!current()) return;
+    // Choosing to sign out also removes this account's unsent chat texts and shop cart from the device (a forced sign-out keeps them).
+    if (revoke && endedUser) await storage.set(outboxKey(endedUser), null).catch(() => {});
+    if (!current()) return;
+    if (revoke && endedUser) await clearShopCartForSignOut(endedUser).catch(() => {});
     if (!current()) return;
     if (revoke && endedCredential) void api('/auth/logout', {}).catch(() => {});
     endLocally();
@@ -210,6 +217,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (readSeq !== undefined && readSeq > appliedAccountSeq.current) appliedAccountSeq.current = readSeq;
     configureApiModeRevision(data.accountProfile?.revision);
     configureRecoveryActor(data.user);
+    signedInUser.current = data.user.id;
+    setShopCartUser(data.user.id);
     const serialized = JSON.stringify(data);
     if (meRef.current === null || lastMe.current?.credential !== credential || lastMe.current.json !== serialized) {
       lastMe.current = { credential, json: serialized };
@@ -367,6 +376,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       lastMe.current = null;
       lastRuntimeJson.current = null;
       meRef.current = null;
+      signedInUser.current = null;
+      setShopCartUser(null);
       appliedAccountSeq.current = ++accountReadSeq.current;
       setLocationCleanupRequired(false);
       setMe(null); setOffline(false); setOfflineSummary(null);

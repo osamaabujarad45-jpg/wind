@@ -4,6 +4,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
 import { isolate, type Merchant, type MerchantItem } from '../../model';
+import { useSession } from '../../session';
 import { cartGoods, clearCart, otherShop, qtyOf, setQuantity, useCart } from '../../shop-cart';
 import { QtyControl, todayHours } from '../../shop-ui';
 import { View } from 'react-native';
@@ -43,8 +44,9 @@ export default function ShopStore() {
   const { palette } = useTheme();
   const { id, destinationOrder } = useLocalSearchParams<{ id: string; destinationOrder?: string }>();
   const { c, err, language, money } = useCopy();
+  const { me } = useSession();
   const { data, error, reload } = useApi<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${Number(id)}`, 60_000);
-  const cart = useCart();
+  const cart = useCart(me?.user.id ?? null);
 
   const groupedSections = useMemo(() => {
     const items = data?.items;
@@ -84,7 +86,6 @@ export default function ShopStore() {
       setQuantity(shopInfo, item, qty);
     }
   }, []);
-
   if (!data) return <Screen><Header title={c.shop} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
   const m = data.merchant;
   const mine = cart?.merchantId === m.id ? cart : null;
