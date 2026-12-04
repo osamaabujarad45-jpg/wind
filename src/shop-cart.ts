@@ -8,7 +8,7 @@ export type CartLine = { itemId: number; nameAr: string; nameEn: string; unitAgo
 export type Cart = { merchantId: number; merchantName: string; city: CityId; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
   lines: CartLine[] };
 
-// Builds before the per-account cart (PR #147; APK vc64 and older) kept one basket for the whole device under this key, with
+// Builds before the per-account cart (APK vc64 and older) kept one basket for the whole device under this key, with
 // no account on it. It is never read: the next account to open Shop may not be the one that filled it (a shared phone, a
 // forced sign-out, a sign-out on an older build), so it is deleted instead.
 const LEGACY_KEY = 'wind.shopCart.v1';
