@@ -1,5 +1,6 @@
 // One shop's catalogue (DLV-01). Weighed items say "estimate" and step by 250 g; counted ones by one. Adding from a second
 // shop asks before the cart is cleared (DLV-02).
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
 import { isolate, type Merchant, type MerchantItem } from '../../model';
@@ -10,20 +11,82 @@ import { Badge, Button, confirm, Empty, ErrorText, fill, Header, IconButton, Loa
 import { useTheme } from '../../theme-context';
 import { face } from '../../theme';
 
+type CatalogueItemRowProps = {
+  item: MerchantItem;
+  qty: number;
+  merchantOpen: boolean;
+  name: string;
+  priceText: string;
+  addLabel: string;
+  inkColor: string;
+  lineColor: string;
+  onChange: (item: MerchantItem, qty: number) => void;
+};
+
+const CatalogueItemRow = memo(function CatalogueItemRow({
+  item, qty, merchantOpen, name, priceText, addLabel, inkColor, lineColor, onChange,
+}: CatalogueItemRowProps) {
+  const onAdd = useCallback(() => onChange(item, 1000), [onChange, item]);
+  const onQtyChange = useCallback((q: number) => onChange(item, q), [onChange, item]);
+  return <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: 1, borderTopColor: lineColor }}>
+    <View style={{ flexGrow: 1, flexBasis: 120, minWidth: 0 }}>
+      <Txt style={{ color: inkColor, fontFamily: face.medium }}>{isolate(name)}</Txt>
+      <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{priceText}</Txt>
+    </View>
+    {qty === 0
+      ? <IconButton icon="add" tone="card" edge disabled={!merchantOpen} label={addLabel} onPress={onAdd} />
+      : <QtyControl item={item} qtyMilli={qty} name={name} onChange={onQtyChange} />}
+  </Row>;
+});
+
 export default function ShopStore() {
   const { palette } = useTheme();
   const { id, destinationOrder } = useLocalSearchParams<{ id: string; destinationOrder?: string }>();
   const { c, err, language, money } = useCopy();
   const { data, error, reload } = useApi<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${Number(id)}`, 60_000);
   const cart = useCart();
+
+  const groupedSections = useMemo(() => {
+    const items = data?.items;
+    if (!items?.length) return [] as { section: string; items: MerchantItem[] }[];
+    const bySection = new Map<string, MerchantItem[]>();
+    for (const item of items) {
+      const list = bySection.get(item.section);
+      if (list) list.push(item);
+      else bySection.set(item.section, [item]);
+    }
+    return Array.from(bySection, ([section, sectionItems]) => ({ section, items: sectionItems }));
+  }, [data?.items]);
+
+  const latest = useRef({ merchant: data?.merchant, cart, c });
+  useLayoutEffect(() => { latest.current = { merchant: data?.merchant, cart, c }; }, [data?.merchant, cart, c]);
+
+  const change = useCallback((item: MerchantItem, qty: number) => {
+    const { merchant: m, cart: currentCart, c: copyNow } = latest.current;
+    if (!m) return;
+    const shopInfo = {
+      merchantId: m.id, merchantName: m.name, city: m.city,
+      minOrderAgorot: m.minOrderAgorot, deliveryFeeAgorot: m.deliveryFeeAgorot, serviceFeeAgorot: m.serviceFeeAgorot,
+    };
+    if (otherShop(m.id)) {
+      if (currentCart) {
+        confirm(
+          fill(copyNow.shopClearCart, { shop: isolate(currentCart.merchantName) }),
+          () => { clearCart(); setQuantity(shopInfo, item, qty); },
+          copyNow.shopClearYes,
+          copyNow.cancel,
+        );
+      } else {
+        clearCart();
+        setQuantity(shopInfo, item, qty);
+      }
+    } else {
+      setQuantity(shopInfo, item, qty);
+    }
+  }, []);
+
   if (!data) return <Screen><Header title={c.shop} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
   const m = data.merchant;
-  const shopInfo = { merchantId: m.id, merchantName: m.name, city: m.city, minOrderAgorot: m.minOrderAgorot, deliveryFeeAgorot: m.deliveryFeeAgorot, serviceFeeAgorot: m.serviceFeeAgorot };
-  const change = (item: MerchantItem, qty: number) => {
-    if (otherShop(m.id)) confirm(fill(c.shopClearCart, { shop: isolate(cart!.merchantName) }), () => { clearCart(); setQuantity(shopInfo, item, qty); }, c.shopClearYes, c.cancel);
-    else setQuantity(shopInfo, item, qty);
-  };
-  const sections = [...new Set(data.items.map(i => i.section))];
   const mine = cart?.merchantId === m.id ? cart : null;
   const total = money(cartGoods(mine) / 100);
   const hours = todayHours(m, c);
@@ -44,22 +107,24 @@ export default function ShopStore() {
     </View>
     {error && <ErrorText>{err(error)}</ErrorText>}
     {!data.items.length && <Empty icon="basket-outline" title={c.shopNoItems} />}
-    {sections.map(section => <View key={section} style={{ marginBottom: 20 }}>
+    {groupedSections.map(({ section, items }) => <View key={section} style={{ marginBottom: 20 }}>
       <Section title={isolate(section)} />
-      {data.items.filter(i => i.section === section).map(item => {
+      {items.map(item => {
         const qty = qtyOf(mine, item.id);
         const name = language === 'ar' ? item.nameAr : item.nameEn;
-        return <Row key={item.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: 1, borderTopColor: palette.line }}>
-          <View style={{ flexGrow: 1, flexBasis: 120, minWidth: 0 }}>
-            <Txt style={{ color: palette.ink, fontFamily: face.medium }}>{isolate(name)}</Txt>
-            <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>
-              {item.byWeight ? `${fill(c.shopPerKg, { r: money(item.priceAgorot / 100) })} ${c.shopEstimateShort}` : money(item.priceAgorot / 100)}
-            </Txt>
-          </View>
-          {qty === 0
-            ? <IconButton icon="add" tone="card" edge disabled={!m.open} label={fill(c.shopAddItem, { item: name })} onPress={() => change(item, 1000)} />
-            : <QtyControl item={item} qtyMilli={qty} name={name} onChange={q => change(item, q)} />}
-        </Row>;
+        const priceText = item.byWeight ? `${fill(c.shopPerKg, { r: money(item.priceAgorot / 100) })} ${c.shopEstimateShort}` : money(item.priceAgorot / 100);
+        return <CatalogueItemRow
+          key={item.id}
+          item={item}
+          qty={qty}
+          merchantOpen={m.open}
+          name={name}
+          priceText={priceText}
+          addLabel={fill(c.shopAddItem, { item: name })}
+          inkColor={palette.ink}
+          lineColor={palette.line}
+          onChange={change}
+        />;
       })}
     </View>)}
   </Screen>;

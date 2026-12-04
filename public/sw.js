@@ -29,7 +29,46 @@ const code = id => `W-${String(id).padStart(5, '0')}`;
 const sameOrigin = value => {
   try { const url = new URL(String(value), self.location.origin); return url.origin === self.location.origin ? url.href : '/'; } catch { return '/'; }
 };
-self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+const STATIC_CACHE = 'wind-static-v1';
+const isImmutableAsset = request => {
+  if (!request || request.method !== 'GET') return false;
+  if (request.mode === 'navigate' || request.destination === 'document') return false;
+  let url;
+  try { url = new URL(request.url); } catch { return false; }
+  if (url.origin !== self.location.origin) return false;
+  const path = url.pathname;
+  if (path === '/' || path === '/sw.js' || path === '/manifest.webmanifest' || path === '/api' || path.startsWith('/api/') || path.endsWith('.html') || path.endsWith('.htm')) return false;
+  return path.startsWith('/vendor/maplibre-') || path === '/vendor/mapbox-gl-rtl-text.js' || path.startsWith('/_expo/static/');
+};
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    (typeof caches === 'undefined' ? Promise.resolve() : caches.keys().then(keys =>
+      Promise.all(keys.filter(key => key !== STATIC_CACHE).map(key => caches.delete(key)))
+    ).catch(() => {})).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', event => {
+  if (typeof caches === 'undefined' || !isImmutableAsset(event.request)) return;
+  event.respondWith(
+    caches.open(STATIC_CACHE).then(cache =>
+      cache.match(event.request).then(cached => {
+        if (cached) return cached;
+        return fetch(event.request).then(response => {
+          if (response && response.ok && response.status === 200 && response.type === 'basic') {
+            const contentType = (response.headers?.get('content-type') || '').toLowerCase();
+            if (!contentType.includes('text/html')) {
+              const write = cache.put(event.request, response.clone()).catch(() => {});
+              if (typeof event.waitUntil === 'function') event.waitUntil(write);
+            }
+          }
+          return response;
+        });
+      })
+    ).catch(() => fetch(event.request))
+  );
+});
 
 self.addEventListener('push', event => {
   let data = {};

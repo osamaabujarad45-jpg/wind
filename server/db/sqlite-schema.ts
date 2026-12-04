@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE INDEX IF NOT EXISTS orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS orders_customer ON orders(customer_id);
 CREATE INDEX IF NOT EXISTS orders_driver ON orders(driver_id);
+CREATE INDEX IF NOT EXISTS idx_orders_customer_status_id ON orders(customer_id, status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_driver_status_id ON orders(driver_id, status, id DESC);
 CREATE TABLE IF NOT EXISTS driver_locations (
   driver_id INTEGER PRIMARY KEY REFERENCES users(id), lat REAL NOT NULL, lng REAL NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS subscriptions (
