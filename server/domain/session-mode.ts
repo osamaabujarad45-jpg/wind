@@ -51,8 +51,16 @@ export async function captainOnline(db: Persistence, userId: number, now = Date.
 type OfflineReason = 'ride_due' | 'idle' | 'launch';
 
 export async function setCaptainOffline(db: Persistence, userId: number, reason: OfflineReason | null = null) {
-  await db.run('UPDATE sessions SET captain_online_at = NULL, captain_offline_reason = ? WHERE user_id = ? AND captain_online_at IS NOT NULL', reason, userId);
-  await db.run('DELETE FROM order_offers WHERE driver_id = ?', userId);
+  const clear = async () => {
+    await db.run('UPDATE sessions SET captain_online_at = NULL, captain_offline_reason = ? WHERE user_id = ? AND captain_online_at IS NOT NULL', reason, userId);
+    await db.run('DELETE FROM order_offers WHERE driver_id = ?', userId);
+  };
+  if (db.inTransaction) return clear();
+  return db.scope(async () => {
+    await db.exec('BEGIN IMMEDIATE');
+    try { await clear(); await db.exec('COMMIT'); }
+    catch (error) { try { if (db.inTransaction) await db.exec('ROLLBACK'); } catch { /* rollback best effort */ } throw error; }
+  });
 }
 
 export async function captainActivity(db: Persistence, userId: number, sessionHash: string, now = Date.now()) {

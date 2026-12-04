@@ -156,7 +156,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
         router.push({ pathname: '/shop/cart', params: r.changes.length ? { changes: r.changes.map(x => `${language === 'ar' ? x.nameAr : x.nameEn}: ${x.kind === 'unavailable' ? c.shopNowUnavailable : money((x.toAgorot ?? 0) / 100)}`).join('\n') } : {} });
       };
       if (!rebuilt.lines.length) { setError(c.shopNoItems); return; }
-      const existing = await currentCart();
+      const existing = await currentCart(order.customerId ?? undefined);
       if (existing) confirm(fill(c.shopReplaceCart, { shop: existing.merchantName }), openCart, c.shopClearYes, c.cancel);
       else openCart();
     } catch (e) { setError(err(e)); }

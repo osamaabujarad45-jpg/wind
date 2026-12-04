@@ -57,6 +57,7 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
     useMemo(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
     useEffect(fn, deps) { const i = cursor++, old = slots[i]; if (!same(old?.deps, deps)) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); },
   };
+  const clearedCartUsers = [], cartScopes = [];
   const modules = {
     react: { ...react, __esModule: true, default: react }, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
     'react-native': { Platform: { OS: platform }, AppState: { addEventListener: () => ({ remove() {} }) } },
@@ -75,6 +76,10 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
     './offline-recovery': { configureRecoveryActor(next) { if (actor && next !== actor) revision++; actor = next; }, savedOfflineSummary: async () => summary },
     './recovery-storage': { recoveryStorage: recovery, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: async () => {} },
     './chat-outbox': chatOutbox,
+    './shop-cart': {
+      clearShopCartForSignOut: async id => { clearedCartUsers.push(id ?? null); },
+      setShopCartUser: id => { cartScopes.push(id); },
+    },
     // A14 wake handling has its own suite (deadline-recovery); here no native wake is ever pending.
     './deadline-wake': { deadlineWake: { clear: async () => {}, subscribe: () => ({ remove() {} }) } },
     './deadline-recovery': { createDeadlineReconciler: () => async () => {} }, './map-failures': { retryMapProviders() {} },
@@ -102,7 +107,8 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
   return {
     render() { cursor = 0; effects = []; const tree = context.exports.SessionProvider({ children: null }); effects.forEach(fn => fn()); return tree.props.value; },
     expire(ms) { for (const [id, timer] of [...timers]) if (timer.delay <= ms) { timers.delete(id); timer.fn(); } },
-    credential: () => credential, stored: key => values.get(key) ?? null, localPushDrops: () => localPushDrops, calls, pushBindings, retiredPush,
+    credential: () => credential, stored: key => values.get(key) ?? null, setStored: (key, value) => values.set(key, value), localPushDrops: () => localPushDrops, calls, pushBindings, retiredPush,
+    clearedCartUsers, cartScopes,
     recoveryRecords: () => [...values.keys()].filter(key => key.startsWith('wind.recovery.v1.') && !key.endsWith('.index')),
     failRead(key) { failedRead = key; },
     failWrite(key) { failedWrite = key; },
@@ -468,11 +474,15 @@ for (const platform of ['android', 'web']) {
   await pending.entered;
   await h.replaceInOtherTab('new-token'); await settle();
   await h.seed('command', { order: 'replacement' }, true);
+  h.setStored(chatOutbox.outboxKey(next.user.id), 'keep-next-outbox');
   pending.resolve(); await logout; await settle();
   assert.equal(h.credential(), 'new-token');
   assert.equal(h.stored('token'), 'new-token');
   assert.equal(h.render().me.user.id, next.user.id);
   assert.equal((await h.read('command')).order, 'replacement', 'a delayed old cache deletion cannot delete the replacement cache');
+  assert.deepEqual(h.clearedCartUsers, [], 'cross-tab replacement during signOut never clears the replacement account shop cart');
+  assert.equal(h.cartScopes.at(-1), next.user.id, 'cross-tab replacement keeps the replacement account shop cart scope');
+  assert.equal(h.stored(chatOutbox.outboxKey(next.user.id)), 'keep-next-outbox', 'cross-tab replacement never deletes the replacement account chat outbox');
   assert.equal(h.calls.some(call => call.path === '/auth/logout'), false);
   h.close();
 }
@@ -696,4 +706,40 @@ console.log('Session recovery: failed removal keeps the recovery record, 401 alw
   bindError = new ApiError('network');
   await assert.rejects(refreshPush('en'), /network/);
   assert.deepEqual(unsubscribed, ['fourth'], 'a lost reply keeps the new endpoint after an earlier refusal');
+}
+// P0-6: explicit sign-out clears this account's persisted shop cart by explicit userId; forced 401 expiry only clears in-memory scope.
+{
+  const h = session({ token: 'tok-cart-signout', accounts: { 'tok-cart-signout': { user: { id: 77, role: 'customer' } } } });
+  h.render(); for (let i = 0; i < 6; i++) await flush();
+  const state = h.render();
+  assert.equal(state.me?.user.id, 77);
+  await state.signOut();
+  assert.deepEqual(h.clearedCartUsers, [77], 'explicit signOut clears persisted shop cart for the signed-out userId');
+  assert.equal(h.cartScopes.at(-1), null, 'signOut resets in-memory shop cart scope to null');
+  h.close();
+}
+{
+  const h = session({ token: 'tok-cart-expired', accounts: { 'tok-cart-expired': { user: { id: 88, role: 'customer' } } } });
+  h.render(); for (let i = 0; i < 6; i++) await flush();
+  h.render();
+  h.expireSession();
+  for (let i = 0; i < 6; i++) await flush();
+  assert.deepEqual(h.clearedCartUsers, [], 'forced 401 session expiry keeps persisted shop cart (matching outbox semantics)');
+  assert.equal(h.cartScopes.at(-1), null, 'forced 401 expiry clears in-memory shop cart scope');
+  // Calling explicit signOut after a forced 401 must NOT bleed stale signedInUser=88 to delete User 88's cart.
+  await h.render().signOut();
+  assert.deepEqual(h.clearedCartUsers, [], 'endLocally cleared signedInUser so a subsequent signOut never deletes the prior account cart');
+  h.close();
+}
+{
+  // Web cross-tab StorageEvent sign-out / account switch must clear in-memory cart scope and signedInUser.
+  const h = session({ platform: 'web', token: 'tok-tab-a', accounts: { 'tok-tab-a': { user: { id: 91, role: 'customer' } } } });
+  h.render(); for (let i = 0; i < 6; i++) await flush();
+  assert.equal(h.cartScopes.at(-1), 91, 'receiveAccount scopes shop cart synchronously to signed-in userId');
+  await h.replaceInOtherTab(null, true);
+  for (let i = 0; i < 6; i++) await flush();
+  assert.equal(h.cartScopes.at(-1), null, 'cross-tab StorageEvent sign-out resets shop cart scope');
+  await h.render().signOut();
+  assert.deepEqual(h.clearedCartUsers, [], 'cross-tab StorageEvent cleared signedInUser so Tab 2 does not clear Tab 1 cart');
+  h.close();
 }

@@ -8,12 +8,61 @@ export type CartLine = { itemId: number; nameAr: string; nameEn: string; unitAgo
 export type Cart = { merchantId: number; merchantName: string; city: CityId; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
   lines: CartLine[] };
 
-const KEY = 'wind.shopCart.v1';
+const LEGACY_KEY = 'wind.shopCart.v1';
+type CartScope = 'legacy' | 'signed_out' | number;
+let scope: CartScope = 'legacy';
+let scopeVersion = 0;
+let mutationSeq = 0;
 let cart: Cart | null = null;
 let loadPromise: Promise<void> | undefined;
 let writes: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const emit = () => { for (const l of listeners) l(); };
+
+const validUserId = (userId: unknown): number | null =>
+  typeof userId === 'number' && Number.isSafeInteger(userId) && userId > 0 ? userId : null;
+export const shopCartKey = (userId?: number | null) => {
+  const id = validUserId(userId);
+  return id !== null ? `wind.shopCart.v2.${id}` : LEGACY_KEY;
+};
+const activeKey = (current: CartScope) => current === 'signed_out' ? null : current === 'legacy' ? LEGACY_KEY : shopCartKey(current);
+
+function applyScope(next: CartScope, notifyAsync = false) {
+  if (next === scope) return;
+  scope = next;
+  scopeVersion++;
+  mutationSeq++;
+  cart = null;
+  loadPromise = undefined;
+  if (notifyAsync) queueMicrotask(emit);
+  else emit();
+}
+
+/** Scope shop cart persistence to one signed-in account (or null when signed out) so shared devices never leak carts across accounts. */
+export function setShopCartUser(userId: number | null) {
+  const id = validUserId(userId);
+  applyScope(id === null ? 'signed_out' : id);
+}
+
+/** Clear in-memory and persisted cart state on explicit sign-out so the next account on this device starts clean. */
+export async function clearShopCartForSignOut(userId?: number | null): Promise<void> {
+  const previousKey = activeKey(scope);
+  const explicitId = validUserId(userId);
+  const explicitKey = explicitId !== null ? shopCartKey(explicitId) : null;
+  if (explicitKey) {
+    if (scope === explicitId || scope === 'legacy') applyScope('signed_out');
+  } else {
+    applyScope('signed_out');
+  }
+  const keys = new Set<string>([LEGACY_KEY]);
+  if (explicitKey) keys.add(explicitKey);
+  else if (previousKey) keys.add(previousKey);
+  const write = writes.then(async () => {
+    for (const key of keys) await storage.set(key, null).catch(() => {});
+  });
+  writes = write.catch(() => {});
+  await writes;
+}
 
 const text = (s: unknown) => typeof s === 'string';
 const agorot = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
@@ -28,40 +77,81 @@ export function readCart(raw: unknown): Cart | null {
       && typeof l.byWeight === 'boolean' && Number.isSafeInteger(l.qtyMilli) && l.qtyMilli > 0 && shopPolicies.includes(l.policy)) ? c : null;
 }
 function load() {
+  const current = scope;
+  const version = scopeVersion;
+  const seq = mutationSeq;
+  const key = activeKey(current);
+  if (!key) return Promise.resolve();
   return loadPromise ??= (async () => {
-    try { const saved = readCart(JSON.parse((await storage.get(KEY)) ?? 'null')); if (saved) { cart = saved; emit(); } } catch { /* a damaged copy starts empty */ }
+    try {
+      let saved = readCart(JSON.parse((await storage.get(key)) ?? 'null'));
+      // Safe one-time migration from the pre-scoped key into this signed-in account's key.
+      if (!saved && typeof current === 'number') {
+        const legacy = readCart(JSON.parse((await storage.get(LEGACY_KEY)) ?? 'null'));
+        if (legacy && version === scopeVersion && seq === mutationSeq) {
+          saved = legacy;
+          const migration = writes.then(async () => {
+            await storage.set(key, JSON.stringify(legacy));
+            await storage.set(LEGACY_KEY, null);
+          });
+          writes = migration.catch(() => {});
+        }
+      }
+      if (version === scopeVersion && seq === mutationSeq && saved) { cart = saved; emit(); }
+    } catch { /* a damaged copy starts empty */ }
   })();
 }
 function save(next: Cart | null, required = false) {
+  const current = scope;
+  const version = scopeVersion;
+  const key = activeKey(current);
   const previous = cart;
   const value = next?.lines.length ? next : null;
+  if (!key) {
+    if (cart !== null) { cart = null; emit(); }
+    return Promise.resolve();
+  }
+  mutationSeq++;
   if (!required) { cart = value; emit(); }
-  const write = writes.then(() => storage.set(KEY, value ? JSON.stringify(value) : null, required));
+  const write = writes.then(() => storage.set(key, value ? JSON.stringify(value) : null, required));
   writes = write.catch(() => {});
   if (!required) return writes;
-  return write.then(() => { if (cart === previous) { cart = value; emit(); } });
+  return write.then(() => { if (version === scopeVersion && cart === previous) { cart = value; emit(); } });
 }
 
-export function useCart() {
+export function useCart(userId?: number | null) {
+  if (userId !== undefined) {
+    const id = validUserId(userId);
+    applyScope(id === null ? 'signed_out' : id, true);
+  }
   void load();
   return useSyncExternalStore(cb => { listeners.add(cb); return () => listeners.delete(cb); }, () => cart, () => cart);
 }
 export const cartGoods = (c: Cart | null) => (c?.lines ?? []).reduce((sum, l) => sum + lineAgorot(l.unitAgorot, l.qtyMilli), 0);
 /** Another shop's item: the caller asks before clearing (DLV-02). */
 export const otherShop = (merchantId: number) => !!cart && cart.merchantId !== merchantId;
-export async function currentCart(): Promise<Cart | null> { await load(); return cart; }
+export async function currentCart(userId?: number | null): Promise<Cart | null> {
+  if (userId !== undefined) setShopCartUser(userId);
+  await load();
+  return cart;
+}
 /** What storage holds now, after this tab's queued writes: another tab may have changed the basket since this one loaded it.
  *  ponytail: no cross-tab lock, so a write landing between this read and the clear can still be lost; add a revision if that shows up. */
-export async function storedCart(required = false): Promise<Cart | null> {
+export async function storedCart(required = false, userId?: number | null): Promise<Cart | null> {
+  if (userId !== undefined) setShopCartUser(userId);
+  const version = scopeVersion;
+  const key = activeKey(scope);
+  if (!key) return null;
   await load(); await writes;
+  if (version !== scopeVersion) return cart;
   let stored: Cart | null = null;
-  const raw = await storage.get(KEY, required).catch(error => {
+  const raw = await storage.get(key, required).catch(error => {
     if (required) throw error;
     return null;
   });
   try { stored = readCart(JSON.parse(raw ?? 'null')); } catch { /* damaged: treat as empty */ }
-  if (JSON.stringify(stored) !== JSON.stringify(cart)) { cart = stored; emit(); }
-  return stored;
+  if (version === scopeVersion && JSON.stringify(stored) !== JSON.stringify(cart)) { cart = stored; emit(); }
+  return version === scopeVersion ? stored : cart;
 }
 /** Sets an item's quantity (0 removes it). A weighed item steps by 250 g, a counted one by one. */
 export function setQuantity(shop: Omit<Cart, 'lines'>, item: MerchantItem, qtyMilli: number) {
