@@ -264,7 +264,8 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   calls.length = 0; padding = { top: 60, bottom: 240, left: 0, right: 0 };
   ctx.startPadEase(); calls.length = 0;
   fire('moveend'); moving = true; flush();
-  assert.equal(calls.filter(c => c[0] === 'ease').length, 0, 'no second ease starts inside a running camera move');
+  assert.deepEqual(calls, [['pin', { top: 60, bottom: 240, left: 0, right: 0 }, false]],
+    'the stop only stops the drawn pin: no second ease starts inside a running camera move');
   moving = false; fire('moveend'); flush();
   assert.deepEqual(calls.slice(-2), [['ease', want, 240], ['pin', want, true]], 'the move that interrupted it re-pads when it ends');
   const release = type => (listeners[type] ?? []).forEach(fn => fn({}));
