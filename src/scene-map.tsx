@@ -1,7 +1,10 @@
 // The baseline map (MapLibre + OpenFreeMap, public/map.html) as the screens use it. One SceneMap can change between a plain
 // map, a centre pin and a drawn trip without reloading, so a booking keeps one map from search to request.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useIsFocused } from 'expo-router';
+import type { MapPlaceTap } from './map-bridge';
+import { currentMapHost, type MapHost } from './map-host-state';
 import { MAP_GROUND, MAP_GROUND_NIGHT, MapPage } from './map-page';
 import type { Point } from './model';
 import { useReducedMotion } from './motion';
@@ -26,26 +29,65 @@ export type SceneMapProps = {
   /** Margin kept around framed stops, in points. */
   padding?: number;
   onCenter?: (point: Point) => void; onZoom?: (zoom: number) => void; onGesture?: () => void; onMoving?: () => void; onReady?: () => void; onFail?: () => void;
+  /** A new page is booting (Retry, or a language change): it is not ready until it says so again. */
+  onLoading?: () => void;
+  /** P-Place: a mapped place tapped in browse mode. The map does not move. */
+  onPoi?: (place: MapPlaceTap) => void;
   /** What a failed map shows behind Retry; a plain panel when absent. */
   fallback?: React.ReactNode;
+  /** Offer the 3D/2D control (browse and route; never in pin mode or with reduced motion). */
+  tilt?: boolean;
+  /** FLOWS D7: draw in the one persistent map host (Home, Book and a live order) instead of booting a page for this screen. Full-screen maps only. */
+  shared?: boolean;
+  /** Hidden from assistive tech (a full-screen panel covers it). */
+  inert?: boolean;
+  /** Set by the host: a new screen took the shared page, so its camera crosses again. */
+  scene?: number;
 };
 
+let scenes = 0;
+
 export function SceneMap(props: SceneMapProps) {
+  // The persistent host (src/map-host.tsx) draws a full-screen `shared` map; where there is none (tests, iOS, web) the screen boots its own.
+  const host = props.shared && props.fill ? currentMapHost() : null;
+  if (host) return <HostedScene {...props} host={host} />;
+  return <SceneMapView {...props} />;
+}
+
+/** Claims the host for this screen on every render (its props are the map's state) while the screen is focused, and lets
+ * go when it leaves or another screen is pushed over it (Help, Roads, a place suggestion): a covered screen owns no page. */
+function HostedScene({ host, ...props }: SceneMapProps & { host: MapHost }) {
+  const [id] = useState(() => ++scenes);
+  const focused = useIsFocused();
+  useEffect(() => { if (focused) host.claim(id, props); });
+  useEffect(() => {
+    if (!focused) return undefined;
+    return () => host.release(id);
+  }, [host, id, focused]);
+  return null;
+}
+
+export function SceneMapView(props: SceneMapProps) {
   const theme = useTheme(), { palette } = theme;
   const styles = useStyles();
   const { mode, pinKind, height = 220, fill, center, zoom, pickup, dropoff, driver, road, approach, closed, focus, stale, follow, user, insets, labels, eta, label, cars } = props;
   const { c, language } = useCopy();
   const still = useReducedMotion();
-  const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [drawn, setDrawn] = useState<string | null>(null);
-  // The page reads its theme once, when it mounts: a theme change (sunset, or a new choice in Account) draws it again.
+  // A theme change (sunset, or a new choice in Account) restyles the running page in place; only the language or a Retry boots it again.
   const night = props.night ?? theme.name === 'night', ground = night ? MAP_GROUND_NIGHT : MAP_GROUND;
-  const run = `${language}:${night ? 'night' : 'day'}:${attempt}`;
+  const run = `${language}:${attempt}`;
+  // A failure belongs to the page that failed: a Retry or a new language boots a new page, which loads before it is ready.
+  const [failedRun, setFailedRun] = useState<string | null>(null);
+  const failed = failedRun === run;
+  const loading = useRef(props.onLoading);
+  useEffect(() => { loading.current = props.onLoading; });
+  useEffect(() => { loading.current?.(); }, [run]);
   if (failed) return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     {props.fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
     <View style={[StyleSheet.absoluteFill, styles.cover]}>
-      <Pressable onPress={() => { setFailed(false); setAttempt(n => n + 1); }} accessibilityRole="button" style={[styles.retry, { transform: [
+      <Pressable onPress={() => setAttempt(n => n + 1)} accessibilityRole="button" style={[styles.retry, { transform: [
         { translateX: ((insets?.left ?? 0) - (insets?.right ?? 0)) / 2 },
         { translateY: ((insets?.top ?? 0) - (insets?.bottom ?? 0)) / 2 },
       ] }]}><Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text></Pressable>
@@ -53,22 +95,26 @@ export function SceneMap(props: SceneMapProps) {
   </View>;
   const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null } : null;
   const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
+  const margin = props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))); // markers clear of the edges without zooming a short map out
   const config = { mode, ...(pinKind && { pinKind }), fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
+    tilt: !!props.tilt, buildings: c.map3d, flat: c.map2d,
     // the frame's name on the web, in the reader's language
     accessibleTitle: mode === 'pin' ? c.setOnMap : label ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
-    padding: props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))) }; // markers clear of the edges without zooming a short map out
+    padding: margin };
   const update = { mode, ...(pinKind && { pinKind }), ...(center && { center }), ...(Number.isFinite(zoom) && { zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
-    closed: closed ?? [], focus, stale: !!stale, follow: !!follow, user: dot, ...(insets && { insets }), labels: labels ?? null, eta: eta ?? null, ...(label && { label }),
+    // Cleared fields cross as cleared: the next screen on a shared page never keeps the last one's focus or insets.
+    closed: closed ?? [], focus: focus ?? null, stale: !!stale, follow: !!follow, user: dot, insets: insets ?? { top: 0, bottom: 0 }, labels: labels ?? null, eta: eta ?? null, ...(label && { label }),
     // Always send the collection so a later empty response removes markers from the page.
-    cars: (cars ?? []).map(car => ({ latitude: car.latitude, longitude: car.longitude })) };
+    cars: (cars ?? []).map(car => ({ latitude: car.latitude, longitude: car.longitude })),
+    theme: night ? 'night' as const : 'day' as const, padding: margin, tilt: !!props.tilt, ...(props.scene !== undefined && { scene: props.scene }) };
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     {/* Never a blank box while the page loads over a slow connection. */}
     {drawn !== run && <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: ground }]} pointerEvents="none"
       accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
       <ActivityIndicator color={palette.olive} />
     </View>}
-    <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving}
-      onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailed(true); props.onFail?.(); }} />
+    <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving} onPoi={props.onPoi}
+      onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailedRun(run); props.onFail?.(); }} />
   </View>;
 }
 
@@ -78,14 +124,15 @@ export function BaselineRoute(props: RouteMapProps) {
   const { pickup, dropoff, driver } = props;
   return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
     stale={props.stale} follow={props.follow} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
+    shared={props.shared} tilt={props.tilt}
     label={`${c.routeOnMap}: ${fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} onFail={props.onFail}
     fallback={<RoutePreview {...props} />} />;
 }
 
 /** Fixed centre pin over a draggable map; reports the centre when the map stops moving. */
-export function BaselinePin({ center, onChange, onGesture, onMoving, onFail, onReady, height = 320, fill, insets, user }: PinMapProps) {
+export function BaselinePin({ center, onChange, onGesture, onMoving, onLoading, onFail, onReady, height = 320, fill, insets, user, zoom, onZoom }: PinMapProps) {
   // The sheet offers no pin to confirm until the map says it is ready again.
-  return <SceneMap mode="pin" center={center} height={height} fill={fill} insets={insets} user={user} onCenter={onChange} onGesture={onGesture} onMoving={onMoving} onReady={onReady} onFail={onFail} />;
+  return <SceneMap mode="pin" center={center} zoom={zoom} height={height} fill={fill} insets={insets} user={user} onCenter={onChange} onZoom={onZoom} onGesture={onGesture} onMoving={onMoving} onLoading={onLoading} onReady={onReady} onFail={onFail} />;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({

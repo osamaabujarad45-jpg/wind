@@ -23,12 +23,12 @@ export function webMapPath(apiUrl = API_URL, pageOrigin = typeof window !== 'und
   }
 }
 
-export function MapPage({ config, height, fill, update, onCenter, onZoom, onGesture, onMoving, onFail, onReady }: MapPageProps) {
+export function MapPage({ config, height, fill, update, onCenter, onZoom, onGesture, onMoving, onFail, onReady, onPoi }: MapPageProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [src] = useState(() => `${webMapPath()}#${encodeURIComponent(JSON.stringify({ ...config, colors, readyMs: mapReadyMs() }))}`);
   const { receive, fail } = useMapBridge(update, json => {
     (frame.current?.contentWindow as (Window & { wind?: (update: unknown) => void }) | null)?.wind?.(JSON.parse(json));
-  }, { onCenter, onZoom, onGesture, onMoving, onFail, onReady });
+  }, { onCenter, onZoom, onGesture, onMoving, onFail, onReady, onPoi });
   const handle = useRef(receive);
   useEffect(() => { handle.current = receive; });
   useEffect(() => {

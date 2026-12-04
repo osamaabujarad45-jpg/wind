@@ -28,6 +28,7 @@ import { effectiveRuntime } from '../../runtime-config';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { maneuverDistance, maneuverIcon, maneuverText, nextManeuver } from '../../nav-steps';
 import RouteMap from '../../route-map';
+import { mapHostActive } from '../../map-host-state';
 import { RouteCheckpoints, useRoad } from '../../road';
 import { CustodyChain } from '../../custody';
 import { OfficePanel } from '../../office-ui';
@@ -159,7 +160,8 @@ function OrderDetail({ me }: { me: Me | null }) {
     else if (next === 'at_pickup') localAlert(order!.service === 'ride' ? c.alertArrivedRide : c.alertArrivedTitle, c.alertArrivedBody, `/order/${order!.id}`);
   });
 
-  if (!order || !me) return <Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen>;
+  // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
+  if (!order || !me) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen></View>;
 
   const role = me.user.role;
   const isCustomer = role === 'customer', isDriver = role === 'driver', isAdmin = role === 'admin';
@@ -757,8 +759,8 @@ function OrderDetail({ me }: { me: Me | null }) {
     </View>
   </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
-  if (live) return <View style={{ flex: 1, backgroundColor: palette.paper }}>
-    <RouteMap fill pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
+  if (live) return <View style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
+    <RouteMap fill shared tilt pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
       driver={order.driverLocation} driverTitle={order.driverName} road={road} approach={approach} closed={closed} stale={!!location?.stale}
       insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={44} follow={mine} eta={eta && location && !location.stale ? etaChip(eta) : null}
       stopLabels={{ pickup: order.pickupNote || from[language], dropoff: order.dropoffNote || to[language] }} />
@@ -893,7 +895,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       {body}
     </MapSheet>
   </View>;
-  return <Screen onRefresh={reload} footer={repeat}>
+  return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen onRefresh={reload} footer={repeat}>
     <Header title={orderCode(order.id)} subtitle={`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`} back right={helpButton} />
     {/* on its own line: beside the title, a long status left the order number no room on narrow screens and at large text */}
     {order.status === 'completed' || finding || activeStatuses.includes(order.status) ? null
@@ -901,7 +903,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* completed: the banner below already says it, with the time; a second badge one line above only echoes */}
     {error && <ErrorText>{c.updatesPaused}</ErrorText>}
     {body}
-  </Screen>;
+  </Screen></View>;
 }
 
 // Uber-style safety toolkit: emergency numbers work without Wind's server; a report reaches Wind's safety team.

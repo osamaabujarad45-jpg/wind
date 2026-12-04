@@ -56,7 +56,7 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   assert.doesNotMatch(page, /arrow keys|مفاتيح الأسهم/, 'map canvas label assumes a keyboard');
   assert.match(page, /const canvasLabel = \(\) =>[\s\S]*?!pinning\(\)/, 'canvas label is mode-aware');
   const modeChange = page.slice(page.indexOf('function applyMode()'), page.indexOf("map.once('style.load'"));
-  assert.match(modeChange, /drawnMode = state\.mode;[\s\S]*?canvasLabel\(\);\s*if \(free\(\)\)/, 'both modes refresh the canvas label before their camera updates');
+  assert.match(modeChange, /drawnMode = state\.mode;[\s\S]*?canvasLabel\(\);\s*(?:applyThreeD\(false\);[^\n]*\s*)?if \(free\(\)\)/, 'both modes refresh the canvas label before their camera updates');
   assert.match(page, /baseTileLoaded = window\.windBaseTile = true/, 'capture readiness requires a real basemap tile');
   assert.match(page, /e\.tile\?\.state === 'errored'\) window\.windTileFailed = true/, 'a later tile error invalidates earlier success');
 }

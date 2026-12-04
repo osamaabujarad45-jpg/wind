@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import MapView, { Circle, Marker, Polyline } from 'react-native-maps';
-import { bearing, glider, fitBounds, overviewFrame, routeFramePoints, type OverviewFrame } from './map-math';
+import { bearing, glider, fitBounds, overviewFrame, pinFrame, routeFramePoints, type OverviewFrame } from './map-math';
 import GoogleRouteMap, { PinMap as GooglePinMap } from './google-map.native';
 import { MapProviderBoundary } from './map-provider-boundary';
 import { useReducedMotion } from './motion';
@@ -18,6 +18,8 @@ export type { PinMapProps, RouteMapProps };
 // iOS: Apple Maps is the baseline (no key). When this binary was built with a restricted Google key
 // (extra.googleMaps.ios) and the user selected the Google mode, the shared native Google renderer draws.
 export const canPin = true;
+/** The full-screen pin's +/- buttons: neither Apple nor Google here takes a zoom from the app; pinch zooms. */
+export const usePinZoom = () => false;
 // The live camera: the car is centred at street level (Uber keeps it in the middle, not zoomed in and out).
 const FOLLOW_DELTA = 0.012; // about 1.3 km across the screen
 
@@ -165,7 +167,7 @@ export function PinMap(props: PinMapProps) {
   return <MapProviderBoundary platform="ios" pin={props} google={GooglePinMap} baseline={ApplePin} />;
 }
 
-function ApplePin({ center, onChange, onGesture, onFail, onReady, height = 320 }: PinMapProps) {
+function ApplePin({ center, onChange, onGesture, onFail, onReady, height = 320, insets }: PinMapProps) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c } = useCopy();
@@ -202,7 +204,8 @@ function ApplePin({ center, onChange, onGesture, onFail, onReady, height = 320 }
       <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text>
     </Pressable>
   </View>;
-  return <View style={{ height, width: '100%' }}>
+  // The map's centre is the pin: its frame is centred on what the top bar and the panel leave visible.
+  return <View style={{ height, width: '100%' }}><View style={pinFrame(insets)}>
     <MapView key={attempt} ref={view} style={StyleSheet.absoluteFill} initialRegion={{ ...center, latitudeDelta: 0.01, longitudeDelta: 0.01 }}
       accessibilityLabel={c.pinHint}
       pitchEnabled={false} rotateEnabled={false} // Apple does not report isGesture. A region change under a touch also catches a pinch.
@@ -216,5 +219,5 @@ function ApplePin({ center, onChange, onGesture, onFail, onReady, height = 320 }
     <View pointerEvents="none" style={{ position: 'absolute', left: '50%', top: '50%', marginLeft: -22, marginTop: -42 }}>
       <Ionicons name="location-sharp" size={44} color={palette.clay} />
     </View>
-  </View>;
+  </View></View>;
 }
