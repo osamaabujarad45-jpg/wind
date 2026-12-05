@@ -106,7 +106,7 @@ test('P0-4 SQLite Persistence defaults acquire timeout to 5s while honoring expl
   }
 });
 
-test('P0-6 shop-cart isolates carts by userId, migrates legacy v1 once, and clears on sign-out', async () => {
+test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart, and clears on sign-out', async () => {
   const store = new Map();
   const modules = {
     react: 'export const useSyncExternalStore = (_sub, get) => get();',
@@ -135,15 +135,20 @@ test('P0-6 shop-cart isolates carts by userId, migrates legacy v1 once, and clea
     const item1 = { id: 11, section: 'Main', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 1500, byWeight: false, available: true };
     const item2 = { id: 22, section: 'Main', nameAr: 'جبنة', nameEn: 'Cheese', priceAgorot: 2500, byWeight: false, available: true };
 
-    // Legacy v1 migration happens once for the first signed-in user and is removed so user 2 never sees it.
+    // The device-wide v1 basket of older builds names no account: the first account to open Shop (maybe not the one that
+    // filled it, after a forced or older-build sign-out) never receives it, and it is deleted.
     const legacyCart = { ...shopA, lines: [{ itemId: 11, nameAr: 'خبز', nameEn: 'Bread', unitAgorot: 1500, byWeight: false, qtyMilli: 1000, policy: 'ask_first' }] };
     store.set('wind.shopCart.v1', JSON.stringify(legacyCart));
+    assert.equal(cartMod.useCart(), null, 'before any account is known, the v1 basket is not shown');
     cartMod.setShopCartUser(101);
-    const migrated = await cartMod.currentCart();
-    assert.deepEqual(migrated, legacyCart, 'first signed-in account migrates legacy cart');
+    assert.equal(await cartMod.currentCart(), null, 'the first signed-in account does not receive the unowned v1 basket');
     await cartMod.storedCart();
-    assert.equal(store.has('wind.shopCart.v1'), false, 'legacy unscoped key is removed after migration');
-    assert.ok(store.has(cartMod.shopCartKey(101)), 'migrated cart is stored under user 101 key');
+    assert.equal(store.has('wind.shopCart.v1'), false, 'the v1 key is deleted');
+    assert.equal(store.has(cartMod.shopCartKey(101)), false, 'nothing is copied under user 101');
+    assert.equal(cartMod.shopCartKey(0), null, 'no account, no cart key');
+    cartMod.setQuantity(shopA, item1, 1000);
+    await cartMod.storedCart();
+    assert.ok(store.has(cartMod.shopCartKey(101)), 'user 101 keeps a basket of their own');
 
     // Switching to user 202 never leaks user 101's cart.
     cartMod.setShopCartUser(202);
@@ -163,7 +168,7 @@ test('P0-6 shop-cart isolates carts by userId, migrates legacy v1 once, and clea
     assert.equal(cartMod.useCart(), null);
     assert.equal(store.has(cartMod.shopCartKey(101)), false, 'sign-out removes user 101 stored cart');
     assert.equal(store.has(cartMod.shopCartKey(202)), true, 'sign-out leaves other user storage untouched');
-    // Calling sign-out clear with an explicit userId also clears that user when the active scope is signed_out / legacy.
+    // Calling sign-out clear with an explicit userId also clears that user while the active scope is signed_out.
     await cartMod.clearShopCartForSignOut(202);
     assert.equal(store.has(cartMod.shopCartKey(202)), false, 'explicit userId clears user 202 cart even without opening shop');
     // Explicit userId sign-out must NOT delete another active user's cart if that user already signed in.
@@ -180,13 +185,15 @@ test('P0-6 shop-cart isolates carts by userId, migrates legacy v1 once, and clea
     cartMod.setQuantity(shopA, item1, 1000);
     assert.equal(await cartMod.currentCart(), null);
 
-    // Concurrent save() during async load()/legacy migration must never be clobbered by stale load().
+    // Concurrent save() during an async load() must never be clobbered by the stale read.
     let releaseGet;
     const origGet = store.get.bind(store);
     const slowStore = new Map(store);
-    slowStore.set('wind.shopCart.v1', JSON.stringify(legacyCart));
+    slowStore.set(cartMod.shopCartKey(505), JSON.stringify(legacyCart));
+    let firstRead = true; // only the load's read waits; later reads (storedCart) answer at once
     globalThis.__pilotCartStore = {
-      get: key => key === 'wind.shopCart.v1' ? new Promise(r => { releaseGet = () => r(slowStore.get(key) ?? null); }) : slowStore.get(key) ?? null,
+      get: key => key === cartMod.shopCartKey(505) && firstRead
+        ? (firstRead = false, new Promise(r => { releaseGet = () => r(slowStore.get(key) ?? null); })) : slowStore.get(key) ?? null,
       set: (key, value) => { if (value === null) slowStore.delete(key); else slowStore.set(key, value); },
       delete: key => slowStore.delete(key),
       has: key => slowStore.has(key),
@@ -197,7 +204,8 @@ test('P0-6 shop-cart isolates carts by userId, migrates legacy v1 once, and clea
     cartMod.setQuantity(shopB, item2, 3000);
     releaseGet?.();
     await loading;
-    assert.equal(cartMod.useCart(505)?.merchantId, 2, 'concurrent save wins over stale legacy migration in memory');
+    assert.ok(releaseGet, 'the load really waited on the saved basket');
+    assert.equal(cartMod.useCart(505)?.merchantId, 2, 'concurrent save wins over the stale read in memory');
     await cartMod.storedCart();
     assert.equal(JSON.parse(slowStore.get(cartMod.shopCartKey(505))).merchantId, 2, 'concurrent save wins on disk');
 

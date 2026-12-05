@@ -8,9 +8,13 @@ export type CartLine = { itemId: number; nameAr: string; nameEn: string; unitAgo
 export type Cart = { merchantId: number; merchantName: string; city: CityId; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
   lines: CartLine[] };
 
+// Builds before the per-account cart (APK vc64 and older) kept one basket for the whole device under this key, with
+// no account on it. It is never read: the next account to open Shop may not be the one that filled it (a shared phone, a
+// forced sign-out, a sign-out on an older build), so it is deleted instead.
 const LEGACY_KEY = 'wind.shopCart.v1';
-type CartScope = 'legacy' | 'signed_out' | number;
-let scope: CartScope = 'legacy';
+type CartScope = 'signed_out' | number;
+let scope: CartScope = 'signed_out';
+let legacyDropped = false;
 let scopeVersion = 0;
 let mutationSeq = 0;
 let cart: Cart | null = null;
@@ -23,9 +27,9 @@ const validUserId = (userId: unknown): number | null =>
   typeof userId === 'number' && Number.isSafeInteger(userId) && userId > 0 ? userId : null;
 export const shopCartKey = (userId?: number | null) => {
   const id = validUserId(userId);
-  return id !== null ? `wind.shopCart.v2.${id}` : LEGACY_KEY;
+  return id !== null ? `wind.shopCart.v2.${id}` : null;
 };
-const activeKey = (current: CartScope) => current === 'signed_out' ? null : current === 'legacy' ? LEGACY_KEY : shopCartKey(current);
+const activeKey = (current: CartScope) => current === 'signed_out' ? null : shopCartKey(current);
 
 function applyScope(next: CartScope, notifyAsync = false) {
   if (next === scope) return;
@@ -50,7 +54,7 @@ export async function clearShopCartForSignOut(userId?: number | null): Promise<v
   const explicitId = validUserId(userId);
   const explicitKey = explicitId !== null ? shopCartKey(explicitId) : null;
   if (explicitKey) {
-    if (scope === explicitId || scope === 'legacy') applyScope('signed_out');
+    if (scope === explicitId) applyScope('signed_out');
   } else {
     applyScope('signed_out');
   }
@@ -76,27 +80,23 @@ export function readCart(raw: unknown): Cart | null {
     && c.lines.every(l => !!l && Number.isSafeInteger(l.itemId) && text(l.nameAr) && text(l.nameEn) && agorot(l.unitAgorot)
       && typeof l.byWeight === 'boolean' && Number.isSafeInteger(l.qtyMilli) && l.qtyMilli > 0 && shopPolicies.includes(l.policy)) ? c : null;
 }
+/** Deletes the device-wide basket of older builds once per run, behind any queued write. */
+function dropLegacy() {
+  if (legacyDropped) return;
+  legacyDropped = true;
+  const drop = writes.then(() => storage.set(LEGACY_KEY, null));
+  writes = drop.catch(() => {});
+}
 function load() {
   const current = scope;
   const version = scopeVersion;
   const seq = mutationSeq;
   const key = activeKey(current);
+  dropLegacy();
   if (!key) return Promise.resolve();
   return loadPromise ??= (async () => {
     try {
-      let saved = readCart(JSON.parse((await storage.get(key)) ?? 'null'));
-      // Safe one-time migration from the pre-scoped key into this signed-in account's key.
-      if (!saved && typeof current === 'number') {
-        const legacy = readCart(JSON.parse((await storage.get(LEGACY_KEY)) ?? 'null'));
-        if (legacy && version === scopeVersion && seq === mutationSeq) {
-          saved = legacy;
-          const migration = writes.then(async () => {
-            await storage.set(key, JSON.stringify(legacy));
-            await storage.set(LEGACY_KEY, null);
-          });
-          writes = migration.catch(() => {});
-        }
-      }
+      const saved = readCart(JSON.parse((await storage.get(key)) ?? 'null'));
       if (version === scopeVersion && seq === mutationSeq && saved) { cart = saved; emit(); }
     } catch { /* a damaged copy starts empty */ }
   })();

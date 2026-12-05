@@ -64,16 +64,22 @@ try {
   assert.equal(readCart({ ...cart, city: 'nowhere' }), null, 'an unknown city id is dropped: city() would throw on screen');
   assert.equal(readCart({ ...cart, lines: [] }), null, 'save() never writes an empty cart');
 
-  saved.set('wind.shopCart.v1', JSON.stringify(without(cart, 'deliveryFeeAgorot')));
+  // The account's own key (wind.shopCart.v2.<user id>); the device-wide v1 basket of older builds is never read.
+  const key = 'wind.shopCart.v2.7';
+  saved.set(key, JSON.stringify(without(cart, 'deliveryFeeAgorot')));
   const { useCart } = await import('../src/shop-cart.ts?old');
-  useCart(); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(useCart(), null, 'an older saved cart opens empty');
-  saved.set('wind.shopCart.v1', JSON.stringify(cart));
+  useCart(7); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(useCart(7), null, 'an older saved cart opens empty');
+  saved.set(key, JSON.stringify(cart));
   const fresh = await import('../src/shop-cart.ts?current');
-  fresh.useCart(); await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(fresh.useCart(), cart, 'a complete saved cart comes back');
+  fresh.useCart(7); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(fresh.useCart(7), cart, 'a complete saved cart comes back');
   assert.equal(fresh.replaceCart({ ...cart, merchantId: 2, city: 'nowhere' }), false);
-  assert.deepEqual(fresh.useCart(), cart, 'an invalid repeat order leaves the current cart intact');
-  assert.deepEqual(JSON.parse(saved.get('wind.shopCart.v1')), cart);
+  assert.deepEqual(fresh.useCart(7), cart, 'an invalid repeat order leaves the current cart intact');
+  assert.deepEqual(JSON.parse(saved.get(key)), cart);
+  saved.set('wind.shopCart.v1', JSON.stringify(cart));
+  const unowned = await import('../src/shop-cart.ts?unowned');
+  unowned.useCart(8); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(unowned.useCart(8), null, 'a v1 basket from an older build is not given to the account that opens Shop');
 } finally { hooks.deregister(); delete globalThis.__legacyCart; }
 console.log('PASS: blobs saved by earlier versions are dropped, defaulted or read as optional at the load boundary');
