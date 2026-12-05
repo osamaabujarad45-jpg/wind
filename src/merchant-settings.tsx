@@ -44,6 +44,9 @@ export function MerchantControls({ merchant, reload, pinned = false }: MerchantS
   </View>;
 }
 
+// A number pad has no colon: keep four digits and put the colon in after the hour (0830 -> 08:30).
+const clockText = (value: string) => { const digits = value.replace(/\D/g, '').slice(0, 4); return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits; };
+
 export function MerchantHours({ merchant, reload }: MerchantSettingsProps) {
   const [saved, setSaved] = useState(false);
   return <HoursEditor key={JSON.stringify(merchant.hours)} merchant={merchant} saved={saved} onSaved={done => {
@@ -82,10 +85,10 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
     <Section title={c.merchantHours} />
     <Row gap={12} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
       <View style={{ flexGrow: 1, flexBasis: 138 }}>
-        <Field label={c.merchantOpens} value={opens} onChangeText={edit(setOpens)} keyboardType="decimal-pad" maxLength={5} />
+        <Field label={c.merchantOpens} value={opens} onChangeText={edit(v => setOpens(clockText(v)))} keyboardType="number-pad" maxLength={5} />
       </View>
       <View style={{ flexGrow: 1, flexBasis: 138 }}>
-        <Field label={c.merchantCloses} value={closes} onChangeText={edit(setCloses)} keyboardType="decimal-pad" maxLength={5} onSubmitEditing={ok && !busy ? save : undefined} />
+        <Field label={c.merchantCloses} value={closes} onChangeText={edit(v => setCloses(clockText(v)))} keyboardType="number-pad" maxLength={5} onSubmitEditing={ok && !busy ? save : undefined} />
       </View>
     </Row>
     <Txt variant="caption">{shopProfile ? c.merchantProfileHoursHint : c.merchantHoursHint}</Txt>

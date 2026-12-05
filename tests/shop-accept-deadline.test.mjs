@@ -47,6 +47,7 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
     session: { useSession: () => ({ me: { accountProfile: { mode: 'shop' } } }) },
     announcements: { announce: text => notices.push(text) },
     'native-push': { registerNativePush() {} },
+    'local-alert': { useNewIds() {}, localAlert() {} },
     'merchant-settings': { useMerchantStatement: () => ({}), merchantStatus: () => '' },
     'merchant-offline': { cacheMerchantOrders: async () => {}, savedMerchantOrders: async () => null },
     parts: { useFormat: () => ({}) },

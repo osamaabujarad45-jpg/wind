@@ -8,6 +8,7 @@ import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type 
 import { MerchantControls, MerchantHours, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, shopCategories, type CityId, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
+import { localAlert, useNewIds } from '../../local-alert';
 import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
@@ -58,6 +59,10 @@ export default function MerchantHome() {
     refresh();
     return () => clearTimeout(timer);
   }, [orders]);
+
+  // Without phone push (local-alert.ts), an order that arrives while the inbox is open rings once.
+  useNewIds(orders?.filter(order => isOpen(order) && shopAcceptable(order, now)).map(order => order.id), arrived =>
+    localAlert(arrived.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: arrived.length }), isolate(merchant?.name ?? ''), '/merchant'));
 
   if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} /><Loading failed={!!mine.error} onRetry={mine.reload} /></Screen>;
   if (!merchant) return <Apply onDone={mine.reload} />;
