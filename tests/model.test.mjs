@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate } from '../src/model.ts';
+import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate } from '../src/model.ts';
 // Free text is isolated and cannot carry its own marks: a stray PDI or override would close or flip the line around it.
 assert.equal(isolate('سائق'), '\u2068سائق\u2069');
 assert.equal(isolate('a\u2069\u202eb\u200f'), '\u2068ab\u2069');
@@ -91,6 +91,42 @@ assert.equal(smartPrice(s, trip60), Math.round(ride60)); // intercity at 50+ km/
 assert.equal(smartPrice(s, { ...trip60, minutes: 80 }), Math.round(ride60 + s.perMinute * (80 - 53.3 * 1.2))); // slow traffic
 assert.equal(smartPrice(s, { ...trip60, delayMinutes: 15 }), Math.round(ride60 + s.perMinute * 15)); // slow checkpoint
 assert.ok(smartPrice(s, { ...trip60, km: 60 }) > smartPrice(s, trip60)); // a detour costs its km
+// FLOWS S12: the breakdown shown before confirm adds up to the recommended price, for every service, option and multiplier.
+for (let i = 0; i < 400; i++) {
+  const service = ['ride', 'freight'][i % 2], option = service === 'ride' ? String(1 + (i % 4)) : ['small', 'large'][i % 2 ? 1 : 0];
+  const at = Date.UTC(2026, 11, 5, i % 24, 7), trip = { service, option, loadingHelp: i % 3 === 0, km: (i * 7.3) % 90 + 0.5, minutes: (i * 11) % 140, delayMinutes: (i % 5) * 15,
+    shared: i % 4 === 1, plus: i % 6 === 2 };
+  const out = smartPriceParts(s, { ...trip, night: isNight(at) });
+  assert.equal(out.total, smartPrice(s, { ...trip, at, pickupCity: 'ramallah', dropoffCity: 'nablus' }), JSON.stringify(trip));
+  assert.equal(out.parts[0].key, 'base');
+  assert.equal(out.parts.reduce((sum, part) => sum + part.amount, 0), out.total, 'the lines add up to the price');
+  assert.ok(out.parts.every(part => Number.isInteger(part.amount)), 'whole-shekel lines');
+  assert.ok(out.parts.find(part => part.key === 'distance').amount >= 0, 'distance line stays non-negative');
+}
+assert.equal(smartPriceParts(s, { service: 'parcel', option: 'small', km: 5, minutes: 10, delayMinutes: 0, night: false }), null);
+const sharedNight = smartPriceParts(s, { service: 'ride', option: '2', km: 40, minutes: 40, delayMinutes: 0, night: true, shared: true });
+assert.deepEqual(sharedNight.parts.map(p => p.key), ['base', 'distance', 'shared', 'night']);
+assert.equal(sharedNight.parts.find(p => p.key === 'shared').seats, 2);
+// Plus on and off give different totals, and each breakdown matches its own price (book.tsx re-quotes on a plan change).
+const plusTrip = { service: 'ride', option: '1', km: 30, minutes: 30, delayMinutes: 0, night: false };
+const plusOn = smartPriceParts(s, { ...plusTrip, plus: true }), plusOff = smartPriceParts(s, plusTrip);
+assert.notEqual(plusOn.total, plusOff.total);
+assert.equal(plusOn.parts.at(-1).key, 'plus');
+assert.ok(plusOn.parts.at(-1).amount < 0, 'the Plus line takes money off');
+assert.ok(!plusOff.parts.some(p => p.key === 'plus'));
+// The captain's cash-limit meter: clamped, short of full until the cap, amber from 75%, and its spoken value is what is left.
+assert.equal(cashMeter(undefined, 100000), undefined);
+assert.equal(cashMeter(5000, undefined), undefined);
+assert.equal(cashMeter(5000, 0), undefined);
+assert.equal(cashMeter(5000, -1), undefined);
+assert.equal(cashMeter(5000, NaN), undefined);
+assert.deepEqual(cashMeter(25000, 100000), { used: 0.25, warn: false, fillPercent: 25, usedPercent: 25 });
+assert.deepEqual(cashMeter(75000, 100000), { used: 0.75, warn: true, fillPercent: 75, usedPercent: 75 });
+assert.deepEqual(cashMeter(-500, 100000), { used: 0, warn: false, fillPercent: 0, usedPercent: 0 });
+assert.deepEqual(cashMeter(NaN, 100000), { used: 0, warn: false, fillPercent: 0, usedPercent: 0 });
+assert.deepEqual(cashMeter(99900, 100000), { used: 0.999, warn: true, fillPercent: 99, usedPercent: 99 }); // room left: never 100%, fill matches announced value
+assert.deepEqual(cashMeter(100000, 100000), { used: 1, warn: true, fillPercent: 100, usedPercent: 100 });
+assert.deepEqual(cashMeter(250000, 100000), { used: 1, warn: true, fillPercent: 100, usedPercent: 100 });
 assert.equal(smartPrice(s, { ...trip60, at: night }), Math.round(ride60 * (1 + s.nightExtra)));
 assert.equal(smartPrice(s, { ...trip60, plus: true }), Math.round(ride60 * (1 - s.plusDiscount)));
 // Parcels ignore distance, time, checkpoints and night: the standard price.

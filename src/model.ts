@@ -443,6 +443,54 @@ export function smartPrice(s: Settings, o: {
   if (o.plus) total *= 1 - s.plusDiscount;
   return Math.max(1, Math.round(total));
 }
+/** FLOWS S12 (wind-design §2): the breakdown of smartPrice, step by step in the same order and arithmetic, so the lines
+ *  explain the recommended price before confirm. Additive parts first, then each multiplier as the amount it adds or takes.
+ *  `total` equals smartPrice for the same inputs (tests/model.test.mjs); a parcel has one standard price and no parts. */
+export type PricePart = { key: 'base' | 'distance' | 'large' | 'loading' | 'time' | 'shared' | 'night' | 'plus'; amount: number; km?: number; minutes?: number; seats?: number };
+export function smartPriceParts(s: Settings, o: {
+  service: Service; option: string; loadingHelp?: boolean; km: number; minutes: number; delayMinutes: number; night: boolean; plus?: boolean; shared?: boolean;
+}): { parts: PricePart[]; total: number } | null {
+  if (o.service === 'parcel') return null;
+  const ride = o.service === 'ride', large = o.option === 'large';
+  const parts: PricePart[] = [{ key: 'base', amount: ride ? s.rideBase : s.freightBase }, { key: 'distance', amount: (ride ? s.ridePerKm : s.freightPerKm) * o.km, km: o.km }];
+  if (!ride && large) parts.push({ key: 'large', amount: s.freightLarge });
+  if (!ride && o.loadingHelp) parts.push({ key: 'loading', amount: s.loadingHelp });
+  let total = parts.reduce((sum, part) => sum + part.amount, 0);
+  const extra = Math.max(0, o.minutes - o.km * 1.2) + o.delayMinutes;
+  total += s.perMinute * extra;
+  if (s.perMinute * extra > 0) parts.push({ key: 'time', amount: s.perMinute * extra, minutes: Math.round(extra) });
+  const scale = (key: PricePart['key'], next: number, extraFields: Partial<PricePart> = {}) => { if (next !== total) parts.push({ key, amount: next - total, ...extraFields }); total = next; };
+  if (ride && o.shared) scale('shared', total * (1 - s.sharedDiscount) * seatsOf(o), { seats: seatsOf(o) });
+  if (o.night) scale('night', total * (1 + s.nightExtra));
+  if (o.plus) scale('plus', total * (1 - s.plusDiscount));
+  // Whole-shekel lines that add up to the price shown. Round cumulative totals so positive distance/time additions
+  // stay non-negative instead of pushing a rounding remainder onto a zero-distance line.
+  const whole = Math.max(1, Math.round(total));
+  let actualTotal = 0, roundedTotal = 0;
+  const shown = parts.map(part => {
+    actualTotal += part.amount;
+    const next = Math.round(actualTotal);
+    const amount = next - roundedTotal;
+    roundedTotal = next;
+    return { ...part, amount };
+  });
+  // The fare floor can raise a sub-shekel total to one shekel. Keep that adjustment on the base line,
+  // where it cannot turn a distance line negative.
+  shown[0]!.amount += whole - roundedTotal;
+  return { parts: shown, total: whole };
+}
+/** The captain's cash-limit meter (design system 3.2, CashLimitMeter), from the exposure held against the cap.
+ *  `used` is clamped to 0..1 (bad or negative numbers read as nothing held); the fill stays short of full until the cap
+ *  is reached, turns amber from 75%, and `usedPercent` is what the accessibility value announces under "Cash limit
+ *  used": never 100% while some room remains. No cap or a non-positive cap: no meter. */
+export function cashMeter(exposureCents: number | undefined, capCents: number | undefined) {
+  if (exposureCents === undefined || capCents === undefined || !Number.isFinite(capCents) || capCents <= 0) return undefined;
+  const ratio = exposureCents / capCents;
+  const used = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+  const full = used >= 1;
+  const percent = full ? 100 : Math.min(99, Math.round(used * 100));
+  return { used, warn: used >= 0.75, fillPercent: percent, usedPercent: percent };
+}
 export const OFFER_BAND = [0.5, 2] as const; // ponytail: against typos, not a fare policy
 export const offerRange = (recommended: number) =>
   [Math.max(1, Math.ceil(recommended * OFFER_BAND[0])), Math.max(1, Math.floor(recommended * OFFER_BAND[1]))] as const;

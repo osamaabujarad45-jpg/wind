@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey } from '../customer-location';
 import { HERE_PICKUP_MS, pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, CLOSED_MINUTES, isServiceCity, isServiceStop, isolate, isValidPhone, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CityId, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service } from '../model';
+import { city, CLOSED_MINUTES, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, smartPriceParts, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -510,7 +510,11 @@ function BookForm() {
   // Same day is booked now: a scheduled slot quotes and books standard (the server refuses same_day with a schedule).
   const sameDayAllowed = sameDayOpen && scheduledFor == null;
   const quotePriority: ParcelPriority = sameDayAllowed ? priority : 'standard'; // a closed or scheduled same-day quotes as standard
-  const priceKey = JSON.stringify([service, option, loadingHelp, sharedSeats, pickupCity, dropoffCity, pickupPoint, dropoffPoint, scheduledFor, declaredScope, quotePriority, priceTick]);
+  // A tariff refresh or a Plus plan starting or ending must re-run /price before showing a breakdown. Otherwise a stale local tariff can explain a
+  // server quote with a different set of components, even when both totals happen to round to the same shekels.
+  const settingsKey = JSON.stringify(settings);
+  const priceKey = JSON.stringify([service, option, loadingHelp, sharedSeats, pickupCity, dropoffCity, pickupPoint, dropoffPoint, scheduledFor, declaredScope, quotePriority, plus, settingsKey, priceTick]);
+  const [priceOpen, setPriceOpen] = useState(false);
   const [quoted, setQuoted] = useState<{ key: string; quote: PriceQuote | null; error?: unknown } | null>(null);
   useEffect(() => {
     if (!isCustomer || pending || !routeChosen || scopeIncomplete) return; // a pending booking keeps its complete terms
@@ -519,7 +523,7 @@ function BookForm() {
       ...(pickupPoint && { pickupPoint }), ...(dropoffPoint && { dropoffPoint }), ...(declaredScope && { declaredScope }), ...(scheduledFor !== null && { scheduledFor }) })
       .then(quote => { if (live) setQuoted({ key: priceKey, quote }); }, error => { if (live) setQuoted({ key: priceKey, quote: null, error }); }), 300);
     return () => { live = false; clearTimeout(timer); };
-  }, [isCustomer, pending, routeChosen, priceKey, service, option, loadingHelp, sharedSeats, pickupCity, dropoffCity, pickupPoint, dropoffPoint, scheduledFor, scopeIncomplete, declaredScope, quotePriority]);
+  }, [isCustomer, pending, routeChosen, priceKey, service, option, loadingHelp, sharedSeats, pickupCity, dropoffCity, pickupPoint, dropoffPoint, scheduledFor, scopeIncomplete, declaredScope, quotePriority, plus, settingsKey]);
   const quoting = isCustomer && !pending && routeChosen && !scopeIncomplete && quoted?.key !== priceKey; // the Request button waits for it
   const quoteFailed = isCustomer && !pending && routeChosen && quoted?.key === priceKey && quoted.quote === null;
   const smart = quoted?.key === priceKey ? quoted.quote : null;
@@ -542,6 +546,14 @@ function BookForm() {
   const reasons = smart && [smart.night && c.nightRate,
     ...smart.slow.map(name => fill(c.slowDelay, { name, m: SLOW_MINUTES })), ...smart.closed.map(name => fill(c.closedDelay, { name, m: CLOSED_MINUTES }))]
     .filter(Boolean).join(' · ');
+  // FLOWS S12: who pays how much and why, before confirm. The parts rebuild the server's recommended price from the
+  // tariff; shown only when they add up to the quoted price, so a stale tariff never explains a different number.
+  const breakdown = smart && !smart.standard && !pending ? smartPriceParts(settings, { service, option, loadingHelp, km: smart.km, minutes: smart.minutes,
+    delayMinutes: smart.delayMinutes, night: smart.night, plus, shared: sharedSeats }) : null;
+  const shownBreakdown = breakdown && breakdown.total === smart?.price ? breakdown : null;
+  const partLabel = (part: PricePart) => part.key === 'base' ? c.priceBase : part.key === 'distance' ? fill(c.priceDistance, { km: ltr(String(Math.round((part.km ?? 0) * 10) / 10)) })
+    : part.key === 'time' ? fill(c.priceTime, { m: ltr(String(part.minutes ?? 0)) }) : part.key === 'large' ? c.priceLarge : part.key === 'loading' ? c.priceLoading
+    : part.key === 'shared' ? fill(c.priceShared, { n: ltr(String(part.seats ?? 1)) }) : part.key === 'night' ? c.nightRate : c.pricePlus;
   // A checked code holds for the fare it was checked against; the server re-checks it on booking.
   const applied = pending ? (pending.payload.promoCode ? { code: pending.payload.promoCode, discount: pending.payload.expectedDiscount ?? 0 } : null)
     : promo && promo.price === price ? promo : null;
@@ -1017,6 +1029,12 @@ function BookForm() {
           {smart.standard ? pickupCity === dropoffCity && (!pickupPoint || !dropoffPoint) && <Txt variant="caption">{c.standardParcelHint}</Txt> : !!reasons && <Txt variant="caption">{reasons}</Txt>}
           {preview && <Txt variant="caption">{`${preview.km} ${c.km}`}</Txt>}
           {plus && <Txt variant="caption">{c.plusApplied}</Txt>}
+          {shownBreakdown && <ListRow icon="calculator-outline" label={c.priceHow} expanded={priceOpen} onPress={() => setPriceOpen(open => !open)} />}
+          {shownBreakdown && priceOpen && <View style={styles.breakdown}>
+            {shownBreakdown.parts.map(part => <PriceLine key={part.key} label={partLabel(part)} value={money(part.amount)} />)}
+            <PriceLine label={c.recommendedPrice} value={money(shownBreakdown.total)} strong />
+            <PriceLine label={c.priceOffers} value={fill(c.offerRange, { lo: money(offerRange(shownBreakdown.total)[0]), hi: money(offerRange(shownBreakdown.total)[1]) })} />
+          </View>}
         </View>}
         {isCustomer && <View style={styles.promo}>
           {applied ? <Row gap={8}>
@@ -1061,6 +1079,15 @@ function BookForm() {
 
 const placeIcons = { home: 'home-outline', work: 'briefcase-outline', other: 'star-outline' } as const;
 
+/** One line of the price breakdown: label at the reading start, the amount left to right at the end. */
+function PriceLine({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  const { row } = useCopy();
+  return <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flexDirection: row, justifyContent: 'space-between', gap: 12 }}>
+    <Txt variant={strong ? 'label' : 'body'} style={{ flexShrink: 1 }}>{label}</Txt>
+    <Txt variant={strong ? 'label' : 'body'} style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{value}</Txt>
+  </View>;
+}
+
 // "Save to my places" under a landmark field: one tap reveals Home / Work / Other.
 function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: CityId; note: string; point: Point | null; saved: SavedPlace[]; onSave: (label: SavedPlace['label'], city: CityId, note: string, point: Point | null, pinOnly?: boolean) => Promise<void> }) {
   const { palette } = useTheme();
@@ -1096,6 +1123,7 @@ const useStyles = themedStyles((palette, { sheetShadow }) => StyleSheet.create({
   section: { borderTopWidth: 1, borderTopColor: palette.hair },
   disclosure: { paddingBottom: 16 },
   tariff: { paddingVertical: 8, gap: 4 },
+  breakdown: { gap: 4, paddingBottom: 4 },
   quoteWindow: { minHeight: 48, flexGrow: 0 },
   quote: { justifyContent: 'center', flexGrow: 1 },
   cashTerms: { paddingBottom: 8 },
