@@ -27,6 +27,8 @@ for (const language of ['ar', 'en']) {
   for (const code of ['search_unavailable', 'maps_unavailable', 'cod_unavailable', 'receipt_unavailable', 'custody_unavailable', 'route_unavailable'])
     assert.ok(c[`err_${code}`] && errorText(language, code) === c[`err_${code}`], `${language} ${code}`);
   assert.equal(errorText(language, 'wrong_code'), c.err_wrong_code);
+  assert.equal(errorText(language, 'payment_in_progress'), c.err_payment_in_progress);
+  assert.notEqual(errorText(language, 'payment_in_progress'), c.err_generic);
   assert.equal(errorText(language, 'server_error'), c.err_generic);
   assert.equal(errorText(language, 'object_missing'), c.err_object_missing);
   for (const code of ['constructor', '__proto__', 'toString', '']) assert.equal(errorText(language, code), c.err_generic, code);

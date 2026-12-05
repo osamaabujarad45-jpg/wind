@@ -3,7 +3,7 @@ import { AppState, Platform } from 'react-native';
 import { getLocales } from 'expo-localization';
 import Constants from 'expo-constants';
 import { api, API_URL, ApiError, configureApi, errorCode, invalidateApiSessionActions, storage } from './api';
-import { apiSessionCredential, apiSessionRevision, configureApiModeRevision, serverOffset } from './api-client';
+import { apiSessionCredential, apiSessionRevision, configureApiModeRevision, serverOffset, setApiSessionSigningOut } from './api-client';
 import { configureRecoveryActor, savedOfflineSummary } from './offline-recovery';
 import { acknowledgeRecoveryWake, pendingRecoveryWake, recoveryStorage } from './recovery-storage';
 import { outboxKey } from './chat-outbox';
@@ -35,6 +35,7 @@ export type Me = { user: User; plan: Plan | null; subscription: Subscription | n
 
 type Session = {
   ready: boolean;
+  signingOut: boolean;
   offline: boolean;
   locationCleanupRequired: boolean;
   offlineSummary: OfflineSummary | null;
@@ -71,6 +72,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const revokedCredential = useRef<string | null>(null);
   const endingCredential = useRef<{ credential: string; revision: number } | null>(null);
   const [endingSession, setEndingSession] = useState(false);
+  const [signingOutState, setSigningOutState] = useState(false);
+  const signOutSeq = useRef(0);
   const [locationCleanupRequired, setLocationCleanupRequired] = useState(false);
   const appliedProfile = useRef<{ credential: string | null; profile: NonNullable<Me['accountProfile']> } | null>(null);
   const cleanupFloor = useRef<number | null>(null);
@@ -173,6 +176,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     lastMe.current = null;
     meRef.current = null;
     setEndingSession(true);
+    setApiSessionSigningOut(true);
     setMe(null);
     setOffline(false);
     setOfflineSummary(null);
@@ -182,6 +186,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (dead === apiSessionCredential()) endLocally();
       if (revokedCredential.current === dead) {
         revokedCredential.current = null;
+        setApiSessionSigningOut(false);
         setEndingSession(false);
       }
     }
@@ -483,6 +488,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     resetRuntime(); retryMapProviders(); setOfflineSummary(null);
     lastRuntimeJson.current = null;
     clientDiagnostics.clear();
+    ++signOutSeq.current;
+    setSigningOutState(false);
     configureApi(token, expired);
     endingCredential.current = null;
     syncInFlight.current = null;
@@ -496,9 +503,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [expired, receiveAccount]);
 
   const signOut = useCallback(async () => {
+    const seq = ++signOutSeq.current;
+    setSigningOutState(true);
     takeAuthNotice(); // a normal sign-out never shows a leftover session-ended message
     const endedCredential = apiSessionCredential();
     syncInFlight.current = null;
+    // Mark sign-out active before bumping sessionRevision so revision subscribers never refetch with the outgoing credential.
+    setApiSessionSigningOut(true);
     invalidateApiSessionActions();
     const revision = apiSessionRevision();
     if (endedCredential) endingCredential.current = { credential: endedCredential, revision };
@@ -520,15 +531,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (endedCredential && endingCredential.current?.credential === endedCredential && endingCredential.current.revision === revision) {
         endingCredential.current = null;
       }
+      if (signOutSeq.current === seq) {
+        setApiSessionSigningOut(false);
+        setSigningOutState(false);
+      }
     }
   }, [forget]);
 
+  const isSigningOut = endingSession || signingOutState;
   const isReady = ready && !endingSession;
   const value = useMemo<Session>(() => ({
     // Sign-in requests use the API session revision. Wait until the old credential is detached before exposing Auth.
-    ready: isReady, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, forget: ended, onboarded,
+    ready: isReady, signingOut: isSigningOut, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, forget: ended, onboarded,
     switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut,
-  }), [isReady, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, ended, onboarded,
+  }), [isReady, isSigningOut, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, ended, onboarded,
     switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

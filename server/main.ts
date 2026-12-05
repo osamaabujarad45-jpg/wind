@@ -70,7 +70,7 @@ import { brotliCompress } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, serviceCities, services, SLOW_MINUTES, smartPrice, vehicleServices, vehicles, withinCityRange,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, serviceCities, services, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
   type AccountMode, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
@@ -2382,11 +2382,15 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   // A closed one the route avoids already costs its detour; one it still crosses, or cannot be placed, costs waiting time.
   const closed = [...(trip?.through ?? []), ...reports.filter(r => r.status === 'closed' && (!r.point || !trip) && onTrip(r)).map(r => r.name as string)];
   const delayMinutes = slow.length * SLOW_MINUTES + closed.length * CLOSED_MINUTES;
-  const price = smartPrice(tariff ?? await settings(), { service, option, pickupCity: b.pickupCity, dropoffCity: b.dropoffCity, pickupPoint, dropoffPoint,
-    loadingHelp: service === 'freight' && !!b.loadingHelp, km, minutes, delayMinutes, at,
-    plus: (await activePlan(user.id, 'customer')) === 'plus', shared });
+  const effectiveTariff = tariff ?? await settings();
+  const plus = (await activePlan(user.id, 'customer')) === 'plus';
+  const night = isNight(at);
+  const loadingHelp = service === 'freight' && !!b.loadingHelp;
+  const price = smartPrice(effectiveTariff, { service, option, pickupCity: b.pickupCity, dropoffCity: b.dropoffCity, pickupPoint, dropoffPoint,
+    loadingHelp, km, minutes, delayMinutes, at, plus, shared });
+  const breakdown = service === 'parcel' ? null : smartPriceParts(effectiveTariff, { service, option, loadingHelp, km, minutes, delayMinutes, night, plus, shared });
   await guardCashCeiling(price); // the price screen and a destination change hear it before anyone commits
-  return { price, km, minutes, delayMinutes, night: isNight(at), slow, closed, avoids: trip?.avoids ?? [], estimated: !trip, standard: service === 'parcel', ...(service === 'parcel' && { priority }), ...(shared && { shared }), line: trip?.line ?? null, at };
+  return { price, km, minutes, delayMinutes, night, slow, closed, avoids: trip?.avoids ?? [], estimated: !trip, standard: service === 'parcel', ...(service === 'parcel' && { priority }), ...(shared && { shared }), ...(breakdown && breakdown.total === price && { parts: breakdown.parts }), line: trip?.line ?? null, at };
 }
 /** RIDE-13: only a ride may be shared, and only while rides run; anything else asking for it is refused, as before. */
 function sharedRide(service: Service, value: unknown) {
@@ -3452,6 +3456,21 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
   const here = finite(nearLat, 90) && finite(nearLng, 180) ? { latitude: nearLat, longitude: nearLng } : null;
   const origin = heading && here ? nearestCity(here) : null;
   const way = origin && heading ? onTheWay(origin, heading as CityId) : [];
+  // With an origin, compute every valid corridor (pickup, dropoff) pair and enforce it in SQL before LIMIT,
+  // so out-of-corridor jobs heading to the same city can never fill a page and hide eligible jobs behind them.
+  const corridorPairs: [CityId, CityId][] = [];
+  if (origin && heading) {
+    for (const pickupCity of way) {
+      for (const dropoffCity of way) {
+        if (alongTheWay(origin, heading as CityId, { pickupCity, dropoffCity })) corridorPairs.push([pickupCity, dropoffCity]);
+      }
+    }
+  }
+  const headingSql = !heading ? ''
+    : !origin ? 'AND o.dropoff_city = ?'
+    : corridorPairs.length ? `AND (${corridorPairs.map(() => '(o.pickup_city = ? AND o.dropoff_city = ?)').join(' OR ')})`
+    : 'AND 1 = 0';
+  const headingParams = !heading ? [] : !origin ? [heading] : corridorPairs.flat();
   const after = query.get('after');
   let cursor: [number, number] | undefined;
   if (after !== null) {
@@ -3463,17 +3482,15 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
   const hasShop = allowed.includes('shop') && await shopTables(persistence);
   const rows = await all(`${orderSelect} WHERE o.status = 'searching' AND o.service IN (${allowed.map(() => '?').join(',')})
     ${oversized.length ? `AND (o.service <> 'ride' OR COALESCE(o.option, '1') NOT IN (${oversized.map(() => '?').join(',')}))` : ''}
-    AND (o.scheduled_for IS NULL OR o.scheduled_for <= ?) AND (? = '' OR o.dropoff_city = ?${way.length ? ` OR (o.pickup_city IN (${way.map(() => '?').join(',')}) AND o.dropoff_city IN (${way.map(() => '?').join(',')}))` : ''})
+    AND (o.scheduled_for IS NULL OR o.scheduled_for <= ?) ${headingSql}
     AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id = o.id AND r.driver_id = ?)
     ${accountModes ? 'AND o.customer_id <> ?' : ''}
     ${hasShop ? `AND NOT EXISTS (SELECT 1 FROM shop_orders s ${accountModes ? 'JOIN merchants m ON m.id = s.merchant_id' : ''}
       WHERE s.order_id = o.id AND (${accountModes ? 'm.owner_user_id = ? OR ' : ''}s.paused_at IS NOT NULL OR s.merchant_state = 'awaiting_approval'))` : ''}
     ${cursor ? 'AND (COALESCE(o.scheduled_for, o.created_at) > ? OR (COALESCE(o.scheduled_for, o.created_at) = ? AND o.id > ?))' : ''}
-    ORDER BY COALESCE(o.scheduled_for, o.created_at), o.id LIMIT ${paging ? pageSize + 1 : pageSize}`, ...allowed, ...oversized, Date.now() + RELEASE_BEFORE, heading, heading, ...way, ...way, user.id,
+    ORDER BY COALESCE(o.scheduled_for, o.created_at), o.id LIMIT ${paging ? pageSize + 1 : pageSize}`, ...allowed, ...oversized, Date.now() + RELEASE_BEFORE, ...headingParams, user.id,
     ...(accountModes ? [user.id] : []), ...(hasShop && accountModes ? [user.id] : []), ...(cursor ? [cursor[0], cursor[0], cursor[1]] : []));
-  // SQL keeps destination matches for the no-origin legacy filter; with an origin, the corridor and direction check is authoritative.
-  const fits = (r: Row) => !origin || alongTheWay(origin, heading as CityId, { pickupCity: r.pickup_city as CityId, dropoffCity: r.dropoff_city as CityId });
-  const page = rows.slice(0, pageSize), visible = page.filter(fits);
+  const page = rows.slice(0, pageSize), visible = page;
   if (here) sawDriver(user.id, here, user.vehicle); // an approved, active driver with the board open (nearby.ts)
   const cards = await jobCardData(visible, user.id);
   const lang = query.get('lang') === 'en' ? 'en' : 'ar';

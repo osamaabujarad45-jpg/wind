@@ -17,6 +17,10 @@ assert.equal(readDriverReceipt({ schemaVersion: 1, orderId: 1, requestId: random
 assert.throws(() => readDriverReceipt({ schemaVersion: 1, orderId: 1, requestId: randomUUID(), state: 'rejected' }));
 const quote = { price: 20, km: 1, minutes: 5, delayMinutes: 0, estimated: true, slow: [], closed: [], avoids: [] };
 assert.equal(readPriceQuote(quote).price, 20);
+assert.equal(readPriceQuote({ ...quote, parts: [{ key: 'base', amount: 15 }, { key: 'distance', amount: 10, km: 1 }, { key: 'plus', amount: -5 }] }).parts.length, 3);
+assert.throws(() => readPriceQuote({ ...quote, parts: [] }), /invalid_response/);
+assert.throws(() => readPriceQuote({ ...quote, parts: [{ key: 'base', amount: 15 }, { key: 'distance', amount: 10, km: 1 }] }), /invalid_response/);
+assert.throws(() => readPriceQuote({ ...quote, parts: [{ key: 'bogus', amount: 20 }] }), /invalid_response/);
 assert.throws(() => readPriceQuote({ ...quote, quoteId: randomUUID(), currency: 'USD', quoteExpiresAt: 1, priceMinor: 2000, commissionMinor: 300 }));
 assert.throws(() => readPriceQuote({ ...quote, quoteId: randomUUID(), currency: 'ILS', quoteExpiresAt: 1, priceMinor: 2**54, commissionMinor: 300 }));
 const cases = [

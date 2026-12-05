@@ -67,7 +67,7 @@ function transform(name) {
     const start = text.indexOf(first), end = text.indexOf(last) + last.length;
     const block = text.slice(start, end).replace(/\r\n/g, '\n');
     if (text.split(first).length !== 2 || text.split(last).length !== 2 || start < 0 || end <= start
-      || createHash('sha256').update(block).digest('hex') !== '48a777617a7be545dce6e9115ff8766eb28ddf7bbdf99ac63964c686ea2c0fbd')
+      || createHash('sha256').update(block).digest('hex') !== '2d7cb3e66f036a4d4ab1d549f397c58c349a91a243e52bda1469837b9896baf5')
       throw new Error(`${name}: reviewed fixture adaptation no longer matches the source`);
     text = text.slice(0, start) + text.slice(end);
     notes.push('The payment-in-flight block creates simplified payment and cash receipt tables, which PostgreSQL already has with their full schema; tests/pg-contracts.mjs runs the same customer and captain refusals against the real tables.');

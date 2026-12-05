@@ -21,8 +21,21 @@
 # Rollback by hand and the drills: docs/operations/deploy.md.
 set -euo pipefail
 TAR=$(realpath -s -- "${1:?release tarball}"); SUM=${2:?expected sha256} # absolute before the cd below (Haiku C1)
-case "${3:-}" in ''|--quiesce-after-ready) ;; *) echo 'unknown install mode' >&2; exit 1;; esac
-install_mode=${3:-}
+shift 2
+install_mode=""
+VERIFY_DB=""; VERIFY_DB_SUM=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --quiesce-after-ready)
+      [ -z "$install_mode" ] || { echo 'duplicate install mode' >&2; exit 1; }
+      install_mode=$1; shift ;;
+    --verify-db)
+      [ "$#" -ge 3 ] || { echo '--verify-db requires <script> <sha256>' >&2; exit 1; }
+      [ -z "$VERIFY_DB" ] || { echo 'duplicate --verify-db' >&2; exit 1; }
+      VERIFY_DB=$(realpath -s -- "$2"); VERIFY_DB_SUM=$3; shift 3 ;;
+    *) echo 'unknown install mode' >&2; exit 1 ;;
+  esac
+done
 cd / # the service user's commands never start in a directory it cannot read
 RELEASES=/opt/wind-releases; LIVE=/opt/windapi; DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold
 command -v ss >/dev/null || { echo "install needs ss (iproute2) to verify the API listener" >&2; exit 1; }
@@ -99,6 +112,10 @@ const copy = new DatabaseSync(process.env.DST, { readOnly: true });
 if (Object.values(copy.prepare('PRAGMA quick_check').get())[0] !== 'ok') throw Error('snapshot failed quick_check');
 for (const t of ['users', 'orders', 'cash_entries', 'security_events']) copy.prepare('SELECT COUNT(*) AS n FROM ' + t).get();
 copy.close();" 8<&-
+}
+verify_db() { # $1 database path: run the hash-verified schema assertion as wind before committing or reopening Caddy
+  [ -n "$VERIFY_DB" ] || return 0
+  sudo -u wind /opt/node/bin/node --disable-warning=ExperimentalWarning --input-type=commonjs - "$1" < "$WORK/verify-db.cjs" 8<&-
 }
 state() { echo "Caddy: $(systemctl is-active caddy 2>/dev/null || true); hold $HOLD: $([ -e "$HOLD" ] && echo present || echo absent)"; }
 fatal() { # the host is in a state a person must look at; with the hold present nothing opens to users, even after a reboot
@@ -179,6 +196,11 @@ trap 'exit 130' INT TERM HUP
 # Hash and unpack one private copy, so the file cannot change between the check and the extract (Haiku PR #98 N-7).
 cp -- "$TAR" "$WORK/release.tar.gz"
 echo "$SUM  $WORK/release.tar.gz" | sha256sum -c -
+if [ -n "$VERIFY_DB" ]; then
+  [ -f "$VERIFY_DB" ] && [ ! -L "$VERIFY_DB" ] || { say "verify-db script is not a regular file"; exit 1; }
+  cp -- "$VERIFY_DB" "$WORK/verify-db.cjs"
+  echo "$VERIFY_DB_SUM  $WORK/verify-db.cjs" | sha256sum -c -
+fi
 mkdir -p "$RELEASES"
 tar -xzf "$WORK/release.tar.gz" -C "$WORK"   # the archive's top-level directory is windapi/
 [ -d "$WORK/windapi" ] && [ ! -L "$WORK/windapi" ] || { say "the archive's windapi/ is not a plain directory"; exit 1; } # Haiku R1
@@ -224,6 +246,7 @@ ok=0; for i in $(seq 1 60); do
 done
 kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; PID=""
 [ "$ok" -eq 1 ] || { say "dry run failed on a copy of the live data; the live service is untouched"; tail -20 "$WORK/dry.log" >&2; exit 1; }
+verify_db "$DRY/wind.db" || { say "dry-run database verification failed; the live service is untouched"; exit 1; }
 echo "dry run on a copy of the live data: $(cat "$WORK/ready.json")"
 
 # The previous release, whatever form the host has it in.
@@ -255,6 +278,7 @@ sync
 PHASE=started # from the start command on, the candidate may write to the live database
 systemctl start wind-api
 ready 60 || { journalctl -u wind-api -n 20 --no-pager >&2; say "the candidate did not become ready"; exit 1; }
+verify_db "$DB" || { say "live database verification failed before commit; rolling back"; exit 1; }
 if [[ "$install_mode" == --quiesce-after-ready ]]; then
   stopped wind-api && port_free 4000 || { say 'could not quiesce the candidate for operator verification'; exit 1; }
 fi

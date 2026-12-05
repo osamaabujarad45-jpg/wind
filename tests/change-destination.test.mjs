@@ -207,8 +207,10 @@ try {
   db.prepare('CREATE TABLE payment_intents (order_id INTEGER PRIMARY KEY, status TEXT NOT NULL)').run();
   db.prepare('CREATE TABLE cash_receipts (order_id INTEGER PRIMARY KEY, status TEXT NOT NULL)').run();
   const live = await paymentOrder();
+  const livePreQuote = await post(live.id, 'quote', customer.token, paymentRequest);
   db.prepare("INSERT INTO payment_intents(order_id,status) VALUES(?,'pending')").run(live.id);
   paymentError(await post(live.id, 'quote', customer.token, paymentRequest, 409));
+  paymentError(await post(live.id, 'propose', customer.token, { id: livePreQuote.id }, 409));
   await call(`/orders/${live.id}/cancel`, { token: customer.token, body: {} });
 
   const raced = await paymentOrder();
@@ -224,10 +226,18 @@ try {
   const receiptQuote = await post(receipt.id, 'quote', customer.token, paymentRequest);
   db.prepare("INSERT INTO cash_receipts(order_id,status) VALUES(?,'due')").run(receipt.id);
   paymentError(await post(receipt.id, 'quote', customer.token, paymentRequest, 409));
-  await post(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
-  captainRefused(await post(receipt.id, 'decision', other.token, { id: receiptQuote.id, decision: 'accept' }, 409));
+  paymentError(await post(receipt.id, 'propose', customer.token, { id: receiptQuote.id }, 409));
   db.prepare("UPDATE cash_receipts SET status='settled' WHERE order_id=?").run(receipt.id);
+  await post(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
   assert.equal((await post(receipt.id, 'decision', other.token, { id: receiptQuote.id, decision: 'accept' })).price, 20);
+  const receiptAccept = await paymentOrder();
+  const receiptAcceptQuote = await post(receiptAccept.id, 'quote', customer.token, paymentRequest);
+  await post(receiptAccept.id, 'propose', customer.token, { id: receiptAcceptQuote.id });
+  db.prepare("INSERT INTO cash_receipts(order_id,status) VALUES(?,'due')").run(receiptAccept.id);
+  captainRefused(await post(receiptAccept.id, 'decision', other.token, { id: receiptAcceptQuote.id, decision: 'accept' }, 409));
+  db.prepare("UPDATE cash_receipts SET status='settled' WHERE order_id=?").run(receiptAccept.id);
+  assert.equal((await post(receiptAccept.id, 'decision', other.token, { id: receiptAcceptQuote.id, decision: 'accept' })).price, 20);
+  await call(`/orders/${receiptAccept.id}/cancel`, { token: customer.token, body: {} });
   await call(`/orders/${receipt.id}/cancel`, { token: customer.token, body: {} });
 
   // Erasing the customer removes proposal addresses and the original snapshots too.

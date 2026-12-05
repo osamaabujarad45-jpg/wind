@@ -118,9 +118,10 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
     const discount = await restoredDiscount(id, proposal.price, before.discount);
     const changeId = randomUUID(), now = Date.now();
     return inTx(async () => {
-      const current = await db.one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', id, user.id) ?? fail(404, 'not_found');
+      const current = await db.one(`SELECT * FROM orders WHERE id = ? AND customer_id = ?${db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id, user.id) ?? fail(404, 'not_found');
       if (!destinationEligible(current) || destinationOriginal(current) !== destinationOriginal(before)) fail(409, 'order_changed');
       if (await pendingDestination(db, current)) fail(409, 'destination_pending');
+      if (await destinationPaymentActive(db, id)) fail(409, 'payment_in_progress');
       if (tariffVersionFor(tariffSnapshotFor(await settings(), current.service)) !== tariff || await activePlan(user.id) !== plan) fail(409, 'price_changed');
       await db.run("DELETE FROM destination_changes WHERE order_id = ? AND state IN ('quote', 'pending') AND expires_at < ?", id, now - 86_400_000);
       const road = { slow: proposal.slow, closed: proposal.closed, avoids: proposal.avoids, estimated: proposal.estimated, minutes: proposal.minutes };
@@ -139,11 +140,12 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
     if (typeof body.id !== 'string' || !uuid.test(body.id)) fail(400, 'invalid_input');
     const id = Number(params[0]);
     return inTx(async () => {
-      const r = await db.one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', id, user.id) ?? fail(404, 'not_found');
+      const r = await db.one(`SELECT * FROM orders WHERE id = ? AND customer_id = ?${db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id, user.id) ?? fail(404, 'not_found');
       const p = await db.one('SELECT * FROM destination_changes WHERE id = ? AND order_id = ? AND customer_id = ?', body.id, id, user.id) ?? fail(404, 'not_found');
       if (p.state === 'pending' && p.expires_at > Date.now() && p.original === destinationOriginal(r)) return getOrder(id, user);
       if (p.state !== 'quote' || p.expires_at <= Date.now()) fail(409, 'destination_expired');
       if (!destinationEligible(r) || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
+      if (await destinationPaymentActive(db, id)) fail(409, 'payment_in_progress');
       checkStoredStop(p);
       if (await pendingDestination(db, r)) fail(409, 'destination_pending');
       if (tariffVersionFor(tariffSnapshotFor(await settings(), r.service)) !== p.tariff_version || await activePlan(user.id) !== p.customer_plan) fail(409, 'price_changed');

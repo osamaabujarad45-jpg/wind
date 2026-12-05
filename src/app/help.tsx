@@ -5,7 +5,7 @@ import { Linking, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, privacyUrl, SUPPORT_URL } from '../api';
-import { apiSessionRevision, subscribeApiSessionRevision } from '../api-client';
+import { apiSessionRevision, apiSessionSigningOut, subscribeApiSessionRevision } from '../api-client';
 import { ltr, orderCode, type Order } from '../model';
 import { useFormat } from '../parts';
 import { InstallLink } from '../install-link';
@@ -20,7 +20,7 @@ export default function Help() {
   const { palette } = useTheme();
   const { topic, order } = useLocalSearchParams<{ topic?: string; order?: string }>();
   const { c, language } = useCopy();
-  const { me } = useSession();
+  const { me, ready, signingOut } = useSession();
   // a customer's own account is never a driver's (each role signs up apart), so 'when is a driver account activated' was not their question
   const shown = me?.user.role === 'customer' ? topics.filter(t => t !== 'driver') : topics;
   // A topic the reader may not see (the driver question for a customer) opens nothing.
@@ -28,10 +28,12 @@ export default function Help() {
   const paramOrderRef = typeof order === 'string' && /^W-\d+$/.test(order) ? order : undefined;
   const ownOrders = me?.user.role === 'customer' || me?.user.role === 'driver';
   const sessionRev = useSyncExternalStore(subscribeApiSessionRevision, apiSessionRevision, apiSessionRevision);
-  // Keep a receipt picked from "About your last order" in session-scoped state rather than the route param,
+  const apiSigningOut = useSyncExternalStore(subscribeApiSessionRevision, apiSessionSigningOut, apiSessionSigningOut);
+  const canReadOrders = ready && !signingOut && !apiSigningOut && !!me && ownOrders;
+  // Keep a receipt picked from "Your last order" in session-scoped state rather than the route param,
   // and clear it on any session or identity change (including sign-out and re-sign-in as the same user).
   const [pickedOrder, setPickedOrder] = useState<{ sessionRev: number; userId: number; role: 'customer' | 'driver'; code: string } | null>(null);
-  const pickedOrderRef = pickedOrder && me && ownOrders && pickedOrder.sessionRev === sessionRev && pickedOrder.userId === me.user.id && pickedOrder.role === me.user.role ? pickedOrder.code : undefined;
+  const pickedOrderRef = pickedOrder && canReadOrders && pickedOrder.sessionRev === sessionRev && pickedOrder.userId === me.user.id && pickedOrder.role === me.user.role ? pickedOrder.code : undefined;
   const orderRef = paramOrderRef ?? pickedOrderRef;
   // The email answer is only true where the server can send a reset; until it says so, give the support path, which always works.
   const [resetOptions, setResetOptions] = useState<{ emailReset?: boolean; emailResetLinkProof?: boolean }>({});
@@ -49,15 +51,19 @@ export default function Help() {
     setLatest(null);
   }), []);
   useEffect(() => {
-    if (!ownOrders || !me || orderRef) return;
+    if (!canReadOrders || orderRef) return;
     let active = true;
     const userId = me.user.id;
     const role = me.user.role;
     if (role !== 'customer' && role !== 'driver') return;
-    void api<Order[]>('/orders').then(list => { if (active) setLatest(list[0] ? { sessionRev, userId, role, order: list[0] } : null); }).catch(() => {});
+    void api<Order[]>('/orders').then(list => {
+      if (active && !apiSessionSigningOut() && apiSessionRevision() === sessionRev) {
+        setLatest(list[0] ? { sessionRev, userId, role, order: list[0] } : null);
+      }
+    }).catch(() => {});
     return () => { active = false; };
-  }, [ownOrders, me, orderRef, sessionRev]);
-  const currentLatest = latest && me && ownOrders && latest.sessionRev === sessionRev && latest.userId === me.user.id && latest.role === me.user.role ? latest.order : null;
+  }, [canReadOrders, me, orderRef, sessionRev]);
+  const currentLatest = latest && canReadOrders && latest.sessionRev === sessionRev && latest.userId === me.user.id && latest.role === me.user.role ? latest.order : null;
   const passwordAnswer = resetOptions.emailResetLinkProof ? c.a_password : resetOptions.emailReset ? c.a_password_code : c.a_password_support;
 
   // A link that will not open (no mail or WhatsApp app, a blocked browser) says so instead of a dead tap.

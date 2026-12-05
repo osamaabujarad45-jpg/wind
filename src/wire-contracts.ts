@@ -1,4 +1,4 @@
-import { isCity, parcelPriorities, services, validParcelPriority, varianceReasons, type Order, type PriceQuote } from './model.ts';
+import { isCity, parcelPriorities, pricePartKeys, services, validParcelPriority, varianceReasons, type Order, type PriceQuote } from './model.ts';
 import { readRuntimeConfiguration } from './runtime-config.ts';
 import type { DriverReceipt } from './driver-command.ts';
 import type { Journey, JourneyEta } from './journey-contracts.ts';
@@ -91,6 +91,15 @@ export function readPriceQuote(value: unknown): PriceQuote {
   requireContract(q.priority === undefined || parcelPriorities.includes(q.priority));
   if (q.quoteId !== undefined) requireContract(uuid(q.quoteId) && integer(q.quoteExpiresAt) && q.currency === 'ILS' && integer(q.priceMinor) && (q.commissionMinor === null || integer(q.commissionMinor)));
   for (const key of ['slow','closed','avoids']) requireContract(Array.isArray(q[key]) && q[key].every((item: unknown) => typeof item === 'string'));
+  if (q.parts !== undefined) {
+    requireContract(Array.isArray(q.parts) && q.parts.length > 0 && q.parts.every((part: unknown) =>
+      object(part) && pricePartKeys.includes(part.key as typeof pricePartKeys[number]) && Number.isSafeInteger(part.amount)
+      && (part.km === undefined || finite(part.km))
+      && (part.minutes === undefined || integer(part.minutes))
+      && (part.seats === undefined || integer(part.seats, 1))
+    ));
+    requireContract((q.parts as { amount: number }[]).reduce((sum, part) => sum + part.amount, 0) === q.price);
+  }
   if (q.eta !== undefined) readEta(q.eta);
   return q as PriceQuote;
 }

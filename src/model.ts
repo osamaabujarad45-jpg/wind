@@ -273,7 +273,7 @@ export type Offer = DriverStats & { driverId: number; name: string; vehicle: Veh
 /** What booking shows next to the recommended price. */
 export type PriceQuote = { price: number; km: number; minutes: number; delayMinutes: number; night: boolean; slow: string[]; closed: string[]; avoids: string[]; estimated: boolean;
   priority?: ParcelPriority; // parcels only: the quote carries the attribute it commits
-  eta?: import('./journey-contracts.ts').JourneyEta; standard?: boolean; quoteId?: string; quoteExpiresAt?: number }; // a parcel: one standard price, no breakdown; quoteId only when the server locked the quote
+  eta?: import('./journey-contracts.ts').JourneyEta; standard?: boolean; parts?: PricePart[]; quoteId?: string; quoteExpiresAt?: number }; // a parcel: one standard price, no breakdown; quoteId only when the server locked the quote
 
 export function city(id: CityId) {
   return cities.find(item => item.id === id)!;
@@ -446,7 +446,8 @@ export function smartPrice(s: Settings, o: {
 /** FLOWS S12 (wind-design §2): the breakdown of smartPrice, step by step in the same order and arithmetic, so the lines
  *  explain the recommended price before confirm. Additive parts first, then each multiplier as the amount it adds or takes.
  *  `total` equals smartPrice for the same inputs (tests/model.test.mjs); a parcel has one standard price and no parts. */
-export type PricePart = { key: 'base' | 'distance' | 'large' | 'loading' | 'time' | 'shared' | 'night' | 'plus'; amount: number; km?: number; minutes?: number; seats?: number };
+export const pricePartKeys = ['base', 'distance', 'large', 'loading', 'time', 'shared', 'night', 'plus'] as const;
+export type PricePart = { key: typeof pricePartKeys[number]; amount: number; km?: number; minutes?: number; seats?: number };
 export function smartPriceParts(s: Settings, o: {
   service: Service; option: string; loadingHelp?: boolean; km: number; minutes: number; delayMinutes: number; night: boolean; plus?: boolean; shared?: boolean;
 }): { parts: PricePart[]; total: number } | null {

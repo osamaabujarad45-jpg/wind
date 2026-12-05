@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey } from '../customer-location';
 import { HERE_PICKUP_MS, pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, CLOSED_MINUTES, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, smartPriceParts, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service } from '../model';
+import { city, CLOSED_MINUTES, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -546,11 +546,11 @@ function BookForm() {
   const reasons = smart && [smart.night && c.nightRate,
     ...smart.slow.map(name => fill(c.slowDelay, { name, m: SLOW_MINUTES })), ...smart.closed.map(name => fill(c.closedDelay, { name, m: CLOSED_MINUTES }))]
     .filter(Boolean).join(' · ');
-  // FLOWS S12: who pays how much and why, before confirm. The parts rebuild the server's recommended price from the
-  // tariff; shown only when they add up to the quoted price, so a stale tariff never explains a different number.
-  const breakdown = smart && !smart.standard && !pending ? smartPriceParts(settings, { service, option, loadingHelp, km: smart.km, minutes: smart.minutes,
-    delayMinutes: smart.delayMinutes, night: smart.night, plus, shared: sharedSeats }) : null;
-  const shownBreakdown = breakdown && breakdown.total === smart?.price ? breakdown : null;
+  // FLOWS S12: who pays how much and why, before confirm. Render the server-issued breakdown from /price directly
+  // so cached client tariff settings can never explain a server quote with mismatched components.
+  const shownBreakdown = smart && !smart.standard && !pending && smart.parts?.length
+    && smart.parts.reduce((sum, part) => sum + part.amount, 0) === smart.price
+    ? { parts: smart.parts, total: smart.price } : null;
   const partLabel = (part: PricePart) => part.key === 'base' ? c.priceBase : part.key === 'distance' ? fill(c.priceDistance, { km: ltr(String(Math.round((part.km ?? 0) * 10) / 10)) })
     : part.key === 'time' ? fill(c.priceTime, { m: ltr(String(part.minutes ?? 0)) }) : part.key === 'large' ? c.priceLarge : part.key === 'loading' ? c.priceLoading
     : part.key === 'shared' ? fill(c.priceShared, { n: ltr(String(part.seats ?? 1)) }) : part.key === 'night' ? c.nightRate : c.pricePlus;

@@ -477,8 +477,10 @@ try {
       await call(`/orders/${clear.id}/cancel`, { token: customer.token, body: {} });
 
       const live = await paymentOrder();
+      const livePreQuote = await paymentPost(live.id, 'quote', customer.token, paymentRequest);
       await insertIntent(live, 'pending');
       paymentError(await paymentPost(live.id, 'quote', customer.token, paymentRequest, 409));
+      paymentError(await paymentPost(live.id, 'propose', customer.token, { id: livePreQuote.id }, 409));
 
       const raced = await paymentOrder();
       const racedQuote = await paymentPost(raced.id, 'quote', customer.token, paymentRequest);
@@ -493,12 +495,22 @@ try {
       await persistence.run("INSERT INTO cash_receipts(order_id,driver_id,customer_id,due_minor,receipt_ref,status,created_at) VALUES(?,?,?,?,?,'due',?)",
         receipt.id, spare.user.id, customer.user.id, Math.round(receipt.price * 100), `CR-${receipt.id}`, Date.now());
       paymentError(await paymentPost(receipt.id, 'quote', customer.token, paymentRequest, 409));
-      await paymentPost(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
-      captainRefused(await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' }, 409));
+      paymentError(await paymentPost(receipt.id, 'propose', customer.token, { id: receiptQuote.id }, 409));
       // Any status past 'due' carries the collected amount (postgres-ledger.sql CHECK).
       await persistence.run("UPDATE cash_receipts SET status='settled', collected_minor=due_minor, collector_id=?, collected_at=? WHERE order_id=?",
         spare.user.id, Date.now(), receipt.id);
+      await paymentPost(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
       assert.equal((await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' })).price, 20);
+
+      const receiptAccept = await paymentOrder();
+      const receiptAcceptQuote = await paymentPost(receiptAccept.id, 'quote', customer.token, paymentRequest);
+      await paymentPost(receiptAccept.id, 'propose', customer.token, { id: receiptAcceptQuote.id });
+      await persistence.run("INSERT INTO cash_receipts(order_id,driver_id,customer_id,due_minor,receipt_ref,status,created_at) VALUES(?,?,?,?,?,'due',?)",
+        receiptAccept.id, spare.user.id, customer.user.id, Math.round(receiptAccept.price * 100), `CR-${receiptAccept.id}`, Date.now());
+      captainRefused(await paymentPost(receiptAccept.id, 'decision', spare.token, { id: receiptAcceptQuote.id, decision: 'accept' }, 409));
+      await persistence.run("UPDATE cash_receipts SET status='settled', collected_minor=due_minor, collector_id=?, collected_at=? WHERE order_id=?",
+        spare.user.id, Date.now(), receiptAccept.id);
+      assert.equal((await paymentPost(receiptAccept.id, 'decision', spare.token, { id: receiptAcceptQuote.id, decision: 'accept' })).price, 20);
     }
   }
   console.log(`WP03 PostgreSQL frozen contracts: ${inventory.endpoints.length} installed + ${additiveBoundaries} additive endpoint boundaries, ${transitions.size} transitions, ${observed.exchanges.length} exchanges; schema/auth/return/cash/rating/partner checks passed${recording ? ' (fixtures recorded; rerun read-only)' : ''}`);

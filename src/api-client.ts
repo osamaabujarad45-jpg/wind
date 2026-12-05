@@ -44,12 +44,19 @@ let modeRevision: number | undefined;
 /** Internal protected-storage scope; never serialize or log this credential. */
 export const apiSessionCredential = () => token;
 let sessionRevision = 0;
+let sessionSigningOut = false;
 const sessionListeners = new Set<() => void>();
 // A pending UI action must not resume under a different account, or after sign-out starts.
 export const apiSessionRevision = () => sessionRevision;
+export const apiSessionSigningOut = () => sessionSigningOut;
 export function subscribeApiSessionRevision(listener: () => void) {
   sessionListeners.add(listener);
   return () => { sessionListeners.delete(listener); };
+}
+export function setApiSessionSigningOut(next: boolean) {
+  if (sessionSigningOut === next) return;
+  sessionSigningOut = next;
+  for (const listener of sessionListeners) listener();
 }
 export function invalidateApiSessionActions() {
   sessionRevision++;
@@ -62,7 +69,7 @@ export function configureApiModeRevision(revision: number | undefined) {
 }
 let onUnauthorized = () => {};
 export function configureApi(nextToken: string | null, unauthorized: () => void) {
-  if (nextToken !== token) { modeRevision = undefined; invalidateApiSessionActions(); }
+  if (nextToken !== token) { modeRevision = undefined; sessionSigningOut = false; invalidateApiSessionActions(); }
   token = nextToken;
   onUnauthorized = unauthorized;
 }
