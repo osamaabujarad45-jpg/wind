@@ -202,7 +202,8 @@ try {
   await call(`/orders/${clear.id}/cancel`, { token: customer.token, body: {} });
 
   // SQLite only, from here to the receipt order's cancel: these simplified tables stand in for the payment tables.
-  // PostgreSQL has the real ones, so scripts/check-postgres-legacy.mjs drops this block and tests/pg-contracts.mjs runs it.
+  // PostgreSQL has the real ones, so scripts/check-postgres-legacy.mjs drops this block (it checks a fingerprint of it) and
+  // tests/pg-contracts.mjs runs it. Change both places together.
   db.prepare('CREATE TABLE payment_intents (order_id INTEGER PRIMARY KEY, status TEXT NOT NULL)').run();
   db.prepare('CREATE TABLE cash_receipts (order_id INTEGER PRIMARY KEY, status TEXT NOT NULL)').run();
   const live = await paymentOrder();
