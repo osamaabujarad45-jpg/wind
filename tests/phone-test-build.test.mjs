@@ -169,6 +169,7 @@ try {
   assert.match(buildScript, /GOOGLE_MAPS_ANDROID_KEY, Env:GOOGLE_MAPS_IOS_KEY/, 'build clears the Google keys');
   assert.match(buildScript, /check-test-apk.mjs/, 'ordinary APK is scanned by the tested Node module');
   assert.match(buildScript, /must carry no credentials and its own application ID/, 'ordinary APK is checked for credentials');
+  assert.match(buildScript, /'app\.config\.js', 'metro\.config\.js', 'index\.js'/, 'phone APKs bundle with the same Metro configuration as the EAS release');
   console.log('Phone build boundaries passed: isolated role IDs/cache, loopback-only Debug policy, embedded bundle and intact Release guards; Google opt-in fails early without a restricted platform key and never leaks key strings into public config');
 } finally {
   for (const key of variables) {
