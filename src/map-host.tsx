@@ -8,11 +8,9 @@ import { registerMapHost, type MapHost } from './map-host-state';
 import { SceneMapView, type SceneMapProps } from './scene-map';
 import { useTheme } from './theme-context';
 
-/** Off everywhere for now, so each screen boots its own map. No platform passes a touch on a transparent screen through to
- * a page below: on Android every full-screen React view above the host (react-native-screens' ScreenContentWrapper, which
- * takes no pointerEvents prop, and the screen's own root) claims the touch in onTouchEvent, so the map could not be dragged
- * (A53, 4 Dec). iOS and the web hit-test the covering screen too. Turn a platform on only after a device drag reaches the page. */
-const HOST_PLATFORMS: readonly string[] = [];
+/** Android keeps one shared page under Home, Book and live Order. Metro replaces react-native-screens' non-sheet wrapper
+ * with a plain React Native View so pointerEvents can pass empty map space through. iOS and web keep per-screen maps. */
+const HOST_PLATFORMS: readonly string[] = ['android'];
 export const mapHostSupported = () => HOST_PLATFORMS.includes(Platform.OS);
 /** A screen hands the page over in the same navigation; the page waits this long for the next claim before hiding. */
 export const HANDOVER_MS = 600;

@@ -183,6 +183,7 @@ const suites = [
   "install-locale.test.mjs",
   "perf-and-ios-pwa.test.mjs",
   "onboarding-guides.test.mjs",
+  "android-map-touch.test.mjs",
   "map-host-3d.test.mjs",
   "locale-format.test.mjs",
   "shop-checkout-retry.test.mjs",
