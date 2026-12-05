@@ -1,10 +1,11 @@
 // Help & support: FAQ, contact, privacy. Open to everyone, signed in or not (store requirement).
 // /help?topic=password opens that answer directly (linked from "Forgot password?" on sign-in).
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, privacyUrl, SUPPORT_URL } from '../api';
+import { apiSessionRevision, subscribeApiSessionRevision } from '../api-client';
 import { ltr, orderCode, type Order } from '../model';
 import { useFormat } from '../parts';
 import { InstallLink } from '../install-link';
@@ -26,10 +27,11 @@ export default function Help() {
   const [open, setOpen] = useState<Topic | null>(topics.includes(topic as Topic) && (shown as readonly Topic[]).includes(topic as Topic) ? topic as Topic : null);
   const paramOrderRef = typeof order === 'string' && /^W-\d+$/.test(order) ? order : undefined;
   const ownOrders = me?.user.role === 'customer' || me?.user.role === 'driver';
+  const sessionRev = useSyncExternalStore(subscribeApiSessionRevision, apiSessionRevision, apiSessionRevision);
   // Keep a receipt picked from "About your last order" in session-scoped state rather than the route param,
-  // so sign-out or switching to another account/role never retains the previous user's receipt.
-  const [pickedOrder, setPickedOrder] = useState<{ userId: number; role: 'customer' | 'driver'; code: string } | null>(null);
-  const pickedOrderRef = pickedOrder && me && ownOrders && pickedOrder.userId === me.user.id && pickedOrder.role === me.user.role ? pickedOrder.code : undefined;
+  // and clear it on any session or identity change (including sign-out and re-sign-in as the same user).
+  const [pickedOrder, setPickedOrder] = useState<{ sessionRev: number; userId: number; role: 'customer' | 'driver'; code: string } | null>(null);
+  const pickedOrderRef = pickedOrder && me && ownOrders && pickedOrder.sessionRev === sessionRev && pickedOrder.userId === me.user.id && pickedOrder.role === me.user.role ? pickedOrder.code : undefined;
   const orderRef = paramOrderRef ?? pickedOrderRef;
   // The email answer is only true where the server can send a reset; until it says so, give the support path, which always works.
   const [resetOptions, setResetOptions] = useState<{ emailReset?: boolean; emailResetLinkProof?: boolean }>({});
@@ -40,18 +42,22 @@ export default function Help() {
   }, []);
   // Most questions are about the person's own last order (design system 3.2, HelpCenter): offer it first, so the support
   // message carries its receipt number. Customers and captains only; an admin's order list is everyone's.
-  const [latest, setLatest] = useState<{ userId: number; role: 'customer' | 'driver'; order: Pick<Order, 'id' | 'service' | 'createdAt'> } | null>(null);
+  const [latest, setLatest] = useState<{ sessionRev: number; userId: number; role: 'customer' | 'driver'; order: Pick<Order, 'id' | 'service' | 'createdAt'> } | null>(null);
   const { date } = useFormat();
+  useEffect(() => subscribeApiSessionRevision(() => {
+    setPickedOrder(null);
+    setLatest(null);
+  }), []);
   useEffect(() => {
     if (!ownOrders || !me || orderRef) return;
     let active = true;
     const userId = me.user.id;
     const role = me.user.role;
     if (role !== 'customer' && role !== 'driver') return;
-    void api<Order[]>('/orders').then(list => { if (active) setLatest(list[0] ? { userId, role, order: list[0] } : null); }).catch(() => {});
+    void api<Order[]>('/orders').then(list => { if (active) setLatest(list[0] ? { sessionRev, userId, role, order: list[0] } : null); }).catch(() => {});
     return () => { active = false; };
-  }, [ownOrders, me, orderRef]);
-  const currentLatest = latest && me && ownOrders && latest.userId === me.user.id && latest.role === me.user.role ? latest.order : null;
+  }, [ownOrders, me, orderRef, sessionRev]);
+  const currentLatest = latest && me && ownOrders && latest.sessionRev === sessionRev && latest.userId === me.user.id && latest.role === me.user.role ? latest.order : null;
   const passwordAnswer = resetOptions.emailResetLinkProof ? c.a_password : resetOptions.emailReset ? c.a_password_code : c.a_password_support;
 
   // A link that will not open (no mail or WhatsApp app, a blocked browser) says so instead of a dead tap.
@@ -70,7 +76,7 @@ export default function Help() {
     {!orderRef && currentLatest && <ListGroup bare>
       <ListRow icon="receipt-outline" label={c.helpLastOrder} below
         value={`${c[currentLatest.service]} · ${ltr(orderCode(currentLatest.id))} · ${date(currentLatest.createdAt)}`}
-        onPress={() => { if (me && (me.user.role === 'customer' || me.user.role === 'driver')) setPickedOrder({ userId: me.user.id, role: me.user.role, code: orderCode(currentLatest.id) }); }} />
+        onPress={() => { if (me && (me.user.role === 'customer' || me.user.role === 'driver')) setPickedOrder({ sessionRev, userId: me.user.id, role: me.user.role, code: orderCode(currentLatest.id) }); }} />
     </ListGroup>}
 
     <Txt variant="label" header style={{ marginVertical: 12 }}>{c.faq}</Txt>

@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { cashLines } from '../src/cash-lines.ts';
 import { copy } from '../src/copy.ts';
-import { ltr } from '../src/model.ts';
+import { cashMeter, ltr } from '../src/model.ts';
 import { themeModules } from './theme-mock.mjs';
 
 const jsx = (type, props) => ({ type, props });
@@ -28,7 +28,7 @@ const modules = {
     useApi: path => path === '/driver/cash' ? { data, reload: async () => {} } : {},
     api: async (path, command) => { requests.push([path, command.decision]); },
   },
-  '../../cash-lines': { cashLines }, '../../model': { ltr },
+  '../../cash-lines': { cashLines }, '../../model': { cashMeter, ltr },
   '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
   '../../parts': { PlanCard: 'PlanCard', useFormat: () => ({ time: String }) },
   '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Header: 'Header', Loading: 'Loading',
