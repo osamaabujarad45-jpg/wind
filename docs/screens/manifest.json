@@ -18,7 +18,7 @@
     "group": "Launch",
     "name": "Welcome",
     "route": "/",
-    "file": "src/app/welcome.tsx",
+    "file": "src/welcome-carousel.tsx",
     "ar": [
       "ar/welcome.png"
     ],
@@ -26,6 +26,20 @@
       "en/welcome.png"
     ],
     "session": null
+  },
+  {
+    "id": "tour",
+    "group": "Launch",
+    "name": "App tour (from Help)",
+    "route": "/tour",
+    "file": "src/welcome-carousel.tsx",
+    "ar": [
+      "ar/tour.png"
+    ],
+    "en": [
+      "en/tour.png"
+    ],
+    "session": "customer"
   },
   {
     "id": "sign-in",

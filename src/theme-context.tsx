@@ -2,7 +2,8 @@
 // Night or Automatic choice is saved on this device (Account, every role; Automatic is Night only for captains).
 // The swap is instant, with no animated transition, so reduced motion has nothing to stop and the new theme reads at once.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, type ViewStyle } from 'react-native';
+import { AppState, Platform, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
+import { curvedScale, lineHeightFor } from './text-scale';
 import { storage } from './storage';
 import { useSession } from './session';
 import { afterDark, colors, journeyState, resolveTheme, themeChoices, type ThemeChoice, lines, palettes, shadows, stateLook, type Colors, type JourneyState, type Palette, type StateLook, type ThemeName } from './theme';
@@ -89,14 +90,26 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 export const useTheme = () => useContext(ThemeContext);
 export const usePalette = () => useContext(ThemeContext).palette;
 
+// Android 14 (API 34) and later draw sp sizes on a curve; each text style keeps its designed line ratio (text-scale.ts).
+// The curve differs by release, so the API level picks it; elsewhere sizes scale straight (0: no curve).
+const textApi = Platform.OS === 'android' ? Number(Platform.Version) : 0;
+function keepLineRatios<T>(sheet: T, scale: number): T {
+  if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return sheet;
+  return Object.fromEntries(Object.entries(sheet).map(([key, style]: [string, TextStyle]) =>
+    [key, typeof style?.fontSize === 'number' && typeof style.lineHeight === 'number'
+      ? { ...style, lineHeight: lineHeightFor(style.fontSize, style.lineHeight, scale, textApi) } : style])) as T;
+}
+
 /**
  * A module-level style sheet per theme: `const useStyles = themedStyles(palette => StyleSheet.create({...}))`, then
- * `const styles = useStyles()` in the component. Each theme's sheet is built once, the first time it is used.
+ * `const styles = useStyles()` in the component. Each theme's sheet is built once per text scale, the first time it is used.
  */
 export function themedStyles<T>(make: (palette: Palette, theme: ThemeKit) => T): () => T {
-  const cache: Partial<Record<ThemeName, T>> = {};
+  const cache: Record<string, T> = {};
   return function useThemedStyles() {
     const theme = useContext(ThemeContext);
-    return cache[theme.name] ??= make(theme.palette, themeKits[theme.name]);
+    const { fontScale } = useWindowDimensions();
+    const scale = curvedScale(fontScale, textApi) ? fontScale : 1;
+    return cache[`${theme.name} ${scale}`] ??= scale === 1 ? make(theme.palette, themeKits[theme.name]) : keepLineRatios(make(theme.palette, themeKits[theme.name]), scale);
   };
 }
