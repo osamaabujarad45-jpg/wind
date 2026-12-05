@@ -45,4 +45,28 @@ for (const query of [new URLSearchParams(), new URLSearchParams('before=252')]) 
 for (const before of ['abc', '0', '-1', '1.5', '1e3']) {
   await assert.rejects(handler({ user, query: new URLSearchParams({ before }) }), /invalid_input/);
 }
-console.log('order-history-serialization: ok');
+
+// The job board adds area and distance fields after the same bounded serialization.
+const boardStart = source.indexOf("route('GET', '/api/jobs'");
+const jobsStart = source.indexOf('  const jobs =', boardStart), jobsEnd = source.indexOf('  const result =', jobsStart);
+assert.ok(boardStart >= 0 && jobsStart > boardStart && jobsEnd > jobsStart);
+const jobRows = Array.from({ length: 9 }, (_, index) => ({ id: index + 1, pickup_lat: null, pickup_lng: null, dropoff_lat: null, dropoff_lng: null }));
+active = 0; maximum = 0;
+const jobContext = {
+  visible: jobRows, user: {}, cards: undefined, here: null, lang: 'en',
+  toOrder: async row => {
+    active++; maximum = Math.max(maximum, active);
+    try {
+      assert.ok(active <= 4, 'The job board serialises at most four orders at a time');
+      for (let turn = 0; turn <= row.id % 3; turn++) await new Promise(resolve => setImmediate(resolve));
+      return { id: row.id };
+    } finally { active--; }
+  },
+  areaName: () => '', crowKm: () => 0,
+};
+const serializedJobs = await runInNewContext(ts.transpileModule(`(async () => {\n${source.slice(jobsStart, jobsEnd)}\nreturn jobs;\n})()`, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+}).outputText, jobContext);
+assert.deepEqual(Array.from(serializedJobs, job => job.id), jobRows.map(row => row.id), 'Job order is unchanged');
+assert.ok(maximum <= 4 && maximum > 1, 'Job batches contain four, still in parallel');
+console.log('order-history and job-board serialization: ok');

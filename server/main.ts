@@ -3471,8 +3471,8 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
     ${cursor ? 'AND (COALESCE(o.scheduled_for, o.created_at) > ? OR (COALESCE(o.scheduled_for, o.created_at) = ? AND o.id > ?))' : ''}
     ORDER BY COALESCE(o.scheduled_for, o.created_at), o.id LIMIT ${paging ? pageSize + 1 : pageSize}`, ...allowed, ...oversized, Date.now() + RELEASE_BEFORE, heading, heading, ...way, ...way, user.id,
     ...(accountModes ? [user.id] : []), ...(hasShop && accountModes ? [user.id] : []), ...(cursor ? [cursor[0], cursor[0], cursor[1]] : []));
-  // The town list keeps a job whose two ends are on the way; the direction check drops one that would go backwards.
-  const fits = (r: Row) => !origin || r.dropoff_city === heading || alongTheWay(origin, heading as CityId, { pickupCity: r.pickup_city as CityId, dropoffCity: r.dropoff_city as CityId });
+  // SQL keeps destination matches for the no-origin legacy filter; with an origin, the corridor and direction check is authoritative.
+  const fits = (r: Row) => !origin || alongTheWay(origin, heading as CityId, { pickupCity: r.pickup_city as CityId, dropoffCity: r.dropoff_city as CityId });
   const page = rows.slice(0, pageSize), visible = page.filter(fits);
   if (here) sawDriver(user.id, here, user.vehicle); // an approved, active driver with the board open (nearby.ts)
   const cards = await jobCardData(visible, user.id);
@@ -3480,12 +3480,16 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
   // In one town the city names say nothing. A driver deciding sees the neighbourhoods and how far the pickup is;
   // the exact pins, notes and contacts still wait until the job is taken.
   // The device says where it is for this answer; nearby customers see an unnamed car there for a few minutes (nearby.ts).
-  const jobs = await Promise.all(visible.map(async r => {
-    const job = await toOrder(r, user, cards);
-    const pickup = r.pickup_lat != null ? { latitude: r.pickup_lat, longitude: r.pickup_lng } : null, dropoff = r.dropoff_lat != null ? { latitude: r.dropoff_lat, longitude: r.dropoff_lng } : null;
-    return { ...job, pickupArea: pickup ? areaName(pickup, lang) : '', dropoffArea: dropoff ? areaName(dropoff, lang) : '',
-      pickupKm: here && pickup ? Math.max(1, Math.round(crowKm(here, pickup))) : null }; // whole km: three queries from three spots must not reveal the pin
-  }));
+  const jobs = [];
+  // Leave pool room for other readers while preserving the board's order.
+  for (let start = 0; start < visible.length; start += 4) {
+    jobs.push(...await Promise.all(visible.slice(start, start + 4).map(async r => {
+      const job = await toOrder(r, user, cards);
+      const pickup = r.pickup_lat != null ? { latitude: r.pickup_lat, longitude: r.pickup_lng } : null, dropoff = r.dropoff_lat != null ? { latitude: r.dropoff_lat, longitude: r.dropoff_lng } : null;
+      return { ...job, pickupArea: pickup ? areaName(pickup, lang) : '', dropoffArea: dropoff ? areaName(dropoff, lang) : '',
+        pickupKm: here && pickup ? Math.max(1, Math.round(crowKm(here, pickup))) : null }; // whole km: three queries from three spots must not reveal the pin
+    })));
+  }
   const result = query.get('capacityProtocol') === '1' ? await withMeasuredScopes(jobs) : jobs;
   if (!paging) return result;
   const last = page.at(-1); // the page read, so a job the direction check dropped is not read again
