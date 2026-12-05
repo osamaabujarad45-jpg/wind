@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
@@ -114,6 +115,19 @@ test('patched Forge still verifies a valid Node RSA/SHA-256 signature and reject
   assert.equal(key.verify(createHash('sha256').update('Changed synthetic message').digest('binary'), signature), false);
 });
 
+// The root check above proves only the top-level copy. Expo CLI (nested under expo) and the update code-signing library
+// each resolve node-forge from their own folder, so a clean install must give both the guarded 1.4.0 RSA code.
+test('every node-forge consumer loads the guarded 1.4.0 copy', async () => {
+  const expo = require.resolve('expo/package.json');
+  const consumers = { '@expo/cli': createRequire(expo).resolve('@expo/cli/package.json'),
+    '@expo/code-signing-certificates': require.resolve('@expo/code-signing-certificates/package.json') };
+  for (const [name, base] of Object.entries(consumers)) {
+    const manifest = createRequire(base).resolve('node-forge/package.json');
+    assert.equal(createRequire(base)('node-forge/package.json').version, '1.4.0', `${name} resolves ${manifest}`);
+    const rsa = await readFile(join(dirname(manifest), 'lib', 'rsa.js'), 'utf8');
+    assert.match(rsa, /'parameters' in capture/, `${name} loads node-forge without the DigestAlgorithm guard`);
+  }
+});
 
 // GHSA-fc5q-39xc-vjpf: picomatch <= 4.0.7 backtracks exponentially on repeated extglobs whose branch holds a `*`.
 // No patched release exists; both majors in the tree are vendored with a guard (vendor/picomatch-{2,4}).
