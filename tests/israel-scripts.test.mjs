@@ -468,16 +468,7 @@ ${r.err}`);
   assert.equal(run(install, release()).status, 1, 'and no install runs over it');
   rmSync(join(first, 'BAD')); rmSync(hold);
 
-  // 6. One database operation at a time: an install waits for nobody, it refuses while the lock is held.
-  setUnits();
-  const holder = spawn('flock', [data, 'sleep', '30'], { stdio: 'ignore' });
-  await new Promise(resolve => setTimeout(resolve, 300));
-  r = run(install, release());
-  holder.kill();
-  assert.equal(r.status, 1);
-  assert.match(r.err, /another install, restore or backup is running/);
-
-  // 6b. Pre-commit --verify-db runs on both dry-run and live DB while Caddy is stopped; failure rolls back automatically.
+  // 5b. Pre-commit --verify-db runs on both dry-run and live DB while Caddy is stopped; failure rolls back automatically.
   {
     const verifyLog = join(root, 'verify-db.log');
     const okVerify = join(root, 'verify-ok.cjs');
@@ -492,7 +483,20 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
     setUnits();
     r = run(install, [...release(), '--verify-db', okVerify, '0'.repeat(64)]);
     assert.equal(r.status, 1, r.err);
+    assert.match(r.err, /FAILED/, 'verify-db digest mismatch fails sha256sum');
     assert.ok(!r.calls.some(c => /systemctl stop/.test(c)), 'verify-db digest mismatch aborts before freeze');
+    assert.equal(active(), first);
+
+    // Failing dry-run verify-db aborts before freezing the live service.
+    const failDry = join(root, 'verify-fail-dry.cjs');
+    const failDrySrc = `process.exit(1);\n`;
+    writeFileSync(failDry, failDrySrc);
+    const failDrySha = createHash('sha256').update(failDrySrc).digest('hex');
+    setUnits();
+    r = run(install, [...release(), '--verify-db', failDry, failDrySha]);
+    assert.equal(r.status, 1, r.err);
+    assert.match(r.err, /dry-run database verification failed/);
+    assert.ok(!r.calls.some(c => /systemctl stop/.test(c)), 'failed dry-run verify-db aborts before freeze');
     assert.equal(active(), first);
 
     // Failing live verify-db (passes dry run, fails on live $DB) rolls back before Caddy reopens.
@@ -521,6 +525,15 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
     assert.notEqual(verifiedPaths[0], db, 'first check runs on dry-run DB copy');
     assert.equal(verifiedPaths[1], db, 'second check runs on live DB before commit');
   }
+
+  // 6. One database operation at a time: an install waits for nobody, it refuses while the lock is held.
+  setUnits();
+  const holder = spawn('flock', [data, 'sleep', '30'], { stdio: 'ignore' });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  r = run(install, release());
+  holder.kill();
+  assert.equal(r.status, 1);
+  assert.match(r.err, /another install, restore or backup is running/);
 
   // 7. Backup: a missing or empty database is an error that leaves the day's copy and last-ok untouched.
   const backups = join(data, 'backups'), marker = join(backups, 'last-ok');
