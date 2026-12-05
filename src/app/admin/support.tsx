@@ -138,7 +138,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
     }
   }
   // A quick reply fills the box (or follows what is typed) to check and adjust before sending; it never claims something on its own.
-  const quick = (text: string) => { setDraft(d => d.trim() ? `${d.trimEnd()} ${text}` : text); requestId.current = null; };
+  const quick = (text: string) => { setDraft(d => { const next = d.trim() ? `${d.trimEnd()} ${text}` : text; return next.length <= 1000 ? next : d; }); requestId.current = null; };
   const toggleTag = (tag: Tag) => data && act('tags', `/admin/support/${id}/tags`,
     { tags: data.tags.includes(tag) ? data.tags.filter(t => t !== tag) : [...data.tags, tag] });
 

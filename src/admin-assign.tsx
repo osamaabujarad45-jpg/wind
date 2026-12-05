@@ -31,7 +31,7 @@ export function AdminAssign({ order, busy, act }: { order: Order; busy: boolean;
     setDone(false);
     confirm(fill(c.assignConfirm, { name: chosen.name }), () => act('assign', `/admin/orders/${order.id}/assign`,
       { driverId: chosen.id, reason: reason.trim(), requestId: attempt.current!.id, expectedStatus: order.status, expectedDriverId: order.driverId ?? null },
-      () => { attempt.current = null; setPicked(null); setReason(''); setDone(true); reload(); }), reassign ? c.reassignAction : c.assignAction, c.no);
+      () => { attempt.current = null; setPicked(null); setReason(''); setDone(true); reload(); }), reassign ? c.reassignAction : c.assignAction, c.no, false);
   };
   return <Card>
     <Txt variant="title" header>{reassign ? c.reassignTitle : c.assignTitle}</Txt>

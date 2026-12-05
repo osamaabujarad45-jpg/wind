@@ -247,7 +247,7 @@ export default function AdminCash() {
     <AdminActions>
       <Button title={c.cashResolveSave} icon="checkmark-done-outline" loading={busy} disabled={busy || resolving.reason.trim().length < 5}
         reason={busy ? c.wait_busy : c.reason_min5}
-        onPress={() => confirm(`${c.cashResolveConfirm}\n${resolving.decision === 'confirm' ? c.cashMarkConfirmed : c.cashMarkDisputed}\n${markWho(resolving.entry)}`, () => void resolveEntry(), c.cashResolveSave, c.cancel)} />
+        onPress={() => confirm(`${c.cashResolveConfirm}\n${resolving.decision === 'confirm' ? c.cashMarkConfirmed : c.cashMarkDisputed}\n${markWho(resolving.entry)}`, () => void resolveEntry(), c.cashResolveSave, c.cancel, resolving.decision === 'dispute')} />
       <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} reason={c.wait_busy} onPress={() => setResolving(null)} />
     </AdminActions>
   </Card>;
@@ -348,7 +348,7 @@ export default function AdminCash() {
               disabled={busy || storageFailed || !!amountProblem(open.kind, open.amount, row) || (open.kind !== 'remittance' && open.note.trim().length < 5)}
               reason={storageFailed ? storageReason : busy ? c.wait_busy : amountProblem(open.kind, open.amount, row) ?? c.reason_min5}
               onPress={() => confirm(fill(open.kind === 'payout' ? c.cashReviewPayout : open.kind === 'remittance' ? c.cashReviewRecord : c.cashReviewAdjust, { a: money(cents(open.amount) / 100), n: row.name }),
-                () => void submit(), open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust, c.cancel)} />
+                () => void submit(), open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust, c.cancel, false)} />
             <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} onPress={() => setOpen(null)} />
           </AdminActions>
         </Card>}

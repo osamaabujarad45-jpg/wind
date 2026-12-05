@@ -34,7 +34,7 @@ export default function Subscriptions() {
   // A stacked second confirmation (two quick taps) can only send a decision the server's CAS already refuses.
   const review = (sub: Subscription, action: 'activate' | 'reject') => confirm(
     fill(action === 'activate' ? c.subActivateReview : c.subRejectReview, { n: sub.userName ?? '', p: sub.plan === 'plus' ? c.plusTitle : c.proTitle, a: money(sub.price) }),
-    () => void decide(sub, action), action === 'activate' ? c.activate : c.reject, c.cancel);
+    () => void decide(sub, action), action === 'activate' ? c.activate : c.reject, c.cancel, action === 'reject');
 
   return <Screen onRefresh={reload} scrollRef={list}>
     <Header title={c.subscriptions} />

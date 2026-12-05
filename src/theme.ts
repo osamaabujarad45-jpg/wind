@@ -99,7 +99,7 @@ export const palettes = {
     field: '#7D867F', // control edges (inputs, outline buttons, chips, unselected choices): 3.3:1 on paper, 3.8:1 on white (WCAG 1.4.11)
     hair: '#ECEBE4',
     mapWash: '#E6ECE3', // map placeholder and failure ground, before tiles draw
-    dash: '#B4B3A8', // non-text marks on paper, muted or white (1.7–2.1:1): disabled button edge, sheet grip
+    dash: '#B4B3A8', // non-text marks on paper, muted or white (1.7–2.1:1): disabled button edge (the sheet grip uses field)
     muted: '#EAE8DF',
     error: '#A3392A',
     onFill: '#FFFFFF', // text and icons on forest, olive, blue, warn and clayInk fills

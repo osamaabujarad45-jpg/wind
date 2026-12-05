@@ -150,7 +150,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     const changes = keys.map(key => `${c[`set_${key}`]}: ${shown(key, before[key])} → ${shown(key, numbers[key])}`);
     const patch = Object.fromEntries(keys.map(key => [key, numbers[key]]));
     const expected = Object.fromEntries(keys.map(key => [key, before[key]]));
-    confirm(fill(c.settingsReview, { changes: changes.join('\n') }), () => void commit(patch, expected), c.save, c.cancel);
+    confirm(fill(c.settingsReview, { changes: changes.join('\n') }), () => void commit(patch, expected), c.save, c.cancel, false);
   }
 
   return <Screen>

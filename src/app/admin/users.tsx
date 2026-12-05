@@ -28,7 +28,8 @@ export default function Users() {
   const { error, reload } = fetched;
   const [kept, setKept] = useState<User[] | null>(null);
   if (fetched.data && fetched.data !== kept) setKept(fetched.data); // adjusted during render, not in an effect
-  const data = fetched.data ?? kept;
+  else if (error && !fetched.data && kept) setKept(null); // revoked access or a failed search shows no rows from before
+  const data = fetched.data ?? (error ? null : kept);
   const [busy, setBusy] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
   const [actionError, setActionError] = useState('');
@@ -150,9 +151,9 @@ export default function Users() {
           </View>}
           {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ gap: 8 }}>
             {/* only drivers wait on approval (server needActive); on a customer it was the loudest button doing nothing */}
-            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy}
+            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${isolate(user.name)}`}
               onPress={() => confirm(fill(c.approvalConfirm, { name: user.name }), () => action(user, '/approve', user.captainApproval
-                ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel)} />}
+                ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel, false)} />}
             {openId === user.id && <><AdminActions>
               <Button title={c.editUser} label={`${c.editUser}: ${isolate(user.name)}`} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
               <Button title={user.status === 'blocked' ? c.unblock : c.block} label={`${user.status === 'blocked' ? c.unblock : c.block}: ${isolate(user.name)}`} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
@@ -171,7 +172,7 @@ export default function Users() {
                 <View style={{ flex: 1 }}><Button title={c.save} loading={busy === user.id} onPress={() => {
                   const save = () => action(user, '', { name: editing.name, email: editing.email || null, phone: editing.phone, role: editing.role, expectedRole: user.role, vehicle: editing.vehicle, plate: editing.plate.trim() || null }, 'PATCH');
                   // A role change moves the account to another app: name the person, phone and both roles first. Otherwise save as before.
-                  if (editing.role !== user.role) confirm(fill(c.userRoleChangeConfirm, { name: `${isolate(user.name)} · ${ltr(user.phone)}`, from: c[user.role], to: c[editing.role] }), save, c.save, c.cancel);
+                  if (editing.role !== user.role) confirm(fill(c.userRoleChangeConfirm, { name: `${isolate(user.name)} · ${ltr(user.phone)}`, from: c[user.role], to: c[editing.role] }), save, c.save, c.cancel, false);
                   else void save();
                 }} /></View>
                 <View style={{ flex: 1 }}><Button title={c.cancel} variant="ghost" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing(null)} /></View>

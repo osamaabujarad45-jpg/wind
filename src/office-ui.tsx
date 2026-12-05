@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { router } from 'expo-router';
 import { AdminActions, AdminLine, AdminStatus } from './admin-layout';
 import { api, useApi } from './api';
+import { useOnce } from './use-once';
 import { ltr, orderCode } from './model';
 import { useFormat } from './parts';
 import { Button, Card, Check, confirm, ErrorText, Field, fill, Loading, Press, Row, Section, Txt, useCopy } from './ui';
@@ -19,7 +20,9 @@ type Office = { receivedAt: number; perishable: boolean; until: number; closed: 
 
 /** Support records custody from the returned order. */
 export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean }) {
-  const { c, err } = useCopy();
+  const { c, err, rtl } = useCopy();
+  const once = useOnce();
+  const qm = rtl ? '\u061F' : '?';
   const { time } = useFormat();
   const { data, error, reload, setData } = useApi<{ office: Office | null; canReceive?: boolean; canManage?: boolean }>(`/admin/orders/${orderId}/office`);
   const [note, setNote] = useState('');
@@ -30,14 +33,14 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
   if (!data) return <Loading failed={!!error} onRetry={reload} />;
   const office = data.office;
   if (!office && (data.canReceive === false || data.canManage === false)) return null;
-  async function act(action: 'received' | 'collected' | 'donated' | 'destroyed') {
+  const act = (action: 'received' | 'collected' | 'donated' | 'destroyed') => once(async () => {
     setBusy(action); setFailure('');
     try {
       setData(await api<{ office: Office }>(`/admin/orders/${orderId}/office`, { action, note: note.trim(), ...(action === 'received' && { perishable }) }));
       setNote('');
     } catch (e) { setFailure(err(e)); }
     finally { setBusy(''); }
-  }
+  });
   const noted = note.trim().length >= 5;
   const officeBody = <>
     <Txt variant="title" header>{c.officeTitle}</Txt>
@@ -53,7 +56,7 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
         {office.perishable && <Txt variant="caption">{c.officePerishableKept}</Txt>}
         {data.canManage !== false && <>
           <Field label={c.officeNote} value={note} onChangeText={setNote} maxLength={300} disabled={!!busy} />
-          <Button title={shop ? c.officeShopCollected : c.officeCollected} icon="person-outline" loading={busy === 'collected'} disabled={!!busy} onPress={() => confirm(`${shop ? c.officeShopCollected : c.officeCollected}?`, () => act('collected'), shop ? c.officeShopCollected : c.officeCollected, c.cancel, false)} />
+          <Button title={shop ? c.officeShopCollected : c.officeCollected} icon="person-outline" loading={busy === 'collected'} disabled={!!busy} onPress={() => confirm(`${shop ? c.officeShopCollected : c.officeCollected}${qm}`, () => act('collected'), shop ? c.officeShopCollected : c.officeCollected, c.cancel, false)} />
           {/* Donating or destroying someone's goods waits for the hold to end and always says why. */}
           <AdminActions>{(['donated', 'destroyed'] as const).map(a => <Button key={a} title={c[`officeEnd_${a}`]} variant={a === 'destroyed' ? 'ghost' : 'outline'} size="sm"
             loading={busy === a} disabled={!!busy || now < office.until || !noted}

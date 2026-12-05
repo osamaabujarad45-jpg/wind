@@ -78,7 +78,7 @@ type IncidentRow = { id: number; orderId: number; kind: SafetyKind; note: string
   latitude: number | null; longitude: number | null; createdAt: number };
 
 function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
-  const { c, err } = useCopy();
+  const { c, err, rtl } = useCopy();
   const { time } = useFormat();
   const { data, error, reload } = useApi<IncidentRow[]>('/admin/incidents', 10_000);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
@@ -125,7 +125,7 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
             onChangeText={text => setDrafts(v => ({ ...v, [d.id]: text }))} />
           <Txt variant="caption" style={{ marginBottom: 8 }}>{c.resolutionVisible}</Txt>
           <Button title={c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
-            disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => confirm(`${c.resolveDispute}: ${orderCode(d.orderId)}?`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
+            disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => confirm(`${c.resolveDispute}: ${ltr(orderCode(d.orderId))}${rtl ? '\u061F' : '?'}`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
         </>}
     </AdminLine>)}
   </>;
@@ -140,7 +140,7 @@ function creditOf(text = '') {
 }
 
 function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
-  const { c, err, money } = useCopy();
+  const { c, err, money, rtl } = useCopy();
   const { data, error, reload } = useApi<DisputeRow[]>('/admin/disputes', 15_000);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [credits, setCredits] = useState<Record<number, string>>({});
@@ -183,7 +183,7 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
           <View>
             <Button title={creditOf(credits[d.id]) ? `${c.resolveDispute} + ${money(creditOf(credits[d.id])!)}` : c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
               disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5 || creditOf(credits[d.id]) === undefined}
-              reason={busy !== null ? c.wait_busy : (drafts[d.id] ?? '').trim().length < 5 ? c.reason_min5 : c.creditInvalid} onPress={() => confirm(`${c.resolveDispute}: ${orderCode(d.orderId)}${creditOf(credits[d.id]) ? ` + ${money(creditOf(credits[d.id])!)}` : ''}?`, () => resolve(d.id), c.resolveDispute, c.cancel)} />
+              reason={busy !== null ? c.wait_busy : (drafts[d.id] ?? '').trim().length < 5 ? c.reason_min5 : c.creditInvalid} onPress={() => confirm(`${c.resolveDispute}: ${ltr(orderCode(d.orderId))}${creditOf(credits[d.id]) ? ` + ${money(creditOf(credits[d.id])!)}` : ''}${rtl ? '\u061F' : '?'}`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
           </View>
         </>}
     </AdminLine>)}

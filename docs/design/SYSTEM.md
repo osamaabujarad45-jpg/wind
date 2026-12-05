@@ -30,7 +30,7 @@ Source: `src/theme.ts` (`colors` v2 roles, `palettes` v1 keys screens use, `line
 | --- | --- | --- |
 | ground / surface | `#F3F2EC` / `#FFFFFF` | page / cards, sheets |
 | ink / inkSecondary / inkFaint | `#0E1F19` / `#56635C` / `#606B65` | text (all AA on ground and surface) |
-| action | forest `#12342A` on lime label | the one primary button |
+| action | forest `#12342A` fill, white `#FFFFFF` label, lime `#D3F27A` for a trailing figure | the one primary button |
 | clay | `#CB6845` | logo pin and destination marker only; too light for text (`clayInk` for text) |
 | lines | Ride `#2F5E8C`, Send `#2F6F54`, Shop `#8A3D6A` | service glyphs only, never state or action |
 | states | wait grey, live forest/lime, attention ochre, problem red, done grey | badges, dots, ETA figure |
@@ -64,7 +64,7 @@ Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; not
 - Spinners and status changes are announced (`accessibilityLiveRegion="polite"` or `AccessibilityInfo.announceForAccessibility`); a countdown states what happens when it ends.
 - Fixed heights never clip text at 200%: use `minHeight`; check at 390 and 320 wide.
 - Text pairs ≥ 4.5:1, non-text marks (control edges, grips, focus) ≥ 3:1; `focus` colour is visible on web.
-- Reduced motion: nothing moves, the state still reads. RTL: `start`/`end`, mirrored directional icons, numbers/codes/plates/phones left-to-right, user text wrapped with `isolate()`.
+- Reduced motion: nothing moves, the state still reads. RTL: Wind does not force the OS direction, so take `rtl`/`row`/`align` from `useCopy()` and write explicit `rtl ?` edges (never `start`/`end`, which follow the device locale), mirrored directional icons, numbers/codes/plates/phones left-to-right, user text wrapped with `isolate()`.
 - The map is never the only way to know a status: the route card and status text carry it.
 
 ## 9. Flows
