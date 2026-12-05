@@ -91,12 +91,13 @@ export const useTheme = () => useContext(ThemeContext);
 export const usePalette = () => useContext(ThemeContext).palette;
 
 // Android 14 (API 34) and later draw sp sizes on a curve; each text style keeps its designed line ratio (text-scale.ts).
-const curvedText = Platform.OS === 'android' && Number(Platform.Version) >= 34;
+// The curve differs by release, so the API level picks it; elsewhere sizes scale straight (0: no curve).
+const textApi = Platform.OS === 'android' ? Number(Platform.Version) : 0;
 function keepLineRatios<T>(sheet: T, scale: number): T {
   if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return sheet;
   return Object.fromEntries(Object.entries(sheet).map(([key, style]: [string, TextStyle]) =>
     [key, typeof style?.fontSize === 'number' && typeof style.lineHeight === 'number'
-      ? { ...style, lineHeight: lineHeightFor(style.fontSize, style.lineHeight, scale) } : style])) as T;
+      ? { ...style, lineHeight: lineHeightFor(style.fontSize, style.lineHeight, scale, textApi) } : style])) as T;
 }
 
 /**
@@ -108,7 +109,7 @@ export function themedStyles<T>(make: (palette: Palette, theme: ThemeKit) => T):
   return function useThemedStyles() {
     const theme = useContext(ThemeContext);
     const { fontScale } = useWindowDimensions();
-    const scale = curvedText && curvedScale(fontScale) ? fontScale : 1;
+    const scale = curvedScale(fontScale, textApi) ? fontScale : 1;
     return cache[`${theme.name} ${scale}`] ??= scale === 1 ? make(theme.palette, themeKits[theme.name]) : keepLineRatios(make(theme.palette, themeKits[theme.name]), scale);
   };
 }

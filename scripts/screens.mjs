@@ -443,7 +443,7 @@ for (const language of ['ar', 'en']) {
     const viewport = screen.desktop ? { width: 1280, height: 800 } : phone; // Wind Control on a desktop: the side rail layout (1x: a desktop screen, and the PNG stays small)
     const context = await browser.newContext({ viewport, deviceScaleFactor: screen.desktop ? 1 : 2, locale: language === 'ar' ? 'ar-PS' : 'en-GB',
       reducedMotion: screen.motion ? 'no-preference' : 'reduce' });
-    await context.addInitScript(({ token, language, onboarded, theme, cart }) => {
+    await context.addInitScript(({ token, language, onboarded, theme, cart, cartKey }) => {
       if (sessionStorage.getItem('seeded')) return; // only before the first load; the app owns storage after that
       sessionStorage.setItem('seeded', '1');
       localStorage.clear();
@@ -451,9 +451,10 @@ for (const language of ['ar', 'en']) {
       localStorage.setItem('theme', theme);
       if (onboarded) localStorage.setItem('onboarded', '1');
       if (token) localStorage.setItem('token', token);
-      if (cart) localStorage.setItem('wind.shopCart.v1', JSON.stringify(cart));
+      if (cart) localStorage.setItem(cartKey, JSON.stringify(cart));
     }, { token: screen.role ? tokens[screen.role] : null, language, onboarded: !screen.fresh, theme: screen.theme ?? 'day',
-      cart: screen.id === 'shop-cart' ? exampleCart : null });
+      // The cart belongs to one account (shopCartKey in src/shop-cart.ts); the device-wide v1 key of older builds is never read.
+      cart: screen.id === 'shop-cart' ? exampleCart : null, cartKey: `wind.shopCart.v2.${layla.user.id}` });
     const page = await context.newPage();
     const base = `http://localhost:${WEB_PORT}`;
     if (screen.shopProfile) {
@@ -1081,14 +1082,14 @@ if (!only || only.includes('personal-home-narrow')) {
     const address = (language === 'ar' ? 'بجوار المدرسة عند التقاطع الثاني ' : 'Next to the school at the second junction ').repeat(10).slice(0, 200).trim();
     const pin = { latitude: 32.3102, longitude: 35.0299 };
     const context = await browser.newContext({ viewport: { width: 360, height: 620 }, reducedMotion: 'reduce' });
-    await context.addInitScript(({ token, language, cart }) => {
+    await context.addInitScript(({ token, language, cart, cartKey }) => {
       if (sessionStorage.getItem('seeded')) return;
       sessionStorage.setItem('seeded', '1');
       localStorage.setItem('token', token);
       localStorage.setItem('language', language);
       localStorage.setItem('onboarded', '1');
-      if (cart) localStorage.setItem('wind.shopCart.v1', JSON.stringify(cart));
-    }, { token: layla.token, language, cart: language === 'ar' ? exampleCart : null });
+      if (cart) localStorage.setItem(cartKey, JSON.stringify(cart));
+    }, { token: layla.token, language, cart: language === 'ar' ? exampleCart : null, cartKey: `wind.shopCart.v2.${layla.user.id}` });
     const page = await context.newPage();
     const selected = (await call('/me/places?shopDelivery=1', layla.token)).shopDelivery;
     assert.ok(selected, 'the customer has a confirmed Shop order');

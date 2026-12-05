@@ -64,8 +64,11 @@ function harness({ saved, role = 'customer', hang = false, platform = { OS: 'ios
   assert.deepEqual(curved.a.bare, { fontSize: 14 });
   assert.equal(curved.a, curved.b, 'one sheet per theme and scale');
   assert.equal(curved.built, 1);
+  // Android 15+ curves 110% too (its own table); Android 14 draws 110% straight.
+  assert.ok(styles({ platform: { OS: 'android', Version: 36 }, fontScale: 1.1 }).a.label.lineHeight > 24, 'Android 16 at 110% keeps the ratio');
   for (const options of [{ platform: { OS: 'android', Version: 33 }, fontScale: 2 }, { platform: { OS: 'ios', Version: '18.0' }, fontScale: 2 },
-    { platform: { OS: 'web', Version: undefined }, fontScale: 2 }, { platform: { OS: 'android', Version: 36 }, fontScale: 0.94 }, { platform: { OS: 'android', Version: 36 }, fontScale: 3.2 }])
+    { platform: { OS: 'web', Version: undefined }, fontScale: 2 }, { platform: { OS: 'android', Version: 36 }, fontScale: 0.94 },
+    { platform: { OS: 'android', Version: 36 }, fontScale: 3.2 }, { platform: { OS: 'android', Version: 34 }, fontScale: 1.1 }])
     assert.equal(styles(options).a.label.lineHeight, 24, `${options.platform.OS} ${options.platform.Version} at ${options.fontScale}: unchanged`);
 }
 
