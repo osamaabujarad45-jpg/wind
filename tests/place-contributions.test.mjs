@@ -123,7 +123,8 @@ try {
   assert.ok(!['Al-Amal Bakery', 'Nearby Shop'].includes(after.name), 'a nearer mapped place is not renamed after a suggestion');
   assert.equal(after.category, 'place_of_worship', 'the mapped mosque under the pin keeps its own label');
 
-  // BEGIN IMMEDIATE serializes two decisions, so one approves and one observes the committed state.
+  // Two approvals sent together both succeed with one approval row: the later one sees the committed approval. The
+  // requests may or may not overlap here, so this guards the outcome; the rollback case above guards the transaction.
   const concurrentUser = await call('/auth/register', { body: { phone: '0599700006', name: 'Concurrent', password: 'secret1' } });
   const concurrent = await call('/me/place-suggestions', { token: concurrentUser.token, body: { ...form, nameAr: 'محل متزامن', nameEn: 'Concurrent Shop', website: '', latitude: spot.latitude + 0.006 } });
   const concurrentDecision = () => fetch(`${base}/admin/place-suggestions/${concurrent.suggestion.id}/approve`, {
