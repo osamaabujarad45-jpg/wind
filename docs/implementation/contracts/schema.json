@@ -196,6 +196,12 @@
     },
     {
       "type": "index",
+      "name": "security_events_action_id",
+      "tableName": "security_events",
+      "sql": "CREATE INDEX security_events_action_id ON security_events(action, id)"
+    },
+    {
+      "type": "index",
       "name": "security_events_order_action",
       "tableName": "security_events",
       "sql": "CREATE INDEX security_events_order_action ON security_events(order_id, action)"
@@ -211,6 +217,12 @@
       "name": "sessions_token_user",
       "tableName": "sessions",
       "sql": "CREATE UNIQUE INDEX sessions_token_user ON sessions(token_hash, user_id)"
+    },
+    {
+      "type": "index",
+      "name": "sessions_user",
+      "tableName": "sessions",
+      "sql": "CREATE INDEX sessions_user ON sessions(user_id)"
     },
     {
       "type": "index",
@@ -253,6 +265,12 @@
       "name": "subscriptions_pending",
       "tableName": "subscriptions",
       "sql": "CREATE UNIQUE INDEX subscriptions_pending ON subscriptions(user_id, plan) WHERE status = 'pending'"
+    },
+    {
+      "type": "index",
+      "name": "subscriptions_user_status",
+      "tableName": "subscriptions",
+      "sql": "CREATE INDEX subscriptions_user_status ON subscriptions(user_id, status)"
     },
     {
       "type": "index",
@@ -648,7 +666,7 @@
       "type": "trigger",
       "name": "cash_entries_no_edit",
       "tableName": "cash_entries",
-      "sql": "CREATE TRIGGER cash_entries_no_edit BEFORE UPDATE ON cash_entries\n  WHEN OLD.status <> 'pending' OR NEW.amount_cents <> OLD.amount_cents OR NEW.driver_id <> OLD.driver_id OR NEW.kind <> OLD.kind\n  BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END"
+      "sql": "CREATE TRIGGER cash_entries_no_edit BEFORE UPDATE ON cash_entries\n  WHEN OLD.status <> 'pending'\n    OR OLD.kind <> 'remittance'\n    OR NEW.status NOT IN ('confirmed','disputed')\n    OR NEW.decided_at IS NULL\n    OR OLD.resolved_by IS NOT NULL\n    OR OLD.resolution_note IS NOT NULL\n    OR ((NEW.resolved_by IS NULL) <> (NEW.resolution_note IS NULL))\n    OR (NEW.resolution_note IS NOT NULL AND length(trim(NEW.resolution_note)) < 5)\n    OR NEW.id IS NOT OLD.id\n    OR NEW.driver_id IS NOT OLD.driver_id\n    OR NEW.kind IS NOT OLD.kind\n    OR NEW.amount_cents IS NOT OLD.amount_cents\n    OR NEW.note IS NOT OLD.note\n    OR NEW.recorded_by IS NOT OLD.recorded_by\n    OR NEW.created_at IS NOT OLD.created_at\n    OR NEW.request_id IS NOT OLD.request_id\n    OR NEW.order_id IS NOT OLD.order_id\n    OR NEW.source IS NOT OLD.source\n  BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END"
     },
     {
       "type": "trigger",
