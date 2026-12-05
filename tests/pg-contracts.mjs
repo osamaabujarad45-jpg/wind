@@ -400,6 +400,17 @@ try {
       assert.equal(delivery?.endpoint, pushEndpoint, 'PostgreSQL web push delivery lookup accepts legacy unbound rows');
       const removed = await persistence.run('DELETE FROM push_subscriptions WHERE user_id = ? AND auth_session_hash IS NULL', customer.user.id);
       assert.equal(removed.changes, 1, 'PostgreSQL sign-out-other-phones cleanup removes unbound rows');
+      // A subscription bound to a session belongs to that session only and leaves with it.
+      const boundSession = `pg-contract-session-${randomUUID()}`, boundEndpoint = `${pushEndpoint}-bound`;
+      await persistence.run('INSERT INTO sessions(token_hash,user_id,created_at) VALUES(?,?,?)', boundSession, customer.user.id, Date.now());
+      await assert.rejects(persistence.run(`INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,lang,created_at,auth_session_hash)
+        VALUES(?,?,?,?,?,?,?)`, `${boundEndpoint}-foreign`, foreign.user.id, 'synthetic-key', 'synthetic-auth', 'en', Date.now(), boundSession),
+      { code: '23503' }, 'a subscription cannot bind to another user\'s session');
+      await persistence.run(`INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,lang,created_at,auth_session_hash)
+        VALUES(?,?,?,?,?,?,?)`, boundEndpoint, customer.user.id, 'synthetic-key', 'synthetic-auth', 'en', Date.now(), boundSession);
+      await persistence.run('DELETE FROM sessions WHERE token_hash = ?', boundSession);
+      assert.equal(await persistence.one('SELECT endpoint FROM push_subscriptions WHERE endpoint = ?', boundEndpoint), undefined,
+        'ending a session removes the web push subscription bound to it');
     }
     assert.deepEqual(cleanObserved, expectedContracts, 'Public behavior changed; review the redacted fixture diff');
     // T20 runs after the frozen comparison so its extra orders cannot shift recorded ids.
