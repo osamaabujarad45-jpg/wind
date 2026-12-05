@@ -192,6 +192,8 @@ try {
     return assigned;
   };
   const paymentError = result => assert.equal(result.error, 'payment_in_progress');
+  // The captain is refused without being told the customer has a payment open.
+  const captainRefused = result => assert.equal(result.error, 'destination_unavailable');
   let clear = await paymentOrder();
   const clearQuote = await post(clear.id, 'quote', customer.token, paymentRequest);
   await post(clear.id, 'propose', customer.token, { id: clearQuote.id });
@@ -210,7 +212,7 @@ try {
   const racedQuote = await post(raced.id, 'quote', customer.token, paymentRequest);
   await post(raced.id, 'propose', customer.token, { id: racedQuote.id });
   db.prepare("INSERT INTO payment_intents(order_id,status) VALUES(?,'created')").run(raced.id);
-  paymentError(await post(raced.id, 'decision', other.token, { id: racedQuote.id, decision: 'accept' }, 409));
+  captainRefused(await post(raced.id, 'decision', other.token, { id: racedQuote.id, decision: 'accept' }, 409));
   const declinedPayment = await post(raced.id, 'decision', other.token, { id: racedQuote.id, decision: 'decline' });
   assert.equal(declinedPayment.price, 34, 'declining never changes the agreed fare');
   await call(`/orders/${raced.id}/cancel`, { token: customer.token, body: {} });
@@ -220,7 +222,7 @@ try {
   db.prepare("INSERT INTO cash_receipts(order_id,status) VALUES(?,'due')").run(receipt.id);
   paymentError(await post(receipt.id, 'quote', customer.token, paymentRequest, 409));
   await post(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
-  paymentError(await post(receipt.id, 'decision', other.token, { id: receiptQuote.id, decision: 'accept' }, 409));
+  captainRefused(await post(receipt.id, 'decision', other.token, { id: receiptQuote.id, decision: 'accept' }, 409));
   db.prepare("UPDATE cash_receipts SET status='settled' WHERE order_id=?").run(receipt.id);
   assert.equal((await post(receipt.id, 'decision', other.token, { id: receiptQuote.id, decision: 'accept' })).price, 20);
   await call(`/orders/${receipt.id}/cancel`, { token: customer.token, body: {} });

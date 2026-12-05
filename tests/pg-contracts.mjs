@@ -442,6 +442,7 @@ try {
       const insertIntent = (order, status) => persistence.run("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,NULL,?,'ILS',?,'fake',?,?,?)",
         randomUUID(), `order:${order.id}:payment`, order.id, Math.round(order.price * 100), status, customer.user.id, Date.now(), Date.now());
       const paymentError = result => assert.equal(result.error, 'payment_in_progress');
+      const captainRefused = result => assert.equal(result.error, 'destination_unavailable');
 
       let clear = await paymentOrder();
       const clearQuote = await paymentPost(clear.id, 'quote', customer.token, paymentRequest);
@@ -458,7 +459,7 @@ try {
       const racedQuote = await paymentPost(raced.id, 'quote', customer.token, paymentRequest);
       await paymentPost(raced.id, 'propose', customer.token, { id: racedQuote.id });
       await insertIntent(raced, 'created');
-      paymentError(await paymentPost(raced.id, 'decision', spare.token, { id: racedQuote.id, decision: 'accept' }, 409));
+      captainRefused(await paymentPost(raced.id, 'decision', spare.token, { id: racedQuote.id, decision: 'accept' }, 409));
       assert.equal((await paymentPost(raced.id, 'decision', spare.token, { id: racedQuote.id, decision: 'decline' })).price, 34,
         'PostgreSQL decline stays open with a live intent');
 
@@ -468,8 +469,10 @@ try {
         receipt.id, spare.user.id, customer.user.id, Math.round(receipt.price * 100), `CR-${receipt.id}`, Date.now());
       paymentError(await paymentPost(receipt.id, 'quote', customer.token, paymentRequest, 409));
       await paymentPost(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
-      paymentError(await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' }, 409));
-      await persistence.run("UPDATE cash_receipts SET status='settled' WHERE order_id=?", receipt.id);
+      captainRefused(await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' }, 409));
+      // Any status past 'due' carries the collected amount (postgres-ledger.sql CHECK).
+      await persistence.run("UPDATE cash_receipts SET status='settled', collected_minor=due_minor, collector_id=?, collected_at=? WHERE order_id=?",
+        spare.user.id, Date.now(), receipt.id);
       assert.equal((await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' })).price, 20);
     }
   }
