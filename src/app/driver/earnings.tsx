@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api, useApi } from '../../api';
 import { type CashBalance, cashLines } from '../../cash-lines';
 import { CaptainDisclosure } from '../../captain-disclosure';
-import { ltr } from '../../model';
+import { cashMeter, ltr } from '../../model';
 import { PlanCard, useFormat } from '../../parts';
 import { BoundedFooter, Button, confirm, ErrorText, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -33,8 +33,8 @@ export default function Earnings() {
   const balance = cash.data;
   const lines = balance ? cashLines(c, balance) : [];
   const remaining = balance?.capCents !== undefined && balance.exposureCents !== undefined ? balance.capCents - balance.exposureCents : undefined;
-  // Share of the cash limit already held, 0..1, for the meter under "left before the limit". No limit set, no meter.
-  const used = remaining !== undefined && balance!.capCents! > 0 ? Math.min(1, Math.max(0, balance!.exposureCents! / balance!.capCents!)) : undefined;
+  // The meter under "left before the limit"; no limit set, no meter.
+  const meter = cashMeter(balance?.exposureCents, balance?.capCents);
   const pending = balance?.entries.filter(entry => entry.status === 'pending') ?? [];
   // Bind the footer to one entry, including across polls. A confirmed or removed row must not turn a repeat tap into a different handover.
   if (selected === null && pending.length === 1) setSelected(pending[0]!.id);
@@ -89,7 +89,7 @@ export default function Earnings() {
       {!balance ? <><ErrorText>{cash.error && err(cash.error)}</ErrorText><Loading failed={!!cash.error} onRetry={cash.reload} /></> : <>
         <LedgerLine label={balance.owedCents < 0 ? c.windOwesYou : c.cashOwed} amount={money(Math.abs(balance.owedCents) / 100)} />
         {remaining !== undefined && (remaining > 0
-          ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{used !== undefined && <CapMeter used={used} />}</>
+          ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{meter && <CapMeter meter={meter} />}</>
           : <View style={styles.capAlert}><Txt variant="label" style={{ color: tones.error.fg }}>{c.cashCapReached}</Txt></View>)}
         {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
@@ -135,15 +135,14 @@ export default function Earnings() {
 
 // The cash-limit meter (design system 3.2, CashLimitMeter): the bar fills as cash is held and turns amber from 75%.
 // The words stay on the ledger line above it; reaching the limit replaces both with the error alert.
-function CapMeter({ used }: { used: number }) {
+function CapMeter({ meter }: { meter: NonNullable<ReturnType<typeof cashMeter>> }) {
   const styles = useStyles();
   const { palette } = useTheme();
   const { c, row } = useCopy();
-  const percent = Math.round(used * 100);
-  // Read out as what is left, the same fact as the label; the bar draws what is held.
+  // The label and the value name the same quantity: the share of the limit still left. The bar shows what is held.
   return <View accessible accessibilityRole="progressbar" accessibilityLabel={c.cashCapLeft}
-    accessibilityValue={{ min: 0, max: 100, now: 100 - percent, text: `${100 - percent}%` }} style={[styles.meter, { flexDirection: row }]}>
-    <View style={[styles.meterFill, { width: `${percent}%`, backgroundColor: used >= 0.75 ? palette.warn : palette.olive }]} />
+    accessibilityValue={{ min: 0, max: 100, now: meter.leftPercent, text: `${meter.leftPercent}%` }} style={[styles.meter, { flexDirection: row }]}>
+    <View style={[styles.meterFill, { width: `${meter.fillPercent}%`, backgroundColor: meter.warn ? palette.warn : palette.olive }]} />
   </View>;
 }
 

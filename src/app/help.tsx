@@ -34,15 +34,19 @@ export default function Help() {
   }, []);
   // Most questions are about the person's own last order (design system 3.2, HelpCenter): offer it first, so the support
   // message carries its receipt number. Customers and captains only; an admin's order list is everyone's.
-  const [latest, setLatest] = useState<Pick<Order, 'id' | 'service' | 'createdAt'> | null>(null);
+  const [latest, setLatest] = useState<{ userId: number; role: 'customer' | 'driver'; order: Pick<Order, 'id' | 'service' | 'createdAt'> } | null>(null);
   const { date } = useFormat();
   const ownOrders = me?.user.role === 'customer' || me?.user.role === 'driver';
   useEffect(() => {
-    if (!ownOrders || orderRef) return;
+    if (!ownOrders || !me || orderRef) return;
     let active = true;
-    void api<Order[]>('/orders').then(list => { if (active) setLatest(list[0] ?? null); }).catch(() => {});
+    const userId = me.user.id;
+    const role = me.user.role;
+    if (role !== 'customer' && role !== 'driver') return;
+    void api<Order[]>('/orders').then(list => { if (active) setLatest(list[0] ? { userId, role, order: list[0] } : null); }).catch(() => {});
     return () => { active = false; };
-  }, [ownOrders, orderRef]);
+  }, [ownOrders, me, orderRef]);
+  const currentLatest = latest && me && ownOrders && latest.userId === me.user.id && latest.role === me.user.role ? latest.order : null;
   const passwordAnswer = resetOptions.emailResetLinkProof ? c.a_password : resetOptions.emailReset ? c.a_password_code : c.a_password_support;
 
   // A link that will not open (no mail or WhatsApp app, a blocked browser) says so instead of a dead tap.
@@ -58,10 +62,10 @@ export default function Help() {
   return <Screen footer={footer}>
     <Header title={c.help} back />
     {orderRef && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.receiptNo}: {ltr(orderRef)}</Txt>}
-    {!orderRef && latest && <ListGroup bare>
+    {!orderRef && currentLatest && <ListGroup bare>
       <ListRow icon="receipt-outline" label={c.helpLastOrder} below
-        value={`${c[latest.service]} · ${ltr(orderCode(latest.id))} · ${date(latest.createdAt)}`}
-        onPress={() => router.setParams({ order: orderCode(latest.id) })} />
+        value={`${c[currentLatest.service]} · ${ltr(orderCode(currentLatest.id))} · ${date(currentLatest.createdAt)}`}
+        onPress={() => router.setParams({ order: orderCode(currentLatest.id) })} />
     </ListGroup>}
 
     <Txt variant="label" header style={{ marginVertical: 12 }}>{c.faq}</Txt>

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate } from '../src/model.ts';
+import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate } from '../src/model.ts';
 // Free text is isolated and cannot carry its own marks: a stray PDI or override would close or flip the line around it.
 assert.equal(isolate('سائق'), '\u2068سائق\u2069');
 assert.equal(isolate('a\u2069\u202eb\u200f'), '\u2068ab\u2069');
@@ -101,11 +101,32 @@ for (let i = 0; i < 400; i++) {
   assert.equal(out.parts[0].key, 'base');
   assert.equal(out.parts.reduce((sum, part) => sum + part.amount, 0), out.total, 'the lines add up to the price');
   assert.ok(out.parts.every(part => Number.isInteger(part.amount)), 'whole-shekel lines');
+  assert.ok(out.parts.find(part => part.key === 'distance').amount >= 0, 'distance line stays non-negative');
 }
 assert.equal(smartPriceParts(s, { service: 'parcel', option: 'small', km: 5, minutes: 10, delayMinutes: 0, night: false }), null);
 const sharedNight = smartPriceParts(s, { service: 'ride', option: '2', km: 40, minutes: 40, delayMinutes: 0, night: true, shared: true });
 assert.deepEqual(sharedNight.parts.map(p => p.key), ['base', 'distance', 'shared', 'night']);
 assert.equal(sharedNight.parts.find(p => p.key === 'shared').seats, 2);
+// Plus on and off give different totals, and each breakdown matches its own price (book.tsx re-quotes on a plan change).
+const plusTrip = { service: 'ride', option: '1', km: 30, minutes: 30, delayMinutes: 0, night: false };
+const plusOn = smartPriceParts(s, { ...plusTrip, plus: true }), plusOff = smartPriceParts(s, plusTrip);
+assert.notEqual(plusOn.total, plusOff.total);
+assert.equal(plusOn.parts.at(-1).key, 'plus');
+assert.ok(plusOn.parts.at(-1).amount < 0, 'the Plus line takes money off');
+assert.ok(!plusOff.parts.some(p => p.key === 'plus'));
+// The captain's cash-limit meter: clamped, short of full until the cap, amber from 75%, and its spoken value is what is left.
+assert.equal(cashMeter(undefined, 100000), undefined);
+assert.equal(cashMeter(5000, undefined), undefined);
+assert.equal(cashMeter(5000, 0), undefined);
+assert.equal(cashMeter(5000, -1), undefined);
+assert.equal(cashMeter(5000, NaN), undefined);
+assert.deepEqual(cashMeter(25000, 100000), { used: 0.25, warn: false, fillPercent: 25, leftPercent: 75 });
+assert.deepEqual(cashMeter(75000, 100000), { used: 0.75, warn: true, fillPercent: 75, leftPercent: 25 });
+assert.deepEqual(cashMeter(-500, 100000), { used: 0, warn: false, fillPercent: 0, leftPercent: 100 });
+assert.deepEqual(cashMeter(NaN, 100000), { used: 0, warn: false, fillPercent: 0, leftPercent: 100 });
+assert.deepEqual(cashMeter(99900, 100000), { used: 0.999, warn: true, fillPercent: 95, leftPercent: 1 }); // room left: never full, never 0%
+assert.deepEqual(cashMeter(100000, 100000), { used: 1, warn: true, fillPercent: 100, leftPercent: 0 });
+assert.deepEqual(cashMeter(250000, 100000), { used: 1, warn: true, fillPercent: 100, leftPercent: 0 });
 assert.equal(smartPrice(s, { ...trip60, at: night }), Math.round(ride60 * (1 + s.nightExtra)));
 assert.equal(smartPrice(s, { ...trip60, plus: true }), Math.round(ride60 * (1 - s.plusDiscount)));
 // Parcels ignore distance, time, checkpoints and night: the standard price.

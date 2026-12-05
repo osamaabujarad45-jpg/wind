@@ -463,11 +463,32 @@ export function smartPriceParts(s: Settings, o: {
   if (ride && o.shared) scale('shared', total * (1 - s.sharedDiscount) * seatsOf(o), { seats: seatsOf(o) });
   if (o.night) scale('night', total * (1 + s.nightExtra));
   if (o.plus) scale('plus', total * (1 - s.plusDiscount));
-  // Whole-shekel lines that add up to the price shown: each part rounds, and the rounding difference rides on the distance line.
+  // Whole-shekel lines that add up to the price shown. Round cumulative totals so positive distance/time additions
+  // stay non-negative instead of pushing a rounding remainder onto a zero-distance line.
   const whole = Math.max(1, Math.round(total));
-  const shown = parts.map(part => ({ ...part, amount: Math.round(part.amount) }));
-  shown[1]!.amount += whole - shown.reduce((sum, part) => sum + part.amount, 0);
+  let actualTotal = 0, roundedTotal = 0;
+  const shown = parts.map(part => {
+    actualTotal += part.amount;
+    const next = Math.round(actualTotal);
+    const amount = next - roundedTotal;
+    roundedTotal = next;
+    return { ...part, amount };
+  });
+  // The fare floor can raise a sub-shekel total to one shekel. Keep that adjustment on the base line,
+  // where it cannot turn a distance line negative.
+  shown[0]!.amount += whole - roundedTotal;
   return { parts: shown, total: whole };
+}
+/** The captain's cash-limit meter (design system 3.2, CashLimitMeter), from the exposure held against the cap.
+ *  `used` is clamped to 0..1 (bad or negative numbers read as nothing held); the fill stays short of full until the cap
+ *  is reached, turns amber from 75%, and `leftPercent` is what the accessibility value announces under "Left before the
+ *  cash limit": never 0% while some room remains. No cap or a non-positive cap: no meter. */
+export function cashMeter(exposureCents: number | undefined, capCents: number | undefined) {
+  if (exposureCents === undefined || capCents === undefined || !Number.isFinite(capCents) || capCents <= 0) return undefined;
+  const ratio = exposureCents / capCents;
+  const used = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+  const full = used >= 1;
+  return { used, warn: used >= 0.75, fillPercent: full ? 100 : Math.min(95, used * 100), leftPercent: full ? 0 : Math.min(100, Math.max(1, Math.round((1 - used) * 100))) };
 }
 export const OFFER_BAND = [0.5, 2] as const; // ponytail: against typos, not a fare policy
 export const offerRange = (recommended: number) =>
