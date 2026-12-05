@@ -5,6 +5,7 @@ import { api, useApi } from '../../api';
 import { type CashBalance, cashLines } from '../../cash-lines';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { cashMeter, ltr } from '../../model';
+import { useOnce } from '../../use-once';
 import { PlanCard, useFormat } from '../../parts';
 import { BoundedFooter, Button, confirm, ErrorText, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -22,6 +23,7 @@ export default function Earnings() {
   const { time } = useFormat();
   const { data, error, reload } = useApi<{ today: Bucket; week: Bucket; all: Bucket }>('/driver/earnings');
   const cash = useApi<Cash>('/driver/cash', 15_000);
+  const once = useOnce();
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
@@ -43,10 +45,11 @@ export default function Earnings() {
   const handoverValue = (entry: CashEntry) => [money(entry.amountCents / 100), reference(entry)].filter(Boolean).join(' · ');
 
   async function decide(entry: CashEntry, decision: 'confirm' | 'dispute') {
-    if (busy !== null) return;
-    setBusy(entry.id); setFailure('');
-    try { await api(`/driver/cash/${entry.id}/confirm`, { decision }); haptic.success(); await cash.reload(); }
-    catch (e) { setFailure(err(e)); } finally { setBusy(null); }
+    await once(async () => {
+      setBusy(entry.id); setFailure('');
+      try { await api(`/driver/cash/${entry.id}/confirm`, { decision }); haptic.success(); await cash.reload(); }
+      catch (e) { setFailure(err(e)); } finally { setBusy(null); }
+    });
   }
 
   const footer = handover && <BoundedFooter>
@@ -55,7 +58,7 @@ export default function Earnings() {
       <Txt variant="title" style={styles.amount}>{handoverValue(handover)}</Txt>
       <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>
       <Button title={c.cashConfirm} icon="checkmark-circle-outline" loading={busy === handover.id} disabled={busy !== null}
-        onPress={() => decide(handover, 'confirm')} />
+        onPress={() => confirm(handoverValue(handover), () => decide(handover, 'confirm'), c.cashConfirm, c.no, false)} />
       <Button title={c.cashDispute} variant="ghost" disabled={busy !== null}
         onPress={() => confirm(c.cashDisputeConfirm, () => decide(handover, 'dispute'), c.cashDispute, c.no)} />
     </View>
@@ -175,5 +178,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   dot: { height: 6, width: 6, borderRadius: 3 },
   meter: { height: 6, borderRadius: 3, backgroundColor: palette.muted, overflow: 'hidden', marginBottom: 8 },
   meterFill: { height: 6, borderRadius: 3 },
-  actions: { gap: 4 },
+  actions: { gap: 8 },
 }));

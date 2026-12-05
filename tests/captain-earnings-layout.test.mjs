@@ -28,7 +28,7 @@ const modules = {
     useApi: path => path === '/driver/cash' ? { data, reload: async () => {} } : {},
     api: async (path, command) => { requests.push([path, command.decision]); },
   },
-  '../../cash-lines': { cashLines }, '../../model': { cashMeter, ltr },
+  '../../cash-lines': { cashLines }, '../../model': { cashMeter, ltr }, '../../use-once': { useOnce: () => work => work() },
   '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
   '../../parts': { PlanCard: 'PlanCard', useFormat: () => ({ time: String }) },
   '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Header: 'Header', Loading: 'Loading',
