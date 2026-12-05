@@ -148,6 +148,7 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const modified = statSync(file).mtime;
   // Every page, map.html at both paths included, revalidates on each load: an unchanged map costs a 304, and a release
   // reaches every installed app's map on its next load (it cannot work offline anyway: its tiles need the network).
+  // Copies cached under the earlier one-day policy (until December 2026) expire within a day of this change.
   const cacheControl = extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
     ? 'no-cache' : 'public, max-age=604800, immutable';
   if (file === resolve(webRoot, 'map.html')) res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // the web app shows this page in an iframe; a 304 must say so too
