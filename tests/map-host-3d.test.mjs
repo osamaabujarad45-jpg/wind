@@ -147,7 +147,7 @@ function load(file, modules, extra = {}) {
   assert.equal(state.currentMapHost(), null, 'unmounting the provider unregisters it');
 }
 
-// 3a. The host stays off on Android by default: a screen above it took every touch, so the map could not be dragged (A53).
+// 3a. The host is enabled on Android: the stack wrapper and map screens now pass empty-area touches through (A53).
 {
   const h = hooks(), state = load('map-host-state.ts', {});
   const host = load('map-host.tsx', {
@@ -155,10 +155,10 @@ function load(file, modules, extra = {}) {
     'react-native': { Platform: { OS: 'android' }, StyleSheet: { create: s => s, absoluteFill: { position: 'absolute' } }, View: 'View' },
     './map-host-state': state, './scene-map': { SceneMapView: 'SceneMapView' }, ...themeModules('./'),
   });
-  assert.equal(host.mapHostSupported(), false, 'Android keeps one map per screen');
+  assert.equal(host.mapHostSupported(), true, 'Android uses the shared map host');
   const tree = h.run(() => host.MapHostProvider({ children: 'screens' }));
-  assert.equal(state.currentMapHost(), null, 'nothing registers, so every SceneMap boots its own page');
-  assert.ok(!state.mapHostActive() && !tree.props.children[0], 'no hidden page sits under the screens');
+  assert.ok(state.currentMapHost(), 'Android registers the shared host');
+  assert.ok(state.mapHostActive() && !tree.props.children[0], 'the host has no hidden page until a map screen claims it');
   h.unmount();
 }
 

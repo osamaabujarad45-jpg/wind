@@ -146,13 +146,17 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const contentType = webContentTypes[extension] ?? 'application/octet-stream';
   const useBrotli = compressible(contentType) && /(?:^|,)\s*br(?:;|,|$)/.test(String(req.headers['accept-encoding'] ?? ''));
   const modified = statSync(file).mtime;
-  const cacheControl = versionedMap ? 'public, max-age=86400' : extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
+  // Every page, map.html at both paths included, revalidates on each load: an unchanged map costs a 304, and a release
+  // reaches every installed app's map on its next load (it cannot work offline anyway: its tiles need the network).
+  // Copies cached under the earlier one-day policy (until December 2026) expire within a day of this change.
+  const cacheControl = extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
     ? 'no-cache' : 'public, max-age=604800, immutable';
   if (file === resolve(webRoot, 'map.html')) res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // the web app shows this page in an iframe; a 304 must say so too
   const etag = file === resolve(webRoot, 'map.html') ? `W/"${createHash('sha256').update(readFileSync(file)).digest('hex')}"` : undefined;
   const since = req.headers['if-modified-since'];
-  const matches = etag && req.headers['if-none-match'] !== undefined
-    ? String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
+  // map.html is judged by its bytes only: a release or rollback can leave its timestamp equal or older.
+  const matches = etag
+    ? req.headers['if-none-match'] !== undefined && String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
     : since && Date.parse(String(since)) >= Math.floor(modified.getTime() / 1000) * 1000;
   if (matches) {
     res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: 'Accept-Encoding', ...(etag && { ETag: etag }) }).end();
@@ -3467,8 +3471,8 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
     ${cursor ? 'AND (COALESCE(o.scheduled_for, o.created_at) > ? OR (COALESCE(o.scheduled_for, o.created_at) = ? AND o.id > ?))' : ''}
     ORDER BY COALESCE(o.scheduled_for, o.created_at), o.id LIMIT ${paging ? pageSize + 1 : pageSize}`, ...allowed, ...oversized, Date.now() + RELEASE_BEFORE, heading, heading, ...way, ...way, user.id,
     ...(accountModes ? [user.id] : []), ...(hasShop && accountModes ? [user.id] : []), ...(cursor ? [cursor[0], cursor[0], cursor[1]] : []));
-  // The town list keeps a job whose two ends are on the way; the direction check drops one that would go backwards.
-  const fits = (r: Row) => !origin || r.dropoff_city === heading || alongTheWay(origin, heading as CityId, { pickupCity: r.pickup_city as CityId, dropoffCity: r.dropoff_city as CityId });
+  // SQL keeps destination matches for the no-origin legacy filter; with an origin, the corridor and direction check is authoritative.
+  const fits = (r: Row) => !origin || alongTheWay(origin, heading as CityId, { pickupCity: r.pickup_city as CityId, dropoffCity: r.dropoff_city as CityId });
   const page = rows.slice(0, pageSize), visible = page.filter(fits);
   if (here) sawDriver(user.id, here, user.vehicle); // an approved, active driver with the board open (nearby.ts)
   const cards = await jobCardData(visible, user.id);
@@ -3476,12 +3480,16 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
   // In one town the city names say nothing. A driver deciding sees the neighbourhoods and how far the pickup is;
   // the exact pins, notes and contacts still wait until the job is taken.
   // The device says where it is for this answer; nearby customers see an unnamed car there for a few minutes (nearby.ts).
-  const jobs = await Promise.all(visible.map(async r => {
-    const job = await toOrder(r, user, cards);
-    const pickup = r.pickup_lat != null ? { latitude: r.pickup_lat, longitude: r.pickup_lng } : null, dropoff = r.dropoff_lat != null ? { latitude: r.dropoff_lat, longitude: r.dropoff_lng } : null;
-    return { ...job, pickupArea: pickup ? areaName(pickup, lang) : '', dropoffArea: dropoff ? areaName(dropoff, lang) : '',
-      pickupKm: here && pickup ? Math.max(1, Math.round(crowKm(here, pickup))) : null }; // whole km: three queries from three spots must not reveal the pin
-  }));
+  const jobs = [];
+  // Leave pool room for other readers while preserving the board's order.
+  for (let start = 0; start < visible.length; start += 4) {
+    jobs.push(...await Promise.all(visible.slice(start, start + 4).map(async r => {
+      const job = await toOrder(r, user, cards);
+      const pickup = r.pickup_lat != null ? { latitude: r.pickup_lat, longitude: r.pickup_lng } : null, dropoff = r.dropoff_lat != null ? { latitude: r.dropoff_lat, longitude: r.dropoff_lng } : null;
+      return { ...job, pickupArea: pickup ? areaName(pickup, lang) : '', dropoffArea: dropoff ? areaName(dropoff, lang) : '',
+        pickupKm: here && pickup ? Math.max(1, Math.round(crowKm(here, pickup))) : null }; // whole km: three queries from three spots must not reveal the pin
+    })));
+  }
   const result = query.get('capacityProtocol') === '1' ? await withMeasuredScopes(jobs) : jobs;
   if (!paging) return result;
   const last = page.at(-1); // the page read, so a job the direction check dropped is not read again
@@ -4285,6 +4293,7 @@ registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('plac
 registerPlaceLinkRoutes(route, { fail, limit, limitKey: id => identityKey('place-link', id) });
 registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id),
   contactAllowed: async id => { const row = await one('SELECT * FROM users WHERE id = ?', id); return !!row && Boolean(await contactAllowed(row)); },
+  transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
   defer: effect => persistence.defer(effect) });
 
 // T07/T08 Google display-route proxy: budgets, validation and the HTTP boundary live in the domain

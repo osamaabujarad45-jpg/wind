@@ -37,6 +37,7 @@ for (const town of ['jerusalem', 'jenin', 'hebron', 'gaza']) assert.ok(!way.incl
 assert.ok(alongTheWay('tulkarm', 'ramallah', { pickupCity: 'tulkarm', dropoffCity: 'nablus' }));
 assert.ok(alongTheWay('tulkarm', 'ramallah', { pickupCity: 'nablus', dropoffCity: 'ramallah' }));
 assert.ok(!alongTheWay('tulkarm', 'ramallah', { pickupCity: 'nablus', dropoffCity: 'tulkarm' }), 'backwards');
+assert.ok(!alongTheWay('tulkarm', 'ramallah', { pickupCity: 'jenin', dropoffCity: 'ramallah' }), 'the destination alone does not make Jenin on-route');
 assert.ok(alongTheWay('tulkarm', 'tulkarm', { pickupCity: 'tulkarm', dropoffCity: 'tulkarm' }), 'in town');
 // A shared seat costs (1 − sharedDiscount) of the private fare, per seat.
 const trip = { service: 'ride', option: '2', km: 76.5, minutes: 82, delayMinutes: 0, at: Date.UTC(2026, 10, 23, 10) };
@@ -74,6 +75,7 @@ try {
   const ride = (from, to, extra) => ({ service: 'ride', pickupCity: from.city, dropoffCity: to.city, pickupPoint: from.point, dropoffPoint: to.point, option: '1',
     shared: true, pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic drop-off', contact: '', detail: '', pricing: 'smart', ...extra });
   const T = { city: 'tulkarm', point: tulkarm }, A = { city: 'tulkarm', point: anabta }, N = { city: 'nablus', point: nablus }, R = { city: 'ramallah', point: null };
+  const J = { city: 'jenin', point: { latitude: 32.4612, longitude: 35.3005 } };
 
   // A shared quote is per seat and cheaper than the private one; freight cannot be shared.
   const privateQuote = await call('/price', { token: lina.token, body: { ...ride(T, R), shared: false, option: '2' } });
@@ -121,14 +123,22 @@ try {
 
   // Along the way: heading to Ramallah from Tulkarm shows the Anabta → Nablus rider; a Nablus → Tulkarm job is backwards.
   const back = await call('/orders', { token: (await customer('0599300006', 'Back')).token, body: { ...ride(N, T), contact: '0599300006' } });
+  const corridorCustomer = await customer('0599300007', 'Corridor');
+  const offRoute = await book(corridorCustomer, ride(J, R));
+  const onRouteParcel = await book(corridorCustomer, { service: 'parcel', pickupCity: 'nablus', dropoffCity: 'ramallah', option: 'small', shared: false,
+    pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic door', detail: 'Box' });
   await call('/driver/heading', { token: ahmad.token, body: { city: 'ramallah' } });
   const board = await call(`/jobs?near=${tulkarm.latitude},${tulkarm.longitude}`, { token: ahmad.token });
   const ids = board.map(j => j.id);
-  for (const o of [first, second, third, lone]) assert.ok(ids.includes(o.id), `job ${o.id} is on the way`);
+  for (const o of [first, second, third, lone, onRouteParcel]) assert.ok(ids.includes(o.id), `job ${o.id} is on the way`);
   assert.ok(!ids.includes(back.id), 'a job going backwards stays off the board');
+  assert.ok(!ids.includes(offRoute.id), 'Jenin to Ramallah is not on a Tulkarm to Ramallah corridor');
   assert.ok(board.find(j => j.id === first.id).shared, 'the card says shared');
   // Without the device's position the board keeps the old rule: drop-off in the heading town only.
-  assert.ok(!(await call('/jobs', { token: ahmad.token })).some(j => j.id === second.id));
+  const withoutOrigin = await call('/jobs', { token: ahmad.token });
+  assert.ok(!withoutOrigin.some(j => j.id === second.id));
+  assert.ok(withoutOrigin.some(j => j.id === offRoute.id), 'no origin keeps destination-only matches');
+  assert.ok(withoutOrigin.some(j => j.id === onRouteParcel.id));
 
   // Nearby cars: the board poll put Ahmad on the map, rounded, unnamed; a motorcycle with its board open shows too.
   clearNearby();

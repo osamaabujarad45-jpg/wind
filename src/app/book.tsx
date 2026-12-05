@@ -754,7 +754,7 @@ function BookForm() {
     <ErrorText>{error}</ErrorText>
     <Loading failed={!!error} onRetry={retryStorage} />
   </Screen></View>;
-  return <View style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
+  return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
       <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip'} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
         pickup={routeChosen ? previewFrom : null} dropoff={routeChosen ? previewTo : null} road={preview?.line} closed={preview?.closed} user={here}

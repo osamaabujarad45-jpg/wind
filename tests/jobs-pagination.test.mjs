@@ -71,6 +71,14 @@ try {
   assert.deepEqual(last.jobs.at(-1).customerStats, { rating: null, trips: 0 }, 'statistics remain scoped to each customer');
   assert.ok(!pages.flatMap(page => page.jobs).some(job => job.id === future), 'future scheduled jobs stay hidden on later pages');
   assert.deepEqual(pages.flatMap(page => page.jobs).map(job => job.id), eligible, 'all eligible jobs appear exactly once');
+  await call('/driver/heading', { token: driver.token, body: { city: 'ramallah' } });
+  const nearTulkarm = 'near=32.3116,35.0279';
+  const droppedFirst = await call(`/jobs?page=1&${nearTulkarm}`, { token: driver.token });
+  assert.deepEqual(droppedFirst.jobs, [], 'Ramallah to Nablus goes backwards from a Tulkarm to Ramallah corridor');
+  assert.equal(droppedFirst.nextCursor, `${created}:${ids[19]}`, 'the cursor advances past the dropped last row read');
+  const droppedSecond = await call(`/jobs?page=1&${nearTulkarm}&after=${encodeURIComponent(droppedFirst.nextCursor)}`, { token: driver.token });
+  assert.deepEqual(droppedSecond.jobs, []);
+  assert.equal(droppedSecond.nextCursor, `${created}:${ids[39]}`, 'the next page continues after, not at, the dropped row');
   await call('/driver/heading', { token: driver.token, body: { city: 'nablus' } });
   const filtered = await call(`/jobs?page=1&after=${encodeURIComponent(pages.at(-2).nextCursor)}`, { token: driver.token });
   assert.deepEqual(filtered.jobs.map(job => job.id), eligible.slice(100).filter(id => id !== otherCity), 'destination filter applies to later pages');

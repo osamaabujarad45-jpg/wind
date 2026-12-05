@@ -156,8 +156,7 @@ export default function Home() {
     <Row gap={8} style={{ flexWrap: 'wrap' }}>{lines.map(line => <Press key={line} accessibilityRole="radio" accessibilityState={{ checked: line === choice }}
       accessibilityLabel={label[line]} onPress={() => select(line)} style={[styles.service, { flexDirection: row }, line === choice && styles.serviceOn]}>
       <ServiceIcon service={bookingService(line, enabled)!} size={24} />
-      {/* The final ر of مشوار has a tail past its advance width; Android clips text to its box, so the label keeps a little room. */}
-      <Txt variant="label" style={{ paddingHorizontal: 3 }}>{label[line]}</Txt>
+      <Txt variant="label">{label[line]}</Txt>
     </Press>)}</Row>
   </View>;
   const entry = choice && service ?
@@ -173,7 +172,7 @@ export default function Home() {
       <Ionicons name={rtl ? 'arrow-back' : 'arrow-forward'} size={iconSize.lg} color={palette.lime} />
     </Press>
     : <Txt variant="label">{c.serviceUnavailable}</Txt>;
-  return <View style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
+  return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     {focused && <SceneMap fill shared tilt onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>

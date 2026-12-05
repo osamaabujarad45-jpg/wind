@@ -18,7 +18,7 @@ const get = (url = '/map/v1/map.html', headers = {}) => fetch(origin + url, { he
 try {
   const cold = await get();
   assert.equal(cold.status, 200); assert.equal(await cold.text(), page);
-  assert.equal(cold.headers.get('cache-control'), 'public, max-age=86400');
+  assert.equal(cold.headers.get('cache-control'), 'no-cache', 'every load asks the server, so a release reaches installed apps at once');
   assert.equal(cold.headers.get('content-security-policy'), null);
   assert.equal(cold.headers.get('x-frame-options'), 'SAMEORIGIN');
   const etag = cold.headers.get('etag'), modified = cold.headers.get('last-modified');
@@ -26,7 +26,7 @@ try {
   const warm = await get(undefined, { 'If-None-Match': etag });
   assert.equal(warm.status, 304); assert.equal(await warm.text(), '');
   assert.equal(warm.headers.get('x-frame-options'), 'SAMEORIGIN');
-  assert.equal(warm.headers.get('cache-control'), 'public, max-age=86400');
+  assert.equal(warm.headers.get('cache-control'), 'no-cache');
   const legacy = await get('/map.html');
   assert.equal(legacy.status, 200); assert.equal(await legacy.text(), page);
   assert.equal(legacy.headers.get('cache-control'), 'no-cache');
@@ -45,6 +45,9 @@ try {
   const changed = await get(undefined, { 'If-None-Match': etag, 'If-Modified-Since': modified, 'Accept-Encoding': 'br' });
   assert.equal(changed.status, 200, 'changed bytes take precedence over an equal timestamp');
   assert.notEqual(changed.headers.get('etag'), etag); assert.equal(await changed.text(), updated);
+  const dated = await get(undefined, { 'If-Modified-Since': modified });
+  assert.equal(dated.status, 200, 'a timestamp alone never confirms the map: a release or rollback can keep it');
+  assert.equal(await dated.text(), updated);
   assert.equal((await get('/map/v2/map.html')).status, 404);
   console.log('Map cache: versioned and legacy delivery, validators, Brotli, frame policy and unknown versions passed');
 } finally { await shutdown(); rmSync(root, { recursive: true, force: true }); }

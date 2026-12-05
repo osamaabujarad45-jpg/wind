@@ -359,7 +359,8 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
       const bookHeader = book.slice(book.indexOf('header={<View style={{ paddingBottom: 4 }}>'), book.indexOf('footer={<BoundedFooter>'));
       assert.equal(book.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 2, 'only the map and its shortcut loading screen render the booking error');
       assert.equal(bookHeader.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 1, 'the booking map shows its error once, in the sheet header');
-      const shortcutLoading = book.slice(book.indexOf('if (!ready && homeDestination) return '), book.indexOf("return <View style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>"));
+      const shortcutLoading = book.slice(book.indexOf('if (!ready && homeDestination) return '), book.indexOf("return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>"));
+      assert.ok(shortcutLoading.length > 0 && shortcutLoading.length < 4000, 'the shortcut loading screen sits just before the map screen');
       assert.equal(shortcutLoading.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 1, 'shortcut restoration shows its own error before the map mounts');
       assert.ok(book.includes("if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); }") && book.includes('setError(c.fixMarked); fixMarked.current = true;'), 'and the fix-marked banner clears with the last marked field'); }
     // A booked-ahead order is neither finding nor active: its closed sheet showed a bare grip (A53, 8 Nov).

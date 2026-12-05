@@ -146,6 +146,11 @@ test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart,
     assert.equal(store.has('wind.shopCart.v1'), false, 'the v1 key is deleted');
     assert.equal(store.has(cartMod.shopCartKey(101)), false, 'nothing is copied under user 101');
     assert.equal(cartMod.shopCartKey(0), null, 'no account, no cart key');
+    // The screenshot fixture seeds the customer's own cart under the same key, or the checkout screen opens empty.
+    assert.equal(cartMod.shopCartKey(7), 'wind.shopCart.v2.7');
+    const screensScript = readFileSync(new URL('../scripts/screens.mjs', import.meta.url), 'utf8');
+    assert.equal(screensScript.split("cartKey: `wind.shopCart.v2.${layla.user.id}`").length - 1, 2, 'both screens.mjs cart seeds use the per-account key');
+    assert.ok(!screensScript.includes('wind.shopCart.v1'), 'screens.mjs never seeds the unread device-wide key');
     cartMod.setQuantity(shopA, item1, 1000);
     await cartMod.storedCart();
     assert.ok(store.has(cartMod.shopCartKey(101)), 'user 101 keeps a basket of their own');

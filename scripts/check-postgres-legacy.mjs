@@ -2,6 +2,7 @@
 // Unsupported SQLite-specific assertions fail explicitly instead of being reported as PostgreSQL passes.
 import ts from 'typescript';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -60,6 +61,16 @@ function transform(name) {
     replaceFixture('const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`, realFetch);',
       "const rawCall = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`, realFetch);\nconst call = async (...args) => { const result = await rawCall(...args); await drainOutbox(); return result; };",
       'Destination requests notify through the durable outbox on PostgreSQL; each HTTP call drains committed notifications before the next fixture action, preserving the existing delivery assertions.');
+    // Both ends must occur once, in order, and the cut block must be the reviewed one: any edit inside it fails here until
+    // the PostgreSQL coverage in tests/pg-contracts.mjs is checked again and this fingerprint is updated.
+    const first = "  db.prepare('CREATE TABLE payment_intents", last = '  await call(`/orders/${receipt.id}/cancel`, { token: customer.token, body: {} });';
+    const start = text.indexOf(first), end = text.indexOf(last) + last.length;
+    const block = text.slice(start, end).replace(/\r\n/g, '\n');
+    if (text.split(first).length !== 2 || text.split(last).length !== 2 || start < 0 || end <= start
+      || createHash('sha256').update(block).digest('hex') !== '48a777617a7be545dce6e9115ff8766eb28ddf7bbdf99ac63964c686ea2c0fbd')
+      throw new Error(`${name}: reviewed fixture adaptation no longer matches the source`);
+    text = text.slice(0, start) + text.slice(end);
+    notes.push('The payment-in-flight block creates simplified payment and cash receipt tables, which PostgreSQL already has with their full schema; tests/pg-contracts.mjs runs the same customer and captain refusals against the real tables.');
   }
   if (name === 'referral') replaceFixture(
     `db.prepare("UPDATE orders SET status = 'completed', completed_at = ? WHERE id = ?").run(Date.now(), o.id);`,

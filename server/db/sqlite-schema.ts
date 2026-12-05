@@ -172,9 +172,6 @@ CREATE TABLE IF NOT EXISTS destination_changes (
 CREATE INDEX IF NOT EXISTS destination_changes_order ON destination_changes(order_id, state, created_at);
 CREATE TRIGGER IF NOT EXISTS cash_entries_no_delete BEFORE DELETE ON cash_entries
   BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END;
-CREATE TRIGGER IF NOT EXISTS cash_entries_no_edit BEFORE UPDATE ON cash_entries
-  WHEN OLD.status <> 'pending' OR NEW.amount_cents <> OLD.amount_cents OR NEW.driver_id <> OLD.driver_id OR NEW.kind <> OLD.kind
-  BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END;
 `);
 // Additive columns only, without a user_version bump, so the previous build can still open this database.
 for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'], ['exception_reason', 'TEXT'], ['share_token_hash', 'TEXT'], ['share_created_at', 'INTEGER'], ['scheduled_for', 'INTEGER'], ['discount', 'REAL'], ['job_alerted_at', 'INTEGER'], ['dropoff_lat', 'REAL'], ['dropoff_lng', 'REAL'], ['recommended_price', 'REAL'], ['price_rating', 'INTEGER'], ['route_km', 'REAL'], ['customer_rating', 'INTEGER'], ['recipient_name', 'TEXT'], ['recipient_phone', 'TEXT'], ['assigned_at', 'INTEGER'], ['picked_up_at', 'INTEGER'], ['commission_rate', 'REAL'], ['collected_cents', 'INTEGER'], ['variance_reason', 'TEXT'], ['door_expected_cents', 'INTEGER'], ['door_collected_by', 'INTEGER REFERENCES users(id)'], ['door_request_id', 'TEXT'], ['exception_detail', 'TEXT']]) {
@@ -393,7 +390,38 @@ for (const column of [
 db.exec(`
 CREATE UNIQUE INDEX IF NOT EXISTS cash_entries_source_order ON cash_entries(source, order_id) WHERE order_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS security_events_order_action ON security_events(order_id, action);
+CREATE INDEX IF NOT EXISTS security_events_action_id ON security_events(action, id);
 `);
+// Keep the subscription, session and audit lookups aligned with the PostgreSQL indexes.
+db.exec(`CREATE INDEX IF NOT EXISTS subscriptions_user_status ON subscriptions(user_id, status);
+`);
+// The old trigger allowed pending rows to rewrite notes and audit fields. Rebuild it after every cash column exists so
+// upgraded databases receive the same state transition guard as a fresh database.
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`DROP TRIGGER IF EXISTS cash_entries_no_edit;
+CREATE TRIGGER cash_entries_no_edit BEFORE UPDATE ON cash_entries
+  WHEN OLD.status <> 'pending'
+    OR OLD.kind <> 'remittance'
+    OR NEW.status NOT IN ('confirmed','disputed')
+    OR NEW.decided_at IS NULL
+    OR OLD.resolved_by IS NOT NULL
+    OR OLD.resolution_note IS NOT NULL
+    OR ((NEW.resolved_by IS NULL) <> (NEW.resolution_note IS NULL))
+    OR (NEW.resolution_note IS NOT NULL AND length(trim(NEW.resolution_note)) < 5)
+    OR NEW.id IS NOT OLD.id
+    OR NEW.driver_id IS NOT OLD.driver_id
+    OR NEW.kind IS NOT OLD.kind
+    OR NEW.amount_cents IS NOT OLD.amount_cents
+    OR NEW.note IS NOT OLD.note
+    OR NEW.recorded_by IS NOT OLD.recorded_by
+    OR NEW.created_at IS NOT OLD.created_at
+    OR NEW.request_id IS NOT OLD.request_id
+    OR NEW.order_id IS NOT OLD.order_id
+    OR NEW.source IS NOT OLD.source
+  BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END;`);
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
 const createBlockReviews = `CREATE TABLE IF NOT EXISTS courier_block_reviews (
   order_id INTEGER PRIMARY KEY REFERENCES orders(id),
   driver_id INTEGER NOT NULL REFERENCES users(id),
@@ -428,6 +456,7 @@ try {
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 // Native push on this runtime, additive (user_version stays 3). As on PostgreSQL, ending a session drops its token.
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS sessions_token_user ON sessions(token_hash, user_id);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS native_push_tokens (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), auth_session_hash TEXT NOT NULL,
   device_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL CHECK(platform IN ('ios','android')), expo_push_token TEXT NOT NULL,

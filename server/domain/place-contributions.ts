@@ -7,6 +7,7 @@ import type { SQLInputValue } from 'node:sqlite';
 type Row = Record<string, any>;
 type Register = (method: string, path: string, handler: (ctx: { user: User; body: Row; params: string[]; query: URLSearchParams }) => Promise<unknown>) => unknown;
 type WriteResult = { changes: number | bigint; lastInsertRowid: number | bigint };
+type Transaction = <T>(work: () => Promise<T>) => Promise<T>;
 type Guards = {
   all: (sql: string, ...params: SQLInputValue[]) => Promise<Row[]>;
   one: (sql: string, ...params: SQLInputValue[]) => Promise<Row | undefined>;
@@ -19,6 +20,8 @@ type Guards = {
   contactAllowed: (userId: number) => Promise<boolean>;
   /** Runs an effect once the request's transaction has committed (persistence.defer). */
   defer?: (effect: () => void) => void;
+  /** Owns the SQLite write envelope when the request has no transaction already. */
+  transaction?: Transaction;
 };
 
 export type PlaceSuggestionStatus = 'pending' | 'approved' | 'hidden';
@@ -143,6 +146,7 @@ export async function approvedPlaceSuggestions(guards: Pick<Guards, 'all'>, city
 }
 
 export function registerPlaceContributionRoutes(route: Register, guards: Guards): void {
+  const transaction = <T,>(work: () => Promise<T>) => guards.transaction ? guards.transaction(work) : work();
   const authorList = async ({ user }: { user: User }) => {
     guards.need(user, 'customer');
     return { suggestions: (await guards.all('SELECT * FROM place_suggestions WHERE author_id = ? ORDER BY id DESC LIMIT 100', user.id)).map(row => publicRow(row)) };
@@ -156,25 +160,27 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
     // The server's contact rule (contactAllowed, also applied to every session): off in a pilot without SMS verification.
     if (!await guards.contactAllowed(user.id)) guards.fail(403, 'verification_required');
     const value = validateBody(body, guards.fail); // a refused form does not use up the hourly allowance
-    // Duplicate answers also consume the allowance: repeated existence checks cannot become unlimited database reads.
-    await guards.limit(guards.limitKey(user.id), MAX_SUGGESTIONS_PER_HOUR, 60 * 60_000);
-    const existing = await duplicate(guards, value);
-    // Someone else's pending row stays private: the caller learns only that the place is already proposed.
-    if (existing) return existing.author_id === user.id || existing.status === 'approved' ? { suggestion: publicRow(existing), duplicate: true } : { duplicate: true };
-    const now = Date.now();
-    const inserted = await guards.run(`INSERT INTO place_suggestions
-        (author_id, name_ar, name_en, city, note, lat, lng, phone, website, hours, dedupe_key, consent_at, consent_version, status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT DO NOTHING`, user.id, value.nameAr, value.nameEn, value.city, value.note,
-        value.point.latitude, value.point.longitude, value.phone, value.website, value.hours, value.dedupeKey, now, CONSENT_VERSION, now, now);
-    if (!Number(inserted.changes)) {
-      const raced = await duplicate(guards, value);
-      if (raced) return raced.author_id === user.id || raced.status === 'approved' ? { suggestion: publicRow(raced), duplicate: true } : { duplicate: true };
-      guards.fail(409, 'suggestion_changed');
-    }
-    const id = Number(inserted.lastInsertRowid);
-    await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, 'submitted', '', ?)`, id, user.id, now);
-    const created = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
-    return { suggestion: publicRow(created), duplicate: false };
+    return transaction(async () => {
+      // Duplicate answers also consume the allowance: repeated existence checks cannot become unlimited database reads.
+      await guards.limit(guards.limitKey(user.id), MAX_SUGGESTIONS_PER_HOUR, 60 * 60_000);
+      const existing = await duplicate(guards, value);
+      // Someone else's pending row stays private: the caller learns only that the place is already proposed.
+      if (existing) return existing.author_id === user.id || existing.status === 'approved' ? { suggestion: publicRow(existing), duplicate: true } : { duplicate: true };
+      const now = Date.now();
+      const inserted = await guards.run(`INSERT INTO place_suggestions
+          (author_id, name_ar, name_en, city, note, lat, lng, phone, website, hours, dedupe_key, consent_at, consent_version, status, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT DO NOTHING`, user.id, value.nameAr, value.nameEn, value.city, value.note,
+          value.point.latitude, value.point.longitude, value.phone, value.website, value.hours, value.dedupeKey, now, CONSENT_VERSION, now, now);
+      if (!Number(inserted.changes)) {
+        const raced = await duplicate(guards, value);
+        if (raced) return raced.author_id === user.id || raced.status === 'approved' ? { suggestion: publicRow(raced), duplicate: true } : { duplicate: true };
+        guards.fail(409, 'suggestion_changed');
+      }
+      const id = Number(inserted.lastInsertRowid);
+      await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, 'submitted', '', ?)`, id, user.id, now);
+      const created = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
+      return { suggestion: publicRow(created), duplicate: false };
+    });
   };
   route('POST', '/api/me/place-suggestions', submit);
   route('POST', '/api/me/places/suggestions', submit);
@@ -195,24 +201,26 @@ export function registerPlaceContributionRoutes(route: Register, guards: Guards)
     const reason = clean(body.reason, 240) ?? '';
     if (action === 'hide' && reason.length < 3) guards.fail(400, 'invalid_input');
     if (hasMarkup(reason) || holdsPhoneNumber(reason)) guards.fail(400, 'invalid_input');
-    const current = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id);
-    if (!current) guards.fail(404, 'not_found');
-    if (action === 'approve' && current.status === 'approved') return { suggestion: publicRow(current) };
-    if (action === 'hide' && current.status === 'hidden') return { suggestion: publicRow(current) };
-    // Approve takes a pending row only; hide also takes down a published one. The status read above guards a concurrent decision.
-    if (action === 'approve' && current.status !== 'pending') guards.fail(409, 'suggestion_changed');
-    const now = Date.now();
-    const result = await guards.run(`UPDATE place_suggestions SET status = ?, reviewed_by = ?, review_reason = ?, reviewed_at = ?, approved_at = ?, updated_at = ?
-      WHERE id = ? AND status = ?`, action === 'approve' ? 'approved' : 'hidden', user.id, reason, now, action === 'approve' ? now : current.approved_at ?? null, now, id, current.status);
-    if (!Number(result.changes)) guards.fail(409, 'suggestion_changed');
-    // Now, so a read that starts during this decision is not cached; and after commit, so a read that saw the database
-    // before the commit (another pooled PostgreSQL connection) cannot keep the old list for a minute either.
-    const invalidate = () => { approvedCache = null; approvedGeneration += 1; };
-    invalidate();
-    guards.defer?.(invalidate);
-    await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, ?, ?, ?)`, id, user.id, action, reason, now);
-    const updated = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
-    return { suggestion: publicRow(updated) };
+    return transaction(async () => {
+      const current = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id);
+      if (!current) guards.fail(404, 'not_found');
+      if (action === 'approve' && current.status === 'approved') return { suggestion: publicRow(current) };
+      if (action === 'hide' && current.status === 'hidden') return { suggestion: publicRow(current) };
+      // Approve takes a pending row only; hide also takes down a published one. The status read above guards a concurrent decision.
+      if (action === 'approve' && current.status !== 'pending') guards.fail(409, 'suggestion_changed');
+      const now = Date.now();
+      const result = await guards.run(`UPDATE place_suggestions SET status = ?, reviewed_by = ?, review_reason = ?, reviewed_at = ?, approved_at = ?, updated_at = ?
+        WHERE id = ? AND status = ?`, action === 'approve' ? 'approved' : 'hidden', user.id, reason, now, action === 'approve' ? now : current.approved_at ?? null, now, id, current.status);
+      if (!Number(result.changes)) guards.fail(409, 'suggestion_changed');
+      // Now, so a read that starts during this decision is not cached; and after commit, so a read that saw the database
+      // before the commit (another pooled PostgreSQL connection) cannot keep the old list for a minute either.
+      const invalidate = () => { approvedCache = null; approvedGeneration += 1; };
+      invalidate();
+      guards.defer?.(invalidate);
+      await guards.run(`INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) VALUES (?, ?, ?, ?, ?)`, id, user.id, action, reason, now);
+      const updated = await guards.one('SELECT * FROM place_suggestions WHERE id = ?', id) ?? guards.fail(500, 'server_error');
+      return { suggestion: publicRow(updated) };
+    });
   };
   route('POST', '/api/admin/place-suggestions/:id/approve', ctx => decide({ ...ctx, action: 'approve' }));
   route('POST', '/api/admin/place-suggestions/:id/hide', ctx => decide({ ...ctx, action: 'hide' }));

@@ -359,7 +359,7 @@ try {
       if (ex.id === 'customer-session' && persistence.backend === 'postgres') delete ex.response.capabilities.declaredScope;
       // Assert the selected backend and the real PG migration version before comparing the frozen SQLite contract.
       if (persistence.backend === 'postgres' && ex.id === 'boundary:GET:/api/ready' && ex.response && typeof ex.response === 'object') {
-        assert.equal(ex.response.schema, 48, 'readiness reports the scope certificate re-issue migration');
+        assert.equal(ex.response.schema, 49, 'readiness reports the schema parity migration');
         assert.equal(ex.response.backend, 'postgres', 'readiness exposes the selected persistence backend');
         ex.response.schema = 3;
         delete ex.response.backend;
@@ -386,6 +386,20 @@ try {
         // the server timestamp instead of dropping keys the fixture retains.
         ex.response.at = '<at>';
       }
+    }
+    if (persistence.backend === 'postgres') {
+      const pgIndexes = new Set((await persistence.all(`SELECT indexname FROM pg_indexes
+        WHERE schemaname = current_schema() AND tablename IN ('subscriptions','sessions','security_events')`)).map(row => row.indexname));
+      for (const index of ['subscriptions_user_status', 'sessions_user', 'security_events_action_id'])
+        assert.ok(pgIndexes.has(index), `PostgreSQL migration 49 creates ${index}`);
+      const pushEndpoint = `https://push.invalid/pg-contract-${randomUUID()}`;
+      await persistence.run(`INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,lang,created_at)
+        VALUES(?,?,?,?,?,?)`, pushEndpoint, customer.user.id, 'synthetic-key', 'synthetic-auth', 'en', Date.now());
+      const delivery = await persistence.one(`SELECT * FROM push_subscriptions
+        WHERE endpoint = ? AND user_id = ? AND auth_session_hash IS ?`, pushEndpoint, customer.user.id, null);
+      assert.equal(delivery?.endpoint, pushEndpoint, 'PostgreSQL web push delivery lookup accepts legacy unbound rows');
+      const removed = await persistence.run('DELETE FROM push_subscriptions WHERE user_id = ? AND auth_session_hash IS NULL', customer.user.id);
+      assert.equal(removed.changes, 1, 'PostgreSQL sign-out-other-phones cleanup removes unbound rows');
     }
     assert.deepEqual(cleanObserved, expectedContracts, 'Public behavior changed; review the redacted fixture diff');
     // T20 runs after the frozen comparison so its extra orders cannot shift recorded ids.
@@ -427,6 +441,54 @@ try {
     const destAccepted = await call(`/orders/${destAssigned.id}/destination/decision`, { token: spare.token, body: { id: destQuote.id, decision: 'accept' } });
     assert.equal(destAccepted.dropoffCity, 'hebron');
     await call(`/orders/${destAssigned.id}/cancel`, { token: customer.token, body: {} });
+    if (persistence.backend === 'postgres') {
+      // The same payment guard against the real PostgreSQL payment and receipt tables.
+      const paymentRequest = { city: 'hebron', note: 'PG payment guard', point: { latitude: 31.5326, longitude: 35.0998 } };
+      const paymentPost = (id, action, token, body, expect = 200) => call(`/orders/${id}/destination/${action}`, { token, body, expect });
+      const paymentOrder = async () => {
+        await call('/admin/settings', { token: admin.token, body: { parcelPrice: 34 } });
+        const quotedPrice = (await call('/price', { token: customer.token, body: input })).price;
+        const booked = await call('/orders', { token: customer.token, body: { ...input, requestId: randomUUID(), quotedPrice } });
+        const assigned = await call(`/jobs/${booked.id}/accept`, { token: spare.token, body: {} });
+        await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+        return assigned;
+      };
+      const insertIntent = (order, status) => persistence.run("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,NULL,?,'ILS',?,'fake',?,?,?)",
+        randomUUID(), `order:${order.id}:payment`, order.id, Math.round(order.price * 100), status, customer.user.id, Date.now(), Date.now());
+      const paymentError = result => assert.equal(result.error, 'payment_in_progress');
+      const captainRefused = result => assert.equal(result.error, 'destination_unavailable');
+
+      let clear = await paymentOrder();
+      const clearQuote = await paymentPost(clear.id, 'quote', customer.token, paymentRequest);
+      await paymentPost(clear.id, 'propose', customer.token, { id: clearQuote.id });
+      clear = await paymentPost(clear.id, 'decision', spare.token, { id: clearQuote.id, decision: 'accept' });
+      assert.equal(clear.price, 20, 'PostgreSQL fare change proceeds without payment records');
+      await call(`/orders/${clear.id}/cancel`, { token: customer.token, body: {} });
+
+      const live = await paymentOrder();
+      await insertIntent(live, 'pending');
+      paymentError(await paymentPost(live.id, 'quote', customer.token, paymentRequest, 409));
+
+      const raced = await paymentOrder();
+      const racedQuote = await paymentPost(raced.id, 'quote', customer.token, paymentRequest);
+      await paymentPost(raced.id, 'propose', customer.token, { id: racedQuote.id });
+      await insertIntent(raced, 'created');
+      captainRefused(await paymentPost(raced.id, 'decision', spare.token, { id: racedQuote.id, decision: 'accept' }, 409));
+      assert.equal((await paymentPost(raced.id, 'decision', spare.token, { id: racedQuote.id, decision: 'decline' })).price, 34,
+        'PostgreSQL decline stays open with a live intent');
+
+      const receipt = await paymentOrder();
+      const receiptQuote = await paymentPost(receipt.id, 'quote', customer.token, paymentRequest);
+      await persistence.run("INSERT INTO cash_receipts(order_id,driver_id,customer_id,due_minor,receipt_ref,status,created_at) VALUES(?,?,?,?,?,'due',?)",
+        receipt.id, spare.user.id, customer.user.id, Math.round(receipt.price * 100), `CR-${receipt.id}`, Date.now());
+      paymentError(await paymentPost(receipt.id, 'quote', customer.token, paymentRequest, 409));
+      await paymentPost(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
+      captainRefused(await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' }, 409));
+      // Any status past 'due' carries the collected amount (postgres-ledger.sql CHECK).
+      await persistence.run("UPDATE cash_receipts SET status='settled', collected_minor=due_minor, collector_id=?, collected_at=? WHERE order_id=?",
+        spare.user.id, Date.now(), receipt.id);
+      assert.equal((await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' })).price, 20);
+    }
   }
   console.log(`WP03 PostgreSQL frozen contracts: ${inventory.endpoints.length} installed + ${additiveBoundaries} additive endpoint boundaries, ${transitions.size} transitions, ${observed.exchanges.length} exchanges; schema/auth/return/cash/rating/partner checks passed${recording ? ' (fixtures recorded; rerun read-only)' : ''}`);
 } finally {

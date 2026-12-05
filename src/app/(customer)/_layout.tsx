@@ -7,8 +7,8 @@ export default function CustomerTabs() {
   const { c } = useCopy();
   const updates = useProfileUpdates();
   return <Tabs tabBar={props => <TabBar {...props} />} screenOptions={{ headerShown: false }}>
-    {/* Where the shared map host is on (FLOWS D7; off everywhere for now), Home's scene lets the page under the stack show through. */}
-    <Tabs.Screen name="index" options={{ title: c.home, tabBarIcon: tabIcon('home-outline'), ...(mapHostSupported() && { sceneStyle: { backgroundColor: 'transparent' } }) }} />
+    {/* Android's shared host shows through Home's scene. The scene style is box-none; iOS and web retain their own map. */}
+    <Tabs.Screen name="index" options={{ title: c.home, tabBarIcon: tabIcon('home-outline'), ...(mapHostSupported() && { sceneStyle: { backgroundColor: 'transparent', pointerEvents: 'box-none' as const } }) }} />
     <Tabs.Screen name="orders" options={{ title: c.orders, tabBarIcon: tabIcon('receipt-outline') }} />
     <Tabs.Screen name="account" options={{ title: c.account, tabBarIcon: tabIcon('person-outline'), tabBarBadge: updates || undefined }} />
   </Tabs>;
