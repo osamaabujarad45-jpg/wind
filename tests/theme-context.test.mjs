@@ -12,7 +12,7 @@ const theme = require('../src/theme.ts');
 const source = ts.transpileModule(readFileSync(new URL('../src/theme-context.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
 
-function harness({ saved, role = 'customer', hang = false }) {
+function harness({ saved, role = 'customer', hang = false, platform = { OS: 'ios', Version: '18.0' }, fontScale = 1 }) {
   let slots = [], cursor = 0, effects = [], timers = [], session = { me: role ? { user: { role } } : null };
   const writes = [];
   let answer;
@@ -28,7 +28,8 @@ function harness({ saved, role = 'customer', hang = false }) {
   };
   const modules = {
     react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    'react-native': { AppState: { addEventListener: () => ({ remove() {} }) } },
+    'react-native': { AppState: { addEventListener: () => ({ remove() {} }) }, Platform: platform, useWindowDimensions: () => ({ fontScale }) },
+    './text-scale': require('../src/text-scale.ts'),
     './storage': { storage: {
       get: () => hang ? new Promise(() => {}) : new Promise(resolve => { answer = () => resolve(saved ?? null); }),
       set: async (key, value) => { writes.push([key, value]); },
@@ -46,7 +47,26 @@ function harness({ saved, role = 'customer', hang = false }) {
     for (const fn of effects.splice(0)) fn();
     return tree.props.value;
   };
-  return { render, writes, timers, answer: async () => { answer?.(); await new Promise(r => setImmediate(r)); }, session };
+  return { render, writes, timers, answer: async () => { answer?.(); await new Promise(r => setImmediate(r)); }, session, themedStyles: context.exports.themedStyles };
+}
+
+// Android 14+ draws sp sizes on a curve: themed text styles keep their line ratio there (200%: 14/24 -> 37.42 sp line),
+// and nothing changes on older Android, iOS, web or below the curve. Each scale gets its own sheet; the sheet is built once.
+{
+  const sheet = () => ({ label: { fontSize: 14, lineHeight: 24, color: 'x' }, box: { padding: 4 }, bare: { fontSize: 14 } });
+  const styles = (options) => { const h = harness({ saved: null, ...options }); let built = 0;
+    const use = h.themedStyles(() => { built++; return sheet(); }); const a = use(); const b = use(); return { a, b, built }; };
+  const curved = styles({ platform: { OS: 'android', Version: 34 }, fontScale: 2 });
+  assert.equal(curved.a.label.lineHeight, 37.42, 'Android 14 at 200% keeps the 24/14 ratio of the drawn size');
+  assert.equal(curved.a.label.fontSize, 14);
+  assert.equal(curved.a.label.color, 'x');
+  assert.deepEqual(curved.a.box, { padding: 4 });
+  assert.deepEqual(curved.a.bare, { fontSize: 14 });
+  assert.equal(curved.a, curved.b, 'one sheet per theme and scale');
+  assert.equal(curved.built, 1);
+  for (const options of [{ platform: { OS: 'android', Version: 33 }, fontScale: 2 }, { platform: { OS: 'ios', Version: '18.0' }, fontScale: 2 },
+    { platform: { OS: 'web', Version: undefined }, fontScale: 2 }, { platform: { OS: 'android', Version: 36 }, fontScale: 0.94 }, { platform: { OS: 'android', Version: 36 }, fontScale: 3.2 }])
+    assert.equal(styles(options).a.label.lineHeight, 24, `${options.platform.OS} ${options.platform.Version} at ${options.fontScale}: unchanged`);
 }
 
 // a saved Night comes back, and the intro waits for it
@@ -101,4 +121,4 @@ function harness({ saved, role = 'customer', hang = false }) {
   assert.equal(h.render().ready, true, 'the intro is released without the saved choice');
 }
 
-console.log('Theme provider: saved choice restored and saved, late reads never override, Automatic follows role and sun, read timeout');
+console.log('Theme provider: saved choice restored and saved, late reads never override, Automatic follows role and sun, read timeout, line ratios kept on the Android 14+ text curve');

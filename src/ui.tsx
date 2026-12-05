@@ -214,7 +214,8 @@ export function Row({ children, style, gap = 10 }: { children: React.ReactNode; 
 // Headings are Readex Pro (Arabic and Latin drawn together; the Arabic extension of Lexend, made for quick reading).
 // Every role names a Readex Pro file (theme.ts `face`); weights follow the Wind design system (600 is the strongest in text).
 // Line heights are about 1.75x the size: Readex draws the dots under a final ي half an em below the baseline, so a tighter
-// line cut them off wherever a label is line-limited, and "حسابي" read "حسابى" (render check, 27 Nov).
+// line cut them off wherever a label is line-limited, and "حسابي" read "حسابى" (render check, 27 Nov). On Android 14+ large
+// text grows on a curve, so themedStyles (theme-context.tsx) recomputes each line height to keep this ratio.
 export const headingFont = { bold: face.bold, semibold: face.semibold } as const;
 const useTextVariants = themedStyles(palette => ({
   // Design review 17 Nov: the floor was 11 px and nothing was bigger than 21, so ETA, prices and shares had no weight.

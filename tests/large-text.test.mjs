@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { linesFor, maxScale, tailRoom, wrapAbove } from '../src/text-scale.ts';
+import { curvedScale, lineHeightFor, linesFor, maxScale, spToDp, tailRoom, wrapAbove } from '../src/text-scale.ts';
 
 // X-01 large text: text scales up to Android's largest step (maxScale); past wrapAbove a line cap is dropped so text wraps;
 // every <Text> and <TextInput> in src carries a cap (or opts out); and no text container pins a height that a bigger font clips.
@@ -26,6 +26,28 @@ assert.equal(tailRoom('إضافة حاجز'), 'إضافة حاجز ');
 assert.equal(tailRoom('إرسال'), 'إرسال');
 assert.equal(tailRoom('Ride'), 'Ride');
 assert.equal(tailRoom(''), '');
+
+// Android 14+ text curve. Measured on the A53 at 200%: a 14 sp label drew at 26 dp on a 36 dp line (24 sp), so the dots
+// under a final ي were cut. Line heights now keep the designed ratio of the size Android draws, at every system step.
+assert.equal(spToDp(14, 2), 26);
+assert.equal(spToDp(24, 2), 36);
+assert.equal(spToDp(14, 0.94), 14 * 0.94, 'below the curve sizes scale straight');
+assert.equal(spToDp(14, 3.2), 28, 'past 200% the cap is a straight 2x');
+assert.equal(curvedScale(1), false);
+assert.equal(curvedScale(2), true);
+assert.equal(curvedScale(3.2), false);
+for (const scale of [0.85, 0.94, 1, 1.1, 3.2]) assert.equal(lineHeightFor(14, 24, scale), 24, `${scale}: unchanged`);
+for (const [size, line] of [[28, 48], [22, 38], [18, 31], [16, 28], [15, 26], [14, 24], [13, 23], [12, 22], [11, 19]]) {
+  for (const scale of [1.15, 1.3, 1.35, 1.5, 1.75, 1.8, 2]) {
+    const ratio = spToDp(lineHeightFor(size, line, scale), scale) / spToDp(size, scale);
+    assert.ok(Math.abs(ratio - line / size) < 0.005, `${size}/${line} at ${scale}: ratio ${ratio.toFixed(3)} keeps ${(line / size).toFixed(3)}`);
+  }
+}
+assert.equal(lineHeightFor(14, 24, 2), 37.42, 'a 14/24 label at 200%: 37.42 sp becomes 44.6 dp over 26 dp');
+const themeContext = read('../src/theme-context.tsx');
+assert.match(themeContext, /const curvedText = Platform\.OS === 'android' && Number\(Platform\.Version\) >= 34;/, 'only Android 14+ draws sizes on the curve');
+assert.match(themeContext, /lineHeight: lineHeightFor\(style\.fontSize, style\.lineHeight, scale\)/, 'every themed text style keeps its line ratio');
+assert.match(themeContext, /cache\[`\$\{theme\.name\} \$\{scale\}`\]/, 'one sheet per theme and text scale');
 
 // 2. Txt caps at maxScale, passes its line limit through, and a clamp wins over the scaled limit.
 const ui = read('../src/ui.tsx');
