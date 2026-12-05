@@ -47,7 +47,7 @@ function BookForm() {
   const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
   const { me, refresh } = useSession();
-  const { c, language, money, err, row, rtl } = useCopy();
+  const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
   const { fontScale } = useWindowDimensions();
   const [service, setService] = useState<Service>(params.service === 'ride' || params.service === 'freight' ? params.service : 'parcel');
@@ -122,7 +122,10 @@ function BookForm() {
   const [loadingHelp, setLoadingHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [askCaptainOffline, setAskCaptainOffline] = useState(false);
+  // The offline-captain consent belongs to the route it was asked for: change the service or either end and the question is gone.
+  const consentKey = JSON.stringify([service, pickupCity, pickupPoint, dropoffCity, dropoffPoint]);
+  const [offlineAskedFor, setOfflineAskedFor] = useState<string | null>(null);
+  const askCaptainOffline = offlineAskedFor === consentKey;
   const fixMarked = useRef(false); // the banner is the fix-marked one, whatever the language
   const [swapNotice, setSwapNotice] = useState('');
   const [locationError, setLocationError] = useState('');
@@ -348,7 +351,7 @@ function BookForm() {
   }
   useEffect(() => {
     const leave = () => {
-      if (step === 'pin') { setStep(routeChosen ? 'trip' : 'search'); return true; }
+      if (step === 'pin') { locationRequest.current?.abort(); setLocating(false); setStep(routeChosen ? 'trip' : 'search'); return true; }
       if (step === 'search' && routeChosen) { setStep('trip'); return true; }
       if (step === 'trip' && sheetOpen) { setSheetOpen(false); return true; }
       return false;
@@ -657,7 +660,7 @@ function BookForm() {
       } else {
         const confirmOffline = !retrying && errorCode(e) === 'captain_confirm_offline';
         setError(confirmOffline ? '' : err(e));
-        if (confirmOffline) setAskCaptainOffline(true);
+        if (confirmOffline) setOfflineAskedFor(consentKey);
         if (e.status && e.status < 500 && ![401, 408, 426, 429].includes(e.status) && errorCode(e) !== 'idempotency_conflict'
           && (!retrying || errorCode(e) === 'priority_cutoff') && errorCode(e) !== 'booking_command_expired') {
           try { await storage.set(savedKey, null, true); if (!current()) return; latest.current = null; setPending(null); setOutcome(null); }
@@ -787,7 +790,7 @@ function BookForm() {
     {step === 'pin' && <>
       <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.pinTop, side && (rtl ? { left: PIN_SIDE_SHEET, right: 0 } : { right: PIN_SIDE_SHEET })]} onLayout={e => setPinTopHeight(Math.ceil(e.nativeEvent.layout.height))}>
         <View pointerEvents="box-none" style={[styles.pinTopRow, { flexDirection: row }]}>
-          <IconButton compact icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => setStep(routeChosen ? 'trip' : 'search')} />
+          <IconButton compact icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => { locationRequest.current?.abort(); setLocating(false); setStep(routeChosen ? 'trip' : 'search'); }} />
           <View style={[styles.pinStop, shadow, { flexDirection: row }]}>
             <View style={pinFor === 'pickup' ? styles.pinSwatchPickup : styles.pinSwatchDropoff} />
             <Txt variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
@@ -830,8 +833,8 @@ function BookForm() {
                 </>}
             </View>
             {/* The mapped place's phone and site, as on its search row: the pin is often how a place is found. */}
-            {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => { void Linking.openURL(`tel:${pinPhone}`); }} />}
-            {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => { void Linking.openURL(pinWebsite); }} />}
+            {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
+            {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
           </View>
           {mapFailed ? <Txt variant="caption">{c.pinUnavailable}</Txt>
             : <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
@@ -942,7 +945,7 @@ function BookForm() {
         <Field label={c[`${service}Detail`]} value={detail} onChangeText={edit('detail', setDetail)} placeholder={c[`${service}Hint`]} multiline error={invalid.detail} disabled={locked} maxLength={500} />
       </View>
       <View style={styles.group} onLayout={e => { offsets.current.pickup = e.nativeEvent.layout.y; }}>
-        <Field label={word('pickupNote')} icon="flag-outline" value={pickupNote} onChangeText={edit('pickupNote', setPickupNote)} placeholder={c.pickupHint} error={invalid.pickupNote} disabled={locked} maxLength={200} />
+        <Field label={word('pickupNote')} icon="flag-outline" value={pickupNote} onChangeText={v => { pickupTouched.current = true; edit('pickupNote', setPickupNote)(v); }} placeholder={c.pickupHint} error={invalid.pickupNote} disabled={locked} maxLength={200} />
         {isCustomer && pickupChosen && !locked && <SavePlace city={pickupCity} note={pickupNote} point={pickupPoint} saved={places.saved} onSave={savePlace} />}
       </View>
       <View style={styles.group} onLayout={e => { offsets.current.dropoff = e.nativeEvent.layout.y; }}>

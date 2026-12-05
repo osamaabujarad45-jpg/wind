@@ -141,7 +141,7 @@ export default function Profiles() {
   const primary = workInHand ? 'work' : confirm ? 'confirm' : !signingOut && !applyOpen && updateTitle ? 'update' : null;
   const switchUpdate = updateTitle && noticeMode && <Button title={updateTitle} variant={primary === 'update' ? 'primary' : 'outline'}
     loading={busy} onPress={() => select(noticeMode)} />;
-  const submitApplication = <Button title={c.profileSubmitApplication} loading={busy} onPress={applyAsCaptain} />;
+  const submitApplication = <Button title={c.profileSubmitApplication} loading={busy} disabled={vehicle !== 'bicycle' && !plate.trim()} hint={vehicle !== 'bicycle' && !plate.trim() ? c.fieldRequired : undefined} onPress={applyAsCaptain} />;
   const submitSignOut = <Button title={c.profileEndSessions} disabled={!password} loading={busy} onPress={endOtherSessions} />;
   const submitSwitch = confirm && <Button title={c.profileSwitch} variant={primary === 'confirm' ? 'primary' : 'outline'}
     loading={busy} onPress={() => select(confirm, true)} />;

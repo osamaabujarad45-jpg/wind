@@ -1123,7 +1123,7 @@ function NextStop({ label, place, note, dropoff, onNavigate }: { label: string; 
 
 function Person({ title, name, sub, plate, phone, approved, onChat }: { title?: string; name: string; sub?: string; plate?: string; phone?: string | null; approved?: boolean; onChat?: () => void }) {
   const { palette } = useTheme();
-  const { c, rtl } = useCopy();
+  const { c, rtl, openLink } = useCopy();
   const styles = useStyles();
   return <Row gap={10} style={styles.person}>
     <Avatar name={name} size={36} />
@@ -1142,7 +1142,7 @@ function Person({ title, name, sub, plate, phone, approved, onChat }: { title?: 
     </View>
     {(onChat || phone) && <Row gap={8}>
       {onChat && <IconButton icon="chatbubble-ellipses-outline" label={c.messages} tone="muted" onPress={onChat} />}
-      {phone && <IconButton icon="call" label={`${c.call} ${isolate(name)}`} onPress={() => { void Linking.openURL(`tel:${phone}`); }} />}
+      {phone && <IconButton icon="call" label={`${c.call} ${isolate(name)}`} onPress={() => openLink(`tel:${phone}`)} />}
     </Row>}
   </Row>;
 }

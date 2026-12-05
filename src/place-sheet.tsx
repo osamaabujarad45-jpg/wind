@@ -1,7 +1,7 @@
 // P-Place (SCREENS.md): a place tapped on the Home map. The job is to check it; the hero is its name; the one primary
 // action is Set as destination (Set as pickup is the text button). The map does not move (MAP.md §2 gestures).
 import { useEffect, useRef, useState } from 'react';
-import { BackHandler, Linking, StyleSheet, View } from 'react-native';
+import { BackHandler, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import type { MapPlaceTap } from './map-bridge';
 import { MapSheet } from './map-sheet';
@@ -30,7 +30,7 @@ export function placeDistance(from: Point | null | undefined, to: Point, c: { km
 export function PlaceSheet({ place, here, service, onClose, onPeek }: {
   place: MapPlaceTap; here?: Point | null; service?: Service; onClose: () => void; onPeek?: (height: number) => void;
 }) {
-  const { c, language, row, rtl } = useCopy();
+  const { c, language, row, rtl, openLink } = useCopy();
   const [answer, setAnswer] = useState<{ place: MapPlaceTap; language: string; hit: EnrichedMapHit } | null>(null);
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
@@ -70,8 +70,8 @@ export function PlaceSheet({ place, here, service, onClose, onPeek }: {
       {!!(category || status) && <Txt variant="label" numberOfLines={1}>{[category, status].filter(Boolean).join(' · ')}</Txt>}
       {!!where && <Txt variant="caption" numberOfLines={2}>{where}</Txt>}
       {!!(phone || website) && <View style={[styles.contacts, { flexDirection: row }]}>
-        {!!phone && <Button title={c.call} icon="call-outline" size="sm" variant="outline" label={`${c.call}: ${phone}`} onPress={() => { Linking.openURL(`tel:${phone}`).catch(() => undefined); }} />}
-        {!!website && <Button title={c.placeSuggestWebsite} icon="globe-outline" size="sm" variant="outline" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => { Linking.openURL(website).catch(() => undefined); }} />}
+        {!!phone && <Button title={c.call} icon="call-outline" size="sm" variant="outline" label={`${c.call}: ${phone}`} onPress={() => openLink(`tel:${phone}`)} />}
+        {!!website && <Button title={c.placeSuggestWebsite} icon="globe-outline" size="sm" variant="outline" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => openLink(website)} />}
       </View>}
       <View style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }}>
         <Button title={c.placeSuggestEdit} size="sm" variant="ghost" onPress={() => router.push({ pathname: '/place-suggest',
