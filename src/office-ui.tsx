@@ -53,7 +53,7 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
         {office.perishable && <Txt variant="caption">{c.officePerishableKept}</Txt>}
         {data.canManage !== false && <>
           <Field label={c.officeNote} value={note} onChangeText={setNote} maxLength={300} disabled={!!busy} />
-          <Button title={shop ? c.officeShopCollected : c.officeCollected} icon="person-outline" loading={busy === 'collected'} disabled={!!busy} onPress={() => act('collected')} />
+          <Button title={shop ? c.officeShopCollected : c.officeCollected} icon="person-outline" loading={busy === 'collected'} disabled={!!busy} onPress={() => confirm(`${shop ? c.officeShopCollected : c.officeCollected}?`, () => act('collected'), shop ? c.officeShopCollected : c.officeCollected, c.cancel, false)} />
           {/* Donating or destroying someone's goods waits for the hold to end and always says why. */}
           <AdminActions>{(['donated', 'destroyed'] as const).map(a => <Button key={a} title={c[`officeEnd_${a}`]} variant={a === 'destroyed' ? 'ghost' : 'outline'} size="sm"
             loading={busy === a} disabled={!!busy || now < office.until || !noted}

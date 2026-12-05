@@ -125,7 +125,7 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
             onChangeText={text => setDrafts(v => ({ ...v, [d.id]: text }))} />
           <Txt variant="caption" style={{ marginBottom: 8 }}>{c.resolutionVisible}</Txt>
           <Button title={c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
-            disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => resolve(d.id)} />
+            disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => confirm(`${c.resolveDispute}: ${orderCode(d.orderId)}?`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
         </>}
     </AdminLine>)}
   </>;

@@ -12,6 +12,7 @@ import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus } from '../../model';
 import { Badge, Empty, ErrorText, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
+import { face } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
 type Stats = {
@@ -194,7 +195,7 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  reviewLink: { color: palette.warn, textDecorationLine: 'underline', paddingVertical: 10 },
+  reviewLink: { color: palette.warn, textDecorationLine: 'underline', paddingVertical: 10, fontFamily: face.medium, fontSize: 14, lineHeight: 24 },
   swatch: { width: 10, height: 10, borderRadius: 3 },
   plot: { height: 150, marginTop: 10, borderBottomWidth: 1, borderBottomColor: palette.line },
   grid: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: palette.muted },

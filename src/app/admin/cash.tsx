@@ -290,9 +290,9 @@ export default function AdminCash() {
           <Txt variant="caption" style={columns ? { flex: 1 } : { width: '100%' }}>{date(entry.createdAt)}</Txt>
           <View style={columns ? { flex: 2 } : { width: '100%' }}>
             <AdminActions>
-              <Button title={c.cashMarkConfirmed} size="sm" disabled={busy || recovering} reason={c.wait_busy}
+              <Button title={c.cashMarkConfirmed} label={`${c.cashMarkConfirmed}: ${isolate(entry.userName)}`} size="sm" disabled={busy || recovering} reason={c.wait_busy}
                 onPress={() => { setMessage(drained); setFailure(drained); setResolving({ id: entry.id, decision: 'confirm', reason: '', evidenceRef: '', entry }); }} />
-              <Button title={c.cashMarkDisputed} size="sm" variant="outline" disabled={busy || recovering} reason={c.wait_busy}
+              <Button title={c.cashMarkDisputed} label={`${c.cashMarkDisputed}: ${isolate(entry.userName)}`} size="sm" variant="outline" disabled={busy || recovering} reason={c.wait_busy}
                 onPress={() => { setMessage(drained); setFailure(drained); setResolving({ id: entry.id, decision: 'dispute', reason: '', evidenceRef: '', entry }); }} />
             </AdminActions>
           </View>
@@ -323,11 +323,11 @@ export default function AdminCash() {
           </View>}
           {!(open?.id === row.driverId && !open.uncertain) && <View style={columns ? { flex: 2.5 } : { width: '100%' }}>
             <AdminActions>
-              <Button title={c.cashRecord} size="sm" icon="cash-outline" variant={row.owedCents < 0 ? 'ghost' : 'primary'} disabled={blocked || row.owedCents - row.pendingCents <= 0} reason={!blocked ? c.cash_none_owed : undefined}
+              <Button title={c.cashRecord} label={`${c.cashRecord}: ${isolate(row.name)}`} size="sm" icon="cash-outline" variant={row.owedCents < 0 ? 'ghost' : 'primary'} disabled={blocked || row.owedCents - row.pendingCents <= 0} reason={!blocked ? c.cash_none_owed : undefined}
                 onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'remittance', amount: String((row.owedCents - row.pendingCents) / 100), note: '', requestId: newRequestId() }); }} />
-              {row.owedCents < 0 && <Button title={c.cashPayDriver} size="sm" icon="wallet-outline" disabled={blocked || row.pendingCents > 0} reason={!blocked ? c.err_remittance_pending : undefined}
+              {row.owedCents < 0 && <Button title={c.cashPayDriver} label={`${c.cashPayDriver}: ${isolate(row.name)}`} size="sm" icon="wallet-outline" disabled={blocked || row.pendingCents > 0} reason={!blocked ? c.err_remittance_pending : undefined}
                 onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'payout', amount: String(-row.owedCents / 100), note: c.cashPayoutNote, requestId: newRequestId() }); }} />}
-              <Button title={c.cashAdjust} size="sm" variant="ghost" disabled={blocked} onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'adjustment', amount: '', note: '', requestId: newRequestId() }); }} />
+              <Button title={c.cashAdjust} label={`${c.cashAdjust}: ${isolate(row.name)}`} size="sm" variant="ghost" disabled={blocked} onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'adjustment', amount: '', note: '', requestId: newRequestId() }); }} />
             </AdminActions>
             {storageFailed && <Reason>{storageRowReason}</Reason>}
           </View>}

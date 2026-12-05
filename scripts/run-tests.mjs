@@ -12,6 +12,7 @@ const suites = [
   "confirmation-layout.test.mjs",
   "type-face.test.mjs",
   "design-theme.test.mjs",
+  "design-tokens.test.mjs",
   "brand-mark.test.mjs",
   "theme-context.test.mjs",
   "support-inbox.test.mjs",
