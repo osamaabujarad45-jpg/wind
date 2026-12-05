@@ -122,6 +122,12 @@ const webContentTypes: Record<string, string> = {
   '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.webp': 'image/webp', '.woff': 'font/woff', '.woff2': 'font/woff2',
 };
+/** map.html is hashed on every request (the bytes win over an equal timestamp): the hash is its ETag and, cut to 16 hex
+ * characters, the version an app build asks for (src/map-version.ts). */
+const mapDigest = (file: string) => {
+  const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
+  return { etag: `W/"${digest}"`, version: digest.slice(0, 16) };
+};
 
 // The same HTTPS origin hosts the optional iPhone web app. API paths and legal pages stay authoritative here;
 // every other extension-free path falls back to Expo Router's single-page entry point.
@@ -146,10 +152,19 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const contentType = webContentTypes[extension] ?? 'application/octet-stream';
   const useBrotli = compressible(contentType) && /(?:^|,)\s*br(?:;|,|$)/.test(String(req.headers['accept-encoding'] ?? ''));
   const modified = statSync(file).mtime;
-  const cacheControl = versionedMap ? 'public, max-age=86400' : extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
+  const map = file === resolve(webRoot, 'map.html') ? mapDigest(file) : undefined;
+  let requestedVersion: string | null = null;
+  if (versionedMap) {
+    try { requestedVersion = new URL(req.url ?? '/', 'http://localhost').searchParams.get('v'); } catch { /* the outer request parser already handles malformed targets */ }
+  }
+  // Only the build that asks for these exact bytes may keep them: any other version (an older install, or a newer app
+  // before this server is updated) revalidates with the ETag, so a release reaches every phone at once.
+  const cacheControl = versionedMap
+    ? requestedVersion === map?.version ? 'public, max-age=31536000, immutable' : 'no-cache'
+    : extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
     ? 'no-cache' : 'public, max-age=604800, immutable';
   if (file === resolve(webRoot, 'map.html')) res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // the web app shows this page in an iframe; a 304 must say so too
-  const etag = file === resolve(webRoot, 'map.html') ? `W/"${createHash('sha256').update(readFileSync(file)).digest('hex')}"` : undefined;
+  const etag = map?.etag;
   const since = req.headers['if-modified-since'];
   const matches = etag && req.headers['if-none-match'] !== undefined
     ? String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))

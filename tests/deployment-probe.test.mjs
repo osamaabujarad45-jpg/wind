@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 const map = await readFile(new URL('../public/map.html', import.meta.url), 'utf8');
+const mapVersion = createHash('sha256').update(map.replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
 const script = fileURLToPath(new URL('../scripts/check-deployment.mjs', import.meta.url));
 let defect = '';
 let origin;
@@ -23,7 +25,9 @@ const server = createServer((request, response) => {
   if (path === '/map/v1/map.html') {
     response.statusCode = defect === 'missing-versioned-map' ? 404 : 200;
     response.setHeader('content-type', 'text/html');
-    response.setHeader('cache-control', defect === 'uncached-map' ? 'no-cache' : 'public, max-age=86400');
+    const pinned = new URL(request.url, origin).searchParams.get('v') === mapVersion;
+    const kept = defect === 'pinned-unversioned-map' || (pinned && defect !== 'uncached-map');
+    response.setHeader('cache-control', kept ? 'public, max-age=31536000, immutable' : 'no-cache');
     return response.end(map);
   }
   if (path === '/') {
@@ -45,7 +49,8 @@ try {
   assert.equal((await run()).status, 0, 'healthy deployment passes');
   for (const [name, label] of [['html-ready', '/api/ready'], ['old-api', 'authentication capabilities'],
     ['missing-route', 'unauthenticated tracking access'], ['old-map', 'current map page'], ['wrong-origin', 'web bundle API origin'],
-    ['external-script', 'web bundle API origin'], ['missing-versioned-map', 'versioned map page'], ['uncached-map', 'versioned map page']]) {
+    ['external-script', 'web bundle API origin'], ['missing-versioned-map', 'versioned map page'], ['uncached-map', 'versioned map page'],
+    ['pinned-unversioned-map', 'versioned map page']]) {
     defect = name;
     const result = await run();
     assert.equal(result.status, 1, name);

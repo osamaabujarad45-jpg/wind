@@ -5,6 +5,7 @@ import { API_URL } from './api';
 import { useMapBridge, type MapEvents } from './map-bridge';
 import { mapReadyMs } from './runtime-config';
 import { palettes } from './theme';
+import { MAP_VERSION } from './map-version';
 
 // The brand colours map.html draws its Day markers with; it draws Night from config.theme itself.
 const day = palettes.day, colors = { forest: day.forest, olive: day.olive, clay: day.clay, blue: day.blue };
@@ -13,11 +14,11 @@ export const MAP_GROUND = '#EEEFEC';
 export const MAP_GROUND_NIGHT = '#0F1B17';
 export type MapPageProps = MapEvents & { config: { mode?: string } & Record<string, unknown>; height?: number; fill?: boolean; update?: object };
 
-/** Use the cached /map/v1/map.html route when served by the Wind API origin, and /map.html on standalone static/dev origins. */
+/** Use the versioned /map/v1/map.html route when served by the Wind API origin, and /map.html on standalone static/dev origins. */
 export function webMapPath(apiUrl = API_URL, pageOrigin = typeof window !== 'undefined' ? window.location?.origin : undefined): string {
-  if (!apiUrl || !pageOrigin) return '/map/v1/map.html';
+  if (!apiUrl || !pageOrigin) return `/map/v1/map.html?v=${MAP_VERSION}`;
   try {
-    return new URL(apiUrl, pageOrigin).origin === pageOrigin ? '/map/v1/map.html' : '/map.html';
+    return new URL(apiUrl, pageOrigin).origin === pageOrigin ? `/map/v1/map.html?v=${MAP_VERSION}` : '/map.html';
   } catch {
     return '/map.html';
   }

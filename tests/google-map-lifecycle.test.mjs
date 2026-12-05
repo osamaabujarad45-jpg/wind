@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
@@ -9,6 +10,7 @@ const math = require('../src/map-math.ts');
 const storage = require('../src/web-storage.ts');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const plain = value => JSON.parse(JSON.stringify(value));
+const mapVersion = createHash('sha256').update(readFileSync(new URL('../public/map.html', import.meta.url))).digest('hex').slice(0, 16);
 
 // Execute the real TSX with controllable hooks, SDK loading, DOM and clock.
 // This checks lifecycle behavior, not browser rendering or real Google tiles.
@@ -70,6 +72,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text },
     './customer-location': require('../src/customer-location.ts'),
     'react-native-webview': { WebView: 'WebView' }, './api': { API_URL: 'https://api.example.test' },
+    './map-version': { MAP_VERSION: mapVersion },
     './google-map.native': { __esModule: true, default: 'GoogleRouteMap', PinMap: 'GooglePinMap' },
     './map-provider-boundary': { MapProviderBoundary: 'MapProviderBoundary' },
     'react-native-maps': { __esModule: true, default: 'MapView' }, './motion': { useReducedMotion: () => !!preferences.still },
@@ -308,7 +311,7 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
   const h = harness('map-page.native.tsx'); const changed = [];
   const props = { config: { mode: 'pin', center: first }, height: 320, update: { center: first }, onFail() {}, onCenter: point => changed.push(point) };
   h.render(h.exports.MapPage, props);
-  assert.equal(find(h.tree, 'WebView').source.uri.split('#')[0], 'https://api.example.test/map/v1/map.html');
+  assert.equal(find(h.tree, 'WebView').source.uri.split('#')[0], `https://api.example.test/map/v1/map.html?v=${mapVersion}`);
   h.render(undefined, { ...props, update: { center: latest } });
   const message = value => find(h.tree, 'WebView').onMessage({ nativeEvent: { data: JSON.stringify(value) } });
   message({ type: 'drawing' });

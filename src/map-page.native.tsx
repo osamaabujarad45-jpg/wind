@@ -6,8 +6,9 @@ import { API_URL } from './api';
 import { useMapBridge, type MapEvents } from './map-bridge';
 import { mapReadyMs } from './runtime-config';
 import { palettes } from './theme';
+import { MAP_VERSION } from './map-version';
 
-const PAGE = `${API_URL}/map/v1/map.html`;
+const PAGE = `${API_URL}/map/v1/map.html?v=${MAP_VERSION}`;
 // The brand colours map.html draws its Day markers with; it draws Night from config.theme itself.
 const day = palettes.day, colors = { forest: day.forest, olive: day.olive, clay: day.clay, blue: day.blue };
 export const MAP_GROUND = '#EEEFEC';
