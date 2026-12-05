@@ -1,0 +1,7 @@
+---
+description: Wind UI work (screens, components, strings, map overlays)
+alwaysApply: false
+globs: ["src/**/*.tsx", "src/theme.ts", "public/map.html"]
+---
+Read `DESIGN.md` and `docs/design/SYSTEM.md` first, then `.agents/skills/wind-design/SKILL.md`.
+Tokens come from `src/theme.ts` via `useTheme()` (`design/tokens.json` is the generated copy). Readex Pro through `face.*`, line height ≥ 1.7× size, 44 px targets, state = word + icon, Arabic first and RTL-safe, reduced motion respected. The text budget in `docs/design/text-budget.json` only goes down. Tests run in the Docker sandbox (`AGENTS.md`).

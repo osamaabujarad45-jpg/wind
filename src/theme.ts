@@ -40,7 +40,7 @@ export type Colors = { [K in keyof typeof colors.day]: string };
 export type Line = 'ride' | 'send' | 'shop';
 export const lineOf: Record<Service, Line> = { ride: 'ride', parcel: 'send', freight: 'send', shop: 'shop' };
 export const lines: Record<ThemeName, Record<Line, { color: string; tint: string }>> = {
-  day: { ride: { color: '#2F5E8C', tint: '#E6EDF6' }, send: { color: '#34765A', tint: '#E2EEE5' }, shop: { color: '#8A3D6A', tint: '#F5E6EE' } },
+  day: { ride: { color: '#2F5E8C', tint: '#E6EDF6' }, send: { color: '#2F6F54', tint: '#E2EEE5' }, shop: { color: '#8A3D6A', tint: '#F5E6EE' } },
   night: { ride: { color: '#8DB8E6', tint: '#19283A' }, send: { color: '#7FC79F', tint: '#16302A' }, shop: { color: '#E3A3CB', tint: '#331E2B' } },
 };
 
@@ -84,7 +84,7 @@ export const palettes = {
     ink: '#0E1F19',
     secondary: '#56635C',
     faint: '#606B65', // the lightest grey allowed for text: 4.5:1 on muted, 4.9:1 on paper, 5.5:1 on white (UI polish 23 Nov: was 4.1:1 on muted)
-    olive: '#34765A',
+    olive: '#2F6F54', // 4.9:1 on muted and 5.0:1 on olivePale, so 12px chip text passes (was #34765A: 4.40:1 on muted)
     olivePale: '#E2EEE5',
     forest: '#12342A', // lead surfaces: primary button, search pill, selected chip
     lime: '#D3F27A', // only ever on forest
@@ -162,7 +162,31 @@ export const sheetDepth = {
 // ---------- scales ----------
 export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 20, 6: 24, 8: 32, 12: 48 } as const;
 export const radius = { sm: 8, md: 12, lg: 16, xl: 24, pill: 999 } as const;
-export const sizes = { touchMin: 44, control: 48, controlSm: 40, row: 56, tabbar: 64, sheetPeek: 176, adminRail: 248, contentMax: 640 } as const;
+export const sizes = { touchMin: 44, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64, sheetPeek: 176, pinPanel: 196, adminRail: 248, contentMax: 640 } as const;
+
+/** The type roles `Txt variant=…` draws (src/ui.tsx `useTextVariants`; tests/design-tokens.test.mjs keeps the two equal).
+ *  Line height is at least 1.7x the size (Readex draws the dots under a final ي half an em below the baseline). */
+export const type = {
+  display: { size: 28, line: 48, face: 'semibold' }, h1: { size: 22, line: 38, face: 'semibold' }, h2: { size: 18, line: 31, face: 'semibold' },
+  title: { size: 16, line: 28, face: 'semibold' }, body: { size: 15, line: 26, face: 'regular' }, label: { size: 14, line: 24, face: 'medium' },
+  caption: { size: 13, line: 23, face: 'regular' }, micro: { size: 12, line: 22, face: 'medium' },
+} as const;
+
+/** Map sheet detents and chrome as src/map-sheet.tsx draws them today (tests/design-tokens.test.mjs keeps them equal).
+ *  `full` is a share of the window height. The map-contract slice (docs/design/system-2026-12/MAP.md §4) moves these
+ *  to peekMax .45, full .92, radius 24, grip 36 and a 26/240 spring; change code and token together. */
+export const sheet = { full: 0.86, radius: 20, grip: { width: 40, height: 4, area: 48 }, side: 340 } as const;
+
+/** Motion: a change of state is explained, never performed. Durations in ms; every use respects reduced motion. */
+export const motion = {
+  press: { scale: 0.97, ms: 120 }, tilt: { deg: 10, ms: 140 }, choice: 160, appear: { ms: 240, stagger: 40, max: 8 },
+  sheetSpring: { damping: 26, stiffness: 240, mass: 0.9 },
+  padding: 240, pinLift: { px: 14, ms: 160 }, cameraFit: 600, livePulse: 900, searchRings: 2400,
+  ease: [0.23, 1, 0.32, 1] as const,
+} as const;
+
+/** Paint order over the map. Anything floating is pointerEvents="box-none" outside its own hit area. */
+export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, sheet: 5, dock: 6, modal: 7, toast: 8 } as const;
 
 // ---------- Night for captains: after sunset, before sunrise (design system v2) ----------
 // The standard sunrise equation; Ramallah by default. Accurate to a few minutes, which is all a map colour needs.

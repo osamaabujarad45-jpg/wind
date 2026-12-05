@@ -145,7 +145,7 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   scrollableHandleArea: { cursor: 'auto', touchAction: 'auto' } as object,
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: GRIP, alignItems: 'center', justifyContent: 'center' },
-  grip: { width: 40, height: 4, borderRadius: 2, backgroundColor: palette.dash },
+  grip: { width: 40, height: 4, borderRadius: 2, backgroundColor: palette.field },
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 10, backgroundColor: palette.paper,
     borderTopWidth: 1, borderTopColor: palette.hair },
 }));
