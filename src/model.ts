@@ -488,7 +488,8 @@ export function cashMeter(exposureCents: number | undefined, capCents: number | 
   const ratio = exposureCents / capCents;
   const used = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
   const full = used >= 1;
-  return { used, warn: used >= 0.75, fillPercent: full ? 100 : Math.min(95, used * 100), usedPercent: full ? 100 : Math.min(99, Math.round(used * 100)) };
+  const percent = full ? 100 : Math.min(99, Math.round(used * 100));
+  return { used, warn: used >= 0.75, fillPercent: percent, usedPercent: percent };
 }
 export const OFFER_BAND = [0.5, 2] as const; // ponytail: against typos, not a fare policy
 export const offerRange = (recommended: number) =>

@@ -124,7 +124,7 @@ assert.deepEqual(cashMeter(25000, 100000), { used: 0.25, warn: false, fillPercen
 assert.deepEqual(cashMeter(75000, 100000), { used: 0.75, warn: true, fillPercent: 75, usedPercent: 75 });
 assert.deepEqual(cashMeter(-500, 100000), { used: 0, warn: false, fillPercent: 0, usedPercent: 0 });
 assert.deepEqual(cashMeter(NaN, 100000), { used: 0, warn: false, fillPercent: 0, usedPercent: 0 });
-assert.deepEqual(cashMeter(99900, 100000), { used: 0.999, warn: true, fillPercent: 95, usedPercent: 99 }); // room left: never full, never 100%
+assert.deepEqual(cashMeter(99900, 100000), { used: 0.999, warn: true, fillPercent: 99, usedPercent: 99 }); // room left: never 100%, fill matches announced value
 assert.deepEqual(cashMeter(100000, 100000), { used: 1, warn: true, fillPercent: 100, usedPercent: 100 });
 assert.deepEqual(cashMeter(250000, 100000), { used: 1, warn: true, fillPercent: 100, usedPercent: 100 });
 assert.equal(smartPrice(s, { ...trip60, at: night }), Math.round(ride60 * (1 + s.nightExtra)));
