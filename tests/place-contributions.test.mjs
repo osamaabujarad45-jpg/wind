@@ -72,6 +72,14 @@ try {
   assert.equal(pending.suggestions.length, 2);
   assert.equal(pending.suggestions[0].authorPhone, '0599700001');
 
+  // A failed audit insert must roll the decision back with the state update on SQLite.
+  db.exec(`CREATE TRIGGER test_place_decision_failure BEFORE INSERT ON place_suggestion_audit
+    WHEN NEW.action = 'approve' BEGIN SELECT RAISE(ABORT, 'test decision failure'); END`);
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {}, expect: 500 });
+  assert.equal(db.prepare('SELECT status FROM place_suggestions WHERE id = ?').get(sent.suggestion.id).status, 'pending');
+  assert.deepEqual(db.prepare('SELECT action FROM place_suggestion_audit WHERE suggestion_id = ? ORDER BY id').all(sent.suggestion.id).map(r => r.action), ['submitted']);
+  db.exec('DROP TRIGGER test_place_decision_failure');
+
   // Pending places are not public.
   const near = `${spot.latitude},${spot.longitude}`;
   const search = async () => (await call(`/places/suggest?q=${encodeURIComponent('Amal Bakery')}&lang=en&near=${near}`, { token: t })).hits;
@@ -114,6 +122,17 @@ try {
   const after = await call(`/places/reverse?at=${mosque.latitude},${mosque.longitude}&lang=en`, { token: t });
   assert.ok(!['Al-Amal Bakery', 'Nearby Shop'].includes(after.name), 'a nearer mapped place is not renamed after a suggestion');
   assert.equal(after.category, 'place_of_worship', 'the mapped mosque under the pin keeps its own label');
+
+  // BEGIN IMMEDIATE serializes two decisions, so one approves and one observes the committed state.
+  const concurrentUser = await call('/auth/register', { body: { phone: '0599700006', name: 'Concurrent', password: 'secret1' } });
+  const concurrent = await call('/me/place-suggestions', { token: concurrentUser.token, body: { ...form, nameAr: 'محل متزامن', nameEn: 'Concurrent Shop', website: '', latitude: spot.latitude + 0.006 } });
+  const concurrentDecision = () => fetch(`${base}/admin/place-suggestions/${concurrent.suggestion.id}/approve`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin}` }, body: '{}',
+  }).then(async response => ({ status: response.status, body: await response.json() }));
+  const decisions = await Promise.all([concurrentDecision(), concurrentDecision()]);
+  assert.deepEqual(decisions.map(result => result.status).sort(), [200, 200]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM place_suggestion_audit WHERE suggestion_id = ? AND action = 'approve'").get(concurrent.suggestion.id).n, 1);
+  assert.equal(db.prepare('SELECT status FROM place_suggestions WHERE id = ?').get(concurrent.suggestion.id).status, 'approved');
   // A published place can be taken down; approving it again is a stale decision.
   await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place' } });
   assert.ok(!(await search()).some(item => item.name === 'Al-Amal Bakery'), 'hiding clears the overlay at once');
