@@ -127,6 +127,7 @@ const suites = [
   "driver-destination.test.mjs",
   "jobs-pagination.test.mjs",
   "subscription-migration.test.mjs",
+  "schema-parity.test.mjs",
   "change-destination.test.mjs",
   "cash-ceiling.test.mjs",
   "shop-accept-deadline.test.mjs",
