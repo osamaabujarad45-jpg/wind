@@ -481,6 +481,6 @@ test('shop catalogue pre-groups sections with useMemo, memoizes item rows, and w
 
   const mapPage = read('../src/map-page.tsx');
   assert.match(mapPage, /export function webMapPath\(/);
-  assert.match(mapPage, /return new URL\(apiUrl, pageOrigin\)\.origin === pageOrigin \? `\/map\/v1\/map\.html\?v=\$\{MAP_VERSION\}` : '\/map\.html'/);
+  assert.match(mapPage, /return new URL\(apiUrl, pageOrigin\)\.origin === pageOrigin \? '\/map\/v1\/map\.html' : '\/map\.html'/);
   assert.match(mapPage, /\$\{webMapPath\(\)\}#\$\{encodeURIComponent/);
 });

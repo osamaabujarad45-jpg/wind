@@ -64,7 +64,6 @@
     "lint": "expo lint",
     "server": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning server/main.ts",
     "screens": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/screens.mjs",
-    "map-version": "node scripts/map-version.mjs",
     "promote": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning server/main.ts promote",
     "test:readiness": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-readiness.mjs",
     "check:deployment": "node scripts/check-deployment.mjs",

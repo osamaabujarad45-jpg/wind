@@ -28,7 +28,6 @@ const suites = [
   "offline-view.test.mjs",
   "wire-contracts.test.mjs",
   "map-policy.test.mjs",
-  "map-version.test.mjs",
   "client-diagnostics.test.mjs",
   "driver-recovery-api.test.mjs",
   "model.test.mjs",

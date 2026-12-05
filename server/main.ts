@@ -122,12 +122,6 @@ const webContentTypes: Record<string, string> = {
   '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.webp': 'image/webp', '.woff': 'font/woff', '.woff2': 'font/woff2',
 };
-/** map.html is hashed on every request (the bytes win over an equal timestamp): the hash is its ETag and, cut to 16 hex
- * characters, the version an app build asks for (src/map-version.ts). */
-const mapDigest = (file: string) => {
-  const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
-  return { etag: `W/"${digest}"`, version: digest.slice(0, 16) };
-};
 
 // The same HTTPS origin hosts the optional iPhone web app. API paths and legal pages stay authoritative here;
 // every other extension-free path falls back to Expo Router's single-page entry point.
@@ -152,22 +146,16 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const contentType = webContentTypes[extension] ?? 'application/octet-stream';
   const useBrotli = compressible(contentType) && /(?:^|,)\s*br(?:;|,|$)/.test(String(req.headers['accept-encoding'] ?? ''));
   const modified = statSync(file).mtime;
-  const map = file === resolve(webRoot, 'map.html') ? mapDigest(file) : undefined;
-  let requestedVersion: string | null = null;
-  if (versionedMap) {
-    try { requestedVersion = new URL(req.url ?? '/', 'http://localhost').searchParams.get('v'); } catch { /* the outer request parser already handles malformed targets */ }
-  }
-  // Only the build that asks for these exact bytes may keep them: any other version (an older install, or a newer app
-  // before this server is updated) revalidates with the ETag, so a release reaches every phone at once.
-  const cacheControl = versionedMap
-    ? requestedVersion === map?.version ? 'public, max-age=31536000, immutable' : 'no-cache'
-    : extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
+  // Every page, map.html at both paths included, revalidates on each load: an unchanged map costs a 304, and a release
+  // reaches every installed app's map on its next load (it cannot work offline anyway: its tiles need the network).
+  const cacheControl = extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
     ? 'no-cache' : 'public, max-age=604800, immutable';
   if (file === resolve(webRoot, 'map.html')) res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // the web app shows this page in an iframe; a 304 must say so too
-  const etag = map?.etag;
+  const etag = file === resolve(webRoot, 'map.html') ? `W/"${createHash('sha256').update(readFileSync(file)).digest('hex')}"` : undefined;
   const since = req.headers['if-modified-since'];
-  const matches = etag && req.headers['if-none-match'] !== undefined
-    ? String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
+  // map.html is judged by its bytes only: a release or rollback can leave its timestamp equal or older.
+  const matches = etag
+    ? req.headers['if-none-match'] !== undefined && String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
     : since && Date.parse(String(since)) >= Math.floor(modified.getTime() / 1000) * 1000;
   if (matches) {
     res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: 'Accept-Encoding', ...(etag && { ETag: etag }) }).end();

@@ -1,5 +1,4 @@
 // Read-only deployment wiring check. This does not create accounts or orders.
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 function readOrigin(flag, fallback) {
@@ -56,12 +55,10 @@ await check('current map page', async () => {
   record('current map page', response.status === 200 && normalize(response.body) === normalize(expected), `HTTP ${response.status}; compare with source`);
 });
 await check('versioned map page', async () => {
-  const expected = (await readFile(new URL('../public/map.html', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const version = createHash('sha256').update(expected).digest('hex').slice(0, 16);
-  const pinned = await get(`/map/v1/map.html?v=${version}`), unversioned = await get('/map/v1/map.html');
-  record('versioned map page', pinned.status === 200 && pinned.body.replace(/\r\n/g, '\n') === expected
-    && pinned.cache === 'public, max-age=31536000, immutable' && unversioned.status === 200 && unversioned.cache === 'no-cache',
-  `HTTP ${pinned.status}/${unversioned.status}; this build's map version is kept, any other revalidates`);
+  const response = await get('/map/v1/map.html');
+  const expected = await readFile(new URL('../public/map.html', import.meta.url), 'utf8');
+  record('versioned map page', response.status === 200 && response.body.replace(/\r\n/g, '\n') === expected.replace(/\r\n/g, '\n')
+    && response.cache === 'no-cache', `HTTP ${response.status}; bridge v1 bytes, revalidated on every load`);
 });
 await check('web bundle API origin', async () => {
   const home = await get('/');
