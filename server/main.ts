@@ -146,13 +146,17 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const contentType = webContentTypes[extension] ?? 'application/octet-stream';
   const useBrotli = compressible(contentType) && /(?:^|,)\s*br(?:;|,|$)/.test(String(req.headers['accept-encoding'] ?? ''));
   const modified = statSync(file).mtime;
-  const cacheControl = versionedMap ? 'public, max-age=86400' : extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
+  // Every page, map.html at both paths included, revalidates on each load: an unchanged map costs a 304, and a release
+  // reaches every installed app's map on its next load (it cannot work offline anyway: its tiles need the network).
+  // Copies cached under the earlier one-day policy (until December 2026) expire within a day of this change.
+  const cacheControl = extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
     ? 'no-cache' : 'public, max-age=604800, immutable';
   if (file === resolve(webRoot, 'map.html')) res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // the web app shows this page in an iframe; a 304 must say so too
   const etag = file === resolve(webRoot, 'map.html') ? `W/"${createHash('sha256').update(readFileSync(file)).digest('hex')}"` : undefined;
   const since = req.headers['if-modified-since'];
-  const matches = etag && req.headers['if-none-match'] !== undefined
-    ? String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
+  // map.html is judged by its bytes only: a release or rollback can leave its timestamp equal or older.
+  const matches = etag
+    ? req.headers['if-none-match'] !== undefined && String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
     : since && Date.parse(String(since)) >= Math.floor(modified.getTime() / 1000) * 1000;
   if (matches) {
     res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: 'Accept-Encoding', ...(etag && { ETag: etag }) }).end();

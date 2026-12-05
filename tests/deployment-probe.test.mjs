@@ -23,7 +23,7 @@ const server = createServer((request, response) => {
   if (path === '/map/v1/map.html') {
     response.statusCode = defect === 'missing-versioned-map' ? 404 : 200;
     response.setHeader('content-type', 'text/html');
-    response.setHeader('cache-control', defect === 'uncached-map' ? 'no-cache' : 'public, max-age=86400');
+    response.setHeader('cache-control', defect === 'long-cached-map' ? 'public, max-age=86400' : 'no-cache');
     return response.end(map);
   }
   if (path === '/') {
@@ -45,7 +45,7 @@ try {
   assert.equal((await run()).status, 0, 'healthy deployment passes');
   for (const [name, label] of [['html-ready', '/api/ready'], ['old-api', 'authentication capabilities'],
     ['missing-route', 'unauthenticated tracking access'], ['old-map', 'current map page'], ['wrong-origin', 'web bundle API origin'],
-    ['external-script', 'web bundle API origin'], ['missing-versioned-map', 'versioned map page'], ['uncached-map', 'versioned map page']]) {
+    ['external-script', 'web bundle API origin'], ['missing-versioned-map', 'versioned map page'], ['long-cached-map', 'versioned map page']]) {
     defect = name;
     const result = await run();
     assert.equal(result.status, 1, name);
