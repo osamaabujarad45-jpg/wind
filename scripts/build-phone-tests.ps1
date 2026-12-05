@@ -58,7 +58,9 @@ New-Item -ItemType Directory -Path $phoneLogs -Force | Out-Null
 
 # Copy only build inputs. Local databases, private files, Git state and evidence
 # never enter the scratch build or the APK.
-foreach ($phoneFile in @('package.json', 'package-lock.json', 'app.json', 'app.config.js', 'index.js', 'tsconfig.json')) {
+# metro.config.js points Android navigation views at app files (the shared map host's touches); without it the
+# phone APK would bundle different code from the EAS release.
+foreach ($phoneFile in @('package.json', 'package-lock.json', 'app.json', 'app.config.js', 'metro.config.js', 'index.js', 'tsconfig.json')) {
   Copy-Item -LiteralPath (Join-Path $phoneSource $phoneFile) -Destination (Join-Path $phoneBuild $phoneFile) -Force
 }
 foreach ($phoneFolder in @('src', 'assets', 'plugins', 'modules', 'vendor', 'public')) {

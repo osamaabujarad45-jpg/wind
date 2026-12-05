@@ -48,7 +48,7 @@ export type SceneMapProps = {
 let scenes = 0;
 
 export function SceneMap(props: SceneMapProps) {
-  // The persistent host (src/map-host.tsx) draws a full-screen `shared` map; where there is none (host off on every platform for now, see mapHostSupported) the screen boots its own.
+  // The persistent host (src/map-host.tsx) draws a full-screen `shared` map on Android; iOS and web boot each screen's own page.
   const host = props.shared && props.fill ? currentMapHost() : null;
   if (host) return <HostedScene {...props} host={host} />;
   return <SceneMapView {...props} />;
