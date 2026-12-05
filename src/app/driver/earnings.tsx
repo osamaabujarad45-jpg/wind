@@ -133,15 +133,15 @@ export default function Earnings() {
   </Screen>;
 }
 
-// The cash-limit meter (design system 3.2, CashLimitMeter): the bar fills as cash is held and turns amber from 75%.
+// The cash-limit meter (design system 3.2, CashLimitMeter): the bar fills with the share of the limit used and turns amber from 75%.
 // The words stay on the ledger line above it; reaching the limit replaces both with the error alert.
 function CapMeter({ meter }: { meter: NonNullable<ReturnType<typeof cashMeter>> }) {
   const styles = useStyles();
   const { palette } = useTheme();
   const { c, row } = useCopy();
-  // The label and the value name the same quantity: the share of the limit still left. The bar shows what is held.
-  return <View accessible accessibilityRole="progressbar" accessibilityLabel={c.cashCapLeft}
-    accessibilityValue={{ min: 0, max: 100, now: meter.leftPercent, text: `${meter.leftPercent}%` }} style={[styles.meter, { flexDirection: row }]}>
+  // The bar, the label and the value all name the same quantity: the share of the cash limit used.
+  return <View accessible accessibilityRole="progressbar" accessibilityLabel={c.cashCapUsed}
+    accessibilityValue={{ min: 0, max: 100, now: meter.usedPercent, text: `${meter.usedPercent}%` }} style={[styles.meter, { flexDirection: row }]}>
     <View style={[styles.meterFill, { width: `${meter.fillPercent}%`, backgroundColor: meter.warn ? palette.warn : palette.olive }]} />
   </View>;
 }

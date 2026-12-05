@@ -120,13 +120,13 @@ assert.equal(cashMeter(5000, undefined), undefined);
 assert.equal(cashMeter(5000, 0), undefined);
 assert.equal(cashMeter(5000, -1), undefined);
 assert.equal(cashMeter(5000, NaN), undefined);
-assert.deepEqual(cashMeter(25000, 100000), { used: 0.25, warn: false, fillPercent: 25, leftPercent: 75 });
-assert.deepEqual(cashMeter(75000, 100000), { used: 0.75, warn: true, fillPercent: 75, leftPercent: 25 });
-assert.deepEqual(cashMeter(-500, 100000), { used: 0, warn: false, fillPercent: 0, leftPercent: 100 });
-assert.deepEqual(cashMeter(NaN, 100000), { used: 0, warn: false, fillPercent: 0, leftPercent: 100 });
-assert.deepEqual(cashMeter(99900, 100000), { used: 0.999, warn: true, fillPercent: 95, leftPercent: 1 }); // room left: never full, never 0%
-assert.deepEqual(cashMeter(100000, 100000), { used: 1, warn: true, fillPercent: 100, leftPercent: 0 });
-assert.deepEqual(cashMeter(250000, 100000), { used: 1, warn: true, fillPercent: 100, leftPercent: 0 });
+assert.deepEqual(cashMeter(25000, 100000), { used: 0.25, warn: false, fillPercent: 25, usedPercent: 25 });
+assert.deepEqual(cashMeter(75000, 100000), { used: 0.75, warn: true, fillPercent: 75, usedPercent: 75 });
+assert.deepEqual(cashMeter(-500, 100000), { used: 0, warn: false, fillPercent: 0, usedPercent: 0 });
+assert.deepEqual(cashMeter(NaN, 100000), { used: 0, warn: false, fillPercent: 0, usedPercent: 0 });
+assert.deepEqual(cashMeter(99900, 100000), { used: 0.999, warn: true, fillPercent: 95, usedPercent: 99 }); // room left: never full, never 100%
+assert.deepEqual(cashMeter(100000, 100000), { used: 1, warn: true, fillPercent: 100, usedPercent: 100 });
+assert.deepEqual(cashMeter(250000, 100000), { used: 1, warn: true, fillPercent: 100, usedPercent: 100 });
 assert.equal(smartPrice(s, { ...trip60, at: night }), Math.round(ride60 * (1 + s.nightExtra)));
 assert.equal(smartPrice(s, { ...trip60, plus: true }), Math.round(ride60 * (1 - s.plusDiscount)));
 // Parcels ignore distance, time, checkpoints and night: the standard price.
