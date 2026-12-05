@@ -1,5 +1,10 @@
 # CURRENT WORK — read me first
 
+**5 December · Master `cf7e9529` and APK vc66 are live.** Lead: Claude Opus 5.5. A separate Claude Code session works on design artifacts only.
+- **Live:** release `20261205020926` = master `cf7e9529` (PRs #151 pin and padding ease, #152 shared map host off, #154 per-account Shop cart; server code unchanged since `6db1d488`). `/download/wind.apk` is APK 1.1.14 vc66 (EAS `0b020894`). On the A53 it passed the drag, pinch, pin and place search checks against this server. [Runbook record](operations/deploy.md#production-host-from-21-november-2026-israel-central)
+- **Subagents (owner rule, 5 Dec):** PR #157 records the list (Kimi K3.1 Pro, GPT 6.1 Sol, GPT 6 Sol, GPT 6 Astra in fast mode, GitHub Copilot) and the lead's time limits. That night every GPT pool was out of credits or stalled; Kimi and Copilot did the reviews.
+- **Next:** one shared map host for speed (F2) returns only with a fix that passes the same A53 drag, pinch and pin check. Then continue F3–F5 in [the continuation plan](PLAN-2026-11-26-CONTINUE.md) §8.
+
 **4 December, evening · Pilot-50 release live; APK vc65 on hold.** Lead: Claude Opus 5.5 from 21:14 UTC. Gemini 4 Neon led the release, then ran out of quota. Another Claude Code session works on the map host and the A53 phone at the same time; one writer per file.
 - **Live:** release `20261204122827` = master `6db1d488` (PRs #143–#150: design system 3 delta, composite order indexes and iPhone PWA, West Bank places, map padding ease, pilot-50 ride/parcel/shop fixes, 3D map with the G6 single map host, onboarding guides, saved places and merchant inbox). `/download/wind.apk` is still APK 1.1.14 vc64, built from `261b710f`. [Runbook record](operations/deploy.md#production-host-from-21-november-2026-israel-central)
 - **On hold:** APK 1.1.14 vc65 (EAS `50d3e648`, from `6db1d488`) is not published. On Android the G6 single map host (#148) keeps touches from reaching the map. Every published APK (vc64 and older) was built before #148 and has no shared map host. PR #152 turns the shared host off and is merged; the next APK must pass a drag, pinch and pin check on the A53 before it is published.
