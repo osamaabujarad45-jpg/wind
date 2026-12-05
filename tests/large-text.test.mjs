@@ -40,9 +40,17 @@ assert.equal(spToDp(24, 1.1, 36), 24.8);
 assert.equal(spToDp(14, 1.1, 34), 14 * 1.1, 'Android 14 draws 110% straight');
 assert.equal(spToDp(14, 3.2, 36), 28, 'past the last table sizes scale straight, and maxFontSizeMultiplier caps a font at 2x');
 // Where the curve applies: Android 14 from 1.15 (straight from its 1.13 threshold up to its first table), Android 15+ from
-// 1.05 (threshold 1.04), never past the 2.0 table, never on Android 13 or other platforms.
-const curved = { 34: [1.15, 1.2, 1.3, 1.5, 1.8, 2], 35: [1.05, 1.1, 2], 36: [1.05, 1.08, 1.1, 1.15, 1.2, 1.25, 1.3, 1.5, 1.8, 2] };
-const straight = { 0: [1.1, 2], 33: [1.1, 1.5, 2], 34: [0.85, 0.94, 1, 1.05, 1.1, 1.12, 1.13, 1.14, 2.01, 3.2], 36: [0.85, 0.94, 1, 1.03, 1.04, 1.045, 2.01, 3.2] };
+// 1.04 (in float, 1.05 × 100 is 104.99999, so its first table is filed under 1.04 and its threshold is 1.03), never past
+// the 2.0 table, never on Android 13 or other platforms.
+const curved = { 34: [1.15, 1.2, 1.3, 1.5, 1.8, 2], 35: [1.04, 1.05, 1.1, 2], 36: [1.04, 1.045, 1.05, 1.06, 1.08, 1.1, 1.15, 1.2, 1.25, 1.3, 1.5, 1.8, 2] };
+const straight = { 0: [1.1, 2], 33: [1.1, 1.5, 2], 34: [0.85, 0.94, 1, 1.05, 1.1, 1.12, 1.13, 1.14, 2.01, 3.2], 36: [0.85, 0.94, 1, 1.02, 1.03, 1.035, 2.01, 3.2] };
+// React Native passes Android's float scale on as a double. Expected values are AOSP's own results for those floats.
+const fr = Math.fround;
+assert.equal(spToDp(14, fr(1.04), 36), 14.8, 'Android 15+ draws 1.04 from its 1.05 table (key 104)');
+assert.equal(spToDp(14, fr(1.045), 36), 14.8);
+assert.ok(Math.abs(spToDp(14, fr(1.06), 36) - (14.8 + 0.8 / 3)) < 1e-4, 'between tables Android interpolates from the key scale 1.04');
+assert.ok(Math.abs(spToDp(14, fr(1.08), 36) - (14.8 + 0.8 * 2 / 3)) < 1e-4);
+assert.equal(spToDp(14, fr(1.035), 36), 14 * fr(1.035), 'from the 1.03 threshold up to 1.04, sizes scale straight');
 for (const [api, scales] of Object.entries(curved)) for (const s of scales) assert.equal(curvedScale(s, Number(api)), true, `API ${api} at ${s}: curved`);
 for (const [api, scales] of Object.entries(straight)) for (const s of scales) {
   assert.equal(curvedScale(s, Number(api)), false, `API ${api} at ${s}: straight`);

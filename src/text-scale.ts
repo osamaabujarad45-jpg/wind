@@ -14,7 +14,7 @@ export const tailRoom = (text: string, inkFit: boolean) => inkFit && /[رزژڑ]
 // separately, so at 200% a 14/24 label became 26/36 dp, a 1.38 ratio, and the dots under a final ي fell outside the line
 // ("حسابي" read "حسابى" on the A53). lineHeightFor() returns the sp line height that Android turns into the designed ratio
 // of the font size it actually draws. The tables and the rules for using them are AOSP's FontScaleConverterFactory:
-// Android 14 (API 34) has five tables from 1.15; Android 15 and 16 add 1.05, 1.1 and 1.2.
+// Android 14 (API 34) has five tables from 1.15; Android 15 and 16 add 1.05, 1.1 and 1.2 (all three run the same code).
 const curveSp = [8, 10, 12, 14, 18, 20, 24, 30, 100];
 const android14: [number, number[]][] = [
   [1.15, [9.2, 11.5, 13.8, 16.4, 19.8, 21.8, 25.2, 30, 100]],
@@ -30,24 +30,29 @@ const android15: [number, number[]][] = [
   [1.2, [9.6, 12, 14.4, 17.2, 20.4, 22.4, 25.6, 30, 100]],
   ...android14.slice(1),
 ];
-// AOSP keys a table by the whole percent, (int)(scale × 100); the small offset absorbs binary rounding (1.15 × 100).
-const percent = (scale: number) => Math.floor(scale * 100 + 1e-4);
+// AOSP keys a table by (int)(scale × 100f) and reads a key back as key / 100f, both in float. React Native hands over the
+// same float scale (as a double), so this repeats the float steps: 1.05f × 100f is 104.99999, so Android 15+ files its
+// first table under 104, its curve starts at 1.04, and its threshold is 1.03.
+const f = Math.fround;
+const keyOf = (scale: number) => Math.trunc(f(f(scale) * 100));
+const scaleOf = (key: number) => f(key / 100);
 /**
- * The dp each curveSp size draws at, or null where Android scales sizes straight (forScale): below the first table less
- * 0.02 (Android 14) or 0.01 (15+), between that threshold and the first table, and past the last one. A table's own
- * scale uses it; any other scale interpolates between the two tables around it.
+ * The dp each curveSp size draws at, or null where Android scales sizes straight (forScale): below the first table's
+ * scale less 0.02 (Android 14) or 0.01 (15+), between that threshold and the first table, and past the last one. A scale
+ * with a table's key uses that table; any other interpolates between the two tables around it, from their key scales.
  */
 function curveFor(scale: number, api: number): number[] | null {
   const tables = api >= 35 ? android15 : api === 34 ? android14 : null;
-  if (!tables || scale < tables[0][0] - (api >= 35 ? 0.01 : 0.02) - 1e-6) return null;
-  const key = percent(scale);
-  const exact = tables.find(([s]) => percent(s) === key);
-  if (exact) return exact[1];
-  const hi = tables.findIndex(([s]) => percent(s) > key);
+  if (!tables) return null;
+  const s = f(scale), keys = tables.map(([t]) => keyOf(t));
+  if (s < f(scaleOf(keys[0]) - f(api >= 35 ? 0.01 : 0.02))) return null;
+  const key = keyOf(s), exact = keys.indexOf(key);
+  if (exact >= 0) return tables[exact][1];
+  const hi = keys.findIndex(k => k > key);
   if (hi <= 0) return null;
-  const [s0, d0] = tables[hi - 1], [s1, d1] = tables[hi];
-  const t = Math.min(1, Math.max(0, (scale - s0) / (s1 - s0)));
-  return d1.map((d, i) => d0[i] + (d - d0[i]) * t);
+  const s0 = scaleOf(keys[hi - 1]), s1 = scaleOf(keys[hi]), d0 = tables[hi - 1][1];
+  const t = Math.min(1, Math.max(0, (s - s0) / (s1 - s0)));
+  return tables[hi][1].map((d, i) => d0[i] + (d - d0[i]) * t);
 }
 const lookup = (x: number, from: number[], to: number[]) => {
   const n = from.length - 1;

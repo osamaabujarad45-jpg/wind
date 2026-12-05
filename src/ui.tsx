@@ -10,8 +10,6 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { BottomTabBarHeightContext, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { linesFor, maxScale, tailRoom, wrapAbove } from './text-scale';
-// Room for a final ر or ز (tailRoom) is an Android layout fix: web and iOS draw labels exactly as written.
-const inkFit = Platform.OS === 'android';
 import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
 import { ApiError, errorCode } from './api';
@@ -19,6 +17,8 @@ import { useSession } from './session';
 import { ltr, type OrderStatus } from './model';
 import { face, journeyState, palettes, type JourneyState, type StateLook } from './theme';
 import { themedStyles, themeKits, useTheme } from './theme-context';
+// Room for a final ر or ز (tailRoom) is an Android layout fix: web and iOS draw labels exactly as written.
+const inkFit = Platform.OS === 'android';
 
 // The Day palette, shared with the Souq app (client/src/styles/index.css): same ground, ink, forest, lime and clay. Values live in
 // theme.ts (palettes.day / palettes.night). Components read the active theme with useTheme(); this Day alias is for brand marks
