@@ -694,7 +694,7 @@ export function Loading({ failed, onRetry }: { failed?: boolean; onRetry?: () =>
   const { palette } = useTheme();
   const { c } = useCopy();
   if (failed && onRetry) return <View style={{ paddingVertical: 16 }}><Button title={c.retry} icon="refresh" variant="soft" onPress={onRetry} /></View>;
-  return <View style={{ padding: 32 }} accessible accessibilityRole="progressbar" accessibilityLabel={c.loadingState}><ActivityIndicator color={palette.olive} /></View>;
+  return <View style={{ padding: 32 }} accessible accessibilityRole="progressbar" accessibilityLabel={c.loadingState}><ActivityIndicator color={palette.olive} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden /></View>;
 }
 
 // ---------- tabs ----------
