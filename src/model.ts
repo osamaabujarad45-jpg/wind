@@ -443,6 +443,28 @@ export function smartPrice(s: Settings, o: {
   if (o.plus) total *= 1 - s.plusDiscount;
   return Math.max(1, Math.round(total));
 }
+/** FLOWS S12 (wind-design §2): the breakdown of smartPrice, step by step in the same order and arithmetic, so the lines
+ *  explain the recommended price before confirm. Additive parts first, then each multiplier as the amount it adds or takes.
+ *  `total` equals smartPrice for the same inputs (tests/model.test.mjs); a parcel has one standard price and no parts. */
+export type PricePart = { key: 'base' | 'distance' | 'large' | 'loading' | 'time' | 'shared' | 'night' | 'plus'; amount: number; km?: number; minutes?: number; seats?: number };
+export function smartPriceParts(s: Settings, o: {
+  service: Service; option: string; loadingHelp?: boolean; km: number; minutes: number; delayMinutes: number; night: boolean; plus?: boolean; shared?: boolean;
+}): { parts: PricePart[]; total: number } | null {
+  if (o.service === 'parcel') return null;
+  const ride = o.service === 'ride', large = o.option === 'large';
+  const parts: PricePart[] = [{ key: 'base', amount: ride ? s.rideBase : s.freightBase }, { key: 'distance', amount: (ride ? s.ridePerKm : s.freightPerKm) * o.km, km: o.km }];
+  if (!ride && large) parts.push({ key: 'large', amount: s.freightLarge });
+  if (!ride && o.loadingHelp) parts.push({ key: 'loading', amount: s.loadingHelp });
+  let total = parts.reduce((sum, part) => sum + part.amount, 0);
+  const extra = Math.max(0, o.minutes - o.km * 1.2) + o.delayMinutes;
+  total += s.perMinute * extra;
+  if (s.perMinute * extra > 0) parts.push({ key: 'time', amount: s.perMinute * extra, minutes: Math.round(extra) });
+  const scale = (key: PricePart['key'], next: number, extraFields: Partial<PricePart> = {}) => { if (next !== total) parts.push({ key, amount: next - total, ...extraFields }); total = next; };
+  if (ride && o.shared) scale('shared', total * (1 - s.sharedDiscount) * seatsOf(o), { seats: seatsOf(o) });
+  if (o.night) scale('night', total * (1 + s.nightExtra));
+  if (o.plus) scale('plus', total * (1 - s.plusDiscount));
+  return { parts, total: Math.max(1, Math.round(total)) };
+}
 export const OFFER_BAND = [0.5, 2] as const; // ponytail: against typos, not a fare policy
 export const offerRange = (recommended: number) =>
   [Math.max(1, Math.ceil(recommended * OFFER_BAND[0])), Math.max(1, Math.floor(recommended * OFFER_BAND[1]))] as const;

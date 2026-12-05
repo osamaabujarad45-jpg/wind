@@ -5,7 +5,8 @@ import { Linking, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, privacyUrl, SUPPORT_URL } from '../api';
-import { ltr } from '../model';
+import { ltr, orderCode, type Order } from '../model';
+import { useFormat } from '../parts';
 import { InstallLink } from '../install-link';
 import { useSession } from '../session';
 import { Button, ErrorText, Header, ListGroup, ListRow, Press, Row, Screen, Txt, useCopy } from '../ui';
@@ -31,6 +32,17 @@ export default function Help() {
     void api<typeof resetOptions>('/auth/options').then(options => { if (active) setResetOptions(options); }).catch(() => {});
     return () => { active = false; };
   }, []);
+  // Most questions are about the person's own last order (design system 3.2, HelpCenter): offer it first, so the support
+  // message carries its receipt number. Customers and captains only; an admin's order list is everyone's.
+  const [latest, setLatest] = useState<Pick<Order, 'id' | 'service' | 'createdAt'> | null>(null);
+  const { date } = useFormat();
+  const ownOrders = me?.user.role === 'customer' || me?.user.role === 'driver';
+  useEffect(() => {
+    if (!ownOrders || orderRef) return;
+    let active = true;
+    void api<Order[]>('/orders').then(list => { if (active) setLatest(list[0] ?? null); }).catch(() => {});
+    return () => { active = false; };
+  }, [ownOrders, orderRef]);
   const passwordAnswer = resetOptions.emailResetLinkProof ? c.a_password : resetOptions.emailReset ? c.a_password_code : c.a_password_support;
 
   // A link that will not open (no mail or WhatsApp app, a blocked browser) says so instead of a dead tap.
@@ -46,6 +58,11 @@ export default function Help() {
   return <Screen footer={footer}>
     <Header title={c.help} back />
     {orderRef && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.receiptNo}: {ltr(orderRef)}</Txt>}
+    {!orderRef && latest && <ListGroup bare>
+      <ListRow icon="receipt-outline" label={c.helpLastOrder} below
+        value={`${c[latest.service]} · ${ltr(orderCode(latest.id))} · ${date(latest.createdAt)}`}
+        onPress={() => router.setParams({ order: orderCode(latest.id) })} />
+    </ListGroup>}
 
     <Txt variant="label" header style={{ marginVertical: 12 }}>{c.faq}</Txt>
     <View style={{ borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, marginBottom: 20 }}>

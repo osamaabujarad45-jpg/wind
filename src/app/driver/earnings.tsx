@@ -33,6 +33,8 @@ export default function Earnings() {
   const balance = cash.data;
   const lines = balance ? cashLines(c, balance) : [];
   const remaining = balance?.capCents !== undefined && balance.exposureCents !== undefined ? balance.capCents - balance.exposureCents : undefined;
+  // Share of the cash limit already held, 0..1, for the meter under "left before the limit". No limit set, no meter.
+  const used = remaining !== undefined && balance!.capCents! > 0 ? Math.min(1, Math.max(0, balance!.exposureCents! / balance!.capCents!)) : undefined;
   const pending = balance?.entries.filter(entry => entry.status === 'pending') ?? [];
   // Bind the footer to one entry, including across polls. A confirmed or removed row must not turn a repeat tap into a different handover.
   if (selected === null && pending.length === 1) setSelected(pending[0]!.id);
@@ -87,7 +89,7 @@ export default function Earnings() {
       {!balance ? <><ErrorText>{cash.error && err(cash.error)}</ErrorText><Loading failed={!!cash.error} onRetry={cash.reload} /></> : <>
         <LedgerLine label={balance.owedCents < 0 ? c.windOwesYou : c.cashOwed} amount={money(Math.abs(balance.owedCents) / 100)} />
         {remaining !== undefined && (remaining > 0
-          ? <LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />
+          ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{used !== undefined && <CapMeter used={used} />}</>
           : <View style={styles.capAlert}><Txt variant="label" style={{ color: tones.error.fg }}>{c.cashCapReached}</Txt></View>)}
         {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
@@ -131,6 +133,19 @@ export default function Earnings() {
   </Screen>;
 }
 
+// The cash-limit meter (design system 3.2, CashLimitMeter): the bar fills as cash is held and turns amber from 75%.
+// The words stay on the ledger line above it; reaching the limit replaces both with the error alert.
+function CapMeter({ used }: { used: number }) {
+  const styles = useStyles();
+  const { palette } = useTheme();
+  const { c, row } = useCopy();
+  const percent = Math.round(used * 100);
+  return <View accessible accessibilityRole="progressbar" accessibilityLabel={c.cashCapLeft}
+    accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent}%` }} style={[styles.meter, { flexDirection: row }]}>
+    <View style={[styles.meterFill, { width: `${percent}%`, backgroundColor: used >= 0.75 ? palette.warn : palette.olive }]} />
+  </View>;
+}
+
 function LedgerLine({ label, amount, detail, status }: { label: string; amount: string; detail?: string; status?: { label: string; color: string } }) {
   const styles = useStyles();
   return <View style={[styles.rule, styles.line]}>
@@ -158,5 +173,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   choiceOn: { backgroundColor: palette.olivePale, borderRadius: 12 },
   amount: { fontVariant: ['tabular-nums'], flexShrink: 0 },
   dot: { height: 6, width: 6, borderRadius: 3 },
+  meter: { height: 6, borderRadius: 3, backgroundColor: palette.muted, overflow: 'hidden', marginBottom: 8 },
+  meterFill: { height: 6, borderRadius: 3 },
   actions: { gap: 4 },
 }));
