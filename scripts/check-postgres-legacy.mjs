@@ -60,6 +60,12 @@ function transform(name) {
     replaceFixture('const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`, realFetch);',
       "const rawCall = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`, realFetch);\nconst call = async (...args) => { const result = await rawCall(...args); await drainOutbox(); return result; };",
       'Destination requests notify through the durable outbox on PostgreSQL; each HTTP call drains committed notifications before the next fixture action, preserving the existing delivery assertions.');
+    const start = text.indexOf("  db.prepare('CREATE TABLE payment_intents");
+    const last = '  await call(`/orders/${receipt.id}/cancel`, { token: customer.token, body: {} });';
+    const end = start < 0 ? -1 : text.indexOf(last, start);
+    if (end < 0) throw new Error(`${name}: reviewed fixture adaptation no longer matches the source`);
+    text = text.slice(0, start) + text.slice(end + last.length);
+    notes.push('The payment-in-flight block creates simplified payment and cash receipt tables, which PostgreSQL already has with their full schema; tests/pg-contracts.mjs runs the same customer and captain refusals against the real tables.');
   }
   if (name === 'referral') replaceFixture(
     `db.prepare("UPDATE orders SET status = 'completed', completed_at = ? WHERE id = ?").run(Date.now(), o.id);`,
