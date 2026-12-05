@@ -24,7 +24,13 @@ export default function Help() {
   const shown = me?.user.role === 'customer' ? topics.filter(t => t !== 'driver') : topics;
   // A topic the reader may not see (the driver question for a customer) opens nothing.
   const [open, setOpen] = useState<Topic | null>(topics.includes(topic as Topic) && (shown as readonly Topic[]).includes(topic as Topic) ? topic as Topic : null);
-  const orderRef = typeof order === 'string' && /^W-\d+$/.test(order) ? order : undefined;
+  const paramOrderRef = typeof order === 'string' && /^W-\d+$/.test(order) ? order : undefined;
+  const ownOrders = me?.user.role === 'customer' || me?.user.role === 'driver';
+  // Keep a receipt picked from "About your last order" in session-scoped state rather than the route param,
+  // so sign-out or switching to another account/role never retains the previous user's receipt.
+  const [pickedOrder, setPickedOrder] = useState<{ userId: number; role: 'customer' | 'driver'; code: string } | null>(null);
+  const pickedOrderRef = pickedOrder && me && ownOrders && pickedOrder.userId === me.user.id && pickedOrder.role === me.user.role ? pickedOrder.code : undefined;
+  const orderRef = paramOrderRef ?? pickedOrderRef;
   // The email answer is only true where the server can send a reset; until it says so, give the support path, which always works.
   const [resetOptions, setResetOptions] = useState<{ emailReset?: boolean; emailResetLinkProof?: boolean }>({});
   useEffect(() => {
@@ -36,7 +42,6 @@ export default function Help() {
   // message carries its receipt number. Customers and captains only; an admin's order list is everyone's.
   const [latest, setLatest] = useState<{ userId: number; role: 'customer' | 'driver'; order: Pick<Order, 'id' | 'service' | 'createdAt'> } | null>(null);
   const { date } = useFormat();
-  const ownOrders = me?.user.role === 'customer' || me?.user.role === 'driver';
   useEffect(() => {
     if (!ownOrders || !me || orderRef) return;
     let active = true;
@@ -65,7 +70,7 @@ export default function Help() {
     {!orderRef && currentLatest && <ListGroup bare>
       <ListRow icon="receipt-outline" label={c.helpLastOrder} below
         value={`${c[currentLatest.service]} · ${ltr(orderCode(currentLatest.id))} · ${date(currentLatest.createdAt)}`}
-        onPress={() => router.setParams({ order: orderCode(currentLatest.id) })} />
+        onPress={() => { if (me && (me.user.role === 'customer' || me.user.role === 'driver')) setPickedOrder({ userId: me.user.id, role: me.user.role, code: orderCode(currentLatest.id) }); }} />
     </ListGroup>}
 
     <Txt variant="label" header style={{ marginVertical: 12 }}>{c.faq}</Txt>
