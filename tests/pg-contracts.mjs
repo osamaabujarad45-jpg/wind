@@ -359,7 +359,7 @@ try {
       if (ex.id === 'customer-session' && persistence.backend === 'postgres') delete ex.response.capabilities.declaredScope;
       // Assert the selected backend and the real PG migration version before comparing the frozen SQLite contract.
       if (persistence.backend === 'postgres' && ex.id === 'boundary:GET:/api/ready' && ex.response && typeof ex.response === 'object') {
-        assert.equal(ex.response.schema, 48, 'readiness reports the scope certificate re-issue migration');
+        assert.equal(ex.response.schema, 49, 'readiness reports the schema parity migration');
         assert.equal(ex.response.backend, 'postgres', 'readiness exposes the selected persistence backend');
         ex.response.schema = 3;
         delete ex.response.backend;
@@ -386,6 +386,20 @@ try {
         // the server timestamp instead of dropping keys the fixture retains.
         ex.response.at = '<at>';
       }
+    }
+    if (persistence.backend === 'postgres') {
+      const pgIndexes = new Set((await persistence.all(`SELECT indexname FROM pg_indexes
+        WHERE schemaname = current_schema() AND tablename IN ('subscriptions','sessions','security_events')`)).map(row => row.indexname));
+      for (const index of ['subscriptions_user_status', 'sessions_user', 'security_events_action_id'])
+        assert.ok(pgIndexes.has(index), `PostgreSQL migration 49 creates ${index}`);
+      const pushEndpoint = `https://push.invalid/pg-contract-${randomUUID()}`;
+      await persistence.run(`INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,lang,created_at)
+        VALUES(?,?,?,?,?,?)`, pushEndpoint, customer.user.id, 'synthetic-key', 'synthetic-auth', 'en', Date.now());
+      const delivery = await persistence.one(`SELECT * FROM push_subscriptions
+        WHERE endpoint = ? AND user_id = ? AND auth_session_hash IS ?`, pushEndpoint, customer.user.id, null);
+      assert.equal(delivery?.endpoint, pushEndpoint, 'PostgreSQL web push delivery lookup accepts legacy unbound rows');
+      const removed = await persistence.run('DELETE FROM push_subscriptions WHERE user_id = ? AND auth_session_hash IS NULL', customer.user.id);
+      assert.equal(removed.changes, 1, 'PostgreSQL sign-out-other-phones cleanup removes unbound rows');
     }
     assert.deepEqual(cleanObserved, expectedContracts, 'Public behavior changed; review the redacted fixture diff');
     // T20 runs after the frozen comparison so its extra orders cannot shift recorded ids.
