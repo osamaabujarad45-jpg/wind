@@ -1,5 +1,12 @@
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
+## Wind test resource rule - owner instruction, 1 December 2026
+
+Prefer the existing cloud Docker runner. Verify cloud access through the Docker CLI or SSH and use a separate remote workspace for each checkout.
+Docker Desktop via CLI is allowed for targeted local verification only. Use WSL only as Docker's backend, not for a parallel or standalone job. Do not run the older uncapped WSL fallback as-is.
+Before a local run, verify the Docker context, check for overlapping jobs, and record baseline WSL RAM. Run one job at a time, enforce CPU and RAM limits on the job and every sidecar, use a timeout, and clean up only that job's transient resources. Check memory after exit and again when idle. Defer if these checks or limits cannot be enforced.
+Do not globally prune, restart WSL or Docker, or change machine settings without the owner's approval. This rule applies to all agents and supersedes older local-runner instructions.
+
 ## Standing delivery approval — owner instruction, 26 November 2026
 
 The owner authorizes automatic commits, normal pushes, pull requests, merges and deployments for completed work in the requested Fastship scope, after the review and verification gates below pass. Proceed without another permission question for these covered actions. This replaces older repository/handoff requirements to ask separately for each routine commit, push or deployment; newer task-specific instructions still take precedence.
