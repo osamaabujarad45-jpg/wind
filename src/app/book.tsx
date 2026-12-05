@@ -1076,7 +1076,6 @@ function BookForm() {
 
 const placeIcons = { home: 'home-outline', work: 'briefcase-outline', other: 'star-outline' } as const;
 
-// "Save to my places" under a landmark field: one tap reveals Home / Work / Other.
 /** One line of the price breakdown: label at the reading start, the amount left to right at the end. */
 function PriceLine({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   const { row } = useCopy();
@@ -1086,6 +1085,7 @@ function PriceLine({ label, value, strong }: { label: string; value: string; str
   </View>;
 }
 
+// "Save to my places" under a landmark field: one tap reveals Home / Work / Other.
 function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: CityId; note: string; point: Point | null; saved: SavedPlace[]; onSave: (label: SavedPlace['label'], city: CityId, note: string, point: Point | null, pinOnly?: boolean) => Promise<void> }) {
   const { palette } = useTheme();
   const styles = useStyles();

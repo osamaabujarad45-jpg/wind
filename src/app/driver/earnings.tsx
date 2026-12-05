@@ -140,8 +140,9 @@ function CapMeter({ used }: { used: number }) {
   const { palette } = useTheme();
   const { c, row } = useCopy();
   const percent = Math.round(used * 100);
+  // Read out as what is left, the same fact as the label; the bar draws what is held.
   return <View accessible accessibilityRole="progressbar" accessibilityLabel={c.cashCapLeft}
-    accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent}%` }} style={[styles.meter, { flexDirection: row }]}>
+    accessibilityValue={{ min: 0, max: 100, now: 100 - percent, text: `${100 - percent}%` }} style={[styles.meter, { flexDirection: row }]}>
     <View style={[styles.meterFill, { width: `${percent}%`, backgroundColor: used >= 0.75 ? palette.warn : palette.olive }]} />
   </View>;
 }

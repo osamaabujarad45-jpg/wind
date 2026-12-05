@@ -99,6 +99,8 @@ for (let i = 0; i < 400; i++) {
   const out = smartPriceParts(s, { ...trip, night: isNight(at) });
   assert.equal(out.total, smartPrice(s, { ...trip, at, pickupCity: 'ramallah', dropoffCity: 'nablus' }), JSON.stringify(trip));
   assert.equal(out.parts[0].key, 'base');
+  assert.equal(out.parts.reduce((sum, part) => sum + part.amount, 0), out.total, 'the lines add up to the price');
+  assert.ok(out.parts.every(part => Number.isInteger(part.amount)), 'whole-shekel lines');
 }
 assert.equal(smartPriceParts(s, { service: 'parcel', option: 'small', km: 5, minutes: 10, delayMinutes: 0, night: false }), null);
 const sharedNight = smartPriceParts(s, { service: 'ride', option: '2', km: 40, minutes: 40, delayMinutes: 0, night: true, shared: true });

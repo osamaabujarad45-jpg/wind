@@ -463,7 +463,11 @@ export function smartPriceParts(s: Settings, o: {
   if (ride && o.shared) scale('shared', total * (1 - s.sharedDiscount) * seatsOf(o), { seats: seatsOf(o) });
   if (o.night) scale('night', total * (1 + s.nightExtra));
   if (o.plus) scale('plus', total * (1 - s.plusDiscount));
-  return { parts, total: Math.max(1, Math.round(total)) };
+  // Whole-shekel lines that add up to the price shown: each part rounds, and the rounding difference rides on the distance line.
+  const whole = Math.max(1, Math.round(total));
+  const shown = parts.map(part => ({ ...part, amount: Math.round(part.amount) }));
+  shown[1]!.amount += whole - shown.reduce((sum, part) => sum + part.amount, 0);
+  return { parts: shown, total: whole };
 }
 export const OFFER_BAND = [0.5, 2] as const; // ponytail: against typos, not a fare policy
 export const offerRange = (recommended: number) =>
