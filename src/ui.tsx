@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { BottomTabBarHeightContext, type BottomTabBarProps } from 'expo-router/js-tabs';
-import { linesFor, maxScale, wrapAbove } from './text-scale';
+import { linesFor, maxScale, tailRoom, wrapAbove } from './text-scale';
 import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
 import { ApiError, errorCode } from './api';
@@ -252,7 +252,7 @@ export function Txt({ children, variant = 'body', style, center, numberOfLines, 
   const lines = clamp ?? scaled;
   // T42/X-01: OS text scaling stays on up to maxScale; line heights scale with it and containers use minHeight.
   // Keyed by language: Android kept the Arabic width after an in-app switch and clipped "Your current order".
-  return <Text key={language} textBreakStrategy="simple" maxFontSizeMultiplier={maxScale} numberOfLines={lines} selectable={selectable} accessibilityLabel={accessibilityLabel} accessibilityRole={header ? 'header' : undefined} style={[textVariants[variant], { textAlign: center ? 'center' : align }, style]}>{children}</Text>;
+  return <Text key={language} textBreakStrategy="simple" maxFontSizeMultiplier={maxScale} numberOfLines={lines} selectable={selectable} accessibilityLabel={accessibilityLabel} accessibilityRole={header ? 'header' : undefined} style={[textVariants[variant], { textAlign: center ? 'center' : align }, style]}>{typeof children === 'string' ? tailRoom(children) : children}</Text>;
 }
 
 // Section heading with an optional trailing link ("See all").
@@ -349,7 +349,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
     <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1 }}>
       {loading ? <ActivityIndicator size="small" color={look.fg} /> : icon && <Ionicons name={icon} size={small ? 16 : 18} color={look.fg}
         style={row === 'row-reverse' && /^(arrow-(forward|back)|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined} /* point the way Arabic reads */ />}
-      <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && { fontSize: 13 }, { color: look.fg, flexShrink: 1 }]}>{title}</Text>
+      <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && { fontSize: 13 }, { color: look.fg, flexShrink: 1 }]}>{tailRoom(title)}</Text>
     </View>
     {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, { color: variant === 'primary' && !off ? palette.lime : look.fg }]}>{trailing}</Text>}
   </Press>;
@@ -399,7 +399,7 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
         <Animated.View style={underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
           : [choiceMotion.choice, on && choiceMotion.choiceOn]}>
-          <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{item.label}</Text>
+          <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{tailRoom(item.label)}</Text>
         </Animated.View>
       </Pressable>;
     })}
@@ -465,7 +465,7 @@ export function FilterChips<K extends string>({ items, value, onChange, disabled
     {items.map(item => <Pressable key={item.key} accessibilityRole="radio" accessibilityState={{ checked: item.key === value, disabled: !!disabled }} accessibilityLabel={item.label} aria-checked={item.key === value}
       onLayout={e => { if (item.key === value) setBox({ key: item.key, layout: e.nativeEvent.layout }); }}
       onPress={() => onChange(item.key)} disabled={disabled} style={[styles.chip, item.key === value && styles.chipOn, disabled && { opacity: 0.5 }]}>
-      <Text maxFontSizeMultiplier={maxScale} style={[styles.chipText, item.key === value && { color: palette.onFill }]}>{item.label}</Text>
+      <Text maxFontSizeMultiplier={maxScale} style={[styles.chipText, item.key === value && { color: palette.onFill }]}>{tailRoom(item.label)}</Text>
     </Pressable>)}
   </Rail></View>;
 }
@@ -587,7 +587,7 @@ export function Badge({ label, status, tone, icon }: { label: string; status?: O
   return <View style={[styles.badge, { flexDirection: row }, quiet ? styles.badgeQuiet : { backgroundColor: t.bg }, !quiet && !!t.edge && { borderWidth: 1, borderColor: t.edge, paddingVertical: 2 }]}>
     {state === 'live' && <Pulse color={fg} size={6} />}
     {glyph && <Ionicons name={glyph} size={12} color={fg} />}
-    <Text maxFontSizeMultiplier={maxScale} style={[styles.badgeText, { color: fg }]}>{label}</Text>
+    <Text maxFontSizeMultiplier={maxScale} style={[styles.badgeText, { color: fg }]}>{tailRoom(label)}</Text>
   </View>;
 }
 

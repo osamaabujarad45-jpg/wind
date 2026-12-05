@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { linesFor, maxScale, wrapAbove } from '../src/text-scale.ts';
+import { linesFor, maxScale, tailRoom, wrapAbove } from '../src/text-scale.ts';
 
 // X-01 large text: text scales up to Android's largest step (maxScale); past wrapAbove a line cap is dropped so text wraps;
 // every <Text> and <TextInput> in src carries a cap (or opts out); and no text container pins a height that a bigger font clips.
@@ -18,6 +18,15 @@ assert.equal(linesFor(3, 1.36), undefined, 'past it the cap goes and the text wr
 assert.equal(linesFor(3, 2), undefined);
 assert.equal(linesFor(undefined, 2), undefined);
 
+// A final ر or ز inks past its advance; Android 15+ fits lines to ink, so a label sized to its word lost that letter at 200%
+// ("مشوار" read "مشوا" on the A53). The label gets a no-break space after it; other text is unchanged.
+assert.equal(tailRoom('مشوار'), 'مشوار ');
+assert.equal(tailRoom('أرسل الرمز'), 'أرسل الرمز ');
+assert.equal(tailRoom('إضافة حاجز'), 'إضافة حاجز ');
+assert.equal(tailRoom('إرسال'), 'إرسال');
+assert.equal(tailRoom('Ride'), 'Ride');
+assert.equal(tailRoom(''), '');
+
 // 2. Txt caps at maxScale, passes its line limit through, and a clamp wins over the scaled limit.
 const ui = read('../src/ui.tsx');
 const txt = /export function Txt\([\s\S]*?\n}\n/.exec(ui)?.[0] ?? '';
@@ -25,6 +34,9 @@ assert.ok(txt, 'Txt found in ui.tsx');
 assert.match(txt, /maxFontSizeMultiplier=\{maxScale\}/, 'Txt caps at maxScale');
 assert.match(txt, /numberOfLines=\{lines\}/, 'Txt wires its line limit');
 assert.match(txt, /const lines = clamp \?\? scaled;/, 'a clamp is kept at every scale');
+assert.ok(txt.includes(">{typeof children === 'string' ? tailRoom(children) : children}</Text>"), 'Txt keeps room for a final ر');
+for (const label of ['tailRoom(title)', 'tailRoom(label)']) assert.ok(ui.includes(`>{${label}}</Text>`), `${label} in ui.tsx (Button, Badge)`);
+assert.equal(ui.split('>{tailRoom(item.label)}</Text>').length - 1, 2, 'Choices and FilterChips labels');
 assert.match(ui, /export function useLines\(n\?: number\) \{ return linesFor\(n, useWindowDimensions\(\)\.fontScale\); \}/);
 assert.match(ui, /maxFontSizeMultiplier=\{maxScale\} \/\* A11Y-03: 200%; two lines in the shared bar/, 'tab labels follow the 200% floor (A11Y-03, design review H-08)');
 

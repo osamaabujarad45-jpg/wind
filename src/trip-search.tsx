@@ -134,7 +134,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
           <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={onClose} />
           {service && <View style={[styles.service, { flexDirection: row }]}>
             <ServiceIcon service={service} size={24} />
-            <Txt variant="label" style={{ paddingHorizontal: 3 }}>{c[service]}</Txt>{/* room for the tail of a final ر (مشوار), which Android clips */}
+            <Txt variant="label">{c[service]}</Txt>
           </View>}
         </View>
         <View style={styles.rail}>
