@@ -21,7 +21,8 @@ function SafeAreaProviderCompat(props: SafeAreaProps) {
 SafeAreaProviderCompat.initialMetrics = elements.SafeAreaProviderCompat.initialMetrics;
 
 /** A tab scene. A scene styled box-none (Home over the shared map) also lets its inner content box pass empty space
- * through; every other scene is the original, untouched. */
+ * through; every other scene is the original, untouched. The scene's outer wrapper is a react-native-screens Screen,
+ * a plain ViewGroup that takes no touch (tests/android-map-touch.test.mjs keeps screens switched on). */
 function Screen(props: ScreenProps) {
   const element = elements.Screen(props) as ReactElement<{ children?: ReactNode }>;
   if (StyleSheet.flatten(props.style as StyleProp<ViewStyle>)?.pointerEvents !== 'box-none') return element;

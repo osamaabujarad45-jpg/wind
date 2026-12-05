@@ -2,7 +2,7 @@
 // the root stack. metro.config.js swaps three library views on Android only; this checks the swap, and runs the
 // replacements against the installed expo-router copies so an upgrade that moves them fails here, not on a phone.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -118,6 +118,15 @@ function run(source, fileName, modules) {
   for (const file of ['src/app/(customer)/index.tsx', 'src/app/book.tsx', 'src/app/order/[id].tsx']) {
     assert.match(read(file), /<View pointerEvents=\{mapHostActive\(\) \? 'box-none' : 'auto'\} style=\{\{ flex: 1, backgroundColor: mapHostActive\(\) \? 'transparent'/, `${file} root passes empty space through`);
   }
+  // Each tab's outer wrapper (bottom tabs' MaybeScreen) and the tab container are react-native-screens views: plain
+  // Android ViewGroups that never claim a touch. With screens switched off they become React Native Views that would.
+  const routerRoot = path.dirname(require.resolve('expo-router/package.json', { paths: [root] }));
+  const fallback = readFileSync(path.join(routerRoot, 'build/react-navigation/bottom-tabs/views/ScreenFallback.js'), 'utf8');
+  assert.match(fallback, /if \(Screens\?\.screensEnabled\?\.\(\)\) \{\s*return \(0, jsx_runtime_1\.jsx\)\(Screens\.Screen,/, 'MaybeScreen is a react-native-screens Screen');
+  const screensRoot = path.dirname(require.resolve('react-native-screens/package.json', { paths: [root] }));
+  assert.match(readFileSync(path.join(screensRoot, 'src/core.ts'), 'utf8'), /let ENABLE_SCREENS = isNativePlatformSupported;/, 'screens are on by default on Android');
+  const sources = readdirSync(path.join(root, 'src'), { recursive: true }).filter(file => /\.[jt]sx?$/.test(file));
+  for (const file of sources) assert.doesNotMatch(read(path.join('src', file)), /enableScreens\s*\(/, `src/${file} must not switch screens off`);
 }
 
 console.log('Android map touch: Metro swaps, stack wrapper, navigator elements against expo-router, and map screen roots passed');
