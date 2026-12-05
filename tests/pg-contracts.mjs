@@ -427,6 +427,51 @@ try {
     const destAccepted = await call(`/orders/${destAssigned.id}/destination/decision`, { token: spare.token, body: { id: destQuote.id, decision: 'accept' } });
     assert.equal(destAccepted.dropoffCity, 'hebron');
     await call(`/orders/${destAssigned.id}/cancel`, { token: customer.token, body: {} });
+    if (persistence.backend === 'postgres') {
+      // The same payment guard against the real PostgreSQL payment and receipt tables.
+      const paymentRequest = { city: 'hebron', note: 'PG payment guard', point: { latitude: 31.5326, longitude: 35.0998 } };
+      const paymentPost = (id, action, token, body, expect = 200) => call(`/orders/${id}/destination/${action}`, { token, body, expect });
+      const paymentOrder = async () => {
+        await call('/admin/settings', { token: admin.token, body: { parcelPrice: 34 } });
+        const quotedPrice = (await call('/price', { token: customer.token, body: input })).price;
+        const booked = await call('/orders', { token: customer.token, body: { ...input, requestId: randomUUID(), quotedPrice } });
+        const assigned = await call(`/jobs/${booked.id}/accept`, { token: spare.token, body: {} });
+        await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+        return assigned;
+      };
+      const insertIntent = (order, status) => persistence.run("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,NULL,?,'ILS',?,'fake',?,?,?)",
+        randomUUID(), `order:${order.id}:payment`, order.id, Math.round(order.price * 100), status, customer.user.id, Date.now(), Date.now());
+      const paymentError = result => assert.equal(result.error, 'payment_in_progress');
+
+      let clear = await paymentOrder();
+      const clearQuote = await paymentPost(clear.id, 'quote', customer.token, paymentRequest);
+      await paymentPost(clear.id, 'propose', customer.token, { id: clearQuote.id });
+      clear = await paymentPost(clear.id, 'decision', spare.token, { id: clearQuote.id, decision: 'accept' });
+      assert.equal(clear.price, 20, 'PostgreSQL fare change proceeds without payment records');
+      await call(`/orders/${clear.id}/cancel`, { token: customer.token, body: {} });
+
+      const live = await paymentOrder();
+      await insertIntent(live, 'pending');
+      paymentError(await paymentPost(live.id, 'quote', customer.token, paymentRequest, 409));
+
+      const raced = await paymentOrder();
+      const racedQuote = await paymentPost(raced.id, 'quote', customer.token, paymentRequest);
+      await paymentPost(raced.id, 'propose', customer.token, { id: racedQuote.id });
+      await insertIntent(raced, 'created');
+      paymentError(await paymentPost(raced.id, 'decision', spare.token, { id: racedQuote.id, decision: 'accept' }, 409));
+      assert.equal((await paymentPost(raced.id, 'decision', spare.token, { id: racedQuote.id, decision: 'decline' })).price, 34,
+        'PostgreSQL decline stays open with a live intent');
+
+      const receipt = await paymentOrder();
+      const receiptQuote = await paymentPost(receipt.id, 'quote', customer.token, paymentRequest);
+      await persistence.run("INSERT INTO cash_receipts(order_id,driver_id,customer_id,due_minor,receipt_ref,status,created_at) VALUES(?,?,?,?,?,'due',?)",
+        receipt.id, spare.user.id, customer.user.id, Math.round(receipt.price * 100), `CR-${receipt.id}`, Date.now());
+      paymentError(await paymentPost(receipt.id, 'quote', customer.token, paymentRequest, 409));
+      await paymentPost(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
+      paymentError(await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' }, 409));
+      await persistence.run("UPDATE cash_receipts SET status='settled' WHERE order_id=?", receipt.id);
+      assert.equal((await paymentPost(receipt.id, 'decision', spare.token, { id: receiptQuote.id, decision: 'accept' })).price, 20);
+    }
   }
   console.log(`WP03 PostgreSQL frozen contracts: ${inventory.endpoints.length} installed + ${additiveBoundaries} additive endpoint boundaries, ${transitions.size} transitions, ${observed.exchanges.length} exchanges; schema/auth/return/cash/rating/partner checks passed${recording ? ' (fixtures recorded; rerun read-only)' : ''}`);
 } finally {

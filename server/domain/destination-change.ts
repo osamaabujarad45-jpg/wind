@@ -68,6 +68,13 @@ export async function destinationAvailable(db: Persistence) {
   if (db.backend !== 'sqlite') return false;
   return !!(await db.one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'destination_changes'"));
 }
+async function destinationPaymentActive(db: Persistence, orderId: number) {
+  const tables = db.backend === 'postgres'
+    ? await db.one("SELECT to_regclass('payment_intents') AS intents, to_regclass('cash_receipts') AS receipts")
+    : await db.one("SELECT MAX(name = 'payment_intents') AS intents, MAX(name = 'cash_receipts') AS receipts FROM sqlite_master WHERE type = 'table' AND name IN ('payment_intents', 'cash_receipts')");
+  if (tables?.intents && await db.one("SELECT order_id FROM payment_intents WHERE order_id = ? AND status NOT IN ('failed', 'voided', 'refunded') LIMIT 1", orderId)) return true;
+  return !!(tables?.receipts && await db.one("SELECT order_id FROM cash_receipts WHERE order_id = ? AND status <> 'settled' LIMIT 1", orderId));
+}
 export function registerDestinationRoutes(route: Register, deps: DestinationDeps) {
   const { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid, db, settings, tariffVersionFor,
     activePlan, safetyFree, queuePush, getOrder, recommend, restoredDiscount, commissionOn } = deps;
@@ -91,6 +98,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
     const before = await db.one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', id, user.id) ?? fail(404, 'not_found');
     if (!destinationEligible(before)) fail(409, 'destination_unavailable');
     if (await pendingDestination(db, before)) fail(409, 'destination_pending');
+    if (await destinationPaymentActive(db, id)) fail(409, 'payment_in_progress');
     if (!isServiceCity(body.city)) fail(400, 'invalid_city');
     const note = text(body.note, 200);
     const point = bookedPoint(body.point, body.city);
@@ -156,6 +164,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       if (p.state !== 'pending' || p.expires_at <= Date.now()) fail(409, 'destination_expired');
       const r = await db.one(`SELECT * FROM orders WHERE id = ?${db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id) ?? fail(404, 'not_found');
       if (!destinationEligible(r) || r.driver_id !== user.id || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
+      if (desired === 'accepted' && await destinationPaymentActive(db, id)) fail(409, 'payment_in_progress');
       if (desired === 'accepted') checkStoredStop(p);
       await safetyFree(id);
       const now = Date.now();

@@ -182,6 +182,49 @@ try {
   assert.equal(afterDiscount.discountsCents, 1900);
   assert.equal(afterDiscount.owedCents, -790);
 
+  // A fare change cannot overtake a live payment or an unsettled receipt; declines stay open.
+  const paymentRequest = { city: 'hebron', note: 'Payment guard', point: { latitude: 31.5326, longitude: 35.0998 } };
+  const paymentOrder = async () => {
+    await call('/admin/settings', { token: admin.token, body: { parcelPrice: 34 } });
+    const booked = await call('/orders', { token: customer.token, body: nextInput });
+    const assigned = await call(`/jobs/${booked.id}/accept`, { token: other.token, body: {} });
+    await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+    return assigned;
+  };
+  const paymentError = result => assert.equal(result.error, 'payment_in_progress');
+  let clear = await paymentOrder();
+  const clearQuote = await post(clear.id, 'quote', customer.token, paymentRequest);
+  await post(clear.id, 'propose', customer.token, { id: clearQuote.id });
+  clear = await post(clear.id, 'decision', other.token, { id: clearQuote.id, decision: 'accept' });
+  assert.equal(clear.price, 20, 'with no payment tables the fare change proceeds');
+  await call(`/orders/${clear.id}/cancel`, { token: customer.token, body: {} });
+
+  db.prepare('CREATE TABLE payment_intents (order_id INTEGER PRIMARY KEY, status TEXT NOT NULL)').run();
+  db.prepare('CREATE TABLE cash_receipts (order_id INTEGER PRIMARY KEY, status TEXT NOT NULL)').run();
+  const live = await paymentOrder();
+  db.prepare("INSERT INTO payment_intents(order_id,status) VALUES(?,'pending')").run(live.id);
+  paymentError(await post(live.id, 'quote', customer.token, paymentRequest, 409));
+  await call(`/orders/${live.id}/cancel`, { token: customer.token, body: {} });
+
+  const raced = await paymentOrder();
+  const racedQuote = await post(raced.id, 'quote', customer.token, paymentRequest);
+  await post(raced.id, 'propose', customer.token, { id: racedQuote.id });
+  db.prepare("INSERT INTO payment_intents(order_id,status) VALUES(?,'created')").run(raced.id);
+  paymentError(await post(raced.id, 'decision', other.token, { id: racedQuote.id, decision: 'accept' }, 409));
+  const declinedPayment = await post(raced.id, 'decision', other.token, { id: racedQuote.id, decision: 'decline' });
+  assert.equal(declinedPayment.price, 34, 'declining never changes the agreed fare');
+  await call(`/orders/${raced.id}/cancel`, { token: customer.token, body: {} });
+
+  const receipt = await paymentOrder();
+  const receiptQuote = await post(receipt.id, 'quote', customer.token, paymentRequest);
+  db.prepare("INSERT INTO cash_receipts(order_id,status) VALUES(?,'due')").run(receipt.id);
+  paymentError(await post(receipt.id, 'quote', customer.token, paymentRequest, 409));
+  await post(receipt.id, 'propose', customer.token, { id: receiptQuote.id });
+  paymentError(await post(receipt.id, 'decision', other.token, { id: receiptQuote.id, decision: 'accept' }, 409));
+  db.prepare("UPDATE cash_receipts SET status='settled' WHERE order_id=?").run(receipt.id);
+  assert.equal((await post(receipt.id, 'decision', other.token, { id: receiptQuote.id, decision: 'accept' })).price, 20);
+  await call(`/orders/${receipt.id}/cancel`, { token: customer.token, body: {} });
+
   // Erasing the customer removes proposal addresses and the original snapshots too.
   await call(`/orders/${next.id}/cancel`, { token: customer.token, body: {} });
   await call('/me/delete', { token: customer.token, body: { password: 'secret1' } });
