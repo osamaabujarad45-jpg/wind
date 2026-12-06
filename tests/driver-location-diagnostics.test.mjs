@@ -31,11 +31,16 @@ await deliverDriverFix({ ...fix, timestamp: stamp + 40_000 }, io, stamp + 40_000
 assert.equal(driverLocationDiagnostics(receipt, true, true, 'android').lastServerAcknowledgementAt, stamp + 24_000,
   'failed uploads retain the last successful acknowledgement');
 assert.equal(receipt.failed, true);
+assert.equal(driverLocationDiagnostics(receipt, true, true, 'android').lastSendFailed, true, 'a failed upload says so (K18)');
+assert.equal(accepted.lastSendFailed, false, 'an accepted upload is not a failure');
+response = { status: 200, accepted: false }; acknowledgedAt += 20_000;
+await deliverDriverFix({ ...fix, timestamp: stamp + 60_000 }, io, stamp + 60_000);
+assert.equal(driverLocationDiagnostics(receipt, true, true, 'android').lastSendFailed, false, 'an answered upload clears the failure');
 const old = driverLocationDiagnostics({ id: 'old', lastSentAt: stamp, fixAt: stamp }, true, true, 'android');
 assert.equal(old.lastServerAcknowledgementAt, null, 'old receipts do not fabricate an acknowledgement timestamp');
 assert.deepEqual(driverLocationDiagnostics(null, false, null, 'android'), {
   lastAcceptedFixAt: null, lastServerAcknowledgementAt: null, requested: false,
-  registration: 'unknown', foregroundService: 'unknown', nextRetry: 'none',
+  registration: 'unknown', foregroundService: 'unknown', nextRetry: 'none', lastSendFailed: false,
 });
 assert.equal(driverLocationDiagnostics(null, true, false, 'android').nextRetry, 'unknown');
 assert.equal(driverLocationDiagnostics(null, null, null, 'android').nextRetry, 'unknown', 'a pending status read cannot imply no retry');
@@ -47,7 +52,7 @@ assert.equal(sameDiagnostics(undefined, accepted), false);
 assert.equal(sameDiagnostics({ ...accepted }, accepted), true);
 for (const key of Object.keys(accepted)) assert.equal(sameDiagnostics({ ...accepted, [key]: 'changed' }, accepted), false, key);
 assert.equal(driverLocationDiagnostics(null, true, true, 'ios').foregroundService, 'not_applicable');
-assert.deepEqual(Object.keys(accepted).sort(), ['foregroundService', 'lastAcceptedFixAt', 'lastServerAcknowledgementAt', 'nextRetry', 'registration', 'requested'].sort());
+assert.deepEqual(Object.keys(accepted).sort(), ['foregroundService', 'lastAcceptedFixAt', 'lastServerAcknowledgementAt', 'nextRetry', 'registration', 'requested', 'lastSendFailed'].sort());
 assert.ok(!JSON.stringify(accepted).includes('private-token'));
 let language = 'en';
 const jsx = (type, props) => ({ type, props });
