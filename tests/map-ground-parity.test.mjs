@@ -7,6 +7,9 @@ const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 const html = read('../public/map.html');
 const land = theme => html.match(new RegExp(`\\b${theme}: \\{ land: '(#[0-9A-Fa-f]{6})'`))?.[1];
 assert.ok(land('day') && land('night'), 'map.html names a land colour for Day and Night');
+// The page's own background paints before its script runs: it is the Day land too.
+const pageBackground = html.match(/html, body, #map \{[^}]*background: (#[0-9A-Fa-f]{6})/)?.[1];
+assert.equal(pageBackground?.toLowerCase(), land('day').toLowerCase(), "map.html's static background differs from its Day land");
 
 for (const file of ['../src/map-page.tsx', '../src/map-page.native.tsx']) {
   const source = read(file);
