@@ -207,4 +207,6 @@ assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.re
 const earnings = read('../src/app/driver/earnings.tsx');
 assert.match(earnings, /onRefresh=\{\(\) => Promise\.all\(\[reload\(\), cash\.reload\(\)\]\)\}/, 'refresh reloads earnings and cash');
 assert.match(earnings, /styles\.capAlert\} accessibilityRole="alert" accessibilityLiveRegion="polite"/, 'the cash-limit alert is live');
+// 19. A location send that cannot reach the server says so instead of "starting" (K18).
+assert.match(driver, /locating && work\.error === 'network' \? c\.offline : locating \? c\.locationStarting : c\.locationOff/);
 console.log('post-review UI regressions passed');
