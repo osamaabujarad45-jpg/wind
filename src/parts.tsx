@@ -89,10 +89,10 @@ export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride }: {
       <View style={{ flex: 1, paddingBottom: first ? 12 : 0 }}>
         <Txt variant="label">{label}</Txt>
         <Row gap={6}>
-          <Txt variant="title" numberOfLines={1} style={{ flexShrink: 1 }}>{place}</Txt>
+          <Txt variant="title" numberOfLines={1} style={{ flexShrink: 1 }}>{isolate(place)}</Txt>
           {onPress && <Ionicons name="chevron-down" size={iconSize.sm} color={palette.olive} />}
         </Row>
-        {!!note && <Txt variant="caption" numberOfLines={2}>{note}</Txt>}
+        {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
       </View>
     </View>;
     return onPress ? <Press accessibilityLabel={`${label}: ${place}`} onPress={onPress}>{body}</Press> : body;

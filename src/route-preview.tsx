@@ -85,7 +85,7 @@ export default function RoutePreview({ pickupTitle, dropoffTitle, fill, insets, 
             <Text maxFontSizeMultiplier={maxScale} style={[styles.label, { textAlign: align }]}>{title}</Text>
           </View>)}
       </View>
-      {onRetry && <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retry}>
+      {onRetry && <Pressable accessibilityRole="button" accessibilityLabel={c.retry} onPress={onRetry} style={styles.retry}>
         <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{c.retry}</Text>
       </Pressable>}
     </ScrollView>}

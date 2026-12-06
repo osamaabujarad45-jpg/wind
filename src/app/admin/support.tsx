@@ -78,7 +78,7 @@ export default function AdminSupport() {
         </Row>
         <Txt variant="micro">{[c[t.person.role as 'customer'] ?? t.person.role,
           t.order ? `${code(t.order.id)} · ${fill(c.routeFromTo, { from: town(t.order.from), to: town(t.order.to) })}` : null].filter(Boolean).join(' · ')}</Txt>
-        {t.last && <Txt variant="caption" numberOfLines={2}>{t.last.body}</Txt>}
+        {t.last && <Txt variant="caption" numberOfLines={2}>{isolate(t.last.body)}</Txt>}
       </Press>)}
       {full && (shownLimit < 1000 ? <Button title={c.supportMoreConversations} variant="ghost" size="sm" onPress={loadMore} />
         : <Txt variant="caption">{c.supportListCap}</Txt>)}</View>}
@@ -182,7 +182,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
         alignSelf: m.fromStaff === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.fromStaff ? palette.olivePale : palette.muted }]}>
         {m.fromStaff && <Txt variant="micro" style={{ color: palette.olive }}>{c.supportFromWind}</Txt>}
         {m.orderId != null && m.orderId !== data.orderId && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
-        <Txt selectable style={{ color: palette.ink }}>{m.body}</Txt>
+        <Txt selectable style={{ color: palette.ink }}>{isolate(m.body)}</Txt>
         <Txt variant="micro">{stamp(m.createdAt)}</Txt>
       </View>)}</View>
     </View>

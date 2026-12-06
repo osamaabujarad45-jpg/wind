@@ -50,4 +50,18 @@ assert.ok(strictlyGrows(steps), 'space grows with its key');
 const radii = Object.values(radius);
 assert.ok(radii.length > 0 && strictlyGrows(radii), 'radius grows with its key');
 assert.ok(radii.slice(0, -1).every(v => v > 0 && v % 4 === 0), 'radius steps (but the pill) are positive multiples of 4');
+
+// A map's Retry sits on a card fill. A raw <Text> takes the platform's default colour, which is dark on the Night card, so each
+// one names its ink (or uses a style that does) and its Pressable names itself.
+for (const file of files) {
+  const text = fs.readFileSync(file, 'utf8');
+  for (const match of text.matchAll(/<Text\b[^>]*>\{c\.retry\}<\/Text>/g)) {
+    assert.match(match[0], /color: palette\.ink|styles\.retryText/, `${path.relative(srcDir, file)}: a Retry label names its colour`);
+  }
+  for (const match of text.matchAll(/\{c\.retry\}<\/Text>/g)) {
+    const opened = text.lastIndexOf('<Pressable', match.index);
+    if (opened < 0 || match.index - opened > 700) continue; // a label outside a Pressable (a Button title) names itself
+    assert.match(text.slice(opened, match.index), /accessibilityLabel=\{[^\n]*c\.retry/, `${path.relative(srcDir, file)}: a Retry button has its name`);
+  }
+}
 console.log('design rtl and motion ok');

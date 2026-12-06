@@ -107,7 +107,7 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
       <Txt style={{ writingDirection: 'ltr' }}>{`${money((l.finalAgorot ?? l.estimateAgorot) / 100)}${l.byWeight && l.finalAgorot == null ? ` ${c.shopEstimateShort}` : ''}`}</Txt>
     </Row>)}
     {!totalsOnly && s.lines.some(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)) &&
-      <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => lineName(l, language)).join('، ') })}</Txt>}
+      <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join('، ') })}</Txt>}
     <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: 8, paddingTop: 8, gap: 4 }}>
       <Money label={c.shopGoods} value={money(s.goodsAgorot / 100)} />
       <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
@@ -138,7 +138,7 @@ export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { 
       router.push({ pathname: '/shop/cart', params: changes ? { changes } : {} });
     };
     const existing = await currentCart(order.customerId ?? undefined);
-    if (existing) confirm(fill(c.shopReplaceCart, { shop: existing.merchantName }), openCart, c.shopClearYes, c.cancel);
+    if (existing) confirm(fill(c.shopReplaceCart, { shop: isolate(existing.merchantName) }), openCart, c.shopClearYes, c.cancel);
     else openCart();
   } catch (e) { fail(t.err(e)); }
 }
@@ -312,7 +312,7 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
     <Section title={c.shopCollectTitle} />
     <Txt>{fill(c.shopPackages, { n: packages.length, sealed: packages.filter(p => p.sealed).length })}</Txt>
     {packages.filter(p => !p.sealed).map(p => <Txt key={p.no} variant="caption" style={{ marginTop: 2 }}>{fill(c.shopOpenBag, { n: p.no,
-      items: s.lines.filter(l => p.lineIds.includes(l.id)).map(l => `${lineName(l, language)} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join('، ') })}</Txt>)}
+      items: s.lines.filter(l => p.lineIds.includes(l.id)).map(l => `${isolate(lineName(l, language))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join('، ') })}</Txt>)}
     <Field label={c.shopPickupCode} value={code} onChangeText={t => { setCode(latinDigits(t).replace(/\D/g, '').slice(0, 4)); if (error) setError(''); }}
       keyboardType="number-pad" maxLength={4} error={!reporting ? error || undefined : undefined} />
     <Button title={c.shopCollected} icon="checkmark" loading={busy === 'ok'} disabled={code.length !== 4} reason={code.length !== 4 ? c.shopCodeNeeded : undefined}
@@ -400,7 +400,7 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
       {/* DLV-13: past the shop's minutes, support removes the line at fault (DLV-06 re-runs) or cancels above. */}
       {s.handoverOverdue && <>
         <Txt variant="label">{c.adminShopHandoverOverdue}</Txt>
-        <Choices label={c.adminShopRemoveLine} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
+        <Choices label={c.adminShopRemoveLine} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: isolate(lineName(l, language)) }))} />
         <Button title={c.adminShopRemoveLine} size="sm" variant="outline" disabled={!line || !noteOk} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'remove'}
           onPress={() => act('remove', `/admin/orders/${order.id}/shop/lines/${line}/remove`, { exceptionAt: s.handoverExceptionAt, note: note.trim() })} />
       </>}
@@ -412,7 +412,7 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
         <Button title={c.adminShopRecordFault} size="sm" disabled={!noteOk} loading={busy === 'fault'} onPress={() => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() })} />
       </>}
       {s.fault && s.fault !== 'merchant' && order.status !== 'completed' && <>
-        <Choices label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
+        <Choices label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: isolate(lineName(l, language)) }))} />
         <Button title={c.adminShopUnsellable} size="sm" variant="outline" disabled={!noteOk || !line} loading={busy === 'unsellable'}
           onPress={() => act('unsellable', `/admin/orders/${order.id}/shop/unsellable`, { lineId: Number(line), note: note.trim() })} />
       </>}
