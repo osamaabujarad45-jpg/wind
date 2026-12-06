@@ -8,20 +8,20 @@ import { useApi } from '../../api';
 import { pickupErrorKey } from '../../customer-location';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { activeStatuses, city, currentRank, isolate, isOpen, isServiceStop, ltr, orderCode, servedCity, type Order, type Places, type Point, type Service } from '../../model';
-import { openProfiles, ProfileDot, profilesLabel, useProfileUpdates } from '../../profile-switch';
+import { openProfiles, profilesLabel, useProfileUpdates } from '../../profile-switch';
 import { bookingService, lastShopAddress, personalServices, rememberHomeDestination, type PersonalService } from '../../personal-services';
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
 import { SceneMap } from '../../scene-map';
 import { mapHostActive } from '../../map-host-state';
 import type { MapPlaceTap } from '../../map-bridge';
 import { PlaceSheet } from '../../place-sheet';
-import { ServiceIcon, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
+import { statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from '../../place-detail';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
-import { LiveStrip } from '../../wind-kit';
+import { LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs } from '../../wind-kit';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
@@ -46,7 +46,8 @@ export default function Home() {
   const orders = data ?? [];
   const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a) || liveRide(b) - liveRide(a));
   const primary = active[0];
-  const first = isolate(me?.user.name.split(' ')[0] ?? '');
+  const firstName = me?.user.name.trim().split(/\s+/)[0] ?? ''; // spoken as is: bidi marks stay out of accessibility labels
+  const first = isolate(firstName);
   const updates = useProfileUpdates();
 
   const enabled = me?.capabilities?.enabledServices ?? ['parcel'];
@@ -73,6 +74,7 @@ export default function Home() {
     : latestShopAddress && servedCity(latestShopAddress.point) === latestShopAddress.city ? latestShopAddress : null;
   const destination = choice === 'ride' ? c.whereTo : choice === 'send' ? c.personalSendWhere
     : shopAddress ? fill(c.personalShopWhere, { address: isolate(shopAddress.note) }) : c.personalShopNoAddress;
+  const spokenDestination = shopAddress ? fill(c.personalShopWhere, { address: shopAddress.note }) : destination;
 
   // Keep landmark and pin together. Recent destinations reuse an order ID rather than putting the address in the URL.
   const saved = places?.saved.filter(place => isServiceStop(place.city, place.point)) ?? [];
@@ -152,25 +154,17 @@ export default function Home() {
   const strips = active.slice(0, stripCount);
   const more = active.length - strips.length;
   const moreLabel = fill(c.personalMoreActive, { n: more });
-  const services = choice && <View accessibilityRole="radiogroup" accessibilityLabel={c.personalServices} style={styles.services}>
-    <Row gap={8} style={{ flexWrap: 'wrap' }}>{lines.map(line => <Press key={line} accessibilityRole="radio" accessibilityState={{ checked: line === choice }}
-      accessibilityLabel={label[line]} onPress={() => select(line)} style={[styles.service, { flexDirection: row }, line === choice && styles.serviceOn]}>
-      <ServiceIcon service={bookingService(line, enabled)!} size={24} />
-      <Txt variant="label">{label[line]}</Txt>
-    </Press>)}</Row>
+  // P-Home: ServiceTabs (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
+  const services = choice && <View style={styles.services}>
+    <ServiceTabs label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
   </View>;
   const entry = choice && service ?
-    <Press accessibilityLabel={destination} onPress={() => {
+    <SearchPill label={destination} accessibilityLabel={spokenDestination} clamp={shopAddress ? 2 : undefined} onPress={() => {
       if (service !== 'shop') return book(service);
       if (!shopAddress || !me) return router.push('/shop');
       rememberHomeDestination(me.user.id, `shop:${shopAddress.id}`, shopAddress);
       router.push({ pathname: '/shop', params: { destinationOrder: String(shopAddress.id) } });
-    }}
-      style={[styles.search, { flexDirection: row }]}>
-      <Txt variant={service === 'shop' && shopAddress ? 'h2' : 'display'} clamp={service === 'shop' && shopAddress ? 2 : undefined}
-        style={{ flex: 1, color: palette.onFill }}>{destination}</Txt>
-      <Ionicons name={rtl ? 'arrow-back' : 'arrow-forward'} size={iconSize.lg} color={palette.lime} />
-    </Press>
+    }} />
     : <Txt variant="label">{c.serviceUnavailable}</Txt>;
   return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     {focused && <SceneMap fill shared tilt onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
@@ -178,20 +172,10 @@ export default function Home() {
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">
         {/* with account profiles the identity chip is the switcher's shortcut (FLOWS §2.2) */}
-        {me?.accountProfile ? <Press accessibilityLabel={`${first}. ${profilesLabel(c, updates)}`} onPress={openProfiles}
-          style={[styles.hello, shadow, { flexDirection: row }]}>
-          <View><Logo size={30} decorative />{updates > 0 && <ProfileDot />}</View>
-          <Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{first}</Txt>
-          <Ionicons name="chevron-down" size={14} color={palette.secondary} />
-        </Press> : <View style={[styles.hello, shadow, { flexDirection: row }]}>
-          <Logo size={30} decorative />
-          <Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{first}</Txt>
-        </View>}
-        <Press accessibilityLabel={c.personalRoads} onPress={() => router.push('/roads')}
-          style={[styles.roads, shadow, { flexDirection: row }]}>
-          <Ionicons name="trail-sign-outline" size={iconSize.md} color={palette.olive} />
-          <Txt variant="label">{c.personalRoads}</Txt>
-        </Press>
+        {me?.accountProfile ? <View style={styles.identity}><ProfileChip initial={firstName.toUpperCase()} name={first} dot={updates > 0} onPress={openProfiles}
+          label={firstName ? `${firstName}. ${profilesLabel(c, updates)}` : profilesLabel(c, updates)} /></View>
+          : <View style={styles.identity}><MapChip label={first} leading={<Logo size={30} decorative />} /></View>}
+        <MapChip icon="trail-sign-outline" label={c.personalRoads} onPress={() => router.push('/roads')} />
       </View>
     </SafeAreaView>
     <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 44) }]}>
@@ -266,14 +250,10 @@ function LiveOrderStrip({ order }: { order: Order }) {
 const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, zIndex: 2 },
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  hello: { alignItems: 'center', gap: 8, flexShrink: 1, backgroundColor: palette.card, borderRadius: 16, minHeight: 44, paddingHorizontal: 10, paddingVertical: 6 },
-  roads: { minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 22, backgroundColor: palette.card },
+  identity: { flexShrink: 1 },
   locate: { position: 'absolute', maxWidth: '85%' },
   note: { position: 'absolute', left: 12, right: 12, backgroundColor: palette.card, borderRadius: 12, padding: 10 },
-  search: { alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 28, backgroundColor: palette.forest, paddingHorizontal: 20, paddingVertical: 10 },
   services: { marginBottom: 8 },
-  service: { alignItems: 'center', gap: 6, minHeight: 48, paddingHorizontal: 4, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  serviceOn: { borderBottomColor: palette.ink },
   place: { minHeight: 48, alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: palette.hair },
   strips: { gap: 8, marginBottom: 4 },
   more: { minHeight: 44, justifyContent: 'center' },

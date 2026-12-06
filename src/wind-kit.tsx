@@ -1,12 +1,13 @@
 // Wind design system 3: the components the redesigned screens are built from (docs/design/system-2026-12/COMPONENTS.md).
 // Each one matches a part of the "Components" board on the design canvas. Older primitives (Txt, Button, IconButton, Press,
 // ListRow, Badge, Pulse, Radar, Empty, CodeField, Choices, FilterChips, Stepper, TabBar) stay in ./ui and are used as they are.
-import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { OrderStatus, Service } from './model';
 import { journeyState, lineOf, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import { iconSize, Press, Pulse, Txt, useCopy, type IconName } from './ui';
+import { wrapAbove } from './text-scale';
+import { Avatar, iconSize, Press, Pulse, Txt, useCopy, type IconName } from './ui';
 
 const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
 
@@ -20,24 +21,28 @@ export function MapControls({ bottom, sideInset = 0, children }: { bottom: numbe
 export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
   icon?: IconName; label: string; onPress?: () => void; leading?: React.ReactNode; accessibilityLabel?: string;
 }) {
-  const { palette, shadow } = useTheme();
+  const { palette, floatShadow } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" numberOfLines={1}>{label}</Txt></>;
+  // One line at every text size: a chip that wraps would swallow the top of the map.
+  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{label}</Txt></>;
   return onPress
-    ? <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} style={[styles.chip, shadow, { flexDirection: row }]}>{body}</Press>
-    : <View accessible={!!accessibilityLabel} style={[styles.chip, shadow, { flexDirection: row }]} accessibilityLabel={accessibilityLabel}>{body}</View>;
+    ? <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row }]}>{body}</Press>
+    : <View accessible={!!accessibilityLabel} style={[styles.chip, floatShadow, { flexDirection: row, flexShrink: 1 }]} accessibilityLabel={accessibilityLabel}>{body}</View>;
 }
 
-/** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13). */
-export function ServiceTabs({ value, onChange, items }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[] }) {
+/** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13).
+ *  It reads as a radio group: picking a line is one choice that changes the search question, not a switch between panels. */
+export function ServiceTabs({ value, onChange, items, label: groupLabel }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string }) {
   const { palette, lines } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  return <View accessibilityRole="tablist" style={[styles.tabs, { flexDirection: row }]}>
+  // Large text: tabs take the width their words need and wrap, instead of squeezing three labels into thirds.
+  const large = useWindowDimensions().fontScale > wrapAbove;
+  return <View accessibilityRole="radiogroup" accessibilityLabel={groupLabel} style={[styles.tabs, { flexDirection: row }, large && { flexWrap: 'wrap' }]}>
     {items.map(({ line, label }) => {
       const on = line === value;
-      return <Pressable key={line} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(line)} style={[styles.tab, { flexDirection: row }]}>
+      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)} style={[styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }]}>
         <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
         <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
         {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
@@ -47,13 +52,14 @@ export function ServiceTabs({ value, onChange, items }: { value: Line; onChange:
 }
 
 /** The question of the home screen ("Where to?"), 52 tall, opening Search. */
-export function SearchPill({ label, onPress }: { label: string; onPress: () => void }) {
+/** `accessibilityLabel` is the spoken question without bidi marks when `label` isolates user text; `clamp` caps a long address. */
+export function SearchPill({ label, onPress, accessibilityLabel, clamp }: { label: string; onPress: () => void; accessibilityLabel?: string; clamp?: number }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  return <Press onPress={onPress} accessibilityLabel={label} style={[styles.search, { flexDirection: row }]}>
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} style={[styles.search, { flexDirection: row }]}>
     <Ionicons name="search" size={iconSize.lg} color={palette.ink} />
-    <Txt variant="title" style={{ flex: 1 }}>{label}</Txt>
+    <Txt variant="title" clamp={clamp} style={{ flex: 1 }}>{label}</Txt>
   </Press>;
 }
 
@@ -91,15 +97,22 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   const { palette, lines } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
+  const large = useWindowDimensions().fontScale > wrapAbove;
   const line = service ? lineOf[service] : null;
+  const edge = selected ? 2 : 1; // the padding gives back the thicker edge, so choosing a row does not move its content
+  // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
+  const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={[title, subtitle, price].filter(Boolean).join(', ')}
-    style={[styles.option, { flexDirection: row, borderColor: selected ? palette.forest : palette.line, borderWidth: selected ? 2 : 1 }]}>
-    {line && <View style={[styles.tile, { backgroundColor: lines[line].tint }]}><Ionicons name={icon ?? lineIcon[line]} size={iconSize.lg} color={lines[line].color} /></View>}
+    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : 56, borderColor: selected ? palette.forest : palette.field, borderWidth: edge,
+      paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
+    {(line || icon) && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
+      <Ionicons name={icon ?? lineIcon[line as Line]} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{title}</Txt>
       {!!subtitle && <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>}
+      {large && amount}
     </View>
-    {!!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{price}</Txt>}
+    {!large && amount}
   </Press>;
 }
 
@@ -194,32 +207,35 @@ export function CodeCells({ code, label, size = 'md' }: { code: string; label: s
 
 /** Who is using the app, on the map's top start corner; opens the profile switcher. A dot means another profile needs you. */
 export function ProfileChip({ initial, name, state, dot, onPress, label }: { initial: string; name: string; state?: React.ReactNode; dot?: boolean; onPress: () => void; label: string }) {
-  const { palette, shadow } = useTheme();
+  const { palette, floatShadow } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
-  return <Press onPress={onPress} accessibilityLabel={label} style={[styles.chip, shadow, { flexDirection: row, paddingHorizontal: 6 }]}>
+  return <Press onPress={onPress} accessibilityLabel={label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row, paddingHorizontal: 6 }]}>
     <View>
-      <View style={[styles.avatarSm, { backgroundColor: palette.forest }]}><Txt variant="label" style={{ color: palette.lime }}>{initial}</Txt></View>
+      {/* The shared Avatar: its letter does not scale with text size, so it stays inside the 32 px disc at 200%. */}
+      <Avatar name={initial} size={32} />
       {dot && <View style={[styles.dot, rtl ? { left: -1 } : { right: -1 }, { backgroundColor: palette.error, borderColor: palette.card }]} />}
     </View>
     {state}
-    <Txt variant="label" numberOfLines={1}>{name}</Txt>
+    <Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{name}</Txt>
     <Ionicons name="chevron-down" size={14} color={palette.secondary} style={rtl ? { marginLeft: 6 } : { marginRight: 6 }} />
   </Press>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  chip: { minHeight: 44, borderRadius: 22, backgroundColor: palette.card, alignItems: 'center', gap: 8, paddingHorizontal: 14 },
+  chip: { minHeight: 44, borderRadius: 22, backgroundColor: palette.card, alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 4 },
   tabs: { borderBottomWidth: 1, borderBottomColor: palette.hair },
-  tab: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  // Equal thirds, or (large text) each tab as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
+  tab: { minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 6, paddingVertical: 6 },
+  tabEqual: { flex: 1 },
+  tabLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
-  search: { minHeight: 52, borderRadius: 26, backgroundColor: palette.muted, alignItems: 'center', gap: 12, paddingHorizontal: 18 },
+  search: { minHeight: 52, borderRadius: 26, backgroundColor: palette.muted, alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 10 }, // room for Arabic descenders and hamzas
   strip: { minHeight: 64, borderRadius: 16, backgroundColor: palette.card, alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  option: { minHeight: 72, borderRadius: 12, alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 10 },
+  option: { borderRadius: 12, alignItems: 'center', gap: 14 }, // height, edge and padding are set per row (OptionRow)
   tile: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   person: { minHeight: 64, alignItems: 'center', gap: 12 },
   avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  avatarSm: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   dot: { position: 'absolute', top: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
   plate: { minHeight: 28, borderRadius: 6, borderWidth: 1, paddingHorizontal: 8, justifyContent: 'center' },
   round: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
