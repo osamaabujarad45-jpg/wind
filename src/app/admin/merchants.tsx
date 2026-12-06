@@ -7,8 +7,9 @@ import { View } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
 import { newRequestId } from '../../booking';
+import { useOnce } from '../../use-once';
 import { city, isolate, licenceExpiryFromText, ltr, minorFromText, orderCode, type Merchant, type Order } from '../../model';
-import { Button, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { Button, confirm, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
 
 type AdminMerchant = Merchant & { balanceAgorot: number; payableAgorot: number };
 
@@ -42,7 +43,9 @@ export default function AdminMerchants() {
 
 function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onChange: () => void }) {
   const columns = useAdminColumns();
-  const { c, language, money, err } = useCopy();
+  const { c, language, money, err, rtl } = useCopy();
+  const once = useOnce();
+  const qm = rtl ? '\u061F' : '?';
   const [open, setOpen] = useState(m.status === 'pending');
   const [min, setMin] = useState(String(m.minOrderAgorot / 100));
   const [fee, setFee] = useState(String(m.deliveryFeeAgorot / 100));
@@ -55,12 +58,12 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [today] = useState(() => Date.now());
-  async function save(key: string, body: object) {
+  const save = (key: string, body: object) => once(async () => {
     setBusy(key); setError('');
     try { await api(key === 'payout' ? `/admin/merchants/${m.id}/payout` : `/admin/merchants/${m.id}`, body); if (key === 'payout') { setPayout(''); setReference(''); setPayoutId(newRequestId()); } onChange(); }
     catch (e) { setError(err(e)); }
     finally { setBusy(''); }
-  }
+  });
   const terms = () => {
     const values = { minOrderAgorot: minorFromText(min), deliveryFeeAgorot: minorFromText(fee), serviceFeeAgorot: minorFromText(service), commissionBps: Math.round(Number(commission) * 100) };
     const expiresAt = licenceExpiryFromText(expiry);
@@ -94,13 +97,13 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
         <Field label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="2027-12-31" maxLength={10} />
       </AdminFields>
       <AdminActions>
-        {m.status === 'pending' && <Button title={c.adminShopApprove} loading={busy === 'approve'} disabled={!terms()} reason={terms() ? undefined : c.adminShopTermsNeeded}
-          onPress={() => save('approve', { status: 'active', ...terms() })} />}
-        {m.status !== 'pending' && <Button title={c.save} loading={busy === 'save'} disabled={!terms()} reason={terms() ? undefined : c.adminShopTermsNeeded}
-          onPress={() => save('save', { ...terms() })} />}
-        {m.status === 'active' && <Button title={c.adminShopPause} variant="outline" loading={busy === 'pause'} onPress={() => save('pause', { status: 'paused' })} />}
-        {m.status === 'paused' && <Button title={c.adminShopActivate} variant="soft" loading={busy === 'activate'} disabled={!terms()} reason={terms() ? undefined : c.adminShopTermsNeeded}
-          onPress={() => save('activate', { status: 'active', ...terms() })} />}
+        {m.status === 'pending' && <Button title={c.adminShopApprove} loading={busy === 'approve'} disabled={!terms() || !!busy} reason={terms() ? undefined : c.adminShopTermsNeeded}
+          onPress={() => { const agreed = terms(); if (agreed) confirm(`${c.adminShopApprove}: ${isolate(m.name)}${qm}`, () => void save('approve', { status: 'active', ...agreed }), c.adminShopApprove, c.cancel, false); }} />}
+        {m.status !== 'pending' && <Button title={c.save} loading={busy === 'save'} disabled={!terms() || !!busy} reason={terms() ? undefined : c.adminShopTermsNeeded}
+          onPress={() => void save('save', { ...terms() })} />}
+        {m.status === 'active' && <Button title={c.adminShopPause} variant="outline" loading={busy === 'pause'} disabled={!!busy} onPress={() => confirm(`${c.adminShopPause}: ${isolate(m.name)}${qm}`, () => void save('pause', { status: 'paused' }), c.adminShopPause, c.cancel)} />}
+        {m.status === 'paused' && <Button title={c.adminShopActivate} variant="soft" loading={busy === 'activate'} disabled={!terms() || !!busy} reason={terms() ? undefined : c.adminShopTermsNeeded}
+          onPress={() => void save('activate', { status: 'active', ...terms() })} />}
       </AdminActions>
       {m.status !== 'pending' && <AdminLine style={{ borderBottomWidth: 0, paddingBottom: 0 }}>
         <Txt variant="title" header>{c.adminShopPayout}</Txt>
@@ -109,8 +112,8 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
           <Field label={c.amount} value={payout} onChangeText={setPayout} keyboardType="decimal-pad" />
           <Field label={c.adminShopReference} value={reference} onChangeText={setReference} maxLength={80} />
         </AdminFields>
-        <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || reference.trim().length < 2}
-          onPress={() => save('payout', { amountAgorot: payoutAgorot, reference: reference.trim(), requestId: payoutId })} /></AdminActions>
+        <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || reference.trim().length < 2 || !!busy}
+          onPress={() => confirm(`${c.adminShopRecordPayout}: ${money(payoutAgorot / 100)} · ${isolate(m.name)}${qm}`, () => void save('payout', { amountAgorot: payoutAgorot, reference: reference.trim(), requestId: payoutId }), c.adminShopRecordPayout, c.cancel, false)} /></AdminActions>
       </AdminLine>}
     </View>}
     <ErrorText>{error}</ErrorText>

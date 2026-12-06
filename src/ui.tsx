@@ -59,9 +59,10 @@ export { fill };
 
 // Native confirm on iOS/Android; window.confirm on web where Alert buttons don't render.
 // The action names the dialog and the message goes in the body: Android cuts alert titles at two lines.
-export function confirm(message: string, onYes: () => void, yes: string, no: string) {
+// `destructive` is false for an approval or a save, which iOS would otherwise draw in red.
+export function confirm(message: string, onYes: () => void, yes: string, no: string, destructive = true) {
   if (Platform.OS === 'web') { if (window.confirm(message)) onYes(); return; }
-  Alert.alert(yes, message, [{ text: no, style: 'cancel' }, { text: yes, style: 'destructive', onPress: onYes }]);
+  Alert.alert(yes, message, [{ text: no, style: 'cancel' }, { text: yes, style: destructive ? 'destructive' : 'default', onPress: onYes }]);
 }
 
 // One haptic per committed action, always alongside a visual change. No-op on web.
@@ -557,9 +558,10 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
 
 export function ErrorText({ children }: { children?: string }) {
   const styles = useStyles();
+  const reduced = useReducedMotion();
   useEffect(() => { if (children && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(children); }, [children]);
   if (!children) return null;
-  return <Animated.View entering={FadeInDown.duration(200)}>
+  return <Animated.View entering={reduced ? undefined : FadeInDown.duration(200)}>
     <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" style={styles.error}>{children}</Text>
   </Animated.View>;
 }
@@ -692,7 +694,7 @@ export function Loading({ failed, onRetry }: { failed?: boolean; onRetry?: () =>
   const { palette } = useTheme();
   const { c } = useCopy();
   if (failed && onRetry) return <View style={{ paddingVertical: 16 }}><Button title={c.retry} icon="refresh" variant="soft" onPress={onRetry} /></View>;
-  return <View style={{ padding: 32 }}><ActivityIndicator color={palette.olive} /></View>;
+  return <View style={{ padding: 32 }} accessible accessibilityRole="progressbar" accessibilityLabel={c.loadingState}><ActivityIndicator color={palette.olive} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden /></View>;
 }
 
 // ---------- tabs ----------

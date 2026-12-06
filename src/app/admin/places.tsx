@@ -1,35 +1,35 @@
 import { useState } from 'react';
 import { Linking, View } from 'react-native';
 import { api, useApi } from '../../api';
+import { useOnce } from '../../use-once';
 import { city, isolate, ltr, type CityId } from '../../model';
-import { Button, Card, Empty, ErrorText, Header, Loading, Row, Screen, Section, Txt, useCopy, haptic } from '../../ui';
+import { Button, Card, Choices, confirm, Empty, ErrorText, Header, Loading, Row, Screen, Section, Txt, useCopy, haptic } from '../../ui';
 
 type Suggestion = { id: number; nameAr: string; nameEn: string; city: CityId; note: string; latitude: number; longitude: number; phone: string; website: string; hours: string; status: 'pending' | 'approved' | 'hidden'; authorPhone?: string | null; createdAt: number };
 
 export default function AdminPlaces() {
-  const { c, err, language } = useCopy();
+  const { c, err, language, rtl } = useCopy();
+  const once = useOnce();
+  const qm = rtl ? '\u061F' : '?';
   // Pending waits for a decision; Published can still be taken down (hide), so a wrong or abused place never stays public.
   const [status, setStatus] = useState<'pending' | 'approved'>('pending');
   const list = useApi<{ suggestions: Suggestion[] }>(`/admin/place-suggestions?status=${status}`, 30_000);
-  const [busy, setBusy] = useState<number | null>(null);
+  const [busy, setBusy] = useState<string | null>(null); // `${id}:${action}`, so only the tapped button spins
   const [failure, setFailure] = useState('');
   const reload = () => list.reload();
-  async function decide(id: number, action: 'approve' | 'hide') {
-    if (busy) return;
-    setBusy(id); setFailure('');
+  const decide = (id: number, action: 'approve' | 'hide') => once(async () => {
+    setBusy(`${id}:${action}`); setFailure('');
     try { await api(`/admin/place-suggestions/${id}/${action}`, action === 'hide' ? { reason: c.placeSuggestReviewReason } : {}); haptic.success(); await reload(); }
     catch (reason) { haptic.error(); setFailure(err(reason)); }
     finally { setBusy(null); }
-  }
+  });
   const suggestions = list.data?.suggestions ?? [];
   return <Screen onRefresh={reload}>
     <Header title={c.placeSuggestTitle} />
-    <Row gap={8} style={{ marginBottom: 8 }}>
-      <Button title={c.placeSuggestPending} size="sm" variant={status === 'pending' ? 'primary' : 'ghost'} onPress={() => setStatus('pending')} />
-      <Button title={c.placeSuggestApproved} size="sm" variant={status === 'approved' ? 'primary' : 'ghost'} onPress={() => setStatus('approved')} />
-    </Row>
+    <Choices tabs="underline" label={c.placeSuggestTitle} value={status} onChange={next => { setStatus(next); setFailure(''); }}
+      items={[{ key: 'pending', label: c.placeSuggestPending }, { key: 'approved', label: c.placeSuggestApproved }]} />
     <ErrorText>{failure || (list.error ? err(list.error) : '')}</ErrorText>
-    {!list.data ? <Loading failed={!!list.error} onRetry={reload} /> : !suggestions.length ? <Empty icon="map-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
+    {!list.data ? <Loading failed={!!list.error} onRetry={reload} /> : !suggestions.length ? <Empty icon="map-outline" title={status === 'pending' ? c.approvalsNone : c.placeSuggestNonePublished} /> : <View style={{ gap: 8 }}>
       <Section title={`${status === 'pending' ? c.placeSuggestPending : c.placeSuggestApproved} · ${suggestions.length}`} />
       {suggestions.map(item => <Card key={item.id}>
         <Txt variant="title">{isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}</Txt>
@@ -43,8 +43,8 @@ export default function AdminPlaces() {
         {!!item.hours && <Txt variant="caption">{isolate(item.hours)}</Txt>}
         {!!item.authorPhone && <Txt variant="micro" style={{ writingDirection: 'ltr' }}>{item.authorPhone}</Txt>}
         <Row gap={8} style={{ marginTop: 10 }}>
-          {status === 'pending' && <View style={{ flex: 1 }}><Button title={c.approve} loading={busy === item.id} disabled={!!busy} onPress={() => void decide(item.id, 'approve')} /></View>}
-          <View style={{ flex: 1 }}><Button title={c.hide} variant="danger" loading={busy === item.id} disabled={!!busy} onPress={() => void decide(item.id, 'hide')} /></View>
+          {status === 'pending' && <View style={{ flex: 1 }}><Button title={c.approve} label={`${c.approve}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}`} loading={busy === `${item.id}:approve`} disabled={!!busy} onPress={() => confirm(`${c.approve}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}${qm}`, () => void decide(item.id, 'approve'), c.approve, c.cancel, false)} /></View>}
+          <View style={{ flex: 1 }}><Button title={c.hide} label={`${c.hide}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}`} variant="danger" loading={busy === `${item.id}:hide`} disabled={!!busy} onPress={() => confirm(`${c.hide}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}${qm}`, () => void decide(item.id, 'hide'), c.hide, c.cancel)} /></View>
         </Row>
       </Card>)}
     </View>}

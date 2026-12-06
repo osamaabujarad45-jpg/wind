@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSession } from '../../session';
 import { ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,8 +20,16 @@ export default function Users() {
   const { me } = useSession();
   const [role, setRole] = useState<'all' | Role>('all');
   const [q, setQ] = useState('');
-  const path = `/admin/users?q=${encodeURIComponent(q.trim())}${role === 'all' ? '' : `&role=${role}`}`;
-  const { data, error, reload } = useApi<User[]>(path);
+  // The search waits for a pause in typing, and the rows already on screen stay until the new ones arrive (no spinner per key).
+  const [asked, setAsked] = useState('');
+  useEffect(() => { const t = setTimeout(() => setAsked(q.trim()), 300); return () => clearTimeout(t); }, [q]);
+  const path = `/admin/users?q=${encodeURIComponent(asked)}${role === 'all' ? '' : `&role=${role}`}`;
+  const fetched = useApi<User[]>(path);
+  const { error, reload } = fetched;
+  const [kept, setKept] = useState<User[] | null>(null);
+  if (fetched.data && fetched.data !== kept) setKept(fetched.data); // adjusted during render, not in an effect
+  else if (error && !fetched.data && kept) setKept(null); // revoked access or a failed search shows no rows from before
+  const data = fetched.data ?? (error ? null : kept);
   const [busy, setBusy] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
   const [actionError, setActionError] = useState('');
@@ -143,12 +151,12 @@ export default function Users() {
           </View>}
           {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ gap: 8 }}>
             {/* only drivers wait on approval (server needActive); on a customer it was the loudest button doing nothing */}
-            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy}
+            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${isolate(user.name)}`}
               onPress={() => confirm(fill(c.approvalConfirm, { name: user.name }), () => action(user, '/approve', user.captainApproval
-                ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel)} />}
+                ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel, false)} />}
             {openId === user.id && <><AdminActions>
-              <Button title={c.editUser} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
-              <Button title={user.status === 'blocked' ? c.unblock : c.block} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
+              <Button title={c.editUser} label={`${c.editUser}: ${isolate(user.name)}`} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
+              <Button title={user.status === 'blocked' ? c.unblock : c.block} label={`${user.status === 'blocked' ? c.unblock : c.block}: ${isolate(user.name)}`} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
                 onPress={() => user.status === 'blocked'
                   ? action(user, '', { status: !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt ? 'pending' : 'active' }, 'PATCH')
                   : confirm(fill(c.blockConfirm, { name: user.name }), () => action(user, '', { status: 'blocked' }, 'PATCH'), c.block, c.cancel)} />
@@ -157,14 +165,14 @@ export default function Users() {
               <Field label={c.name} value={editing.name} onChangeText={name => setEditing({ ...editing, name })} maxLength={60} disabled={busy !== null} />
               <Field label={c.email} value={editing.email} onChangeText={email => setEditing({ ...editing, email })} keyboardType="email-address" maxLength={254} disabled={busy !== null} />
               <Field label={c.phone} value={editing.phone} onChangeText={phone => setEditing({ ...editing, phone })} keyboardType="phone-pad" disabled={busy !== null} />
-              <Choices items={[{ key: 'customer', label: c.customer }, { key: 'driver', label: c.driver }]} value={editing.role} onChange={next => setEditing({ ...editing, role: next })} disabled={busy !== null} />
-              {editing.role === 'driver' && <View style={{ marginTop: 8 }}><Choices items={vehicles.map(key => ({ key, label: c[key] }))} value={editing.vehicle} onChange={vehicle => setEditing({ ...editing, vehicle })} disabled={busy !== null} /></View>}
+              <Choices label={`${c.customer} · ${c.driver}`} items={[{ key: 'customer', label: c.customer }, { key: 'driver', label: c.driver }]} value={editing.role} onChange={next => setEditing({ ...editing, role: next })} disabled={busy !== null} />
+              {editing.role === 'driver' && <View style={{ marginTop: 8 }}><Choices label={c.vehicle} items={vehicles.map(key => ({ key, label: c[key] }))} value={editing.vehicle} onChange={vehicle => setEditing({ ...editing, vehicle })} disabled={busy !== null} /></View>}
               {editing.role === 'driver' && editing.vehicle !== 'bicycle' && <Field label={c.plate} value={editing.plate} onChangeText={plate => setEditing({ ...editing, plate })} placeholder={c.plateHint} maxLength={12} disabled={busy !== null} />}
               <Row style={{ marginVertical: 10 }}>
                 <View style={{ flex: 1 }}><Button title={c.save} loading={busy === user.id} onPress={() => {
                   const save = () => action(user, '', { name: editing.name, email: editing.email || null, phone: editing.phone, role: editing.role, expectedRole: user.role, vehicle: editing.vehicle, plate: editing.plate.trim() || null }, 'PATCH');
                   // A role change moves the account to another app: name the person, phone and both roles first. Otherwise save as before.
-                  if (editing.role !== user.role) confirm(fill(c.userRoleChangeConfirm, { name: `${isolate(user.name)} · ${ltr(user.phone)}`, from: c[user.role], to: c[editing.role] }), save, c.save, c.cancel);
+                  if (editing.role !== user.role) confirm(fill(c.userRoleChangeConfirm, { name: `${isolate(user.name)} · ${ltr(user.phone)}`, from: c[user.role], to: c[editing.role] }), save, c.save, c.cancel, false);
                   else void save();
                 }} /></View>
                 <View style={{ flex: 1 }}><Button title={c.cancel} variant="ghost" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing(null)} /></View>
@@ -176,7 +184,7 @@ export default function Users() {
                     onPress={() => confirm(fill(c.resetConfirm, { name: user.name }), () => resetPassword(user), c.resetPassword, c.cancel)} />
                 </>}
             </Card>}
-            <Button title={c.deleteAccount} icon="trash-outline" variant="danger" size="sm" disabled={busy !== null} reason={c.wait_busy}
+            <Button title={c.deleteAccount} label={`${c.deleteAccount}: ${isolate(user.name)}`} icon="trash-outline" variant="danger" size="sm" disabled={busy !== null} reason={c.wait_busy}
               onPress={() => confirm(fill(c.deleteUserConfirm, { name: user.name }), () => action(user, '', undefined, 'DELETE'), c.deleteAccount, c.cancel)} />
             </>}
           </View>}

@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url), model = require('../src/model.ts
 const slots = []; let cursor = 0, calls = [], confirmCount = 0, complete;
 const react = {
   useRef(value) { return slots[cursor++] ??= { current: value }; },
+  useEffect() {}, // the debounced search effect has nothing to do in a single synchronous render
   useState(value) { const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value };
     return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
 };

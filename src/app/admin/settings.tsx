@@ -150,7 +150,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     const changes = keys.map(key => `${c[`set_${key}`]}: ${shown(key, before[key])} → ${shown(key, numbers[key])}`);
     const patch = Object.fromEntries(keys.map(key => [key, numbers[key]]));
     const expected = Object.fromEntries(keys.map(key => [key, before[key]]));
-    confirm(fill(c.settingsReview, { changes: changes.join('\n') }), () => void commit(patch, expected), c.save, c.cancel);
+    confirm(fill(c.settingsReview, { changes: changes.join('\n') }), () => void commit(patch, expected), c.save, c.cancel, false);
   }
 
   return <Screen>
@@ -227,7 +227,7 @@ function Promos() {
         <Field label={c.promoDays} keyboardType="number-pad" value={form.days} onChangeText={set('days')} maxLength={2} />
       </AdminFields>
       <Txt variant="label" style={{ marginBottom: 6 }}>{c.promoFirstOnly}</Txt>
-      <Choices items={[{ key: 'no', label: c.no }, { key: 'yes', label: c.yes }]} value={form.firstOrderOnly ? 'yes' : 'no'} onChange={k => setForm(f => ({ ...f, firstOrderOnly: k === 'yes' }))} />
+      <Choices label={c.promoFirstOnly} items={[{ key: 'no', label: c.no }, { key: 'yes', label: c.yes }]} value={form.firstOrderOnly ? 'yes' : 'no'} onChange={k => setForm(f => ({ ...f, firstOrderOnly: k === 'yes' }))} />
       <ErrorText>{error}</ErrorText>
       {!!message && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 8 }}>{message}</Txt></View>}
       <AdminActions><Button title={c.promoCreate} icon="add-circle-outline" variant="outline" loading={busy} disabled={!form.code.trim()} reason={c.promo_need_code} onPress={create} /></AdminActions>

@@ -137,8 +137,12 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
       setDraft(current => current === sent ? '' : current); // keep anything typed while it was sending
     }
   }
-  // A quick reply fills the box to check and adjust before sending; it never claims something on its own.
-  const quick = (text: string) => { setDraft(text); requestId.current = null; };
+  // A quick reply fills the box (or follows what is typed) to check and adjust before sending; it never claims something on its own.
+  const quick = (text: string) => {
+    const next = draft.trim() ? `${draft.trimEnd()} ${text}` : text;
+    if (next.length > 1000) return; // the box holds 1000: a quick reply that does not fit changes nothing, and neither does the retry id
+    setDraft(next); requestId.current = null;
+  };
   const toggleTag = (tag: Tag) => data && act('tags', `/admin/support/${id}/tags`,
     { tags: data.tags.includes(tag) ? data.tags.filter(t => t !== tag) : [...data.tags, tag] });
 

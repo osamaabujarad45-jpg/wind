@@ -56,11 +56,11 @@ export default function Approvals() {
   }
   const approveDriver = (u: User) => confirm(fill(c.approvalConfirm, { name: u.name }),
     () => void decide(`driver${u.id}`, `/admin/users/${u.id}/approve`, u.captainApproval
-      ? { expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision, expectedState: u.captainApproval.state } : {}), c.approve, c.cancel);
+      ? { expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision, expectedState: u.captainApproval.state } : {}), c.approve, c.cancel, false);
   // A-03, as on the Plans tab: the decision names who, which plan and how much before it is sent.
   const decidePlan = (s: Subscription, action: 'activate' | 'reject') => confirm(
     fill(action === 'activate' ? c.subActivateReview : c.subRejectReview, { n: s.userName ?? '', p: s.plan === 'plus' ? c.plusTitle : c.proTitle, a: money(s.price) }),
-    () => void decide(`plan${s.id}${action}`, `/admin/subscriptions/${s.id}`, { action }), action === 'activate' ? c.activate : c.reject, c.cancel);
+    () => void decide(`plan${s.id}${action}`, `/admin/subscriptions/${s.id}`, { action }), action === 'activate' ? c.activate : c.reject, c.cancel, action === 'reject');
 
   const total = waitingDrivers.length + waitingPlans.length + waitingShops.length + waitingPlaces.length;
   return <Screen onRefresh={reload} scrollRef={list}>

@@ -45,7 +45,7 @@ The owner authorizes automatic commits, normal pushes, pull requests, merges and
 
 ## Design — any screen, flow or on-screen text
 
-Before adding or changing a screen, flow, component, on-screen string, status, notification text or map overlay, and when reviewing such a change, read and follow [`.agents/skills/wind-design/SKILL.md`](.agents/skills/wind-design/SKILL.md). `node scripts/design-check.mjs` (also `tests/design-budget.test.mjs`) must pass: the budget for explanatory text only goes down.
+Before adding or changing a screen, flow, component, on-screen string, status, notification text or map overlay, and when reviewing such a change, read and follow [`.agents/skills/wind-design/SKILL.md`](.agents/skills/wind-design/SKILL.md). `node scripts/design-check.mjs` (also `tests/design-budget.test.mjs`) must pass: the budget for explanatory text only goes down. Start from [`DESIGN.md`](DESIGN.md) and [`docs/design/SYSTEM.md`](docs/design/SYSTEM.md), the canonical map of tokens, components and sources. `design/tokens.json` is generated from `src/theme.ts` by `node scripts/export-design-tokens.mjs`, and `node tests/design-tokens.test.mjs` must pass.
 
 ## Expo has changed — do not trust your training data
 
