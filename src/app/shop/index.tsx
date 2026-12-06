@@ -24,7 +24,7 @@ export default function ShopList() {
   const allMerchants = data?.merchants;
   const merchants = useMemo(() => filterMerchants(allMerchants ?? [], category, query), [allMerchants, category, query]);
   if (!data) return <Screen><Header title={c.shop} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
-  const today = (m: Merchant) => todayHours(m, c, listSep(language));
+  const today = (m: Merchant, spoken = false) => todayHours(m, c, listSep(language), spoken);
   const categories = shopCategories.filter(value => category === value || data.merchants.some(merchant => merchant.category === value));
   const town = isCity(data.town) ? city(data.town) : null;
   const footer = cart ? <Button title={fill(c.shopViewCart, { shop: isolate(cart.merchantName), total: money(cartGoods(cart) / 100) })} label={fill(c.shopViewCart, { shop: cart.merchantName, total: money(cartGoods(cart) / 100) })} icon="basket-outline"
@@ -50,7 +50,7 @@ export default function ShopList() {
     {!merchants.length && <Empty icon="storefront-outline" title={c.shopNone} body={category === 'all' && !query.trim() ? c.shopNoneBody : undefined} />}
     {merchants.map(m => <Press key={m.id} onPress={() => router.push({ pathname: '/shop/[id]', params: { id: String(m.id), destinationOrder } })}
       style={{ paddingVertical: 16, borderTopWidth: 1, borderTopColor: palette.line, gap: 6 }}
-      accessibilityLabel={[m.name, c[`shopCat_${m.category}`], m.open ? c.shopOpen : c.shopClosed, isCity(m.city) && city(m.city)[language], today(m),
+      accessibilityLabel={[m.name, c[`shopCat_${m.category}`], m.open ? c.shopOpen : c.shopClosed, isCity(m.city) && city(m.city)[language], today(m, true),
         fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) }), fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) }),
         fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join(listSep(language))}>
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>

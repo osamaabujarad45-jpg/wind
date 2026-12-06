@@ -34,7 +34,8 @@ export default function AdminPlaces() {
       {suggestions.map(item => <Card key={item.id}>
         <Txt variant="title">{isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}</Txt>
         {/* The moderator checks the spot on a real map, not only the numbers. */}
-        <Button title={`${isolate(city(item.city)[language])} · ${ltr(`${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`)}`} size="sm" variant="ghost" icon="map-outline"
+        <Button title={`${isolate(city(item.city)[language])} · ${ltr(`${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`)}`}
+          label={`${city(item.city)[language]} · ${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`} size="sm" variant="ghost" icon="map-outline"
           onPress={() => openLink(`https://www.openstreetmap.org/?mlat=${item.latitude}&mlon=${item.longitude}#map=18/${item.latitude}/${item.longitude}`)} />
         {!!item.nameEn && language === 'ar' && <Txt variant="caption">{isolate(item.nameEn)}</Txt>}
         {!!item.note && <Txt variant="caption">{isolate(item.note)}</Txt>}

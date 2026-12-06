@@ -88,6 +88,7 @@ export default function Help() {
     {!orderRef && currentLatest && <ListGroup bare>
       <ListRow icon="receipt-outline" label={c.helpLastOrder} below
         value={`${c[currentLatest.service]} · ${ltr(orderCode(currentLatest.id))} · ${date(currentLatest.createdAt)}`}
+        spokenValue={`${c[currentLatest.service]} · ${orderCode(currentLatest.id)} · ${date(currentLatest.createdAt)}`}
         onPress={() => { if (canReadOrders && (me.user.role === 'customer' || me.user.role === 'driver')) setPickedOrder({ sessionRev, userId: me.user.id, role: me.user.role, code: orderCode(currentLatest.id) }); }} />
     </ListGroup>}
 

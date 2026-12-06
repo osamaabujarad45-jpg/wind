@@ -556,7 +556,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     }} />
 
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
-      <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote && isolate(order.pickupNote)} toNote={order.dropoffNote && isolate(order.dropoffNote)} ride={order.service === 'ride'} />
+      <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
       {activeStatuses.includes(order.status) && (!live || order.assignedAt || order.pickedUpAt) && <View style={styles.divider}>
         {!live && <View style={[styles.progress, { flexDirection: row }]} accessibilityRole="progressbar" accessibilityLabel={c.tripProgress}
           accessibilityValue={{ min: 0, max: steps.length, now: step + 1 }}>

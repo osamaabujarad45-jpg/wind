@@ -910,7 +910,7 @@ function BookForm() {
         {showCash && <View style={styles.cashTerms}>
           <Txt variant="label">{c.bookingCashTerms}</Txt>
           <Txt variant="caption">{c.noChangeBook}</Txt>
-          <RouteLine from={isolate(pickupTitle)} to={isolate(dropoffTitle)} ride={service === 'ride'} />
+          <RouteLine from={pickupTitle} to={dropoffTitle} ride={service === 'ride'} />
           <Txt variant="label">{[c[service], scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })].join(' · ')}</Txt>
           {declaredScope && <Txt variant="caption">{fill(c.freightWindow, { from: time(declaredScope.loadingAfter), to: time(declaredScope.loadingBefore) })}</Txt>}
         </View>}

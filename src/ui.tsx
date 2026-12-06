@@ -14,7 +14,7 @@ import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
 import { ApiError, errorCode } from './api';
 import { useSession } from './session';
-import { ltr, type OrderStatus } from './model';
+import { isolate, ltr, type OrderStatus } from './model';
 import { face, journeyState, palettes, radius, sizes, space, type JourneyState, type StateLook } from './theme';
 import { themedStyles, themeKits, useTheme } from './theme-context';
 // Room for a final ر or ز (tailRoom) is an Android layout fix: web and iOS draw labels exactly as written.
@@ -379,10 +379,11 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
 }
 
 /** A labelled checkbox: the whole row is the target, and a refusal reason sits under it in the error colour. */
-export function Check({ checked, onChange, label, disabled, error }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; error?: string }) {
+/** `spoken` replaces the label for a screen reader when the visible label carries direction marks (isolate). */
+export function Check({ checked, onChange, label, spoken, disabled, error }: { checked: boolean; onChange: (v: boolean) => void; label: string; spoken?: string; disabled?: boolean; error?: string }) {
   const { palette } = useTheme();
   return <View>
-    <Press accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} disabled={disabled}
+    <Press accessibilityRole="checkbox" accessibilityLabel={spoken ?? label} accessibilityState={{ checked }} disabled={disabled}
       onPress={() => onChange(!checked)} style={{ minHeight: size.control, justifyContent: 'center' }}>
       <Row gap={8}>
         <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22} color={error ? palette.error : checked ? palette.olive : palette.secondary} />
@@ -420,7 +421,7 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
         <Animated.View style={underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
           : [choiceMotion.choice, on && choiceMotion.choiceOn]}>
-          <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{tailRoom(item.label, inkFit)}</Text>
+          <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{isolate(tailRoom(item.label, inkFit))}</Text>
         </Animated.View>
       </Pressable>;
     })}
@@ -486,7 +487,7 @@ export function FilterChips<K extends string>({ items, value, onChange, disabled
     {items.map(item => <Pressable key={item.key} accessibilityRole="radio" accessibilityState={{ checked: item.key === value, disabled: !!disabled }} accessibilityLabel={item.label} aria-checked={item.key === value}
       onLayout={e => { if (item.key === value) setBox({ key: item.key, layout: e.nativeEvent.layout }); }}
       onPress={() => onChange(item.key)} disabled={disabled} style={[styles.chip, item.key === value && styles.chipOn, disabled && { opacity: 0.5 }]}>
-      <Text maxFontSizeMultiplier={maxScale} style={[styles.chipText, item.key === value && { color: palette.onFill }]}>{tailRoom(item.label, inkFit)}</Text>
+      <Text maxFontSizeMultiplier={maxScale} style={[styles.chipText, item.key === value && { color: palette.onFill }]}>{isolate(tailRoom(item.label, inkFit))}</Text>
     </Pressable>)}
   </Rail></View>;
 }
@@ -626,8 +627,9 @@ export function ListGroup({ children, bare }: { children: React.ReactNode; bare?
   </View>;
 }
 
-export function ListRow({ icon, label, value, onPress, danger, action, below, expanded, multiline }: {
-  icon: IconName; label: string; value?: string; onPress: () => void; tone?: keyof typeof tones; danger?: boolean;
+export function ListRow({ icon, label, spoken, value, spokenValue, onPress, danger, action, below, expanded, multiline }: {
+  // spoken / spokenValue: the same words as label / value without direction marks, for a screen reader
+  icon: IconName; label: string; spoken?: string; value?: string; spokenValue?: string; onPress: () => void; tone?: keyof typeof tones; danger?: boolean;
   action?: boolean; // does something here (sign out) instead of opening a page: no chevron
   below?: boolean; // the value is a state line ("Current · Online · Open orders: 3"): it sits under the label
   expanded?: boolean; // the row opens and closes something under the list
@@ -638,7 +640,7 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
   const { row, rtl, align, language } = useCopy();
   const { fontScale } = useWindowDimensions();
   const stacked = !!value && (!!below || fontScale > wrapAbove);
-  return <Press accessibilityLabel={value ? `${label}: ${value}` : label} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
+  return <Press accessibilityLabel={value ? `${spoken ?? label}: ${spokenValue ?? value}` : spoken ?? label} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
     <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
