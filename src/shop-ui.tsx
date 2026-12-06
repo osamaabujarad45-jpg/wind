@@ -400,7 +400,7 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
       {/* DLV-13: past the shop's minutes, support removes the line at fault (DLV-06 re-runs) or cancels above. */}
       {s.handoverOverdue && <>
         <Txt variant="label">{c.adminShopHandoverOverdue}</Txt>
-        <Choices label={c.adminShopRemoveLine} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: isolate(lineName(l, language)) }))} />
+        <Choices label={c.adminShopRemoveLine} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
         <Button title={c.adminShopRemoveLine} size="sm" variant="outline" disabled={!line || !noteOk} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'remove'}
           onPress={() => act('remove', `/admin/orders/${order.id}/shop/lines/${line}/remove`, { exceptionAt: s.handoverExceptionAt, note: note.trim() })} />
       </>}
@@ -412,7 +412,7 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
         <Button title={c.adminShopRecordFault} size="sm" disabled={!noteOk} loading={busy === 'fault'} onPress={() => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() })} />
       </>}
       {s.fault && s.fault !== 'merchant' && order.status !== 'completed' && <>
-        <Choices label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: isolate(lineName(l, language)) }))} />
+        <Choices label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
         <Button title={c.adminShopUnsellable} size="sm" variant="outline" disabled={!noteOk || !line} loading={busy === 'unsellable'}
           onPress={() => act('unsellable', `/admin/orders/${order.id}/shop/unsellable`, { lineId: Number(line), note: note.trim() })} />
       </>}

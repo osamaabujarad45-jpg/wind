@@ -159,7 +159,7 @@ export default function Users() {
               <Button title={user.status === 'blocked' ? c.unblock : c.block} label={`${user.status === 'blocked' ? c.unblock : c.block}: ${isolate(user.name)}`} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
                 onPress={() => user.status === 'blocked'
                   ? action(user, '', { status: !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt ? 'pending' : 'active' }, 'PATCH')
-                  : confirm(fill(c.blockConfirm, { name: user.name }), () => action(user, '', { status: 'blocked' }, 'PATCH'), c.block, c.cancel)} />
+                  : confirm(fill(c.blockConfirm, { name: isolate(user.name) }), () => action(user, '', { status: 'blocked' }, 'PATCH'), c.block, c.cancel)} />
             </AdminActions>
             {editing?.id === user.id && <Card style={{ marginBottom: 0 }}>
               <Field label={c.name} value={editing.name} onChangeText={name => setEditing({ ...editing, name })} maxLength={60} disabled={busy !== null} />
