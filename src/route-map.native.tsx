@@ -11,6 +11,7 @@ import { mapReadyMs } from './runtime-config';
 import { fill, maxScale, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { face, palettes } from './theme';
+import { aloud } from './model';
 // Google draws its map in the day style whatever the app theme, so what is drawn on the map keeps the Day colours.
 const onMap = palettes.day;
 
@@ -99,7 +100,7 @@ function AppleRouteMap(props: RouteMapProps) {
       const { width, height } = event.nativeEvent.layout;
       setLayout(width > 0 && height > 0 ? [width, height].join('x') : '');
     }} ref={view} style={StyleSheet.absoluteFill} initialRegion={region} pitchEnabled={false} rotateEnabled={false}
-    accessibilityLabel={`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}${driver ? ` · ${driverTitle ?? ''}` : ''}`}
+    accessibilityLabel={aloud(`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}${driver ? ` · ${driverTitle ?? ''}` : ''}`)}
     onMapReady={() => setReady(true)} onTouchStart={() => setMoved(true)} onPanDrag={() => setMoved(true)}>
     {/* Lines follow roads only (OSRM geometry); never a straight pickup→dropoff line. */}
     {props.road && <Polyline coordinates={props.road.map(([longitude, latitude]) => ({ latitude, longitude }))} strokeColor={onMap.forest} strokeWidth={4} />}

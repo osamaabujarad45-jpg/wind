@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey } from '../customer-location';
 import { HERE_PICKUP_MS, pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, CLOSED_MINUTES, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service } from '../model';
+import { city, CLOSED_MINUTES, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -128,7 +128,7 @@ function BookForm() {
   const fixMarked = useRef(false); // the banner is the fix-marked one, whatever the language
   const [swapNotice, setSwapNotice] = useState('');
   const [locationError, setLocationError] = useState('');
-  useEffect(() => { if (locationError && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(locationError); }, [locationError]);
+  useEffect(() => { if (locationError && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(locationError)); }, [locationError]);
   const locationRequest = useRef<AbortController | null>(null);
   useEffect(() => () => locationRequest.current?.abort(), []);
   const [pending, setPending] = useState<PendingBooking | null>(null);
@@ -247,7 +247,7 @@ function BookForm() {
   const preview = osrmPreview.data && canShowOnRenderer(routeProvider(osrmPreview.data.provider), 'maplibre') ? osrmPreview.data : undefined;
   // The pin goes with the landmark when there is one (research #6), so the place reopens exactly where it was.
   const savePlace = (label: SavedPlace['label'], placeCity: CityId, note: string, point: Point | null, pinOnly = false) => api<Places>('/me/places', { label, city: placeCity, note: note.trim(), ...(point && { point }) })
-    .then(next => { setPlaces(next); haptic.success(); AccessibilityInfo.announceForAccessibility(pinOnly ? c.pinSaved : c.placeSaved); }).catch(e => setError(err(e)));
+    .then(next => { setPlaces(next); haptic.success(); AccessibilityInfo.announceForAccessibility(aloud(pinOnly ? c.pinSaved : c.placeSaved)); }).catch(e => setError(err(e)));
 
   // Cached per ~11 m cell and language (src/reverse-place.ts); a request the customer dragged away from is aborted.
   const describe = (point: Point, signal?: AbortSignal) => reversePlace(point, language, signal);
@@ -574,7 +574,7 @@ function BookForm() {
       const r = await api<{ code: string; discount: number }>('/promos/check', { code, price });
       if (!current()) return;
       setPromo({ ...r, price }); setPromoInput(''); haptic.success();
-      AccessibilityInfo.announceForAccessibility(fill(c.promoApplied, { code: r.code, d: money(r.discount) }));
+      AccessibilityInfo.announceForAccessibility(aloud(fill(c.promoApplied, { code: r.code, d: money(r.discount) })));
     } catch (e) { if (current()) { haptic.error(); setPromo(null); setPromoError(err(e)); } } finally { if (alive.current) setChecking(false); }
   }
 
@@ -771,7 +771,7 @@ function BookForm() {
         labels={step === 'trip' && routeChosen ? { pickup: pickupTitle, dropoff: dropoffTitle } : null}
         eta={step === 'trip' && routeChosen ? eta : null}
         label={step === 'pin' ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinSheetHint}` : routeChosen
-          ? [`${c.routeOnMap}: ${fill(c.routeFromTo, { from: isolate(pickupTitle), to: isolate(dropoffTitle) })}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
+          ? [`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
         onMoving={() => { setPinMoving(true); setPinLabel(null); }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { pinPointRef.current = point; setPinPoint(point); setPinMoving(false); }}
         onZoom={zoom => setPinZoom(Math.max(8, Math.min(18, zoom)))}
@@ -782,7 +782,7 @@ function BookForm() {
       <View style={[styles.topCard, shadow, { flexDirection: row }]}>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} tone="muted" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <View style={{ flex: 1 }}>
-          <RouteLine from={isolate(pickupTitle || c.whereFrom)} to={isolate(dropoffTitle || c.whereTo)} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
+          <RouteLine from={pickupTitle || c.whereFrom} to={dropoffTitle || c.whereTo} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
         </View>
         <IconButton icon="swap-vertical" label={c.swap} tone="muted" disabled={locked} onPress={swapStops} />
       </View>
@@ -796,8 +796,8 @@ function BookForm() {
             <View style={pinFor === 'pickup' ? styles.pinSwatchPickup : styles.pinSwatchDropoff} />
             <ScrollView style={{ flex: 1, height: Math.round(PIN_ADDRESS * pinScale) }} keyboardShouldPersistTaps="handled">
               <View accessible accessibilityLiveRegion="polite" style={[styles.pinAddress, { minHeight: Math.round(PIN_ADDRESS * pinScale) }]}
-                accessibilityLabel={mapFailed ? (pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle) : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
-                  : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. ')}>
+                accessibilityLabel={aloud(mapFailed ? (pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle) : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
+                  : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. '))}>
                 {mapFailed ? <Txt variant="label" header numberOfLines={1}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
                   : locating || pinMoving || !mapReady ? <>
                     <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
@@ -910,7 +910,7 @@ function BookForm() {
         {showCash && <View style={styles.cashTerms}>
           <Txt variant="label">{c.bookingCashTerms}</Txt>
           <Txt variant="caption">{c.noChangeBook}</Txt>
-          <RouteLine from={isolate(pickupTitle)} to={isolate(dropoffTitle)} ride={service === 'ride'} />
+          <RouteLine from={pickupTitle} to={dropoffTitle} ride={service === 'ride'} />
           <Txt variant="label">{[c[service], scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })].join(' · ')}</Txt>
           {declaredScope && <Txt variant="caption">{fill(c.freightWindow, { from: time(declaredScope.loadingAfter), to: time(declaredScope.loadingBefore) })}</Txt>}
         </View>}
@@ -1040,7 +1040,7 @@ function BookForm() {
             <View style={{ flex: 1 }}>
               <Txt variant="label">{pending ? fill(c.promoApplied, { code: isolate(applied.code), d: money(applied.discount) }) : c.promoCode}</Txt>
             </View>
-            {!pending && <IconButton icon="close" tone="muted" label={c.promoRemove} disabled={locked} onPress={() => { haptic.tap(); setPromo(null); AccessibilityInfo.announceForAccessibility(fill(c.promoRemoved, { p: money(price) })); }} />}
+            {!pending && <IconButton icon="close" tone="muted" label={c.promoRemove} disabled={locked} onPress={() => { haptic.tap(); setPromo(null); AccessibilityInfo.announceForAccessibility(aloud(fill(c.promoRemoved, { p: money(price) }))); }} />}
           </Row>
           : promo && !pending ? <Row gap={8}>
             <Txt variant="caption" style={{ flex: 1 }}>{c.promoRecheck}</Txt>
@@ -1080,7 +1080,7 @@ const placeIcons = { home: 'home-outline', work: 'briefcase-outline', other: 'st
 /** One line of the price breakdown: label at the reading start, the amount left to right at the end. */
 function PriceLine({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   const { row } = useCopy();
-  return <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flexDirection: row, justifyContent: 'space-between', gap: 12 }}>
+  return <View accessible accessibilityLabel={aloud(`${label}: ${value}`)} style={{ flexDirection: row, justifyContent: 'space-between', gap: 12 }}>
     <Txt variant={strong ? 'label' : 'body'} style={{ flexShrink: 1 }}>{label}</Txt>
     <Txt variant={strong ? 'label' : 'body'} style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{value}</Txt>
   </View>;

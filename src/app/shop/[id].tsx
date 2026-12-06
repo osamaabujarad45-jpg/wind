@@ -3,7 +3,7 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
-import { isolate, type Merchant, type MerchantItem } from '../../model';
+import { isolate, listSep, type Merchant, type MerchantItem } from '../../model';
 import { filterCatalogueItems } from '../../merchant-catalogue';
 import { useSession } from '../../session';
 import { cartGoods, clearCart, otherShop, qtyOf, setQuantity, useCart } from '../../shop-cart';
@@ -100,7 +100,7 @@ export default function ShopStore() {
   const m = data.merchant;
   const mine = cart?.merchantId === m.id ? cart : null;
   const total = money(cartGoods(mine) / 100);
-  const hours = todayHours(m, c);
+  const hours = todayHours(m, c, listSep(language));
   const footer = mine ? <Button title={c.shopCart} trailing={total} label={fill(c.shopViewCart, { shop: m.name, total })} icon="basket-outline"
     onPress={() => router.push({ pathname: '/shop/cart', params: { destinationOrder } })} /> : undefined;
   return <Screen onRefresh={reload} footer={footer}>
@@ -122,7 +122,7 @@ export default function ShopStore() {
     </View>}
     {allSections.length >= 2 && <View style={{ marginBottom: 12 }}>
       <FilterChips label={c.merchantSection} value={activeSection} onChange={setSectionFilter}
-        items={[{ key: '', label: c.all }, ...allSections.map(s => ({ key: s, label: isolate(s) }))]} />
+        items={[{ key: '', label: c.all }, ...allSections.map(s => ({ key: s, label: s }))]} />
     </View>}
     {!groupedSections.length && <Empty icon={data.items.length ? 'search-outline' : 'basket-outline'} title={c.shopNoItems} />}
     {groupedSections.map(({ section, items }) => <View key={section} style={{ marginBottom: 20 }}>

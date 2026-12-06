@@ -76,7 +76,7 @@ Done when you can name the reason for every sentence left on screen, in Arabic a
 
 ## 4. Arabic first
 
-Compose in Arabic, then check English. Mirror layout and directional icons. Keep numbers, codes, plates and phones left to right. Wrap user-written text (names, landmarks) with `isolate()` from `src/model.ts`; give it `dir="auto"` in web-only HTML.
+Compose in Arabic, then check English. Mirror layout and directional icons. Keep numbers, codes, plates and phones left to right. Wrap user-written text (names, landmarks) with `isolate()` from `src/model.ts`; give it `dir="auto"` in web-only HTML. A screen reader must never hear those marks: shared components pass every label through `aloud()` (`src/model.ts`), so hand them the visible text; a label or hint set directly on a React Native primitive, an alert or live `Text`, and an announcement go through `aloud()` themselves, and a `Txt` with marked text and no label speaks it through `aloud()` (`tests/design-rtl-motion.test.mjs` checks).
 
 Judge word order and truncation only from a render with the two strings in different colours. Reading Arabic order from a screenshot by eye gives false results.
 

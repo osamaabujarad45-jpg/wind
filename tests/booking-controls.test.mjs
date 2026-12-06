@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { face, radius, sizes, space } from '../src/theme.ts';
+import { aloud } from '../src/model.ts';
 
 // Booking's shared controls: a real 48dp tap target on every control, a nameable choice group,
 // and a route spine that names each end in the reader's own language.
@@ -84,10 +85,10 @@ for (const [name, source] of [['IconButton', iconButton], ['Choices', choices], 
 // ---------- the choice group can be named ----------
 assert.match(choices, /label\?: string/, 'a choice group takes an optional name');
 assert.match(choices, /accessibilityRole="radiogroup"/);
-assert.match(choices, /accessibilityLabel=\{label\}/, 'the name reaches the screen reader as the group name');
+assert.match(choices, /accessibilityLabel=\{aloud\(label\)\}/, 'the name reaches the screen reader as the group name');
 for (const label of ['size', 'loadingHelp', 'whenTitle']) assert.match(book, new RegExp(`<Choices label=\\{c\\.${label}\\}`), `Booking names the ${label} group`);
 assert.match(chips, /label\?: string/, 'chip groups accept a translated name');
-assert.match(chips, /accessibilityRole="radiogroup" accessibilityLabel=\{label\}/);
+assert.match(chips, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(label\)\}/);
 const picker = between(parts, 'export function SlotPicker', 'export function ServiceIcon');
 for (const label of ['scheduleDay', 'scheduleTime']) assert.match(picker, new RegExp(`<FilterChips label=\\{c\\.${label}\\}`));
 assert.match(choices, /accessibilityState=\{\{ checked: on, disabled: off \}\}/, 'a choice reports its selected and disabled state, per option too');
@@ -102,7 +103,7 @@ assert.match(ui, /accessibilityState=\{\{ busy: !!loading \}\}/, 'a busy button 
 // The wrapper forwards state to native Pressable through RN's supported ARIA aliases.
 const pressSource = between(ui, 'export function Press(', 'export function Button(');
 const compiled = ts.transpileModule(pressSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-const context = { exports: {}, useState: () => [false, () => {}], useTheme: () => ({ palette: { blue: '#2F5E8C' } }), keyboardFocus: false, focusRing: () => ({}), useReducedMotion: () => false, Pressable: 'Pressable', Animated: { View: 'Animated.View' }, motion: {},
+const context = { exports: {}, aloud, useState: () => [false, () => {}], useTheme: () => ({ colors: { focus: '#1D5FA8' } }), keyboardFocus: false, focusRing: () => ({}), useReducedMotion: () => false, Pressable: 'Pressable', Animated: { View: 'Animated.View' }, motion: {},
   Platform: { OS: 'ios' }, require: id => { assert.equal(id, 'react/jsx-runtime'); return { jsx: (type, props) => ({ type, props }) }; } };
 runInNewContext(compiled, context);
 for (const active of [false, true]) {
@@ -147,7 +148,7 @@ for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'schedule
   assert.ok(!search.includes('c.sharedLocationOutside'), 'the row uses a short tag, not the shared-link sentence, so the screen keeps its text budget');
   assert.match(search, /searchPlaces\(term, savedStops\)/, 'typing never offers an outside saved stop either');
   // Not a live button, and not a dimmed disabled one either: plain text in the AA secondary ink, with no button role.
-  assert.match(search, /\{onPress \? <Press [^\n]*onPress=\{onPress\}[^\n]*\n\s*: <View accessible accessibilityLabel=\{label\}/, 'a row without onPress is not a button');
+  assert.match(search, /\{onPress \? <Press [^\n]*onPress=\{onPress\}[^\n]*\n\s*: <View accessible accessibilityLabel=\{aloud\(label\)\}/, 'a row without onPress is not a button');
   assert.doesNotMatch(search, /disabled=\{!onPress\}/, 'no 50% washed disabled row');
   assert.match(search, /!savedStops\.length && !recentStops\.length && serviceCities\.map/, 'towns still show when only outside stops are saved');
 }

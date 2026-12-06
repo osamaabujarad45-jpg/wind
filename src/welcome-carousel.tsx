@@ -11,6 +11,7 @@ import { InstallLink } from './install-link';
 import { useSession } from './session';
 import { Button, fill, haptic, Logo, Press, Row, Txt, useCopy, type IconName } from './ui';
 import { themedStyles, useTheme } from './theme-context';
+import { aloud } from './model';
 
 export type TourSlide = 'ride' | 'parcel' | 'shop' | 'cash';
 const slideCopy: Record<TourSlide, { title: CopyKey; body: CopyKey }> = {
@@ -96,7 +97,7 @@ export function WelcomeCarousel({ mode, onDone }: { mode: 'onboarding' | 'replay
       </ScrollView>
     </View>
     <View style={styles.footer}>
-      <View accessible accessibilityRole="text" accessibilityLabel={fill(c.tourSlideOf, { n: index + 1, total: slides.length })} style={[styles.dots, { flexDirection: rtl ? 'row-reverse' : 'row' }]}>
+      <View accessible accessibilityRole="text" accessibilityLabel={aloud(fill(c.tourSlideOf, { n: index + 1, total: slides.length }))} style={[styles.dots, { flexDirection: rtl ? 'row-reverse' : 'row' }]}>
         {slides.map((key, i) => <View key={key} style={[styles.dot, i === index && styles.dotOn]} />)}
       </View>
       <Row gap={8}>

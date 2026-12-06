@@ -13,6 +13,7 @@ import { fill, maxScale, useCopy } from './ui';
 import { loadGoogleMaps } from './google-maps-loader';
 import { themedStyles, useTheme } from './theme-context';
 import { face, palettes } from './theme';
+import { aloud } from './model';
 // Google draws its map in the day style whatever the app theme, so what is drawn on the map keeps the Day colours.
 const onMap = palettes.day;
 
@@ -338,7 +339,7 @@ export default function RouteMap(props: RouteMapProps) {
       <RoutePreview {...props} plain />
     </View>}
     <View ref={host} style={StyleSheet.absoluteFill} accessible accessibilityRole="image"
-      accessibilityLabel={`${c.routeOnMap}: ${fill(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} />
+      accessibilityLabel={aloud(`${c.routeOnMap}: ${fill(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`)} />
     {failed && <View style={[StyleSheet.absoluteFill, styles.failure]}>
       <View style={StyleSheet.absoluteFill}><RoutePreview {...props} onRetry={props.fill ? retry : undefined} /></View>
       {!props.fill && <Pressable onPress={retry} accessibilityRole="button" accessibilityLabel={c.retry} style={[styles.retry, { transform: [

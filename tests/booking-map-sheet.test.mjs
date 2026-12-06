@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { themeModules } from './theme-mock.mjs';
+import { aloud } from '../src/model.ts';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -58,6 +59,7 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }) {
     './map-host-state': { currentMapHost: () => null }, // no persistent host: the screen boots its own page
     'expo-router': { useIsFocused: () => true },
     './route-preview': { default: 'RoutePreview' },
+    './model': { aloud },
   };
   const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;

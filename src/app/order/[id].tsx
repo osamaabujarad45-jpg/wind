@@ -12,7 +12,7 @@ import { localAlert, useChange, useNewIds } from '../../local-alert';
 import { storage } from '../../storage';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason } from '../../model';
+import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
@@ -556,7 +556,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     }} />
 
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
-      <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote && isolate(order.pickupNote)} toNote={order.dropoffNote && isolate(order.dropoffNote)} ride={order.service === 'ride'} />
+      <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
       {activeStatuses.includes(order.status) && (!live || order.assignedAt || order.pickedUpAt) && <View style={styles.divider}>
         {!live && <View style={[styles.progress, { flexDirection: row }]} accessibilityRole="progressbar" accessibilityLabel={c.tripProgress}
           accessibilityValue={{ min: 0, max: steps.length, now: step + 1 }}>
@@ -1045,7 +1045,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
         {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.olivePale : palette.muted }]}
-          accessible accessibilityLabel={`${m.mine ? c.you : c[m.role]}: ${m.body}, ${stamp(m.createdAt)}`}>
+          accessible accessibilityLabel={aloud(`${m.mine ? c.you : c[m.role]}: ${m.body}, ${stamp(m.createdAt)}`)}>
           {!m.mine && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
           <Txt>{isolate(m.body)}</Txt>
           <Txt variant="micro" style={styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
@@ -1112,7 +1112,7 @@ function NextStop({ label, place, note, dropoff, onNavigate }: { label: string; 
   const styles = useStyles();
   return <Row gap={10} style={styles.infoRow}>
     <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />
-    <View accessible accessibilityLabel={[label, place, note].filter(Boolean).join(', ')} style={{ flex: 1 }}>
+    <View accessible accessibilityLabel={aloud([label, place, note].filter(Boolean).join(', '))} style={{ flex: 1 }}>
       <Txt variant="caption">{label}</Txt>
       <Txt variant="h2">{place}</Txt>
       {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
@@ -1142,7 +1142,7 @@ function Person({ title, name, sub, plate, phone, approved, onChat }: { title?: 
     </View>
     {(onChat || phone) && <Row gap={8}>
       {onChat && <IconButton icon="chatbubble-ellipses-outline" label={c.messages} tone="muted" onPress={onChat} />}
-      {phone && <IconButton icon="call" label={`${c.call} ${isolate(name)}`} onPress={() => openLink(`tel:${phone}`)} />}
+      {phone && <IconButton icon="call" label={`${c.call} ${name}`} onPress={() => openLink(`tel:${phone}`)} />}
     </Row>}
   </Row>;
 }
@@ -1190,7 +1190,7 @@ function IconStar({ n, label, on, disabled, onPress }: { n: number; label: strin
   const { palette } = useTheme();
   const { c } = useCopy();
   // A rating is sent once and cannot be changed: ask before it goes.
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${n}/5`} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.send, c.no, false)} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${n}/5`)} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.send, c.no, false)} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
     <Ionicons name={on ? 'star' : 'star-outline'} size={28} color={palette.forest} /> {/* a rating, not an attention state */}
   </Pressable>;
 }
@@ -1202,7 +1202,7 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
   // P-OnTheWay (G5): one row. The digits come first in reading order (a screen reader says the code before the
   // instruction) but sit at the row's end, after the label and its one-line hint; at large text they wrap above the words.
   return <View style={[styles.code, { flexDirection: rtl ? 'row' : 'row-reverse' }]}>
-    {selectable ? <Text selectable maxFontSizeMultiplier={maxScale} accessibilityLabel={spoken}
+    {selectable ? <Text selectable maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(spoken)}
       style={[styles.digitText, { letterSpacing: 5, writingDirection: 'ltr' }]}>{digits}</Text>
       : <CodeCells code={digits} label={label} />}
     <View style={styles.codeText}>

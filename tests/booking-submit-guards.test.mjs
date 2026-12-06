@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { newBooking, orderRequest, pendingKey, readBooking } from '../src/booking.ts';
-import { isValidPhone } from '../src/model.ts';
+import { aloud, isValidPhone } from '../src/model.ts';
 
 // Reproduction for the booking submit/promo guards (pilot 22526cc, src/app/book.tsx).
 // Completing the contact field now returns to fare review. The promo keyboard still calls applyPromo
@@ -69,7 +69,7 @@ function harness(overrides = {}) {
     router: { replace: url => { calls.navigations.push(url); } },
     refresh: async () => {}, requote: () => {},
     haptic: { error() {}, success() {}, tap() {} },
-    Platform: { OS: 'web' }, AccessibilityInfo: { announceForAccessibility() {} },
+    Platform: { OS: 'web' }, AccessibilityInfo: { announceForAccessibility() {} }, aloud,
     fill: template => template, money: value => `${value}NIS`, err: e => (typeof e === 'string' ? e : e?.message ?? String(e)),
     c: new Proxy({}, { get: (_t, key) => String(key) }),
     setError: () => {}, setField: () => {}, setPriority: () => {}, setStep: () => {}, setSlot: () => {}, setSheetOpen: () => {}, setInvalid: () => {},

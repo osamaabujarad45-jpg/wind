@@ -8,13 +8,13 @@ import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, use
 import { api, useApi } from '../../api';
 import { newRequestId } from '../../booking';
 import { useOnce } from '../../use-once';
-import { city, isolate, licenceExpiryFromText, ltr, minorFromText, orderCode, type Merchant, type Order } from '../../model';
+import { city, isolate, licenceExpiryFromText, listSep, ltr, minorFromText, orderCode, type Merchant, type Order } from '../../model';
 import { Button, confirm, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
 
 type AdminMerchant = Merchant & { balanceAgorot: number; payableAgorot: number };
 
 export default function AdminMerchants() {
-  const { c } = useCopy();
+  const { c, language } = useCopy();
   const { data, error, reload } = useApi<{ merchants: AdminMerchant[] }>('/admin/merchants', 30_000);
   // DLV-12, DLV-13, DLV-22: the server's attention list (no captain, handover problem, locked pickup code, fault missing after two days).
   const attention = useApi<{ orders: Order[] }>('/admin/shop/attention', 30_000);
@@ -25,7 +25,7 @@ export default function AdminMerchants() {
     <Header title={c.adminShops} />
     {!!attention.data?.orders.length && <>
       <Section title={c.adminShopAttention} />
-      {attention.data.orders.map(o => <Press key={o.id} onPress={() => router.push(`/order/${o.id}`)} accessibilityLabel={[orderCode(o.id), o.shop?.merchantName, why(o)].filter(Boolean).join('، ')}>
+      {attention.data.orders.map(o => <Press key={o.id} onPress={() => router.push(`/order/${o.id}`)} accessibilityLabel={[orderCode(o.id), o.shop?.merchantName, why(o)].filter(Boolean).join(listSep(language))}>
         <AdminLine>
           <Row gap={8} style={{ flexWrap: 'wrap' }}>
             <Txt variant="label">{ltr(orderCode(o.id))}</Txt>

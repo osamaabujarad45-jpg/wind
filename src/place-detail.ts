@@ -336,8 +336,8 @@ export function placeOpenLabel(hours: string | undefined, language: 'ar' | 'en',
   return `${dir}${text}${PDI}`;
 }
 
-/** Text for a screen reader: the same words without the direction marks. */
-export const spoken = (text: string) => plain(text);
+/** Text for a screen reader: the same words without the direction marks (one rule, in model.ts). */
+export { aloud as spoken } from './model.ts';
 
 // A public host name, the server's rule (server/domain/public-url.ts): dotted, a letter (or punycode) top-level domain, so never an
 // IP address or localhost, even from a server that predates that rule.

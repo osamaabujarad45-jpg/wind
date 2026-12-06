@@ -10,6 +10,7 @@ import { CaptainDisclosure } from './captain-disclosure';
 import { Button, type IconName, maxScale, Reason, Row, Txt, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { face } from './theme';
+import { aloud } from './model';
 
 // The server accepts only consentVersion 1; the consent text in copy.ts is version 1.
 export const PRESENCE_CONSENT_VERSION = 1;
@@ -69,7 +70,7 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
     </Row>
     <Txt variant="caption">{c[view.body]}</Txt>
     {state === 'online' && <Txt variant="caption">{requestsOn ? c.presence_requests_on : c.presence_requests_off}</Txt>}
-    {!!error && <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" style={[styles.error, { textAlign: align }]}>{error}</Text>}
+    {!!error && <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" accessibilityLabel={aloud(error)} style={[styles.error, { textAlign: align }]}>{error}</Text>}
     {connectReason && (showConnect || showDisconnect && waiting) && <Reason>{connectReason}</Reason>}
   </View>;
 

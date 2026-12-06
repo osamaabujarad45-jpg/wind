@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate } from '../src/model.ts';
+import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate, ltr, listSep, aloud } from '../src/model.ts';
 // Free text is isolated and cannot carry its own marks: a stray PDI or override would close or flip the line around it.
 assert.equal(isolate('سائق'), '\u2068سائق\u2069');
 assert.equal(isolate('a\u2069\u202eb\u200f'), '\u2068ab\u2069');
@@ -169,3 +169,16 @@ assert.equal(suggestedNextAction('rescheduled'), 'reattempt');
 assert.equal(exceptionNextAction.access_blocked, 'reattempt');
 assert.equal(exceptionNextAction.damaged, 'return');
 
+// Lists use the reading language's comma: Arabic "، ", English ", ".
+assert.equal(listSep('ar'), '\u060C ');
+assert.equal(listSep('en'), ', ');
+// A screen reader gets the words without direction marks; visible text keeps them.
+assert.equal(aloud(`⁨Layla⁩ ⁦TK-12⁩‏  ·‎\u061c 3`), 'Layla TK-12 · 3');
+assert.equal(aloud(undefined), undefined);
+assert.equal(aloud(isolate('رام الله')), 'رام الله');
+assert.equal(isolate(''), '');
+assert.equal(isolate('\u200e\u2069'), '');
+assert.equal(isolate('\u061c'), '');
+assert.equal(ltr(''), '');
+assert.equal(ltr('\u061c'), '');
+assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');

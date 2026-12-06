@@ -569,20 +569,34 @@ export function orderCode(id: number): string {
   return `W-${String(id).padStart(5, '0')}`;
 }
 
+const BIDI_MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 /**
  * Wrap an LTR token (order code, receipt number) in Unicode isolates so
  * first-strong bidi layout cannot visually reorder it inside an Arabic
  * sentence; brief §8 requires codes to keep their direction.
  */
 export function ltr(text: string): string {
-  return `\u2066${text}\u2069`;
+  return text.replace(BIDI_MARKS, '') ? `\u2066${text}\u2069` : '';
 }
 
 /** First-strong isolate (FSI\u2026PDI) for free text of either direction (a name, a note) inside a line of the other.
  *  Its own direction marks are dropped: a stray PDI would close the isolate early. */
 export function isolate(text: string): string {
-  return `\u2068${text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')}\u2069`;
+  const clean = text.replace(BIDI_MARKS, '');
+  return clean ? `\u2068${clean}\u2069` : '';
 }
+
+/** Text for a screen reader: the same words without direction marks (isolate, ltr, LRM/RLM), which a reader would say.
+ *  Every shared component that speaks a label passes it through here, so callers hand over their visible text as it is. */
+export function aloud(text: string): string;
+export function aloud(text: string | undefined): string | undefined;
+export function aloud(text: string | undefined) {
+  return text === undefined ? undefined : text.replace(BIDI_MARKS, '').replace(/\s+/g, ' ').trim();
+}
+
+/** The list comma of the reading language: Arabic "\u060c ", English ", ". */
+export const listSep = (language: string) => language === 'ar' ? '\u060c ' : ', ';
 
 // Run sheet (SPEC-run-sheet.md): a courier's active orders as courier companies print them, by stage then city.
 export type RunStage = 'pickup' | 'deliver' | 'return' | 'support';

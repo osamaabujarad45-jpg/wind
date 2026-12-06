@@ -6,7 +6,7 @@ import { router } from 'expo-router';
 import { api, apiSessionRevision, errorCode, privacyUrl, SUPPORT_URL, useApi } from './api';
 import { disablePush, enablePush, pushState, pushSupported, type PushState } from './push';
 import { NativePushRow } from './native-push-row';
-import { city, HISTORY_PAGE, isOpen, isolate, keepOlder, ltr, orderCode, withOlder, type Order, type Referral, type Service } from './model';
+import { city, HISTORY_PAGE, isOpen, isolate, keepOlder, ltr, orderCode, withOlder, type Order, type Referral, type Service, aloud } from './model';
 import { dayKey, HEBRON } from './booking';
 import { arrivingNow, etaBucket, kmLabel } from './map-math';
 import { useSession } from './session';
@@ -295,7 +295,7 @@ export function PushRow() {
       const next = state === 'on' ? (await disablePush(), 'off' as const) : await enablePush(language);
       setState(next);
       haptic.success();
-      AccessibilityInfo.announceForAccessibility(next === 'on' ? c.pushEnabled : next === 'off' ? c.pushDisabled : c.pushDeniedHelp);
+      AccessibilityInfo.announceForAccessibility(aloud(next === 'on' ? c.pushEnabled : next === 'off' ? c.pushDisabled : c.pushDeniedHelp));
     } catch { haptic.error(); setState(await pushState().catch(() => 'off' as const)); } finally { setBusy(false); }
   }
   return <>
@@ -320,7 +320,7 @@ function InviteRow() {
     {open && <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
       <Txt variant="caption">{fill(c.inviteBody, { r })}</Txt>
       <Row gap={10} style={{ marginTop: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <View accessible accessibilityLabel={`${c.inviteCodeLabel}: ${data.code.split('').join(' ')}`}>
+        <View accessible accessibilityLabel={aloud(`${c.inviteCodeLabel}: ${data.code.split('').join(' ')}`)}>
           <Txt variant="micro">{c.inviteCodeLabel}</Txt>
           <Txt variant="title" selectable style={{ letterSpacing: 2 }}>{ltr(data.code)}</Txt>
         </View>
@@ -330,7 +330,7 @@ function InviteRow() {
       {data.joined > 0 && <Txt variant="caption" style={{ marginTop: 8 }}>{fill(c.inviteStats, { joined: data.joined, earned: data.earned })}</Txt>}
       {data.credits.length > 0 && <View style={{ marginTop: 8 }}>
         <Txt variant="label">{c.inviteCredits}</Txt>
-        {data.credits.map(cr => <View key={cr.code} accessible accessibilityLabel={fill(c.inviteCredit, { code: cr.code.split('').join(' '), r: money(cr.amount), t: date(cr.expiresAt) })}>
+        {data.credits.map(cr => <View key={cr.code} accessible accessibilityLabel={aloud(fill(c.inviteCredit, { code: cr.code.split('').join(' '), r: money(cr.amount), t: date(cr.expiresAt) }))}>
           <Txt selectable>{fill(c.inviteCredit, { code: ltr(cr.code), r: money(cr.amount), t: date(cr.expiresAt) })}</Txt></View>)}
       </View>}
     </View>}

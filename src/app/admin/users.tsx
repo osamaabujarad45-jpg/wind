@@ -4,7 +4,7 @@ import { ScrollView, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AdminActions, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, ApiError, useApi } from '../../api';
-import { isolate, ltr, vehicles, type Role, type User, type Vehicle } from '../../model';
+import { isolate, listSep, ltr, vehicles, type Role, type User, type Vehicle } from '../../model';
 import { useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import {
@@ -15,7 +15,7 @@ import { useTheme } from '../../theme-context';
 export default function Users() {
   const { palette } = useTheme();
   const columns = useAdminColumns();
-  const { c, err } = useCopy();
+  const { c, err, language } = useCopy();
   const { date, time } = useFormat();
   const { me } = useSession();
   const [role, setRole] = useState<'all' | Role>('all');
@@ -110,7 +110,7 @@ export default function Users() {
     {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="people-outline" title={c.noUsers} />
       : data.map(user => <AdminLine key={user.id}>
         <Press onPress={() => setOpenId(openId === user.id ? null : user.id)} accessibilityState={{ expanded: openId === user.id }}
-          accessibilityLabel={[user.name, user.phone && ltr(user.phone), c[user.role], c[user.status], user.vehicle && c[user.vehicle], user.permanentlyApprovedAt && c.permanentlyApproved].filter(Boolean).join('، ')}
+          accessibilityLabel={[user.name, user.phone, c[user.role], c[user.status], user.vehicle && c[user.vehicle], user.permanentlyApprovedAt && c.permanentlyApproved].filter(Boolean).join(listSep(language))}
           style={{ minHeight: 44, justifyContent: 'center' }}>
           <Row gap={12} style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
             <View style={{ flex: 1, minWidth: 130 }}>
@@ -151,12 +151,12 @@ export default function Users() {
           </View>}
           {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ gap: 8 }}>
             {/* only drivers wait on approval (server needActive); on a customer it was the loudest button doing nothing */}
-            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${isolate(user.name)}`}
+            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${user.name}`}
               onPress={() => confirm(fill(c.approvalConfirm, { name: isolate(user.name) }), () => action(user, '/approve', user.captainApproval
                 ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel, false)} />}
             {openId === user.id && <><AdminActions>
-              <Button title={c.editUser} label={`${c.editUser}: ${isolate(user.name)}`} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
-              <Button title={user.status === 'blocked' ? c.unblock : c.block} label={`${user.status === 'blocked' ? c.unblock : c.block}: ${isolate(user.name)}`} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
+              <Button title={c.editUser} label={`${c.editUser}: ${user.name}`} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
+              <Button title={user.status === 'blocked' ? c.unblock : c.block} label={`${user.status === 'blocked' ? c.unblock : c.block}: ${user.name}`} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
                 onPress={() => user.status === 'blocked'
                   ? action(user, '', { status: !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt ? 'pending' : 'active' }, 'PATCH')
                   : confirm(fill(c.blockConfirm, { name: isolate(user.name) }), () => action(user, '', { status: 'blocked' }, 'PATCH'), c.block, c.cancel)} />
@@ -184,7 +184,7 @@ export default function Users() {
                     onPress={() => confirm(fill(c.resetConfirm, { name: isolate(user.name) }), () => resetPassword(user), c.resetPassword, c.cancel)} />
                 </>}
             </Card>}
-            <Button title={c.deleteAccount} label={`${c.deleteAccount}: ${isolate(user.name)}`} icon="trash-outline" variant="danger" size="sm" disabled={busy !== null} reason={c.wait_busy}
+            <Button title={c.deleteAccount} label={`${c.deleteAccount}: ${user.name}`} icon="trash-outline" variant="danger" size="sm" disabled={busy !== null} reason={c.wait_busy}
               onPress={() => confirm(fill(c.deleteUserConfirm, { name: isolate(user.name) }), () => action(user, '', undefined, 'DELETE'), c.deleteAccount, c.cancel)} />
             </>}
           </View>}

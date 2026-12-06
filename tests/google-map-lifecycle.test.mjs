@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { themeModules } from './theme-mock.mjs';
+import { aloud } from '../src/model.ts';
 const require = createRequire(import.meta.url);
 const math = require('../src/map-math.ts');
 const storage = require('../src/web-storage.ts');
@@ -67,7 +68,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside', pinCoordinatesSpoken: 'Pin at {lat}, {lng}' } }) },
     './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     // The full-screen pin names what is under it; the request is a boundary here (src/reverse-place.ts has its own test).
-    './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text },
+    './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text, aloud },
     './customer-location': require('../src/customer-location.ts'),
     'react-native-webview': { WebView: 'WebView' }, './api': { API_URL: 'https://api.example.test' },
     './google-map.native': { __esModule: true, default: 'GoogleRouteMap', PinMap: 'GooglePinMap' },

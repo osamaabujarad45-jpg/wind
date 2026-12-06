@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { copy, statusText } from '../src/copy.ts';
+import { aloud } from '../src/model.ts';
 
 const c = copy.en;
 const customer = { id: 1, role: 'customer' };
@@ -57,6 +58,7 @@ function harness(platform = 'web') {
     './api': { ...bridge, ApiError: class extends Error {}, api: (path, body) => { requests.push({ path, body }); return request(path, body); } },
     './copy': { statusText },
     './text-scale': { maxScale: 2 },
+    './model': { aloud },
   };
   function compile(name) {
     const exports = {};
@@ -224,6 +226,24 @@ test('iOS keeps waiting messages in the current session until dispatch', () => {
   m.finish('First');
   m.tick(60000);
   assert.deepEqual(m.notices, ['First', 'First']);
+});
+
+test('a notice with direction marks or extra spaces is spoken clean and still finishes on iOS', () => {
+  const m = harness('ios');
+  m.announce('⁨Layla⁩:  on  the way‏ ');
+  m.announce('Next');
+  m.tick(100);
+  assert.deepEqual(m.notices, ['Layla: on the way'], 'VoiceOver gets the words alone');
+  m.finish('Layla: on the way'); // iOS echoes the string it spoke
+  m.tick(100);
+  assert.deepEqual(m.notices, ['Layla: on the way', 'Next'], 'the queue moves on without waiting for the fallback');
+  m.announce('⁨⁩  ');
+  m.tick(60000);
+  assert.deepEqual(m.notices, ['Layla: on the way', 'Next'], 'a notice of marks and spaces says nothing');
+  const web = harness('web');
+  web.announce('⁦TK-12⁩ ready');
+  web.tick(2000);
+  assert.deepEqual(web.notices, ['TK-12 ready.'], 'the web live region reads the cleaned words');
 });
 
 test('a resolved-before-return receipt is new even when its kind and resolution match the previous report', async () => {

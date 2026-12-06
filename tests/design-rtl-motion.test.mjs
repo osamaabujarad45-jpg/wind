@@ -22,12 +22,169 @@ assert.ok(files.length > 50, 'the source tree was found');
 const code = source => source.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:])\/\/.*$/gm, '$1');
 const where = file => path.relative(srcDir, file).split(path.sep).join('/');
 
-const logical = /\b(?:padding|margin)(?:Start|End)\b|\bborder(?:Start|End)(?:Width|Color)\b|\bborder(?:Top|Bottom)?(?:Start|End)(?:Start|End)?Radius\b|\b(?:padding|margin|border)Inline(?:Start|End)\b/;
+const logical = /\b(?:padding|margin)(?:Start|End)\b|\bborder(?:Start|End)(?:Width|Color|Style)\b|\bborder(?:Top|Bottom)?(?:Start|End)(?:Start|End)?Radius\b|\b(?:padding|margin|inset)Inline(?:Start|End)\b|\bborderInline(?:Start|End)(?:Width|Color|Style)?\b/;
+// The pattern itself: web's border and inset spellings are covered, symmetric shorthands are not edges.
+for (const edge of ['borderInlineStartWidth', 'borderInlineEndColor', 'borderInlineStart', 'insetInlineStart', 'paddingInlineEnd', 'borderStartStyle', 'marginEnd'])
+  assert.ok(logical.test(edge), `${edge} is a logical edge`);
+for (const both of ['paddingInline', 'marginInline', 'paddingHorizontal', 'borderStartWidthless']) assert.ok(!logical.test(both), `${both} is not`);
 for (const file of files) {
   code(fs.readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
     assert.ok(!logical.test(line), `${where(file)}:${i + 1} uses a logical edge (start/end): pick left or right from useCopy().rtl`);
   });
 }
+
+// A `start`/`end` offset is a logical edge too (the profile dot used `end: -2`; React Native views are already positioned,
+// so the key alone moves them). Brackets are matched in full, past nested objects, arrays, strings and template literals.
+// Caught: the key anywhere in a `style`/`*Style` prop or a StyleSheet.create, and in any object that sets `position`.
+// Plain data objects ({ start: 16 }, setPinFor({ id, start })) and a ternary `rtl ? start : 0` pass.
+const offset = /[{,]\s*(?:start|end)\s*:/;
+const pairs = { '{': '}', '[': ']', '(': ')' };
+// Index of the bracket that closes the one at `open`, skipping quoted strings and template literals (with their ${…}).
+const close = (source, open) => {
+  const stack = [pairs[source[open]]];
+  for (let i = open + 1; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'") { for (i++; i < source.length && source[i] !== ch; i++) if (source[i] === '\\') i++; continue; }
+    if (ch === '`') {
+      for (i++; i < source.length && source[i] !== '`'; i++) {
+        if (source[i] === '\\') i++;
+        else if (source[i] === '$' && source[i + 1] === '{') i = close(source, i + 1);
+      }
+      continue;
+    }
+    if (pairs[ch]) stack.push(pairs[ch]);
+    else if (ch === stack[stack.length - 1] && stack.pop() && !stack.length) return i;
+  }
+  return source.length - 1;
+};
+// The `{` that opens the object around `index`: the nearest one to the left whose match closes past it.
+const around = (source, index) => {
+  for (let i = index; i >= 0; i--) if (source[i] === '{' && close(source, i) > index) return i;
+  return -1;
+};
+const logicalOffsets = source => {
+  const found = [];
+  for (const m of source.matchAll(/\b\w*[sS]tyle=\{|\b(?:StyleSheet|css)\.create\(|\bthemedStyles\(/g)) {
+    const open = m.index + m[0].length - 1, text = source.slice(open, close(source, open) + 1);
+    if (offset.test(text)) found.push(m.index);
+  }
+  for (const m of source.matchAll(/\bposition\s*:/g)) {
+    const open = around(source, m.index);
+    if (open >= 0 && offset.test(source.slice(open, close(source, open) + 1))) found.push(open);
+  }
+  return found;
+};
+const lineOf = (source, index) => source.slice(0, index).split('\n').length;
+for (const file of files) {
+  const source = code(fs.readFileSync(file, 'utf8'));
+  for (const index of logicalOffsets(source)) {
+    assert.fail(`${where(file)}:${lineOf(source, index)} offsets a view with start/end: pick left or right from useCopy().rtl`);
+  }
+}
+// The guard itself, run through the same helper on the forms the review listed.
+for (const caught of [
+  "const s = { position: 'absolute', shadowOffset: { width: 0, height: 1 },\n  end: inset };",
+  "const s = { position: 'absolute', transform: [{ scale: 1 }], top: `${a}px`, start: 4 };",
+  '<View style={[styles.dot, { end: -2 }]} />',
+  '<View style={{ end: -2 }} />',
+  '<View style={rtl ? { left: -2 } : { end: -2 }} />',
+  '<ScrollView contentContainerStyle={[{ transform: [{ scale: 1 }]}, { start: 8 }]} />',
+  "const styles = StyleSheet.create({ dot: { top: 0, end: 2 } });",
+  "const s = css.create({ chip: { end: 4 } });",
+  "const useStyles = themedStyles(palette => ({ dot: { start: 2, backgroundColor: palette.ink } }));",
+]) assert.ok(logicalOffsets(caught).length, `the guard catches: ${caught}`);
+for (const passes of [
+  "const ZOOM = { start: 16, min: 8 };",
+  "setPinFor({ id: 'draft', start: point });",
+  '<View style={{ left: rtl ? start : 0, width: `${n}%` }} />',
+  "const s = { position: 'absolute', left: 0, started: 2, endAt: 3 };",
+]) assert.equal(logicalOffsets(passes).length, 0, `the guard lets pass: ${passes}`);
+
+// A screen reader says direction marks (isolate, ltr, LRM/RLM) aloud, so nothing it reads may carry them. One rule makes that
+// hold however a label was built (tripTitle, placeDetail, err, a local const): every label handed to a component that is not
+// declared in src (a React Native primitive, Animated.*, a library) and every announceForAccessibility text goes through
+// aloud() from src/model.ts, unless it is a single copy key (`c.name`), which never carries marks. Components declared in src
+// (Press, Button, Choices, kit parts) speak through those primitives, so callers hand them visible text as it is.
+const declared = new Set();
+for (const file of files) for (const m of fs.readFileSync(file, 'utf8').matchAll(/\b(?:function|const|let)\s+([A-Z]\w*)/g)) declared.add(m[1]);
+const copyKey = /^c\.\w+$/;
+const throughAloud = text => /^aloud\(/.test(text) && close(text, text.indexOf('(')) === text.length - 1;
+const unspoken = source => {
+  const found = [];
+  for (const m of source.matchAll(/<([\w.]+)\b/g)) {
+    if (declared.has(m[1]) || !/^[A-Z]/.test(m[1])) continue;
+    let labelled = false, alerting = false, i = m.index + m[0].length;
+    while (i < source.length && source[i] !== '>' && !(source[i] === '/' && source[i + 1] === '>')) {
+      const a = /^(accessibilityLabel|accessibilityHint|aria-label)=(\{|")/.exec(source.slice(i, i + 40));
+      if (a) labelled ||= a[1] !== 'accessibilityHint';
+      if (/^(?:accessibilityRole="alert"|accessibilityLiveRegion=|aria-live=|role="alert")/.test(source.slice(i, i + 40))) alerting = true;
+      if (a && a[2] === '{') {
+        const open = i + a[0].length - 1, end = close(source, open), said = source.slice(open + 1, end).trim();
+        if (!copyKey.test(said) && !throughAloud(said)) found.push(i);
+        i = end + 1; continue;
+      }
+      if (a) { i = source.indexOf('"', i + a[0].length) + 1; continue; } // a quoted literal is written in the source, unmarked
+      i = source[i] === '{' ? close(source, i) + 1 : i + 1;
+    }
+    // An alert or live text node reads its own children; with no label it would read their marks.
+    if (alerting && !labelled && /^(?:Animated\.)?Text$/.test(m[1])) found.push(m.index);
+  }
+  for (const m of source.matchAll(/\bannounceForAccessibility\w*\(/g)) {
+    const open = m.index + m[0].length - 1, args = source.slice(open + 1, close(source, open));
+    let depth = 0, cut = args.length;
+    for (let k = 0; k < args.length; k++) {
+      if ('([{'.includes(args[k])) depth++; else if (')]}'.includes(args[k])) depth--; else if (args[k] === ',' && !depth) { cut = k; break; }
+    }
+    const said = args.slice(0, cut).trim();
+    if (!copyKey.test(said) && !throughAloud(said)) found.push(m.index);
+  }
+  return found;
+};
+const scripts = [];
+const walkScripts = dir => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  const full = path.join(dir, entry.name);
+  if (entry.isDirectory()) walkScripts(full); else if (/\.ts$/.test(entry.name)) scripts.push(full);
+} };
+walkScripts(srcDir);
+for (const file of [...files, ...scripts]) {
+  const source = code(fs.readFileSync(file, 'utf8'));
+  for (const index of unspoken(source)) {
+    assert.fail(`${where(file)}:${lineOf(source, index)} speaks text that can carry direction marks: wrap it in aloud() from src/model.ts`);
+  }
+}
+for (const caught of [
+  '<Pressable accessibilityLabel={label} />',
+  '<View accessibilityLabel={tripTitle(order, language, rtl)} />',
+  '<Text accessibilityLabel={`${c.call} ${isolate(name)}`} />',
+  '<Animated.View aria-label={route} />',
+  '<TextInput accessibilityHint={error || hint} />',
+  '<Pressable accessibilityLabel={aloud(a) + b} />',
+  'AccessibilityInfo.announceForAccessibility(`${name}: ${shown}`);',
+  'AccessibilityInfo.announceForAccessibilityWithOptions(next.text, { queue: false });',
+  '<Text accessibilityRole="alert" style={styles.error}>{children}</Text>',
+  '<Text accessibilityLiveRegion="polite">{error}</Text>',
+]) assert.ok(unspoken(caught).length, `the guard catches: ${caught}`);
+for (const passes of [
+  '<Pressable accessibilityLabel={aloud(label)} />',
+  '<View accessibilityLabel={c.tripProgress} />',
+  '<View accessibilityLabel="Wind" />',
+  '<Press accessibilityLabel={tripTitle(order, language, rtl)} />', // Press is declared in src and speaks through aloud()
+  '<Button title={isolate(name)} />',
+  'AccessibilityInfo.announceForAccessibilityWithOptions(aloud(next.text), { queue: false });',
+  'AccessibilityInfo.announceForAccessibility(c.saved);',
+  '<Text accessibilityRole="alert" accessibilityLabel={aloud(children)}>{children}</Text>',
+  '<View accessibilityLiveRegion="polite"><Txt>{message}</Txt></View>', // Txt speaks marked words through aloud() itself
+]) assert.equal(unspoken(passes).length, 0, `the guard lets pass: ${passes}`);
+// The shared components hand their labels to those primitives as they are, so the primitives' aloud() covers every caller.
+// A Txt without a label of its own speaks its marked plain-text children through aloud() too (an unlabelled native Text reads
+// them), and announce() cleans its text once on entry, so the iOS completion echo and the web live region match what was said.
+const uiSource = fs.readFileSync(path.join(srcDir, 'ui.tsx'), 'utf8');
+assert.ok(fs.readFileSync(path.join(srcDir, 'announcements.tsx'), 'utf8').includes('const text = aloud(raw);'), 'announce() cleans its text on entry');
+assert.ok(fs.readFileSync(path.join(srcDir, 'scene-map.tsx'), 'utf8').includes('const spokenLabel = aloud(label);'), 'the map frame title and aria-label are cleaned');
+const localAlertSource = fs.readFileSync(path.join(srcDir, 'local-alert.ts'), 'utf8');
+assert.ok(localAlertSource.includes('title: aloud(title)') && localAlertSource.includes('body: aloud(body)'), 'localAlert strips direction marks from native notification text');
+for (const said of ['accessibilityLabel={aloud(accessibilityLabel ?? markedWords(children))}', 'accessibilityLabel={aloud(item.label)}', 'announceForAccessibility(aloud(children))'])
+  assert.ok(uiSource.includes(said), `ui.tsx speaks through aloud(): ${said}`);
 
 // An entrance animation is undefined while reduced motion is on: every `entering={…}` expression names `reduced` or `still`
 // (the useReducedMotion result) and the file calls the hook. motion.tsx owns the primitives and checks it itself.

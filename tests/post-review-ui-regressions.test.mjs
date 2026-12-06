@@ -80,7 +80,7 @@ assert.doesNotMatch(receipt.match(/stackedValue: \{[^}]*\}/)[0], /flex/);
 
 // 1. Web map frame: a translated, short name; pin mode names the action, not the long hint.
 assert.match(map, /title=\{String\(config\.accessibleTitle \?\? 'map'\)\}/, 'web map iframe uses a translated accessible title');
-assert.match(scene, /accessibleTitle: mode === 'pin' \? c\.setOnMap : label \?\? c\.routeOnMap/, 'map scenes provide a short accessible title');
+assert.match(scene, /accessibleTitle: mode === 'pin' \? c\.setOnMap : spokenLabel \?\? c\.routeOnMap/, 'map scenes provide a short accessible title');
 
 // 1. map.html: the role follows the mode the update leads to. Run the page's own lines against a fake map element.
 {
@@ -121,7 +121,7 @@ assert.notEqual(copy.en.presence_bg_device_off, copy.en.presence_bg_not_on);
 // 4. A trip-search row without onPress is text, not a dimmed disabled button; Remove keeps working.
 const tripRow = between(tripSearch, 'function Row(', 'export function TripSearch(');
 assert.doesNotMatch(tripRow, /disabled=\{!onPress\}/, 'no disabled button for an unselectable row');
-assert.match(tripRow, /\{onPress \? <Press[\s\S]*?: <View accessible accessibilityLabel=\{label\}/, 'without onPress the row is a plain accessible group');
+assert.match(tripRow, /\{onPress \? <Press[\s\S]*?: <View accessible accessibilityLabel=\{aloud\(label\)\}/, 'without onPress the row is a plain accessible group');
 assert.match(tripRow, /!onPress && \{ color: palette\.secondary \}/, 'muted with the AA secondary ink, never a 50% wash');
 assert.match(tripRow, /\{onForget && <IconButton icon="trash-outline"/, 'the delete control stays outside the conditional');
 
@@ -168,7 +168,7 @@ for (const [name, source] of [['welcome', welcome], ['auth', auth]])
   assert.match(source, /<Press accessibilityLabel=\{c\.languageSwitch\} accessibilityLanguage=\{language === 'ar' \? 'en' : 'ar'\}/, `${name} language switch`);
 assert.ok(!arabic.test(copy.ar.languageSwitch) && copy.ar.languageSwitch.includes(copy.ar.language), 'Arabic screen: the switch speaks English ("Language: English")');
 assert.ok(arabic.test(copy.en.languageSwitch) && copy.en.languageSwitch.includes(copy.en.language), 'English screen: the switch speaks Arabic');
-assert.match(ui, /accessibilityHint=\{accessibilityHint\} accessibilityLanguage=\{accessibilityLanguage\} \{\.\.\.lang\}/, 'Press forwards the hint and language');
+assert.match(ui, /accessibilityHint=\{aloud\(accessibilityHint\)\} accessibilityLanguage=\{accessibilityLanguage\} \{\.\.\.lang\}/, 'Press forwards the hint and language');
 assert.match(ui, /Platform\.OS === 'web' && accessibilityLanguage \? \{ lang: accessibilityLanguage \}/, 'the web gets a lang attribute');
 
 // 13. Profile: the saved name is announced; the waiting Continue says what to do. Help: links that fail say so.
@@ -200,7 +200,7 @@ assert.match(order, /disabled=\{!!order\.rating \|\| busy\}/, 'stars wait while 
 assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRegion="polite"><Press accessibilityRole="button" onPress=\{\(\) => \{ void reload\(\); \}\}/, 'the paused-updates row is announced');
 // 17. Web keyboard focus is visible on every Press; a failed load says why next to its Retry.
 assert.match(ui, /onFocus=\{\(\) => setRing\(Platform\.OS === 'web' && keyboardFocus\)\}/, 'Press draws a ring after Tab on the web');
-assert.match(ui, /ring && focusRing\(palette\)/);
+assert.match(ui, /ring && focusRing\(colors\.focus\)/, 'the ring uses the system focus colour, not a service hue');
 assert.match(ui, /\{!!error && <ErrorText>\{err\(error\)\}<\/ErrorText>\}<Button title=\{c\.retry\}/, 'Loading shows the reason above Retry');
 assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.reload\} error=\{list\.error\} \/>/, 'the support list pairs its error with Retry');
 // 18. Pulling to refresh the captain's earnings reloads the cash settlement too; reaching the cash limit is announced.

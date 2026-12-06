@@ -275,8 +275,8 @@ test('An order-ID shortcut restores only this account’s usable Shop delivery',
 test('The kit gives Home the semantics this harness draws it with', () => {
   const source = readFileSync(new URL('../src/wind-kit.tsx', import.meta.url), 'utf8');
   const tabs = source.slice(source.indexOf('export function ServiceTabs'), source.indexOf('export function SearchPill'));
-  assert.match(tabs, /accessibilityRole="radiogroup" accessibilityLabel=\{groupLabel\}/, 'ServiceTabs is a named radio group');
-  assert.match(tabs, /accessibilityRole="radio" accessibilityLabel=\{label\} accessibilityState=\{\{ checked: on \}\}/, 'each line is a radio named by its label');
+  assert.match(tabs, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(groupLabel\)\}/, 'ServiceTabs is a named radio group');
+  assert.match(tabs, /accessibilityRole="radio" accessibilityLabel=\{aloud\(label\)\} accessibilityState=\{\{ checked: on \}\}/, 'each line is a radio named by its label');
   assert.match(tabs, /onPress=\{\(\) => onChange\(line\)\}/);
   assert.match(tabs, /aria-checked=\{on\}/, 'react-native-web reads the checked state from aria-checked');
   assert.match(tabs, /large \? styles\.tabLarge : styles\.tabEqual/, 'equal or word-sized tabs, never both (native flex: 1 overrides flexBasis auto)');
@@ -285,7 +285,7 @@ test('The kit gives Home the semantics this harness draws it with', () => {
   assert.match(pill, /<Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'the search pill is named by its question, or by its spoken form');
   const chip = source.slice(source.indexOf('export function MapChip'), source.indexOf('export function ServiceTabs'));
   assert.match(chip, /\? <Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'a pressable MapChip is named by its label');
-  assert.match(chip, /: <View accessible=\{!!accessibilityLabel\}[^>]*accessibilityLabel=\{accessibilityLabel\}>/, 'a MapChip without an action is not a control and speaks only a given label');
+  assert.match(chip, /: <View accessible=\{!!accessibilityLabel\}[^>]*accessibilityLabel=\{aloud\(accessibilityLabel\)\}>/, 'a MapChip without an action is not a control and speaks only a given label');
   const profile = source.slice(source.indexOf('export function ProfileChip'), source.indexOf('const useStyles'));
   assert.match(profile, /<Press onPress=\{onPress\} accessibilityLabel=\{label\}/, 'ProfileChip is named by its label');
 });

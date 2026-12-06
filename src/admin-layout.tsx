@@ -3,6 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, useWindowDimensions, View, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from './theme-context';
 import { Press, Rail, Row, Txt, WideContext } from './ui';
+import { aloud } from './model';
 
 /** Use desktop columns only when there is room for the text as well as the controls. */
 export function useAdminColumns() {
@@ -56,13 +57,13 @@ export function AdminTabs<K extends string>({ items, value, onChange, label }: {
 }) {
   const { palette } = useTheme();
   const [box, setBox] = useState<{ key: K; layout: LayoutRectangle }>();
-  return <View accessibilityRole="radiogroup" accessibilityLabel={label}
+  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}
     style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.hair, marginBottom: 8 }}>
     <Rail gap={16} reveal={box?.key === value ? box.layout : undefined}>
       {items.map(item => {
         const selected = item.key === value;
         return <Pressable key={item.key} onPress={() => onChange(item.key)} accessibilityRole="radio" accessibilityState={{ checked: selected }}
-          accessibilityLabel={item.label} aria-checked={selected}
+          accessibilityLabel={aloud(item.label)} aria-checked={selected}
           onLayout={e => { if (selected) setBox({ key: item.key, layout: e.nativeEvent.layout }); }}
           style={[styles.tab, { borderColor: selected ? palette.olive : 'transparent' }]}>
           <Txt variant="label" style={{ color: selected ? palette.ink : palette.secondary }}>{item.label}</Txt>

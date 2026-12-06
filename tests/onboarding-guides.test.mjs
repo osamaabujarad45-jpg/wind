@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { copy } from '../src/copy.ts';
+import { aloud } from '../src/model.ts';
 import { isExplanation } from '../scripts/design-check.mjs';
 import { colors, lines, palettes, sheetDepth, shadows } from '../src/theme.ts';
 import { themeContextMock, themeKit } from './theme-mock.mjs';
@@ -66,6 +67,7 @@ function tour({ language = 'en', me = null, theme = 'day', dims = { width: 390, 
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     './install-link': { InstallLink: 'InstallLink' },
+    './model': { aloud },
     './session': { useSession: () => ({ me, language, setLanguage: next => switched.push(next) }) },
     './ui': { ...ui, fill, haptic: { tap: () => taps.push(1) }, useCopy: () => ({ c: copy[language], language, rtl: language === 'ar' }) },
     './theme-context': themeContextMock(theme),

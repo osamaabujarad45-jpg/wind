@@ -60,7 +60,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **Inventory:** "Your driver" label → removed (the row says it) · "Captain approved by Wind" line → in the driver's profile sheet (tap the row).
 
 ### P-AtPickup · Driver at pickup
-- **Hero:** "Ahmad is at the green gate" (`h1`). `Countdown` "Free waiting · 2:19 left" with outcome "After that, waiting costs ₪ 1 a minute." (SRS RIDE-06, A11Y-08). Footer secondary "I'm coming" (sends the quick message).
+- **Hero:** "Ahmad is at the green gate" (`h1`). `Countdown` "Free waiting · 2:19 left" with the shipped outcome `rideGrace` ("No waiting fee applies"); at zero the captain may end the ride as a no-show, with no fare (`rideNoShowConfirm`). There is no waiting fee (SRS RIDE-06: a 5-minute grace only; A11Y-08). Footer secondary "I'm coming" (sends the quick message).
 
 ### P-OnTheWay · On the way
 - **Hero:** minutes to destination; "Arrives 15:52" at the end of the badge row. Trip code with "Pay ₪ 34 cash, then give it" (required: who acts and what next). `PersonRow`. Footer: Share trip, Change destination (SPEC-change-destination). End corner: Safety (SPEC-safety-sos opens the SOS sheet).
@@ -154,7 +154,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Top chip "To pickup", Report and Help at the end. Sheet: hero minutes + distance and line, the pickup landmark, "Collect ₪ 84 cash at drop-off", `PersonRow` for the rider. Footer: Navigate (secondary, opens Google Maps or Waze), "I've arrived" (primary) with the caption "Starts Nour's free waiting time" (SRS RIDE-06).
 
 ### C-AtPickup · At pickup
-- "Waiting for Nour" with the clock, meter, "Free until 5:00, then ₪ 1 a minute is added.", landmark, `PersonRow`. Footer: Start trip (primary); No-show disabled with its time "No-show from 5:00". Parcels: the pickup code `CodeField` replaces Start trip until 4 digits.
+- "Waiting for Nour" with the clock, meter, "Free until 5:00" (no waiting fee, SRS RIDE-06), landmark, `PersonRow`. Footer: Start trip (primary); No-show disabled with its time "No-show from 5:00". Parcels: the pickup code `CodeField` replaces Start trip until 4 digits.
 
 ### C-InTrip · On the way
 - Hero minutes, km left, destination, "Collect ₪ 84 cash, then ask Nour for the trip code". Footer: Navigate, "At destination".

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { themeModules } from './theme-mock.mjs';
+import { aloud } from '../src/model.ts';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const page = read('../public/map.html');
@@ -295,7 +296,7 @@ const sceneModules = (h, extra) => ({
   react: h.react, 'react/jsx-runtime': jsx,
   'react-native': { ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: s => s, absoluteFill: { position: 'absolute' } } },
   './map-page': { MAP_GROUND: 'ground', MAP_GROUND_NIGHT: 'night', MapPage: 'MapPage' }, './motion': { useReducedMotion: () => false },
-  './route-preview': { default: 'RoutePreview' }, ...themeModules('./'), ...extra,
+  './route-preview': { default: 'RoutePreview' }, './model': { aloud }, ...themeModules('./'), ...extra,
 });
 const walk = (node, out = []) => { if (!node || typeof node !== 'object') return out; out.push(node); for (const child of [node.props?.children].flat(Infinity)) walk(child, out); return out; };
 {

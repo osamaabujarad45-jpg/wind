@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Linking, Platform } from 'react-native';
 import { nativePushState, registerNativePush } from './native-push';
 import { ListRow, Txt, useCopy } from './ui';
+import { aloud } from './model';
 
 type State = Awaited<ReturnType<typeof nativePushState>>;
 
@@ -39,7 +40,7 @@ export function NativePushRow() {
       setState(next);
       // Off after a dismissed dialog is not Blocked: only a blocked state points to the settings (Haiku polish r3 R3-1). Alerts are
       // announced as reaching this device only once it is registered (Sol full review 21 Nov, item 4).
-      AccessibilityInfo.announceForAccessibility(next === 'on' ? (registered ? c.pushEnabled : c.pushOn) : next === 'denied' ? c.pushDeniedHelpNative : c.pushDisabled);
+      AccessibilityInfo.announceForAccessibility(aloud(next === 'on' ? (registered ? c.pushEnabled : c.pushOn) : next === 'denied' ? c.pushDeniedHelpNative : c.pushDisabled));
     } finally { setBusy(false); }
   }
   return <>
