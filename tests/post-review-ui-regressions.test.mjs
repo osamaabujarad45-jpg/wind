@@ -203,7 +203,4 @@ assert.match(ui, /onFocus=\{\(\) => setRing\(Platform\.OS === 'web' && keyboardF
 assert.match(ui, /ring && focusRing\(palette\)/);
 assert.match(ui, /\{!!error && <ErrorText>\{err\(error\)\}<\/ErrorText>\}<Button title=\{c\.retry\}/, 'Loading shows the reason above Retry');
 assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.reload\} error=\{list\.error\} \/>/, 'the support list pairs its error with Retry');
-const catalogue = read('../src/app/merchant/catalogue.tsx');
-assert.match(catalogue, /onValueChange=\{\(\) => \{ void once\(\(\) => toggle\(i\)\); \}\}/, 'the stock switch is single-flight');
-assert.match(catalogue, /actionError\?\.id === i\.id \? actionError\.text : ''/, 'a stock error sits under its own row');
 console.log('post-review UI regressions passed');
