@@ -1,13 +1,15 @@
 // Message Wind support in the app (SPEC-support-inbox.md, owner decision 22 Nov 2026). Open to every signed-in role.
 // One conversation at a time: the server opens one on the first message and closes it when support is done.
 // A draft keeps one request id until it is sent, so a resend after a lost reply is replayed, never posted twice.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { announce } from '../announcements';
 import { api, useApi } from '../api';
 import { newRequestId } from '../command-id';
 import { isolate } from '../model';
 import { useFormat } from '../parts';
+import { radius } from '../theme';
 import { Button, Card, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
 
@@ -30,6 +32,22 @@ export default function SupportScreen() {
   // Earlier pages, kept apart from the polled latest page; they belong to one conversation.
   const [older, setOlder] = useState<{ thread: number; messages: Message[]; more: boolean } | null>(null);
   const requestId = useRef<string | null>(null);
+  const seeded = useRef(false);
+  const seenStaffId = useRef(0);
+
+  useEffect(() => {
+    if (!data) return;
+    const staff = data.messages.filter(m => m.fromStaff);
+    if (!seeded.current) {
+      seeded.current = true;
+      seenStaffId.current = staff.reduce((max, m) => Math.max(max, m.id), 0);
+      return;
+    }
+    const fresh = staff.filter(m => m.id > seenStaffId.current).sort((a, b) => a.id - b.id);
+    if (!fresh.length) return;
+    seenStaffId.current = fresh[fresh.length - 1]!.id;
+    for (const m of fresh) announce(`${c.supportFromWind}: ${m.body}`, { once: `support:${m.id}` });
+  }, [data, c.supportFromWind]);
 
   const thread = data?.thread ?? null;
   const linked = thread?.status === 'open' ? thread.orderId : null;
@@ -104,7 +122,7 @@ export default function SupportScreen() {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  bubble: { maxWidth: '85%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
+  bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
   attach: { minHeight: 44, justifyContent: 'center' },
   box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: palette.field, alignItems: 'center', justifyContent: 'center' },
   boxOn: { backgroundColor: palette.forest, borderColor: palette.forest },

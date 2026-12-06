@@ -9,7 +9,7 @@ import { journeyState, lineOf, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { wrapAbove } from './text-scale';
 import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, Txt, useCopy, webNoOutline, type IconName } from './ui';
-import { aloud } from './model';
+import { aloud, isolate } from './model';
 
 const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
 
@@ -131,7 +131,7 @@ export function PersonRow({ name, initial, detail, plate, onMessage, onCall, mes
   return <View style={[styles.person, { flexDirection: row }]}>
     <Avatar name={initial} size={44} />
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Txt variant="title" numberOfLines={1}>{name}</Txt>
+      <Txt variant="title" numberOfLines={1}>{isolate(name)}</Txt>
       <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
         {!!plate && <View style={[styles.plate, { borderColor: palette.field }]}><Txt variant="label" style={{ writingDirection: 'ltr' }}>{plate}</Txt></View>}
         {!!detail && <Txt variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>{detail}</Txt>}
@@ -157,7 +157,7 @@ export function Countdown({ label, left, total, outcome, tone = 'attention' }: {
   const { palette, stateLook } = useTheme();
   const { row } = useCopy();
   const color = tone === 'attention' ? stateLook.attention.mark : palette.forest;
-  return <View accessibilityLiveRegion="polite">
+  return <View>
     <View style={{ flexDirection: row, justifyContent: 'space-between', alignItems: 'center' }}>
       <Txt variant="label" style={{ color }}>{label}</Txt>
       <Txt variant="title" style={{ color, fontVariant: ['tabular-nums'] }}>{left}</Txt>

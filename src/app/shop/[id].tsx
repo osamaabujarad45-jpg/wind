@@ -20,24 +20,31 @@ type CatalogueItemRowProps = {
   name: string;
   priceText: string;
   addLabel: string;
+  unavailableText: string;
   inkColor: string;
+  secondaryColor: string;
+  warnColor: string;
   lineColor: string;
   onChange: (item: MerchantItem, qty: number) => void;
 };
 
 const CatalogueItemRow = memo(function CatalogueItemRow({
-  item, qty, merchantOpen, name, priceText, addLabel, inkColor, lineColor, onChange,
+  item, qty, merchantOpen, name, priceText, addLabel, unavailableText, inkColor, secondaryColor, warnColor, lineColor, onChange,
 }: CatalogueItemRowProps) {
   const onAdd = useCallback(() => onChange(item, 1000), [onChange, item]);
   const onQtyChange = useCallback((q: number) => onChange(item, q), [onChange, item]);
+  // The catalogue API currently omits unavailable rows; keep this defensive guard for cached/in-cart rows
+  // so sold-out or closed-shop items cannot be added or increased while still allowing decrease and removal.
+  const available = item.available !== false;
   return <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: 1, borderTopColor: lineColor }}>
     <View style={{ flexGrow: 1, flexBasis: 120, minWidth: 0 }}>
-      <Txt style={{ color: inkColor, fontFamily: face.medium }}>{isolate(name)}</Txt>
+      <Txt style={{ color: available ? inkColor : secondaryColor, fontFamily: face.medium }}>{isolate(name)}</Txt>
       <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{priceText}</Txt>
+      {!available && <Txt variant="caption" style={{ color: warnColor }}>{unavailableText}</Txt>}
     </View>
     {qty === 0
-      ? <IconButton icon="add" tone="card" edge disabled={!merchantOpen} label={addLabel} onPress={onAdd} />
-      : <QtyControl item={item} qtyMilli={qty} name={name} onChange={onQtyChange} />}
+      ? <IconButton icon="add" tone="card" edge disabled={!merchantOpen || !available} label={addLabel} onPress={onAdd} />
+      : <QtyControl item={item} qtyMilli={qty} name={name} canIncrease={merchantOpen && available} onChange={onQtyChange} />}
   </Row>;
 });
 
@@ -139,7 +146,10 @@ export default function ShopStore() {
           name={name}
           priceText={priceText}
           addLabel={fill(c.shopAddItem, { item: name })}
+          unavailableText={c.shopNowUnavailable}
           inkColor={palette.ink}
+          secondaryColor={palette.secondary}
+          warnColor={palette.warn}
           lineColor={palette.line}
           onChange={change}
         />;

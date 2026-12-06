@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { farJump, fitBounds, glideMs, overviewFrame, pinFrame, routeFramePoints, turn, type OverviewFrame } from './map-math';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { mapReadyMs } from './runtime-config';
-import { fill, maxScale, useCopy } from './ui';
+import { fill, focusRing, isKeyboardFocus, maxScale, useCopy, webNoOutline } from './ui';
 import { loadGoogleMaps } from './google-maps-loader';
 import { themedStyles, useTheme } from './theme-context';
 import { face, palettes } from './theme';
@@ -75,10 +75,11 @@ function webFitPadding(
 /** Read live at each animation: the user can change the setting while the map is open. */
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 export default function RouteMap(props: RouteMapProps) {
-  const { palette, shadow } = useTheme();
+  const { palette, colors, shadow } = useTheme();
   const styles = useStyles();
   const { pickup, dropoff, driver, height = 220 } = props;
   const { c, rtl } = useCopy();
+  const [recenterFocused, setRecenterFocused] = useState(false);
   const host = useRef<View>(null);
   const state = useRef<{ map?: GMap; maps?: any; el?: { clientWidth?: number; clientHeight?: number };
     size?: { width: number; height: number }; ls: Listener[]; road?: any; approach?: any; closed: any[];
@@ -156,6 +157,7 @@ export default function RouteMap(props: RouteMapProps) {
       const stopFollow = () => {
         s.moved = movedRef.current = true;
         s.overview = null; s.following = undefined; s.routeFrame = undefined;
+        setRecenterFocused(false);
         setMoved(true);
       };
       s.ls.push(map.addListener('dragstart', stopFollow));
@@ -319,6 +321,7 @@ export default function RouteMap(props: RouteMapProps) {
   function recenter() {
     const s = state.current;
     s.overview = null; s.following = undefined; s.routeFrame = undefined;
+    setRecenterFocused(false);
     setMoved(false); movedRef.current = false; s.moved = false;
     // The moved-state effect performs exactly one camera operation.
   }
@@ -326,6 +329,7 @@ export default function RouteMap(props: RouteMapProps) {
   const retry = () => {
     const s = state.current;
     s.overview = null; s.following = undefined; s.routeFrame = undefined; s.moved = false;
+    setRecenterFocused(false);
     setReady(false); setFailed(false); setMoved(false); movedRef.current = false; setAttempt(n => n + 1);
   };
   // Only the map surface is the labelled image: a labelled container would hide Retry and Recenter from screen readers.
@@ -350,7 +354,8 @@ export default function RouteMap(props: RouteMapProps) {
       </Pressable>}
     </View>}
     {ready && !failed && moved && <Pressable onPress={recenter} accessibilityRole="button" accessibilityLabel={c.recenter}
-      style={[styles.recenter, rtl ? { left: 10 } : { right: 10 }, shadow]}>
+      onFocus={() => setRecenterFocused(isKeyboardFocus())} onBlur={() => setRecenterFocused(false)} onPressIn={() => { if (!isKeyboardFocus()) setRecenterFocused(false); }}
+      style={[webNoOutline, styles.recenter, { bottom: 34 + (props.insets?.bottom ?? 0) }, rtl ? { left: 10 + (props.insets?.left ?? 0) } : { right: 10 + (props.insets?.right ?? 0) }, shadow, recenterFocused && focusRing(colors.focus)]}>
       <Ionicons name="locate" size={20} color={palette.blue} />
     </Pressable>}
     {/* Google renders its own attribution and logo; nothing of theirs is redrawn or hidden here. */}

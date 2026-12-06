@@ -8,17 +8,19 @@ const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
 // Shallow-render the real TSX with the platform primitives replaced by inspectable elements.
-function renderer(file, rtl = false, dims = { width: 800, height: 360 }) {
+function renderer(file, rtl = false, dims = { width: 800, height: 360 }, options = {}) {
   const hooks = [];
   let cursor = 0;
-  const state = { rtl, language: rtl ? 'ar' : 'en' };
+  const state = { rtl, language: rtl ? 'ar' : 'en', focused: options.focused ?? true };
+  const backListeners = new Set();
   const copy = { retry: 'Retry', sheetCollapse: 'Collapse', sheetExpand: 'Expand', recenter: 'Recenter', routeOnMap: 'Route' };
   const element = (type, props, key) => ({ type, key, props: { ...props, children: props?.children } });
   const jsxRuntime = { jsx: element, jsxs: element, Fragment: 'Fragment' };
   const native = {
     ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView', Pressable: 'Pressable',
     RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
-    Platform: { OS: 'web' },
+    BackHandler: { addEventListener: (_event, fn) => { backListeners.add(fn); return { remove: () => backListeners.delete(fn) }; } },
+    Platform: { OS: options.os ?? 'web' },
     StyleSheet: { create: styles => styles, absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, flatten },
     Animated: {
       Value: class { constructor(value) { this.value = value; } setValue(value) { this.value = value; } },
@@ -57,7 +59,7 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }) {
     './ui': { useCopy: () => ({ c: copy, rtl: state.rtl, language: state.language }) },
     './map-page': { MAP_GROUND: 'ground', MapPage: 'MapPage' },
     './map-host-state': { currentMapHost: () => null }, // no persistent host: the screen boots its own page
-    'expo-router': { useIsFocused: () => true },
+    'expo-router': { useIsFocused: () => state.focused },
     './route-preview': { default: 'RoutePreview' },
     './model': { aloud },
   };
@@ -72,6 +74,8 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }) {
   return {
     exports: module.exports,
     state,
+    pressBack: () => [...backListeners].reverse().some(fn => fn()),
+    backCount: () => backListeners.size,
     render(component, props) { cursor = 0; return component(props); },
   };
 }
@@ -329,6 +333,20 @@ check('an open portrait sheet dims the map behind it, a tap there collapses it, 
   assert.deepEqual(changes, [false]);
   const side = renderer('map-sheet.tsx', false, { width: 800, height: 360 });
   assert.equal(dim(side.render(side.exports.MapSheet, { ...props, open: true })), null, 'a side sheet leaves the map beside it undimmed');
+});
+
+check('Android hardware Back collapses an open MapSheet only while its route is focused', () => {
+  const view = renderer('map-sheet.tsx', false, { width: 390, height: 640 }, { os: 'android', focused: true });
+  const changes = [];
+  const props = { header: 'summary', footer: 'action', children: 'form', open: true, onOpenChange: value => changes.push(value), onPeek() {} };
+  view.render(view.exports.MapSheet, props);
+  assert.equal(view.backCount(), 1, 'focused open sheet registers Android Back handler');
+  assert.equal(view.pressBack(), true, 'focused open sheet consumes Back');
+  assert.deepEqual(changes, [false], 'Back collapses the open sheet');
+  view.state.focused = false;
+  view.render(view.exports.MapSheet, props);
+  assert.equal(view.backCount(), 0, 'unfocused route releases Back handler so pushed routes pop normally');
+  assert.equal(view.pressBack(), false, 'background sheet never steals Back from foreground routes');
 });
 
 if (failures.length) throw new Error(`${failures.length} booking map-sheet regression(s): ${failures.join(', ')}`);

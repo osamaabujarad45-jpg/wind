@@ -37,7 +37,7 @@ export function qtyLabel(qtyMilli: number, byWeight: boolean, c: Record<string, 
   return byWeight ? fill(c.shopKg, { n: (qtyMilli / 1000).toFixed(qtyMilli % 1000 ? (qtyMilli % 100 ? 2 : 1) : 0) }) : fill(c.shopTimes, { n: qtyMilli / 1000 });
 }
 
-export function QtyControl({ item, qtyMilli, name, onChange }: { item: Pick<MerchantItem, 'byWeight'>; qtyMilli: number; name: string; onChange: (q: number) => void }) {
+export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true }: { item: Pick<MerchantItem, 'byWeight'>; qtyMilli: number; name: string; onChange: (q: number) => void; canIncrease?: boolean }) {
   const { palette } = useTheme();
   const { c, row } = useCopy();
   const step = item.byWeight ? WEIGHT_STEP : 1000, max = item.byWeight ? 50_000 : 99_000, min = item.byWeight ? 250 : 1000;
@@ -52,7 +52,7 @@ export function QtyControl({ item, qtyMilli, name, onChange }: { item: Pick<Merc
   return <View style={{ flexDirection: row, alignItems: 'center', gap: 6 }}>
     {key(-step, qtyMilli - step < min ? 'trash-outline' : 'remove', qtyMilli - step < min ? c.shopRemove : c.stepperDecrease)}
     <Text maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(`${name} ${shown}`)} style={{ minWidth: 64, textAlign: 'center', fontFamily: face.medium, color: palette.ink, writingDirection: 'ltr' }}>{shown}</Text>
-    {key(step, 'add', c.stepperIncrease, qtyMilli + step > max)}
+    {key(step, 'add', c.stepperIncrease, !canIncrease || qtyMilli + step > max)}
   </View>;
 }
 

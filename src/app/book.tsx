@@ -4,7 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { AccessibilityInfo, AppState, BackHandler, Keyboard, Linking, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '../api';
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey } from '../customer-location';
@@ -46,6 +46,7 @@ export default function Book() {
 function BookForm() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
+  const focused = useIsFocused();
   const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
   const { me, refresh } = useSession();
@@ -355,12 +356,12 @@ function BookForm() {
     const leave = () => {
       if (step === 'pin') { locationRequest.current?.abort(); setLocating(false); setStep(routeChosen ? 'trip' : 'search'); return true; }
       if (step === 'search' && routeChosen) { setStep('trip'); return true; }
-      if (step === 'trip' && sheetOpen) { setSheetOpen(false); return true; }
       return false;
     };
+    if (!focused) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', leave);
     return () => subscription.remove();
-  }, [step, routeChosen, sheetOpen]);
+  }, [focused, step, routeChosen]);
 
   // Read-only reconciliation uses the exact command receipt, never mutable order details.
   const checkPending = useCallback(async (command: PendingBooking) => {
@@ -1131,7 +1132,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   pinTopCard: { flex: 1, alignItems: 'center', gap: 8, backgroundColor: palette.card, borderRadius: 22, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: palette.line },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
-  locate: { position: 'absolute', gap: 2 },
+  locate: { position: 'absolute', gap: 8 },
   pinAddress: { justifyContent: 'center' },
   pinNotice: { position: 'absolute', left: 10, right: 10 },
   pinCoach: { position: 'absolute', alignItems: 'center' },
