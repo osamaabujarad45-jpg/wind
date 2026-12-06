@@ -189,4 +189,13 @@ assert.ok(!scene.split('\n').some(line => line.includes('//') && line.indexOf('/
 assert.match(driver, /const accept = \(order: Order\) => once\(\(\) => acceptJob\(order\)\)/);
 assert.match(driver, /once\(\(\) => declineJob/);
 assert.match(driver, /offerClock\(order, false\)/, 'list rows keep their countdown silent');
+// 16. A once-only rating asks first and shows its selected state; the sign-in notice is spoken and cleared; a recipient name needs a phone.
+assert.match(order, /accessibilityState=\{\{ selected: on, disabled \}\}[^\n]*onPress=\{\(\) => confirm\(`\$\{label\} \$\{n\}\/5`, onPress, c\.send, c\.no, false\)\}/);
+assert.match(auth, /accessibilityLiveRegion="polite"><Txt variant="caption" center[^\n]*\{notice\}/);
+assert.match(auth, /if \(busy\) return;\s*setNotice\(''\);/);
+const book = read('../src/app/book.tsx');
+assert.equal((book.match(/\(!!recipientPhone\.trim\(\) \|\| !!recipientName\.trim\(\)\) && !isValidPhone\(recipientPhone\)/g) ?? []).length, 2, 'a recipient name without a phone blocks both the field error and the sheet');
+assert.match(book, /recipientPhone: !pending && service !== 'ride'/, 'a replayed booking is never blocked by its own disabled recipient field');
+assert.match(order, /disabled=\{!!order\.rating \|\| busy\}/, 'stars wait while another action runs');
+assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRegion="polite"><Press accessibilityRole="button" onPress=\{\(\) => \{ void reload\(\); \}\}/, 'the paused-updates row is announced');
 console.log('post-review UI regressions passed');

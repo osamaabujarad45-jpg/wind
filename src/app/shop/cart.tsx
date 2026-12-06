@@ -26,7 +26,7 @@ type AccountDelivery = { accountId: number | null; address: DeliveryAddress };
 
 export default function ShopCart() {
   const { palette } = useTheme();
-  const { c, err, language, money } = useCopy();
+  const { c, err, language, money, rtl } = useCopy();
   const { me } = useSession();
   const { changes, destinationOrder } = useLocalSearchParams<{ changes?: string; destinationOrder?: string }>();
   const cart = useCart(me?.user.id ?? null);
@@ -250,7 +250,7 @@ export default function ShopCart() {
   return <Screen footer={footer} scrollRef={scroll}>
     <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
     {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error}</ErrorText>}
-    {!!changes && <View style={{ borderStartWidth: 2, borderStartColor: palette.line, paddingStart: 12, marginBottom: 16 }}>
+    {!!changes && <View style={[rtl ? { borderRightWidth: 2, borderRightColor: palette.line, paddingRight: 12 } : { borderLeftWidth: 2, borderLeftColor: palette.line, paddingLeft: 12 }, { marginBottom: 16 }]}>
       <Txt variant="label">{c.shopAgainChanged}</Txt><Txt>{isolate(changes)}</Txt>
     </View>}
     <View style={{ marginBottom: 20 }} onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
