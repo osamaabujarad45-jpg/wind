@@ -48,6 +48,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../parts': { RouteLine: 'RouteLine', ServiceIcon: 'ServiceIcon', tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
     '../../use-second-tick': { useSecondTick: () => ({ now: 1_000_000, current: true }) },
     '../../local-alert': { localAlert() {}, useNewIds() {} },
+    '../../use-once': { useOnce: () => work => work() },
     '../../session': { useSession: () => ({ me: { user: { id: 7, status: 'active', vehicle, phone: '0599000002' }, plan: 'plus', settings: model.defaultSettings, capabilities: { driverPresence: true } }, refresh: async () => {}, setCaptainOnline: async () => {} }) },
     '../../driver-support-card': { DriverSupportCard: 'DriverSupportCard' },
     '../../guide-coach': { CaptainOnlineGuide: 'CaptainOnlineGuide' },

@@ -6,6 +6,7 @@ import { View, StyleSheet } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../api';
 import { newRequestId } from '../command-id';
+import { isolate } from '../model';
 import { useFormat } from '../parts';
 import { Button, Card, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
@@ -92,7 +93,7 @@ export default function SupportScreen() {
           alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.olivePale : palette.muted }]}>
           {m.fromStaff && <Txt variant="micro" style={{ color: palette.olive }}>{c.supportFromWind}</Txt>}
           {m.orderId != null && m.orderId !== thread?.orderId && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
-          <Txt selectable style={{ color: palette.ink }}>{m.body}</Txt>
+          <Txt selectable style={{ color: palette.ink }}>{isolate(m.body)}</Txt>
           <Txt variant="micro">{stamp(m.createdAt)}</Txt>
         </View>)}
       </View>}

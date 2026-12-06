@@ -709,7 +709,7 @@ export function Loading({ failed, onRetry }: { failed?: boolean; onRetry?: () =>
 export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { row, language } = useCopy();
+  const { row, language, rtl } = useCopy();
   // expo-router gives `href: null` screens (and its internal routes) this style; the default bar hides them, so this one must too.
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
   // A page reached from More has no tab of its own on a phone: More stays marked as the place you are in.
@@ -730,7 +730,7 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
         {/* remount on focus: Fabric on Android drops borderRadius when only backgroundColor changes on a borderless view (A53, RN 0.86) */}
         <View key={here ? 'on' : 'off'} style={[styles.barPill, here && { backgroundColor: palette.lime, borderColor: palette.forest }]}>{/* lime alone is 1.1:1 on white: the forest edge carries it in sun */}
           {options.tabBarIcon?.({ focused, color, size: 21 })}
-          {!!options.tabBarBadge && <View style={styles.barBadge}><Text maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; the badge's minWidth grows with it */ style={styles.barBadgeText}>{options.tabBarBadge}</Text></View>}
+          {!!options.tabBarBadge && <View style={[styles.barBadge, rtl ? { left: 6 } : { right: 6 }]}><Text maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; the badge's minWidth grows with it */ style={styles.barBadgeText}>{options.tabBarBadge}</Text></View>}
         </View>
         <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, which grows (minHeight) */ style={[styles.barText, { color }, here && { fontFamily: face.semibold }]} numberOfLines={2}>{label}</Text>
       </Pressable>;
@@ -864,6 +864,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   barItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 50, gap: 3 },
   barPill: { width: 54, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent' },
   barText: { fontSize: 12, lineHeight: 22, fontFamily: face.medium, textAlign: 'center' },
-  barBadge: { position: 'absolute', top: -3, right: 6, minWidth: 16, minHeight: 16, borderRadius: 8, backgroundColor: palette.warn, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  barBadge: { position: 'absolute', top: -3, minWidth: 16, minHeight: 16, borderRadius: 8, backgroundColor: palette.warn, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   barBadgeText: { color: palette.onFill, fontSize: 12, fontFamily: face.semibold }, // 5.7:1 on clayInk; clay itself is too light for text
 }));

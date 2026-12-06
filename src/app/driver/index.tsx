@@ -17,6 +17,7 @@ import { CaptainDisclosure } from '../../captain-disclosure';
 import { RouteLine, ServiceIcon, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { useSecondTick } from '../../use-second-tick';
 import { localAlert, useNewIds } from '../../local-alert';
+import { useOnce } from '../../use-once';
 import { useSession } from '../../session';
 import { DriverSupportCard } from '../../driver-support-card';
 import { CaptainOnlineGuide } from '../../guide-coach';
@@ -83,6 +84,7 @@ export default function Jobs() {
   const work = useDriverWork();
   const matching = useApi<{ eligibleForMatching: boolean }>(active && work.presenceState === 'online' ? '/driver/presence' : null, 8000);
   const { permission } = work;
+  const once = useOnce(); // a busy state only blocks the next tap after a render: two quick taps both got through
   const [busy, setBusy] = useState<number | null>(null);
   const [actionError, setActionError] = useState('');
   const focusRevision = useRef(0);
@@ -125,7 +127,7 @@ export default function Jobs() {
     : offline ? c.accept_go_online
     : blocked(order) ? (order.service === 'parcel' && carrying.every(o => o.service === 'parcel') ? c.accept_blocked_parcels
       : order.service === 'ride' && order.shared && pooledLoad ? seatsReason : c.accept_blocked_exclusive) : null;
-  async function accept(order: Order) {
+  async function acceptJob(order: Order) {
     if (acceptReason(order) !== null) return;
     setBusy(order.id);
     setActionError('');
@@ -165,7 +167,7 @@ export default function Jobs() {
   }
 
   // Driver offers (SPEC-driver-offers.md): any whole price in the band around the recommendation; the customer chooses.
-  async function offer(order: Order, price: number) {
+  async function offerJob(order: Order, price: number) {
     if (busy !== null || blocked(order) || !work.known || order.dispatch || offline) return;
     setBusy(order.id);
     setActionError('');
@@ -187,7 +189,7 @@ export default function Jobs() {
     } catch (e) { haptic.error(); setActionError(err(e)); reload(); } finally { setBusy(null); }
   }
 
-  async function decline(order: Order) {
+  async function declineJob(order: Order) {
     const lease = dispatchAcceptance(order, wallClock());
     if (busy !== null || !lease || !('offerId' in lease)) return;
     setBusy(order.id); setActionError('');
@@ -195,6 +197,10 @@ export default function Jobs() {
     catch (e) { haptic.error(); setActionError(err(e)); reload(); }
     finally { setBusy(null); }
   }
+
+  const accept = (order: Order) => once(() => acceptJob(order));
+  const offer = (order: Order, price: number) => once(() => offerJob(order, price));
+  const decline = (order: Order) => once(() => declineJob(order));
 
   // Destination filter (SPEC-driver-destination.md): only jobs dropping off in that city, for 3 hours.
   const [headingBusy, setHeadingBusy] = useState(false);
@@ -319,7 +325,7 @@ export default function Jobs() {
     setOffering(null);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
-  const offerClock = (order: Order) => order.dispatch?.myOffer && clock.current && <OfferClock key={order.dispatch.myOffer.offerId} focused={focused}
+  const offerClock = (order: Order, spoken = true) => order.dispatch?.myOffer && clock.current && <OfferClock key={order.dispatch.myOffer.offerId} focused={focused} spoken={spoken}
     seconds={secondsUntil(order.dispatch.myOffer.expiresAt, now, order.journey)} />;
   // Active-trip captains lead with their current stop and primary action over the map instead of auto-expanding blocked offers;
   // idle captains still open immediately on dispatched/available offers, and compatible parcel/shared offers stay 1-tap reachable.
@@ -499,7 +505,7 @@ export default function Jobs() {
               </Row>
             </Row>
           </Press>
-          {offerClock(order)}
+          {offerClock(order, false)}
         </View>)}
         {!idleOffline && pagingUnavailable && !!jobs?.length && <Txt variant="caption" style={styles.section}>{c.jobsPagingUnavailable}</Txt>}
         {!idleOffline && cursors.length > 0 && <Button title={c.jobsPreviousPage} variant="ghost" onPress={() => changePage(cursors.slice(0, -1))} />}
