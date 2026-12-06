@@ -44,7 +44,7 @@ export default function ShopList() {
     {!merchants.length && <Empty icon="storefront-outline" title={c.shopNone} body={category === 'all' ? c.shopNoneBody : undefined} />}
     {merchants.map(m => <Press key={m.id} onPress={() => router.push({ pathname: '/shop/[id]', params: { id: String(m.id), destinationOrder } })}
       style={{ paddingVertical: 16, borderTopWidth: 1, borderTopColor: palette.line, gap: 6 }}
-      accessibilityLabel={[isolate(m.name), c[`shopCat_${m.category}`], m.open ? c.shopOpen : c.shopClosed, isCity(m.city) && city(m.city)[language], today(m),
+      accessibilityLabel={[m.name, c[`shopCat_${m.category}`], m.open ? c.shopOpen : c.shopClosed, isCity(m.city) && city(m.city)[language], today(m),
         fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) }), fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) }),
         fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join(language === 'ar' ? '، ' : ', ')}>
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>

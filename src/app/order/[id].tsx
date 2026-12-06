@@ -990,7 +990,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
     // Every new message from the other side, in order and as one announcement (Android cuts a reading short with the next).
     const since = seen.current;
     const fresh = since === null ? [] : data!.filter(m => m.id > since && !m.mine);
-    if (fresh.length) announce(fresh.map(m => `${c[m.role]}: ${isolate(m.body)}`).join('. '), { revision });
+    if (fresh.length) announce(fresh.map(m => `${c[m.role]}: ${m.body}`).join('. '), { revision });
     seen.current = last.id;
   }, [data, c, revision]);
   const [draft, setDraft] = useState('');
@@ -1045,17 +1045,17 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
         {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.olivePale : palette.muted }]}
-          accessible accessibilityLabel={`${m.mine ? c.you : c[m.role]}: ${isolate(m.body)}, ${stamp(m.createdAt)}`}>
+          accessible accessibilityLabel={`${m.mine ? c.you : c[m.role]}: ${m.body}, ${stamp(m.createdAt)}`}>
           {!m.mine && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
           <Txt>{isolate(m.body)}</Txt>
           <Txt variant="micro" style={styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
         </View>)}
       </View>}
     {mineUnsent.map(u => <View key={u.requestId} style={[styles.bubble, styles.unsent, { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}>
-      <Txt accessibilityLabel={`${c.you}: ${isolate(u.body)}, ${c.chatNotSent}`}>{isolate(u.body)}</Txt>
+      <Txt accessibilityLabel={`${c.you}: ${u.body}, ${c.chatNotSent}`}>{isolate(u.body)}</Txt>
       <Row gap={12} style={{ marginTop: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <Txt variant="micro" style={{ color: palette.warn }}>{c.chatNotSent}</Txt>
-        {canWrite && <Press accessibilityLabel={`${c.chatResend}: ${isolate(u.body)}`} disabled={busy} onPress={() => send(u.body)} style={styles.unsentAction}>
+        {canWrite && <Press accessibilityLabel={`${c.chatResend}: ${u.body}`} disabled={busy} onPress={() => send(u.body)} style={styles.unsentAction}>
           <Txt variant="label" style={{ color: palette.olive }}>{c.chatResend}</Txt>
         </Press>}
         <Press accessibilityLabel={`${c.chatDiscard}: ${u.body}`} disabled={busy} style={styles.unsentAction}

@@ -13,8 +13,8 @@ export function OfferClock({ seconds, focused, spoken = true }: { seconds: numbe
   }, [announcement, focused, spoken]);
   return <View style={{ marginTop: 8 }}>
     <Txt variant="label">{clock}</Txt>
-    {Platform.OS === 'web' && <View accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden' }}>
-      {focused && spoken && <Txt>{announcement}</Txt>}
+    {Platform.OS === 'web' && spoken && <View accessibilityLiveRegion="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden' }}>
+      {focused && <Txt>{announcement}</Txt>}
     </View>}
   </View>;
 }

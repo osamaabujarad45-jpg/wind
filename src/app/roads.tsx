@@ -62,7 +62,7 @@ export default function Roads() {
         {!!road.note && <Txt style={{ marginTop: 4 }}>{isolate(road.note)}</Txt>}
         {canReport && <Row gap={8} style={{ marginTop: 10, flexWrap: 'wrap' }}>
           {(['open', 'slow', 'closed'] as const).map(status => <View key={status} style={{ flexGrow: 1, flexBasis: 90 }}>
-            <Button title={fill(c.roadReportAs, { s: c[`road_${status}`] })} label={fill(c.roadReportLabel, { name: isolate(road.name), s: c[`road_${status}`] })}
+            <Button title={fill(c.roadReportAs, { s: c[`road_${status}`] })} label={fill(c.roadReportLabel, { name: road.name, s: c[`road_${status}`] })}
               variant={status === 'open' ? 'soft' : 'outline'} loading={busy === `${road.id}${status}`} disabled={!!busy} reason={c.wait_busy}
               onPress={() => send(`${road.id}${status}`, `/roads/${road.id}/report`, { status }, c.roadReported)} />
           </View>)}
