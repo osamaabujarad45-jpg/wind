@@ -86,7 +86,7 @@ export function IosInstallSheet({ visible, onClose }: { visible: boolean; onClos
 const useStyles = themedStyles(palette => StyleSheet.create({
   pill: { minHeight: 44, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'center', backgroundColor: palette.card },
   pillText: { flexShrink: 1 },
-  line: { minHeight: 48, borderRadius: 12, paddingStart: 12, paddingVertical: 6, marginTop: 8, justifyContent: 'center', backgroundColor: palette.muted },
+  line: { minHeight: 48, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, marginTop: 8, justifyContent: 'center', backgroundColor: palette.muted },
   lineText: { flex: 1, color: palette.ink },
   close: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },

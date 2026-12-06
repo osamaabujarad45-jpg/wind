@@ -18,7 +18,7 @@ import { themedStyles, useTheme } from '../../theme-context';
 type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
-  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
+  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
   pickupPayReviewsOpen: number;
   proofLocked?: number[]; ridesWithoutCode?: { orderId: number; at: number }[]; proofLockedCount?: number; ridesWithoutCodeCount?: number; // what an admin push would say; production sends none
   adminPushAvailable?: false; // private admin policy: no admin push; the Dashboard is the alert surface
@@ -78,12 +78,13 @@ export default function Dashboard() {
       {data.openIncidents > 0 && <Shortcut label={c.safetyIncidents} count={data.openIncidents}
         onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'safety' } })} />}
       {/* What waits for a decision leads, above the money: an ops screen opens on "needs you" (UI review, 23 Nov). */}
-      {(data.pendingDrivers > 0 || data.pendingSubscriptions > 0 || !!data.pendingShops || !!data.openSupport) && <>
+      {(data.pendingDrivers > 0 || data.pendingSubscriptions > 0 || !!data.pendingShops || !!data.pendingPlaceSuggestions || !!data.openSupport) && <>
         {!!data.openSupport && <Shortcut label={c.supportOpenCount} count={data.openSupport} onPress={() => router.navigate('/admin/support')} />}
         {/* every approval opens the one Approvals queue */}
         {data.pendingDrivers > 0 && <Shortcut label={c.pendingDrivers} count={data.pendingDrivers} onPress={() => router.navigate('/admin/approvals')} />}
         {data.pendingSubscriptions > 0 && <Shortcut label={c.pendingSubs} count={data.pendingSubscriptions} onPress={() => router.navigate('/admin/approvals')} />}
         {!!data.pendingShops && shopOn && <Shortcut label={c.approvalsShops} count={data.pendingShops} onPress={() => router.navigate('/admin/approvals')} />}
+        {!!data.pendingPlaceSuggestions && <Shortcut label={c.placeSuggestTitle} count={data.pendingPlaceSuggestions} onPress={() => router.navigate('/admin/places' as never)} />}
       </>}
       <OfficeShelf />
 
@@ -154,7 +155,7 @@ function Shortcut({ label, count, onPress }: { label: string; count: number; onP
 function ProfitChart({ daily }: { daily: Stats['daily'] }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, money, row, language } = useCopy();
+  const { c, money, row, language, rtl } = useCopy();
   const [selected, setSelected] = useState(daily.length - 1);
   if (!daily.length) return <AdminLine><Txt variant="title">{c.last14}</Txt><Empty icon="stats-chart-outline" title={c.noOrders} /></AdminLine>;
   const safeSelected = Math.min(Math.max(selected, 0), daily.length - 1);
@@ -168,9 +169,20 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
       {([['commission', c.commissionRevenue], ['subscriptions', c.subscriptionRevenue]] as const).map(([key, label]) =>
         <Row key={key} gap={6}><View style={[styles.swatch, { backgroundColor: SERIES[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
     </Row>
-    <Txt variant="caption" style={{ color: palette.ink }}>
-      {day(pick.date)} · {c.commissionRevenue} {money(pick.commission)} · {c.subscriptionRevenue} {money(pick.subscriptions)}
-    </Txt>
+    {/* 14 bars are about 20 dp wide each: the day steps are 44 dp targets that name the day they go to */}
+    <Row gap={4}>
+      <Pressable accessibilityRole="button" accessibilityLabel={day(daily[Math.max(safeSelected - 1, 0)].date)} disabled={safeSelected === 0} aria-disabled={safeSelected === 0}
+        onPress={() => setSelected(safeSelected - 1)} style={[styles.step, safeSelected === 0 && { opacity: 0.3 }]}>
+        <Ionicons name={rtl ? 'chevron-forward' : 'chevron-back'} size={20} color={palette.ink} />
+      </Pressable>
+      <Txt variant="caption" style={{ color: palette.ink, flex: 1, textAlign: 'center' }}>
+        {day(pick.date)} · {c.commissionRevenue} {money(pick.commission)} · {c.subscriptionRevenue} {money(pick.subscriptions)}
+      </Txt>
+      <Pressable accessibilityRole="button" accessibilityLabel={day(daily[Math.min(safeSelected + 1, daily.length - 1)].date)} disabled={safeSelected === daily.length - 1} aria-disabled={safeSelected === daily.length - 1}
+        onPress={() => setSelected(safeSelected + 1)} style={[styles.step, safeSelected === daily.length - 1 && { opacity: 0.3 }]}>
+        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={20} color={palette.ink} />
+      </Pressable>
+    </Row>
     <View style={styles.plot}>
       <View style={[styles.grid, { top: 0 }]} />
       <View style={[styles.bars, { flexDirection: row }]}>
@@ -196,6 +208,7 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   reviewLink: { color: palette.warn, textDecorationLine: 'underline', paddingVertical: 10, fontFamily: face.medium, fontSize: 14, lineHeight: 24 },
+  step: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   swatch: { width: 10, height: 10, borderRadius: 3 },
   plot: { height: 150, marginTop: 10, borderBottomWidth: 1, borderBottomColor: palette.line },
   grid: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: palette.muted },

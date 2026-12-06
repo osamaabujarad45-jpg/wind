@@ -204,7 +204,7 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
     </View>
     {state}
     <Txt variant="label" numberOfLines={1}>{name}</Txt>
-    <Ionicons name="chevron-down" size={14} color={palette.secondary} style={{ marginEnd: 6 }} />
+    <Ionicons name="chevron-down" size={14} color={palette.secondary} style={rtl ? { marginLeft: 6 } : { marginRight: 6 }} />
   </Press>;
 }
 

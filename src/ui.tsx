@@ -757,7 +757,7 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
   const { row, align, rtl } = useCopy();
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
   // The app does not force RTL, so `end` is the physical right: in Arabic the rail sits right and its edge faces left.
-  return <SafeAreaView edges={['top', 'bottom', rtl ? 'right' : 'left']} style={[styles.rail, rtl && { borderEndWidth: 0, borderLeftWidth: 1, borderLeftColor: palette.hair }]}>
+  return <SafeAreaView edges={['top', 'bottom', rtl ? 'right' : 'left']} style={[styles.rail, rtl ? { borderLeftWidth: 1, borderLeftColor: palette.hair } : { borderRightWidth: 1, borderRightColor: palette.hair }]}>
     <View style={[styles.railBrand, { flexDirection: row }]}>
       <Logo size={32} decorative />
       <Text maxFontSizeMultiplier={maxScale} accessibilityRole="header" style={styles.railTitle}>{title}</Text>
@@ -863,7 +863,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   listValue: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 32, paddingHorizontal: 10 },
   emptyIcon: { width: 56, height: 56, borderRadius: 18, backgroundColor: palette.olivePale, justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
-  rail: { width: 248 /* admin-rail token (theme.ts sizes.adminRail) */, backgroundColor: palette.card, borderEndWidth: 1, borderEndColor: palette.hair, paddingHorizontal: 12, paddingVertical: 16 },
+  rail: { width: 248 /* admin-rail token (theme.ts sizes.adminRail) */, backgroundColor: palette.card, paddingHorizontal: 12, paddingVertical: 16 },
   railBrand: { alignItems: 'center', gap: 10, paddingHorizontal: 8, paddingBottom: 18 },
   railTitle: { fontSize: 16, lineHeight: 28, fontFamily: face.semibold, color: palette.ink, flexShrink: 1 },
   railItem: { alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 10, borderRadius: 10 },
