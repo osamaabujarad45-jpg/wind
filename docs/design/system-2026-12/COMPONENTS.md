@@ -100,4 +100,4 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 - Icon-only buttons have an `accessibilityLabel`; decorative icons are hidden.
 - Live regions announce state changes once (the order screen's announcer pattern).
 - Reduced motion: no pulse, no rings (one static ring), no pin lift; padding and camera changes are instant.
-- Arabic: layout mirrors through `row`/`rtl` from `useCopy()`; directional icons flip; numbers, codes, plates and phones stay LTR; user-written names go through `isolate()`.
+- Arabic: layout mirrors through `row`/`rtl` from `useCopy()`; directional icons flip; numbers, codes, plates and phones stay LTR; user-written names go through `isolate()` on screen, and every spoken label through `aloud()` (the shared components do it; a raw primitive or an announcement does it itself).

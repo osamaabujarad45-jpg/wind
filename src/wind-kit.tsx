@@ -8,6 +8,7 @@ import { journeyState, lineOf, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { wrapAbove } from './text-scale';
 import { Avatar, iconSize, Press, Pulse, Txt, useCopy, type IconName } from './ui';
+import { aloud } from './model';
 
 const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
 
@@ -28,7 +29,7 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
   const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{label}</Txt></>;
   return onPress
     ? <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row }]}>{body}</Press>
-    : <View accessible={!!accessibilityLabel} style={[styles.chip, floatShadow, { flexDirection: row, flexShrink: 1 }]} accessibilityLabel={accessibilityLabel}>{body}</View>;
+    : <View accessible={!!accessibilityLabel} style={[styles.chip, floatShadow, { flexDirection: row, flexShrink: 1 }]} accessibilityLabel={aloud(accessibilityLabel)}>{body}</View>;
 }
 
 /** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13).
@@ -39,10 +40,10 @@ export function ServiceTabs({ value, onChange, items, label: groupLabel }: { val
   const { row } = useCopy();
   // Large text: tabs take the width their words need and wrap, instead of squeezing three labels into thirds.
   const large = useWindowDimensions().fontScale > wrapAbove;
-  return <View accessibilityRole="radiogroup" accessibilityLabel={groupLabel} style={[styles.tabs, { flexDirection: row }, large && { flexWrap: 'wrap' }]}>
+  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tabs, { flexDirection: row }, large && { flexWrap: 'wrap' }]}>
     {items.map(({ line, label }) => {
       const on = line === value;
-      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)} style={[styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }]}>
+      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)} style={[styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }]}>
         <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
         <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
         {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
@@ -141,7 +142,7 @@ export function PersonRow({ name, initial, detail, plate, onMessage, onCall, mes
 export function JourneyRail({ step, label }: { step: 0 | 1 | 2 | 3 | 4; label: string }) {
   const { palette } = useTheme();
   const { row } = useCopy();
-  return <View accessibilityRole="progressbar" accessibilityLabel={label} accessibilityValue={{ min: 0, max: 4, now: step }} style={{ flexDirection: row, gap: 4 }}>
+  return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={{ flexDirection: row, gap: 4 }}>
     {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= step ? palette.forest : palette.muted }} />)}
   </View>;
 }
@@ -198,7 +199,7 @@ export function Skeleton({ width, height, style }: { width: `${number}%` | numbe
 export function CodeCells({ code, label, size = 'md' }: { code: string; label: string; size?: 'md' | 'lg' }) {
   const { palette } = useTheme();
   const big = size === 'lg';
-  return <View accessible accessibilityLabel={`${label}: ${code.split('').join(' ')}`} style={{ flexDirection: 'row', gap: 8, direction: 'ltr' }}>{/* ltr: a code is read digit by digit, left to right, in both languages */}
+  return <View accessible accessibilityLabel={aloud(`${label}: ${code.split('').join(' ')}`)} style={{ flexDirection: 'row', gap: 8, direction: 'ltr' }}>{/* ltr: a code is read digit by digit, left to right, in both languages */}
     {code.split('').map((digit, i) => <View key={i} style={{ minWidth: big ? 52 : 40, minHeight: big ? 60 : 48, paddingHorizontal: 4, borderRadius: 12, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' }}>
       <Txt variant="display" style={{ fontSize: big ? 26 : 22, lineHeight: big ? 45 : 38 }}>{digit}</Txt>
     </View>)}

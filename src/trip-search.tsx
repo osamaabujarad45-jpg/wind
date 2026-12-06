@@ -5,7 +5,7 @@ import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, errorCode } from './api';
-import { city, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service } from './model';
+import { city, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
 import { ServiceIcon } from './parts';
 import { searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
@@ -45,7 +45,7 @@ function Row({ icon, title, detail, detailLine, phone, website, onPress, onForge
   </>;
   return <View style={[styles.rowWrap, { flexDirection: row }]}>
     {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
-      : <View accessible accessibilityLabel={label} style={[styles.row, { flex: 1, flexDirection: row }]}>{content}</View>}
+      : <View accessible accessibilityLabel={aloud(label)} style={[styles.row, { flex: 1, flexDirection: row }]}>{content}</View>}
     {phone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${phone}`} onPress={() => openLink(`tel:${phone}`)} />}
     {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => openLink(website)} />}
     {onForget && <IconButton icon="trash-outline" tone="muted" label={`${c.forgetPlace}: ${title}`} onPress={onForget} />}
@@ -123,7 +123,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   };
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
   const input = (which: TripField, placeholder: string, value: string) => <TextInput maxFontSizeMultiplier={maxScale} autoFocus={which === field} ref={r => { inputs.current[which] = r; }}
-    accessibilityLabel={`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`}
+    accessibilityLabel={aloud(`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`)}
     value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={100}
     onChangeText={text => setQuery(q => ({ ...q, [which]: text }))} returnKeyType="search" autoCorrect={false}
     style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />;
@@ -178,7 +178,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
           detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
-          <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => isolate(term))} label={c.searchMap.replace('{q}', () => term)} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
+          <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
         {wide && !wide.hits && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {onSuggest && !!term && !!shown && !shown.failed && <Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { Keyboard.dismiss(); onSuggest(field, term); }} />}
         {(shown?.hits.length ?? 0) > 0 && <Txt variant="micro" style={{ marginTop: 12, textAlign: align }}>{c.mapCredit}</Txt>}

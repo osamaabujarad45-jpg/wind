@@ -7,6 +7,7 @@ import { useReducedMotion } from './motion';
 import { useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { sheetDepth } from './theme';
+import { aloud } from './model';
 
 const GRIP = 48;
 const HEADER_MIN = 120;
@@ -114,7 +115,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
         <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea]}>
           {expandable ? <View {...(scrollHeader && pan.panHandlers)} style={styles.grab}>
-            <Pressable onPress={() => onOpenChange(!open)} accessibilityRole="button" accessibilityLabel={open ? c.sheetCollapse : c.sheetExpand} accessibilityState={{ expanded: open }} aria-expanded={open} style={styles.gripArea}>
+            <Pressable onPress={() => onOpenChange(!open)} accessibilityRole="button" accessibilityLabel={aloud(open ? c.sheetCollapse : c.sheetExpand)} accessibilityState={{ expanded: open }} aria-expanded={open} style={styles.gripArea}>
               <View style={styles.grip} />
             </Pressable>
           </View> : <View style={{ height: grip }} />}

@@ -7,7 +7,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
-import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine } from './model';
+import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine, aloud } from './model';
 import { currentCart, replaceCart } from './shop-cart';
 import { canEditShopLines, canEditShopNote, draftQty, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
@@ -21,14 +21,13 @@ import { face } from './theme';
 
 const WEIGHT_STEP = 250; // grams
 
-/** Today's opening hours in words, or null when the shop keeps none (the list and the closed shop's page).
- * `spoken` leaves out the direction marks that keep a range in order on screen: a screen reader would say them. */
+/** Today's opening hours in words, or null when the shop keeps none (the list and the closed shop's page). */
 // ponytail: the device's weekday; the pilot town and its customers share one time zone.
-export function todayHours(m: Pick<Merchant, 'hours' | 'open'>, c: Record<string, string>, sep = ', ', spoken = false) {
+export function todayHours(m: Pick<Merchant, 'hours' | 'open'>, c: Record<string, string>, sep = ', ') {
   if (!m.hours.length) return null;
   const today = m.hours.filter(h => h.weekday === new Date().getDay());
   if (today.some(h => h.openMinute === 0 && h.closeMinute >= 1440)) return c.shopOpenAllDay; // "Today 00:00–24:00" read like a typo
-  const ranges = today.map(h => { const range = `${hhmm(h.openMinute)}–${hhmm(h.closeMinute)}`; return spoken ? range : ltr(range); }); // ltr: RTL would read the range backwards
+  const ranges = today.map(h => ltr(`${hhmm(h.openMinute)}–${hhmm(h.closeMinute)}`)); // ltr: RTL would read the range backwards
   // An open shop with no range today is in last night's overnight range, so it never says "Closed today".
   return ranges.length ? fill(c.shopHoursToday, { h: ranges.join(sep) }) : m.open ? null : c.shopClosedToday;
 }
@@ -43,16 +42,16 @@ export function QtyControl({ item, qtyMilli, name, onChange }: { item: Pick<Merc
   const { c, row } = useCopy();
   const step = item.byWeight ? WEIGHT_STEP : 1000, max = item.byWeight ? 50_000 : 99_000, min = item.byWeight ? 250 : 1000;
   const shown = qtyLabel(qtyMilli, item.byWeight, c);
-  useEffect(() => { if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(`${name}: ${shown}`); }, [name, shown]);
+  useEffect(() => { if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(`${name}: ${shown}`)); }, [name, shown]);
   const key = (d: number, icon: 'remove' | 'add' | 'trash-outline', label: string, disabled = false) =>
-    <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${name}`} disabled={disabled} accessibilityState={{ disabled }}
+    <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${name}`)} disabled={disabled} accessibilityState={{ disabled }}
       onPress={() => { haptic.tap(); onChange(qtyMilli + d < min ? 0 : Math.min(max, qtyMilli + d)); }}
       style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: palette.muted }}>
       <Ionicons name={icon} size={18} color={disabled ? palette.faint : palette.ink} />
     </Pressable>;
   return <View style={{ flexDirection: row, alignItems: 'center', gap: 6 }}>
     {key(-step, qtyMilli - step < min ? 'trash-outline' : 'remove', qtyMilli - step < min ? c.shopRemove : c.stepperDecrease)}
-    <Text maxFontSizeMultiplier={maxScale} accessibilityLabel={`${name} ${shown}`} style={{ minWidth: 64, textAlign: 'center', fontFamily: face.medium, color: palette.ink, writingDirection: 'ltr' }}>{shown}</Text>
+    <Text maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(`${name} ${shown}`)} style={{ minWidth: 64, textAlign: 'center', fontFamily: face.medium, color: palette.ink, writingDirection: 'ltr' }}>{shown}</Text>
     {key(step, 'add', c.stepperIncrease, qtyMilli + step > max)}
   </View>;
 }
@@ -91,9 +90,8 @@ export function shopAcceptable(order: Order, now: number) {
   return deadline !== null && Math.min(deadline, order.shop?.shopAcceptUntil ?? Infinity) > now;
 }
 
-/** The add-time button: `spoken` is its screen-reader label, without the marks that keep the number in place on screen. */
-export function shopExtensionLabel(c: Record<string, string>, minutes?: number, spoken = false) {
-  return minutes === undefined ? c.shopAddTime : fill(c.shopAddMinutes, { n: spoken ? String(minutes) : ltr(String(minutes)) });
+export function shopExtensionLabel(c: Record<string, string>, minutes?: number) {
+  return minutes === undefined ? c.shopAddTime : fill(c.shopAddMinutes, { n: ltr(String(minutes)) });
 }
 
 const lineName = (l: Pick<ShopLine, 'nameAr' | 'nameEn'>, language: string) => language === 'ar' ? l.nameAr : l.nameEn;
@@ -192,7 +190,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
       <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
         <Txt variant="caption">{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
         <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
-          {!change.extended && consent.left > 0 && <Button title={shopExtensionLabel(c, change.extensionMinutes)} label={shopExtensionLabel(c, change.extensionMinutes, true)} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
+          {!change.extended && consent.left > 0 && <Button title={shopExtensionLabel(c, change.extensionMinutes)} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', consentPath, { changeId: change.id, extend: true })} />}
           <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy}
             onPress={() => act('decline', consentPath, { changeId: change.id, decision: 'decline' })} />
@@ -213,7 +211,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
       {!s.canCancel && s.state === 'accepted' && <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCancelSupport}</Txt>}
       {order.status === 'completed' && s.merchantRating == null && <View style={{ marginTop: 8 }}>
         <Txt variant="label">{fill(c.shopRateMerchant, { shop: isolate(s.merchantName) })}</Txt>
-        <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={fill(c.shopStars, { n })}
+        <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={aloud(fill(c.shopStars, { n }))}
           onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Ionicons name="star-outline" size={24} color={palette.olive} /></Pressable>)}</Row>
       </View>}

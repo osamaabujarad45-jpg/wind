@@ -9,7 +9,7 @@ import { OfficeShelf } from '../../office-ui';
 import { PushRow } from '../../parts';
 import { NativePushRow } from '../../native-push-row';
 import { pushSupported } from '../../push';
-import { isolate, ltr, orderCode, type Order, type OrderStatus } from '../../model';
+import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '../../model';
 import { Badge, Empty, ErrorText, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
 import { face } from '../../theme';
@@ -212,7 +212,7 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
             const total = d.commission + d.subscriptions;
             return <Pressable key={d.date} style={[styles.hit, i === safeSelected && styles.hitSelected]} onPress={() => setSelected(i)}
               onLayout={e => { barRects.current[i] = { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width }; if (i === safeSelected) reveal(i, false); }}
-              accessibilityRole="button" accessibilityLabel={`${day(d.date)}: ${c.commissionRevenue} ${money(d.commission)}, ${c.subscriptionRevenue} ${money(d.subscriptions)}`} accessibilityState={{ selected: i === safeSelected }}>
+              accessibilityRole="button" accessibilityLabel={aloud(`${day(d.date)}: ${c.commissionRevenue} ${money(d.commission)}, ${c.subscriptionRevenue} ${money(d.subscriptions)}`)} accessibilityState={{ selected: i === safeSelected }}>
               <View style={[styles.column, { height: `${Math.max(total / max * 100, total ? 3 : 0)}%`, opacity: i === safeSelected ? 1 : 0.75 }]}>
                 {d.subscriptions > 0 && <View style={[styles.segment, styles.top, { flex: d.subscriptions, backgroundColor: SERIES.subscriptions }]} />}
                 {d.commission > 0 && <View style={[styles.segment, !d.subscriptions && styles.top, { flex: d.commission, backgroundColor: SERIES.commission }]} />}

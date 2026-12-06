@@ -69,7 +69,7 @@ function harness(overrides = {}) {
     router: { replace: url => { calls.navigations.push(url); } },
     refresh: async () => {}, requote: () => {},
     haptic: { error() {}, success() {}, tap() {} },
-    Platform: { OS: 'web' }, AccessibilityInfo: { announceForAccessibility() {} },
+    Platform: { OS: 'web' }, AccessibilityInfo: { announceForAccessibility() {} }, aloud: text => text,
     fill: template => template, money: value => `${value}NIS`, err: e => (typeof e === 'string' ? e : e?.message ?? String(e)),
     c: new Proxy({}, { get: (_t, key) => String(key) }),
     setError: () => {}, setField: () => {}, setPriority: () => {}, setStep: () => {}, setSlot: () => {}, setSheetOpen: () => {}, setInvalid: () => {},

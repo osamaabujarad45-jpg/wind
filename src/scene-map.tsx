@@ -12,6 +12,7 @@ import RoutePreview, { type MapInsets, type PinMapProps, type RouteMapProps, typ
 import { fill as fillIn, maxScale, useCopy } from './ui'; // `fill` is also the full-screen prop
 import { themedStyles, useTheme } from './theme-context';
 import { face } from './theme';
+import { aloud } from './model';
 
 export type SceneMapInsets = MapInsets;
 
@@ -88,7 +89,7 @@ export function SceneMapView(props: SceneMapProps) {
     {props.fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
     <View style={[StyleSheet.absoluteFill, styles.cover]} accessibilityLiveRegion="polite">
       <Pressable onPress={() => setAttempt(n => n + 1)} accessibilityRole="button"
-        accessibilityLabel={c.mapLoadFailed ? `${c.mapLoadFailed} — ${c.retry}` : c.retry}
+        accessibilityLabel={aloud(c.mapLoadFailed ? `${c.mapLoadFailed} — ${c.retry}` : c.retry)}
         style={[styles.retry, { transform: [
           { translateX: ((insets?.left ?? 0) - (insets?.right ?? 0)) / 2 },
           { translateY: ((insets?.top ?? 0) - (insets?.bottom ?? 0)) / 2 },

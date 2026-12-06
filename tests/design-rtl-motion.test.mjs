@@ -64,7 +64,7 @@ const around = (source, index) => {
 };
 const logicalOffsets = source => {
   const found = [];
-  for (const m of source.matchAll(/\b\w*[sS]tyle=\{|StyleSheet\.create\(/g)) {
+  for (const m of source.matchAll(/\b\w*[sS]tyle=\{|\b(?:StyleSheet|css)\.create\(|\bthemedStyles\(/g)) {
     const open = m.index + m[0].length - 1, text = source.slice(open, close(source, open) + 1);
     if (offset.test(text)) found.push(m.index);
   }
@@ -90,6 +90,8 @@ for (const caught of [
   '<View style={rtl ? { left: -2 } : { end: -2 }} />',
   '<ScrollView contentContainerStyle={[{ transform: [{ scale: 1 }]}, { start: 8 }]} />',
   "const styles = StyleSheet.create({ dot: { top: 0, end: 2 } });",
+  "const s = css.create({ chip: { end: 4 } });",
+  "const useStyles = themedStyles(palette => ({ dot: { start: 2, backgroundColor: palette.ink } }));",
 ]) assert.ok(logicalOffsets(caught).length, `the guard catches: ${caught}`);
 for (const passes of [
   "const ZOOM = { start: 16, min: 8 };",
@@ -98,61 +100,69 @@ for (const passes of [
   "const s = { position: 'absolute', left: 0, started: 2, endAt: 3 };",
 ]) assert.equal(logicalOffsets(passes).length, 0, `the guard lets pass: ${passes}`);
 
-// A screen reader says direction marks aloud, so isolate()/ltr() (and raw U+2066–U+2069, U+200E/F) stay on visible text.
-// Each component is read for what it speaks: a Button its `label`, else its title and trailing text; a Check or ListRow its
-// `spoken`/`spokenValue`, else the visible label and value; any other element its accessibilityLabel or aria-label.
-const marked = /\b(?:isolate|ltr)\(|\\u206[6-9]|\\u200[ef]/;
-const attributes = (source, start) => {
-  const out = {};
-  for (let i = start; i < source.length;) {
-    if (source[i] === '>' || (source[i] === '/' && source[i + 1] === '>')) break;
-    const m = /^([\w-]+)=(\{|")/.exec(source.slice(i, i + 80));
-    if (m) {
-      const open = i + m[1].length + 1, end = m[2] === '{' ? close(source, open) : source.indexOf('"', open + 1);
-      out[m[1]] = source.slice(open, end + 1); i = end + 1; continue;
-    }
-    i = source[i] === '{' ? close(source, i) + 1 : i + 1;
-  }
-  return out;
-};
-const speaks = {
-  Button: a => a.label ?? `${a.title ?? ''} ${a.trailing ?? ''}`,
-  Check: a => a.spoken ?? a.label ?? '',
-  ListRow: a => `${a.spoken ?? a.label ?? ''} ${a.spokenValue ?? a.value ?? ''}`,
-};
-const spokenMarks = source => {
+// A screen reader says direction marks (isolate, ltr, LRM/RLM) aloud, so nothing it reads may carry them. One rule makes that
+// hold however a label was built (tripTitle, placeDetail, err, a local const): every label handed to a component that is not
+// declared in src (a React Native primitive, Animated.*, a library) and every announceForAccessibility text goes through
+// aloud() from src/model.ts, unless it is a single copy key (`c.name`), which never carries marks. Components declared in src
+// (Press, Button, Choices, kit parts) speak through those primitives, so callers hand them visible text as it is.
+const declared = new Set();
+for (const file of files) for (const m of fs.readFileSync(file, 'utf8').matchAll(/\b(?:function|const|let)\s+([A-Z]\w*)/g)) declared.add(m[1]);
+const copyKey = /^c\.\w+$/;
+const throughAloud = text => /^aloud\(/.test(text) && close(text, text.indexOf('(')) === text.length - 1;
+const unspoken = source => {
   const found = [];
-  for (const m of source.matchAll(/<(\w+)\b/g)) {
-    const a = attributes(source, m.index + m[0].length);
-    const said = speaks[m[1]] ? speaks[m[1]](a) : `${a.accessibilityLabel ?? ''} ${a['aria-label'] ?? ''}`;
-    if (marked.test(said)) found.push(m.index);
+  for (const m of source.matchAll(/<([\w.]+)\b/g)) {
+    if (declared.has(m[1]) || !/^[A-Z]/.test(m[1])) continue;
+    for (let i = m.index + m[0].length; i < source.length && source[i] !== '>' && !(source[i] === '/' && source[i + 1] === '>');) {
+      const a = /^(?:accessibilityLabel|aria-label)=(\{|")/.exec(source.slice(i, i + 40));
+      if (a && a[1] === '{') {
+        const open = i + a[0].length - 1, end = close(source, open), said = source.slice(open + 1, end).trim();
+        if (!copyKey.test(said) && !throughAloud(said)) found.push(i);
+        i = end + 1; continue;
+      }
+      if (a) { i = source.indexOf('"', i + a[0].length) + 1; continue; } // a quoted literal is written in the source, unmarked
+      i = source[i] === '{' ? close(source, i) + 1 : i + 1;
+    }
   }
-  for (const m of source.matchAll(/\bannounce\w*\(/g)) {
-    const open = m.index + m[0].length - 1;
-    if (marked.test(source.slice(open, close(source, open) + 1))) found.push(m.index);
+  for (const m of source.matchAll(/\bannounceForAccessibility\w*\(/g)) {
+    const open = m.index + m[0].length - 1, args = source.slice(open + 1, close(source, open));
+    let depth = 0, cut = args.length;
+    for (let k = 0; k < args.length; k++) {
+      if ('([{'.includes(args[k])) depth++; else if (')]}'.includes(args[k])) depth--; else if (args[k] === ',' && !depth) { cut = k; break; }
+    }
+    const said = args.slice(0, cut).trim();
+    if (!copyKey.test(said) && !throughAloud(said)) found.push(m.index);
   }
   return found;
 };
-for (const file of files) {
+for (const file of [...files, ...fs.readdirSync(srcDir).filter(name => /\.ts$/.test(name)).map(name => path.join(srcDir, name))]) {
   const source = code(fs.readFileSync(file, 'utf8'));
-  for (const index of spokenMarks(source)) {
-    assert.fail(`${where(file)}:${lineOf(source, index)} speaks direction marks: pass plain text to the spoken label (label, spoken, accessibilityLabel)`);
+  for (const index of unspoken(source)) {
+    assert.fail(`${where(file)}:${lineOf(source, index)} speaks text that can carry direction marks: wrap it in aloud() from src/model.ts`);
   }
 }
 for (const caught of [
-  '<Button title={isolate(name)} onPress={go} />',
-  '<Button title={c.call} trailing={ltr(phone)} />',
-  '<Check label={isolate(name)} checked />',
-  '<ListRow label={c.order} value={`${ltr(code)}`} />',
-  '<Press accessibilityLabel={`${c.call} ${isolate(name)}`} />',
-  'AccessibilityInfo.announceForAccessibility(fill(c.done, { n: ltr(code) }));',
-]) assert.ok(spokenMarks(caught).length, `the guard catches: ${caught}`);
+  '<Pressable accessibilityLabel={label} />',
+  '<View accessibilityLabel={tripTitle(order, language, rtl)} />',
+  '<Text accessibilityLabel={`${c.call} ${isolate(name)}`} />',
+  '<Animated.View aria-label={route} />',
+  '<Pressable accessibilityLabel={aloud(a) + b} />',
+  'AccessibilityInfo.announceForAccessibility(`${name}: ${shown}`);',
+  'AccessibilityInfo.announceForAccessibilityWithOptions(next.text, { queue: false });',
+]) assert.ok(unspoken(caught).length, `the guard catches: ${caught}`);
 for (const passes of [
-  '<Button title={isolate(name)} label={name} />',
-  '<Check label={isolate(name)} spoken={name} checked />',
-  '<ListRow label={isolate(shop)} spoken={shop} value={ltr(code)} spokenValue={code} />',
-  '<Txt accessibilityLabel={name}>{isolate(name)}</Txt>',
-]) assert.equal(spokenMarks(passes).length, 0, `the guard lets pass: ${passes}`);
+  '<Pressable accessibilityLabel={aloud(label)} />',
+  '<View accessibilityLabel={c.tripProgress} />',
+  '<View accessibilityLabel="Wind" />',
+  '<Press accessibilityLabel={tripTitle(order, language, rtl)} />', // Press is declared in src and speaks through aloud()
+  '<Button title={isolate(name)} />',
+  'AccessibilityInfo.announceForAccessibilityWithOptions(aloud(next.text), { queue: false });',
+  'AccessibilityInfo.announceForAccessibility(c.saved);',
+]) assert.equal(unspoken(passes).length, 0, `the guard lets pass: ${passes}`);
+// The shared components hand their labels to those primitives as they are, so the primitives' aloud() covers every caller.
+const uiSource = fs.readFileSync(path.join(srcDir, 'ui.tsx'), 'utf8');
+for (const said of ['accessibilityLabel={aloud(accessibilityLabel)}', 'accessibilityLabel={aloud(item.label)}', 'announceForAccessibility(aloud(children))'])
+  assert.ok(uiSource.includes(said), `ui.tsx speaks through aloud(): ${said}`);
 
 // An entrance animation is undefined while reduced motion is on: every `entering={…}` expression names `reduced` or `still`
 // (the useReducedMotion result) and the file calls the hook. motion.tsx owns the primitives and checks it itself.

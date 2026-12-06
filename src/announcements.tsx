@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
 import { apiSessionRevision, subscribeApiSessionRevision } from './api-client';
 import { maxScale } from './text-scale';
+import { aloud } from './model';
 
 type Notice = { text: string; revision: number; once?: string };
 
@@ -36,7 +37,7 @@ function readNext() {
       markDelivered(next.once);
       // Only this notice crosses the native bridge. Later notices are still cancellable on account changes.
       speaking = next;
-      AccessibilityInfo.announceForAccessibilityWithOptions(next.text, { queue: false });
+      AccessibilityInfo.announceForAccessibilityWithOptions(aloud(next.text), { queue: false });
       // VoiceOver can be off or the system can omit a completion event.
       timer = setTimeout(finishSpeech, Math.max(3000, next.text.length * 120));
       return;
@@ -61,7 +62,7 @@ export function announce(text: string, { revision = apiSessionRevision(), once }
   if (!text || revision !== apiSessionRevision() || once && delivered.has(once)) return;
   if (Platform.OS !== 'web' && Platform.OS !== 'ios') {
     markDelivered(once);
-    AccessibilityInfo.announceForAccessibility(text);
+    AccessibilityInfo.announceForAccessibility(aloud(text));
     return;
   }
   if (once && (current?.revision === revision && current.once === once || queue.some(n => n.revision === revision && n.once === once))) return;

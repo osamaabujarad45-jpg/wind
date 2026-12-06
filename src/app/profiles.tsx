@@ -175,7 +175,7 @@ export default function Profiles() {
             icon={SUPPORT_URL?.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'}
             onPress={() => { if (SUPPORT_URL) void Linking.openURL(SUPPORT_URL); else router.push('/support'); }} />}
         </View>}
-        {profile.shop && <ListRow below multiline icon="storefront-outline" label={isolate(profile.shop.name)} spoken={profile.shop.name} value={rowState('shop',
+        {profile.shop && <ListRow below multiline icon="storefront-outline" label={isolate(profile.shop.name)} value={rowState('shop',
           shopStateLabel(c, profile.shop.state), profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : undefined)}
           onPress={() => select('shop')} />}
       </ListGroup>

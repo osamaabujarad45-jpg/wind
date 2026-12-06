@@ -121,7 +121,7 @@ assert.notEqual(copy.en.presence_bg_device_off, copy.en.presence_bg_not_on);
 // 4. A trip-search row without onPress is text, not a dimmed disabled button; Remove keeps working.
 const tripRow = between(tripSearch, 'function Row(', 'export function TripSearch(');
 assert.doesNotMatch(tripRow, /disabled=\{!onPress\}/, 'no disabled button for an unselectable row');
-assert.match(tripRow, /\{onPress \? <Press[\s\S]*?: <View accessible accessibilityLabel=\{label\}/, 'without onPress the row is a plain accessible group');
+assert.match(tripRow, /\{onPress \? <Press[\s\S]*?: <View accessible accessibilityLabel=\{aloud\(label\)\}/, 'without onPress the row is a plain accessible group');
 assert.match(tripRow, /!onPress && \{ color: palette\.secondary \}/, 'muted with the AA secondary ink, never a 50% wash');
 assert.match(tripRow, /\{onForget && <IconButton icon="trash-outline"/, 'the delete control stays outside the conditional');
 

@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AdminLine } from './admin-layout';
 import { useApi } from './api';
 import { newRequestId } from './booking';
-import { isolate, ltr, type Order } from './model';
+import { isolate, ltr, type Order, aloud } from './model';
 import { useTheme } from './theme-context';
 import { Button, Card, Field, Loading, Press, Reason, Row, Txt, confirm, fill, useCopy } from './ui';
 
@@ -38,7 +38,7 @@ export function AdminAssign({ order, busy, act }: { order: Order; busy: boolean;
     <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{reassign ? c.reassignHint : c.assignHint}</Txt>
     {done && <Txt variant="caption" style={{ marginBottom: 12 }}>{c.assignDone}</Txt>}
     {!data ? <Loading failed={!!error} onRetry={reload} error={error} /> : data.length === 0 ? <Txt variant="caption">{c.assignNoDrivers}</Txt>
-      : <View accessibilityRole="radiogroup" accessibilityLabel={reassign ? c.reassignTitle : c.assignTitle} style={{ gap: 4, marginBottom: 12 }}>
+      : <View accessibilityRole="radiogroup" accessibilityLabel={aloud(reassign ? c.reassignTitle : c.assignTitle)} style={{ gap: 4, marginBottom: 12 }}>
         {data.map(d => {
           const selected = picked === d.id;
           const vehicle = d.vehicle && (words[d.vehicle] || d.vehicle);

@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { api, useApi } from '../api';
-import { cities, city, isolate, type CityId, type Point, type Road } from '../model';
+import { cities, city, isolate, type CityId, type Point, type Road, aloud } from '../model';
 import PinSheet from '../pin-sheet';
 import { canPin } from '../route-map';
 import { useSession } from '../session';
@@ -39,7 +39,7 @@ export default function Roads() {
     setBusy(key); setFailure('');
     try {
       setData(await api<Road[]>(path, body)); haptic.success();
-      if (done) AccessibilityInfo.announceForAccessibility(done);
+      if (done) AccessibilityInfo.announceForAccessibility(aloud(done));
       return true;
     } catch (e) { haptic.error(); fail(err(e)); return false; } finally { setBusy(null); }
   }

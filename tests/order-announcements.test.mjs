@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { copy, statusText } from '../src/copy.ts';
+import { aloud } from '../src/model.ts';
 
 const c = copy.en;
 const customer = { id: 1, role: 'customer' };
@@ -57,6 +58,7 @@ function harness(platform = 'web') {
     './api': { ...bridge, ApiError: class extends Error {}, api: (path, body) => { requests.push({ path, body }); return request(path, body); } },
     './copy': { statusText },
     './text-scale': { maxScale: 2 },
+    './model': { aloud },
   };
   function compile(name) {
     const exports = {};

@@ -438,8 +438,8 @@ export default function Jobs() {
               <Txt variant={assigned ? 'title' : 'display'} style={{ color: palette.olive, fontVariant: ['tabular-nums'] }}>{earn(selected)}</Txt>
             </View>
           </Row>
-          <RouteLine from={isolate(selected.pickupArea || city(selected.pickupCity)[language])} to={isolate(selected.dropoffArea || city(selected.dropoffCity)[language])}
-            fromNote={selected.pickupNote ? isolate(selected.pickupNote) : undefined} toNote={selected.dropoffNote ? isolate(selected.dropoffNote) : undefined} ride={selected.service === 'ride'} />
+          <RouteLine from={selected.pickupArea || city(selected.pickupCity)[language]} to={selected.dropoffArea || city(selected.dropoffCity)[language]}
+            fromNote={selected.pickupNote || undefined} toNote={selected.dropoffNote || undefined} ride={selected.service === 'ride'} />
           <Txt variant="caption">
             {selected.pickupCity === selected.dropoffCity && selected.routeKm == null ? c.sameCity
               : `${selected.routeKm ?? `≈ ${distanceKm(city(selected.pickupCity), city(selected.dropoffCity))}`} ${c.km}`}

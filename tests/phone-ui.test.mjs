@@ -40,13 +40,13 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
 {
   const ui = readFileSync(new URL('../src/ui.tsx', import.meta.url), 'utf8');
   const errorText = ui.slice(ui.indexOf('export function ErrorText'), ui.indexOf('// ---------- display ----------'));
-  assert.match(errorText, /useEffect\(\(\) => \{ if \(children && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(children\); \}, \[children\]\)/);
+  assert.match(errorText, /useEffect\(\(\) => \{ if \(children && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(aloud\(children\)\); \}, \[children\]\)/);
   assert.match(errorText, /accessibilityRole="alert"/);
   const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
   assert.equal(screen.match(/<OrderCode digits=\{boardingPin\} label=\{c\.rideBoardingCode\}[^>]*selectable/g)?.length, 1, 'the PIN shows once and can be copied');
-  assert.match(screen, /const spoken = `\$\{label\} \$\{digits\.split\(''\)\.join\(' '\)\}`;[\s\S]*?<Text selectable[^>]*accessibilityLabel=\{spoken\}/,
+  assert.match(screen, /const spoken = `\$\{label\} \$\{digits\.split\(''\)\.join\(' '\)\}`;[\s\S]*?<Text selectable[^>]*accessibilityLabel=\{aloud\(spoken\)\}/,
     'the selectable PIN reads as separate digits');
-  assert.match(ui.slice(ui.indexOf('export function Txt'), ui.indexOf('// Section heading')), /<Text[^>]*accessibilityLabel=\{accessibilityLabel\}/);
+  assert.match(ui.slice(ui.indexOf('export function Txt'), ui.indexOf('// Section heading')), /<Text[^>]*accessibilityLabel=\{aloud\(accessibilityLabel\)\}/);
 
   // Status and receipt effects are exercised with the permanent root in order-announcements.test.mjs.
   assert.match(screen, /useOrderAnnouncements\(polled, me\?\.user, c\)/);
@@ -59,7 +59,7 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const mapClose = /onFail=\{\(\) => \{ setMapReady\(false\); setMapFailed\(true\);[^}]*\}\} \/>\s*<\/View>/.exec(book);
   assert.ok(mapClose, "the hidden map view closes right after SceneMap's failure handler");
   assert.ok(book.indexOf("{step === 'search' && <TripSearch") > mapClose.index, 'the overlay is outside the hidden map view');
-  assert.match(book, /if \(locationError && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(locationError\)/);
+  assert.match(book, /if \(locationError && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(aloud\(locationError\)\)/);
   const submit = book.slice(book.indexOf('  async function submit()'), book.indexOf('  async function release('));
   assert.match(submit, /\} catch \(e\) \{\s*if \(!current\(\)\) return;\s*haptic\.error\(\);\s*setSheetOpen\(true\);/);
   const search = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8');
@@ -71,7 +71,7 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const ui = readFileSync(new URL('../src/ui.tsx', import.meta.url), 'utf8');
   const stepper = ui.slice(ui.indexOf('export function Stepper'), ui.indexOf('// Horizontal scroller'));
   assert.match(stepper, /accessibilityValue=\{\{ min, max, now: value, text: String\(value\) \}\}/);
-  assert.match(stepper, /previous\.current !== value && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(`\$\{label\}: \$\{value\}`\)/);
+  assert.match(stepper, /previous\.current !== value && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(aloud\(`\$\{label\}: \$\{value\}`\)\)/);
   assert.equal(stepper.match(/style=\{styles\.stepperKey\}/g)?.length, 2);
   const style = name => ui.match(new RegExp(`^  ${name}: \\{([^}]+)\\}`, 'm'))?.[1];
   // ui.tsx size.control is theme.ts sizes.control (A17).
@@ -587,7 +587,7 @@ console.log('Phone UI rules passed');
   const order = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   const apple = readFileSync(new URL('../src/route-map.native.tsx', import.meta.url), 'utf8');
-  assert.match(order, /accessibilityLabel=\{`\$\{label\} \$\{n\}\/5`\}.*minWidth: 48, minHeight: 48/, 'rating stars');
+  assert.match(order, /accessibilityLabel=\{aloud\(`\$\{label\} \$\{n\}\/5`\)\}.*minWidth: 48, minHeight: 48/, 'rating stars');
   assert.match(order, /send: \{ width: 48, height: 48/, 'chat Send');
   assert.match(order, /quick: \{ minHeight: 48/, 'quick replies');
   assert.match(map, /#recenter \{[^}]*width: 48px; height: 48px/, 'web/Android Recenter');

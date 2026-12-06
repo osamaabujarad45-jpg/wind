@@ -584,6 +584,14 @@ export function isolate(text: string): string {
   return `\u2068${text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')}\u2069`;
 }
 
+/** Text for a screen reader: the same words without direction marks (isolate, ltr, LRM/RLM), which a reader would say.
+ *  Every shared component that speaks a label passes it through here, so callers hand over their visible text as it is. */
+export function aloud(text: string): string;
+export function aloud(text: string | undefined): string | undefined;
+export function aloud(text: string | undefined) {
+  return text === undefined ? undefined : text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 /** The list comma of the reading language: Arabic "\u060c ", English ", ". */
 export const listSep = (language: string) => language === 'ar' ? '\u060c ' : ', ';
 

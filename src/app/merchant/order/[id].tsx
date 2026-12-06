@@ -100,7 +100,7 @@ export default function MerchantOrder() {
             <Txt variant="caption">{c.merchantAcceptLeft}</Txt>
             <Txt variant="display">{ltr(clock.text)}</Txt>
           </View>
-          {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} label={shopExtensionLabel(c, s.acceptExtensionMinutes, true)} variant="outline" loading={busy === 'extend'} disabled={!!busy}
+          {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="outline" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
         </Row>}
       {requestFailure?.action === 'extend' && <ErrorText>{requestFailure.message}</ErrorText>}
@@ -197,7 +197,7 @@ export default function MerchantOrder() {
         <Choices label={fill(c.merchantPackageN, { n: i + 1 })} value={p.sealed ? 'sealed' : 'open'}
           onChange={k => setPacking(cleanPacking.map((x, j) => j === i ? { sealed: k === 'sealed', lineIds: k === 'sealed' ? [] : x.lineIds } : x))}
           items={[{ key: 'sealed', label: fill(c.merchantSealed, { n: i + 1 }) }, { key: 'open', label: fill(c.merchantOpenBag, { n: i + 1 }) }]} />
-        {!p.sealed && live.map(l => <Check key={l.id} label={isolate(name(l))} spoken={name(l)} checked={p.lineIds.includes(l.id)}
+        {!p.sealed && live.map(l => <Check key={l.id} label={isolate(name(l))} checked={p.lineIds.includes(l.id)}
           onChange={checked => setPacking(cleanPacking.map((x, j) => j === i ? { ...x, lineIds: checked ? [...x.lineIds, l.id] : x.lineIds.filter(y => y !== l.id) } : x))} />)}
       </View>)}
       <Row style={{ marginTop: 8, flexWrap: 'wrap' }}>

@@ -114,12 +114,12 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
         </>
         : <>
           <AdminActions>
-            <Button title={`${c.call} ${c.customer} · ${isolate(d.customerName)}`} label={`${c.call} ${c.customer} · ${d.customerName} ${d.customerPhone}`} trailing={ltr(d.customerPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.customerPhone)} />
-            {d.orderContact && d.orderContact !== d.customerPhone && <Button title={`${c.call} · ${c.contact}`} label={`${c.call} · ${c.contact} ${d.orderContact}`} trailing={ltr(d.orderContact)} icon="call-outline" variant="soft" size="sm" onPress={call(d.orderContact)} />}
-            {d.driverPhone && <Button title={`${c.call} ${c.driver} · ${isolate(d.driverName ?? '')}`} label={`${c.call} ${c.driver} · ${d.driverName ?? ''} ${d.driverPhone}`} trailing={ltr(d.driverPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.driverPhone)} />}
+            <Button title={`${c.call} ${c.customer} · ${isolate(d.customerName)}`} trailing={ltr(d.customerPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.customerPhone)} />
+            {d.orderContact && d.orderContact !== d.customerPhone && <Button title={`${c.call} · ${c.contact}`} trailing={ltr(d.orderContact)} icon="call-outline" variant="soft" size="sm" onPress={call(d.orderContact)} />}
+            {d.driverPhone && <Button title={`${c.call} ${c.driver} · ${isolate(d.driverName ?? '')}`} trailing={ltr(d.driverPhone)} icon="call-outline" variant="soft" size="sm" onPress={call(d.driverPhone)} />}
             {d.latitude != null && <Button title={c.openLocation} icon="location-outline" variant="ghost" size="sm"
               onPress={() => { Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${d.latitude},${d.longitude}`).catch(() => fail(c.err_maps_unavailable)); }} />}
-            <Button title={ltr(orderCode(d.orderId))} label={orderCode(d.orderId)} variant="ghost" size="sm" icon="receipt-outline" onPress={() => router.push(`/order/${d.orderId}`)} />
+            <Button title={ltr(orderCode(d.orderId))} variant="ghost" size="sm" icon="receipt-outline" onPress={() => router.push(`/order/${d.orderId}`)} />
           </AdminActions>
           <Field label={c.resolution} value={drafts[d.id] ?? ''} multiline maxLength={1000} disabled={busy !== null}
             onChangeText={text => setDrafts(v => ({ ...v, [d.id]: text }))} />
@@ -163,7 +163,7 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
     <ErrorText>{failure || (error && err(error))}</ErrorText>
     {!data ? <Loading failed={!!error} onRetry={reload} /> : rows.length === 0 ? <Empty icon="flag-outline" title={c.noDisputes} /> : rows.map(d => <AdminLine key={d.id}>
       <AdminActions>
-        <Button title={`${ltr(orderCode(d.orderId))} · ${isolate(d.customerName)}`} label={`${orderCode(d.orderId)} · ${d.customerName}`} variant="ghost" size="sm" icon="receipt-outline"
+        <Button title={`${ltr(orderCode(d.orderId))} · ${isolate(d.customerName)}`} variant="ghost" size="sm" icon="receipt-outline"
           onPress={() => router.push(`/order/${d.orderId}`)} />
         {d.status === 'resolved' && <AdminStatus>{c.disputeResolved}</AdminStatus>}
       </AdminActions>

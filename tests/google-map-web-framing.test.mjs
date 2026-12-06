@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { themeModules } from './theme-mock.mjs';
+import { aloud } from '../src/model.ts';
 
 const require = createRequire(import.meta.url);
 const math = require('../src/map-math.ts');
@@ -144,6 +145,7 @@ function harness(preferences = {}) {
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     './map-math': math,
     './route-preview': { __esModule: true, default: 'RoutePreview' },
+    './model': { aloud },
     './runtime-config': { mapReadyMs: () => 20_000 },
     './google-maps-loader': { loadGoogleMaps: () => loading },
     './ui': {

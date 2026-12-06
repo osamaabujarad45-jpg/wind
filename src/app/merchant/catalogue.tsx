@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Switch, View } from 'react-native';
 import { api, ApiError, useApi } from '../../api';
-import { isolate, minorFromText, type Merchant, type MerchantItem, type ShopCategory } from '../../model';
+import { isolate, minorFromText, type Merchant, type MerchantItem, type ShopCategory, aloud } from '../../model';
 import { newRequestId } from '../../command-id';
 import { filterCatalogueItems, resolveItemNames, sectionSuggestions, type StockFilter } from '../../merchant-catalogue';
 import { useSession } from '../../session';
@@ -74,7 +74,7 @@ export default function MerchantCatalogue() {
         {/* The state, as a switch: a button labelled "Out of stock" on an item in stock read as the item's state (design review 17 Nov). */}
         <Row gap={8} style={{ minHeight: 44 }}>
           <Switch value={i.available} onValueChange={() => { void toggle(i); }} disabled={busy !== null} hitSlop={8}
-            accessibilityLabel={fill(c.merchantStockOf, { item: language === 'ar' ? i.nameAr : i.nameEn })} accessibilityState={{ busy: busy === i.id, disabled: busy !== null }}
+            accessibilityLabel={aloud(fill(c.merchantStockOf, { item: language === 'ar' ? i.nameAr : i.nameEn }))} accessibilityState={{ busy: busy === i.id, disabled: busy !== null }}
             trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}
             // react-native-web ignores thumbColor while the switch is on and paints its own teal
             {...(Platform.OS === 'web' && { activeThumbColor: palette.card })} />

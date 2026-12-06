@@ -80,7 +80,7 @@ assert.ok(txt.includes(">{typeof children === 'string' && !selectable ? tailRoom
   'Txt keeps room for a final ر, except in selectable text, which is copied exactly');
 assert.ok(ui.includes("const inkFit = Platform.OS === 'android';"), 'room for the tail on Android only');
 for (const label of ['tailRoom(title, inkFit)', 'tailRoom(label, inkFit)']) assert.ok(ui.includes(`>{${label}}</Text>`), `${label} in ui.tsx (Button, Badge)`);
-assert.equal(ui.split('>{isolate(tailRoom(item.label, inkFit))}</Text>').length - 1, 2, 'Choices and FilterChips labels: isolated on screen, plain when spoken');
+assert.equal(ui.split('>{ownText(tailRoom(item.label, inkFit))}</Text>').length - 1, 2, 'Choices and FilterChips labels: isolated on screen, plain when spoken');
 assert.ok(ui.includes('small && styles.buttonTextSmall') && ui.includes('buttonTextSmall: { fontSize: 13, lineHeight: 26 }'),
   'a small button sets size and line together, so large text keeps its ratio');
 assert.match(ui, /export function useLines\(n\?: number\) \{ return linesFor\(n, useWindowDimensions\(\)\.fontScale\); \}/);
