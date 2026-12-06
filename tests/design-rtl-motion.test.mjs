@@ -234,6 +234,7 @@ const adminLayoutSource = fs.readFileSync(path.join(srcDir, 'admin-layout.tsx'),
 const googleNativeSource = fs.readFileSync(path.join(srcDir, 'google-map.native.tsx'), 'utf8');
 const mapHtmlSource = fs.readFileSync(fileURLToPath(new URL('../public/map.html', import.meta.url)), 'utf8');
 assert.ok(uiSource.includes('export const isKeyboardFocus') && (uiSource.match(/focusRing\(colors\.focus\)/g)?.length ?? 0) >= 8, 'ui.tsx applies colors.focus ring across Press, IconButton, Choices, Stepper, FilterChips, TabBar, SideRail');
+assert.ok(uiSource.includes("styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)"), 'Field TextInput suppresses default browser outline because inputWrap renders the 2px focus border');
 assert.ok(kitSource.includes('focusRing(colors.focus)'), 'ServiceTabs applies colors.focus keyboard ring');
 assert.ok(adminLayoutSource.includes('focusRing(colors.focus)'), 'AdminTabs applies colors.focus keyboard ring');
 assert.ok(kitSource.includes('<Avatar name={initial} size={44} />'), 'PersonRow uses shared non-scaling Avatar so 200% text never overflows its 44px disc');
