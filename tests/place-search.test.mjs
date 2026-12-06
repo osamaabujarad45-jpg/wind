@@ -108,7 +108,7 @@ const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8
 assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language);') && book.includes('<Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>')
   && !book.includes('{!!pinLine && <Txt'),
   'Book keeps the pin caption on one fixed line, so the panel height never changes');
-assert.ok(/!!pinPhone && <IconButton icon="call-outline"[^\n]*tel:\$\{pinPhone\}/.test(book) && /!!pinWebsite && <IconButton icon="globe-outline"[^\n]*openURL\(pinWebsite\)/.test(book),
+assert.ok(/!!pinPhone && <IconButton icon="call-outline"[^\n]*tel:\$\{pinPhone\}/.test(book) && /!!pinWebsite && <IconButton icon="globe-outline"[^\n]*openLink\(pinWebsite/.test(book),
   'the pin offers the mapped place\'s call and website buttons, as its search row does');
 // Programmatic pin moves (locate and typed coordinates) clear the previous place label immediately,
 // so stale caption/phone/website actions and stale place names cannot survive while reverse-geocode runs.

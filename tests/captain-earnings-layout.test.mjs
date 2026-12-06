@@ -17,7 +17,7 @@ const requests = [];
 let states = [], cursor = 0, changed = false, language = 'en';
 const modules = {
   'react/jsx-runtime': { jsx, jsxs: jsx },
-  react: { useState: initial => {
+  react: { useRef: value => ({ current: value }), useState: initial => {
     const index = cursor++;
     if (!(index in states)) states[index] = initial;
     return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; changed = true; }];
@@ -28,7 +28,7 @@ const modules = {
     useApi: path => path === '/driver/cash' ? { data, reload: async () => {} } : {},
     api: async (path, command) => { requests.push([path, command.decision]); },
   },
-  '../../cash-lines': { cashLines }, '../../model': { cashMeter, ltr },
+  '../../cash-lines': { cashLines }, '../../model': { cashMeter, ltr }, '../../use-once': { useOnce: () => work => work() },
   '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
   '../../parts': { PlanCard: 'PlanCard', useFormat: () => ({ time: String }) },
   '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Header: 'Header', Loading: 'Loading',

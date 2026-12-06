@@ -62,7 +62,8 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
     finally { setBusy(false); }
   }
 
-  return <Screen footer={<Button title={c.placeSuggestSend} onPress={() => void submit()} loading={busy} disabled={busy || !consent || !placeCity || !placed} />}>
+  return <Screen footer={<Button title={c.placeSuggestSend} onPress={() => void submit()} loading={busy} disabled={busy || !consent || !placeCity || !placed}
+    hint={!placed || !placeCity ? c.placeSuggestLocation : !consent ? c.placeSuggestConsent : undefined} />}>
     <Header title={c.placeSuggest} back />
     <ErrorText>{error}</ErrorText>
     {existing.length > 0 && <Card>

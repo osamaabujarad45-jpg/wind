@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
 import {
-  AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
+  AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -44,6 +44,7 @@ export function useCopy() {
   const rtl = language === 'ar';
   return {
     c: copy[language], language, rtl,
+    openLink: (url: string) => launchLink(url, copy[language].err_link_open_failed),
     row: rtl ? 'row-reverse' as const : 'row' as const,
     align: rtl ? 'right' as const : 'left' as const,
     err: (error: unknown) => {
@@ -57,6 +58,10 @@ export function useCopy() {
 
 export { fill };
 
+// A call or website link that cannot open says so; it never fails silently.
+function launchLink(url: string, failure: string) {
+  Linking.openURL(url).catch(() => { if (Platform.OS === 'web') window.alert(failure); else Alert.alert('', failure); });
+}
 // Native confirm on iOS/Android; window.confirm on web where Alert buttons don't render.
 // The action names the dialog and the message goes in the body: Android cuts alert titles at two lines.
 // `destructive` is false for an approval or a save, which iOS would otherwise draw in red.

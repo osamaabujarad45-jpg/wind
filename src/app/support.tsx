@@ -85,7 +85,7 @@ export default function SupportScreen() {
     <Header title={c.supportInbox} back />
     <Txt style={{ marginBottom: 12 }}>{c.supportIntro}</Txt>
     {linked != null && <Txt variant="caption" style={{ marginBottom: 8 }}>{fill(c.supportAboutOrder, { order: code(linked) })}</Txt>}
-    {!data ? (error ? <ErrorText>{err(error)}</ErrorText> : <Loading />) : <Card>
+    {!data ? (error ? <><ErrorText>{err(error)}</ErrorText><Loading failed onRetry={reload} /></> : <Loading />) : <Card>
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
       {shown.length === 0 ? <Txt variant="caption">{c.supportEmpty}</Txt> : <View style={{ gap: 8 }}>
         {shown.map(m => <View key={m.id} accessible style={[styles.bubble, {

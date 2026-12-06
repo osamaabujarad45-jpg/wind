@@ -500,8 +500,8 @@ function hostHarness() {
   const place = read('../src/place-sheet.tsx');
   assert.match(place, /alignSelf: rtl \? 'flex-end' : 'flex-start'/);
   assert.match(place, /<MapSheet open=\{false\} onOpenChange=\{\(\) => undefined\} expandable=\{false\} scrollHeader/);
-  assert.equal(place.match(/Linking\.openURL\([^)]*\)\.catch\(\(\) => undefined\)/g)?.length, 2);
-  assert.doesNotMatch(place, /void Linking\.openURL/);
+  assert.equal(place.match(/openLink\(/g)?.length, 2, 'both links go through openLink, which tells the person when one cannot open');
+  assert.doesNotMatch(place, /Linking\.openURL/);
   const sheet = read('../src/map-sheet.tsx');
   assert.match(sheet, /const expanded = !expandable \? peek :/, 'a peek-only sheet never grows past its summary');
   assert.match(sheet, /\{expandable && <ScrollView ref=\{scrollRef\}/, 'and has no empty body to open into');

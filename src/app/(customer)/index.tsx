@@ -1,6 +1,6 @@
 // Personal home keeps the current trip and the next booking over the map.
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
@@ -40,7 +40,7 @@ export default function Home() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   const { me } = useSession();
-  const { c, row, rtl, language, err } = useCopy();
+  const { c, row, rtl, language, err, openLink } = useCopy();
   const { height, fontScale } = useWindowDimensions();
   const { data, error, reload } = useApi<Order[]>('/orders', 10_000);
   const orders = data ?? [];
@@ -237,8 +237,8 @@ export default function Home() {
             </View>
             <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
           </Press>
-          {!!placePhone(hit) && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${placePhone(hit)}`} onPress={() => { void Linking.openURL(`tel:${placePhone(hit)}`); }} />}
-          {!!placeWebsite(hit) && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(placeWebsite(hit))}`} onPress={() => { void Linking.openURL(placeWebsite(hit)); }} />}
+          {!!placePhone(hit) && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${placePhone(hit)}`} onPress={() => openLink(`tel:${placePhone(hit)}`)} />}
+          {!!placeWebsite(hit) && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(placeWebsite(hit))}`} onPress={() => openLink(placeWebsite(hit))} />}
         </View>)}
         {(nearbyPlaces.data?.hits.length ?? 0) > 0 && <Txt variant="micro">{c.mapCredit}</Txt>}
       </>}
@@ -263,7 +263,7 @@ function LiveOrderStrip({ order }: { order: Order }) {
 const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, zIndex: 2 },
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  hello: { alignItems: 'center', gap: 8, flexShrink: 1, backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 6 },
+  hello: { alignItems: 'center', gap: 8, flexShrink: 1, backgroundColor: palette.card, borderRadius: 16, minHeight: 44, paddingHorizontal: 10, paddingVertical: 6 },
   roads: { minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 22, backgroundColor: palette.card },
   locate: { position: 'absolute', maxWidth: '85%' },
   note: { position: 'absolute', left: 12, right: 12, backgroundColor: palette.card, borderRadius: 12, padding: 10 },
