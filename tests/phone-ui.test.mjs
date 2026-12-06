@@ -15,6 +15,7 @@ import { copy, fill } from '../src/copy.ts';
 import * as model from '../src/model.ts';
 import { ApiError, errorCode } from '../src/api-client.ts';
 import { webGet, webSet } from '../src/web-storage.ts';
+import { makeOnce } from '../src/use-once.ts';
 import { themeModules } from './theme-mock.mjs';
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -259,6 +260,7 @@ for (const [input, expected] of [
       '../../api': { ApiError, useApi: () => ({ data: { items }, reload: async () => {} }),
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
       '../../command-id': { newRequestId: newId }, '../../model': model, '../../session': modules['../session'],
+      '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language: 'en', money: String, err: String }) },
       ...themeModules('../../'),
     });

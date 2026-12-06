@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
+import { assessWeight } from '../../../merchant-input';
 import { useOnce } from '../../../use-once';
 import { isolate, latinDigits, ltr, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
@@ -63,7 +64,7 @@ export default function MerchantOrder() {
   const name = (l: Pick<ShopLine, 'nameAr' | 'nameEn'>) => language === 'ar' ? l.nameAr : l.nameEn;
   const missingWeight = live.filter(l => l.byWeight && l.finalAgorot == null);
   const packingOk = cleanPacking.length > 0 && (cleanPacking.some(p => p.sealed) || live.every(l => cleanPacking.some(p => !p.sealed && p.lineIds.includes(l.id))));
-  const readyReason = s.change ? c.err_change_pending : missingWeight.length ? fill(c.merchantWeighFirst, { items: missingWeight.map(name).join('، ') }) : !packingOk ? c.err_packing_required : '';
+  const readyReason = s.change ? c.err_change_pending : missingWeight.length ? fill(c.merchantWeighFirst, { items: missingWeight.map(name).join(language === 'ar' ? '، ' : ', ') }) : !packingOk ? c.err_packing_required : '';
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
     : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
     : s.change ? c.merchantWaitingCustomer : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
@@ -74,6 +75,9 @@ export default function MerchantOrder() {
     <Txt variant="label">{ltr(code)}</Txt>
     <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
   </>;
+  const weightDisplay = (g: number) => g >= 100
+    ? `${qtyLabel(g, true, c)} (${g} ${c.merchantGramsUnit})`
+    : `${g} ${c.merchantGramsUnit}`;
   return <Screen onRefresh={reload} footer={footer && <BoundedFooter><ErrorText>{actionError}</ErrorText>{footer}</BoundedFooter>}>
     <Header title={ltr(code)} back />
     <Txt variant="label" style={{ marginBottom: 12 }}>{step}</Txt>
@@ -134,14 +138,33 @@ export default function MerchantOrder() {
           <Txt style={{ writingDirection: 'ltr' }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
         </Row>
         {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: 'flex-start' }}>
-          <Button title={c.merchantEditLine} variant="ghost" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} onPress={() => { setEditing(l.id); setFailure(null); }} />
+          <Button title={c.merchantEditLine} variant="ghost" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} onPress={() => { setEditing(l.id); setGrams(''); setSubstitute(''); setFailure(null); }} />
         </View>}
         {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
-          {l.byWeight && <>
-            <Field label={fill(c.merchantActualWeight, { item: name(l) })} value={grams} onChangeText={t => setGrams(latinDigits(t).replace(/\D/g, '').slice(0, 5))} keyboardType="number-pad" />
-            <Button title={c.merchantSaveWeight} size="sm" variant="outline" disabled={!grams} loading={busy === `w${l.id}`} onPress={() => act(`w${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { weightGrams: Number(grams) })} />
-            <ErrorText>{lineFailure(`w${l.id}`)}</ErrorText>
-          </>}
+          {l.byWeight && (() => {
+            const weight = assessWeight(grams, l.qtyMilli, l.unitAgorot);
+            const orderedHint = fill(c.merchantWeightOrdered, { qty: weightDisplay(l.qtyMilli), p: money(l.estimateAgorot / 100) });
+            const actualText = weight.state === 'valid'
+              ? fill(weight.outlier ? c.merchantWeightOutlier : c.merchantWeightActual, { qty: weightDisplay(weight.grams), p: money(weight.priceAgorot / 100) })
+              : '';
+            const saveWeight = () => {
+              if (weight.state !== 'valid') return;
+              const run = () => act(`w${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { weightGrams: weight.grams });
+              if (weight.outlier) confirm(actualText, run, c.merchantSaveWeight, c.cancel, false);
+              else void run();
+            };
+            return <>
+              <Field label={fill(c.merchantActualWeight, { item: name(l) })} value={grams}
+                onChangeText={t => setGrams(latinDigits(t).replace(/\D/g, '').slice(0, 5))}
+                placeholder={String(l.qtyMilli)} hint={orderedHint}
+                error={weight.state === 'invalid' ? c.merchantWeightRange : undefined} keyboardType="number-pad" />
+              {weight.state === 'valid' && <View accessibilityLiveRegion="polite">
+                <Txt variant="caption" style={weight.outlier ? { color: palette.warn } : undefined}>{actualText}</Txt>
+              </View>}
+              <Button title={c.merchantSaveWeight} size="sm" variant="outline" disabled={weight.state !== 'valid' || !!busy} loading={busy === `w${l.id}`} onPress={saveWeight} />
+              <ErrorText>{lineFailure(`w${l.id}`)}</ErrorText>
+            </>;
+          })()}
           {l.policy !== 'remove' && <>
             <Txt variant="label" style={{ marginTop: 6 }}>{c.merchantSubstitute}</Txt>
             <Choices label={c.merchantSubstitute} value={substitute} onChange={setSubstitute}
@@ -160,7 +183,7 @@ export default function MerchantOrder() {
           <Button title={c.merchantRemoveLine} size="sm" variant="danger" loading={busy === `r${l.id}`}
             onPress={() => confirm(fill(c.merchantRemoveConfirm, { item: name(l) }), () => act(`r${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { remove: true }), c.merchantRemoveLine, c.cancel)} />
           <ErrorText>{lineFailure(`r${l.id}`)}</ErrorText>
-          <Button title={c.cancel} size="sm" variant="ghost" onPress={() => { setEditing(null); setFailure(null); }} />
+          <Button title={c.cancel} size="sm" variant="ghost" onPress={() => { setEditing(null); setGrams(''); setSubstitute(''); setFailure(null); }} />
         </View>}
       </View>)}
     </View>
