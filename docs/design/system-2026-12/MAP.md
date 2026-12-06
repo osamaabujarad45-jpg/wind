@@ -17,28 +17,28 @@ Boards: **MapContract**, **MapPin**, **MapSheet** (page "Map behaviour").
 
 1. **Padding is the resting peek.** The map's bottom padding is the sheet's height at rest in its peek detent. It is never the live drag position and never the full detent. Landscape side sheets use start/end padding instead.
 2. **Nothing moves under a finger.** While a gesture is on the map, padding changes wait (`padLater`) and are applied with a 240 ms ease when the gesture ends. A route the user has moved is not refitted until Recenter.
-3. **The pin panel has one height.** Every pin state (resolved, moving, resolving, slow, outside, map failed, location error) fits the same box. Text that does not fit is clamped to one line. Only the OS text size changes its height.
+3. **Full-screen pin with constant clearance.** No opaque bottom or side slide covers the map while choosing a pin. Resolved address and Search sit in a fixed-height floating top pill (`PIN_ADDRESS` / `PIN_SHEET_ADDRESS` × scale) so every pin state (resolved, moving, resolving, slow, outside, map failed, location error) keeps one height, while Confirm floats directly over the map with fixed unmeasured clearance (`PIN_FLOAT` / `PIN_SHEET_FLOAT`) and recedes with map controls during drag. Only the OS text size changes those heights.
 4. **The camera has one owner.** Priority: the user's finger, then a search or locate result, then follow (live car), then fit (route). A gesture keeps the camera until Recenter or a new step.
 
 Gestures: one-finger drag, pinch and wheel always work (`greedy`); rotate and tilt are off; a tap in pin mode moves the pin there; a tap on a place opens Place details without moving the map; the cursor is `grab`/`grabbing`; every overlay is `pointerEvents="box-none"` outside its own hit area.
 
 Detents (`MapSheet`): **peek** = grip + header + footer, never more than `PEEK_MAX` (45%) of the window — past that the header scrolls (`scrollHeader`); **full** = `FULL_RATIO` (92%). At full, the map is dimmed 18% and still; a tap on the dim collapses the sheet.
 
-## 3. Pin states (board MapPin, prototype P-Pin with the `state` tweak)
+## 3. Pin states (full-screen Uber-style floating pin)
 
-| State | Pin | Address line (`h2`, 1 line) | Area line (caption, 1 line) | Primary |
+| State | Pin | Top floating pill — line 1 (`label`, 1 line) | Top floating pill — line 2 (`caption`, 1 line) | Bottom floating control |
 | --- | --- | --- | --- | --- |
-| Resolved | rests | place name, or the saved landmark | category · hours · phone, or the street | Confirm pickup / Confirm destination |
-| Moving | lifts 12 px | skeleton 62% × 20 | skeleton 38% × 12 | same label, disabled |
-| Resolving (200 ms after drop until the answer) | rests | the town ("Tulkarm"), replaced by the place name when it arrives | empty | enabled: the point is the pickup, the words follow |
+| Resolved | rests | place name, or the saved landmark | category · hours · phone, or the street | Floating Confirm pickup / Confirm destination pill (no bottom sheet) |
+| Moving | lifts 12 px | skeleton 62% × 16 | skeleton 38% × 11 | Confirm and map controls fade out (`opacity: 0`, `pointerEvents: 'none'`) so 100% of the map is open |
+| Resolving (100 ms after drop until the answer) | rests | the town ("Tulkarm"), replaced by the place name when it arrives | empty | enabled: the point is the pickup, the words follow |
 | Locating (locate pressed) | rests | skeleton | skeleton | disabled |
-| Outside the area | rests | `pinOutsideArea` as a two-line label | — | Confirm disabled; Search in the footer |
-| Map failed | hidden | — | `pinUnavailable` | Search in the footer |
-| Location error | rests | as above | as above | Confirm stays; the error floats under the top chip with Open settings on native when it helps |
+| Outside the area | rests | `pinOutsideArea` as a two-line label | — | Confirm disabled; Search icon in top pill |
+| Map failed | hidden | stop title (`Set pickup` / `Set destination`); top Search icon hidden | — | Floating card with `pinUnavailable` + primary Search button (shown once) |
+| Location error | rests | as above | as above | Confirm stays; the error floats under the top pill with Open settings on native when it helps |
 
-The footer is always one Search button (search icon + `searchLabel`). Nothing in the panel changes its height.
+Search sits as a trailing icon button inside the top floating pill (hidden when `mapFailed`, where the bottom card owns Search so it is shown once). Phone and website quick actions for a resolved place live in the end-corner floating control stack (receding during drag) so the address column keeps full width at 320 dp. Nothing in the top pill or bottom clearance changes height between states.
 
-Coordinates are read aloud (`pinCoordinatesSpoken` as the address block's accessibility label). Typed coordinates, map links and Plus Codes are entered in Search (GEO-03, `trip-search.tsx`, `sharedPoint` → `onMap`), which opens the pin at that point — the panel no longer holds a field. Zoom in/out and locate stay as 44 px buttons in the end corner above the panel (UX-03).
+Coordinates are read aloud (`pinCoordinatesSpoken` as the address block's accessibility label). Typed coordinates, map links and Plus Codes are entered in Search (GEO-03, `trip-search.tsx`, `sharedPoint` → `onMap`), which opens the pin at that point — no text field sits over the map. Zoom in/out and locate stay as 44 px buttons in the end corner above the floating Confirm button (UX-03), clearing attribution (`rtl ? 12 : 44`).
 
 ## 4. Where each rule lives (1.1.14 + `feat/wind-map-contract-1203`)
 
@@ -46,7 +46,7 @@ Coordinates are read aloud (`pinCoordinatesSpoken` as the address block's access
 | --- | --- | --- |
 | 1. Padding is the resting peek | `src/map-sheet.tsx`: the closed sheet reports its peek only at rest and only when it grows or the sheet opens (DOT-R5); `book.tsx` trip step passes it as the map's bottom inset (`onPeek={setSheetPeek}`) | 1.1.14 |
 | 2. Nothing moves under a finger | `public/map.html`: `gesture` is set by a user `movestart` and cleared on `moveend`. `window.wind` applies new free-mode padding with `padTo()` (240 ms ease-out cubic `easeTo`), or sets `padLater` when a gesture or camera move is running; `moveend` then eases to `freePadding()` if the map's padding differs, which also finishes an ease a finger interrupted. An untouched pin or a new centre jumps with its padding. `#pin` and `#pin-base` move with the same 240 ms curve; reduced motion jumps. | branch |
-| 3. One pin-panel height | `src/app/book.tsx`: `pinPanel = Math.round(PIN_PANEL + PIN_PANEL_GROWTH × (min(fontScale, maxScale) − 1)) + safe.bottom` with `PIN_PANEL = 188`, `PIN_PANEL_GROWTH = 80`; 0 beside a landscape side sheet. The map's pin-step inset is `{ top: pinTopHeight, bottom: pinPanel }`. Address slot = one `h2` line + one caption line (`PIN_ADDRESS = 54` × scale), skeletons while moving or locating, `pinOutsideArea` as a two-line label. No field on the pin step: coordinates, links and Plus Codes go in Search (`trip-search.tsx`, GEO-03), which reopens this pin at the point. A location error is a floating notice under the top chip (`styles.pinNotice`), with Open settings on native when it helps. | branch |
+| 3. Full-screen pin with constant clearance | `src/app/book.tsx` & `src/pin-sheet.tsx`: no opaque bottom or landscape side slide. Bottom clearance is unmeasured `pinFloat = Math.round(PIN_FLOAT + PIN_FLOAT_GROWTH × (scale − 1)) + safe.bottom` (`PIN_FLOAT = 76`, `PIN_FLOAT_GROWTH = 18`; same in `pin-sheet.tsx` via `PIN_SHEET_FLOAT`). Map insets stay `{ top: pinTopHeight, bottom: pinFloat }`. The floating top pill locks its address `ScrollView` to fixed height `PIN_ADDRESS` (`54` × scale in `book.tsx`, `PIN_SHEET_ADDRESS = 48` × scale in `pin-sheet.tsx`), holding 1-line name + 1-line caption, skeletons while moving/locating, or 2-line outside-area notice. Search lives in the top pill (or once in the bottom card on `mapFailed`); mapped-place phone/website sit in the end-corner control stack (`styles.locate`). While dragging (`pinMoving` / `positioning === 'gesture'`), floating controls and Confirm fade out (`opacity: 0`, `pointerEvents: 'none'`) without altering map insets. Location error floats under the top pill (`styles.pinNotice`), with Open settings on native when it helps. | 1.1.14+ |
 | 4. One camera owner | `map.html`: a drag or pinch sets `pinDragged` in pin mode and `moved` in route mode (Recenter appears); search/locate send a new `center`; follow and fit only run when nothing above them holds the camera | 1.1.14 + branch |
 | Web gestures | `src/google-map.web.tsx`: both Google maps use `gestureHandling: 'greedy'` | branch |
 
@@ -62,12 +62,12 @@ node -e "const s=require('fs').readFileSync('public/map.html','utf8');const m=s.
 | Home | `(customer)/index.tsx` | Keep `onPeek` as the inset (already). Move Help out of the top row (Account › Help); top row is identity chip + Roads only (board P-Home). |
 | Live order | `order/[id].tsx:770-792` | Already uses `onPeek`. Recenter button (44, end corner, above the sheet) appears only after a user gesture — `map.html` does this for MapLibre; check the Google native renderer does the same. |
 | Captain Jobs | `driver/index.tsx:231-243` | `DriverMap bottom={peek}`; give the map the screen (board C-Offline/C-Online): no presence card, no diagnostics card, no background-location card above the jobs. See `SCREENS.md` C-Online inventory. |
-| Pin sheet modal | `src/pin-sheet.tsx` (Roads checkpoint positions) | Replace the modal with a small map inside a scrolling sheet by the same full-screen pin step as booking (map full, fixed panel). It is the last "small map in a sheet" left. |
+| Pin sheet modal | `src/pin-sheet.tsx`, `src/place-suggestion.tsx` | Done: full-screen floating pin with no bottom slide (shared contract across Roads, Shop checkout, Merchant pin, Destination change, and Place suggestions). |
 | One map host | `scene-map.tsx`, layouts | FLOWS D7: keep one `SceneMap` mounted under Home → Book → Order so steps never reboot MapLibre. Separate slice; measure on the A53 before and after. |
 
 ## 6. Tests
 
-In `tests/booking-map-feedback.test.mjs` (branch): the pin panel is never measured, its height comes from `PIN_PANEL`, the pin-step inset is that height alone, the panel holds no field, keyboard lift or tools box, the address is one line with skeletons, coordinates stay in the spoken label, the error notice sits outside the measured top bar, and the typed-location strings are gone. The MAP-2 listeners run against a fake map: a programmatic move changes nothing, a gesture's `moveend` eases to the wanted padding in 240 ms, matching padding is left alone, reduced motion sets padding without an ease.
+In `tests/booking-map-feedback.test.mjs` and `tests/map-host-3d.test.mjs`: no bottom or side slide covers the map while pinning, bottom clearance comes from unmeasured `PIN_FLOAT` / `PIN_SHEET_FLOAT`, the top pill locks its address `ScrollView` height to `PIN_ADDRESS` / `PIN_SHEET_ADDRESS`, phone/website actions stay out of the top address row so 320 dp screens keep full address width, `mapFailed` shows `pinUnavailable` and Search once, controls and Confirm recede during drag without changing insets, coordinates stay in the spoken label, and the error notice sits outside the measured top bar. The MAP-2 listeners run against a fake map: a programmatic move changes nothing, a gesture's `moveend` eases to the wanted padding in 240 ms, matching padding is left alone, reduced motion sets padding without an ease.
 
 Manual, on the A53 and in Chrome:
 1. Set on map: drag slowly for 5 s, release, repeat 10 times. The streets never move except under the finger; the pin never shifts after release.

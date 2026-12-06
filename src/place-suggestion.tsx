@@ -3,6 +3,7 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 import { api, errorCode } from './api';
 import { city, isolate, ltr, servedCity, type CityId, type Point } from './model';
 import { placeFormProblems, placePhoneDigits, visibleText, type PlaceField } from './place-rules';
+import PinSheet from './pin-sheet';
 import { BaselinePin } from './scene-map';
 import { Button, Card, Check, ErrorText, Field, Header, Screen, Txt, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
@@ -31,9 +32,11 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
   // The pin counts once the customer has moved the map and it has settled: the spot is theirs, not a carried-over one.
   const touched = useRef(false); // a ref: the map may keep the first callback it was given
   const [placed, setPlaced] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [existing, setExisting] = useState<{ id: number; nameAr: string; nameEn: string; status: 'pending' | 'approved' | 'hidden'; reviewReason?: string }[]>([]);
   const placeCity = point ? servedCity(point) : null;
   const start = draft.point ?? { latitude: city(draft.city).latitude, longitude: city(draft.city).longitude };
+  const [previewCenter, setPreviewCenter] = useState<Point>(start);
   useEffect(() => { api<{ suggestions: typeof existing }>('/me/place-suggestions').then(result => setExisting(result.suggestions)).catch(() => undefined); }, []);
 
   async function submit() {
@@ -70,10 +73,14 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
       {existing.slice(0, 5).map(item => <Txt key={item.id} variant="caption">{`${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)} · ${item.status === 'pending' ? c.placeSuggestPending : item.status === 'approved' ? c.placeSuggestApproved : c.placeSuggestHidden}${item.reviewReason ? ` · ${isolate(item.reviewReason)}` : ''}`}</Txt>)}
     </Card>}
     <View style={styles.map}>
-      <BaselinePin center={start} height={220} onFail={() => { touched.current = false; setPlaced(false); }} onGesture={() => { touched.current = true; setPlaced(false); }} onChange={next => { setPoint(next); if (touched.current) setPlaced(true); }} />
+      <BaselinePin center={previewCenter} height={220} onFail={() => { touched.current = false; setPlaced(false); }} onGesture={() => { touched.current = true; setPlaced(false); }} onChange={next => { setPoint(next); if (touched.current) setPlaced(true); }} />
+    </View>
+    <View style={styles.mapActions}>
+      <Button title={c.setOnMap} icon="pin-outline" size="sm" variant="outline" onPress={() => { Keyboard.dismiss(); setPicking(true); }} />
     </View>
     <Txt variant="micro" style={{ marginBottom: 12 }}>{placed && point && placeCity
       ? `${isolate(city(placeCity)[language])} · ${ltr(`${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`)}` : c.placeSuggestLocation}</Txt>
+    {picking && <PinSheet title={c.placeSuggest} hint={c.placeSuggestLocation} start={point ?? start} onClose={() => setPicking(false)} onConfirm={next => { touched.current = true; setPoint(next); setPreviewCenter(next); setPlaced(true); setPicking(false); }} />}
     <Card>
       <Field label={c.placeSuggestArabic} value={nameAr} onChangeText={edit('nameAr', setNameAr)} maxLength={90} autoCorrect={false}
         error={problem('nameAr', visibleText(nameAr) ? c.err_invalid_setting : c.err_invalid_input)} />
@@ -90,5 +97,6 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
 
 const useStyles = themedStyles(() => StyleSheet.create({
   map: { borderRadius: 16, overflow: 'hidden', marginBottom: 6 },
+  mapActions: { marginBottom: 6 },
   consent: { borderTopWidth: 1, marginTop: 4, paddingTop: 8 },
 }));

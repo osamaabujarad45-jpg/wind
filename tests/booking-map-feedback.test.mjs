@@ -138,9 +138,9 @@ const bridge = read('../src/map-bridge.ts');
 assert.ok(bridge.includes("m.type === 'zoom'") && bridge.includes('reportedZoom'), 'map-bridge tracks reported zoom without echo loops');
 assert.match(book, /pinKind=\{pinFor\}/, 'booking map distinguishes pickup vs dropoff pin');
 assert.match(book, /rtl \? 12 : 44/, 'LTR map controls clear MapLibre attribution button');
-assert.match(book, /pointerEvents="box-none" style=\{\[styles\.locate/, 'floating map control container does not intercept map drags');
+assert.match(book, /pointerEvents=\{pinMoving \? 'none' : 'box-none'\}[\s\S]*?style=\{\[styles\.locate/, 'floating map control container never intercepts map drags and hides while moving');
 assert.match(book, /<IconButton compact icon="remove" label=\{c\.pinZoomOut\}/, 'map controls use compact visual discs inside 48dp hit targets');
-assert.match(book, /pinPanelSideLeft : styles\.pinPanelSide/, 'landscape pin sheet uses side layout instead of crushing map height');
+assert.doesNotMatch(book, /styles\.pinPanel\b|styles\.pinFooter\b|PIN_SIDE_SHEET/, 'no opaque bottom or side slide covers the map while choosing a pin');
 assert.match(book, /pinZoomState\.stop === pinFor \? pinZoomState\.zoom : 15/, 'switching or re-editing a stop resets pin zoom to street overview');
 assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsRaisedSheet\.current\)/, 'closing Booking options restores collapsed sheet state');
 
@@ -186,18 +186,27 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.deepEqual(state.pinCenter, A, 'non-pin failure does not overwrite pinCenter');
 }
 
-// MAP-3 (design system 2026-12, docs/design/system-2026-12/MAP.md): the pin panel has one height. Nothing it shows is
-// measured into the map's padding, so an address arriving or a skeleton never moves the pin under the finger.
+// MAP-3 (Uber-style full-screen map pin): no bottom sheet/slide covers the map. Only a single floating Confirm pill sits
+// at the bottom (and recedes while dragging) with one fixed unmeasured bottom clearance, while the resolved address and
+// Search live in a compact floating top pill with fixed-height skeleton slots so nothing shifts under the finger.
 {
-  assert.doesNotMatch(book, /setPinPanel|onLayout=\{e => setPinPanel/, 'the pin panel is never measured');
-  assert.match(book, /const pinPanel = side \? 0 : Math\.round\(PIN_PANEL \+ PIN_PANEL_GROWTH \* \(pinScale - 1\)\) \+ safe\.bottom;/, 'one height from text scale and safe area');
-  assert.match(book, /: \{ top: pinTopHeight, bottom: pinPanel \}\)/, 'the pin step map inset is the fixed panel height and nothing else');
-  const panel = book.slice(book.indexOf("style={[styles.pinPanel,"), book.indexOf('</SafeAreaView>', book.indexOf("style={[styles.pinPanel,")));
-  assert.match(panel, /\{ height: pinPanel \}/, 'the panel is drawn at that height');
-  assert.doesNotMatch(panel, /keyboardInset|maxHeight|<Field|pinTools/, 'no field, keyboard lift or growing tools box on the pin step');
-  assert.match(panel, /numberOfLines=\{1\}>\{isolate\(pinNote/, 'the address is one line');
-  assert.match(panel, /styles\.skeleton/, 'moving and locating hold the address slot with skeletons');
-  assert.match(panel, /accessibilityLabel=\{[\s\S]*?pinCoordinatesSpoken/, 'UX-03: the pin coordinates are still read aloud');
+  assert.doesNotMatch(book, /setPinPanel|onLayout=\{e => setPinPanel|setPinFloat|onLayout=\{e => setPinFloat/, 'the bottom clearance is never measured');
+  assert.match(book, /const pinFloat = Math\.round\(PIN_FLOAT \+ PIN_FLOAT_GROWTH \* \(pinScale - 1\)\) \+ safe\.bottom;/, 'one fixed bottom clearance from text scale and safe area');
+  assert.match(book, /\? \{ top: pinTopHeight, bottom: pinFloat \}/, 'the pin step map inset uses the fixed floating clearance and nothing else');
+  const pinSection = book.slice(book.indexOf("{step === 'pin' && <>"), book.indexOf("{step === 'trip' && <MapSheet"));
+  const topPill = pinSection.slice(pinSection.indexOf('styles.pinTopCard'), pinSection.indexOf('</SafeAreaView>', pinSection.indexOf('styles.pinTopCard')));
+  const locateStack = pinSection.slice(pinSection.indexOf('styles.locate'), pinSection.indexOf('{!!locationError'));
+  assert.match(pinSection, /styles\.pinTopCard/, 'resolved address and search float in a compact top pill');
+  assert.match(topPill, /height: Math\.round\(PIN_ADDRESS \* pinScale\)/, 'top address scroll slot keeps one fixed height across all states');
+  assert.doesNotMatch(topPill, /pinPhone|pinWebsite/, 'phone and website buttons stay out of the top pill so the address keeps full width at 320dp');
+  assert.match(locateStack, /pinPhone[\s\S]*?pinWebsite/, 'phone and website buttons sit in the floating end-corner control stack');
+  assert.equal((pinSection.match(/c\.pinUnavailable/g) ?? []).length, 1, 'map-failed message is shown once, not duplicated in top and bottom');
+  assert.match(topPill, /\{!mapFailed && <IconButton compact icon="search"/, 'top Search icon hides on map failure so Search appears once');
+  assert.match(pinSection, /styles\.pinAction, pinMoving && styles\.pinHidden/, 'bottom Confirm pill floats directly over the map and recedes while dragging');
+  assert.doesNotMatch(pinSection, /keyboardInset|<Field|pinTools|borderTopLeftRadius/, 'no opaque bottom sheet, field, keyboard lift or growing tools box on the pin step');
+  assert.match(pinSection, /numberOfLines=\{1\}>\{isolate\(pinNote/, 'the address is one line');
+  assert.match(pinSection, /styles\.skeleton/, 'moving and locating hold the address slot with skeletons');
+  assert.match(pinSection, /accessibilityLabel=\{[\s\S]*?pinCoordinatesSpoken/, 'UX-03: the pin coordinates are still read aloud');
   assert.match(book, /styles\.pinNotice, \{ top: pinTopHeight \+ 4 \}/, 'a location error floats under the top chip, outside the measured top inset');
   assert.doesNotMatch(copy, /pinTypedLabel|pinTypedMove/, 'typed coordinates live in Search (GEO-03), not on the pin');
 }

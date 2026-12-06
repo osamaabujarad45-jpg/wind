@@ -184,17 +184,19 @@ function load(file, modules, extra = {}) {
   assert.match(book, /const describe = \(point: Point, signal\?: AbortSignal\) => reversePlace\(point, language, signal\);/);
 }
 
-// 6. Full-screen PinSheet: the map mounts at once (no measured-height gate) above one fixed panel.
+// 6. Full-screen PinSheet (Uber-style): the map mounts at once with no bottom slide covering it; address floats at top and Confirm floats at bottom.
 {
   const sheet = read('../src/pin-sheet.tsx');
   assert.doesNotMatch(sheet, /mapHeight/, 'the map is not delayed until a layout pass');
+  assert.doesNotMatch(sheet, /styles\.panel\b|borderTopLeftRadius/, 'no opaque bottom slide covers the full-screen map');
   assert.match(sheet, /<PinMap fill height=\{height\}/);
-  assert.match(sheet, /const panel = Math\.round\(PIN_SHEET_PANEL \+ PIN_SHEET_GROWTH \* \(scale - 1\)\) \+ \(safe\?\.bottom \?\? 0\);/, 'one panel height, from text size only');
-  assert.match(sheet, /insets=\{\{ top: topHeight, bottom: panel \}\}/, 'the pin sits at the centre of the free area');
+  assert.match(sheet, /const pinFloat = Math\.round\(PIN_SHEET_FLOAT \+ PIN_SHEET_FLOAT_GROWTH \* \(scale - 1\)\) \+ \(safe\?\.bottom \?\? 0\);/, 'one fixed floating bottom clearance from text size only');
+  assert.match(sheet, /insets=\{\{ top: topHeight, bottom: pinFloat \}\}/, 'the pin sits at the centre of the free area');
   assert.match(sheet, /reversePlace\(point, language, request\.signal\)/, 'what is under the pin is named, abortably');
   assert.match(sheet, /return \(\) => \{ request\.abort\(\); clearTimeout\(timer\); \};/, 'a new drag or closing aborts the request');
   assert.match(sheet, /const label = settled && answer\?\.key === spot \? answer\.hit : null;/, 'a moved pin never shows the last spot’s name');
   assert.match(sheet, /c\.pinZoomIn[\s\S]*c\.pinZoomOut/, 'zoom controls');
+  assert.match(sheet, /dragging && styles\.hidden/, 'floating controls and Confirm recede while dragging');
 }
 
 // 6b. P-Place: the reverse answer belongs to the tapped place only, and is aborted when another place is tapped or the sheet closes.
@@ -484,12 +486,12 @@ function hostHarness() {
   assert.deepEqual(plain(math.pinFrame({ top: 80, bottom: 240 })), { position: 'absolute', top: 0, bottom: 160, left: 0, right: 0 });
   assert.deepEqual(plain(math.pinFrame({ top: 60, bottom: 0, left: 340 })), { position: 'absolute', top: 60, bottom: 0, left: 340, right: 0 }, 'a side panel shifts it sideways');
   const sheet = read('../src/pin-sheet.tsx');
-  assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1 \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>\n\s*\{!failed && <Button title=\{c\.confirmPin\}/,
-    'the address scrolls above a pinned Confirm');
-  assert.match(sheet, /bottom: panel \+ \(rtl \? 12 : 44\)/, 'English controls clear MapLibre’s bottom-right attribution');
+  assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1, height: Math\.round\(PIN_SHEET_ADDRESS \* scale\) \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>[\s\S]*?\{!failed && <View[\s\S]*?<Button title=\{c\.confirmPin\}/,
+    'the address scrolls in a fixed-height floating top pill while Confirm floats at the bottom');
+  assert.match(sheet, /bottom: pinFloat \+ \(rtl \? 12 : 44\)/, 'English controls clear MapLibre’s bottom-right attribution');
   assert.match(sheet, /flexDirection: short \? row : 'column'/, 'a sideways phone lays the controls in one row');
   assert.match(sheet, /\{zoomable && <IconButton compact icon="add"[\s\S]*\{zoomable && <IconButton compact icon="remove"/);
-  assert.match(sheet, /\[label\?\.name, detail \|\| hint \|\| c\.pinSheetHint, spoken\]/, 'MAP.md §3: the pin’s coordinates are spoken');
+  assert.match(sheet, /\[title, label\?\.name, detail \|\| hint \|\| c\.pinSheetHint, spoken\]/, 'MAP.md §3: the pin’s title and coordinates are spoken');
   assert.match(read('../src/route-map.native.tsx'), /export const usePinZoom = \(\) => false;/, 'iOS (Apple or Google) has no zoom buttons');
   for (const file of ['route-map.tsx', 'route-map.android.tsx']) assert.match(read(`../src/${file}`), /usePinZoom = \(\) => useMapRenderer\('(web|android)'\) === 'maplibre'/);
   for (const file of ['route-map.native.tsx', 'google-map.native.tsx', 'google-map.web.tsx']) assert.match(read(`../src/${file}`), /<View style=\{pinFrame\(insets\)\}>/, `${file} centres its pin above the panel`);
