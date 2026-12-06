@@ -94,7 +94,8 @@ export default function Earnings() {
       {!balance ? <><ErrorText>{cash.error && err(cash.error)}</ErrorText><Loading failed={!!cash.error} onRetry={cash.reload} /></> : <>
         <LedgerLine label={balance.owedCents < 0 ? c.windOwesYou : c.cashOwed} amount={money(Math.abs(balance.owedCents) / 100)} />
         {remaining !== undefined && (remaining > 0
-          ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{meter && <CapMeter meter={meter} />}</>
+          ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{meter && <CapMeter meter={meter} />}
+            <Txt variant="caption" style={styles.note}>{c.cashCapRule}</Txt></>
           : <View style={styles.capAlert}><Txt variant="label" style={{ color: tones.error.fg }}>{c.cashCapReached}</Txt></View>)}
         {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
@@ -139,7 +140,7 @@ export default function Earnings() {
 }
 
 // The cash-limit meter (design system 3.2, CashLimitMeter): the bar fills with the share of the limit used and turns amber from 75%.
-// The words stay on the ledger line above it; reaching the limit replaces both with the error alert.
+// The words stay on the ledger line above it and the rule line below; reaching the limit replaces all three with the error alert.
 function CapMeter({ meter }: { meter: NonNullable<ReturnType<typeof cashMeter>> }) {
   const styles = useStyles();
   const { palette } = useTheme();

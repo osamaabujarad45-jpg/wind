@@ -14,9 +14,9 @@ not proof that a driver has seen or accepted it.
   backend that hosts the `destination_changes` table; held, returning, finished,
   cancelled and unassigned orders may not. Payments and cash receipts are not part
   of this cash change: while an order has a live payment intent (not failed,
-  voided or refunded) or an unsettled cash receipt, the customer's quote is refused
-  with `payment_in_progress` and the driver's acceptance with
-  `destination_unavailable` (the driver is not told about the customer's payment).
+  voided or refunded) or an unsettled cash receipt, the customer's quote and
+  proposal are refused with `payment_in_progress` and the driver's acceptance
+  with `destination_unavailable` (the driver is not told about the customer's payment).
   A decline is always allowed. Ledger journals are posted only when an order
   finishes, after this window, so they never hold the old fare.
 - The customer chooses a city and delivery landmark. The server uses the existing

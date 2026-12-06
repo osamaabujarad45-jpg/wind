@@ -81,6 +81,9 @@ try {
   const privateQuote = await call('/price', { token: lina.token, body: { ...ride(T, R), shared: false, option: '2' } });
   const sharedQuote = await call('/price', { token: lina.token, body: { ...ride(T, R), option: '2' } });
   assert.equal(sharedQuote.shared, true);
+  assert.ok(Array.isArray(privateQuote.parts) && privateQuote.parts.reduce((sum, p) => sum + p.amount, 0) === privateQuote.price, 'private ride /price returns server-issued breakdown parts summing to price');
+  assert.ok(Array.isArray(sharedQuote.parts) && sharedQuote.parts.reduce((sum, p) => sum + p.amount, 0) === sharedQuote.price, 'shared ride /price returns server-issued breakdown parts summing to price');
+  assert.ok(sharedQuote.parts.some(p => p.key === 'shared' && p.seats === 2), 'shared ride breakdown includes shared seats adjustment');
   assert.equal(sharedQuote.price, smartPrice(s, { service: 'ride', option: '2', km: sharedQuote.km, minutes: sharedQuote.minutes, delayMinutes: sharedQuote.delayMinutes, at: Date.now(), shared: true }));
   assert.ok(sharedQuote.price < privateQuote.price * 2, 'two shared seats cost less than the car');
   assert.equal((await call('/price', { token: lina.token, body: { ...ride(T, R), service: 'parcel', option: 'small' }, expect: 409 })).error, 'pooling_unavailable', 'only a ride is shared');

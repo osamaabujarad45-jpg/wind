@@ -72,6 +72,7 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
       throw failure; }, errorCode: e => e instanceof ApiError ? e.message : 'server_error',
       configureApi(next, onUnauthorized) { if (credential !== next) { modeRevision = undefined; revision++; } credential = next; unauthorized = onUnauthorized; }, invalidateApiSessionActions() { revision++; }, storage },
     './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision,
+      apiSessionSigningOut: () => false, setApiSessionSigningOut() {},
       configureApiModeRevision(next) { if (modeRevision !== next) revision++; modeRevision = next; }, serverOffset: () => 0 },
     './offline-recovery': { configureRecoveryActor(next) { if (actor && next !== actor) revision++; actor = next; }, savedOfflineSummary: async () => summary },
     './recovery-storage': { recoveryStorage: recovery, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: async () => {} },

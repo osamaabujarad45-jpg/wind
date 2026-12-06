@@ -319,10 +319,12 @@ function createSessionHarness({
       api: (path, body, method, signal) => apiClientMod.request(`http://127.0.0.1:4191/api${path}`, body, method, signal),
     };
   } else {
-    let credential = null, revision = 0, modeRevision, unauthorized = null;
+    let credential = null, revision = 0, signingOutFlag = false, modeRevision, unauthorized = null;
     apiClientMod = {
       apiSessionCredential: () => credential,
       apiSessionRevision: () => revision,
+      apiSessionSigningOut: () => signingOutFlag,
+      setApiSessionSigningOut(next) { signingOutFlag = next; },
       configureApiModeRevision(next) { if (modeRevision !== next) revision++; modeRevision = next; },
       serverOffset: () => 0,
       triggerUnauthorized: () => unauthorized?.(),
@@ -335,7 +337,7 @@ function createSessionHarness({
       errorCode: e => e instanceof FakeApiError ? e.message : 'server_error',
       configureApi(next, onUnauthorized) {
         configureApiCalls++;
-        if (credential !== next) { modeRevision = undefined; revision++; }
+        if (credential !== next || signingOutFlag) { modeRevision = undefined; signingOutFlag = false; revision++; }
         credential = next;
         unauthorized = onUnauthorized;
         onConfigureApi?.(next);
@@ -710,7 +712,10 @@ test('signOut() cannot be cancelled by a refreshAccount() arriving during cleanu
 
   const signOutPromise = s.sessionValue.signOut();
   await s.flush();
+  await s.renderSession();
   assert.ok(releaseStopPresence, 'signOut is awaiting stopPresence cleanup');
+  assert.equal(s.sessionValue.signingOut, true, 'SessionProvider exposes signingOut=true during async sign-out cleanup');
+  assert.equal(s.apiClientMod.apiSessionSigningOut(), true, 'apiSessionSigningOut() is synchronously true during async sign-out cleanup');
 
   // During the sign-out cleanup window: both a fresh refreshAccount() and the late pre-sign-out read land.
   const midSignOutRead = s.sessionValue.refreshAccount();
@@ -726,6 +731,47 @@ test('signOut() cannot be cancelled by a refreshAccount() arriving during cleanu
   assert.equal(s.apiClientMod.apiSessionCredential(), null, 'signOut clears the active API credential');
   assert.equal(s.stored.get('token') ?? null, null, 'signOut removes the stored token');
   assert.equal(s.sessionValue.me, null, 'signOut clears the account from SessionProvider');
+  assert.equal(s.sessionValue.signingOut, false, 'signingOut returns to false after sign-out completes');
+  assert.equal(s.apiClientMod.apiSessionSigningOut(), false, 'apiSessionSigningOut() returns to false after sign-out completes');
+});
+
+test('same-token concurrent signIn() cancels an in-flight signOut() and clears signing-out flags', async () => {
+  const account = makeMe({ revision: 1, captain: { state: 'approved', available: true } });
+  let releaseStopPresence;
+  const s = createSessionHarness({
+    initialToken: 'tok-same',
+    stopPresenceImpl: () => new Promise(r => { releaseStopPresence = () => r(true); }),
+    async apiImpl(path) {
+      if (path === '/me' || path === '/me?launch=1') return account;
+      return {};
+    },
+  });
+
+  await s.renderSession();
+  assert.equal(s.apiClientMod.apiSessionCredential(), 'tok-same');
+
+  const signOutPromise = s.sessionValue.signOut();
+  await s.flush();
+  await s.renderSession();
+  assert.ok(releaseStopPresence, 'signOut is awaiting stopPresence cleanup');
+  assert.equal(s.sessionValue.signingOut, true);
+  assert.equal(s.apiClientMod.apiSessionSigningOut(), true);
+
+  // Concurrent signIn() with the exact same token must cancel the in-flight signOut() and clear sign-out flags.
+  await s.sessionValue.signIn({ ...account, token: 'tok-same' });
+  await s.renderSession();
+  assert.equal(s.sessionValue.signingOut, false, 'same-token signIn clears signingOut');
+  assert.equal(s.apiClientMod.apiSessionSigningOut(), false, 'same-token signIn clears apiSessionSigningOut()');
+
+  releaseStopPresence();
+  await signOutPromise;
+  await s.renderSession();
+
+  assert.equal(s.apiClientMod.apiSessionCredential(), 'tok-same', 'cancelled signOut keeps the active credential');
+  assert.equal(s.stored.get('token'), 'tok-same', 'cancelled signOut keeps the stored token');
+  assert.equal(s.sessionValue.me?.user.id, account.user.id, 'cancelled signOut keeps the signed-in account');
+  assert.equal(s.sessionValue.signingOut, false);
+  assert.equal(s.apiClientMod.apiSessionSigningOut(), false);
 });
 
 test('real api-client transport boundary: 5xx/network/403 preserve account, stale 401 ignores replacement session, current 401 expires session', async () => {

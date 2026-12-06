@@ -75,10 +75,22 @@ try {
   const nearTulkarm = 'near=32.3116,35.0279';
   const droppedFirst = await call(`/jobs?page=1&${nearTulkarm}`, { token: driver.token });
   assert.deepEqual(droppedFirst.jobs, [], 'Ramallah to Nablus goes backwards from a Tulkarm to Ramallah corridor');
-  assert.equal(droppedFirst.nextCursor, `${created}:${ids[19]}`, 'the cursor advances past the dropped last row read');
-  const droppedSecond = await call(`/jobs?page=1&${nearTulkarm}&after=${encodeURIComponent(droppedFirst.nextCursor)}`, { token: driver.token });
-  assert.deepEqual(droppedSecond.jobs, []);
-  assert.equal(droppedSecond.nextCursor, `${created}:${ids[39]}`, 'the next page continues after, not at, the dropped row');
+  assert.equal(droppedFirst.nextCursor, null, 'SQL corridor filtering drops out-of-corridor jobs before LIMIT');
+  // Out-of-corridor jobs heading to Ramallah (Hebron -> Ramallah) must not fill a page and hide a later Tulkarm -> Ramallah job.
+  const insertCorridor = db.prepare(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,status,created_at,updated_at,scheduled_for)
+    VALUES(?,'parcel',0,?,?,'Shop','Home','0599700102','Box','small',0,20,'searching',?,?,?)`);
+  const outOfCorridorIds = [];
+  for (let i = 0; i < 25; i++) {
+    const id = Number(insertCorridor.run(customer.user.id, 'hebron', 'ramallah', created + 1, created + 1, null).lastInsertRowid);
+    outOfCorridorIds.push(id);
+  }
+  const corridorJobId = Number(insertCorridor.run(customer.user.id, 'tulkarm', 'ramallah', created + 2, created + 2, null).lastInsertRowid);
+  const corridorPaged = await call(`/jobs?page=1&${nearTulkarm}`, { token: driver.token });
+  assert.deepEqual(corridorPaged.jobs.map(job => job.id), [corridorJobId], 'paged heading board finds eligible corridor job past 25 out-of-corridor dropoff matches');
+  assert.equal(corridorPaged.nextCursor, null);
+  const corridorUnpaged = await call(`/jobs?${nearTulkarm}`, { token: driver.token });
+  assert.deepEqual(corridorUnpaged.map(job => job.id), [corridorJobId], 'unpaged legacy heading board also finds eligible corridor job');
+  db.prepare(`DELETE FROM orders WHERE id IN (${[...outOfCorridorIds, corridorJobId].map(() => '?').join(',')})`).run(...outOfCorridorIds, corridorJobId);
   await call('/driver/heading', { token: driver.token, body: { city: 'nablus' } });
   const filtered = await call(`/jobs?page=1&after=${encodeURIComponent(pages.at(-2).nextCursor)}`, { token: driver.token });
   assert.deepEqual(filtered.jobs.map(job => job.id), eligible.slice(100).filter(id => id !== otherCity), 'destination filter applies to later pages');
@@ -141,6 +153,10 @@ try {
   assert.equal((await call(`/orders/${justReleased}`, { token: capped.token })).status, 'searching', 'a driver release returns the order to the board without expiring it');
   const again = await book(); // the expired demand freed a slot
   await call(`/orders/${again.id}/cancel`, { token: capped.token, body: {} });
+
+  // Standard parcel quotes omit breakdown parts.
+  const parcelQuote = await call('/price', { token: capped.token, body: { service: 'parcel', option: 'small', pickupCity: 'ramallah', dropoffCity: 'nablus' } });
+  assert.equal(parcelQuote.parts, undefined, 'standard parcel quotes omit breakdown parts');
 
   console.log('Driver job pages: six pages, scheduled boundary, filters, legacy shape and invalid cursors passed');
 } finally {
