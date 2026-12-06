@@ -43,11 +43,10 @@ export default function SupportScreen() {
       seenStaffId.current = staff.reduce((max, m) => Math.max(max, m.id), 0);
       return;
     }
-    const fresh = staff.filter(m => m.id > seenStaffId.current);
+    const fresh = staff.filter(m => m.id > seenStaffId.current).sort((a, b) => a.id - b.id);
     if (!fresh.length) return;
-    seenStaffId.current = fresh.reduce((max, m) => Math.max(max, m.id), seenStaffId.current);
-    const newest = fresh[fresh.length - 1]!;
-    announce(`${c.supportFromWind}: ${newest.body}`, { once: `support:${newest.id}` });
+    seenStaffId.current = fresh[fresh.length - 1]!.id;
+    for (const m of fresh) announce(`${c.supportFromWind}: ${m.body}`, { once: `support:${m.id}` });
   }, [data, c.supportFromWind]);
 
   const thread = data?.thread ?? null;

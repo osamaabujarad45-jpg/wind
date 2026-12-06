@@ -33,6 +33,8 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
 }: CatalogueItemRowProps) {
   const onAdd = useCallback(() => onChange(item, 1000), [onChange, item]);
   const onQtyChange = useCallback((q: number) => onChange(item, q), [onChange, item]);
+  // The catalogue API currently omits unavailable rows; keep this defensive guard for cached/in-cart rows
+  // so sold-out or closed-shop items cannot be added or increased while still allowing decrease and removal.
   const available = item.available !== false;
   return <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: 1, borderTopColor: lineColor }}>
     <View style={{ flexGrow: 1, flexBasis: 120, minWidth: 0 }}>
@@ -42,7 +44,7 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
     </View>
     {qty === 0
       ? <IconButton icon="add" tone="card" edge disabled={!merchantOpen || !available} label={addLabel} onPress={onAdd} />
-      : <QtyControl item={item} qtyMilli={qty} name={name} onChange={onQtyChange} />}
+      : <QtyControl item={item} qtyMilli={qty} name={name} canIncrease={merchantOpen && available} onChange={onQtyChange} />}
   </Row>;
 });
 

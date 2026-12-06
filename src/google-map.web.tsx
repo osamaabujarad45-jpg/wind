@@ -157,6 +157,7 @@ export default function RouteMap(props: RouteMapProps) {
       const stopFollow = () => {
         s.moved = movedRef.current = true;
         s.overview = null; s.following = undefined; s.routeFrame = undefined;
+        setRecenterFocused(false);
         setMoved(true);
       };
       s.ls.push(map.addListener('dragstart', stopFollow));
@@ -320,6 +321,7 @@ export default function RouteMap(props: RouteMapProps) {
   function recenter() {
     const s = state.current;
     s.overview = null; s.following = undefined; s.routeFrame = undefined;
+    setRecenterFocused(false);
     setMoved(false); movedRef.current = false; s.moved = false;
     // The moved-state effect performs exactly one camera operation.
   }
@@ -327,6 +329,7 @@ export default function RouteMap(props: RouteMapProps) {
   const retry = () => {
     const s = state.current;
     s.overview = null; s.following = undefined; s.routeFrame = undefined; s.moved = false;
+    setRecenterFocused(false);
     setReady(false); setFailed(false); setMoved(false); movedRef.current = false; setAttempt(n => n + 1);
   };
   // Only the map surface is the labelled image: a labelled container would hide Retry and Recenter from screen readers.
