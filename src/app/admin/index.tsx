@@ -171,17 +171,19 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
     </Row>
     {/* 14 bars are about 20 dp wide each: the day steps are 44 dp targets that name the day they go to */}
     <Row gap={4}>
-      <Pressable accessibilityRole="button" accessibilityLabel={day(daily[Math.max(safeSelected - 1, 0)].date)} disabled={safeSelected === 0} aria-disabled={safeSelected === 0}
-        onPress={() => setSelected(safeSelected - 1)} style={[styles.step, safeSelected === 0 && { opacity: 0.3 }]}>
+      <Press accessibilityLabel={`${c.back}: ${day(daily[Math.max(safeSelected - 1, 0)].date)}`} disabled={safeSelected === 0}
+        onPress={() => setSelected(safeSelected - 1)} style={styles.step}>
         <Ionicons name={rtl ? 'chevron-forward' : 'chevron-back'} size={20} color={palette.ink} />
-      </Pressable>
-      <Txt variant="caption" style={{ color: palette.ink, flex: 1, textAlign: 'center' }}>
-        {day(pick.date)} · {c.commissionRevenue} {money(pick.commission)} · {c.subscriptionRevenue} {money(pick.subscriptions)}
-      </Txt>
-      <Pressable accessibilityRole="button" accessibilityLabel={day(daily[Math.min(safeSelected + 1, daily.length - 1)].date)} disabled={safeSelected === daily.length - 1} aria-disabled={safeSelected === daily.length - 1}
-        onPress={() => setSelected(safeSelected + 1)} style={[styles.step, safeSelected === daily.length - 1 && { opacity: 0.3 }]}>
+      </Press>
+      <View style={{ flex: 1 }} accessibilityLiveRegion="polite" aria-live="polite">
+        <Txt variant="caption" style={{ color: palette.ink, textAlign: 'center' }}>
+          {day(pick.date)} · {c.commissionRevenue} {money(pick.commission)} · {c.subscriptionRevenue} {money(pick.subscriptions)}
+        </Txt>
+      </View>
+      <Press accessibilityLabel={`${c.next}: ${day(daily[Math.min(safeSelected + 1, daily.length - 1)].date)}`} disabled={safeSelected === daily.length - 1}
+        onPress={() => setSelected(safeSelected + 1)} style={styles.step}>
         <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={20} color={palette.ink} />
-      </Pressable>
+      </Press>
     </Row>
     <View style={styles.plot}>
       <View style={[styles.grid, { top: 0 }]} />

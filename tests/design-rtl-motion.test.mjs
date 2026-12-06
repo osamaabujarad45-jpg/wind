@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { radius, space } from '../src/theme.ts';
 
+const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
 const files = [];
 const walk = dir => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -14,31 +15,39 @@ const walk = dir => {
     if (entry.isDirectory()) walk(full); else if (/\.tsx$/.test(entry.name)) files.push(full);
   }
 };
-walk(fileURLToPath(new URL('../src/', import.meta.url)));
+walk(srcDir);
 assert.ok(files.length > 50, 'the source tree was found');
 
-const logical = /\b(?:padding|margin)(?:Start|End)\b|\bborder(?:Start|End)(?:Width|Color)\b|\bborder(?:Top|Bottom)(?:Start|End)Radius\b/;
+// Comments may talk about start and end; only code counts. Newlines are kept so line numbers stay right.
+const code = source => source.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:])\/\/.*$/gm, '$1');
+const where = file => path.relative(srcDir, file).split(path.sep).join('/');
+
+const logical = /\b(?:padding|margin)(?:Start|End)\b|\bborder(?:Start|End)(?:Width|Color)\b|\bborder(?:Top|Bottom)?(?:Start|End)(?:Start|End)?Radius\b|\b(?:padding|margin|border)Inline(?:Start|End)\b/;
 for (const file of files) {
-  fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
-    const code = line.replace(/\/\/.*$/, '');
-    assert.ok(!logical.test(code), `${path.basename(file)}:${i + 1} uses a logical edge (start/end): pick left or right from useCopy().rtl`);
+  code(fs.readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
+    assert.ok(!logical.test(line), `${where(file)}:${i + 1} uses a logical edge (start/end): pick left or right from useCopy().rtl`);
   });
 }
 
+// An entrance animation is undefined while reduced motion is on: every `entering={…}` expression names `reduced` or `still`
+// (the useReducedMotion result) and the file calls the hook. motion.tsx owns the primitives and checks it itself.
 for (const file of files) {
-  const source = fs.readFileSync(file, 'utf8');
-  if (!/\bentering=\{/.test(source) || /motion\.tsx$/.test(file)) continue;
-  assert.ok(/useReducedMotion|reduced/.test(source), `${path.basename(file)} animates an entrance without checking reduced motion`);
-  for (const line of source.split('\n').filter(l => /\bentering=\{/.test(l))) {
-    assert.ok(/reduced|still/.test(line) || /\bentering=\{entering\}/.test(line), `${path.basename(file)}: entering must be undefined when motion is reduced: ${line.trim().slice(0, 90)}`);
+  if (path.basename(file) === 'motion.tsx') continue;
+  const source = code(fs.readFileSync(file, 'utf8'));
+  const entrances = [...source.matchAll(/\bentering=\{([^{}]*)\}/g)].map(m => m[1]);
+  if (!entrances.length) continue;
+  assert.ok(/\buseReducedMotion\b/.test(source), `${where(file)} animates an entrance without calling useReducedMotion`);
+  for (const expression of entrances) {
+    assert.ok(/\b(?:reduced|still)\b/.test(expression), `${where(file)}: entering must be undefined when motion is reduced: ${expression.trim().slice(0, 90)}`);
   }
 }
 
-// The spacing and radius scales are steps of the 4 px grid and only grow.
+// The spacing and radius scales are steps of the 4 px grid and strictly grow.
+const strictlyGrows = list => list.every((v, i) => i === 0 || v > list[i - 1]);
 const steps = Object.values(space);
-assert.ok(steps.every(v => v % 4 === 0), 'space steps are multiples of 4');
-assert.deepEqual(steps, [...steps].sort((a, b) => a - b), 'space grows with its key');
+assert.ok(steps.length > 0 && steps.every(v => v > 0 && v % 4 === 0), 'space steps are positive multiples of 4');
+assert.ok(strictlyGrows(steps), 'space grows with its key');
 const radii = Object.values(radius);
-assert.deepEqual(radii, [...radii].sort((a, b) => a - b), 'radius grows with its key');
-assert.ok(radii.slice(0, -1).every(v => v % 4 === 0), 'radius steps (but the pill) are multiples of 4');
+assert.ok(radii.length > 0 && strictlyGrows(radii), 'radius grows with its key');
+assert.ok(radii.slice(0, -1).every(v => v > 0 && v % 4 === 0), 'radius steps (but the pill) are positive multiples of 4');
 console.log('design rtl and motion ok');
