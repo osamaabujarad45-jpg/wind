@@ -52,6 +52,15 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
     'src/map-sheet.tsx': { MapSheet: 'MapSheet', useSideSheet: () => false },
     'src/pickup-location.ts': { pickupLocation: async () => { throw Error('permission'); }, rememberedHere: async () => null },
     'src/motion.tsx': { default: { View: 'Animated' }, useReducedMotion: () => true },
+    // The kit drawn one level deep with the semantics wind-kit.tsx gives it (checked against the source at the end of this file).
+    'src/wind-kit.tsx': kit({
+      LiveStrip: 'LiveStrip',
+      ServiceTabs: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
+        children: items.map(item => element('Pressable', { accessibilityRole: 'radio', accessibilityLabel: item.label, accessibilityState: { checked: item.line === value }, onPress: () => onChange(item.line) })) }),
+      SearchPill: ({ label, onPress }) => element('Press', { accessibilityLabel: label, onPress }),
+      MapChip: ({ label, accessibilityLabel, onPress }) => element(onPress ? 'Press' : 'View', { accessibilityLabel: accessibilityLabel ?? label, onPress }),
+      ProfileChip: ({ label, onPress }) => element('Press', { accessibilityLabel: label, onPress }),
+    }),
   };
   function load(path) {
     if (path in stub) return stub[path];
@@ -88,9 +97,15 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
   };
 }
 
+// Kit stubs are expanded where they are drawn, so their controls can be selected like the route's own.
+function kit(parts) {
+  for (const part of Object.values(parts)) if (typeof part === 'function') part.kit = true;
+  return parts;
+}
 function nodes(tree) {
   if (Array.isArray(tree)) return tree.flatMap(nodes);
   if (!tree?.props) return [];
+  if (tree.type?.kit) return nodes(tree.type(tree.props));
   return [tree, ...nodes(tree.props.header), ...nodes(tree.props.children), ...nodes(tree.props.footer)];
 }
 const home = '(customer)/index';
@@ -251,4 +266,16 @@ test('An order-ID shortcut restores only this account’s usable Shop delivery',
   assert.equal(shopAddressForOrder(undefined, 3), null);
   assert.equal(shopAddressForOrder({ ...order, status: 'cancelled' }, 3), null);
   assert.equal(shopAddressForOrder({ ...order, dropoffCity: 'gaza', dropoffPoint: { latitude: 31.5017, longitude: 34.4668 } }, 3), null);
+});
+
+test('The kit gives Home the semantics this harness draws it with', () => {
+  const source = readFileSync(new URL('../src/wind-kit.tsx', import.meta.url), 'utf8');
+  const tabs = source.slice(source.indexOf('export function ServiceTabs'), source.indexOf('export function SearchPill'));
+  assert.match(tabs, /accessibilityRole="radiogroup" accessibilityLabel=\{groupLabel\}/, 'ServiceTabs is a named radio group');
+  assert.match(tabs, /accessibilityRole="radio" accessibilityLabel=\{label\} accessibilityState=\{\{ checked: on \}\}/, 'each line is a radio named by its label');
+  assert.match(tabs, /onPress=\{\(\) => onChange\(line\)\}/);
+  const pill = source.slice(source.indexOf('export function SearchPill'), source.indexOf('export function StateMark'));
+  assert.match(pill, /<Press onPress=\{onPress\} accessibilityLabel=\{label\}/, 'the search pill is named by its question');
+  assert.match(source, /export function ProfileChip[\s\S]*?<Press onPress=\{onPress\} accessibilityLabel=\{label\}/, 'the profile chip is named by its label');
+  assert.match(source, /export function MapChip[\s\S]*?accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'a map chip is named by its label');
 });

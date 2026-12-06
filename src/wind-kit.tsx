@@ -23,21 +23,22 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" numberOfLines={1}>{label}</Txt></>;
+  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>{label}</Txt></>;
   return onPress
     ? <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} style={[styles.chip, shadow, { flexDirection: row }]}>{body}</Press>
     : <View accessible={!!accessibilityLabel} style={[styles.chip, shadow, { flexDirection: row }]} accessibilityLabel={accessibilityLabel}>{body}</View>;
 }
 
-/** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13). */
-export function ServiceTabs({ value, onChange, items }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[] }) {
+/** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13).
+ *  It reads as a radio group: picking a line is one choice that changes the search question, not a switch between panels. */
+export function ServiceTabs({ value, onChange, items, label: groupLabel }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string }) {
   const { palette, lines } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  return <View accessibilityRole="tablist" style={[styles.tabs, { flexDirection: row }]}>
+  return <View accessibilityRole="radiogroup" accessibilityLabel={groupLabel} style={[styles.tabs, { flexDirection: row }]}>
     {items.map(({ line, label }) => {
       const on = line === value;
-      return <Pressable key={line} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(line)} style={[styles.tab, { flexDirection: row }]}>
+      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)} style={[styles.tab, { flexDirection: row }]}>
         <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
         <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
         {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
@@ -203,7 +204,7 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
       {dot && <View style={[styles.dot, rtl ? { left: -1 } : { right: -1 }, { backgroundColor: palette.error, borderColor: palette.card }]} />}
     </View>
     {state}
-    <Txt variant="label" numberOfLines={1}>{name}</Txt>
+    <Txt variant="label" numberOfLines={1} style={{ flexShrink: 1 }}>{name}</Txt>
     <Ionicons name="chevron-down" size={14} color={palette.secondary} style={rtl ? { marginLeft: 6 } : { marginRight: 6 }} />
   </Press>;
 }
@@ -213,7 +214,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tabs: { borderBottomWidth: 1, borderBottomColor: palette.hair },
   tab: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 8 },
   tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
-  search: { minHeight: 52, borderRadius: 26, backgroundColor: palette.muted, alignItems: 'center', gap: 12, paddingHorizontal: 18 },
+  search: { minHeight: 52, borderRadius: 26, backgroundColor: palette.muted, alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 10 }, // room for Arabic descenders and hamzas
   strip: { minHeight: 64, borderRadius: 16, backgroundColor: palette.card, alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
   option: { minHeight: 72, borderRadius: 12, alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 10 },
   tile: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
