@@ -6,7 +6,7 @@ import { serverNow } from '../../api-clock';
 import { cacheMerchantOrders, savedMerchantOrders } from '../../merchant-offline';
 import { licenceExpiryError, licenceExpiryText } from '../../merchant-input';
 import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
-import { MerchantControls, MerchantHours, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
+import { MerchantControls, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, shopCategories, type CityId, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
 import { localAlert, useNewIds } from '../../local-alert';
@@ -70,6 +70,10 @@ export default function MerchantHome() {
   if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
     <Header title={isolate(merchant.name)} back={!shopProfile} />
     <Empty icon="hourglass-outline" title={c.merchantPending} body={shopProfile ? c.merchantDraftCatalogue : c.merchantPendingBody} />
+    {shopProfile && <View style={{ gap: 8, marginTop: 12 }}>
+      <Button title={c.merchantCatalogue} icon="pricetags-outline" onPress={() => router.push('/merchant/catalogue')} />
+      <Button title={c.merchantHours} icon="time-outline" variant="outline" onPress={() => router.push('/merchant/shop')} />
+    </View>}
   </Screen>;
 
   const open = (orders ?? []).filter(isOpen);
@@ -108,6 +112,7 @@ export default function MerchantHome() {
         <MerchantControls merchant={merchant} reload={mine.reload} />
       </View>
       <MerchantHours merchant={merchant} reload={mine.reload} />
+      <MerchantPrep merchant={merchant} reload={mine.reload} />
       <MerchantStatement {...statement} />
     </>}
   </Screen>;

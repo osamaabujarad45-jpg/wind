@@ -206,7 +206,8 @@ const suites = [
   "database-logging.test.mjs",
   "azure-infra.test.mjs",
   "ops-sqlite.mjs",
-  "pilot50-logic-fixes.test.mjs"
+  "pilot50-logic-fixes.test.mjs",
+  "merchant-universal-ux.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new tests/*.test.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

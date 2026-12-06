@@ -1,6 +1,6 @@
 import { Redirect } from 'expo-router';
 import { useApi } from '../../api';
-import { MerchantHours, MerchantControls, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
+import { MerchantHours, MerchantPrep, MerchantControls, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { isolate, type Merchant } from '../../model';
 import { useSession } from '../../session';
 import { ErrorText, Header, Loading, Screen, Txt, useCopy } from '../../ui';
@@ -22,6 +22,7 @@ export default function ShopSettings() {
     {!!error && <ErrorText>{err(error)}</ErrorText>}
     <Txt variant="label" style={{ marginBottom: 16 }}>{merchantStatus(merchant, c)}</Txt>
     <MerchantHours merchant={merchant} reload={reload} />
+    <MerchantPrep merchant={merchant} reload={reload} />
     {merchant.status !== 'pending' && <MerchantStatement {...statement} />}
   </Screen>;
 }

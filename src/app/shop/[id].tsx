@@ -1,14 +1,15 @@
 // One shop's catalogue (DLV-01). Weighed items say "estimate" and step by 250 g; counted ones by one. Adding from a second
 // shop asks before the cart is cleared (DLV-02).
-import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
 import { isolate, type Merchant, type MerchantItem } from '../../model';
+import { filterCatalogueItems } from '../../merchant-catalogue';
 import { useSession } from '../../session';
 import { cartGoods, clearCart, otherShop, qtyOf, setQuantity, useCart } from '../../shop-cart';
 import { QtyControl, todayHours } from '../../shop-ui';
 import { View } from 'react-native';
-import { Badge, Button, confirm, Empty, ErrorText, fill, Header, IconButton, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { Badge, Button, confirm, Empty, ErrorText, Field, FilterChips, fill, Header, IconButton, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 import { face } from '../../theme';
 
@@ -47,10 +48,19 @@ export default function ShopStore() {
   const { me } = useSession();
   const { data, error, reload } = useApi<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${Number(id)}`, 60_000);
   const cart = useCart(me?.user.id ?? null);
+  // Scope search and section filters to the active store id so navigating between stores always resets cleanly.
+  const [filterState, setFilterState] = useState<{ forId: string | undefined; query: string; section: string }>({ forId: id, query: '', section: '' });
+  const query = filterState.forId === id ? filterState.query : '';
+  const sectionFilter = filterState.forId === id ? filterState.section : '';
+  const setQuery = (next: string) => setFilterState(cur => ({ forId: id, query: next, section: cur.forId === id ? cur.section : '' }));
+  const setSectionFilter = (next: string) => setFilterState(cur => ({ forId: id, query: cur.forId === id ? cur.query : '', section: next }));
+
+  const allSections = useMemo(() => [...new Set((data?.items ?? []).map(i => i.section))], [data?.items]);
+  const activeSection = sectionFilter && allSections.includes(sectionFilter) ? sectionFilter : '';
 
   const groupedSections = useMemo(() => {
-    const items = data?.items;
-    if (!items?.length) return [] as { section: string; items: MerchantItem[] }[];
+    const items = filterCatalogueItems(data?.items ?? [], query, 'all', activeSection);
+    if (!items.length) return [] as { section: string; items: MerchantItem[] }[];
     const bySection = new Map<string, MerchantItem[]>();
     for (const item of items) {
       const list = bySection.get(item.section);
@@ -58,7 +68,7 @@ export default function ShopStore() {
       else bySection.set(item.section, [item]);
     }
     return Array.from(bySection, ([section, sectionItems]) => ({ section, items: sectionItems }));
-  }, [data?.items]);
+  }, [data?.items, query, activeSection]);
 
   const latest = useRef({ merchant: data?.merchant, cart, c });
   useLayoutEffect(() => { latest.current = { merchant: data?.merchant, cart, c }; }, [data?.merchant, cart, c]);
@@ -107,7 +117,14 @@ export default function ShopStore() {
       </Row>
     </View>
     {error && <ErrorText>{err(error)}</ErrorText>}
-    {!data.items.length && <Empty icon="basket-outline" title={c.shopNoItems} />}
+    {data.items.length >= 4 && <View style={{ marginBottom: 8 }}>
+      <Field label={c.merchantSearchItems} value={query} onChangeText={setQuery} maxLength={60} />
+    </View>}
+    {allSections.length >= 2 && <View style={{ marginBottom: 12 }}>
+      <FilterChips label={c.merchantSection} value={activeSection} onChange={setSectionFilter}
+        items={[{ key: '', label: c.all }, ...allSections.map(s => ({ key: s, label: isolate(s) }))]} />
+    </View>}
+    {!groupedSections.length && <Empty icon={data.items.length ? 'search-outline' : 'basket-outline'} title={c.shopNoItems} />}
     {groupedSections.map(({ section, items }) => <View key={section} style={{ marginBottom: 20 }}>
       <Section title={isolate(section)} />
       {items.map(item => {

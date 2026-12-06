@@ -7,7 +7,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
 import { assessWeight } from '../../../merchant-input';
 import { useOnce } from '../../../use-once';
-import { isolate, latinDigits, ltr, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
+import { isolate, latinDigits, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
 import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, useCountdown } from '../../../shop-ui';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
@@ -20,7 +20,10 @@ export default function MerchantOrder() {
   const { time } = useFormat();
   const { data: order, error, reload, setData } = useApi<Order>(`/orders/${Number(id)}`, 10_000);
   const catalogue = useApi<{ items: MerchantItem[] }>('/merchant/catalogue');
-  const [prep, setPrep] = useState(20);
+  const mine = useApi<{ merchant: Merchant | null }>('/merchant');
+  const [prepChoice, setPrep] = useState<number | null>(null);
+  const savedPrep = mine.data?.merchant?.prepMinutes;
+  const prep = prepChoice ?? savedPrep ?? 20;
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reject, setReject] = useState<(typeof merchantRejects)[number] | null>(null); // never pre-selected: the reason decides DLV-23 money
   const [busy, setBusy] = useState('');
@@ -106,14 +109,14 @@ export default function MerchantOrder() {
         {!acceptable && <Reason>{c.err_shop_paused}</Reason>}
         <Row style={{ marginTop: 8, flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <Txt variant="label" style={{ flexShrink: 1 }}>{c.merchantPrepMinutes}</Txt>
-          <Stepper value={prep} min={5} max={120} step={5} label={c.merchantPrepMinutes} onChange={setPrep} />
+          <Stepper value={prep} min={1} max={180} step={5} label={c.merchantPrepMinutes} onChange={setPrep} />
         </Row>
       </>}
       {/* Accept stays in reach of the countdown (A11Y-08) and still follows the amount it confirms: while a request is shown the
           basket totals sit here, above it, instead of after the items. */}
       <ShopLines order={order} totalsOnly />
       {requestOpen && acceptable && <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
-        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, { prepMinutes: prep })} />}
+        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, prepChoice !== null ? { prepMinutes: prepChoice } : savedPrep !== undefined ? { prepMinutes: savedPrep } : {})} />}
       {/* Outside the open request: a refusal that lands as the clock runs out stays readable. */}
       {requestFailure?.action === 'accept' && <ErrorText>{requestFailure.message}</ErrorText>}
       {(requestOpen || requestFailure?.action === 'reject') && <View style={{ borderTopWidth: 1, borderTopColor: palette.line }}>
