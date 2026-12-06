@@ -26,7 +26,7 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
   const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" numberOfLines={1}>{label}</Txt></>;
   return onPress
     ? <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} style={[styles.chip, shadow, { flexDirection: row }]}>{body}</Press>
-    : <View style={[styles.chip, shadow, { flexDirection: row }]} accessibilityLabel={accessibilityLabel}>{body}</View>;
+    : <View accessible={!!accessibilityLabel} style={[styles.chip, shadow, { flexDirection: row }]} accessibilityLabel={accessibilityLabel}>{body}</View>;
 }
 
 /** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13). */

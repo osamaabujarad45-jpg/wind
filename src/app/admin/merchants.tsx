@@ -20,7 +20,7 @@ export default function AdminMerchants() {
   const attention = useApi<{ orders: Order[] }>('/admin/shop/attention', 30_000);
   const why = (o: Order) => o.shop?.handoverException && o.status === 'at_pickup' ? c.adminAttn_handover : o.status === 'searching' ? c.adminAttn_no_captain
     : o.status === 'on_hold' || o.status === 'returned' ? c.adminAttn_fault : c.adminAttn_locked;
-  if (!data) return <Screen><Header title={c.adminShops} /><Loading failed={!!error} onRetry={reload} /></Screen>;
+  if (!data) return <Screen><Header title={c.adminShops} /><Loading failed={!!error} onRetry={reload} error={error} /></Screen>;
   return <Screen onRefresh={reload}>
     <Header title={c.adminShops} />
     {!!attention.data?.orders.length && <>
