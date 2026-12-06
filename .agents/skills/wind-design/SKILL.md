@@ -7,9 +7,9 @@ description: Wind UI. Use before adding or changing any screen, flow, component,
 
 A Wind screen reads like a **road sign**: glanced at in sunlight, by a captain at a checkpoint or a shopper with one hand free. One message, one way forward. When in doubt, remove words and make the one thing bigger.
 
-Behaviour comes from the SRS (`docs/requirements/`) and `docs/design/FLOWS-2026-11-26-one-app-profiles.md`. Colour, type scale, journey states and map style come from `src/theme.ts` and the Wind design system (claude.ai/artifact/RStqwTQ9eqkKgo5k5i7Y6u). Components come from `src/ui.tsx`. Where the older design system asks for more text or more boxes than this skill, this skill wins. The reasons are in `docs/design/DIRECTION-2026-11-27.md`.
+Behaviour comes from the SRS (`docs/requirements/`) and `docs/design/FLOWS-2026-11-26-one-app-profiles.md`. The Wind design system is the source of truth for the UI (owner rule, 6 December 2026). Code that differs from it is a bug, unless the same PR changes the system. Colour, type scale, journey states and map style come from `src/theme.ts`. Components come from `src/ui.tsx` and the kit `src/wind-kit.tsx`; use a kit component where one exists, and never draw a local copy. Where an older design system (claude.ai/artifact/RStqwTQ9eqkKgo5k5i7Y6u) asks for more text or more boxes than this skill, this skill wins. The reasons are in `docs/design/DIRECTION-2026-11-27.md`.
 
-The canonical entry for every agent is `docs/design/SYSTEM.md` (tokens in `design/tokens.json`, generated from `src/theme.ts`). Layouts, every screen's design, the map contract and the component kit (design system 3, 3 December 2026) are in `docs/design/system-2026-12/` — start with its README, and read its MAP.md before touching any map screen, sheet or pin. The boards are on the design canvas claude.ai/artifact/WnPQQhPMucVDXmipsSCuhJ.
+The canonical entry for every agent is `docs/design/SYSTEM.md` (tokens in `design/tokens.json`, generated from `src/theme.ts`). Layouts, every screen's design, the map contract and the component kit (design system 3, 3 December 2026) are in `docs/design/system-2026-12/` — start with its README, and read its MAP.md before touching any map screen, sheet or pin. The boards are on the canvas "Wind Design System 4 (canonical)" (claude.ai/artifact/AGVVwx6eJTXJJRV7hwrL8R). Older boards (canvas WnPQQhPMucVDXmipsSCuhJ) are history only.
 
 Check for another active session or worktree editing the same UI files before you start; one writer per file.
 
@@ -84,7 +84,7 @@ Judge word order and truncation only from a render with the two strings in diffe
 
 Readex Pro for both scripts, using the roles in `src/ui.tsx` (`Txt variant=…`). One hero size per screen. Pick a weight with `fontFamily: face.*` (`src/theme.ts`), never `fontWeight`: a Text without a Readex family falls back to the system font, which in Arabic reads as a different product. Money and times use tabular figures. Nothing below 12, except the drawn route diagram (11px). A phone tab bar holds at most five tabs; further pages go under More.
 
-**Line height is at least 1.7× the size.** Readex draws the dots under a final ي half an em below the baseline; a tighter line cuts them off in any line-limited label, and "حسابي" reads "حسابى". This replaces the design system's 1.4–1.55×. Set `lineHeight` with `fontSize` on any style used with `numberOfLines` (`tests/type-face.test.mjs`).
+**Line height is at least 1.7× the size.** Readex draws the dots under a final ي half an em below the baseline; a tighter line cuts them off in any line-limited label, and "حسابي" reads "حسابى". This replaces the older design system's 1.4–1.55×. Set `lineHeight` with `fontSize` on any style used with `numberOfLines` (`tests/type-face.test.mjs`).
 
 ## 6. Reject these
 
