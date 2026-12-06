@@ -307,7 +307,8 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     let diagnosticReceipt: TrackingReceipt | null = kept?.actor === actor && kept.orderId === orderId && kept.session === opened ? kept.receipt : null;
     const monotonic = () => globalThis.performance?.now?.() ?? Date.now();
     let current: Exclude<Tracking, 'idle'> = 'starting'; // the last state shown, so an answered send can refresh the diagnostics alone
-    let denied = false; // a denial holds "off" over sends still in flight; the next fix from the browser lifts it
+    let denied = false; // a denial holds "off" over sends still in flight; the next valid fix from the browser lifts it
+    let denials = 0; // counts denials, so a send or a heartbeat begun before one cannot undo it
     // A send that settles after this effect stopped, or for another driver or session, must not touch the receipt or the state.
     const live = (session: number) => !stopped && actorRef.current === actor && apiSessionRevision() === session;
     const setState = (value: Exclude<Tracking, 'idle'>, session = apiSessionRevision()) => {
@@ -322,20 +323,22 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
           ? previous : { actor, orderId, value, diagnostics: nextDiagnostics, revision: lifecycle.revision, session });
     };
     // Keep only the latest fresh callback while a request or cadence window is active.
-    const later = () => { if (!wait && queued && !stopped) wait = setTimeout(flush, Math.max(0, Math.max(MIN_GAP, locationCadence(queued.coords.speed,queued.coords.accuracy)) - clock.sinceAttempt(monotonic()))); };
+    const later = () => { if (!wait && queued && !stopped && !denied) wait = setTimeout(flush, Math.max(0, Math.max(MIN_GAP, locationCadence(queued.coords.speed,queued.coords.accuracy)) - clock.sinceAttempt(monotonic()))); };
     const flush = () => { wait = undefined; const next = queued; queued = null; if (next) void publish(next); };
-    const publish = async (position: GeolocationPosition) => {
+    // `fresh`: straight from the browser. Only such a fix, once it passes the checks below, lifts a denial; a queued one never sends after it.
+    const publish = async (position: GeolocationPosition, fresh = false) => {
       const { timestamp, coords: { latitude, longitude, accuracy } } = position, heading = movingHeading(position.coords.heading, position.coords.speed, position.coords.accuracy);
       if (clock.observe(Date.now())) queued = null;
       // A late or replayed fix must not move the driver backward.
-      if (stopped || !clock.isNew(timestamp) || !Number.isFinite(timestamp) || Date.now() - timestamp > 30_000 || timestamp > Date.now() + 5_000) return;
+      if (stopped || (denied && !fresh) || !clock.isNew(timestamp) || !Number.isFinite(timestamp) || Date.now() - timestamp > 30_000 || timestamp > Date.now() + 5_000) return;
+      if (fresh) denied = false;
       if (publishing || clock.sinceAttempt(monotonic()) < Math.max(MIN_GAP, locationCadence(position.coords.speed,accuracy))) {
         if (!queued || timestamp > queued.timestamp) queued = position;
         if (!publishing) later();
         return;
       }
       publishing = true; clock.attempted(monotonic());
-      const session = apiSessionRevision();
+      const session = apiSessionRevision(), at = denials;
       try {
         // Heading/accuracy only draw the marker; drop values the API would refuse rather than lose the fix.
         const receipt = await api<{ accepted?: boolean }>('/location', { latitude, longitude, age: Math.max(0, Date.now() - timestamp),
@@ -345,7 +348,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
         const receivedAt = Date.now();
         diagnosticReceipt = { id: '', lastSentAt: 0, fixAt: diagnosticReceipt?.fixAt ?? 0, acknowledgedAt: receivedAt };
         if (clock.observe(receivedAt)) queued = null;
-        if (!denied && receipt.accepted !== false && timestamp <= receivedAt + 5_000 && receivedAt - timestamp <= 30_000) {
+        if (!denied && denials === at && receipt.accepted !== false && timestamp <= receivedAt + 5_000 && receivedAt - timestamp <= 30_000) {
           clock.accepted(timestamp, monotonic());
           diagnosticReceipt.fixAt = timestamp;
           setState('sharing', session);
@@ -356,7 +359,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
         if (!live(session)) return;
         // Say the send failed, as the native receipt does (K18); the next answered send writes a receipt without it.
         diagnosticReceipt = { ...(diagnosticReceipt ?? { id: '', lastSentAt: 0, fixAt: 0 }), failed: true };
-        setState(denied ? current : 'starting', session);
+        setState(denied || denials !== at ? current : 'starting', session);
         void reload();
       } finally {
         publishing = false;
@@ -364,14 +367,21 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       }
     };
     // Timeouts and lost signal keep the last state; the heartbeat retries. Only a denial turns sharing off.
-    const fail = (error: GeolocationPositionError) => { if (error.code === 1) { denied = true; setState('off'); } };
-    const fix = (position: GeolocationPosition) => { denied = false; void publish(position); };
+    const fail = (error: GeolocationPositionError) => {
+      if (error.code !== 1) return;
+      if (!denied) denials++;
+      denied = true; queued = null; clearTimeout(wait); wait = undefined; // nothing waiting may send after a denial
+      setState('off');
+    };
+    const fix = (position: GeolocationPosition) => { void publish(position, true); };
     const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 };
     setState('starting');
     const watch = geolocation.watchPosition(fix, fail, options);
     // Watches can stay silent at a stop. Obtain a new fix rather than re-stamping an old one.
     const heartbeat = setInterval(() => {
-      if (clock.sincePublished(monotonic()) >= 15_000) geolocation.getCurrentPosition(fix, fail, options);
+      if (clock.sincePublished(monotonic()) < 15_000) return;
+      const at = denials; // a fix asked for before a denial and answered after it is dropped
+      geolocation.getCurrentPosition(position => { if (denials === at) fix(position); }, fail, options);
     }, 15_000);
     return () => { stopped = true; clearInterval(heartbeat); clearTimeout(wait); geolocation.clearWatch(watch); };
   }, [actor, foreground, order?.id, permission?.granted, reload, servicesEnabled, lifecycle.revision]);
