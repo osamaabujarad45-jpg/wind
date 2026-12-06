@@ -178,5 +178,7 @@ assert.equal(aloud(undefined), undefined);
 assert.equal(aloud(isolate('رام الله')), 'رام الله');
 assert.equal(isolate(''), '');
 assert.equal(isolate('\u200e\u2069'), '');
+assert.equal(isolate('\u061c'), '');
 assert.equal(ltr(''), '');
+assert.equal(ltr('\u061c'), '');
 assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');

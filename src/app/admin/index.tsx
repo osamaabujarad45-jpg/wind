@@ -2,7 +2,7 @@ import { useSession } from '../../session';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { Link, router } from 'expo-router';
 import { AdminLine, useAdminColumns } from '../../admin-layout';
 import { useApi } from '../../api';
 import { OfficeShelf } from '../../office-ui';
@@ -12,6 +12,7 @@ import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '../../model';
 import { Badge, Empty, ErrorText, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
+import { face } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
 type Stats = {
@@ -33,7 +34,6 @@ const SERIES = { commission: '#2F6DB5', subscriptions: '#C77420' };
 export default function Dashboard() {
   const shopOn = !!useSession().me?.capabilities?.enabledServices?.includes('shop'); // the shop shortcut only with the shop service
   const columns = useAdminColumns();
-  const styles = useStyles();
   const { c, money, err } = useCopy();
   const { palette } = useTheme();
   const { data, error, reload } = useApi<Stats>('/admin/stats', 30_000);
@@ -50,17 +50,13 @@ export default function Dashboard() {
       {!!data.proofLocked?.length && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.ownerProofLocked, { n: data.proofLockedCount ?? data.proofLocked.length })}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerProofLockedBody}</Txt>
-        {data.proofLocked.map(id => <Press key={id} accessibilityRole="link" accessibilityLabel={orderCode(id)} onPress={() => router.push(`/order/${id}`)} style={styles.reviewPress}>
-          <Txt variant="label" style={styles.reviewLink}>{ltr(orderCode(id))}</Txt>
-        </Press>)}
+        {data.proofLocked.map(id => <ReviewLink key={id} href={`/order/${id}`} label={orderCode(id)}>{ltr(orderCode(id))}</ReviewLink>)}
       </AdminLine></View>}
       {/* D-7: a ride ended on the captain's word; the owner phones the rider to check they arrived. */}
       {!!data.ridesWithoutCode?.length && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.ownerNoCodeRides, { n: data.ridesWithoutCodeCount ?? data.ridesWithoutCode.length })}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerNoCodeRidesBody}</Txt>
-        {data.ridesWithoutCode.map(ride => <Press key={ride.orderId} accessibilityRole="link" accessibilityLabel={orderCode(ride.orderId)} onPress={() => router.push(`/order/${ride.orderId}`)} style={styles.reviewPress}>
-          <Txt variant="label" style={styles.reviewLink}>{ltr(orderCode(ride.orderId))}</Txt>
-        </Press>)}
+        {data.ridesWithoutCode.map(ride => <ReviewLink key={ride.orderId} href={`/order/${ride.orderId}`} label={orderCode(ride.orderId)}>{ltr(orderCode(ride.orderId))}</ReviewLink>)}
       </AdminLine></View>}
       {!!data.blockReviewsOverdue && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.blockReviewsOverdue, { n: data.blockReviewsOverdue })}</Txt>
@@ -73,11 +69,9 @@ export default function Dashboard() {
           const reason = c[`pickup_${review.reason}`];
           const suggestion = review.suggestedCents == null ? c.pickupPayNoSuggestion
             : fill(c.pickupPaySuggestion, { pay: money(review.suggestedCents / 100) });
-          return <Press key={review.orderId} accessibilityRole="link" accessibilityLabel={[review.orderCode, review.driverName, reason, suggestion].filter(Boolean).join(' · ')} onPress={() => router.push(`/order/${review.orderId}`)} style={styles.reviewPress}>
-            <Txt variant="label" style={styles.reviewLink}>
-              {ltr(review.orderCode)}{review.driverName && ` · ${isolate(review.driverName)}`}{` · ${reason} · ${suggestion}`}
-            </Txt>
-          </Press>;
+          return <ReviewLink key={review.orderId} href={`/order/${review.orderId}`} label={[review.orderCode, review.driverName, reason, suggestion].filter(Boolean).join(' · ')}>
+            {ltr(review.orderCode)}{review.driverName && ` · ${isolate(review.driverName)}`}{` · ${reason} · ${suggestion}`}
+          </ReviewLink>;
         })}
       </AdminLine></View>}
       {data.openIncidents > 0 && <Shortcut label={c.safetyIncidents} count={data.openIncidents}
@@ -140,6 +134,19 @@ export default function Dashboard() {
       </Row> : pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
     </View>}
   </Screen>;
+}
+
+// Real <a href> on web (Ctrl/Cmd-click, middle-click, copy link), Pressable on native so iOS Fabric never splits
+// `<Text role="link">` into a second VoiceOver stop carrying raw bidi marks.
+function ReviewLink({ href, label, children }: { href: `/order/${number}`; label: string; children: React.ReactNode }) {
+  const styles = useStyles();
+  const { align } = useCopy();
+  if (Platform.OS === 'web') {
+    return <Link href={href} accessibilityLabel={aloud(label)} style={[styles.reviewLink, styles.reviewWebLink, { textAlign: align }]}>{children}</Link>;
+  }
+  return <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => router.push(href)} style={styles.reviewPress}>
+    <Txt variant="label" style={styles.reviewLink}>{children}</Txt>
+  </Press>;
 }
 
 function Shortcut({ label, count, onPress }: { label: string; count: number; onPress: () => void }) {
@@ -237,6 +244,7 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
 const useStyles = themedStyles(palette => StyleSheet.create({
   reviewPress: { minHeight: 44, paddingVertical: 10, justifyContent: 'center' },
   reviewLink: { color: palette.warn, textDecorationLine: 'underline' },
+  reviewWebLink: { paddingVertical: 10, fontFamily: face.medium, fontSize: 14, lineHeight: 24 },
   swatch: { width: 10, height: 10, borderRadius: 3 },
   chartWrap: { marginTop: 10 },
   grid: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: palette.muted },
