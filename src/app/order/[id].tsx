@@ -1055,7 +1055,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
       <Txt accessibilityLabel={`${c.you}: ${isolate(u.body)}, ${c.chatNotSent}`}>{isolate(u.body)}</Txt>
       <Row gap={12} style={{ marginTop: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <Txt variant="micro" style={{ color: palette.warn }}>{c.chatNotSent}</Txt>
-        {canWrite && <Press accessibilityLabel={`${c.chatResend}: ${u.body}`} disabled={busy} onPress={() => send(u.body)} style={styles.unsentAction}>
+        {canWrite && <Press accessibilityLabel={`${c.chatResend}: ${isolate(u.body)}`} disabled={busy} onPress={() => send(u.body)} style={styles.unsentAction}>
           <Txt variant="label" style={{ color: palette.olive }}>{c.chatResend}</Txt>
         </Press>}
         <Press accessibilityLabel={`${c.chatDiscard}: ${u.body}`} disabled={busy} style={styles.unsentAction}

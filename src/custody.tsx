@@ -29,7 +29,7 @@ function Steps({ orderId }: { orderId: number }) {
       const what = words[`custody_${s.kind}`] ?? c.custodyStep;
       const why = s.reason ? words[`reason_${s.reason}`] ?? words[`pickup_${s.reason}`] ?? words[`custodyDecision_${s.reason}`] : undefined;
       return <Row key={`${s.at}-${i}`} gap={10} style={{ alignItems: 'flex-start' }}>
-        <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: 6, backgroundColor: i === data.steps.length - 1 ? palette.olive : palette.field }} />
+        <View style={{ width: 10, height: 10, borderRadius: 5, marginTop: 7, backgroundColor: i === data.steps.length - 1 ? palette.olive : 'transparent', borderWidth: 2, borderColor: i === data.steps.length - 1 ? palette.olive : palette.field }} />
         <View style={{ flex: 1 }}>
           <Txt variant="label">{s.driver ? `${what} · ${isolate(s.driver)}` : what}</Txt>
           {!!why && <Txt variant="caption">{s.attempt ? fill(c.custodyAttempt, { n: String(s.attempt) }) : why}</Txt>}
