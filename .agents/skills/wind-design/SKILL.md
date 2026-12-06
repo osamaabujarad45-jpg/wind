@@ -84,7 +84,7 @@ Judge word order and truncation only from a render with the two strings in diffe
 
 Readex Pro for both scripts, using the roles in `src/ui.tsx` (`Txt variant=…`). One hero size per screen. Pick a weight with `fontFamily: face.*` (`src/theme.ts`), never `fontWeight`: a Text without a Readex family falls back to the system font, which in Arabic reads as a different product. Money and times use tabular figures. Nothing below 12, except the drawn route diagram (11px). A phone tab bar holds at most five tabs; further pages go under More.
 
-**Line height is at least 1.7× the size.** Readex draws the dots under a final ي half an em below the baseline; a tighter line cuts them off in any line-limited label, and "حسابي" reads "حسابى". This replaces the design system's 1.4–1.55×. Set `lineHeight` with `fontSize` on any style used with `numberOfLines` (`tests/type-face.test.mjs`).
+**Line height is at least 1.7× the size.** Readex draws the dots under a final ي half an em below the baseline; a tighter line cuts them off in any line-limited label, and "حسابي" reads "حسابى". This replaces the older design system's 1.4–1.55×. Set `lineHeight` with `fontSize` on any style used with `numberOfLines` (`tests/type-face.test.mjs`).
 
 ## 6. Reject these
 

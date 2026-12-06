@@ -2,9 +2,9 @@
 
 This folder is the build spec for every Wind screen. It is written for an implementing agent (Claude, GPT, Gemini or a person) who has the repo but not the conversation that produced it.
 
-- **Visual source of truth:** the Design canvas "Wind — Complete Design System & Flows" (claude.ai/artifact/WnPQQhPMucVDXmipsSCuhJ, private to the owner). Every screen named below has a board there with the same name (`P-Home`, `C-Offer`, `A-Cash`…).
-- **Tokens:** unchanged from the Wind design system (claude.ai/artifact/RStqwTQ9eqkKgo5k5i7Y6u) and `src/theme.ts`, plus the additions in `COMPONENTS.md §1`.
-- **Rules for words and verification:** `.agents/skills/wind-design/SKILL.md` still governs. Where this pack and the skill disagree on layout, this pack wins; on required text (the skill's §2 "never cut" table), the skill wins.
+- **Part of the source of truth** for the UI (owner rule, `AGENTS.md`), entered from `docs/design/SYSTEM.md`. Boards: the canvas "Wind Design System 4 (canonical)" (claude.ai/artifact/AGVVwx6eJTXJJRV7hwrL8R, private to the owner); screens keep their board names (`P-Home`, `C-Offer`, `A-Cash`…). The 3 Dec canvas WnPQQhPMucVDXmipsSCuhJ is history.
+- **Tokens:** `src/theme.ts` (source) and `design/tokens.json` (generated). `COMPONENTS.md §1` lists planned additions; a shipped value stands until its slice ships.
+- **Rules for words and verification:** `.agents/skills/wind-design/SKILL.md`. Conflicts follow the order in `docs/design/SYSTEM.md`: this pack decides layout and components, the skill decides words and required text (its §2 "never cut" table).
 - **Behaviour:** `docs/requirements/SRS-2026-11-16-wind-one-app.md`, `docs/design/FLOWS-2026-11-26-one-app-profiles.md`, and the SPEC-*.md files at the repo root (driver offers, parcel standard, safety SOS, place suggestions in `docs/implementation/WP18-place-details.md`).
 
 | File | What it holds |
