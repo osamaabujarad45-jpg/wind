@@ -62,6 +62,26 @@ Every agent MUST make subagent routing **availability-aware, task-matched, and t
 - Start subagents through T3 Code (`delegate_task`, or `t3 thread start <project> - --provider codex_hub --model <model> --option reasoningEffort=<level> --option serviceTier=priority --wait --json` from another harness). Set model, effort and speed (`serviceTier: "priority"` for `codex_hub`) explicitly, and keep the selected lead. Exchange only the brief, relevant files and evidence. For two required approvals, use two separate read-only review tasks with fresh briefs. Check for active writers before taking over a worktree.
 - Read [`docs/operations/model-routing.md`](docs/operations/model-routing.md) when deciding between plans, paid speed modes or provider fallbacks. Choose with completed and verified work per plan allowance and waiting time. Subscription purchases, extra credits and changes to metered providers require owner approval.
 
+## Design system is the source of truth — owner rule, 6 December 2026
+
+The Wind design system decides how every screen, component, token, state, on-screen string pattern and map overlay looks and behaves. It is the latest system from the Claude design-system session, merged on 6 December 2026:
+
+- [`docs/design/SYSTEM.md`](docs/design/SYSTEM.md): the canonical entry.
+- [`docs/design/system-2026-12/`](docs/design/system-2026-12/): screens, components, map and flows.
+- [`.agents/skills/wind-design/SKILL.md`](.agents/skills/wind-design/SKILL.md).
+- `src/theme.ts` and the tokens generated from it in `design/tokens.json`.
+- The kit in `src/wind-kit.tsx`.
+- The canvas "Wind Design System 4 (canonical)", artifact `AGVVwx6eJTXJJRV7hwrL8R`.
+
+How to work with it:
+
+- **Code differs from the system:** the code is wrong. Fix the code to match, unless the system is changed first.
+- **Changing the system:** change it in the same PR as the code, with review. Update the doc, the token or the kit together with every screen it affects.
+- **Other design input:** older boards, other agents' audits, skill checklists such as `ui-ux-pro-max`, and competitor studies are proposals only. Apply them only through a change to the system.
+- **Kit components:** use the kit component where one exists. Do not draw a local copy.
+- **Reviews:** check the change against the system, and name the section it breaks.
+- **Precedence:** the SRS (`docs/requirements/`) still decides behaviour. For conflicts inside the system, use the order given in `docs/design/SYSTEM.md`.
+
 ## Design — any screen, flow or on-screen text
 
 Before adding or changing a screen, flow, component, on-screen string, status, notification text or map overlay, and when reviewing such a change, read and follow [`.agents/skills/wind-design/SKILL.md`](.agents/skills/wind-design/SKILL.md). `node scripts/design-check.mjs` (also `tests/design-budget.test.mjs`) must pass: the budget for explanatory text only goes down. Start from [`DESIGN.md`](DESIGN.md) and [`docs/design/SYSTEM.md`](docs/design/SYSTEM.md), the canonical map of tokens, components and sources. `design/tokens.json` is generated from `src/theme.ts` by `node scripts/export-design-tokens.mjs`, and `node tests/design-tokens.test.mjs` must pass.

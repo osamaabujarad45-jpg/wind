@@ -1,6 +1,6 @@
 # Wind design system — canonical entry (6 December 2026)
 
-One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) or person what the Wind design system is, where each part lives, and how to change the UI without breaking it. It links to the detailed sources; it does not copy them. When two sources disagree, the order is: **requirements (SRS) > `.agents/skills/wind-design/SKILL.md` > this file and `system-2026-12/` > older reviews**.
+One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) or person what the Wind design system is, where each part lives, and how to change the UI without breaking it. It links to the detailed sources; it does not copy them. **This system is the source of truth for the UI (owner rule, 6 December 2026; see `AGENTS.md`).** Code that differs from it is a bug, unless the same PR changes the system. Audits, skill checklists and older boards are proposals until they are written into it. When two sources disagree, the order is: **requirements (SRS) > `.agents/skills/wind-design/SKILL.md` > this file and `system-2026-12/` > older reviews**.
 
 - Machine-readable tokens: [`design/tokens.json`](../../design/tokens.json) (generated from `src/theme.ts` by `node scripts/export-design-tokens.mjs`; `tests/design-tokens.test.mjs` fails if it drifts).
 - Visual boards: Design canvas "Wind Design System 4 (canonical)" on claude.ai (artifact `AGVVwx6eJTXJJRV7hwrL8R`, private to the owner account). Older boards: design system `RStqwTQ9eqkKgo5k5i7Y6u`, canvas `WnPQQhPMucVDXmipsSCuhJ`.
