@@ -1,6 +1,6 @@
 # Fastship model routing and subscription value
 
-Routing updated 6 December 2026; plan prices verified 27 November 2026. Dispatch with the owner rules in [AGENTS.md](../../AGENTS.md#subagent-models-and-effort--owner-rule-6-december-2026): the OpenAI Codex Hub primary review rule, speed mode (`serviceTier: priority`), multi-account parallel sharding, failover order and the lead's time limits all live there. Check current prices, allowance and account limits before proposing a purchase.
+Routing updated 6 December 2026; plan prices verified 27 November 2026. Dispatch with the owner rules in [AGENTS.md](../../AGENTS.md#subagent-models-and-effort--owner-rule-6-december-2026): the GPT (`codex_hub`, Fast mode) default, design-work availability cascade (`claudeAgent` → Antigravity → NVIDIA Kimi K3.1 Pro), same-instance powerful GPT timeout ladder (Astra/Sol/Terra), lead-matched same-instance fallback (e.g., Neon → Hydrogen, Opus → Haiku 5.5/Sonnet 5.5), cross-family safety net, and transparency logging all live there. Check current prices, allowance and account limits before proposing a purchase.
 
 ## Codex Hub 5-seat Business pool routing (verified 6 December 2026)
 
