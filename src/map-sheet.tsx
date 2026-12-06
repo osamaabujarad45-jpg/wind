@@ -9,6 +9,7 @@ import { themedStyles, useTheme } from './theme-context';
 import { sheetDepth } from './theme';
 
 const GRIP = 48;
+const HEADER_MIN = 120;
 const nativeDriver = Platform.OS !== 'web';
 /** A sideways phone has no height to spare: the sheet stands beside the map instead of over it. */
 export const SIDE_SHEET = 340;
@@ -46,7 +47,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const grip = expandable ? GRIP : 16;
   const peek = grip + headerHeight + (footer ? footerHeight : padBottom);
   const [room, setRoom] = useState(0); // the height above the keyboard, so an open sheet's top stays below the status bar
-  const headerLimit = Math.max(0, Math.floor(((room || screen) - insets.top) * (open ? 0.36 : 0.65)) - grip - padBottom);
+  // The scrolling header and the footer share the limit, so a tall footer cannot push the peek over the map's top bar;
+  // the header still keeps HEADER_MIN (one option row and a bit of the next) and scrolls the rest.
+  const share = Math.floor(((room || screen) - insets.top) * (open ? 0.36 : 0.65)) - grip;
+  const headerLimit = Math.max(0, Math.min(HEADER_MIN, share - padBottom), share - (footer ? footerHeight : padBottom));
   const expanded = !expandable ? peek : Math.min((room || screen) - insets.top, side ? screen : Math.max(peek, Math.round(screen * expandedRatio)));
   const travel = Math.max(0, expanded - peek);
   const keyboardUp = room > 0 && room < screen - 150; // only footers read this, and no sheet with a footer sits inside tabs

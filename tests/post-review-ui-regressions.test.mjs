@@ -209,4 +209,16 @@ assert.match(earnings, /onRefresh=\{\(\) => Promise\.all\(\[reload\(\), cash\.re
 assert.match(earnings, /styles\.capAlert\} accessibilityRole="alert" accessibilityLiveRegion="polite"/, 'the cash-limit alert is live');
 // 19. The kit's sizes come from the theme scale, not numbers of its own (A17).
 assert.match(ui, /export const size = \{ control: sizes\.control, small: sizes\.controlSm, row: sizes\.row, radius: radius\.lg, gutter: space\[4\] \};/, 'ui.tsx size reads theme.ts');
+// 20. A failed location send is not "starting" (K18): the diagnostics carry the receipt's failure and the captain's status says so.
+assert.match(driver, /locating && work\.diagnostics\.lastSendFailed \? c\.offline : locating \? c\.locationStarting : c\.locationOff/, 'a failed send reads as offline');
+assert.match(read('../src/driver-work.tsx'), /diagnosticReceipt = \{ \.\.\.\(diagnosticReceipt \?\? \{ id: '', lastSentAt: 0, fixAt: 0 \}\), failed: true \};\n\s*setState\(denied \|\| denials !== at \? current : 'starting', session\);/, 'web marks a failed send');
+// A send that settles after its effect stopped (or for another session) leaves the receipt and state alone; a denial holds "off".
+assert.match(read('../src/driver-work.tsx'), /const setState = \(value[^\n]*=> \{\n\s*if \(!live\(session\)\) return;/, 'a stale web effect cannot set the state');
+assert.equal(read('../src/driver-work.tsx').match(/if \(!live\(session\)\) return;/g)?.length, 3, 'an answered and a failed send check they are still live');
+assert.match(read('../src/driver-work.tsx'), /if \(!denied && denials === at && receipt\.accepted !== false/, 'an in-flight send cannot undo a denial');
+assert.match(read('../src/driver-work.tsx'), /denied = true; queued = null; clearTimeout\(wait\); wait = undefined;/, 'a denial drops the fix waiting to send');
+assert.match(read('../src/driver-work.tsx'), /if \(stopped \|\| \(denied && !fresh\) \|\|[^\n]*\n\s*if \(fresh\) denied = false;/, 'only a valid fix from the browser lifts a denial');
+assert.match(read('../src/driver-work.tsx'), /getCurrentPosition\(position => \{ if \(denials === at\) fix\(position\); \}, fail, options\)/, 'a heartbeat begun before a denial cannot lift it');
+assert.match(read('../src/driver-work.tsx'), /if \(error\.code !== 1\) return;\n\s*denials\+\+;/, 'every denial counts, even a repeat while already denied');
+assert.match(read('../src/driver-work.tsx'), /kept\.session === opened \? kept\.receipt : null/, 'a new sign-in starts without the old receipt');
 console.log('post-review UI regressions passed');

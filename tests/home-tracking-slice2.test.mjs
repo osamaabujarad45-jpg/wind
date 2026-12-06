@@ -15,7 +15,9 @@ assert.match(home, /const peekPlaces = primary \|\| fontScale > wrapAbove \|\| h
   'Home hides the extra quick place from collapsed peek when an active order leads');
 assert.match(home, /\{ bottom: \(side \? 0 : peek\) \+ \(rtl \? 12 : 44\) \}/,
   'Home locate button lifts above OSM (i) attribution in LTR portrait and landscape');
-assert.match(home, /search: \{[^}]*paddingVertical: 10/,
+// The pill is the kit's SearchPill (design system 3); the breathing room lives in its style.
+assert.match(home, /<SearchPill label=\{destination\}/, 'Home asks its question with the kit SearchPill');
+assert.match(read('../src/wind-kit.tsx'), /search: \{[^}]*paddingVertical: 10/,
   'Home "Where to?" pill gives Arabic descenders/hamzas vertical breathing room');
 assert.match(home, /const strips = active\.slice\(0, stripCount\);/,
   'Home leads the peek with up to two live strips, most urgent first (P-HomeActive)');
@@ -59,5 +61,13 @@ assert.match(sheet, /const reported = useRef<\{ side: boolean; peek: number \} \
   'MapSheet tracks the layout and value of its last peek report');
 assert.match(sheet, /if \(side \|\| !open \|\| last\?\.side !== side \|\| value > last\.peek\)/,
   'MapSheet holds a smaller peek while a portrait sheet is open, and reports a rotation or a larger footprint');
+
+// 5. Book's service choice is the kit OptionRow (P-Review) inside a named radio group; no local copy of the row remains.
+const book = read('../src/app/book.tsx');
+assert.match(book, /<View accessibilityRole="radiogroup" accessibilityLabel=\{c\.personalServices\} style=\{styles\.services\}>/,
+  'Book groups its service options as a named radio group');
+assert.match(book, /<OptionRow key=\{line\} service=\{s\}[^>]*selected=\{on\} disabled=\{serviceControlsLocked\}/,
+  'Book draws each service option with the kit OptionRow, locked while a request is on its way');
+assert.doesNotMatch(book, /serviceOn/, 'the local service row style is gone');
 
 console.log('Slice 2 Home + LiveTracking + DOT-R5 regressions passed');

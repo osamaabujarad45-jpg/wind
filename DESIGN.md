@@ -3,7 +3,7 @@
 Wind is one Expo/React Native app (ride, send, shop; Arabic first, English second; customer, captain, shop owner, admin). Before you add or change a screen, component, string, status, notification or map overlay:
 
 1. Read [`docs/design/SYSTEM.md`](docs/design/SYSTEM.md): the canonical map of tokens, components, rules and sources.
-2. Read [`.agents/skills/wind-design/SKILL.md`](.agents/skills/wind-design/SKILL.md): the rules for words, layout, Arabic and verification. It wins on required text.
+2. Read [`.agents/skills/wind-design/SKILL.md`](.agents/skills/wind-design/SKILL.md): the rules for words, layout, Arabic and verification. The design system is the source of truth for the UI (owner rule in `AGENTS.md`); conflicts follow the order in `SYSTEM.md`.
 3. Tokens: `src/theme.ts` (source) and [`design/tokens.json`](design/tokens.json) (generated; `node scripts/export-design-tokens.mjs`). Never hard-code a colour, size or font weight; read the theme with `useTheme()`.
 4. Screens and flows: [`docs/design/system-2026-12/`](docs/design/system-2026-12/) (SCREENS, FLOWS, COMPONENTS, MAP). Open problems: [`docs/design/AUDIT-2026-12-06.md`](docs/design/AUDIT-2026-12-06.md).
 

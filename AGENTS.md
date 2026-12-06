@@ -62,9 +62,28 @@ Every agent MUST make subagent routing **availability-aware, task-matched, and t
 - Start subagents through T3 Code (`delegate_task`, or `t3 thread start <project> - --provider codex_hub --model <model> --option reasoningEffort=<level> --option serviceTier=priority --wait --json` from another harness). Set model, effort and speed (`serviceTier: "priority"` for `codex_hub`) explicitly, and keep the selected lead. Exchange only the brief, relevant files and evidence. For two required approvals, use two separate read-only review tasks with fresh briefs. Check for active writers before taking over a worktree.
 - Read [`docs/operations/model-routing.md`](docs/operations/model-routing.md) when deciding between plans, paid speed modes or provider fallbacks. Choose with completed and verified work per plan allowance and waiting time. Subscription purchases, extra credits and changes to metered providers require owner approval.
 
-## Design — any screen, flow or on-screen text
+## Design — the design system is the source of truth (owner rule, 6 December 2026)
 
-Before adding or changing a screen, flow, component, on-screen string, status, notification text or map overlay, and when reviewing such a change, read and follow [`.agents/skills/wind-design/SKILL.md`](.agents/skills/wind-design/SKILL.md). `node scripts/design-check.mjs` (also `tests/design-budget.test.mjs`) must pass: the budget for explanatory text only goes down. Start from [`DESIGN.md`](DESIGN.md) and [`docs/design/SYSTEM.md`](docs/design/SYSTEM.md), the canonical map of tokens, components and sources. `design/tokens.json` is generated from `src/theme.ts` by `node scripts/export-design-tokens.mjs`, and `node tests/design-tokens.test.mjs` must pass.
+The Wind design system decides how the UI looks and is laid out. That covers every screen, flow, component, token, state, on-screen string, status, notification text and map overlay. Behaviour comes from the SRS (`docs/requirements/`).
+
+The system is the latest one from the Claude design-system session, merged on 6 December 2026. Its parts:
+- [`docs/design/SYSTEM.md`](docs/design/SYSTEM.md): the canonical entry. Start from it, or from [`DESIGN.md`](DESIGN.md).
+- [`docs/design/system-2026-12/`](docs/design/system-2026-12/): screens, components, map and flows.
+- [`.agents/skills/wind-design/SKILL.md`](.agents/skills/wind-design/SKILL.md): words, layout, Arabic and verification.
+- `src/theme.ts`, and `design/tokens.json` generated from it.
+- The kit in `src/wind-kit.tsx`.
+- The canvas "Wind Design System 4 (canonical)" (claude.ai artifact `AGVVwx6eJTXJJRV7hwrL8R`). It is private to the owner; an agent without access works from the repo files above.
+
+Rules:
+- **Before changing the UI:** read and follow the SKILL. Read and follow it when reviewing a UI change too.
+- **Code that differs from the system is a bug,** unless the same PR changes the system. A change to the system updates the doc, the token or the kit together with every screen it affects, and goes through review.
+- **Other design input is a proposal only:** older boards, other agents' audits, skill checklists such as `ui-ux-pro-max`, and competitor studies. Apply it only through a change to the system.
+- **Kit components:** use the kit component where one exists. Never draw a local copy.
+- **Reviews** check against the system and name the section a change breaks.
+- **Conflicts inside the system:** follow the order in `docs/design/SYSTEM.md`.
+- **Checks that must pass:**
+  - `node scripts/design-check.mjs` (also `tests/design-budget.test.mjs`). The budget for explanatory text only goes down.
+  - `node tests/design-tokens.test.mjs`. After changing `src/theme.ts`, regenerate `design/tokens.json` with `node scripts/export-design-tokens.mjs`.
 
 ## Expo has changed — do not trust your training data
 

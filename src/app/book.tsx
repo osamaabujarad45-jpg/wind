@@ -15,6 +15,7 @@ import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
+import { OptionRow } from '../wind-kit';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
 import { TripSearch, type TripField, type TripPlace } from '../trip-search';
@@ -878,21 +879,14 @@ function BookForm() {
         {!ready && error && <Button title={c.help} variant="ghost" onPress={() => router.push('/help')} />}
         {copiedFrom !== null && !pending && <Txt variant="caption" style={{ marginBottom: 12 }}>{fill(sameFrom ? c.sendAnotherFrom : c.orderAgainFrom, { code: orderCode(copiedFrom) })}</Txt>}
 
-        {!pending && <View accessibilityRole="radiogroup" accessibilityLabel={c.personalServices}>
+        {!pending && <View accessibilityRole="radiogroup" accessibilityLabel={c.personalServices} style={styles.services}>
           {([enabledServices.includes('ride') ? 'ride' : undefined, send] as const).map(line => {
             if (!line) return null;
             const s = line === 'parcel' && service === 'freight' && canChangeSendSize ? 'freight' : line;
-            const label = line === 'ride' ? c.ride : c.personalSend;
             const on = s === service, value = on ? null : estimate(s), approx = s === 'parcel' ? '' : '≈ ';
-            return <Press key={line} disabled={serviceControlsLocked} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={value !== null ? `${label}, ${approx}${money(value)}` : label} onPress={() => { if (!on) switchService(line); }}
-              style={[styles.service, { flexDirection: row }, on && styles.serviceOn]}>
-              <ServiceIcon service={s} size={36} />
-              <View style={{ flex: 1 }}>
-                <Txt variant="label">{label}</Txt>
-              </View>
-              {value !== null && <Txt variant="label">{`${approx}${money(value)}`}</Txt>}
-              {on && <Ionicons name="checkmark" size={18} color={palette.olive} />}
-            </Press>;
+            // The kit's OptionRow (P-Review): 2 px forest edge when chosen; the chosen line's price is the footer's.
+            return <OptionRow key={line} service={s} title={line === 'ride' ? c.ride : c.personalSend} price={value !== null ? `${approx}${money(value)}` : undefined}
+              selected={on} disabled={serviceControlsLocked} onPress={() => { if (!on) switchService(line); }} />;
           })}
         </View>}
         {!pending && <ListRow icon="calendar-outline" label={c.whenTitle}
@@ -1119,8 +1113,7 @@ function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: City
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  service: { alignItems: 'center', gap: 12, minHeight: 48, paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: palette.hair },
-  serviceOn: { borderBottomColor: palette.olive },
+  services: { gap: 8, marginBottom: 8 },
   textAction: { minHeight: 48, paddingHorizontal: 8 },
   promo: { paddingVertical: 8 },
   group: { paddingTop: 12, borderTopWidth: 1, borderTopColor: palette.hair },

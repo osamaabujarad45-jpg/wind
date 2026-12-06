@@ -301,7 +301,7 @@ export function Avatar({ name, size: s = 44, tone = 'forest' }: { name: string; 
     style={{ width: s, height: s, borderRadius: s / 2, backgroundColor: t[0], alignItems: 'center', justifyContent: 'center' }}>
     {/* A contact known only by phone number gets a person, not its first digit. */}
     {/^[+\d٠-٩]/.test(name.trim()) ? <Ionicons name="person" size={s * 0.45} color={t[1]} />
-      : <Text allowFontScaling={false} style={{ color: t[1], fontSize: s * 0.42, fontFamily: face.semibold }}>{name.trim().slice(0, 1) || '•'}</Text>}
+      : <Text allowFontScaling={false} style={{ color: t[1], fontSize: s * 0.42, fontFamily: face.semibold }}>{Array.from(name.trim())[0] || '•'}</Text>}
   </View>;
 }
 
