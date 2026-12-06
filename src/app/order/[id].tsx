@@ -709,8 +709,8 @@ function OrderDetail({ me }: { me: Me | null }) {
           onPress={() => confirm(c.releaseConfirm, () => act('release', `/orders/${order.id}/release`, {}, () => router.back()), c.release, c.no)} />}
       </>}
 
-      {isCustomer && order.status === 'completed' && <RateDriver order={order} onRate={body => act('rate', `/orders/${order.id}/rate`, body)} />}
-      {isDriver && mine && order.status === 'completed' && <RateCustomer order={order} onRate={n => act('rate', `/orders/${order.id}/rate`, { customerRating: n })} />}
+      {isCustomer && order.status === 'completed' && <RateDriver order={order} busy={!!busy} onRate={body => act('rate', `/orders/${order.id}/rate`, body)} />}
+      {isDriver && mine && order.status === 'completed' && <RateCustomer order={order} busy={!!busy} onRate={n => act('rate', `/orders/${order.id}/rate`, { customerRating: n })} />}
 
       {order.status === 'completed' && (isCustomer || mine || isAdmin) &&
         <ListRow label={c.viewReceipt} icon="receipt-outline" onPress={() => router.push(`/receipt/${order.id}`)} />}
@@ -1159,29 +1159,29 @@ function Detail({ label, value, strong }: { label: string; value: string; strong
 }
 
 // The driver and the price are rated separately (SPEC-driver-offers.md), each once.
-function RateDriver({ order, onRate }: { order: Order; onRate: (body: { rating: number } | { priceRating: number }) => void }) {
+function RateDriver({ order, busy, onRate }: { order: Order; busy: boolean; onRate: (body: { rating: number } | { priceRating: number }) => void }) {
   const { c } = useCopy();
   const styles = useStyles();
   return <View style={styles.section}>
     <Txt variant="label">{order.rating ? c.thanksDriver : c.rateDriver}</Txt>
     <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
-      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateDriver} on={n <= (order.rating ?? 0)} disabled={!!order.rating} onPress={() => onRate({ rating: n })} />)}
+      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateDriver} on={n <= (order.rating ?? 0)} disabled={!!order.rating || busy} onPress={() => onRate({ rating: n })} />)}
     </Row>
     <Txt variant="label" style={{ marginTop: 8 }}>{order.priceRating ? c.thanksPrice : c.ratePrice}</Txt>
     <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
-      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.ratePrice} on={n <= (order.priceRating ?? 0)} disabled={!!order.priceRating} onPress={() => onRate({ priceRating: n })} />)}
+      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.ratePrice} on={n <= (order.priceRating ?? 0)} disabled={!!order.priceRating || busy} onPress={() => onRate({ priceRating: n })} />)}
     </Row>
   </View>;
 }
 
 // Drivers rate the customer once (SPEC-customer-rating.md); customers never see it.
-function RateCustomer({ order, onRate }: { order: Order; onRate: (n: number) => void }) {
+function RateCustomer({ order, busy, onRate }: { order: Order; busy: boolean; onRate: (n: number) => void }) {
   const { c } = useCopy();
   const styles = useStyles();
   return <View style={styles.section}>
     <Txt variant="label">{order.customerRating ? c.thanks : c.rateCustomer}</Txt>
     <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
-      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateCustomer} on={n <= (order.customerRating ?? 0)} disabled={!!order.customerRating} onPress={() => onRate(n)} />)}
+      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateCustomer} on={n <= (order.customerRating ?? 0)} disabled={!!order.customerRating || busy} onPress={() => onRate(n)} />)}
     </Row>
   </View>;
 }
@@ -1190,7 +1190,7 @@ function IconStar({ n, label, on, disabled, onPress }: { n: number; label: strin
   const { palette } = useTheme();
   const { c } = useCopy();
   // A rating is sent once and cannot be changed: ask before it goes.
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${n}/5`} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.yes, c.no, false)} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${n}/5`} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.send, c.no, false)} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
     <Ionicons name={on ? 'star' : 'star-outline'} size={28} color={palette.forest} /> {/* a rating, not an attention state */}
   </Pressable>;
 }

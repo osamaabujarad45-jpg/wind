@@ -149,6 +149,7 @@ export default function Auth() {
 
   async function entraSignIn() {
     if (busy || !entraRequest) return;
+    setNotice('');
     if (mode === 'up' && (!consent || !name.trim() || invalidEmail || !isValidPhone(phone) || (role === 'driver' && vehicle !== 'bicycle' && plate.trim().length < 2))) {
       return setError(err(!consent ? 'consent_required' : !name.trim() ? 'invalid_input' : invalidEmail ? 'invalid_email' : !isValidPhone(phone) ? 'invalid_phone' : 'invalid_plate'));
     }
@@ -272,10 +273,10 @@ export default function Auth() {
       disabled={busy || (!entraRequest && !entraPrepareFailed)} reason={c.wait_busy}
       onPress={entraPrepareFailed ? () => { setError(''); setEntraPrepareFailed(false); setEntraTry(n => n + 1); } : entraSignIn} />}
     {mode === 'in' && <Press accessibilityRole="link" accessibilityLabel={emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword} style={{ minHeight: 44, justifyContent: 'center' }}
-      onPress={() => { if (emailReset || emailResetLink) { setMode('reset'); setError(''); setPassword(''); } else router.push({ pathname: '/help', params: { topic: 'password' } }); }}>
+      onPress={() => { if (emailReset || emailResetLink) { setMode('reset'); setError(''); setNotice(''); setPassword(''); } else router.push({ pathname: '/help', params: { topic: 'password' } }); }}>
       <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword}</Txt>
     </Press>}
-    {mode === 'in' && phoneGate === 'ready' && <Press accessibilityRole="link" accessibilityLabel={c.phone_recovery_open} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => { setMode('phone'); setError(''); setPassword(''); }}>
+    {mode === 'in' && phoneGate === 'ready' && <Press accessibilityRole="link" accessibilityLabel={c.phone_recovery_open} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => { setMode('phone'); setError(''); setNotice(''); setPassword(''); }}>
       <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.phone_recovery_open}</Txt>
     </Press>}
     {mode === 'in' && !!phoneNote && <Txt variant="caption" style={{ paddingVertical: 6 }}>{phoneNote}</Txt>}
