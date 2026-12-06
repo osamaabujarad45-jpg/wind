@@ -44,8 +44,16 @@ export function MerchantControls({ merchant, reload, pinned = false }: MerchantS
   </View>;
 }
 
-// A number pad has no colon: keep four digits and put the colon in after the hour (0830 -> 08:30).
-const clockText = (value: string) => { const digits = latinDigits(value).replace(/\D/g, '').slice(0, 4); return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits; };
+// A number pad has no colon: keep the digits and put the colon in after the hour (0830 -> 08:30, 830 -> 8:30).
+// A typed or pasted separator (9:30, 8.30) is honoured as it is.
+const clockText = (value: string) => {
+  const latin = latinDigits(value);
+  const parts = latin.split(/[:.٫]/);
+  if (parts.length > 1) return `${parts[0]!.replace(/\D/g, '').slice(0, 2)}:${parts[1]!.replace(/\D/g, '').slice(0, 2)}`;
+  const digits = latin.replace(/\D/g, '').slice(0, 4);
+  if (digits.length === 3 && Number(digits[0]) > 2) return `${digits[0]}:${digits.slice(1)}`; // 830: no hour starts above 2
+  return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits;
+};
 
 export function MerchantHours({ merchant, reload }: MerchantSettingsProps) {
   const [saved, setSaved] = useState(false);

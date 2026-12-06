@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api, useApi } from '../../api';
@@ -24,6 +24,7 @@ export default function Earnings() {
   const { data, error, reload } = useApi<{ today: Bucket; week: Bucket; all: Bucket }>('/driver/earnings');
   const cash = useApi<Cash>('/driver/cash', 15_000);
   const once = useOnce();
+  const decided = useRef(new Set<number>()); // two stacked confirm dialogs: the second Yes finds the entry already answered
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
@@ -46,8 +47,9 @@ export default function Earnings() {
 
   async function decide(entry: CashEntry, decision: 'confirm' | 'dispute') {
     await once(async () => {
+      if (decided.current.has(entry.id)) return;
       setBusy(entry.id); setFailure('');
-      try { await api(`/driver/cash/${entry.id}/confirm`, { decision }); haptic.success(); await cash.reload(); }
+      try { await api(`/driver/cash/${entry.id}/confirm`, { decision }); decided.current.add(entry.id); haptic.success(); await cash.reload(); }
       catch (e) { setFailure(err(e)); } finally { setBusy(null); }
     });
   }

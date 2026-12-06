@@ -17,7 +17,7 @@ const requests = [];
 let states = [], cursor = 0, changed = false, language = 'en';
 const modules = {
   'react/jsx-runtime': { jsx, jsxs: jsx },
-  react: { useState: initial => {
+  react: { useRef: value => ({ current: value }), useState: initial => {
     const index = cursor++;
     if (!(index in states)) states[index] = initial;
     return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; changed = true; }];

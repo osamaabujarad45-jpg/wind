@@ -318,7 +318,7 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
       onPress={() => send({ result: 'ok' })} />
     {reporting ? <>
       <Choices label={c.shopProblem} value={problem} onChange={setProblem} items={handoverExceptions.map(k => ({ key: k, label: c[`handover_${k}`] }))} />
-      <Button title={c.shopReportProblem} variant="outline" loading={busy === 'exception'} disabled={!problem} hint={c.shopProblem} onPress={() => { if (problem) send({ result: 'exception', exception: problem }); }} />
+      <Button title={c.shopReportProblem} variant="outline" loading={busy === 'exception'} disabled={!problem} hint={problem ? undefined : c.shopProblem} onPress={() => { if (problem) send({ result: 'exception', exception: problem }); }} />
       <Button title={c.cancel} variant="ghost" disabled={!!busy} onPress={() => setReporting(false)} />
     </> : <Button title={c.shopReportProblem} variant="ghost" onPress={() => setReporting(true)} />}
     <ErrorText>{error}</ErrorText>
