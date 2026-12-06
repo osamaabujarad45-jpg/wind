@@ -46,8 +46,8 @@ export default function Home() {
   const orders = data ?? [];
   const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a) || liveRide(b) - liveRide(a));
   const primary = active[0];
-  const first = isolate(me?.user.name.split(' ')[0] ?? '');
-  const initial = (me?.user.name.trim()[0] ?? '').toUpperCase(); // ProfileChip's avatar letter
+  const firstName = me?.user.name.trim().split(/\s+/)[0] ?? ''; // spoken as is: bidi marks stay out of accessibility labels
+  const first = isolate(firstName);
   const updates = useProfileUpdates();
 
   const enabled = me?.capabilities?.enabledServices ?? ['parcel'];
@@ -74,6 +74,7 @@ export default function Home() {
     : latestShopAddress && servedCity(latestShopAddress.point) === latestShopAddress.city ? latestShopAddress : null;
   const destination = choice === 'ride' ? c.whereTo : choice === 'send' ? c.personalSendWhere
     : shopAddress ? fill(c.personalShopWhere, { address: isolate(shopAddress.note) }) : c.personalShopNoAddress;
+  const spokenDestination = shopAddress ? fill(c.personalShopWhere, { address: shopAddress.note }) : destination;
 
   // Keep landmark and pin together. Recent destinations reuse an order ID rather than putting the address in the URL.
   const saved = places?.saved.filter(place => isServiceStop(place.city, place.point)) ?? [];
@@ -158,7 +159,7 @@ export default function Home() {
     <ServiceTabs label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
   </View>;
   const entry = choice && service ?
-    <SearchPill label={destination} onPress={() => {
+    <SearchPill label={destination} accessibilityLabel={spokenDestination} clamp={shopAddress ? 2 : undefined} onPress={() => {
       if (service !== 'shop') return book(service);
       if (!shopAddress || !me) return router.push('/shop');
       rememberHomeDestination(me.user.id, `shop:${shopAddress.id}`, shopAddress);
@@ -171,8 +172,8 @@ export default function Home() {
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">
         {/* with account profiles the identity chip is the switcher's shortcut (FLOWS §2.2) */}
-        {me?.accountProfile ? <View style={styles.identity}><ProfileChip initial={initial} name={first} dot={updates > 0} onPress={openProfiles}
-          label={`${first}. ${profilesLabel(c, updates)}`} /></View>
+        {me?.accountProfile ? <View style={styles.identity}><ProfileChip initial={firstName.toUpperCase()} name={first} dot={updates > 0} onPress={openProfiles}
+          label={firstName ? `${firstName}. ${profilesLabel(c, updates)}` : profilesLabel(c, updates)} /></View>
           : <View style={styles.identity}><MapChip label={first} leading={<Logo size={30} decorative />} /></View>}
         <MapChip icon="trail-sign-outline" label={c.personalRoads} onPress={() => router.push('/roads')} />
       </View>

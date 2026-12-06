@@ -7,7 +7,7 @@ import { shopAddressForOrder } from '../src/personal-services.ts';
 
 // Render the real route functions with deterministic hooks and inspect their controls. Navigation,
 // storage and the order feed are boundaries; selecting a control runs the route's own event handler.
-function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}, orders = [] } = {}) {
+function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}, orders = [], profiles = false, updates = 0 } = {}) {
   const modules = new Map(), effects = [], pushes = [], saved = new Map(Object.entries(initial));
   let state = [], cursor = 0, continued = 0;
   const languages = [];
@@ -41,7 +41,7 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
     'src/theme-context.tsx': { useTheme: () => ({ palette: {} }), themedStyles: make => () => make({}, {}) },
     'src/parts.tsx': { OrderRow: 'OrderRow', ServiceIcon: 'ServiceIcon', useOrders: () => ({ data: orders }), tripTitle: () => 'Route' },
     'src/api.ts': { useApi: path => ({ data: path === '/orders' ? orders : undefined }) },
-    'src/session.tsx': { useSession: () => ({ me: { user: { id: 1, name: 'Layla' }, settings: {}, capabilities: { enabledServices: enabled } }, language: 'en', finishOnboarding: () => { continued++; },
+    'src/session.tsx': { useSession: () => ({ me: { user: { id: 1, name: 'Layla Haddad' }, settings: {}, capabilities: { enabledServices: enabled }, ...(profiles && { accountProfile: 'personal' }) }, language: 'en', finishOnboarding: () => { continued++; },
       setLanguage: language => languages.push(language) }) },
     'src/install-link.tsx': { InstallLink: 'InstallLink' },
     'src/storage.ts': { storage: {
@@ -50,16 +50,20 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
       exclusive: (run, key) => load('src/serial-lock.ts').inProcess(key, run),
     } },
     'src/map-sheet.tsx': { MapSheet: 'MapSheet', useSideSheet: () => false },
+    'src/profile-switch.tsx': { openProfiles: () => pushes.push('/profiles'), useProfileUpdates: () => updates,
+      profilesLabel: (c, n) => n ? `${c.profiles}, ${n} waiting` : c.profiles },
     'src/pickup-location.ts': { pickupLocation: async () => { throw Error('permission'); }, rememberedHere: async () => null },
     'src/motion.tsx': { default: { View: 'Animated' }, useReducedMotion: () => true },
     // The kit drawn one level deep with the semantics wind-kit.tsx gives it (checked against the source at the end of this file).
     'src/wind-kit.tsx': kit({
       LiveStrip: 'LiveStrip',
       ServiceTabs: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
-        children: items.map(item => element('Pressable', { accessibilityRole: 'radio', accessibilityLabel: item.label, accessibilityState: { checked: item.line === value }, onPress: () => onChange(item.line) })) }),
-      SearchPill: ({ label, onPress }) => element('Press', { accessibilityLabel: label, onPress }),
-      MapChip: ({ label, accessibilityLabel, onPress }) => element(onPress ? 'Press' : 'View', { accessibilityLabel: accessibilityLabel ?? label, onPress }),
-      ProfileChip: ({ label, onPress }) => element('Press', { accessibilityLabel: label, onPress }),
+        children: items.map(item => element('Pressable', { accessibilityRole: 'radio', accessibilityLabel: item.label, accessibilityState: { checked: item.line === value }, 'aria-checked': item.line === value, onPress: () => onChange(item.line) })) }),
+      SearchPill: ({ label, accessibilityLabel, onPress }) => element('Press', { accessibilityLabel: accessibilityLabel ?? label, onPress, children: element('Txt', { children: label }) }),
+      MapChip: ({ label, accessibilityLabel, onPress, leading }) => onPress
+        ? element('Press', { accessibilityLabel: accessibilityLabel ?? label, onPress, children: element('Txt', { children: label }) })
+        : element('View', { accessible: !!accessibilityLabel, accessibilityLabel, children: [leading, element('Txt', { children: label })] }),
+      ProfileChip: ({ label, name, onPress }) => element('Press', { accessibilityLabel: label, onPress, children: element('Txt', { children: name }) }),
     }),
   };
   function load(path) {
@@ -274,8 +278,32 @@ test('The kit gives Home the semantics this harness draws it with', () => {
   assert.match(tabs, /accessibilityRole="radiogroup" accessibilityLabel=\{groupLabel\}/, 'ServiceTabs is a named radio group');
   assert.match(tabs, /accessibilityRole="radio" accessibilityLabel=\{label\} accessibilityState=\{\{ checked: on \}\}/, 'each line is a radio named by its label');
   assert.match(tabs, /onPress=\{\(\) => onChange\(line\)\}/);
+  assert.match(tabs, /aria-checked=\{on\}/, 'react-native-web reads the checked state from aria-checked');
   const pill = source.slice(source.indexOf('export function SearchPill'), source.indexOf('export function StateMark'));
-  assert.match(pill, /<Press onPress=\{onPress\} accessibilityLabel=\{label\}/, 'the search pill is named by its question');
+  assert.match(pill, /<Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'the search pill is named by its question, or by its spoken form');
+  const chip = source.slice(source.indexOf('export function MapChip'), source.indexOf('export function ServiceTabs'));
+  assert.match(chip, /\? <Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'a pressable MapChip is named by its label');
+  assert.match(chip, /: <View accessible=\{!!accessibilityLabel\}[^>]*accessibilityLabel=\{accessibilityLabel\}>/, 'a MapChip without an action is not a control and speaks only a given label');
+  const profile = source.slice(source.indexOf('export function ProfileChip'), source.indexOf('const useStyles'));
+  assert.match(profile, /<Press onPress=\{onPress\} accessibilityLabel=\{label\}/, 'ProfileChip is named by its label');
   assert.match(source, /export function ProfileChip[\s\S]*?<Press onPress=\{onPress\} accessibilityLabel=\{label\}/, 'the profile chip is named by its label');
   assert.match(source, /export function MapChip[\s\S]*?accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'a map chip is named by its label');
+});
+
+test('Home names the profile chip and Roads without bidi marks, and both open their screens', async () => {
+  const bidi = /[⁦-⁩]/;
+  const h = harness({ profiles: true, updates: 2 });
+  const tree = await h.render(home);
+  const chip = nodes(tree).find(n => n.props.accessibilityLabel === 'Layla. Profiles, 2 waiting');
+  assert.ok(chip, 'the profile chip says the first name and the waiting updates');
+  assert.ok(labels(tree).filter(Boolean).every(label => !bidi.test(label)), 'no spoken name carries bidi marks');
+  chip.props.onPress();
+  assert.equal(h.pushes.at(-1), '/profiles');
+  nodes(tree).find(n => n.props.accessibilityLabel === 'Roads').props.onPress();
+  assert.equal(h.pushes.at(-1), '/roads');
+
+  const plain = await harness().render(home);
+  const identity = nodes(plain).find(n => n.type === 'View' && n.props.accessible === false && n.props.children?.[1]?.props?.children === '⁨Layla⁩');
+  assert.ok(identity, 'without profiles the name is a plain chip: isolated on screen, not a control');
+  assert.equal(identity.props.onPress, undefined);
 });

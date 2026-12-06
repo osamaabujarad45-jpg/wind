@@ -42,7 +42,7 @@ export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, s
 | `ProfileChip` | `wind-kit.tsx` | **used** on Home | P-Home, C-Offline, C-Online |
 | `ServiceTabs` | `wind-kit.tsx` | **used** — replaced the segmented Ride/Send/Shop on Home | P-Home, P-HomeActive |
 | `SearchPill` | `wind-kit.tsx` | **used** on Home | P-Home |
-| `LiveStrip` + `StateMark` | `wind-kit.tsx` | new — replaces Home's order card | P-HomeActive |
+| `LiveStrip` + `StateMark` | `wind-kit.tsx` | **used** — replaced Home's order card | P-HomeActive |
 | `OptionRow` | `wind-kit.tsx` | **used** — replaced the service `Press` blocks in `book.tsx` | P-Review, P-SendDetails |
 | `PersonRow` | `wind-kit.tsx` | new | P-Matched … P-OnTheWay, C-ToPickup … C-InTrip |
 | `JourneyRail` | `wind-kit.tsx` | new | P-Searching, C-Apply, S-Open |
@@ -50,7 +50,7 @@ export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, s
 | `Banner` | `wind-kit.tsx` | new — the blocker and its fix in one line | P-SystemStates, C-Offline (GPS off) |
 | `Note` | `wind-kit.tsx` | new — cash, custody, safety facts in flow | P-Review, P-Cart, P-TripExceptions |
 | `Skeleton` | `wind-kit.tsx` | new | P-Pin, every loading list |
-| `CodeCells` | `wind-kit.tsx` | new (read-only); typing stays `CodeField` | P-OnTheWay, P-Arrived, P-ParcelLive |
+| `CodeCells` | `wind-kit.tsx` | **used** (read-only); typing stays `CodeField` | P-OnTheWay, P-Arrived, P-ParcelLive |
 | `Button` `variant="secondary"`, `size="lg"` | `ui.tsx` | **to add** (below) | everywhere |
 | `Txt`, `IconButton`, `Press`, `ListRow`, `Badge`, `Pulse`, `Radar`, `Empty`, `CodeField`, `Choices`, `FilterChips`, `Stepper`, `TabBar`, `Field`, `Check` | `ui.tsx` | keep | — |
 | `RouteLine` | `parts.tsx` | keep, restyle as the floating route card (board P-Review): ring/square marks, 36 px lines, swap at the end | P-Review |
@@ -74,13 +74,13 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **MapControls** — end corner, 16 from the edge and from the sheet's resting peek; 44 buttons with 8 between; in landscape add the side sheet's width. Children are `IconButton`s (locate, zoom in, zoom out, Recenter, Safety).
 
-**ServiceTabs** — three equal tabs, 48 tall, underline 3 px forest under the selected one, glyph in the line colour, label ink when selected and ink-secondary otherwise. Only enabled lines appear (ONE-13). The choice is remembered. A radio group named by its `label` prop (Home: "Services"); each tab is a radio with `checked`, because picking one changes the question and the map, not a panel below it.
+**ServiceTabs** — three equal tabs, 48 tall, underline 3 px forest under the selected one, glyph in the line colour, label ink when selected and ink-secondary otherwise. Only enabled lines appear (ONE-13). The choice is remembered. Each tab has 6 padding on every side. Above `wrapAbove` text size the tabs take the width their words need and wrap, instead of squeezing three labels into thirds. A radio group named by its `label` prop (Home: "Service"); each tab is a radio with `checked`, because picking one changes the question and the map, not a panel below it.
 
-**SearchPill** — 52 tall, sunken fill, search icon, the question in `title` with 10 vertical padding so Arabic marks above and below are not clipped. Its words follow the service: "Where to?", "Where are you sending it?", "Deliver to …".
+**SearchPill** — 52 tall, sunken fill, search icon, the question in `title` with 10 vertical padding so Arabic marks above and below are not clipped. `clamp` caps a long Shop address (Home: 2 lines). When the visible question isolates user text, `accessibilityLabel` gives the spoken form without bidi marks. Its words follow the service: "Where to?", "Where are you sending it?", "Deliver to …".
 
 **LiveStrip** — card, 64 min height: state mark, title (state word + the one number: "On the way · 12 min"), one caption line (who · plate · where), chevron. At most two on Home, then "N more current orders" as a text link. Attention states colour the title amber.
 
-**OptionRow** — 72 min, radius 12, 1 px line edge, 2 px forest edge when selected, line tile, title, one caption, price at the end. Radio semantics; the spoken name is title, caption and price. Rows stack with 8 between inside a `radiogroup`. On Book the chosen row shows no price: the footer carries it.
+**OptionRow** — 72 min with a caption, 56 without one, radius 12, 1 px `field` edge (3:1 on paper), 2 px forest edge when selected (the padding gives back the extra pixel, so content does not move), a line tile (or a muted tile for an `icon` without a line), title, one caption, price at the end, read left to right. Above `wrapAbove` text size the price goes under the title. Radio semantics; the spoken name is title, caption and price. Rows stack with 8 between inside a `radiogroup`. On Book the chosen row shows no price: the footer carries it.
 
 **PersonRow** — 64: avatar (forest with lime initial), name and rating, plate (LTR, outlined) and vehicle, message and call as 44 round buttons on the sunken fill.
 
@@ -92,7 +92,7 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **CodeCells** — 40×48 (in a sheet) or 52×60 (the arrival screen), sunken fill, `display` digits, LTR, read as separate digits.
 
-**ProfileChip** — 44 pill: avatar 32 (with the red dot when another profile needs you), optional state (captain: dot + Online/Offline), name, chevron. Opens Switch profile. The name shrinks before the chevron is pushed off; the spoken name says the name and how many profiles need attention.
+**ProfileChip** — 44 pill: avatar 32 (with the red dot when another profile needs you), optional state (captain: dot + Online/Offline), name, chevron. Opens Switch profile. The avatar is the shared `Avatar`, whose letter does not scale, so it stays inside the disc at 200%. The name stays on one line and shrinks before the chevron is pushed off. The chip shrinks in its row. The spoken name is the plain first name and how many updates wait in other profiles. `MapChip` and `ProfileChip` use the float shadow and 4 vertical padding.
 
 ## 5. Accessibility, every component
 
