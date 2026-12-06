@@ -7,6 +7,8 @@ export type DriverLocationDiagnostics = {
   registration: 'registered' | 'unregistered' | 'unknown' | 'not_applicable';
   foregroundService: 'unknown' | 'not_applicable';
   nextRetry: 'fresh_fix' | 'none' | 'unknown';
+  /** The last upload attempt failed (no answer or a non-2xx); the next accepted fix clears it (K18). */
+  lastSendFailed: boolean;
 };
 
 // Select metadata explicitly: support views must never receive coordinates, credentials or assignment IDs.
@@ -23,6 +25,7 @@ export function driverLocationDiagnostics(receipt: TrackingReceipt | null, reque
     foregroundService: platform === 'android' ? 'unknown' : 'not_applicable',
     // A native retry is only promised when the task is known to be registered; an unreadable status cannot promise one.
     nextRetry: requested === false ? 'none' : requested === null || (platform !== 'web' && registered !== true) ? 'unknown' : 'fresh_fix',
+    lastSendFailed: receipt?.failed === true,
   };
 }
 

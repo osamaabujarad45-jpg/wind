@@ -292,7 +292,8 @@ export default function Jobs() {
   const openActive = () => carrying.length > 1 ? router.push('/driver/trips') : router.push(`/order/${carrying[0]!.id}`);
   const resume = assigned && <Button title={activeLabel} icon="navigate-outline" onPress={openActive} />;
   const needsTracking = assigned && work.known && !located;
-  const trackingLabel = located ? c.sharingLocation : locating ? c.locationStarting : c.locationOff;
+  // A failed send (no answer or a non-2xx) is not "starting": say Wind cannot be reached (K18).
+  const trackingLabel = located ? c.sharingLocation : locating && work.diagnostics.lastSendFailed ? c.offline : locating ? c.locationStarting : c.locationOff;
   const trackingStatus = <Row gap={8} style={{ alignItems: 'flex-start' }}>
     <Ionicons name={located ? 'locate' : 'location-outline'} size={16} color={located ? palette.olive : palette.warn} style={{ marginTop: 3 }} />
     <Txt variant="label" style={{ flex: 1, color: located ? palette.olive : palette.warn }}>{trackingLabel}</Txt>

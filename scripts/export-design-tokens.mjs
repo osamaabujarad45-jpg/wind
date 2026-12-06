@@ -39,7 +39,7 @@ export function build() {
     brand: t.colors.day && { forest: t.colors.day.forest, lime: t.colors.day.lime, clay: t.colors.day.clay },
     colors: t.colors, palettes: t.palettes, lines: t.lines, journeyState: t.journeyState, stateLook: t.stateLook, shadows: t.shadows,
     sheetDepth: t.sheetDepth, space: t.space, radius: t.radius, sizes: t.sizes, type: t.type, face: t.face, sheet: t.sheet, motion: t.motion,
-    layers: t.layers, themeChoices: t.themeChoices,
+    layers: t.layers, mapColors: t.mapColors, themeChoices: t.themeChoices,
     contrast: { day: pairs('day'), night: pairs('night') },
   };
 }

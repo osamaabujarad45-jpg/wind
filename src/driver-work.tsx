@@ -347,6 +347,8 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
         else if (diagnosticReceipt) webReceipt.current = { actor, orderId, receipt: diagnosticReceipt };
       } catch {
         queued = null; // do not replay a location after a network failure
+        // Say the send failed, as the native receipt does (K18); the next answered send writes a receipt without it.
+        diagnosticReceipt = { ...(diagnosticReceipt ?? { id: '', lastSentAt: 0, fixAt: 0 }), failed: true };
         setState('starting', session);
         void reload();
       } finally {

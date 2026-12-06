@@ -209,4 +209,7 @@ assert.match(earnings, /onRefresh=\{\(\) => Promise\.all\(\[reload\(\), cash\.re
 assert.match(earnings, /styles\.capAlert\} accessibilityRole="alert" accessibilityLiveRegion="polite"/, 'the cash-limit alert is live');
 // 19. The kit's sizes come from the theme scale, not numbers of its own (A17).
 assert.match(ui, /export const size = \{ control: sizes\.control, small: sizes\.controlSm, row: sizes\.row, radius: radius\.lg, gutter: space\[4\] \};/, 'ui.tsx size reads theme.ts');
+// 20. A failed location send is not "starting" (K18): the diagnostics carry the receipt's failure and the captain's status says so.
+assert.match(driver, /locating && work\.diagnostics\.lastSendFailed \? c\.offline : locating \? c\.locationStarting : c\.locationOff/, 'a failed send reads as offline');
+assert.match(read('../src/driver-work.tsx'), /diagnosticReceipt = \{ \.\.\.\(diagnosticReceipt \?\? \{ id: '', lastSentAt: 0, fixAt: 0 \}\), failed: true \};\n\s*setState\('starting', session\);/, 'web marks a failed send');
 console.log('post-review UI regressions passed');

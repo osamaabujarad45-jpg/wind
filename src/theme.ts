@@ -188,6 +188,11 @@ export const motion = {
 /** Paint order over the map. Anything floating is pointerEvents="box-none" outside its own hit area. */
 export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, sheet: 5, dock: 6, modal: 7, toast: 8 } as const;
 
+/** Colours public/map.html paints itself (its inline script is CSP-hashed, so it keeps literals): the land before tiles and the
+ *  "you are here" dot, a conventional location blue kept apart from the brand blue. tests/map-ground-parity.test.mjs holds the
+ *  page, src/map-page.tsx and src/map-page.native.tsx to these values. */
+export const mapColors = { land: { day: '#EEECE3', night: '#0F1B17' }, user: '#2F6FED' } as const;
+
 // ---------- Night for captains: after sunset, before sunrise (design system v2) ----------
 // The standard sunrise equation; Ramallah by default. Accurate to a few minutes, which is all a map colour needs.
 const J2000 = 2451545, DAY_MS = 86_400_000, UNIX_JD = 2440587.5;

@@ -77,7 +77,7 @@ async function deliverOnce(fix: DriverFix, io: {
   // refresh the sharing indicator or consume the next fresh measurement.
   if (status >= 200 && status < 300 && (accepted === false || (context.activeGps && accepted !== true))) {
     if (context.activeGps) await io.stop(context.id);
-    else await io.acknowledge({ ...previous, lastTriedAt: now, acknowledgedAt: io.now?.() ?? Date.now() }); // answered, not accepted
+    else await io.acknowledge({ ...previous, lastTriedAt: now, acknowledgedAt: io.now?.() ?? Date.now(), failed: false }); // answered, not accepted
     return;
   }
   await io.acknowledge(status >= 200 && status < 300
