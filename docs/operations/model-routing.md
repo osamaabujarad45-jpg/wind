@@ -1,8 +1,13 @@
 # Fastship model routing and subscription value
 
-Routing updated 5 December 2026; plan prices verified 27 November 2026. Dispatch with the owner rules in [AGENTS.md](../../AGENTS.md#subagent-models-and-effort--owner-rule-5-december-2026): the subagent list, which model takes which task, effort, fast mode and the lead's time limits all live there. Check current prices, allowance and account limits before proposing a purchase.
+Routing updated 6 December 2026; plan prices verified 27 November 2026. Dispatch with the owner rules in [AGENTS.md](../../AGENTS.md#subagent-models-and-effort--owner-rule-6-december-2026): the OpenAI Codex Hub primary review rule, speed mode (`serviceTier: priority`), multi-account parallel sharding, failover order and the lead's time limits all live there. Check current prices, allowance and account limits before proposing a purchase.
 
-ChatGPT and Codex usage under the same sign-in draws from the plan's allowance. Changing Sol versions can improve task efficiency, including on the same plan. It does not create another quota pool. [GPT 6.1 Sol release](https://openai.com/index/introducing-gpt-6-1-sol/) · [Work and Codex usage](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
+## Codex Hub 5-seat Business pool routing (verified 6 December 2026)
+
+- **Architecture:** `codex_hub` routes through local CLIProxyAPI (`127.0.0.1:8317`) across 5 ChatGPT Business seats with `round-robin`, `session-affinity: true` (45m TTL, ~90%+ prompt cache hit within each reviewer), `session-affinity-subagents: false` (distinct parallel `delegate_task` runs spread across different seats), `session-affinity-rebind-on: "any"` (automatic failover on 429/503/401), `model-level-cooling: true`, and `request_max_retries = 0` in Codex Hub config so model-wide `503` or 5/5 quota limits fail fast instead of sleeping for hours on `Retry-After`.
+- **Speed mode:** All 11 Codex Hub models default to Speed/Fast mode (`serviceTier: priority`) in the hub catalog, `~/.codex-t3/hub/config.toml`, and proxy payload defaults.
+- **How to maximize speed without losing review quality:** Use a fast non-OpenAI lead for exploration, edits and sandbox tests; pre-pack exact `base..head` diffs and callers into every review brief; and shard large or dual-approval reviews across 2–3 parallel `codex_hub` reviewers on **distinct OpenAI models** (`gpt-6.2-sol` + `gpt-6.1-sol` + `gpt-6.2-astra` / `gpt-6-astra` / `gpt-6.1-terra`) so each reviewer runs on its own Business seat with isolated `model-level-cooling`.
+- **Same-seat quota caveat:** ChatGPT and Codex usage under the same sign-in draws from that seat's 5h/7d allowance. Changing Sol/Astra versions does not add seats, though `model-level-cooling` isolates per-model `503 server_is_overloaded` bursts. [GPT 6.1 Sol release](https://openai.com/index/introducing-gpt-6-1-sol/) · [Work and Codex usage](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
 
 | Personal plan choice | When it is good value for Fastship |
 | --- | --- |
