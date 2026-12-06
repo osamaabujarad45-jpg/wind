@@ -48,8 +48,12 @@ export default function ShopStore() {
   const { me } = useSession();
   const { data, error, reload } = useApi<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${Number(id)}`, 60_000);
   const cart = useCart(me?.user.id ?? null);
-  const [query, setQuery] = useState('');
-  const [sectionFilter, setSectionFilter] = useState('');
+  // Scope search and section filters to the active store id so navigating between stores always resets cleanly.
+  const [filterState, setFilterState] = useState<{ forId: string | undefined; query: string; section: string }>({ forId: id, query: '', section: '' });
+  const query = filterState.forId === id ? filterState.query : '';
+  const sectionFilter = filterState.forId === id ? filterState.section : '';
+  const setQuery = (next: string) => setFilterState(cur => ({ forId: id, query: next, section: cur.forId === id ? cur.section : '' }));
+  const setSectionFilter = (next: string) => setFilterState(cur => ({ forId: id, query: cur.forId === id ? cur.query : '', section: next }));
 
   const allSections = useMemo(() => [...new Set((data?.items ?? []).map(i => i.section))], [data?.items]);
   const activeSection = sectionFilter && allSections.includes(sectionFilter) ? sectionFilter : '';

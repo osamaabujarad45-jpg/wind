@@ -85,7 +85,7 @@ test('filterMerchants filters stores by category and normalized Arabic/English n
   assert.deepEqual(filterMerchants(stores, 'bakery', 'قهوه').map(m => m.id), []);
 });
 
-test('HOURS_PRESETS produce valid server opening and closing minutes', () => {
+test('HOURS_PRESETS produce valid server opening and closing minutes and 24h reaches 1440', () => {
   assert.equal(HOURS_PRESETS.length, 4);
   for (const preset of HOURS_PRESETS) {
     const open = minuteFromText(preset.open);
@@ -94,6 +94,10 @@ test('HOURS_PRESETS produce valid server opening and closing minutes', () => {
     assert.ok(close >= 0 && close <= 1440, `${preset.id} close valid`);
     assert.notEqual(open, close, `${preset.id} open and close differ`);
   }
+  const allDay = HOURS_PRESETS.find(p => p.allDay);
+  assert.ok(allDay, '24h preset exists');
+  assert.equal(minuteFromText(allDay.open), 0);
+  assert.equal(minuteFromText(allDay.close), 1440, '24h close is 24:00 (1440) so 23:59 stays open and all-day label shows');
 });
 
 test('copy parity and screen wiring across merchant and customer store screens', () => {
@@ -111,6 +115,7 @@ test('copy parity and screen wiring across merchant and customer store screens',
   const settings = read('src/merchant-settings.tsx');
   assert.match(settings, /HOURS_PRESETS\.map/);
   assert.match(settings, /export function MerchantPrep/);
+  assert.match(settings, /min=\{1\} max=\{180\} step=\{5\}/, 'prep stepper preserves full server range 1..180');
   assert.match(settings, /api\('\/merchant\/settings', \{ prepMinutes: minutes \}\)/);
 
   const merchantShop = read('src/app/merchant/shop.tsx');
@@ -120,12 +125,17 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(merchantIndex, /merchant\.status === 'pending'[\s\S]*?router\.push\('\/merchant\/catalogue'\)/);
 
   const merchantOrder = read('src/app/merchant/order\/\[id\]\.tsx');
-  assert.match(merchantOrder, /mine\.data\?\.merchant\?\.prepMinutes/);
+  assert.match(merchantOrder, /const savedPrep = mine\.data\?\.merchant\?\.prepMinutes;/);
+  assert.match(merchantOrder, /min=\{1\} max=\{180\} step=\{5\}/, 'order accept stepper preserves full server range 1..180');
+  assert.match(merchantOrder, /prepChoice !== null \? \{ prepMinutes: prepChoice \} : savedPrep !== undefined \? \{ prepMinutes: savedPrep \} : \{\}/,
+    'accept omits prepMinutes while /merchant is still loading so the server uses saved prep_minutes');
 
   const shopIndex = read('src/app/shop/index.tsx');
   assert.match(shopIndex, /filterMerchants\(allMerchants \?\? \[\], category, query\)/);
 
   const shopStore = read('src/app/shop\/\[id\]\.tsx');
+  assert.match(shopStore, /filterState\.forId === id \? filterState\.query : ''/, 'store search resets when route id changes');
+  assert.match(shopStore, /filterState\.forId === id \? filterState\.section : ''/, 'store section filter resets when route id changes');
   assert.match(shopStore, /filterCatalogueItems\(data\?\.items \?\? \[\], query, 'all', activeSection\)/);
   assert.match(shopStore, /label=\{c\.merchantSection\}/);
 });

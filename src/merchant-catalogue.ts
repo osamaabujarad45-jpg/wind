@@ -7,7 +7,7 @@ export const HOURS_PRESETS: readonly { id: string; open: string; close: string; 
   { id: 'morning', open: '08:00', close: '22:00' },
   { id: 'day', open: '09:00', close: '23:00' },
   { id: 'late', open: '10:00', close: '00:00' },
-  { id: '24h', open: '00:00', close: '23:59', allDay: true },
+  { id: '24h', open: '00:00', close: '24:00', allDay: true },
 ];
 
 const STARTER_SECTIONS: Record<ShopCategory, { ar: readonly string[]; en: readonly string[] }> = {

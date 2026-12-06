@@ -127,7 +127,7 @@ export function MerchantPrep({ merchant, reload }: MerchantSettingsProps) {
 
 function PrepEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: boolean; onSaved: (done: boolean) => void }) {
   const { c, err } = useCopy();
-  const [minutes, setMinutes] = useState(() => Math.min(120, Math.max(5, Math.round((merchant.prepMinutes || 20) / 5) * 5)));
+  const [minutes, setMinutes] = useState(() => Math.min(180, Math.max(1, Math.round(merchant.prepMinutes || 20))));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const dirty = minutes !== merchant.prepMinutes;
@@ -145,7 +145,7 @@ function PrepEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: b
   return <View style={{ marginBottom: 24 }}>
     <Section title={c.merchantPrepMinutes} />
     <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-      <Stepper value={minutes} min={5} max={120} step={5} label={c.merchantPrepMinutes} onChange={v => { setMinutes(v); if (saved) onSaved(false); }} />
+      <Stepper value={minutes} min={1} max={180} step={5} label={c.merchantPrepMinutes} onChange={v => { setMinutes(v); if (saved) onSaved(false); }} />
       <Button title={c.save} size="sm" variant="outline" loading={busy} disabled={!dirty || busy} onPress={save} />
     </Row>
     {saved && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 6 }}>{c.saved}</Txt></View>}
