@@ -305,7 +305,9 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     const kept = webReceipt.current;
     let diagnosticReceipt: TrackingReceipt | null = kept?.actor === actor && kept.orderId === orderId ? kept.receipt : null;
     const monotonic = () => globalThis.performance?.now?.() ?? Date.now();
+    let current: Exclude<Tracking, 'idle'> = 'starting'; // the last state shown, so an answered send can refresh the diagnostics alone
     const setState = (value: Exclude<Tracking, 'idle'>, session = apiSessionRevision()) => {
+      current = value;
       if (diagnosticReceipt) webReceipt.current = { actor, orderId, receipt: diagnosticReceipt };
       if (!stopped && actorRef.current === actor && apiSessionRevision() === session) {
         const nextDiagnostics = driverLocationDiagnostics(diagnosticReceipt, value !== 'off', null, 'web');
@@ -343,8 +345,8 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
           clock.accepted(timestamp, monotonic());
           diagnosticReceipt.fixAt = timestamp;
           setState('sharing', session);
-        } // a refused or late fix leaves the state as it was, as on native; the card still shows the acknowledgement time
-        else if (diagnosticReceipt) webReceipt.current = { actor, orderId, receipt: diagnosticReceipt };
+        } // a refused or late fix leaves the state as it was, as on native; the diagnostics drop a failed send and show the acknowledgement
+        else setState(current, session);
       } catch {
         queued = null; // do not replay a location after a network failure
         // Say the send failed, as the native receipt does (K18); the next answered send writes a receipt without it.
