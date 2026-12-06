@@ -137,7 +137,7 @@ export default function Dashboard() {
 }
 
 // Real <a href> on web (Ctrl/Cmd-click, middle-click, copy link), Pressable on native so iOS Fabric never splits
-// `<Text role="link">` into a second VoiceOver stop carrying raw bidi marks.
+// an inline link text node into a second VoiceOver stop carrying raw bidi marks.
 function ReviewLink({ href, label, children }: { href: `/order/${number}`; label: string; children: React.ReactNode }) {
   const styles = useStyles();
   const { align } = useCopy();
