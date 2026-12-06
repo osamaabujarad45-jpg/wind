@@ -331,9 +331,9 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   const still = useReducedMotion(); // reduced motion: the scale press only, no lean in depth
   const lean = tilt && !still;
   const lang = Platform.OS === 'web' && accessibilityLanguage ? { lang: accessibilityLanguage } : {}; // react-native-web forwards `lang`
-  return <Pressable style={containerStyle} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} hitSlop={hitSlop}
+  return <Pressable style={[Platform.OS === 'web' && ({ outlineStyle: 'none' } as unknown as ViewStyle), containerStyle]} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} hitSlop={hitSlop}
     accessibilityHint={accessibilityHint} accessibilityLanguage={accessibilityLanguage} {...lang}
-    aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
+    aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => { setPressed(true); if (!keyboardFocus) setRing(false); }} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
     onFocus={() => setRing(Platform.OS === 'web' && keyboardFocus)} onBlur={() => setRing(false)}>
     <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), ring && focusRing(palette), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
   </Pressable>;
@@ -705,8 +705,7 @@ export function Stat({ label, value, tone = 'card', index = 0, detail }: { label
   </Appear>;
 }
 
-/** The first load in flight; once it has failed, a retry instead of a spinner that never ends (the screen's ErrorText says why). */
-/** A failed load says why and offers the way out together: pass the error and the retry. */
+/** The first load in flight; once it has failed, a retry instead of a spinner that never ends. A failed load says why and offers the way out together: pass the error and the retry. */
 export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?: () => void; error?: unknown }) {
   const { palette } = useTheme();
   const { c, err } = useCopy();

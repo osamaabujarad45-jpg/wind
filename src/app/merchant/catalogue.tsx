@@ -49,7 +49,7 @@ export default function MerchantCatalogue() {
         </Row>
         {/* The state, as a switch: a button labelled "Out of stock" on an item in stock read as the item's state (design review 17 Nov). */}
         <Row gap={8} style={{ minHeight: 44 }}>
-          <Switch value={i.available} onValueChange={() => { void once(() => toggle(i)); }} disabled={busy === i.id} hitSlop={8}
+          <Switch value={i.available} onValueChange={() => { void once(() => toggle(i)); }} disabled={busy !== null} hitSlop={8}
             accessibilityLabel={fill(c.merchantStockOf, { item: language === 'ar' ? i.nameAr : i.nameEn })} accessibilityState={{ busy: busy === i.id }}
             trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}
             // react-native-web ignores thumbColor while the switch is on and paints its own teal
