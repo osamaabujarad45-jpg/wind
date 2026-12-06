@@ -219,5 +219,6 @@ assert.match(read('../src/driver-work.tsx'), /if \(!denied && denials === at && 
 assert.match(read('../src/driver-work.tsx'), /denied = true; queued = null; clearTimeout\(wait\); wait = undefined;/, 'a denial drops the fix waiting to send');
 assert.match(read('../src/driver-work.tsx'), /if \(stopped \|\| \(denied && !fresh\) \|\|[^\n]*\n\s*if \(fresh\) denied = false;/, 'only a valid fix from the browser lifts a denial');
 assert.match(read('../src/driver-work.tsx'), /getCurrentPosition\(position => \{ if \(denials === at\) fix\(position\); \}, fail, options\)/, 'a heartbeat begun before a denial cannot lift it');
+assert.match(read('../src/driver-work.tsx'), /if \(error\.code !== 1\) return;\n\s*denials\+\+;/, 'every denial counts, even a repeat while already denied');
 assert.match(read('../src/driver-work.tsx'), /kept\.session === opened \? kept\.receipt : null/, 'a new sign-in starts without the old receipt');
 console.log('post-review UI regressions passed');

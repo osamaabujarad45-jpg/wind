@@ -369,7 +369,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     // Timeouts and lost signal keep the last state; the heartbeat retries. Only a denial turns sharing off.
     const fail = (error: GeolocationPositionError) => {
       if (error.code !== 1) return;
-      if (!denied) denials++;
+      denials++; // every denial, even a repeat: a heartbeat begun before it must not lift it
       denied = true; queued = null; clearTimeout(wait); wait = undefined; // nothing waiting may send after a denial
       setState('off');
     };
