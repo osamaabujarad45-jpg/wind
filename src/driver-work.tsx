@@ -60,7 +60,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const permission = permissionResult?.actor === actor && permissionResult.revision === lifecycle.revision ? permissionResult.value : null;
   const servicesGeneration = useRef(0);
   const [servicesResult, setServicesResult] = useState<{ actor: number; revision: number; enabled: boolean }>();
-  const webReceipt = useRef<{ actor: number; orderId: number; receipt: TrackingReceipt } | null>(null);
+  const webReceipt = useRef<{ actor: number; orderId: number; session: number; receipt: TrackingReceipt } | null>(null);
   const [trackingResult, setTrackingResult] = useState<{ actor: number; orderId: number; value: Exclude<Tracking, 'idle'>;
     diagnostics?: DriverLocationDiagnostics; revision?: number; session?: number }>();
   const [presenceResult,setPresenceResult]=useState<{actor:number|null;revision:number;state:PresenceState|'permission_denied'}>();
@@ -302,21 +302,24 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     let wait: ReturnType<typeof setTimeout> | undefined;
     const clock = createLocationWebClock();
     // The last accepted fix and acknowledgement outlive a foreground toggle, as the native stored receipt does.
-    const kept = webReceipt.current;
-    let diagnosticReceipt: TrackingReceipt | null = kept?.actor === actor && kept.orderId === orderId ? kept.receipt : null;
+    // Scoped to the signed-in session: a new sign-in on the same job starts without the old one's failed send.
+    const kept = webReceipt.current, opened = apiSessionRevision();
+    let diagnosticReceipt: TrackingReceipt | null = kept?.actor === actor && kept.orderId === orderId && kept.session === opened ? kept.receipt : null;
     const monotonic = () => globalThis.performance?.now?.() ?? Date.now();
     let current: Exclude<Tracking, 'idle'> = 'starting'; // the last state shown, so an answered send can refresh the diagnostics alone
+    let denied = false; // a denial holds "off" over sends still in flight; the next fix from the browser lifts it
+    // A send that settles after this effect stopped, or for another driver or session, must not touch the receipt or the state.
+    const live = (session: number) => !stopped && actorRef.current === actor && apiSessionRevision() === session;
     const setState = (value: Exclude<Tracking, 'idle'>, session = apiSessionRevision()) => {
+      if (!live(session)) return;
       current = value;
-      if (diagnosticReceipt) webReceipt.current = { actor, orderId, receipt: diagnosticReceipt };
-      if (!stopped && actorRef.current === actor && apiSessionRevision() === session) {
-        const nextDiagnostics = driverLocationDiagnostics(diagnosticReceipt, value !== 'off', null, 'web');
-        setTrackingResult(previous =>
-          previous?.actor === actor && previous.orderId === orderId && previous.value === value
-            && previous.revision === lifecycle.revision && previous.session === session
-            && sameDiagnostics(previous.diagnostics, nextDiagnostics)
-            ? previous : { actor, orderId, value, diagnostics: nextDiagnostics, revision: lifecycle.revision, session });
-      }
+      if (diagnosticReceipt) webReceipt.current = { actor, orderId, session, receipt: diagnosticReceipt };
+      const nextDiagnostics = driverLocationDiagnostics(diagnosticReceipt, value !== 'off', null, 'web');
+      setTrackingResult(previous =>
+        previous?.actor === actor && previous.orderId === orderId && previous.value === value
+          && previous.revision === lifecycle.revision && previous.session === session
+          && sameDiagnostics(previous.diagnostics, nextDiagnostics)
+          ? previous : { actor, orderId, value, diagnostics: nextDiagnostics, revision: lifecycle.revision, session });
     };
     // Keep only the latest fresh callback while a request or cadence window is active.
     const later = () => { if (!wait && queued && !stopped) wait = setTimeout(flush, Math.max(0, Math.max(MIN_GAP, locationCadence(queued.coords.speed,queued.coords.accuracy)) - clock.sinceAttempt(monotonic()))); };
@@ -338,10 +341,11 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
         const receipt = await api<{ accepted?: boolean }>('/location', { latitude, longitude, age: Math.max(0, Date.now() - timestamp),
           ...(heading != null && { heading }),
           ...(accuracy != null && accuracy >= 0 && accuracy <= 5000 && { accuracy }) });
+        if (!live(session)) return;
         const receivedAt = Date.now();
         diagnosticReceipt = { id: '', lastSentAt: 0, fixAt: diagnosticReceipt?.fixAt ?? 0, acknowledgedAt: receivedAt };
         if (clock.observe(receivedAt)) queued = null;
-        if (!stopped && receipt.accepted !== false && timestamp <= receivedAt + 5_000 && receivedAt - timestamp <= 30_000) {
+        if (!denied && receipt.accepted !== false && timestamp <= receivedAt + 5_000 && receivedAt - timestamp <= 30_000) {
           clock.accepted(timestamp, monotonic());
           diagnosticReceipt.fixAt = timestamp;
           setState('sharing', session);
@@ -349,9 +353,10 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
         else setState(current, session);
       } catch {
         queued = null; // do not replay a location after a network failure
+        if (!live(session)) return;
         // Say the send failed, as the native receipt does (K18); the next answered send writes a receipt without it.
         diagnosticReceipt = { ...(diagnosticReceipt ?? { id: '', lastSentAt: 0, fixAt: 0 }), failed: true };
-        setState('starting', session);
+        setState(denied ? current : 'starting', session);
         void reload();
       } finally {
         publishing = false;
@@ -359,13 +364,14 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       }
     };
     // Timeouts and lost signal keep the last state; the heartbeat retries. Only a denial turns sharing off.
-    const fail = (error: GeolocationPositionError) => { if (error.code === 1) setState('off'); };
+    const fail = (error: GeolocationPositionError) => { if (error.code === 1) { denied = true; setState('off'); } };
+    const fix = (position: GeolocationPosition) => { denied = false; void publish(position); };
     const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 };
     setState('starting');
-    const watch = geolocation.watchPosition(position => { void publish(position); }, fail, options);
+    const watch = geolocation.watchPosition(fix, fail, options);
     // Watches can stay silent at a stop. Obtain a new fix rather than re-stamping an old one.
     const heartbeat = setInterval(() => {
-      if (clock.sincePublished(monotonic()) >= 15_000) geolocation.getCurrentPosition(position => { void publish(position); }, fail, options);
+      if (clock.sincePublished(monotonic()) >= 15_000) geolocation.getCurrentPosition(fix, fail, options);
     }, 15_000);
     return () => { stopped = true; clearInterval(heartbeat); clearTimeout(wait); geolocation.clearWatch(watch); };
   }, [actor, foreground, order?.id, permission?.granted, reload, servicesEnabled, lifecycle.revision]);

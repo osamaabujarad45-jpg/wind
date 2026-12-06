@@ -7,7 +7,7 @@ export type DriverLocationDiagnostics = {
   registration: 'registered' | 'unregistered' | 'unknown' | 'not_applicable';
   foregroundService: 'unknown' | 'not_applicable';
   nextRetry: 'fresh_fix' | 'none' | 'unknown';
-  /** The last upload attempt failed (no answer or a non-2xx); the next accepted fix clears it (K18). */
+  /** The last upload attempt failed (no answer or a non-2xx); the next answered send (2xx, accepted or not) clears it (K18). */
   lastSendFailed: boolean;
 };
 
