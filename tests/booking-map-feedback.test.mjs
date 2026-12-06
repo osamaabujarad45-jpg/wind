@@ -194,7 +194,14 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.match(book, /const pinFloat = Math\.round\(PIN_FLOAT \+ PIN_FLOAT_GROWTH \* \(pinScale - 1\)\) \+ safe\.bottom;/, 'one fixed bottom clearance from text scale and safe area');
   assert.match(book, /\? \{ top: pinTopHeight, bottom: pinFloat \}/, 'the pin step map inset uses the fixed floating clearance and nothing else');
   const pinSection = book.slice(book.indexOf("{step === 'pin' && <>"), book.indexOf("{step === 'trip' && <MapSheet"));
+  const topPill = pinSection.slice(pinSection.indexOf('styles.pinTopCard'), pinSection.indexOf('</SafeAreaView>', pinSection.indexOf('styles.pinTopCard')));
+  const locateStack = pinSection.slice(pinSection.indexOf('styles.locate'), pinSection.indexOf('{!!locationError'));
   assert.match(pinSection, /styles\.pinTopCard/, 'resolved address and search float in a compact top pill');
+  assert.match(topPill, /height: Math\.round\(PIN_ADDRESS \* pinScale\)/, 'top address scroll slot keeps one fixed height across all states');
+  assert.doesNotMatch(topPill, /pinPhone|pinWebsite/, 'phone and website buttons stay out of the top pill so the address keeps full width at 320dp');
+  assert.match(locateStack, /pinPhone[\s\S]*?pinWebsite/, 'phone and website buttons sit in the floating end-corner control stack');
+  assert.equal((pinSection.match(/c\.pinUnavailable/g) ?? []).length, 1, 'map-failed message is shown once, not duplicated in top and bottom');
+  assert.match(topPill, /\{!mapFailed && <IconButton compact icon="search"/, 'top Search icon hides on map failure so Search appears once');
   assert.match(pinSection, /styles\.pinAction, pinMoving && styles\.pinHidden/, 'bottom Confirm pill floats directly over the map and recedes while dragging');
   assert.doesNotMatch(pinSection, /keyboardInset|<Field|pinTools|borderTopLeftRadius/, 'no opaque bottom sheet, field, keyboard lift or growing tools box on the pin step');
   assert.match(pinSection, /numberOfLines=\{1\}>\{isolate\(pinNote/, 'the address is one line');

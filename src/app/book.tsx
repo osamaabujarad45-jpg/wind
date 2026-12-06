@@ -793,11 +793,11 @@ function BookForm() {
           <IconButton compact icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => { locationRequest.current?.abort(); setLocating(false); setStep(routeChosen ? 'trip' : 'search'); }} />
           <View style={[styles.pinTopCard, shadow, { flexDirection: row }]}>
             <View style={pinFor === 'pickup' ? styles.pinSwatchPickup : styles.pinSwatchDropoff} />
-            <ScrollView style={{ flex: 1, maxHeight: Math.round(PIN_ADDRESS * pinScale * 1.4) }} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ flex: 1, height: Math.round(PIN_ADDRESS * pinScale) }} keyboardShouldPersistTaps="handled">
               <View accessible accessibilityLiveRegion="polite" style={[styles.pinAddress, { minHeight: Math.round(PIN_ADDRESS * pinScale) }]}
-                accessibilityLabel={mapFailed ? c.pinUnavailable : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
+                accessibilityLabel={mapFailed ? (pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle) : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
                   : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. ')}>
-                {mapFailed ? <Txt variant="caption" numberOfLines={2}>{c.pinUnavailable}</Txt>
+                {mapFailed ? <Txt variant="label" header numberOfLines={1}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
                   : locating || pinMoving || !mapReady ? <>
                     <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
                     <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: 8, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
@@ -809,15 +809,15 @@ function BookForm() {
                   </>}
               </View>
             </ScrollView>
-            {/* The mapped place's phone and site, as on its search row: the pin is often how a place is found. */}
-            {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact tone="muted" label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
-            {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
-            <IconButton compact icon="search" tone="muted" label={c.searchLabel} onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
+            {!mapFailed && <IconButton compact icon="search" tone="muted" label={c.searchLabel} onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />}
           </View>
         </View>
       </SafeAreaView>
       <View pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
         style={[styles.locate, rtl ? { left: 10 } : { right: 10 }, { bottom: pinFloat + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
+        {/* The mapped place's phone and site live in the end-corner stack so the address keeps full width even at 320dp. */}
+        {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
+        {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
         <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
         <IconButton compact icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 18} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(18, Math.floor(z) + 1)); }} />
         <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, Math.ceil(z) - 1)); }} />

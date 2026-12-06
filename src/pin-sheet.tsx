@@ -121,9 +121,9 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
         <View pointerEvents="box-none" style={[styles.topRow, { flexDirection: row }]}>
           <IconButton compact icon="close" label={c.cancel} onPress={onClose} />
           <View style={[styles.topCard, shadow]}>
-            <ScrollView style={{ flexGrow: 0, flexShrink: 1, maxHeight: Math.round(PIN_SHEET_ADDRESS * scale * 1.4) }} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ flexGrow: 0, flexShrink: 1, height: Math.round(PIN_SHEET_ADDRESS * scale) }} keyboardShouldPersistTaps="handled">
               <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: Math.round(PIN_SHEET_ADDRESS * scale) }]}
-                accessibilityLabel={failed ? unavailable ?? c.pinSheetUnavailable : busy ? c.pin_wait : [label?.name || title, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. ')}>
+                accessibilityLabel={failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. ')}>
                 {failed ? <Txt variant="caption" numberOfLines={2}>{unavailable ?? c.pinSheetUnavailable}</Txt>
                   : busy ? <>
                     <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
@@ -131,7 +131,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
                   </>
                   : <>
                     <Txt variant="label" header numberOfLines={1}>{label?.name ? isolate(label.name) : title}</Txt>
-                    <Txt variant="caption" numberOfLines={1}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
+                    <Txt variant="caption" numberOfLines={label?.name ? 1 : 2}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
                   </>}
               </View>
             </ScrollView>

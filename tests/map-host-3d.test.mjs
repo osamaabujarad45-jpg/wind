@@ -486,12 +486,12 @@ function hostHarness() {
   assert.deepEqual(plain(math.pinFrame({ top: 80, bottom: 240 })), { position: 'absolute', top: 0, bottom: 160, left: 0, right: 0 });
   assert.deepEqual(plain(math.pinFrame({ top: 60, bottom: 0, left: 340 })), { position: 'absolute', top: 60, bottom: 0, left: 340, right: 0 }, 'a side panel shifts it sideways');
   const sheet = read('../src/pin-sheet.tsx');
-  assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1, maxHeight: Math\.round\(PIN_SHEET_ADDRESS \* scale \* 1\.4\) \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>[\s\S]*?\{!failed && <View[\s\S]*?<Button title=\{c\.confirmPin\}/,
-    'the address scrolls in the floating top pill while Confirm floats at the bottom');
+  assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1, height: Math\.round\(PIN_SHEET_ADDRESS \* scale\) \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>[\s\S]*?\{!failed && <View[\s\S]*?<Button title=\{c\.confirmPin\}/,
+    'the address scrolls in a fixed-height floating top pill while Confirm floats at the bottom');
   assert.match(sheet, /bottom: pinFloat \+ \(rtl \? 12 : 44\)/, 'English controls clear MapLibre’s bottom-right attribution');
   assert.match(sheet, /flexDirection: short \? row : 'column'/, 'a sideways phone lays the controls in one row');
   assert.match(sheet, /\{zoomable && <IconButton compact icon="add"[\s\S]*\{zoomable && <IconButton compact icon="remove"/);
-  assert.match(sheet, /\[label\?\.name \|\| title, detail \|\| hint \|\| c\.pinSheetHint, spoken\]/, 'MAP.md §3: the pin’s coordinates are spoken');
+  assert.match(sheet, /\[title, label\?\.name, detail \|\| hint \|\| c\.pinSheetHint, spoken\]/, 'MAP.md §3: the pin’s title and coordinates are spoken');
   assert.match(read('../src/route-map.native.tsx'), /export const usePinZoom = \(\) => false;/, 'iOS (Apple or Google) has no zoom buttons');
   for (const file of ['route-map.tsx', 'route-map.android.tsx']) assert.match(read(`../src/${file}`), /usePinZoom = \(\) => useMapRenderer\('(web|android)'\) === 'maplibre'/);
   for (const file of ['route-map.native.tsx', 'google-map.native.tsx', 'google-map.web.tsx']) assert.match(read(`../src/${file}`), /<View style=\{pinFrame\(insets\)\}>/, `${file} centres its pin above the panel`);
