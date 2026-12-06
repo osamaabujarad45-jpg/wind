@@ -168,7 +168,7 @@ for (const [name, source] of [['welcome', welcome], ['auth', auth]])
   assert.match(source, /<Press accessibilityLabel=\{c\.languageSwitch\} accessibilityLanguage=\{language === 'ar' \? 'en' : 'ar'\}/, `${name} language switch`);
 assert.ok(!arabic.test(copy.ar.languageSwitch) && copy.ar.languageSwitch.includes(copy.ar.language), 'Arabic screen: the switch speaks English ("Language: English")');
 assert.ok(arabic.test(copy.en.languageSwitch) && copy.en.languageSwitch.includes(copy.en.language), 'English screen: the switch speaks Arabic');
-assert.match(ui, /accessibilityHint=\{accessibilityHint\} accessibilityLanguage=\{accessibilityLanguage\} \{\.\.\.lang\}/, 'Press forwards the hint and language');
+assert.match(ui, /accessibilityHint=\{aloud\(accessibilityHint\)\} accessibilityLanguage=\{accessibilityLanguage\} \{\.\.\.lang\}/, 'Press forwards the hint and language');
 assert.match(ui, /Platform\.OS === 'web' && accessibilityLanguage \? \{ lang: accessibilityLanguage \}/, 'the web gets a lang attribute');
 
 // 13. Profile: the saved name is announced; the waiting Continue says what to do. Help: links that fail say so.

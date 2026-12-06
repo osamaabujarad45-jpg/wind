@@ -114,7 +114,7 @@ const unspoken = source => {
   for (const m of source.matchAll(/<([\w.]+)\b/g)) {
     if (declared.has(m[1]) || !/^[A-Z]/.test(m[1])) continue;
     for (let i = m.index + m[0].length; i < source.length && source[i] !== '>' && !(source[i] === '/' && source[i + 1] === '>');) {
-      const a = /^(?:accessibilityLabel|aria-label)=(\{|")/.exec(source.slice(i, i + 40));
+      const a = /^(?:accessibilityLabel|accessibilityHint|aria-label)=(\{|")/.exec(source.slice(i, i + 40));
       if (a && a[1] === '{') {
         const open = i + a[0].length - 1, end = close(source, open), said = source.slice(open + 1, end).trim();
         if (!copyKey.test(said) && !throughAloud(said)) found.push(i);
@@ -146,6 +146,7 @@ for (const caught of [
   '<View accessibilityLabel={tripTitle(order, language, rtl)} />',
   '<Text accessibilityLabel={`${c.call} ${isolate(name)}`} />',
   '<Animated.View aria-label={route} />',
+  '<TextInput accessibilityHint={error || hint} />',
   '<Pressable accessibilityLabel={aloud(a) + b} />',
   'AccessibilityInfo.announceForAccessibility(`${name}: ${shown}`);',
   'AccessibilityInfo.announceForAccessibilityWithOptions(next.text, { queue: false });',
