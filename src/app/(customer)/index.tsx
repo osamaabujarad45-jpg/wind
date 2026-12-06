@@ -209,6 +209,9 @@ export default function Home() {
         {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
           <Txt variant="label" style={{ color: palette.olive }}>{moreLabel}</Txt>
         </Press>}
+        {!!error && !open && <Press accessibilityRole="button" onPress={() => { void reload(); }} style={styles.more}>
+          <Row gap={8}><Ionicons name="refresh-outline" size={iconSize.sm} color={palette.warn} /><Txt variant="caption" style={{ flex: 1, color: palette.warn }}>{c.updatesPaused}</Txt></Row>
+        </Press>}
         {!open && renderPlaces(0, peekPlaces)}
       </View>}>
       <VerifyEmailNudge />

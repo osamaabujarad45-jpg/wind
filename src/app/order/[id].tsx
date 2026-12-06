@@ -1188,7 +1188,9 @@ function RateCustomer({ order, onRate }: { order: Order; onRate: (n: number) => 
 
 function IconStar({ n, label, on, disabled, onPress }: { n: number; label: string; on: boolean; disabled: boolean; onPress: () => void }) {
   const { palette } = useTheme();
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${n}/5`} disabled={disabled} aria-disabled={disabled} onPress={onPress} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+  const { c } = useCopy();
+  // A rating is sent once and cannot be changed: ask before it goes.
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${n}/5`} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.yes, c.no, false)} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
     <Ionicons name={on ? 'star' : 'star-outline'} size={28} color={palette.forest} /> {/* a rating, not an attention state */}
   </Pressable>;
 }

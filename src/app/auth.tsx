@@ -18,7 +18,7 @@ import { face } from '../theme';
 export default function Auth() {
   const { palette } = useTheme();
   const { signIn, language, setLanguage } = useSession();
-  const { c, err } = useCopy();
+  const { c, err, rtl } = useCopy();
   const [mode, setMode] = useState<'in' | 'up' | 'reset' | 'phone'>('in');
   // Forgot password by email (server has email): ask for a code, then code + new password.
   const [emailReset, setEmailReset] = useState(false);
@@ -122,6 +122,7 @@ export default function Auth() {
     : role === 'driver' && vehicle !== 'bicycle' && plate.trim().length < 2 ? 'invalid_plate' : password.length < 12 || password.length > 100 ? 'weak_password' : !consent ? 'consent_required' : null;
   async function submit() {
     if (busy) return;
+    setNotice('');
     if (mode === 'reset') return reset();
     if (mode === 'in' && (!phone.trim() || !password)) return setError(err('invalid_input'));
     if (mode === 'up') {
@@ -227,7 +228,7 @@ export default function Auth() {
     : authBlocked || mode === 'up' && registration === 'closed' ? supportButton : undefined;
   return renderScreen(<>
     <Choices tabs="underline" label={c.authMode} items={[{ key: 'in', label: c.signIn }, { key: 'up', label: c.signUp }]} value={mode}
-      onChange={next => { setMode(next); setError(''); }} />
+      onChange={next => { setMode(next); setError(''); setNotice(''); }} />
     <View style={{ height: 10 }} />
     {mode === 'up' && registration === null ? <Loading />
     : mode === 'up' && registration === 'failed' ? <ErrorText>{c.err_registration_check}</ErrorText>
@@ -259,12 +260,12 @@ export default function Auth() {
       </Appear>}
       <View style={{ height: 8 }} />
       <Check checked={consent} onChange={setConsent} label={c.consent} disabled={busy} />
-      <Row gap={16} style={{ paddingStart: 32, flexWrap: 'wrap', marginBottom: 8 }}>
+      <Row gap={16} style={{ ...(rtl ? { paddingRight: 32 } : { paddingLeft: 32 }), flexWrap: 'wrap', marginBottom: 8 }}>
         <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => Linking.openURL(privacyUrl(language))}><Txt variant="caption" style={{ color: palette.olive }}>{c.privacy}</Txt></Press>
         <Press accessibilityRole="link" accessibilityLabel={c.terms} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => Linking.openURL(TERMS_URL)}><Txt variant="caption" style={{ color: palette.olive }}>{c.terms}</Txt></Press>
       </Row>
     </Appear>}
-    {mode === 'in' && !!notice && <Txt variant="caption" center style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 8 }}>{notice}</Txt>}
+    {mode === 'in' && !!notice && <View accessibilityLiveRegion="polite"><Txt variant="caption" center style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 8 }}>{notice}</Txt></View>}
     <ErrorText>{error}</ErrorText>
     {submitButton}
     {entraConfigured && <Button title={entraPrepareFailed ? c.entraRetry : c.entraSignIn} variant="ghost"

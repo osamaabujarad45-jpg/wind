@@ -604,7 +604,7 @@ function BookForm() {
       dropoffNote: dropoffNote.trim() ? undefined : c.fieldRequired,
       detail: service === 'ride' || detail.trim() ? undefined : c.fieldRequired,
       contact: isValidPhone(contact) ? undefined : err('invalid_phone'),
-      recipientPhone: service === 'ride' || !recipientPhone.trim() || isValidPhone(recipientPhone) ? undefined : err('invalid_phone'),
+      recipientPhone: service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? err('invalid_phone') : undefined,
       goods: service === 'ride' || pending || goodsOk ? undefined : c.prohibitedNeeded, // a pending replay was confirmed when it was first sent
     };
     if (Object.values(problems).some(Boolean)) {
@@ -743,7 +743,7 @@ function BookForm() {
       : !dropoffNote.trim() ? { section: 'dropoff', label: word('dropoffNote'), reason: c.fieldRequired }
       : service !== 'ride' && !detail.trim() ? { section: 'detail', label: c[`${service}Detail`], reason: c.fieldRequired }
       : service !== 'ride' && !goodsOk ? { section: 'goods', label: c.prohibitedTitle, reason: c.prohibitedNeeded }
-      : service !== 'ride' && !!recipientPhone.trim() && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
+      : service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
       : !isValidPhone(contact) ? { section: 'contact', label: c.contact, reason: err('invalid_phone') }
       : null;
   const requestTitle = askCaptainOffline ? c.bookAndGoOffline : scheduledFor !== null ? c.scheduleRequest : c.request;
@@ -1142,7 +1142,7 @@ const useStyles = themedStyles((palette, { sheetShadow }) => StyleSheet.create({
   pinAddress: { flex: 1, justifyContent: 'center' },
   pinNotice: { position: 'absolute', left: 10, right: 10 },
   pinCoach: { position: 'absolute', alignItems: 'center' },
-  pinNoticeCard: { alignItems: 'center', gap: 10, backgroundColor: palette.card, borderRadius: 16, paddingStart: 14, paddingEnd: 6, paddingVertical: 6, minHeight: 48 },
+  pinNoticeCard: { alignItems: 'center', gap: 10, backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 6, minHeight: 48 },
   skeleton: { borderRadius: 6, backgroundColor: palette.hair },
   pinFooter: { alignItems: 'center', gap: 4, borderTopWidth: 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: 4 },
   pinPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: palette.paper, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6, borderTopLeftRadius: 20, borderTopRightRadius: 20,
