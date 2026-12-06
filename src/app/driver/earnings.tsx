@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api, useApi } from '../../api';
 import { type CashBalance, cashLines } from '../../cash-lines';
 import { CaptainDisclosure } from '../../captain-disclosure';
-import { cashMeter, ltr } from '../../model';
+import { cashMeter, isolate, ltr } from '../../model';
 import { useOnce } from '../../use-once';
 import { PlanCard, useFormat } from '../../parts';
 import { BoundedFooter, Button, confirm, ErrorText, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
@@ -122,7 +122,7 @@ export default function Earnings() {
           {entriesOpen && balance.entries.slice(0, shown).map(entry => {
             const note = entry.source === 'trip_pay' ? c.tripPayEntry
               : entry.source === 'pickup_pay' ? c.pickupTripPayEntry
-              : entry.source === 'payout' ? c.officePayoutEntry : entry.note;
+              : entry.source === 'payout' ? c.officePayoutEntry : entry.note && isolate(entry.note); // staff-written: keep its own direction
             return <LedgerLine key={entry.id} label={[c[`entry_${entry.kind}`], reference(entry)].filter(Boolean).join(' · ')}
               detail={note ? `${time(entry.createdAt)} · ${note}` : time(entry.createdAt)}
               amount={money((entry.kind === 'remittance' ? -entry.amountCents : entry.amountCents) / 100)}

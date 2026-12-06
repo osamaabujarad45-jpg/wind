@@ -61,12 +61,12 @@ export function MapProviderBoundary({ platform, route, pin, google: Google, base
   return <View style={[props?.fill ? StyleSheet.absoluteFill : { height: props?.height ?? 220, width: '100%' }, { backgroundColor: palette.mapWash }]}>
     {route && <RoutePreview {...route} onRetry={column ? () => retryMapProviders(choice.key) : undefined} />}
     {!column && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-      <Pressable accessibilityRole="button" onPress={() => retryMapProviders(choice.key)}
+      <Pressable accessibilityRole="button" accessibilityLabel={c.retry} onPress={() => retryMapProviders(choice.key)}
         style={{ minHeight: 48, minWidth: 48, padding: 12, backgroundColor: palette.card, borderRadius: 12, transform: [
           { translateX: ((props?.insets?.left ?? 0) - (props?.insets?.right ?? 0)) / 2 },
           { translateY: ((props?.insets?.top ?? 0) - (props?.insets?.bottom ?? 0)) / 2 },
         ] }}>
-        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text>
+        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium, color: palette.ink }}>{c.retry}</Text>
       </Pressable>
     </View>}
   </View>;

@@ -341,11 +341,11 @@ export default function RouteMap(props: RouteMapProps) {
       accessibilityLabel={`${c.routeOnMap}: ${fill(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} />
     {failed && <View style={[StyleSheet.absoluteFill, styles.failure]}>
       <View style={StyleSheet.absoluteFill}><RoutePreview {...props} onRetry={props.fill ? retry : undefined} /></View>
-      {!props.fill && <Pressable onPress={retry} accessibilityRole="button" style={[styles.retry, { transform: [
+      {!props.fill && <Pressable onPress={retry} accessibilityRole="button" accessibilityLabel={c.retry} style={[styles.retry, { transform: [
         { translateX: ((props.insets?.left ?? 0) - (props.insets?.right ?? 0)) / 2 },
         { translateY: ((props.insets?.top ?? 0) - (props.insets?.bottom ?? 0)) / 2 },
       ] }]}>
-        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text>
+        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium, color: palette.ink }}>{c.retry}</Text>
       </Pressable>}
     </View>}
     {ready && !failed && moved && <Pressable onPress={recenter} accessibilityRole="button" accessibilityLabel={c.recenter}
@@ -425,8 +425,8 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
       </View>
     </View>
     {failed && <View style={[StyleSheet.absoluteFill, styles.failure]}>
-      <Pressable onPress={() => { setReady(false); setFailed(false); setAttempt(n => n + 1); }} accessibilityRole="button" style={styles.retry}>
-        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text>
+      <Pressable onPress={() => { setReady(false); setFailed(false); setAttempt(n => n + 1); }} accessibilityRole="button" accessibilityLabel={c.retry} style={styles.retry}>
+        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium, color: palette.ink }}>{c.retry}</Text>
       </Pressable>
     </View>}
   </View>;

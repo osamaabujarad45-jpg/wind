@@ -142,7 +142,7 @@ export default function Users() {
             {identity?.id === user.id && identity.confirmedAt
               ? <Txt variant="title" style={{ color: palette.olive, marginTop: 6 }}>{fill(c.identityConfirmed, { time: time(identity.confirmedAt) })}</Txt>
               : <>
-                <Txt variant="caption" style={{ marginVertical: 6 }}>{fill(c.identityBody, { email: user.email })}</Txt>
+                <Txt variant="caption" style={{ marginVertical: 6 }}>{fill(c.identityBody, { email: user.email ? ltr(user.email) : '' })}</Txt>
                 {identity?.id === user.id && <Field label={c.emailCodeLabel} value={identity.code} keyboardType="number-pad" maxLength={6} disabled={busy !== null}
                   onChangeText={code => setIdentity({ id: user.id, code: codeInput(code) })} />}
                 <Button title={identity?.id === user.id ? c.identityCheck : c.identitySend} icon={identity?.id === user.id ? 'shield-checkmark-outline' : 'mail-outline'} variant="soft"
@@ -152,14 +152,14 @@ export default function Users() {
           {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ gap: 8 }}>
             {/* only drivers wait on approval (server needActive); on a customer it was the loudest button doing nothing */}
             {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${isolate(user.name)}`}
-              onPress={() => confirm(fill(c.approvalConfirm, { name: user.name }), () => action(user, '/approve', user.captainApproval
+              onPress={() => confirm(fill(c.approvalConfirm, { name: isolate(user.name) }), () => action(user, '/approve', user.captainApproval
                 ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel, false)} />}
             {openId === user.id && <><AdminActions>
               <Button title={c.editUser} label={`${c.editUser}: ${isolate(user.name)}`} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
               <Button title={user.status === 'blocked' ? c.unblock : c.block} label={`${user.status === 'blocked' ? c.unblock : c.block}: ${isolate(user.name)}`} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
                 onPress={() => user.status === 'blocked'
                   ? action(user, '', { status: !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt ? 'pending' : 'active' }, 'PATCH')
-                  : confirm(fill(c.blockConfirm, { name: user.name }), () => action(user, '', { status: 'blocked' }, 'PATCH'), c.block, c.cancel)} />
+                  : confirm(fill(c.blockConfirm, { name: isolate(user.name) }), () => action(user, '', { status: 'blocked' }, 'PATCH'), c.block, c.cancel)} />
             </AdminActions>
             {editing?.id === user.id && <Card style={{ marginBottom: 0 }}>
               <Field label={c.name} value={editing.name} onChangeText={name => setEditing({ ...editing, name })} maxLength={60} disabled={busy !== null} />
@@ -181,11 +181,11 @@ export default function Users() {
                 : <>
                   {!resetByEmail(user) && <Field label={c.resetAttestation} value={noteFor(user)} onChangeText={text => setAttestation({ id: user.id, text })} placeholder={c.resetAttestationHint} maxLength={300} multiline disabled={busy !== null} />}
                   <Button title={c.resetPassword} icon="key-outline" variant="ghost" disabled={busy !== null || resetBlocked(user)} reason={busy !== null ? c.wait_busy : resetByEmail(user) ? c.resetNeedsIdentity : c.resetNeedsAttestation}
-                    onPress={() => confirm(fill(c.resetConfirm, { name: user.name }), () => resetPassword(user), c.resetPassword, c.cancel)} />
+                    onPress={() => confirm(fill(c.resetConfirm, { name: isolate(user.name) }), () => resetPassword(user), c.resetPassword, c.cancel)} />
                 </>}
             </Card>}
             <Button title={c.deleteAccount} label={`${c.deleteAccount}: ${isolate(user.name)}`} icon="trash-outline" variant="danger" size="sm" disabled={busy !== null} reason={c.wait_busy}
-              onPress={() => confirm(fill(c.deleteUserConfirm, { name: user.name }), () => action(user, '', undefined, 'DELETE'), c.deleteAccount, c.cancel)} />
+              onPress={() => confirm(fill(c.deleteUserConfirm, { name: isolate(user.name) }), () => action(user, '', undefined, 'DELETE'), c.deleteAccount, c.cancel)} />
             </>}
           </View>}
       </AdminLine>)}

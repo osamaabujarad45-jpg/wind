@@ -89,8 +89,8 @@ function AppleRouteMap(props: RouteMapProps) {
   if (failed) return <View style={props.fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     <RoutePreview {...props} onRetry={props.fill ? retry : undefined} />
     {!props.fill && <View style={[StyleSheet.absoluteFill, styles.cover]}>
-      <Pressable onPress={retry} accessibilityRole="button" style={styles.retry}>
-        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text>
+      <Pressable onPress={retry} accessibilityRole="button" accessibilityLabel={c.retry} style={styles.retry}>
+        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium, color: palette.ink }}>{c.retry}</Text>
       </Pressable>
     </View>}
   </View>;
@@ -200,8 +200,8 @@ function ApplePin({ center, onChange, onGesture, onFail, onReady, height = 320, 
     return () => clearTimeout(timer);
   }, [ready, attempt]);
   if (failed) return <View style={{ height, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.mapWash }}>
-    <Pressable onPress={() => { setReady(false); setFailed(false); setAttempt(n => n + 1); }} accessibilityRole="button" style={styles.retry}>
-      <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text>
+    <Pressable onPress={() => { setReady(false); setFailed(false); setAttempt(n => n + 1); }} accessibilityRole="button" accessibilityLabel={c.retry} style={styles.retry}>
+      <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium, color: palette.ink }}>{c.retry}</Text>
     </Pressable>
   </View>;
   // The map's centre is the pin: its frame is centred on what the top bar and the panel leave visible.
