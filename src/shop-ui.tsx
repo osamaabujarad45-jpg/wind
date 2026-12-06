@@ -7,7 +7,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
-import { handoverExceptions, hhmm, isolate, latinDigits, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine } from './model';
+import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine } from './model';
 import { currentCart, replaceCart } from './shop-cart';
 import { canEditShopLines, canEditShopNote, draftQty, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
@@ -23,13 +23,13 @@ const WEIGHT_STEP = 250; // grams
 
 /** Today's opening hours in words, or null when the shop keeps none (the list and the closed shop's page). */
 // ponytail: the device's weekday; the pilot town and its customers share one time zone.
-export function todayHours(m: Pick<Merchant, 'hours' | 'open'>, c: Record<string, string>) {
+export function todayHours(m: Pick<Merchant, 'hours' | 'open'>, c: Record<string, string>, sep = ', ') {
   if (!m.hours.length) return null;
   const today = m.hours.filter(h => h.weekday === new Date().getDay());
   if (today.some(h => h.openMinute === 0 && h.closeMinute >= 1440)) return c.shopOpenAllDay; // "Today 00:00–24:00" read like a typo
   const ranges = today.map(h => ltr(`${hhmm(h.openMinute)}–${hhmm(h.closeMinute)}`)); // ltr: RTL would read the range backwards
   // An open shop with no range today is in last night's overnight range, so it never says "Closed today".
-  return ranges.length ? fill(c.shopHoursToday, { h: ranges.join('، ') }) : m.open ? null : c.shopClosedToday;
+  return ranges.length ? fill(c.shopHoursToday, { h: ranges.join(sep) }) : m.open ? null : c.shopClosedToday;
 }
 
 /** "1.5 kg" or "× 2", in the reader's language. */
@@ -107,7 +107,7 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
       <Txt style={{ writingDirection: 'ltr' }}>{`${money((l.finalAgorot ?? l.estimateAgorot) / 100)}${l.byWeight && l.finalAgorot == null ? ` ${c.shopEstimateShort}` : ''}`}</Txt>
     </Row>)}
     {!totalsOnly && s.lines.some(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)) &&
-      <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join('، ') })}</Txt>}
+      <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join(listSep(language)) })}</Txt>}
     <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: 8, paddingTop: 8, gap: 4 }}>
       <Money label={c.shopGoods} value={money(s.goodsAgorot / 100)} />
       <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
@@ -312,7 +312,7 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
     <Section title={c.shopCollectTitle} />
     <Txt>{fill(c.shopPackages, { n: packages.length, sealed: packages.filter(p => p.sealed).length })}</Txt>
     {packages.filter(p => !p.sealed).map(p => <Txt key={p.no} variant="caption" style={{ marginTop: 2 }}>{fill(c.shopOpenBag, { n: p.no,
-      items: s.lines.filter(l => p.lineIds.includes(l.id)).map(l => `${isolate(lineName(l, language))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join('، ') })}</Txt>)}
+      items: s.lines.filter(l => p.lineIds.includes(l.id)).map(l => `${isolate(lineName(l, language))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join(listSep(language)) })}</Txt>)}
     <Field label={c.shopPickupCode} value={code} onChangeText={t => { setCode(latinDigits(t).replace(/\D/g, '').slice(0, 4)); if (error) setError(''); }}
       keyboardType="number-pad" maxLength={4} error={!reporting ? error || undefined : undefined} />
     <Button title={c.shopCollected} icon="checkmark" loading={busy === 'ok'} disabled={code.length !== 4} reason={code.length !== 4 ? c.shopCodeNeeded : undefined}

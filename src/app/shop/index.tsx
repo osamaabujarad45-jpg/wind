@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
-import { city, isCity, isolate, shopCategories, type Merchant, type ShopCategory } from '../../model';
+import { city, isCity, isolate, listSep, shopCategories, type Merchant, type ShopCategory } from '../../model';
 import { filterMerchants } from '../../merchant-catalogue';
 import { useSession } from '../../session';
 import { useCart, cartGoods } from '../../shop-cart';
@@ -24,7 +24,7 @@ export default function ShopList() {
   const allMerchants = data?.merchants;
   const merchants = useMemo(() => filterMerchants(allMerchants ?? [], category, query), [allMerchants, category, query]);
   if (!data) return <Screen><Header title={c.shop} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
-  const today = (m: Merchant) => todayHours(m, c);
+  const today = (m: Merchant) => todayHours(m, c, listSep(language));
   const categories = shopCategories.filter(value => category === value || data.merchants.some(merchant => merchant.category === value));
   const town = isCity(data.town) ? city(data.town) : null;
   const footer = cart ? <Button title={fill(c.shopViewCart, { shop: isolate(cart.merchantName), total: money(cartGoods(cart) / 100) })} icon="basket-outline"
@@ -52,7 +52,7 @@ export default function ShopList() {
       style={{ paddingVertical: 16, borderTopWidth: 1, borderTopColor: palette.line, gap: 6 }}
       accessibilityLabel={[m.name, c[`shopCat_${m.category}`], m.open ? c.shopOpen : c.shopClosed, isCity(m.city) && city(m.city)[language], today(m),
         fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) }), fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) }),
-        fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join(language === 'ar' ? '، ' : ', ')}>
+        fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join(listSep(language))}>
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <Txt variant="h2" style={{ flexShrink: 1 }}>{isolate(m.name)}</Txt>
           <Badge label={m.open ? c.shopOpen : c.shopClosed} status={m.open ? 'completed' : 'requested'} icon={m.open ? 'checkmark-circle-outline' : 'time-outline'} />

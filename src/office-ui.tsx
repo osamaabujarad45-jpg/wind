@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { AdminActions, AdminLine, AdminStatus } from './admin-layout';
 import { api, useApi } from './api';
 import { useOnce } from './use-once';
-import { ltr, orderCode } from './model';
+import { listSep, ltr, orderCode } from './model';
 import { useFormat } from './parts';
 import { Button, Card, Check, confirm, ErrorText, Field, fill, Loading, Press, Row, Section, Txt, useCopy } from './ui';
 
@@ -71,7 +71,7 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
 
 /** The office shelf on the admin dashboard: goods waiting, the ones past their hold first. Hidden when empty. */
 export function OfficeShelf() {
-  const { c } = useCopy();
+  const { c, language } = useCopy();
   const { time } = useFormat();
   const { data } = useApi<{ items: (Office & { orderId: number })[] }>('/admin/office', 60_000);
   const now = useMinute();
@@ -81,7 +81,7 @@ export function OfficeShelf() {
     {data.items.map(item => {
       const over = now >= item.until;
       const line = over ? c.officeOverdue : fill(c.officeUntil, { t: time(item.until) });
-      return <Press key={item.orderId} onPress={() => router.push(`/order/${item.orderId}`)} accessibilityLabel={`${orderCode(item.orderId)}، ${line}`}>
+      return <Press key={item.orderId} onPress={() => router.push(`/order/${item.orderId}`)} accessibilityLabel={`${orderCode(item.orderId)}${listSep(language)}${line}`}>
         <AdminLine>
           <Row gap={12} style={{ minHeight: 44, flexWrap: 'wrap' }}>
             <Txt variant="label">{ltr(orderCode(item.orderId))}</Txt>

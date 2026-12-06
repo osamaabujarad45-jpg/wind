@@ -22,8 +22,9 @@ export function profilesLabel(c: Copy, updates: number) {
 
 export function ProfileDot() {
   const { palette } = useTheme();
+  const { rtl } = useCopy();
   return <View pointerEvents="none" importantForAccessibility="no-hide-descendants"
-    style={{ position: 'absolute', top: -2, end: -2, width: 12, height: 12, borderRadius: 6, backgroundColor: palette.warn, borderWidth: 2, borderColor: palette.card }} />;
+    style={[{ position: 'absolute', top: -2, width: 12, height: 12, borderRadius: 6, backgroundColor: palette.error, borderWidth: 2, borderColor: palette.card }, rtl ? { left: -2 } : { right: -2 }]} />;
 }
 
 /** The shortcut on a captain's map and on the shop's orders header. */

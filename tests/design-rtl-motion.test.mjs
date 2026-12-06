@@ -26,6 +26,8 @@ const logical = /\b(?:padding|margin)(?:Start|End)\b|\bborder(?:Start|End)(?:Wid
 for (const file of files) {
   code(fs.readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
     assert.ok(!logical.test(line), `${where(file)}:${i + 1} uses a logical edge (start/end): pick left or right from useCopy().rtl`);
+    // A positioned view's `start`/`end` offset is a logical edge too (the profile dot used `end: -2`).
+    assert.ok(!(/position: 'absolute'/.test(line) && /[{,]\s*(?:start|end):\s*-?\d/.test(line)), `${where(file)}:${i + 1} positions with start/end: pick left or right from useCopy().rtl`);
   });
 }
 

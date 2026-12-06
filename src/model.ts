@@ -584,6 +584,9 @@ export function isolate(text: string): string {
   return `\u2068${text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')}\u2069`;
 }
 
+/** The list comma of the reading language: Arabic "\u060c ", English ", ". */
+export const listSep = (language: string) => language === 'ar' ? '\u060c ' : ', ';
+
 // Run sheet (SPEC-run-sheet.md): a courier's active orders as courier companies print them, by stage then city.
 export type RunStage = 'pickup' | 'deliver' | 'return' | 'support';
 export function runSheet<T extends Pick<Order, 'id' | 'status' | 'pickupCity' | 'dropoffCity' | 'supportHasGoods'>>(orders: T[]) {

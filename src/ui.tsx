@@ -314,7 +314,7 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
   document.addEventListener('keydown', e => { if (e.key === 'Tab') keyboardFocus = true; }, true);
   document.addEventListener('pointerdown', () => { keyboardFocus = false; }, true);
 }
-export const focusRing = (palette: { blue: string }): ViewStyle => ({ outlineStyle: 'solid', outlineWidth: 2, outlineOffset: 2, outlineColor: palette.blue } as ViewStyle);
+export const focusRing = (color: string): ViewStyle => ({ outlineStyle: 'solid', outlineWidth: 2, outlineOffset: 2, outlineColor: color } as ViewStyle); // colors.focus (SYSTEM.md §8)
 
 export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityHint, accessibilityLanguage, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt }: {
   children: React.ReactNode; onPress?: () => void; style?: StyleProp<ViewStyle>; containerStyle?: StyleProp<ViewStyle>; disabled?: boolean;
@@ -328,7 +328,7 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
 }) {
   const [pressed, setPressed] = useState(false);
   const [ring, setRing] = useState(false);
-  const { palette } = useTheme();
+  const { colors } = useTheme();
   const still = useReducedMotion(); // reduced motion: the scale press only, no lean in depth
   const lean = tilt && !still;
   const lang = Platform.OS === 'web' && accessibilityLanguage ? { lang: accessibilityLanguage } : {}; // react-native-web forwards `lang`
@@ -336,7 +336,7 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
     accessibilityHint={accessibilityHint} accessibilityLanguage={accessibilityLanguage} {...lang}
     aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => { setPressed(true); if (!keyboardFocus) setRing(false); }} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
     onFocus={() => setRing(Platform.OS === 'web' && keyboardFocus)} onBlur={() => setRing(false)}>
-    <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), ring && focusRing(palette), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
+    <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), ring && focusRing(colors.focus), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
   </Pressable>;
 }
 
