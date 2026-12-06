@@ -226,4 +226,17 @@ for (const file of files) {
   }
 }
 assert.ok(retries >= 9, `every map Retry label was found (${retries})`);
+
+// A16: keyboard focus rings use colors.focus across shared controls and map buttons; PersonRow uses non-scaling Avatar;
+// native Google Recenter clears sheet insets instead of hiding at bottom: 34.
+const kitSource = fs.readFileSync(path.join(srcDir, 'wind-kit.tsx'), 'utf8');
+const adminLayoutSource = fs.readFileSync(path.join(srcDir, 'admin-layout.tsx'), 'utf8');
+const googleNativeSource = fs.readFileSync(path.join(srcDir, 'google-map.native.tsx'), 'utf8');
+const mapHtmlSource = fs.readFileSync(fileURLToPath(new URL('../public/map.html', import.meta.url)), 'utf8');
+assert.ok(uiSource.includes('export const isKeyboardFocus') && (uiSource.match(/focusRing\(colors\.focus\)/g)?.length ?? 0) >= 8, 'ui.tsx applies colors.focus ring across Press, IconButton, Choices, Stepper, FilterChips, TabBar, SideRail');
+assert.ok(kitSource.includes('focusRing(colors.focus)'), 'ServiceTabs applies colors.focus keyboard ring');
+assert.ok(adminLayoutSource.includes('focusRing(colors.focus)'), 'AdminTabs applies colors.focus keyboard ring');
+assert.ok(kitSource.includes('<Avatar name={initial} size={44} />'), 'PersonRow uses shared non-scaling Avatar so 200% text never overflows its 44px disc');
+assert.ok(googleNativeSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)'), 'Google native Recenter clears MapSheet bottom inset');
+assert.ok(mapHtmlSource.includes('#map canvas { cursor: grab; }') && mapHtmlSource.includes('#recenter:focus-visible, #tilt:focus-visible'), 'map.html sets grab/grabbing cursor and focus-visible rings on map controls');
 console.log('design rtl and motion ok');

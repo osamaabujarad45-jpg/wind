@@ -51,7 +51,7 @@ export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, s
 | `Note` | `wind-kit.tsx` | new — cash, custody, safety facts in flow | P-Review, P-Cart, P-TripExceptions |
 | `Skeleton` | `wind-kit.tsx` | new | P-Pin, every loading list |
 | `CodeCells` | `wind-kit.tsx` | **used** (read-only); typing stays `CodeField` | P-OnTheWay, P-Arrived, P-ParcelLive |
-| `Button` `variant="secondary"`, `size="lg"` | `ui.tsx` | **to add** (below) | everywhere |
+| `Button` `variant="secondary"`, `size="lg"` | `ui.tsx` | **added** (PR14) | everywhere |
 | `Txt`, `IconButton`, `Press`, `ListRow`, `Badge`, `Pulse`, `Radar`, `Empty`, `CodeField`, `Choices`, `FilterChips`, `Stepper`, `TabBar`, `Field`, `Check` | `ui.tsx` | keep | — |
 | `RouteLine` | `parts.tsx` | keep, restyle as the floating route card (board P-Review): ring/square marks, 36 px lines, swap at the end | P-Review |
 | `OrderRow` | `parts.tsx` | keep; trailing column = money over the state word | P-Orders, C-Trips |

@@ -206,22 +206,28 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
   /** Floating map controls: keep the full 48dp hit box while drawing a 40dp visual disc (theme sizes.controlSm) so the map breathes. */
   compact?: boolean;
 }) {
-  const { palette, shadow } = useTheme();
+  const { palette, colors, shadow } = useTheme();
   const styles = useStyles();
+  const [ring, setRing] = useState(false);
   // Disabled looks disabled (muted fill, faint glyph), like Button: a forest "+" on a closed shop read as pressable.
   const bg = disabled ? palette.muted : { card: palette.card, muted: palette.muted, forest: palette.forest }[tone];
   const glyph = <Ionicons name={icon} size={compact ? iconSize.md : iconSize.lg} color={disabled ? palette.faint : tone === 'forest' ? palette.lime : palette.ink} />;
+  const focusProps = {
+    onFocus: () => setRing(isKeyboardFocus()),
+    onBlur: () => setRing(false),
+    onPressIn: () => { if (!isKeyboardFocus()) setRing(false); },
+  };
   if (compact) return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
-    accessibilityState={{ disabled: !!disabled }}
-    style={({ pressed }) => [styles.iconButton, pressed && { opacity: 0.7 }]}>
+    accessibilityState={{ disabled: !!disabled }} {...focusProps}
+    style={({ pressed }) => [webNoOutline, styles.iconButton, pressed && { opacity: 0.7 }]}>
     <View testID="icon-button-face" style={[styles.iconButtonCompactFace, { backgroundColor: bg }, tone === 'card' && !disabled && shadow,
-      !disabled && { borderWidth: 1, borderColor: edge ? palette.field : palette.line }]}>
+      !disabled && { borderWidth: 1, borderColor: edge ? palette.field : palette.line }, ring && focusRing(colors.focus)]}>
       {glyph}
     </View>
   </Pressable>;
   return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
-    accessibilityState={{ disabled: !!disabled }}
-    style={({ pressed }) => [styles.iconButton, { backgroundColor: bg }, tone === 'card' && !disabled && shadow, edge && !disabled && { borderWidth: 1, borderColor: palette.field }, pressed && { opacity: 0.7 }]}>
+    accessibilityState={{ disabled: !!disabled }} {...focusProps}
+    style={({ pressed }) => [webNoOutline, styles.iconButton, { backgroundColor: bg }, tone === 'card' && !disabled && shadow, edge && !disabled && { borderWidth: 1, borderColor: palette.field }, ring && focusRing(colors.focus), pressed && { opacity: 0.7 }]}>
     {glyph}
   </Pressable>;
 }
@@ -325,6 +331,8 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
   document.addEventListener('keydown', e => { if (e.key === 'Tab') keyboardFocus = true; }, true);
   document.addEventListener('pointerdown', () => { keyboardFocus = false; }, true);
 }
+export const isKeyboardFocus = () => Platform.OS === 'web' && keyboardFocus;
+export const webNoOutline: StyleProp<ViewStyle> = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as ViewStyle) : undefined;
 export const focusRing = (color: string): ViewStyle => ({ outlineStyle: 'solid', outlineWidth: 2, outlineOffset: 2, outlineColor: color } as ViewStyle); // colors.focus (SYSTEM.md §8)
 
 export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityHint, accessibilityLanguage, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt }: {
@@ -352,21 +360,23 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
 }
 
 export function Button({ title, onPress, variant = 'primary', icon, loading, disabled, size: s = 'md', trailing, label, reason, hint }: {
-  title: string; onPress: () => void; variant?: 'primary' | 'soft' | 'danger' | 'ghost' | 'outline'; icon?: IconName; loading?: boolean; disabled?: boolean;
-  size?: 'md' | 'sm'; trailing?: string; label?: string;
+  title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'soft' | 'danger' | 'ghost' | 'outline'; icon?: IconName; loading?: boolean; disabled?: boolean;
+  size?: 'md' | 'sm' | 'lg'; trailing?: string; label?: string;
   reason?: string; // why it waits, shown under it only while disabled and not busy itself (design §10)
   hint?: string; // why it waits, spoken only: for a screen whose reason is already visible elsewhere (the pin's skeleton)
 }) {
-  const { palette } = useTheme();
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
   const tone = {
     // `soft` (the second choice) is an outline: its pale fill read as disabled, and several together looked equal.
-    primary: { bg: palette.forest, fg: palette.onFill }, soft: { bg: palette.card, fg: palette.ink },
+    // `secondary` (COMPONENTS.md §3): the soft action-soft fill (7:1) for a clear second choice.
+    primary: { bg: palette.forest, fg: palette.onFill }, secondary: { bg: palette.olivePale, fg: colors.onActionSoft },
+    soft: { bg: palette.card, fg: palette.ink },
     danger: { bg: palette.card, fg: palette.error }, ghost: { bg: 'transparent', fg: palette.secondary }, // danger is an error outline: a pale fill vanished on pale cards
     outline: { bg: palette.card, fg: palette.ink },
   }[variant];
-  const small = s === 'sm';
+  const small = s === 'sm', large = s === 'lg';
   // Disabled keeps its shape and label on a paper fill with secondary text (5.6:1), not a 50% wash of the tone. Its edge is
   // dashed: a solid-bordered paper fill read the same as an enabled outline button (driver jobs, report form), and a flat
   // muted fill vanished on muted cards. A busy button keeps its colours so the spinner reads as work in progress.
@@ -376,14 +386,14 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   // The reason is also the hint, so focusing the dimmed button says why it waits. The line under it stays readable: VoiceOver and
   // TalkBack users can turn hints off, and it has no live region, so it is heard again only by swiping on to it.
   const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} accessibilityHint={off ? reason || hint : undefined} onPress={onPress} disabled={disabled || loading} dim={false}
-    accessibilityState={{ busy: !!loading }} style={[styles.button, small && styles.buttonSmall, { backgroundColor: look.bg, flexDirection: row }, off ? styles.buttonOff : variant === 'outline' || variant === 'soft' ? styles.outline : variant === 'danger' && styles.dangerEdge,
+    accessibilityState={{ busy: !!loading }} style={[styles.button, small && styles.buttonSmall, large && styles.buttonLarge, { backgroundColor: look.bg, flexDirection: row }, off ? styles.buttonOff : variant === 'outline' || variant === 'soft' ? styles.outline : variant === 'danger' && styles.dangerEdge,
       trailing ? { justifyContent: 'space-between' } : null]}>
     <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1 }}>
       {loading ? <ActivityIndicator size="small" color={look.fg} /> : icon && <Ionicons name={icon} size={small ? 16 : 18} color={look.fg}
         style={row === 'row-reverse' && /^(arrow-(forward|back)|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined} /* point the way Arabic reads */ />}
-      <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && styles.buttonTextSmall, { color: look.fg, flexShrink: 1 }]}>{tailRoom(title, inkFit)}</Text>
+      <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && styles.buttonTextSmall, large && styles.buttonTextLarge, { color: look.fg, flexShrink: 1 }]}>{tailRoom(title, inkFit)}</Text>
     </View>
-    {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, { color: variant === 'primary' && !off ? palette.lime : look.fg }]}>{trailing}</Text>}
+    {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, large && styles.buttonTextLarge, { color: variant === 'primary' && !off ? palette.lime : look.fg }]}>{trailing}</Text>}
   </Press>;
   // The gap under the reason ties it to this button, not to a control stacked below (phone-code screens).
   return off && reason ? <View style={{ marginBottom: 6 }}>{press}<Reason>{reason}</Reason></View> : press;
@@ -416,10 +426,11 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
   /** Use an underline for view tabs on the page. Legacy segmented controls keep the recessed track. */
   tabs?: boolean | 'underline';
 }) {
-  const { palette, shadow } = useTheme();
+  const { palette, colors, shadow } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
   const choiceMotion = useChoiceMotion();
+  const [focusedKey, setFocusedKey] = useState<K | null>(null);
   const wraps = items.length > 3; // five vehicles in one row split words: "Motorc/ycle"
   const underline = tabs === 'underline';
   return <View style={[styles.choices, { flexDirection: row }, wraps && { flexWrap: 'wrap' }, underline ? styles.tabUnderline : tabs && styles.tabTrack]}
@@ -427,10 +438,12 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
     {items.map(item => {
       const on = item.key === value, off = !!disabled || !!item.disabled;
       return <Pressable key={item.key} accessibilityRole="radio" accessibilityLabel={aloud(item.label)} accessibilityState={{ checked: on, disabled: off }} disabled={off} aria-checked={on}
-        onPress={() => onChange(item.key)} style={wraps ? { flexGrow: 1, flexBasis: '30%' } : { flex: 1 }}>
-        <Animated.View style={underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
+        onPress={() => onChange(item.key)} onFocus={() => setFocusedKey(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocusedKey(cur => cur === item.key ? null : cur)}
+        onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
+        style={[webNoOutline, wraps ? { flexGrow: 1, flexBasis: '30%' } : { flex: 1 }]}>
+        <Animated.View style={[underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
-          : [choiceMotion.choice, on && choiceMotion.choiceOn]}>
+          : [choiceMotion.choice, on && choiceMotion.choiceOn], focusedKey === item.key && focusRing(colors.focus)]}>
           <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{ownText(tailRoom(item.label, inkFit))}</Text>
         </Animated.View>
       </Pressable>;
@@ -442,9 +455,10 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
 export function Stepper({ value, min = 1, max = 99, step = 1, onChange, label, disabled }: {
   value: number; min?: number; max?: number; step?: number; onChange: (n: number) => void; label: string; disabled?: boolean;
 }) {
-  const { palette } = useTheme();
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, c } = useCopy();
+  const [focusedKey, setFocusedKey] = useState<'dec' | 'inc' | null>(null);
   const previous = React.useRef(value);
   useEffect(() => {
     if (previous.current !== value && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(`${label}: ${value}`));
@@ -453,12 +467,16 @@ export function Stepper({ value, min = 1, max = 99, step = 1, onChange, label, d
   const change = (direction: number) => { haptic.tap(); onChange(Math.min(max, Math.max(min, value + direction * step))); };
   return <View style={[styles.stepper, { flexDirection: row }]}>
     <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${c.stepperDecrease} ${label}`)} onPress={() => change(-1)} disabled={disabled || value <= min}
-      accessibilityState={{ disabled: disabled || value <= min }} style={styles.stepperKey}>
+      accessibilityState={{ disabled: disabled || value <= min }}
+      onFocus={() => setFocusedKey(isKeyboardFocus() ? 'dec' : null)} onBlur={() => setFocusedKey(cur => cur === 'dec' ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
+      style={[webNoOutline, styles.stepperKey, focusedKey === 'dec' && focusRing(colors.focus)]}>
       <Ionicons name="remove" size={18} color={value <= min ? palette.faint : palette.ink} />
     </Pressable>
     <Text maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(label)} accessibilityValue={{ min, max, now: value, text: String(value) }} style={styles.stepperValue}>{value}</Text>
     <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${c.stepperIncrease} ${label}`)} onPress={() => change(1)} disabled={disabled || value >= max}
-      accessibilityState={{ disabled: disabled || value >= max }} style={styles.stepperKey}>
+      accessibilityState={{ disabled: disabled || value >= max }}
+      onFocus={() => setFocusedKey(isKeyboardFocus() ? 'inc' : null)} onBlur={() => setFocusedKey(cur => cur === 'inc' ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
+      style={[webNoOutline, styles.stepperKey, focusedKey === 'inc' && focusRing(colors.focus)]}>
       <Ionicons name="add" size={18} color={value >= max ? palette.faint : palette.ink} />
     </Pressable>
   </View>;
@@ -488,15 +506,17 @@ export function Rail({ children, gap = 8, style, contentStyle, reveal }: { child
 }
 
 export function FilterChips<K extends string>({ items, value, onChange, disabled, label }: { items: { key: K; label: string }[]; value: K; onChange: (key: K) => void; disabled?: boolean; label?: string }) {
-  const { palette } = useTheme();
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   // The selected chip's box as laid out, so a rail that opens on a later choice (a driver's far heading, a reschedule slot)
   // shows it. A tap only recolours chips, so it never relays out and never scrolls.
   const [box, setBox] = useState<{ key: K; layout: LayoutRectangle }>();
+  const [focusedKey, setFocusedKey] = useState<K | null>(null);
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}><Rail style={{ marginBottom: 10 }} contentStyle={{ paddingVertical: 4 }} reveal={box?.key === value ? box.layout : undefined}>
     {items.map(item => <Pressable key={item.key} accessibilityRole="radio" accessibilityState={{ checked: item.key === value, disabled: !!disabled }} accessibilityLabel={aloud(item.label)} aria-checked={item.key === value}
+      onFocus={() => setFocusedKey(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocusedKey(cur => cur === item.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
       onLayout={e => { if (item.key === value) setBox({ key: item.key, layout: e.nativeEvent.layout }); }}
-      onPress={() => onChange(item.key)} disabled={disabled} style={[styles.chip, item.key === value && styles.chipOn, disabled && { opacity: 0.5 }]}>
+      onPress={() => onChange(item.key)} disabled={disabled} style={[webNoOutline, styles.chip, item.key === value && styles.chipOn, focusedKey === item.key && focusRing(colors.focus), disabled && { opacity: 0.5 }]}>
       <Text maxFontSizeMultiplier={maxScale} style={[styles.chipText, item.key === value && { color: palette.onFill }]}>{ownText(tailRoom(item.label, inkFit))}</Text>
     </Pressable>)}
   </Rail></View>;
@@ -730,9 +750,10 @@ export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?
 // Docked bar (Uber/Careem pattern): compact, label under icon, a lime pill marks the current tab.
 // Custom so tab order follows the in-app language (OS RTL flipping is off).
 export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
-  const { palette } = useTheme();
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, language, rtl } = useCopy();
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   // expo-router gives `href: null` screens (and its internal routes) this style; the default bar hides them, so this one must too.
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
   // A page reached from More has no tab of its own on a phone: More stays marked as the place you are in.
@@ -746,10 +767,11 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       const color = here ? palette.forest : palette.secondary;
       const label = String(options.title ?? route.name);
       return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} aria-selected={here}
+        onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
         onPress={() => {
           const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
           if (!focused && !event.defaultPrevented) { haptic.tap(); navigation.navigate(route.name, route.params); }
-        }} style={styles.barItem}>
+        }} style={[webNoOutline, styles.barItem, focusedKey === route.key && focusRing(colors.focus)]}>
         {/* remount on focus: Fabric on Android drops borderRadius when only backgroundColor changes on a borderless view (A53, RN 0.86) */}
         <View key={here ? 'on' : 'off'} style={[styles.barPill, here && { backgroundColor: palette.lime, borderColor: palette.forest }]}>{/* lime alone is 1.1:1 on white: the forest edge carries it in sun */}
           {options.tabBarIcon?.({ focused, color, size: 21 })}
@@ -767,6 +789,7 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
   const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, align, rtl } = useCopy();
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
   // The app does not force RTL, so `end` is the physical right: in Arabic the rail sits right and its edge faces left.
   return <SafeAreaView edges={['top', 'bottom', rtl ? 'right' : 'left']} style={[styles.rail, rtl ? { borderLeftWidth: 1, borderLeftColor: palette.hair } : { borderRightWidth: 1, borderRightColor: palette.hair }]}>
@@ -782,12 +805,14 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
         const color = focused ? colors.onActionSoft : palette.secondary; // 7.2:1 on olivePale (action-soft) by day
         const label = String(options.title ?? route.name);
         return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} aria-selected={focused}
+          onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
           onPress={() => {
             const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
             if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
           }}
-          style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [styles.railItem, { flexDirection: row },
-            focused ? { backgroundColor: palette.olivePale } : (hovered || pressed) && { backgroundColor: palette.paper }]}>
+          style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [webNoOutline, styles.railItem, { flexDirection: row },
+            focused ? { backgroundColor: palette.olivePale } : (hovered || pressed) && { backgroundColor: palette.paper },
+            focusedKey === route.key && focusRing(colors.focus)]}>
           {options.tabBarIcon?.({ focused, color, size: 20 })}
           <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} style={[styles.railText, { color, textAlign: align }, focused && { fontFamily: face.semibold }]}>{label}</Text>
           {!!options.tabBarBadge && <View style={styles.railCount}><Text maxFontSizeMultiplier={maxScale} style={styles.railCountText}>{options.tabBarBadge}</Text></View>}
@@ -833,11 +858,13 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   card: { backgroundColor: palette.card, borderRadius: size.radius, padding: 14, marginBottom: 12 },
   button: { minHeight: size.control, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, gap: 8 },
   buttonSmall: { minHeight: size.control, borderRadius: 20, paddingHorizontal: 10 },
+  buttonLarge: { minHeight: sizes.controlLg, borderRadius: 28, paddingHorizontal: 18 },
   outline: { borderWidth: 1, borderColor: palette.field },
   dangerEdge: { borderWidth: 1, borderColor: palette.error },
   buttonOff: { borderWidth: 1, borderColor: palette.line },
   buttonText: { fontSize: 15, lineHeight: 26, fontFamily: face.semibold },
   buttonTextSmall: { fontSize: 13, lineHeight: 26 }, // size and line together, so large text keeps this ratio too (theme-context)
+  buttonTextLarge: { fontSize: 16, lineHeight: 28 },
   choices: { gap: 8, marginBottom: 6 },
   tabTrack: { backgroundColor: palette.muted, borderRadius: 14, padding: 4, gap: 4 }, // Choices tabs: the sunken track
   tab: { borderWidth: 0, backgroundColor: 'transparent', minHeight: 44 },

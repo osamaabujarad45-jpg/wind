@@ -72,7 +72,7 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const stepper = ui.slice(ui.indexOf('export function Stepper'), ui.indexOf('// Horizontal scroller'));
   assert.match(stepper, /accessibilityValue=\{\{ min, max, now: value, text: String\(value\) \}\}/);
   assert.match(stepper, /previous\.current !== value && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(aloud\(`\$\{label\}: \$\{value\}`\)\)/);
-  assert.equal(stepper.match(/style=\{styles\.stepperKey\}/g)?.length, 2);
+  assert.equal(stepper.match(/styles\.stepperKey\b/g)?.length, 2);
   const style = name => ui.match(new RegExp(`^  ${name}: \\{([^}]+)\\}`, 'm'))?.[1];
   // ui.tsx size.control is theme.ts sizes.control (A17).
   assert.match(ui, /export const size = \{ control: sizes\.control,/);
