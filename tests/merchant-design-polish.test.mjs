@@ -88,3 +88,31 @@ test('K7/K8/K12 source wiring & Arabic/English copy parity', () => {
   assert.match(catalogue, /rowError\?\.id === i\.id && <ErrorText>\{rowError\.message\}<\/ErrorText>/);
   assert.match(catalogue, /<Switch[\s\S]*?disabled=\{busy !== null\}/);
 });
+
+test('K14/K19/K20/K21/K22: captain/shop/phone/GPS design-takeover polish', () => {
+  // K14: Pickup-code error binds directly to the Field when not reporting, and clears on edit/toggle
+  const shopUi = read('src/shop-ui.tsx');
+  assert.match(shopUi, /<Field label=\{c\.shopPickupCode\}[\s\S]*?if \(error\) setError\(''\);[\s\S]*?error=\{!reporting \? error \|\| undefined : undefined\}/);
+  assert.match(shopUi, /<ErrorText>\{reporting \? error : ''\}<\/ErrorText>/);
+
+  // K19: Heading-to FilterChips names its radiogroup
+  const driverIndex = read('src/app/driver/index.tsx');
+  assert.match(driverIndex, /<FilterChips label=\{c\.headingTo\}/);
+
+  // K20: Offer price stays quiet mid-typing until blur or max-length digits
+  assert.match(driverIndex, /blurred\?: boolean/);
+  assert.match(driverIndex, /onBlur=\{\(\) => setOffering\(cur => cur \? \{ \.\.\.cur, blurred: true \} : cur\)\}/);
+  assert.match(driverIndex, /\(priceForm\.blurred \|\| priceForm\.text\.length >= String\(hi\)\.length\)/);
+
+  // K21: Phone code expiry announces politely without putting the ticking countdown in a live region
+  const phoneCard = read('src/phone-card.tsx');
+  assert.match(phoneCard, /\{!expired && <Txt variant="caption"[^>]*>\{fill\(c\.phone_code_recorded,/);
+  assert.match(phoneCard, /<View accessibilityLiveRegion="polite">\s*\{expired && <Txt[^>]*>\{c\.phone_code_expired\}<\/Txt>\}\s*<\/View>/);
+
+  // K22: DriverMap surfaces GPS read failures and driver/index announces them when idle without a fix
+  const driverMap = read('src/driver-map.tsx');
+  assert.match(driverMap, /onLocationError\?: \(failed: boolean\) => void/);
+  assert.match(driverMap, /if \(!request\.signal\.aborted\) reportError\.current\?\.\(true\);/);
+  assert.match(driverIndex, /<DriverMap[\s\S]*?onLocationError=\{setMapGpsFailed\}/);
+  assert.match(driverIndex, /!here && !assigned && mapGpsFailed && !actionError/);
+});

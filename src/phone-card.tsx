@@ -241,7 +241,10 @@ export function PhoneCard({ layout }: { layout: ContactLayout }) {
     </>}
 
     {shown && <View style={{ marginTop: 12 }}>
-      <Txt variant="caption" style={{ marginBottom: 2 }}>{expired ? c.phone_code_expired : fill(c.phone_code_recorded, { t: clock(secondsUntil(shown.expiresAt, now)) })}</Txt>
+      {!expired && <Txt variant="caption" style={{ marginBottom: 2 }}>{fill(c.phone_code_recorded, { t: clock(secondsUntil(shown.expiresAt, now)) })}</Txt>}
+      <View accessibilityLiveRegion="polite">
+        {expired && <Txt variant="caption" style={{ marginBottom: 2 }}>{c.phone_code_expired}</Txt>}
+      </View>
       <Txt variant="caption" style={{ marginBottom: 10 }}>{c[deliveryKey(liveState) as CopyKey]}</Txt>
       {!expired && <>
         <CodeField label={c.phone_code_label} value={code} onChangeText={next => setCode(codeInput(next))} disabled={busy}
