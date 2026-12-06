@@ -510,7 +510,7 @@ for (const language of ['ar', 'en']) {
       await page.getByRole('button', { name: new RegExp(`^${words.shopAddMinutes.replace('{n}', '\\W*\\d+\\W*')}$`) }).waitFor();
     }
     if (screen.id === 'place-suggest') await page.getByText(language === 'ar' ? 'مخبز الأمل' : 'Al-Amal Bakery', { exact: false }).first().waitFor(); // her earlier suggestion and its status
-    if (screen.id === 'admin-places') await page.getByRole('button', { name: words.approve, exact: true }).first().waitFor();
+    if (screen.id === 'admin-places') await page.getByRole('button', { name: new RegExp(`^${words.approve}:`) }).first().waitFor();
     if (screen.id === 'merchant-settings') {
       await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
       await page.getByRole('button', { name: words.merchantSaveHours, exact: true }).waitFor();
@@ -1108,7 +1108,7 @@ if (!only || only.includes('personal-home-narrow')) {
     await page.getByRole('button', { name: t.sheetCollapse, exact: true }).click();
     await moreLink.waitFor({ state: 'visible' });
     await page.getByRole('radio', { name: t.personalShop, exact: true }).click();
-    const entry = page.getByRole('button', { name: t.personalShopWhere.replace('{address}', `\u2068${address}\u2069`), exact: true });
+    const entry = page.getByRole('button', { name: t.personalShopWhere.replace('{address}', address), exact: true });
     await entry.waitFor();
     await page.evaluate(() => {
       for (const element of document.querySelectorAll('body *')) {

@@ -110,7 +110,8 @@ export default function RouteMap(props: RouteMapProps) {
     {driver && <Car driver={driver} title={driverTitle} approach={props.approach} still={still} stale={!!props.stale} />}
   </MapView>
   {moved && <Pressable onPress={() => setMoved(false)}
-    accessibilityRole="button" accessibilityLabel={c.recenter} style={[styles.recenter, rtl ? { left: 10 } : { right: 10 }, shadow]}>
+    accessibilityRole="button" accessibilityLabel={c.recenter}
+    style={[styles.recenter, { bottom: 34 + (props.insets?.bottom ?? 0) }, rtl ? { left: 10 + (props.insets?.left ?? 0) } : { right: 10 + (props.insets?.right ?? 0) }, shadow]}>
     <Ionicons name="locate" size={20} color={palette.blue} />
   </Pressable>}
   </View>;
@@ -172,7 +173,7 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  recenter: { position: 'absolute', bottom: 34, width: 44, height: 44, borderRadius: 22, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  recenter: { position: 'absolute', width: 44, height: 44, borderRadius: 22, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   cover: { alignItems: 'center', justifyContent: 'center' },
   retry: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, backgroundColor: palette.card, borderRadius: 12 },
 }));

@@ -2,7 +2,7 @@ import { Children, useContext, useState, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, useWindowDimensions, View, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from './theme-context';
-import { Press, Rail, Row, Txt, WideContext } from './ui';
+import { focusRing, isKeyboardFocus, Press, Rail, Row, Txt, webNoOutline, WideContext } from './ui';
 import { aloud } from './model';
 
 /** Use desktop columns only when there is room for the text as well as the controls. */
@@ -55,8 +55,9 @@ export function AdminDisclosure({ label, open, onPress, accessibilityLabel = lab
 export function AdminTabs<K extends string>({ items, value, onChange, label }: {
   items: { key: K; label: string }[]; value: K; onChange: (value: K) => void; label: string;
 }) {
-  const { palette } = useTheme();
+  const { palette, colors } = useTheme();
   const [box, setBox] = useState<{ key: K; layout: LayoutRectangle }>();
+  const [focused, setFocused] = useState<K | null>(null);
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}
     style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.hair, marginBottom: 8 }}>
     <Rail gap={16} reveal={box?.key === value ? box.layout : undefined}>
@@ -64,8 +65,10 @@ export function AdminTabs<K extends string>({ items, value, onChange, label }: {
         const selected = item.key === value;
         return <Pressable key={item.key} onPress={() => onChange(item.key)} accessibilityRole="radio" accessibilityState={{ checked: selected }}
           accessibilityLabel={aloud(item.label)} aria-checked={selected}
+          onFocus={() => setFocused(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocused(cur => cur === item.key ? null : cur)}
+          onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
           onLayout={e => { if (selected) setBox({ key: item.key, layout: e.nativeEvent.layout }); }}
-          style={[styles.tab, { borderColor: selected ? palette.olive : 'transparent' }]}>
+          style={[webNoOutline, styles.tab, { borderColor: selected ? palette.olive : 'transparent' }, focused === item.key && focusRing(colors.focus)]}>
           <Txt variant="label" style={{ color: selected ? palette.ink : palette.secondary }}>{item.label}</Txt>
         </Pressable>;
       })}

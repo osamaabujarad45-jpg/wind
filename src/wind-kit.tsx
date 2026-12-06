@@ -1,13 +1,14 @@
 // Wind design system 3: the components the redesigned screens are built from (docs/design/system-2026-12/COMPONENTS.md).
 // Each one matches a part of the "Components" board on the design canvas. Older primitives (Txt, Button, IconButton, Press,
 // ListRow, Badge, Pulse, Radar, Empty, CodeField, Choices, FilterChips, Stepper, TabBar) stay in ./ui and are used as they are.
+import { useState } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { OrderStatus, Service } from './model';
 import { journeyState, lineOf, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { wrapAbove } from './text-scale';
-import { Avatar, iconSize, Press, Pulse, Txt, useCopy, type IconName } from './ui';
+import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud } from './model';
 
 const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
@@ -35,15 +36,18 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
 /** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13).
  *  It reads as a radio group: picking a line is one choice that changes the search question, not a switch between panels. */
 export function ServiceTabs({ value, onChange, items, label: groupLabel }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string }) {
-  const { palette, lines } = useTheme();
+  const { palette, colors, lines } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
+  const [focused, setFocused] = useState<Line | null>(null);
   // Large text: tabs take the width their words need and wrap, instead of squeezing three labels into thirds.
   const large = useWindowDimensions().fontScale > wrapAbove;
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tabs, { flexDirection: row }, large && { flexWrap: 'wrap' }]}>
     {items.map(({ line, label }) => {
       const on = line === value;
-      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)} style={[styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }]}>
+      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
+        onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
+        style={[webNoOutline, styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }, focused === line && focusRing(colors.focus)]}>
         <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
         <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
         {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
@@ -125,7 +129,7 @@ export function PersonRow({ name, initial, detail, plate, onMessage, onCall, mes
   const styles = useStyles();
   const { row } = useCopy();
   return <View style={[styles.person, { flexDirection: row }]}>
-    <View style={[styles.avatar, { backgroundColor: palette.forest }]}><Txt variant="title" style={{ color: palette.lime }}>{initial}</Txt></View>
+    <Avatar name={initial} size={44} />
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{name}</Txt>
       <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
@@ -236,7 +240,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   option: { borderRadius: 12, alignItems: 'center', gap: 14 }, // height, edge and padding are set per row (OptionRow)
   tile: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   person: { minHeight: 64, alignItems: 'center', gap: 12 },
-  avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   dot: { position: 'absolute', top: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
   plate: { minHeight: 28, borderRadius: 6, borderWidth: 1, paddingHorizontal: 8, justifyContent: 'center' },
   round: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },

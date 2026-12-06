@@ -90,4 +90,4 @@ Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; not
 
 ## 12. Known gaps (tracked in [`AUDIT-2026-12-06.md`](AUDIT-2026-12-06.md))
 
-Scales exist but screens use literals (`space`, `radius`, `sizes` are barely imported); motion durations are scattered; map colours are separate from `theme.ts`; the map-contract slice (sheet 0.92 / radius 24 / grip 36) is not yet on master; RTL, reduced motion, spacing and radius have no automated tests.
+Scales exist (`space`, `radius`, `sizes`, `motion`, `layers`) and new code adopts them, while older screens still carry literal spacing/radii (A18, A19, S4, S5); kit adoption on remaining non-Home/Book screens (`PersonRow`, `Banner`, `Note`, `Countdown`, `Skeleton`, `JourneyRail`) continues slice by slice; `MapSheet` full-detent/radius/grip values (`0.92 / 24 / 36`) remain to be aligned with `sheet` tokens. Closed since 6 Dec: map colours (`mapColors` + `tests/map-ground-parity.test.mjs`), RTL/reduced-motion/spoken-marks guards (`tests/design-rtl-motion.test.mjs`), web keyboard focus rings (`A16`), full-screen pin (`#188`), and `Button` `secondary`/`lg` (`COMPONENTS.md §3`).
