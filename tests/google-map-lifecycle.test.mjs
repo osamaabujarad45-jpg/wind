@@ -190,6 +190,7 @@ for (const rtl of [false, true]) for (const file of ['google-map.native.tsx', 'r
   h.render(h.exports.default, { start: first, autoLocate: true, onLocate: next => { signal = next; return new Promise(resolve => { resolveFix = resolve; }); }, onConfirm() {} });
   const pin = find(h.tree, 'PinMap'); pin.onReady(); pin.onGesture(); h.render();
   assert.equal(find(h.tree, 'Button', 'Confirm pin').disabled, true, 'a gesture cannot confirm the previous pin before its camera settles');
+  assert.ok(JSON.stringify(h.tree).includes('"pointerEvents":"none"') && JSON.stringify(h.tree).includes('"opacity":0'), 'floating map controls and Confirm recede while dragging');
   h.deadline(20_000); h.render();
   assert.equal(find(h.tree, 'Button', 'Confirm pin').disabled, true, 'a continuing drag is never confirmable');
   assert.ok(!JSON.stringify(h.tree).includes('Positioning failed'), 'the GPS timeout does not apply to a continuing drag');

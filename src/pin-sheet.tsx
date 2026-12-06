@@ -1,6 +1,6 @@
-// Full-screen pin (MAP.md §3, the booking pin step's contract) for checkpoint positions on Roads, the shop delivery address,
-// the merchant's shop and a destination change: the map is the screen, the pin sits at the centre of the free area, and one
-// fixed panel holds what is under the pin and Confirm. Nothing in the panel changes its height; only the OS text size does.
+// Full-screen pin (Uber-style, MAP.md §3) for checkpoint positions on Roads, the shop delivery address, the merchant's shop,
+// a destination change, and place suggestions: the map is 100% full screen with no bottom slide covering it. The resolved place
+// sits in a compact floating top pill, and only Confirm floats at the bottom (receding while dragging).
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Modal, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,8 +14,9 @@ import { useReducedMotion } from './motion';
 import { mapReadyMs } from './runtime-config';
 import { themedStyles, useTheme } from './theme-context';
 
-/** The panel's height at 100% text (address slot + Confirm); it grows with the OS text size only. */
-export const PIN_SHEET_PANEL = 164, PIN_SHEET_GROWTH = 72;
+/** Reserved bottom clearance for the floating Confirm pill at 100% text; grows with OS text size only. */
+export const PIN_SHEET_FLOAT = 76, PIN_SHEET_FLOAT_GROWTH = 18;
+const PIN_SHEET_ADDRESS = 48;
 const ZOOM = { start: 16, min: 8, max: 18 };
 
 export default function PinSheet({ title, hint, unavailable, start, onClose, onConfirm, onLocate, autoLocate = false }: {
@@ -92,7 +93,8 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   }, [settled, spot]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = settled && answer?.key === spot ? answer.hit : null;
   const scale = Math.min(fontScale ?? 1, 2);
-  const panel = Math.round(PIN_SHEET_PANEL + PIN_SHEET_GROWTH * (scale - 1)) + (safe?.bottom ?? 0);
+  const pinFloat = Math.round(PIN_SHEET_FLOAT + PIN_SHEET_FLOAT_GROWTH * (scale - 1)) + (safe?.bottom ?? 0);
+  const dragging = positioning === 'gesture';
   const busy = locating || !!positioning || (!ready && !failed);
   const confirmable = ready && !locating && !positioning && selected;
   const detail = label ? placeDetail(label, language) : '';
@@ -103,9 +105,9 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const zoomTo = (next: number) => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)));
   return <Modal visible animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
     <View style={styles.frame} accessibilityViewIsModal>
-      {/* The map mounts at once and fills the screen: the pin is at the centre of what the top chip and the panel leave. */}
+      {/* The map mounts at once and fills the entire screen; no bottom slide covers it. */}
       <View style={StyleSheet.absoluteFill}>
-        <PinMap fill height={height} center={point} zoom={zoom} insets={{ top: topHeight, bottom: panel }} onZoom={next => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)))}
+        <PinMap fill height={height} center={point} zoom={zoom} insets={{ top: topHeight, bottom: pinFloat }} onZoom={next => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)))}
           onChange={next => {
             const target = cameraTarget.current;
             if (target && Math.abs(target.latitude - next.latitude) + Math.abs(target.longitude - next.longitude) > 0.000001) return;
@@ -118,7 +120,22 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
       <SafeAreaView edges={['top']} pointerEvents="box-none" style={styles.top} onLayout={e => setTopHeight(Math.ceil(e.nativeEvent.layout.height))}>
         <View pointerEvents="box-none" style={[styles.topRow, { flexDirection: row }]}>
           <IconButton compact icon="close" label={c.cancel} onPress={onClose} />
-          <View style={[styles.chip, shadow]}><Txt variant="label" header numberOfLines={1}>{title}</Txt></View>
+          <View style={[styles.topCard, shadow]}>
+            <ScrollView style={{ flexGrow: 0, flexShrink: 1, maxHeight: Math.round(PIN_SHEET_ADDRESS * scale * 1.4) }} keyboardShouldPersistTaps="handled">
+              <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: Math.round(PIN_SHEET_ADDRESS * scale) }]}
+                accessibilityLabel={failed ? unavailable ?? c.pinSheetUnavailable : busy ? c.pin_wait : [label?.name || title, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. ')}>
+                {failed ? <Txt variant="caption" numberOfLines={2}>{unavailable ?? c.pinSheetUnavailable}</Txt>
+                  : busy ? <>
+                    <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
+                    <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: 8, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
+                  </>
+                  : <>
+                    <Txt variant="label" header numberOfLines={1}>{label?.name ? isolate(label.name) : title}</Txt>
+                    <Txt variant="caption" numberOfLines={1}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
+                  </>}
+              </View>
+            </ScrollView>
+          </View>
         </View>
       </SafeAreaView>
       {!!locationError && <View pointerEvents="box-none" style={[styles.notice, { top: topHeight + 4 }]}>
@@ -128,32 +145,21 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
             <Button title={c.presence_open_settings} size="sm" variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
         </View>
       </View>}
-      {/* UX-03: locate and zoom stay as map controls in the end corner, above the panel. */}
-      <View pointerEvents="box-none" style={[styles.controls, end, { bottom: panel + (rtl ? 12 : 44), flexDirection: short ? row : 'column',
-        alignItems: short ? 'center' : rtl ? 'flex-start' : 'flex-end' }]}>
+      {/* UX-03: locate and zoom float in the end corner above Confirm and recede while dragging so the full map stays open. */}
+      <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
+        style={[styles.controls, end, { bottom: pinFloat + (rtl ? 12 : 44), flexDirection: short ? row : 'column',
+          alignItems: short ? 'center' : rtl ? 'flex-start' : 'flex-end' }, dragging && styles.hidden]}>
         {onLocate && <Button title={locating ? c.locating : c.useLocation} icon="locate" size="sm" variant="outline" loading={locating} disabled={locating} onPress={() => { void locate(); }} />}
         {zoomable && <IconButton compact icon="add" label={c.pinZoomIn} disabled={!ready || zoom >= ZOOM.max} onPress={() => zoomTo(Math.floor(zoom) + 1)} />}
         {zoomable && <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!ready || zoom <= ZOOM.min} onPress={() => zoomTo(Math.ceil(zoom) - 1)} />}
       </View>
-      <View style={[styles.panel, { height: panel, paddingBottom: 12 + (safe?.bottom ?? 0) }]}>
-        {/* At 200% text on a narrow phone the words scroll; Confirm below them always stays on screen. */}
-        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
-          <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: Math.round(62 * scale) }]}
-            accessibilityLabel={failed ? unavailable ?? c.pinSheetUnavailable : busy ? c.pin_wait : [label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. ')}>
-            {failed ? <Txt variant="caption" numberOfLines={2}>{unavailable ?? c.pinSheetUnavailable}</Txt>
-              : busy ? <>
-                <View style={[styles.skeleton, { width: '62%', height: 20, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
-                <View style={[styles.skeleton, { width: '38%', height: 12, marginTop: 12, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
-              </>
-              : <>
-                {!!label?.name && <Txt variant="h2" numberOfLines={1}>{isolate(label.name)}</Txt>}
-                <Txt variant="caption" numberOfLines={label?.name ? 1 : 2}>{detail || (hint ?? c.pinSheetHint)}</Txt>
-              </>}
-          </View>
-        </ScrollView>
-        {!failed && <Button title={c.confirmPin} icon="checkmark" disabled={!confirmable}
-          hint={locating ? c.locating : !selected ? c.locationChooseOnMap : c.pin_wait} onPress={() => { if (confirmable) onConfirm(point); }} />}
-      </View>
+      {!failed && <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
+        style={[styles.action, { paddingBottom: 12 + (safe?.bottom ?? 0) }, dragging && styles.hidden]}>
+        <View pointerEvents="box-none" style={[styles.actionInner, shadow]}>
+          <Button title={c.confirmPin} icon="checkmark" disabled={!confirmable}
+            hint={locating ? c.locating : !selected ? c.locationChooseOnMap : c.pin_wait} onPress={() => { if (confirmable) onConfirm(point); }} />
+        </View>
+      </View>}
     </View>
   </Modal>;
 }
@@ -162,12 +168,13 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   frame: { flex: 1, backgroundColor: palette.paper },
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 10, paddingTop: 8 },
   topRow: { alignItems: 'center', gap: 8 },
-  chip: { flexShrink: 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 22, backgroundColor: palette.card },
+  topCard: { flex: 1, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 22, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
   notice: { position: 'absolute', left: 10, right: 10 },
   noticeCard: { alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, backgroundColor: palette.card },
   controls: { position: 'absolute', gap: 8 },
-  panel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingTop: 14, gap: 10, backgroundColor: palette.paper,
-    borderTopLeftRadius: 20, borderTopRightRadius: 20 },
+  action: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, alignItems: 'center' },
+  actionInner: { width: '100%', maxWidth: 420 },
   address: { justifyContent: 'center' },
   skeleton: { borderRadius: 6, backgroundColor: palette.hair },
+  hidden: { opacity: 0 },
 }));
