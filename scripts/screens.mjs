@@ -895,6 +895,7 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
         if (await choice.count()) await choice.click();
         await decision.getByRole('button', { name: t.offerPrice, exact: true }).click();
         await decision.getByLabel(`${t.offerPrice} (₪)`).fill('5');
+        await decision.getByLabel(`${t.offerPrice} (₪)`).blur();
         // Anchored: the decision card's exact-cash note also contains "من ".
         const range = decision.getByText(new RegExp(`^${t.offerRange.split('{lo}')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
         await range.scrollIntoViewIfNeeded();

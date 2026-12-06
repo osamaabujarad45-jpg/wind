@@ -239,4 +239,24 @@ assert.ok(adminLayoutSource.includes('focusRing(colors.focus)'), 'AdminTabs appl
 assert.ok(kitSource.includes('<Avatar name={initial} size={44} />'), 'PersonRow uses shared non-scaling Avatar so 200% text never overflows its 44px disc');
 assert.ok(googleNativeSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)'), 'Google native Recenter clears MapSheet bottom inset');
 assert.ok(mapHtmlSource.includes('#map canvas { cursor: grab; }') && mapHtmlSource.includes('#recenter:focus-visible, #tilt:focus-visible'), 'map.html sets grab/grabbing cursor and focus-visible rings on map controls');
+
+// Slice 15: Recenter inset parity across Apple and Google web maps, Android Back collapses open MapSheet,
+// unavailable shop items cannot be added, support replies announce once, book map locate keeps 8px gap,
+// PersonRow isolates names, and ticking Countdown does not spam polite live regions.
+const googleWebSource = fs.readFileSync(path.join(srcDir, 'google-map.web.tsx'), 'utf8');
+const routeNativeSource = fs.readFileSync(path.join(srcDir, 'route-map.native.tsx'), 'utf8');
+const mapSheetSource = fs.readFileSync(path.join(srcDir, 'map-sheet.tsx'), 'utf8');
+const shopSource = fs.readFileSync(path.join(srcDir, 'app/shop/[id].tsx'), 'utf8');
+const supportSource = fs.readFileSync(path.join(srcDir, 'app/support.tsx'), 'utf8');
+const bookSource = fs.readFileSync(path.join(srcDir, 'app/book.tsx'), 'utf8');
+const pinSheetSource = fs.readFileSync(path.join(srcDir, 'pin-sheet.tsx'), 'utf8');
+assert.ok(googleWebSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)') && googleWebSource.includes('focusRing(colors.focus)'), 'Google web Recenter clears sheet insets and shows keyboard focus ring');
+assert.ok(routeNativeSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)'), 'Apple native Recenter clears MapSheet bottom inset');
+assert.ok(mapSheetSource.includes("BackHandler.addEventListener('hardwareBackPress'"), 'MapSheet collapses on Android hardware Back when open');
+assert.ok(shopSource.includes('disabled={!merchantOpen || !available}') && shopSource.includes('c.shopNowUnavailable'), 'shop items respect item.available and label unavailable items');
+assert.ok(supportSource.includes("announce(`${c.supportFromWind}: ${newest.body}`, { once: `support:${newest.id}` })") && !supportSource.includes('borderRadius: 14'), 'support announces incoming staff replies once and uses token radius');
+assert.ok(bookSource.includes('locate: { position: \'absolute\', gap: 8 }'), 'book map locate cluster keeps 8px target spacing');
+assert.ok(pinSheetSource.includes("<IconButton compact icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet uses compact locate IconButton to match book pin mode');
+const countdownSection = kitSource.slice(kitSource.indexOf('export function Countdown'), kitSource.indexOf('export function Banner'));
+assert.ok(kitSource.includes('{isolate(name)}') && !countdownSection.includes('accessibilityLiveRegion'), 'PersonRow isolates names and Countdown omits ticking live-region spam');
 console.log('design rtl and motion ok');

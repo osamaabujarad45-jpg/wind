@@ -1131,7 +1131,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   pinTopCard: { flex: 1, alignItems: 'center', gap: 8, backgroundColor: palette.card, borderRadius: 22, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: palette.line },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
-  locate: { position: 'absolute', gap: 2 },
+  locate: { position: 'absolute', gap: 8 },
   pinAddress: { justifyContent: 'center' },
   pinNotice: { position: 'absolute', left: 10, right: 10 },
   pinCoach: { position: 'absolute', alignItems: 'center' },

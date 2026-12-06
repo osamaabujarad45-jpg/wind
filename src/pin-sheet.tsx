@@ -149,7 +149,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
       <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
         style={[styles.controls, end, { bottom: pinFloat + (rtl ? 12 : 44), flexDirection: short ? row : 'column',
           alignItems: short ? 'center' : rtl ? 'flex-start' : 'flex-end' }, dragging && styles.hidden]}>
-        {onLocate && <Button title={locating ? c.locating : c.useLocation} icon="locate" size="sm" variant="outline" loading={locating} disabled={locating} onPress={() => { void locate(); }} />}
+        {onLocate && <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />}
         {zoomable && <IconButton compact icon="add" label={c.pinZoomIn} disabled={!ready || zoom >= ZOOM.max} onPress={() => zoomTo(Math.floor(zoom) + 1)} />}
         {zoomable && <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!ready || zoom <= ZOOM.min} onPress={() => zoomTo(Math.ceil(zoom) - 1)} />}
       </View>

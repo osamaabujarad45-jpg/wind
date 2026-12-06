@@ -113,7 +113,8 @@ function AppleRouteMap(props: RouteMapProps) {
   </MapView>
   {/* The recenter button only clears the gesture: the follow effect then animates the camera (one animation, not two). */}
   {moved && <Pressable onPress={() => setMoved(false)}
-    accessibilityRole="button" accessibilityLabel={c.recenter} style={[styles.recenter, rtl ? { left: 10 } : { right: 10 }, shadow]}>
+    accessibilityRole="button" accessibilityLabel={c.recenter}
+    style={[styles.recenter, { bottom: 34 + (props.insets?.bottom ?? 0) }, rtl ? { left: 10 + (props.insets?.left ?? 0) } : { right: 10 + (props.insets?.right ?? 0) }, shadow]}>
     <Ionicons name="locate" size={20} color={palette.blue} />
   </Pressable>}
   </View>;
@@ -159,7 +160,7 @@ export function Car({ driver, title, approach, still, stale }: { driver: NonNull
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  recenter: { position: 'absolute', bottom: 34, width: 48, height: 48, borderRadius: 24, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  recenter: { position: 'absolute', width: 48, height: 48, borderRadius: 24, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   cover: { alignItems: 'center', justifyContent: 'center' },
   retry: { minWidth: 48, minHeight: 48, justifyContent: 'center', paddingHorizontal: 16, backgroundColor: palette.card, borderRadius: 12 },
 }));

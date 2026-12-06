@@ -1,7 +1,7 @@
 // The sheet over a full-screen map: a summary and its action stay on screen, drag up (or tap the grip) for everything else.
 // Height comes from what the summary needs, so large text and a pending-booking card grow it instead of clipping it.
 import { useEffect, useRef, useState } from 'react';
-import { Animated, KeyboardAvoidingView, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from './motion';
 import { useCopy } from './ui';
@@ -74,6 +74,15 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const measured = headerHeight > 0;
   useEffect(() => { if (measured) settleRef.current(open, false); }, [measured, travel]); // eslint-disable-line react-hooks/exhaustive-deps -- a remeasure repositions; it never animates
   useEffect(() => { if (measured) settleRef.current(open); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of state animates
+  // COMPONENTS.md §4: Back (Android) collapses an open sheet first.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !open || !expandable || typeof BackHandler?.addEventListener !== 'function') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      latest.current.onOpenChange(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [open, expandable]);
   const onPeekRef = useRef(onPeek);
   useEffect(() => { onPeekRef.current = onPeek; });
   const reported = useRef<{ side: boolean; peek: number } | null>(null); // the last report; null before the first

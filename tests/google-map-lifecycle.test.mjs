@@ -65,7 +65,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, './map-math': math, './route-preview': { __esModule: true, default: 'RoutePreview' },
     ...themeModules('./'),
-    './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside', pinCoordinatesSpoken: 'Pin at {lat}, {lng}' } }) },
+    './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', focusRing: () => ({}), isKeyboardFocus: () => false, webNoOutline: {}, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside', pinCoordinatesSpoken: 'Pin at {lat}, {lng}' } }) },
     './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     // The full-screen pin names what is under it; the request is a boundary here (src/reverse-place.ts has its own test).
     './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text, aloud },
@@ -126,7 +126,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
 const first = { latitude: 31.9, longitude: 35.2 }, latest = { latitude: 32.2, longitude: 35.3 };
 function find(node, type, title) {
   if (!node || typeof node !== 'object') return;
-  if (node.type === type && (!title || node.props.title === title)) return node.props;
+  if (node.type === type && (!title || node.props.title === title || node.props.label === title)) return node.props;
   for (const child of [node.props?.children].flat()) { const found = find(child, type, title); if (found) return found; }
 }
 {
@@ -208,7 +208,7 @@ for (const rtl of [false, true]) for (const file of ['google-map.native.tsx', 'r
   find(h.tree, 'PinMap').onReady(); await flush(); h.render();
   assert.equal(find(h.tree, 'Button', 'Confirm pin').disabled, true, 'a failed fix never silently confirms the fallback city');
   assert.ok(JSON.stringify(h.tree).includes('Choose manually'));
-  find(h.tree, 'Button', 'Use location').onPress(); await flush(); h.render();
+  find(h.tree, 'IconButton', 'Use location').onPress(); await flush(); h.render();
   find(h.tree, 'PinMap').onChange(latest); h.render();
   assert.equal(find(h.tree, 'Button', 'Confirm pin').disabled, false, 'retry recovers');
   h.unmount();
@@ -231,7 +231,7 @@ for (const rtl of [false, true]) for (const file of ['google-map.native.tsx', 'r
   const h = harness('pin-sheet.tsx');
   h.render(h.exports.default, { start: latest, onLocate: async () => { throw new Error('unavailable'); }, onConfirm() {} });
   find(h.tree, 'PinMap').onReady(); h.render();
-  find(h.tree, 'Button', 'Use location').onPress(); await flush(); h.render();
+  find(h.tree, 'IconButton', 'Use location').onPress(); await flush(); h.render();
   assert.equal(find(h.tree, 'Button', 'Confirm pin').disabled, false, 'a failed retry keeps the visible saved or manual pin confirmable');
   h.unmount();
 }
@@ -241,9 +241,10 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
   h.render(h.exports.default, { start: first, autoLocate: true, onConfirm() {}, onLocate: () => ++starts === 1
     ? new Promise((_resolve, reject) => { rejectOld = reject; }) : new Promise(resolve => { resolveNew = resolve; }) });
   find(h.tree, 'PinMap').onGesture(); h.render();
-  find(h.tree, 'Button', 'Use location').onPress(); h.render();
+  find(h.tree, 'IconButton', 'Use location').onPress(); h.render();
   rejectOld(new Error('unavailable')); await flush(); h.render();
-  assert.equal(find(h.tree, 'Button', 'Locating')?.loading, true, 'an aborted request cannot clear a newer location attempt');
+  assert.equal(find(h.tree, 'IconButton', 'Locating')?.disabled, true, 'an aborted request cannot clear a newer location attempt');
+  assert.equal(find(h.tree, 'IconButton', 'Locating')?.icon, 'hourglass-outline', 'an aborted request keeps the locating indicator');
   resolveNew(latest); await flush(); h.render();
   find(h.tree, 'PinMap').onReady(); find(h.tree, 'PinMap').onChange(latest); h.render();
   assert.equal(find(h.tree, 'Button', 'Confirm pin').disabled, false);
@@ -302,7 +303,7 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
   }, onConfirm() {} });
   await flush(); h.render();
   assert.deepEqual(requests, [false], 'automatic opening only checks existing permission');
-  find(h.tree, 'Button', 'Use location').onPress(); await flush(); h.render();
+  find(h.tree, 'IconButton', 'Use location').onPress(); await flush(); h.render();
   assert.deepEqual(requests, [false, true], 'system permission is requested only by the location button');
   h.unmount();
 }
