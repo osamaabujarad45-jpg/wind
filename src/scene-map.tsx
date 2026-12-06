@@ -86,11 +86,16 @@ export function SceneMapView(props: SceneMapProps) {
   useEffect(() => { loading.current?.(); }, [run]);
   if (failed) return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     {props.fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
-    <View style={[StyleSheet.absoluteFill, styles.cover]}>
-      <Pressable onPress={() => setAttempt(n => n + 1)} accessibilityRole="button" style={[styles.retry, { transform: [
-        { translateX: ((insets?.left ?? 0) - (insets?.right ?? 0)) / 2 },
-        { translateY: ((insets?.top ?? 0) - (insets?.bottom ?? 0)) / 2 },
-      ] }]}><Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium }}>{c.retry}</Text></Pressable>
+    <View style={[StyleSheet.absoluteFill, styles.cover]} accessibilityLiveRegion="polite">
+      <Pressable onPress={() => setAttempt(n => n + 1)} accessibilityRole="button"
+        accessibilityLabel={c.mapLoadFailed ? `${c.mapLoadFailed} — ${c.retry}` : c.retry}
+        style={[styles.retry, { transform: [
+          { translateX: ((insets?.left ?? 0) - (insets?.right ?? 0)) / 2 },
+          { translateY: ((insets?.top ?? 0) - (insets?.bottom ?? 0)) / 2 },
+        ] }]}>
+        {!!c.mapLoadFailed && <Text maxFontSizeMultiplier={maxScale} style={styles.failText}>{c.mapLoadFailed}</Text>}
+        <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{c.retry}</Text>
+      </Pressable>
     </View>
   </View>;
   const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null } : null;
@@ -137,5 +142,7 @@ export function BaselinePin({ center, onChange, onGesture, onMoving, onLoading, 
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   cover: { alignItems: 'center', justifyContent: 'center' },
-  retry: { minWidth: 48, minHeight: 48, justifyContent: 'center', paddingHorizontal: 16, backgroundColor: palette.card, borderRadius: 12 },
+  retry: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: palette.card, borderRadius: 12 },
+  failText: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary, textAlign: 'center' },
+  retryText: { fontFamily: face.medium, fontSize: 15, lineHeight: 26, color: palette.ink, textAlign: 'center' },
 }));
