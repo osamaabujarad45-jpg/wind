@@ -1,6 +1,6 @@
 import { useSession } from '../../session';
-import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Link, router } from 'expo-router';
 import { AdminLine, useAdminColumns } from '../../admin-layout';
@@ -10,7 +10,7 @@ import { PushRow } from '../../parts';
 import { NativePushRow } from '../../native-push-row';
 import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus } from '../../model';
-import { Badge, Empty, ErrorText, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { Badge, Empty, ErrorText, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
 import { face } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -18,7 +18,7 @@ import { themedStyles, useTheme } from '../../theme-context';
 type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
-  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
+  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
   pickupPayReviewsOpen: number;
   proofLocked?: number[]; ridesWithoutCode?: { orderId: number; at: number }[]; proofLockedCount?: number; ridesWithoutCodeCount?: number; // what an admin push would say; production sends none
   adminPushAvailable?: false; // private admin policy: no admin push; the Dashboard is the alert surface
@@ -78,12 +78,13 @@ export default function Dashboard() {
       {data.openIncidents > 0 && <Shortcut label={c.safetyIncidents} count={data.openIncidents}
         onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'safety' } })} />}
       {/* What waits for a decision leads, above the money: an ops screen opens on "needs you" (UI review, 23 Nov). */}
-      {(data.pendingDrivers > 0 || data.pendingSubscriptions > 0 || !!data.pendingShops || !!data.openSupport) && <>
+      {(data.pendingDrivers > 0 || data.pendingSubscriptions > 0 || !!data.pendingShops || !!data.pendingPlaceSuggestions || !!data.openSupport) && <>
         {!!data.openSupport && <Shortcut label={c.supportOpenCount} count={data.openSupport} onPress={() => router.navigate('/admin/support')} />}
         {/* every approval opens the one Approvals queue */}
         {data.pendingDrivers > 0 && <Shortcut label={c.pendingDrivers} count={data.pendingDrivers} onPress={() => router.navigate('/admin/approvals')} />}
         {data.pendingSubscriptions > 0 && <Shortcut label={c.pendingSubs} count={data.pendingSubscriptions} onPress={() => router.navigate('/admin/approvals')} />}
         {!!data.pendingShops && shopOn && <Shortcut label={c.approvalsShops} count={data.pendingShops} onPress={() => router.navigate('/admin/approvals')} />}
+        {!!data.pendingPlaceSuggestions && <Shortcut label={c.pendingPlaces} count={data.pendingPlaceSuggestions} onPress={() => router.navigate('/admin/places')} />}
       </>}
       <OfficeShelf />
 
@@ -150,57 +151,93 @@ function Shortcut({ label, count, onPress }: { label: string; count: number; onP
   </Press>;
 }
 
-// Stacked bars, one per day. Tap a bar for its values (the mobile stand-in for hover).
+// Pure scroll target that keeps a selected bar visible (centered when overflowing) in both LTR and RTL.
+export function chartScrollOffset(rect: { x: number; width: number }, viewWidth: number, contentWidth: number): number {
+  if (viewWidth <= 0 || contentWidth <= viewWidth) return 0;
+  const maxOffset = Math.max(0, contentWidth - viewWidth);
+  return Math.min(maxOffset, Math.max(0, Math.round(rect.x + rect.width / 2 - viewWidth / 2)));
+}
+
+// Stacked bars, one per day. Step day-by-day with 48dp prev/next controls or tap/scroll 44dp bars.
 function ProfitChart({ daily }: { daily: Stats['daily'] }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, money, row, language } = useCopy();
-  const [selected, setSelected] = useState(daily.length - 1);
+  const { c, money, row, rtl, language } = useCopy();
+  const [selected, setSelected] = useState<number | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const scrollSize = useRef({ view: 0, content: 0 });
+  const barRects = useRef<Record<number, { x: number; width: number }>>({});
+  const safeSelected = daily.length ? (selected === null ? daily.length - 1 : Math.min(Math.max(selected, 0), daily.length - 1)) : 0;
+  const reveal = useCallback((index: number, animated: boolean) => {
+    const rect = barRects.current[index];
+    const { view, content } = scrollSize.current;
+    if (!rect || !view || !content) return;
+    scrollRef.current?.scrollTo({ x: chartScrollOffset(rect, view, content), animated });
+  }, []);
+  useEffect(() => { if (daily.length) reveal(safeSelected, true); }, [daily.length, reveal, safeSelected, rtl]);
   if (!daily.length) return <AdminLine><Txt variant="title">{c.last14}</Txt><Empty icon="stats-chart-outline" title={c.noOrders} /></AdminLine>;
-  const safeSelected = Math.min(Math.max(selected, 0), daily.length - 1);
+  const stepDay = (delta: -1 | 1) => setSelected(cur => Math.min(Math.max((cur ?? daily.length - 1) + delta, 0), daily.length - 1));
   const max = Math.max(1, ...daily.map(d => d.commission + d.subscriptions));
   const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' });
   const pick = daily[safeSelected];
 
   return <AdminLine style={{ marginTop: 16 }}>
     <Txt variant="title" header>{c.last14}</Txt>
-    <Row gap={14} style={{ flexWrap: 'wrap' }}>
-      {([['commission', c.commissionRevenue], ['subscriptions', c.subscriptionRevenue]] as const).map(([key, label]) =>
-        <Row key={key} gap={6}><View style={[styles.swatch, { backgroundColor: SERIES[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
-    </Row>
-    <Txt variant="caption" style={{ color: palette.ink }}>
-      {day(pick.date)} · {c.commissionRevenue} {money(pick.commission)} · {c.subscriptionRevenue} {money(pick.subscriptions)}
-    </Txt>
-    <View style={styles.plot}>
-      <View style={[styles.grid, { top: 0 }]} />
-      <View style={[styles.bars, { flexDirection: row }]}>
-        {daily.map((d, i) => {
-          const total = d.commission + d.subscriptions;
-          return <Pressable key={d.date} style={styles.hit} onPress={() => setSelected(i)} hitSlop={4}
-            accessibilityRole="button" accessibilityLabel={`${day(d.date)}: ${c.commissionRevenue} ${money(d.commission)}, ${c.subscriptionRevenue} ${money(d.subscriptions)}`} accessibilityState={{ selected: i === safeSelected }}>
-            <View style={[styles.column, { height: `${Math.max(total / max * 100, total ? 3 : 0)}%`, opacity: i === safeSelected ? 1 : 0.75 }]}>
-              {d.subscriptions > 0 && <View style={[styles.segment, styles.top, { flex: d.subscriptions, backgroundColor: SERIES.subscriptions }]} />}
-              {d.commission > 0 && <View style={[styles.segment, !d.subscriptions && styles.top, { flex: d.commission, backgroundColor: SERIES.commission }]} />}
-            </View>
-          </Pressable>;
-        })}
-      </View>
-    </View>
-    <Row style={{ justifyContent: 'space-between', marginTop: 6 }}>
-      <Txt variant="caption">{day(daily[0].date)}</Txt>
+    <Row gap={14} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
+      <Row gap={14} style={{ flexWrap: 'wrap' }}>
+        {([['commission', c.commissionRevenue], ['subscriptions', c.subscriptionRevenue]] as const).map(([key, label]) =>
+          <Row key={key} gap={6}><View style={[styles.swatch, { backgroundColor: SERIES[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
+      </Row>
       <Txt variant="caption">{money(Math.round(max))} ↑</Txt>
-      <Txt variant="caption">{day(daily[daily.length - 1].date)}</Txt>
     </Row>
+    <Row gap={8} style={{ alignItems: 'center', marginTop: 8 }}>
+      <IconButton icon={rtl ? 'chevron-forward' : 'chevron-back'} label={c.chartPrevDay} tone="muted"
+        disabled={safeSelected <= 0} onPress={() => stepDay(-1)} />
+      <View style={{ flex: 1 }} accessibilityLiveRegion="polite">
+        <Txt variant="caption" style={{ color: palette.ink }}>
+          {day(pick.date)} · {c.commissionRevenue} {money(pick.commission)} · {c.subscriptionRevenue} {money(pick.subscriptions)}
+        </Txt>
+      </View>
+      <IconButton icon={rtl ? 'chevron-back' : 'chevron-forward'} label={c.chartNextDay} tone="muted"
+        disabled={safeSelected >= daily.length - 1} onPress={() => stepDay(1)} />
+    </Row>
+    <View style={styles.chartWrap}>
+      <View style={[styles.grid, { top: 0 }]} />
+      <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
+        contentContainerStyle={styles.track}
+        onLayout={e => { scrollSize.current.view = e.nativeEvent.layout.width; reveal(safeSelected, false); }}
+        onContentSizeChange={w => { scrollSize.current.content = w; reveal(safeSelected, false); }}>
+        <View style={[styles.bars, { flexDirection: row }]}>
+          {daily.map((d, i) => {
+            const total = d.commission + d.subscriptions;
+            return <Pressable key={d.date} style={[styles.hit, i === safeSelected && styles.hitSelected]} onPress={() => setSelected(i)}
+              onLayout={e => { barRects.current[i] = { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width }; if (i === safeSelected) reveal(i, false); }}
+              accessibilityRole="button" accessibilityLabel={`${day(d.date)}: ${c.commissionRevenue} ${money(d.commission)}, ${c.subscriptionRevenue} ${money(d.subscriptions)}`} accessibilityState={{ selected: i === safeSelected }}>
+              <View style={[styles.column, { height: `${Math.max(total / max * 100, total ? 3 : 0)}%`, opacity: i === safeSelected ? 1 : 0.75 }]}>
+                {d.subscriptions > 0 && <View style={[styles.segment, styles.top, { flex: d.subscriptions, backgroundColor: SERIES.subscriptions }]} />}
+                {d.commission > 0 && <View style={[styles.segment, !d.subscriptions && styles.top, { flex: d.commission, backgroundColor: SERIES.commission }]} />}
+              </View>
+            </Pressable>;
+          })}
+        </View>
+        <Row style={{ justifyContent: 'space-between', marginTop: 6 }}>
+          <Txt variant="caption">{day(daily[0].date)}</Txt>
+          <Txt variant="caption">{day(daily[daily.length - 1].date)}</Txt>
+        </Row>
+      </ScrollView>
+    </View>
   </AdminLine>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   reviewLink: { color: palette.warn, textDecorationLine: 'underline', paddingVertical: 10, fontFamily: face.medium, fontSize: 14, lineHeight: 24 },
   swatch: { width: 10, height: 10, borderRadius: 3 },
-  plot: { height: 150, marginTop: 10, borderBottomWidth: 1, borderBottomColor: palette.line },
+  chartWrap: { marginTop: 10 },
   grid: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: palette.muted },
-  bars: { flex: 1, alignItems: 'flex-end', gap: 4 },
-  hit: { flex: 1, height: '100%', justifyContent: 'flex-end' },
+  track: { flexGrow: 1 },
+  bars: { height: 150, alignItems: 'flex-end', gap: 4, borderBottomWidth: 1, borderBottomColor: palette.line },
+  hit: { flex: 1, minWidth: 44, height: '100%', justifyContent: 'flex-end', paddingHorizontal: 8, borderRadius: 8 },
+  hitSelected: { backgroundColor: palette.card, borderWidth: 1, borderColor: palette.forest },
   column: { gap: 2 },
   segment: { minHeight: 2 },
   top: { borderTopLeftRadius: 4, borderTopRightRadius: 4 },
