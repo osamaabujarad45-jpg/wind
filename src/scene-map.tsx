@@ -142,7 +142,7 @@ export function BaselinePin({ center, onChange, onGesture, onMoving, onLoading, 
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   cover: { alignItems: 'center', justifyContent: 'center' },
-  retry: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: palette.card, borderRadius: 12 },
+  retry: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field, borderRadius: 12 },
   failText: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary, textAlign: 'center' },
   retryText: { fontFamily: face.medium, fontSize: 15, lineHeight: 26, color: palette.ink, textAlign: 'center' },
 }));
