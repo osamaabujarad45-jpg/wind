@@ -258,7 +258,7 @@ for (const [input, expected] of [
     Object.assign(modules, {
       '../../api': { ApiError, useApi: () => ({ data: { items }, reload: async () => {} }),
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
-      '../../command-id': { newRequestId: newId }, '../../model': model, '../../session': modules['../session'],
+      '../../command-id': { newRequestId: newId }, '../../use-once': { useOnce: () => work => work() }, '../../model': model, '../../session': modules['../session'],
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language: 'en', money: String, err: String }) },
       ...themeModules('../../'),
     });

@@ -30,7 +30,7 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
   const [busy, setBusy] = useState('');
   const [failure, setFailure] = useState('');
   const now = useMinute();
-  if (!data) return <Loading failed={!!error} onRetry={reload} />;
+  if (!data) return <Loading failed={!!error} onRetry={reload} error={error} />;
   const office = data.office;
   if (!office && (data.canReceive === false || data.canManage === false)) return null;
   const act = (action: 'received' | 'collected' | 'donated' | 'destroyed') => once(async () => {

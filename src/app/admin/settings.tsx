@@ -39,7 +39,7 @@ export default function AdminSettings() {
   const { data, error, reload } = useApi<SettingsResponse>('/me?payroll=1');
   // The form opens at once from the session's settings. Payroll arrives as a separate field older builds never see;
   // it fills untouched inputs in place, so a slow response cannot wipe what the admin already typed (R3-12).
-  if (!data && !me?.settings) return <Screen><Header title={c.settings} /><Loading failed={!!error} onRetry={reload} /></Screen>;
+  if (!data && !me?.settings) return <Screen><Header title={c.settings} /><Loading failed={!!error} onRetry={reload} error={error} /></Screen>;
   return <AdminSettingsForm initial={{ ...defaultSettings, ...(me?.settings ?? {}) }} payroll={data ?? null} />;
 }
 

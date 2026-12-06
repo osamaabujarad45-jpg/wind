@@ -5,6 +5,7 @@ import { ActivityIndicator, Platform, Switch, View } from 'react-native';
 import { api, ApiError, useApi } from '../../api';
 import { isolate, minorFromText, type MerchantItem } from '../../model';
 import { newRequestId } from '../../command-id';
+import { useOnce } from '../../use-once';
 import { useSession } from '../../session';
 import { Button, Choices, Empty, ErrorText, Field, fill, Header, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
@@ -18,12 +19,13 @@ export default function MerchantCatalogue() {
   // Each opening is its own object, so a save that answers late closes only the form that sent it (never a later "new" one).
   const [editing, setEditing] = useState<{ item: MerchantItem | null } | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const [actionError, setActionError] = useState('');
+  const [actionError, setActionError] = useState<{ id: number; text: string } | null>(null); // shown under the row it belongs to
+  const once = useOnce(); // two quick taps both saw busy === null
   if (!data) return <Screen><Header title={c.merchantCatalogue} back={back} /><Loading failed={!!error} onRetry={reload} /></Screen>;
   async function toggle(item: MerchantItem) {
-    setBusy(item.id); setActionError('');
+    setBusy(item.id); setActionError(null);
     try { await api(`/merchant/items/${item.id}`, { available: !item.available }); await reload(); }
-    catch (e) { setActionError(err(e)); }
+    catch (e) { setActionError({ id: item.id, text: err(e) }); }
     finally { setBusy(null); }
   }
   const sections = [...new Set(data.items.map(i => i.section))];
@@ -35,7 +37,6 @@ export default function MerchantCatalogue() {
     <Header title={c.merchantCatalogue} back={back} />
     {!data.items.length && <Empty icon="pricetags-outline" title={c.merchantNoItems} body={c.merchantNoItemsBody} />}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-    <ErrorText>{actionError}</ErrorText>
     {sections.map(section => <View key={section} style={{ marginBottom: 20 }}>
       <Section title={isolate(section)} />
       {data.items.filter(i => i.section === section).map(i => <View key={i.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 8 }}>
@@ -48,7 +49,7 @@ export default function MerchantCatalogue() {
         </Row>
         {/* The state, as a switch: a button labelled "Out of stock" on an item in stock read as the item's state (design review 17 Nov). */}
         <Row gap={8} style={{ minHeight: 44 }}>
-          <Switch value={i.available} onValueChange={() => toggle(i)} disabled={busy === i.id} hitSlop={8}
+          <Switch value={i.available} onValueChange={() => { void once(() => toggle(i)); }} disabled={busy === i.id} hitSlop={8}
             accessibilityLabel={fill(c.merchantStockOf, { item: language === 'ar' ? i.nameAr : i.nameEn })} accessibilityState={{ busy: busy === i.id }}
             trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}
             // react-native-web ignores thumbColor while the switch is on and paints its own teal
@@ -57,6 +58,7 @@ export default function MerchantCatalogue() {
           <Txt variant="label" style={{ flexShrink: 1, color: i.available ? palette.olive : palette.secondary }}>{i.available ? c.merchantInStock : c.merchantNotInStock}</Txt>
         </Row>
         {!i.available && <Txt variant="caption">{c.merchantOutOfStock}</Txt>}
+        <ErrorText>{actionError?.id === i.id ? actionError.text : ''}</ErrorText>
       </View>)}
     </View>)}
   </Screen>;

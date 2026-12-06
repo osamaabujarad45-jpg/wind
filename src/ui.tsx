@@ -155,7 +155,7 @@ export function Screen({ children, onRefresh, footer, scrollRef }: {
   const { palette } = useTheme();
   const styles = useStyles();
   const [refreshing, setRefreshing] = useState(false);
-  const refresh = onRefresh && (async () => { setRefreshing(true); await onRefresh(); setRefreshing(false); });
+  const refresh = onRefresh && (async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } });
   // Inside tabs the TabBar already clears the system navigation bar; a second bottom inset left a dead band (A53).
   const inTabs = useContext(BottomTabBarHeightContext) !== undefined;
   const wide = useContext(WideContext);
@@ -307,6 +307,14 @@ export function Avatar({ name, size: s = 44, tone = 'forest' }: { name: string; 
 // ---------- controls ----------
 
 // Press feedback: 3% scale over 120ms on the UI thread.
+// Web keyboard users see where they are: a ring that shows only after Tab, never after a click or touch.
+let keyboardFocus = false;
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  document.addEventListener('keydown', e => { if (e.key === 'Tab') keyboardFocus = true; }, true);
+  document.addEventListener('pointerdown', () => { keyboardFocus = false; }, true);
+}
+export const focusRing = (palette: { blue: string }): ViewStyle => ({ outlineStyle: 'solid', outlineWidth: 2, outlineOffset: 2, outlineColor: palette.blue } as ViewStyle);
+
 export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityHint, accessibilityLanguage, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt }: {
   children: React.ReactNode; onPress?: () => void; style?: StyleProp<ViewStyle>; containerStyle?: StyleProp<ViewStyle>; disabled?: boolean;
   accessibilityLabel?: string; accessibilityRole?: 'button' | 'link' | 'radio' | 'checkbox'; accessibilityState?: { checked?: boolean; busy?: boolean; expanded?: boolean };
@@ -318,13 +326,16 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   tilt?: boolean; // a tile that leans back in depth as it is pressed, like a key going down (home service tiles)
 }) {
   const [pressed, setPressed] = useState(false);
+  const [ring, setRing] = useState(false);
+  const { palette } = useTheme();
   const still = useReducedMotion(); // reduced motion: the scale press only, no lean in depth
   const lean = tilt && !still;
   const lang = Platform.OS === 'web' && accessibilityLanguage ? { lang: accessibilityLanguage } : {}; // react-native-web forwards `lang`
   return <Pressable style={containerStyle} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} hitSlop={hitSlop}
     accessibilityHint={accessibilityHint} accessibilityLanguage={accessibilityLanguage} {...lang}
-    aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} pressRetentionOffset={16}>
-    <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
+    aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
+    onFocus={() => setRing(Platform.OS === 'web' && keyboardFocus)} onBlur={() => setRing(false)}>
+    <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), ring && focusRing(palette), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
   </Pressable>;
 }
 
@@ -695,10 +706,11 @@ export function Stat({ label, value, tone = 'card', index = 0, detail }: { label
 }
 
 /** The first load in flight; once it has failed, a retry instead of a spinner that never ends (the screen's ErrorText says why). */
-export function Loading({ failed, onRetry }: { failed?: boolean; onRetry?: () => void }) {
+/** A failed load says why and offers the way out together: pass the error and the retry. */
+export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?: () => void; error?: unknown }) {
   const { palette } = useTheme();
-  const { c } = useCopy();
-  if (failed && onRetry) return <View style={{ paddingVertical: 16 }}><Button title={c.retry} icon="refresh" variant="soft" onPress={onRetry} /></View>;
+  const { c, err } = useCopy();
+  if (failed && onRetry) return <View style={{ paddingVertical: 16, gap: 8 }}>{!!error && <ErrorText>{err(error)}</ErrorText>}<Button title={c.retry} icon="refresh" variant="soft" onPress={onRetry} /></View>;
   return <View style={{ padding: 32 }} accessible accessibilityRole="progressbar" accessibilityLabel={c.loadingState}><ActivityIndicator color={palette.olive} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden /></View>;
 }
 

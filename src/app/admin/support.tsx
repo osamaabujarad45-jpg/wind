@@ -67,7 +67,7 @@ export default function AdminSupport() {
         </Press>)}</Row>
       </>}
     </View>}
-    {!rows ? (list.error ? <ErrorText>{err(list.error)}</ErrorText> : <Loading />)
+    {!rows ? <Loading failed={!!list.error} onRetry={list.reload} error={list.error} />
       : rows.length === 0 ? <Empty icon="chatbubbles-outline" title={c.supportNone} />
       : <View>{list.error && !list.data && <ErrorText>{err(list.error)}</ErrorText>}{rows.map(t => <Press key={t.id} onPress={() => setSelected(t.id)} accessibilityRole="button"
         accessibilityLabel={[t.person.name, t.waiting ? c.supportWaiting : null, t.id === selected ? c.supportSelected : null, t.last?.body].filter(Boolean).join('. ')}
@@ -148,7 +148,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
 
   if (!data) return <View>
     {onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />}
-    {error ? <ErrorText>{err(error)}</ErrorText> : <Loading />}
+    <Loading failed={!!error} onRetry={reload} error={error} />
   </View>;
   const latest = data.messages;
   const shown = older ? [...older.messages.filter(m => !latest.some(l => l.id === m.id)), ...latest] : latest;

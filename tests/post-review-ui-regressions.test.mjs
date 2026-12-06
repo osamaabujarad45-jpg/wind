@@ -198,4 +198,12 @@ assert.equal((book.match(/\(!!recipientPhone\.trim\(\) \|\| !!recipientName\.tri
 assert.match(book, /recipientPhone: !pending && service !== 'ride'/, 'a replayed booking is never blocked by its own disabled recipient field');
 assert.match(order, /disabled=\{!!order\.rating \|\| busy\}/, 'stars wait while another action runs');
 assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRegion="polite"><Press accessibilityRole="button" onPress=\{\(\) => \{ void reload\(\); \}\}/, 'the paused-updates row is announced');
+// 17. Web keyboard focus is visible on every Press; a failed load says why next to its Retry.
+assert.match(ui, /onFocus=\{\(\) => setRing\(Platform\.OS === 'web' && keyboardFocus\)\}/, 'Press draws a ring after Tab on the web');
+assert.match(ui, /ring && focusRing\(palette\)/);
+assert.match(ui, /\{!!error && <ErrorText>\{err\(error\)\}<\/ErrorText>\}<Button title=\{c\.retry\}/, 'Loading shows the reason above Retry');
+assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.reload\} error=\{list\.error\} \/>/, 'the support list pairs its error with Retry');
+const catalogue = read('../src/app/merchant/catalogue.tsx');
+assert.match(catalogue, /onValueChange=\{\(\) => \{ void once\(\(\) => toggle\(i\)\); \}\}/, 'the stock switch is single-flight');
+assert.match(catalogue, /actionError\?\.id === i\.id \? actionError\.text : ''/, 'a stock error sits under its own row');
 console.log('post-review UI regressions passed');
