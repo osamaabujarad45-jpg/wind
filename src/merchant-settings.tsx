@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AccessibilityInfo, Platform, View } from 'react-native';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
-import { hhmm, isolate, minuteFromText, type Merchant } from './model';
+import { hhmm, isolate, latinDigits, minuteFromText, type Merchant } from './model';
 import { useSession } from './session';
 import { Button, ErrorText, Field, fill, Loading, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
@@ -45,7 +45,7 @@ export function MerchantControls({ merchant, reload, pinned = false }: MerchantS
 }
 
 // A number pad has no colon: keep four digits and put the colon in after the hour (0830 -> 08:30).
-const clockText = (value: string) => { const digits = value.replace(/\D/g, '').slice(0, 4); return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits; };
+const clockText = (value: string) => { const digits = latinDigits(value).replace(/\D/g, '').slice(0, 4); return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits; };
 
 export function MerchantHours({ merchant, reload }: MerchantSettingsProps) {
   const [saved, setSaved] = useState(false);

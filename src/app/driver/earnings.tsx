@@ -19,7 +19,7 @@ const entryTone = { pending: 'warn', confirmed: 'olive', disputed: 'error' } as 
 export default function Earnings() {
   const { palette, tones } = useTheme();
   const styles = useStyles();
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const { time } = useFormat();
   const { data, error, reload } = useApi<{ today: Bucket; week: Bucket; all: Bucket }>('/driver/earnings');
   const cash = useApi<Cash>('/driver/cash', 15_000);
@@ -58,7 +58,7 @@ export default function Earnings() {
       <Txt variant="title" style={styles.amount}>{handoverValue(handover)}</Txt>
       <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>
       <Button title={c.cashConfirm} icon="checkmark-circle-outline" loading={busy === handover.id} disabled={busy !== null}
-        onPress={() => confirm(handoverValue(handover), () => decide(handover, 'confirm'), c.cashConfirm, c.no, false)} />
+        onPress={() => confirm(`${c.cashConfirm}: ${handoverValue(handover)}${rtl ? '؟' : '?'}`, () => decide(handover, 'confirm'), c.cashConfirm, c.no, false)} />
       <Button title={c.cashDispute} variant="ghost" disabled={busy !== null}
         onPress={() => confirm(c.cashDisputeConfirm, () => decide(handover, 'dispute'), c.cashDispute, c.no)} />
     </View>

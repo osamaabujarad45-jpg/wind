@@ -122,10 +122,7 @@ function BookForm() {
   const [loadingHelp, setLoadingHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // The offline-captain consent belongs to the route it was asked for: change the service or either end and the question is gone.
-  const consentKey = JSON.stringify([service, pickupCity, pickupPoint, dropoffCity, dropoffPoint]);
   const [offlineAskedFor, setOfflineAskedFor] = useState<string | null>(null);
-  const askCaptainOffline = offlineAskedFor === consentKey;
   const fixMarked = useRef(false); // the banner is the fix-marked one, whatever the language
   const [swapNotice, setSwapNotice] = useState('');
   const [locationError, setLocationError] = useState('');
@@ -163,6 +160,9 @@ function BookForm() {
   const chosen = slot !== null && slots.includes(slot) ? slot : slots[0] ?? null;
   const scheduledFor = pending ? pending.payload.scheduledFor ?? null : when === 'later' ? chosen : null;
   const wantsScope = service === 'freight' && me?.capabilities?.declaredScope === true;
+  // The offline-captain consent belongs to the trip it was asked for: change the service, either end or the time and the question is gone.
+  const consentKey = JSON.stringify([service, pickupCity, pickupPoint, dropoffCity, dropoffPoint, scheduledFor]);
+  const askCaptainOffline = offlineAskedFor === consentKey;
   // An immediate load's window starts when its quote does: every re-quote (expiry, price change, retry) restarts it,
   // so the declared start is at most one quote lifetime old, not a half-hour bucket.
   const [quotedAt, setQuotedAt] = useState(() => Date.now());

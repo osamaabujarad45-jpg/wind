@@ -1,7 +1,7 @@
 // "Where to?": pickup and destination fields over instant suggestions from the server's Palestine place index, with saved
 // and recent places first. Works offline for towns and saved places. The fallback asks OpenStreetMap's wider search.
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, errorCode } from './api';
@@ -33,7 +33,7 @@ export const sharedMessage = { out_of_range: 'sharedLocationRange', outside_area
 function Row({ icon, title, detail, detailLine, phone, website, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; phone?: string; website?: string; onPress?: () => void; onForget?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, row, align } = useCopy();
+  const { c, row, align, openLink } = useCopy();
   const shownDetail = detailLine || (detail ? isolate(detail) : '');
   const label = shownDetail ? `${title}, ${spoken(shownDetail)}` : title;
   const content = <>
@@ -46,8 +46,8 @@ function Row({ icon, title, detail, detailLine, phone, website, onPress, onForge
   return <View style={[styles.rowWrap, { flexDirection: row }]}>
     {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
       : <View accessible accessibilityLabel={label} style={[styles.row, { flex: 1, flexDirection: row }]}>{content}</View>}
-    {phone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${phone}`} onPress={() => { void Linking.openURL(`tel:${phone}`); }} />}
-    {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => { void Linking.openURL(website); }} />}
+    {phone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${phone}`} onPress={() => openLink(`tel:${phone}`)} />}
+    {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => openLink(website)} />}
     {onForget && <IconButton icon="trash-outline" tone="muted" label={`${c.forgetPlace}: ${title}`} onPress={onForget} />}
   </View>;
 }

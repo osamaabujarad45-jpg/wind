@@ -60,7 +60,7 @@ export { fill };
 
 // A call or website link that cannot open says so; it never fails silently.
 function launchLink(url: string, failure: string) {
-  Linking.openURL(url).catch(() => { if (Platform.OS === 'web') window.alert(failure); else Alert.alert(failure); });
+  Linking.openURL(url).catch(() => { if (Platform.OS === 'web') window.alert(failure); else Alert.alert('', failure); });
 }
 // Native confirm on iOS/Android; window.confirm on web where Alert buttons don't render.
 // The action names the dialog and the message goes in the body: Android cuts alert titles at two lines.
