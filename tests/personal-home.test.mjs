@@ -279,6 +279,8 @@ test('The kit gives Home the semantics this harness draws it with', () => {
   assert.match(tabs, /accessibilityRole="radio" accessibilityLabel=\{label\} accessibilityState=\{\{ checked: on \}\}/, 'each line is a radio named by its label');
   assert.match(tabs, /onPress=\{\(\) => onChange\(line\)\}/);
   assert.match(tabs, /aria-checked=\{on\}/, 'react-native-web reads the checked state from aria-checked');
+  assert.match(tabs, /large \? styles\.tabLarge : styles\.tabEqual/, 'equal or word-sized tabs, never both (native flex: 1 overrides flexBasis auto)');
+  assert.doesNotMatch(source.slice(source.indexOf('  tab: {'), source.indexOf('  tabEqual:')), /flex: 1/, 'the shared tab style has no flex: 1');
   const pill = source.slice(source.indexOf('export function SearchPill'), source.indexOf('export function StateMark'));
   assert.match(pill, /<Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'the search pill is named by its question, or by its spoken form');
   const chip = source.slice(source.indexOf('export function MapChip'), source.indexOf('export function ServiceTabs'));
@@ -286,8 +288,6 @@ test('The kit gives Home the semantics this harness draws it with', () => {
   assert.match(chip, /: <View accessible=\{!!accessibilityLabel\}[^>]*accessibilityLabel=\{accessibilityLabel\}>/, 'a MapChip without an action is not a control and speaks only a given label');
   const profile = source.slice(source.indexOf('export function ProfileChip'), source.indexOf('const useStyles'));
   assert.match(profile, /<Press onPress=\{onPress\} accessibilityLabel=\{label\}/, 'ProfileChip is named by its label');
-  assert.match(source, /export function ProfileChip[\s\S]*?<Press onPress=\{onPress\} accessibilityLabel=\{label\}/, 'the profile chip is named by its label');
-  assert.match(source, /export function MapChip[\s\S]*?accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'a map chip is named by its label');
 });
 
 test('Home names the profile chip and Roads without bidi marks, and both open their screens', async () => {

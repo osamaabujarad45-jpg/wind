@@ -42,7 +42,7 @@ export function ServiceTabs({ value, onChange, items, label: groupLabel }: { val
   return <View accessibilityRole="radiogroup" accessibilityLabel={groupLabel} style={[styles.tabs, { flexDirection: row }, large && { flexWrap: 'wrap' }]}>
     {items.map(({ line, label }) => {
       const on = line === value;
-      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)} style={[styles.tab, { flexDirection: row }, large && styles.tabLarge]}>
+      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)} style={[styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }]}>
         <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
         <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
         {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
@@ -225,7 +225,9 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
 const useStyles = themedStyles(palette => StyleSheet.create({
   chip: { minHeight: 44, borderRadius: 22, backgroundColor: palette.card, alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 4 },
   tabs: { borderBottomWidth: 1, borderBottomColor: palette.hair },
-  tab: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 6, paddingVertical: 6 },
+  // Equal thirds, or (large text) each tab as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
+  tab: { minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 6, paddingVertical: 6 },
+  tabEqual: { flex: 1 },
   tabLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
   search: { minHeight: 52, borderRadius: 26, backgroundColor: palette.muted, alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 10 }, // room for Arabic descenders and hamzas
