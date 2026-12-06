@@ -63,7 +63,7 @@ export default function MerchantHome() {
 
   // Without phone push (local-alert.ts), an order that arrives while the inbox is open rings once.
   useNewIds(orders?.filter(order => isOpen(order) && shopAcceptable(order, serverNow())).map(order => order.id), arrived =>
-    localAlert(arrived.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: arrived.length }), isolate(merchant?.name ?? ''), '/merchant'));
+    localAlert(arrived.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: arrived.length }), merchant?.name ?? '', '/merchant'));
 
   if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} /><Loading failed={!!mine.error} onRetry={mine.reload} /></Screen>;
   if (!merchant) return <Apply onDone={mine.reload} />;

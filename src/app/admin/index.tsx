@@ -2,7 +2,7 @@ import { useSession } from '../../session';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Link, router } from 'expo-router';
+import { router } from 'expo-router';
 import { AdminLine, useAdminColumns } from '../../admin-layout';
 import { useApi } from '../../api';
 import { OfficeShelf } from '../../office-ui';
@@ -12,7 +12,6 @@ import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '../../model';
 import { Badge, Empty, ErrorText, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
-import { face } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
 type Stats = {
@@ -51,13 +50,17 @@ export default function Dashboard() {
       {!!data.proofLocked?.length && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.ownerProofLocked, { n: data.proofLockedCount ?? data.proofLocked.length })}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerProofLockedBody}</Txt>
-        {data.proofLocked.map(id => <Link key={id} href={`/order/${id}`} accessibilityLabel={aloud(orderCode(id))} style={styles.reviewLink}>{ltr(orderCode(id))}</Link>)}
+        {data.proofLocked.map(id => <Press key={id} accessibilityRole="link" accessibilityLabel={orderCode(id)} onPress={() => router.push(`/order/${id}`)} style={styles.reviewPress}>
+          <Txt variant="label" style={styles.reviewLink}>{ltr(orderCode(id))}</Txt>
+        </Press>)}
       </AdminLine></View>}
       {/* D-7: a ride ended on the captain's word; the owner phones the rider to check they arrived. */}
       {!!data.ridesWithoutCode?.length && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.ownerNoCodeRides, { n: data.ridesWithoutCodeCount ?? data.ridesWithoutCode.length })}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerNoCodeRidesBody}</Txt>
-        {data.ridesWithoutCode.map(ride => <Link key={ride.orderId} href={`/order/${ride.orderId}`} accessibilityLabel={aloud(orderCode(ride.orderId))} style={styles.reviewLink}>{ltr(orderCode(ride.orderId))}</Link>)}
+        {data.ridesWithoutCode.map(ride => <Press key={ride.orderId} accessibilityRole="link" accessibilityLabel={orderCode(ride.orderId)} onPress={() => router.push(`/order/${ride.orderId}`)} style={styles.reviewPress}>
+          <Txt variant="label" style={styles.reviewLink}>{ltr(orderCode(ride.orderId))}</Txt>
+        </Press>)}
       </AdminLine></View>}
       {!!data.blockReviewsOverdue && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.blockReviewsOverdue, { n: data.blockReviewsOverdue })}</Txt>
@@ -70,9 +73,11 @@ export default function Dashboard() {
           const reason = c[`pickup_${review.reason}`];
           const suggestion = review.suggestedCents == null ? c.pickupPayNoSuggestion
             : fill(c.pickupPaySuggestion, { pay: money(review.suggestedCents / 100) });
-          return <Link key={review.orderId} href={`/order/${review.orderId}`} accessibilityLabel={aloud([review.orderCode, review.driverName, reason, suggestion].filter(Boolean).join(' · '))} style={styles.reviewLink}>
-            {ltr(review.orderCode)}{review.driverName && ` · ${isolate(review.driverName)}`}{` · ${reason} · ${suggestion}`}
-          </Link>;
+          return <Press key={review.orderId} accessibilityRole="link" accessibilityLabel={[review.orderCode, review.driverName, reason, suggestion].filter(Boolean).join(' · ')} onPress={() => router.push(`/order/${review.orderId}`)} style={styles.reviewPress}>
+            <Txt variant="label" style={styles.reviewLink}>
+              {ltr(review.orderCode)}{review.driverName && ` · ${isolate(review.driverName)}`}{` · ${reason} · ${suggestion}`}
+            </Txt>
+          </Press>;
         })}
       </AdminLine></View>}
       {data.openIncidents > 0 && <Shortcut label={c.safetyIncidents} count={data.openIncidents}
@@ -230,7 +235,8 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  reviewLink: { color: palette.warn, textDecorationLine: 'underline', paddingVertical: 10, fontFamily: face.medium, fontSize: 14, lineHeight: 24 },
+  reviewPress: { minHeight: 44, paddingVertical: 10, justifyContent: 'center' },
+  reviewLink: { color: palette.warn, textDecorationLine: 'underline' },
   swatch: { width: 10, height: 10, borderRadius: 3 },
   chartWrap: { marginTop: 10 },
   grid: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: palette.muted },

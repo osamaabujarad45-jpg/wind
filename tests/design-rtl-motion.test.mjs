@@ -181,6 +181,8 @@ for (const passes of [
 const uiSource = fs.readFileSync(path.join(srcDir, 'ui.tsx'), 'utf8');
 assert.ok(fs.readFileSync(path.join(srcDir, 'announcements.tsx'), 'utf8').includes('const text = aloud(raw);'), 'announce() cleans its text on entry');
 assert.ok(fs.readFileSync(path.join(srcDir, 'scene-map.tsx'), 'utf8').includes('const spokenLabel = aloud(label);'), 'the map frame title and aria-label are cleaned');
+const localAlertSource = fs.readFileSync(path.join(srcDir, 'local-alert.ts'), 'utf8');
+assert.ok(localAlertSource.includes('title: aloud(title)') && localAlertSource.includes('body: aloud(body)'), 'localAlert strips direction marks from native notification text');
 for (const said of ['accessibilityLabel={aloud(accessibilityLabel ?? markedWords(children))}', 'accessibilityLabel={aloud(item.label)}', 'announceForAccessibility(aloud(children))'])
   assert.ok(uiSource.includes(said), `ui.tsx speaks through aloud(): ${said}`);
 

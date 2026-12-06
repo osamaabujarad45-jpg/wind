@@ -8,12 +8,13 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 // expo-haptics directly, not ui.tsx's haptic: ui → session → native-push → here would be an import cycle.
 import { apiSessionRevision } from './api-client';
+import { aloud } from './model';
 import { nativePushRegistered } from './push-state.ts';
 
 export function localAlert(title: string, body: string, url?: string) {
   if (Platform.OS === 'web' || nativePushRegistered(apiSessionRevision())) return; // the server's push is the alert from then on
   void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-  void Notifications.scheduleNotificationAsync({ content: { title, body, sound: 'default', data: url ? { url } : {} }, trigger: null }).catch(() => undefined);
+  void Notifications.scheduleNotificationAsync({ content: { title: aloud(title), body: aloud(body), sound: 'default', data: url ? { url } : {} }, trigger: null }).catch(() => undefined);
 }
 
 /** Calls `onNew` with the ids that were not in any earlier list. The first list is what was already there: nothing rings. */

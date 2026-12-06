@@ -575,13 +575,14 @@ export function orderCode(id: number): string {
  * sentence; brief §8 requires codes to keep their direction.
  */
 export function ltr(text: string): string {
-  return `\u2066${text}\u2069`;
+  return text ? `\u2066${text}\u2069` : '';
 }
 
 /** First-strong isolate (FSI\u2026PDI) for free text of either direction (a name, a note) inside a line of the other.
  *  Its own direction marks are dropped: a stray PDI would close the isolate early. */
 export function isolate(text: string): string {
-  return `\u2068${text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')}\u2069`;
+  const clean = text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+  return clean ? `\u2068${clean}\u2069` : '';
 }
 
 /** Text for a screen reader: the same words without direction marks (isolate, ltr, LRM/RLM), which a reader would say.
