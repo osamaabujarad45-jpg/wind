@@ -30,7 +30,7 @@ export const shadow: ViewStyle = themeKits.day.shadow;
 // Bottom sheets over the map cast upward.
 export const sheetShadow: ViewStyle = themeKits.day.sheetShadow;
 
-// Compact scale (Material 3 / Apple HIG): 14pt body, 36–48pt controls, every tap target ≥ 48dp in its own box.
+// Compact scale (Material 3 / Apple HIG): 14pt body, 40–48pt controls, every tap target ≥ 48dp in its own box.
 // A hitSlop only reaches over the control beside it, and the sibling on top takes the tap, so the box carries the target.
 // Read from the theme scale (A17): a list row is 56, a compact icon face 40 (drawn inside the 48 iconButton, which stays the touch area).
 export const size = { control: sizes.control, small: sizes.controlSm, row: sizes.row, radius: radius.lg, gutter: space[4] };
@@ -192,7 +192,7 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
   icon: IconName; label: string; onPress: () => void; tone?: 'card' | 'muted' | 'forest'; disabled?: boolean;
   /** A 1px control edge while enabled: a card-tone button sitting on a card has no fill contrast of its own. */
   edge?: boolean;
-  /** Floating map controls: keep the full 48dp hit box while drawing a 36dp visual disc so the map breathes. */
+  /** Floating map controls: keep the full 48dp hit box while drawing a 40dp visual disc (theme sizes.controlSm) so the map breathes. */
   compact?: boolean;
 }) {
   const { palette, shadow } = useTheme();

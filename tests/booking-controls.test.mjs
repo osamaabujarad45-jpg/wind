@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { face } from '../src/theme.ts';
+import { face, radius, sizes, space } from '../src/theme.ts';
 
 // Booking's shared controls: a real 48dp tap target on every control, a nameable choice group,
 // and a route spine that names each end in the reader's own language.
@@ -36,7 +36,7 @@ const between = (source, from, to) => {
 const native = { StyleSheet: { hairlineWidth: 1 } };
 const theme = read('../src/theme.ts');
 const palette = runInNewContext(`(${literal(theme.slice(theme.indexOf('export const palettes')), 'day: {')})`);
-const size = runInNewContext(`(${literal(ui, 'export const size =')})`);
+const size = runInNewContext(`(${literal(ui, 'export const size =')})`, { sizes, radius, space });
 const styles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const size = ${JSON.stringify(size)};
   const shadow = {}; const headingFont = new Proxy({}, { get: (_, weight) => 'heading-' + String(weight) });
   return (${literal(ui, 'StyleSheet.create(')}); })()`, native);

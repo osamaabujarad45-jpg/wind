@@ -73,7 +73,9 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   assert.match(stepper, /previous\.current !== value && Platform\.OS !== 'web'\) AccessibilityInfo\.announceForAccessibility\(`\$\{label\}: \$\{value\}`\)/);
   assert.equal(stepper.match(/style=\{styles\.stepperKey\}/g)?.length, 2);
   const style = name => ui.match(new RegExp(`^  ${name}: \\{([^}]+)\\}`, 'm'))?.[1];
-  const control = Number(ui.match(/control: (\d+)/)?.[1]);
+  // ui.tsx size.control is theme.ts sizes.control (A17).
+  assert.match(ui, /export const size = \{ control: sizes\.control,/);
+  const control = Number(readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8').match(/export const sizes = \{[^}]*\bcontrol: (\d+)/)?.[1]);
   const dimension = (source, name) => source?.includes(`${name}: size.control`) ? control : Number(source?.match(new RegExp(`${name}: (\\d+)`))?.[1]);
   for (const name of ['button', 'buttonSmall']) assert.ok(dimension(style(name), 'minHeight') >= 48, `${name} has a real 48dp target`);
   for (const axis of ['width', 'height']) assert.ok(dimension(style('stepperKey'), axis) >= 48, `Stepper ${axis} reaches 48dp`);
