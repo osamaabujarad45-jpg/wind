@@ -13,6 +13,7 @@ const suites = [
   "type-face.test.mjs",
   "design-theme.test.mjs",
   "design-rtl-motion.test.mjs",
+  "map-ground-parity.test.mjs",
   "design-tokens.test.mjs",
   "brand-mark.test.mjs",
   "theme-context.test.mjs",

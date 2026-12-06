@@ -66,7 +66,7 @@ export default function Earnings() {
     </View>
   </BoundedFooter>;
 
-  return <Screen onRefresh={reload} footer={footer}>
+  return <Screen onRefresh={() => Promise.all([reload(), cash.reload()])} footer={footer}>
     <Header title={c.earnings} />
     <ErrorText>{error && err(error)}</ErrorText>
     {!data ? <Loading failed={!!error} onRetry={reload} /> : <>
@@ -96,7 +96,7 @@ export default function Earnings() {
         {remaining !== undefined && (remaining > 0
           ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{meter && <CapMeter meter={meter} />}
             <Txt variant="caption" style={styles.note}>{c.cashCapRule}</Txt></>
-          : <View style={styles.capAlert}><Txt variant="label" style={{ color: tones.error.fg }}>{c.cashCapReached}</Txt></View>)}
+          : <View style={styles.capAlert} accessibilityRole="alert" accessibilityLiveRegion="polite"><Txt variant="label" style={{ color: tones.error.fg }}>{c.cashCapReached}</Txt></View>)}
         {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
         {pending.length > 1 || (!handover && pending.length > 0) ? <View accessibilityRole="radiogroup" accessibilityLabel={c.cashAwaitingYou}>

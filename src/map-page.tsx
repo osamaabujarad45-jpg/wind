@@ -8,7 +8,7 @@ import { palettes } from './theme';
 
 // The brand colours map.html draws its Day markers with; it draws Night from config.theme itself.
 const day = palettes.day, colors = { forest: day.forest, olive: day.olive, clay: day.clay, blue: day.blue };
-export const MAP_GROUND = '#EEEFEC';
+export const MAP_GROUND = '#EEECE3'; // equal to map.html's Day land (tests/map-ground-parity.test.mjs)
 /** The Night map's land (public/map.html), shown before its tiles draw so a Night screen never flashes light. */
 export const MAP_GROUND_NIGHT = '#0F1B17';
 export type MapPageProps = MapEvents & { config: { mode?: string } & Record<string, unknown>; height?: number; fill?: boolean; update?: object };

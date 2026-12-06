@@ -203,4 +203,8 @@ assert.match(ui, /onFocus=\{\(\) => setRing\(Platform\.OS === 'web' && keyboardF
 assert.match(ui, /ring && focusRing\(palette\)/);
 assert.match(ui, /\{!!error && <ErrorText>\{err\(error\)\}<\/ErrorText>\}<Button title=\{c\.retry\}/, 'Loading shows the reason above Retry');
 assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.reload\} error=\{list\.error\} \/>/, 'the support list pairs its error with Retry');
+// 18. Pulling to refresh the captain's earnings reloads the cash settlement too; reaching the cash limit is announced.
+const earnings = read('../src/app/driver/earnings.tsx');
+assert.match(earnings, /onRefresh=\{\(\) => Promise\.all\(\[reload\(\), cash\.reload\(\)\]\)\}/, 'refresh reloads earnings and cash');
+assert.match(earnings, /styles\.capAlert\} accessibilityRole="alert" accessibilityLiveRegion="polite"/, 'the cash-limit alert is live');
 console.log('post-review UI regressions passed');
