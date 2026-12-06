@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { ApiError, api, useApi } from '../../api';
 import { serverNow } from '../../api-clock';
 import { cacheMerchantOrders, savedMerchantOrders } from '../../merchant-offline';
+import { licenceExpiryError, licenceExpiryText } from '../../merchant-input';
 import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
 import { MerchantControls, MerchantHours, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
@@ -166,10 +167,12 @@ function Apply({ onDone }: { onDone: () => void }) {
   const [phone, setPhone] = useState(me?.user.phone ?? '');
   const [licence, setLicence] = useState('');
   const [expiry, setExpiry] = useState('');
+  const [expiryTouched, setExpiryTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [today] = useState(() => Date.now());
   const expiresAt = licenceExpiryFromText(expiry);
+  const expiryError = licenceExpiryError(expiry, today, expiryTouched) ? c.merchantExpiryNeeded : undefined;
   const reason = name.trim().length < 2 ? c.merchantNameNeeded : !point ? c.shopPinNeeded : licence.trim().length < 2 ? c.merchantLicenceNeeded
     : !(expiresAt > today) ? c.merchantExpiryNeeded : '';
   async function apply() {
@@ -198,7 +201,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     <Button title={point ? c.shopPinChange : c.merchantPinSet} variant={point ? 'outline' : 'soft'} icon="storefront-outline" onPress={() => setPicking(true)} />
     <Field label={c.merchantPhone} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" />
     <Field label={c.merchantLicence} value={licence} onChangeText={setLicence} maxLength={60} />
-    <Field label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="20271231" keyboardType="number-pad" maxLength={10} />
+    <Field label={c.merchantExpiry} value={expiry} onChangeText={v => setExpiry(licenceExpiryText(v))} onBlur={() => setExpiryTouched(true)} placeholder="2027-12-31" keyboardType="number-pad" maxLength={10} error={expiryError} />
     <ErrorText>{error}</ErrorText>
     {/* After every field: it declares the licence and expiry, which must be on screen when it is pressed. */}
     <Button title={c.merchantApply} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={apply} />
