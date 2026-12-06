@@ -134,7 +134,7 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
     <Field label={c.merchantSection} value={section} onChangeText={v => { setSection(v); setSavedToast(false); }} maxLength={40} />
     {suggestions.length > 0 && <View style={{ marginBottom: 8 }}>
       <FilterChips label={c.merchantSection} value={section} onChange={v => { setSection(v); setSavedToast(false); }}
-        items={suggestions.map(s => ({ key: s, label: isolate(s) }))} />
+        items={suggestions.map(s => ({ key: s, label: s }))} />
     </View>}
     <Field label={c.merchantNameAr} value={nameAr} onChangeText={v => { setNameAr(v); setSavedToast(false); }} maxLength={80} />
     <Field label={c.merchantNameEn} value={nameEn} onChangeText={v => { setNameEn(v); setSavedToast(false); }} maxLength={80} />

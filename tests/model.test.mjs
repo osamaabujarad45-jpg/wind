@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate } from '../src/model.ts';
+import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate, listSep } from '../src/model.ts';
 // Free text is isolated and cannot carry its own marks: a stray PDI or override would close or flip the line around it.
 assert.equal(isolate('سائق'), '\u2068سائق\u2069');
 assert.equal(isolate('a\u2069\u202eb\u200f'), '\u2068ab\u2069');
@@ -169,3 +169,6 @@ assert.equal(suggestedNextAction('rescheduled'), 'reattempt');
 assert.equal(exceptionNextAction.access_blocked, 'reattempt');
 assert.equal(exceptionNextAction.damaged, 'return');
 
+// Lists use the reading language's comma: Arabic "، ", English ", ".
+assert.equal(listSep('ar'), '\u060C ');
+assert.equal(listSep('en'), ', ');

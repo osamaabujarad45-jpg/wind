@@ -122,7 +122,7 @@ export default function ShopStore() {
     </View>}
     {allSections.length >= 2 && <View style={{ marginBottom: 12 }}>
       <FilterChips label={c.merchantSection} value={activeSection} onChange={setSectionFilter}
-        items={[{ key: '', label: c.all }, ...allSections.map(s => ({ key: s, label: isolate(s) }))]} />
+        items={[{ key: '', label: c.all }, ...allSections.map(s => ({ key: s, label: s }))]} />
     </View>}
     {!groupedSections.length && <Empty icon={data.items.length ? 'search-outline' : 'basket-outline'} title={c.shopNoItems} />}
     {groupedSections.map(({ section, items }) => <View key={section} style={{ marginBottom: 20 }}>

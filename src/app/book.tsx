@@ -770,7 +770,7 @@ function BookForm() {
         labels={step === 'trip' && routeChosen ? { pickup: pickupTitle, dropoff: dropoffTitle } : null}
         eta={step === 'trip' && routeChosen ? eta : null}
         label={step === 'pin' ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinSheetHint}` : routeChosen
-          ? [`${c.routeOnMap}: ${fill(c.routeFromTo, { from: isolate(pickupTitle), to: isolate(dropoffTitle) })}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
+          ? [`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
         onMoving={() => { setPinMoving(true); setPinLabel(null); }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { pinPointRef.current = point; setPinPoint(point); setPinMoving(false); }}
         onZoom={zoom => setPinZoom(Math.max(8, Math.min(18, zoom)))}
@@ -781,7 +781,7 @@ function BookForm() {
       <View style={[styles.topCard, shadow, { flexDirection: row }]}>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} tone="muted" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <View style={{ flex: 1 }}>
-          <RouteLine from={isolate(pickupTitle || c.whereFrom)} to={isolate(dropoffTitle || c.whereTo)} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
+          <RouteLine from={pickupTitle || c.whereFrom} to={dropoffTitle || c.whereTo} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
         </View>
         <IconButton icon="swap-vertical" label={c.swap} tone="muted" disabled={locked} onPress={swapStops} />
       </View>

@@ -42,7 +42,7 @@ export function AdminAssign({ order, busy, act }: { order: Order; busy: boolean;
         {data.map(d => {
           const selected = picked === d.id;
           const vehicle = d.vehicle && (words[d.vehicle] || d.vehicle);
-          const label = [isolate(d.name), vehicle, d.plate && ltr(d.plate)].filter(Boolean).join(' · ');
+          const label = [d.name, vehicle, d.plate].filter(Boolean).join(' · '); // spoken: no bidi marks (the visible line isolates)
           const blocked = !d.eligible
             ? `${c.assignBlockedPrefix} ${(d.reason && words[`assign_no_${d.reason}`]) || d.reason || ''}`
             : busy ? c.wait_busy : undefined;

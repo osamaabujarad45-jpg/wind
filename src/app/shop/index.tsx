@@ -27,7 +27,7 @@ export default function ShopList() {
   const today = (m: Merchant) => todayHours(m, c, listSep(language));
   const categories = shopCategories.filter(value => category === value || data.merchants.some(merchant => merchant.category === value));
   const town = isCity(data.town) ? city(data.town) : null;
-  const footer = cart ? <Button title={fill(c.shopViewCart, { shop: isolate(cart.merchantName), total: money(cartGoods(cart) / 100) })} icon="basket-outline"
+  const footer = cart ? <Button title={fill(c.shopViewCart, { shop: isolate(cart.merchantName), total: money(cartGoods(cart) / 100) })} label={fill(c.shopViewCart, { shop: cart.merchantName, total: money(cartGoods(cart) / 100) })} icon="basket-outline"
     onPress={() => router.push({ pathname: '/shop/cart', params: { destinationOrder } })} /> : undefined;
   return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.shop} back subtitle={town ? fill(c.shopPilotTown, { town: town[language] }) : undefined} />

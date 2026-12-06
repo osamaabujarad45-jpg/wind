@@ -1142,7 +1142,7 @@ function Person({ title, name, sub, plate, phone, approved, onChat }: { title?: 
     </View>
     {(onChat || phone) && <Row gap={8}>
       {onChat && <IconButton icon="chatbubble-ellipses-outline" label={c.messages} tone="muted" onPress={onChat} />}
-      {phone && <IconButton icon="call" label={`${c.call} ${isolate(name)}`} onPress={() => openLink(`tel:${phone}`)} />}
+      {phone && <IconButton icon="call" label={`${c.call} ${name}`} onPress={() => openLink(`tel:${phone}`)} />}
     </Row>}
   </Row>;
 }

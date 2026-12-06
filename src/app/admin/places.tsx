@@ -43,8 +43,8 @@ export default function AdminPlaces() {
         {!!item.hours && <Txt variant="caption">{isolate(item.hours)}</Txt>}
         {!!item.authorPhone && <Txt variant="micro" style={{ writingDirection: 'ltr' }}>{item.authorPhone}</Txt>}
         <Row gap={8} style={{ marginTop: 10 }}>
-          {status === 'pending' && <View style={{ flex: 1 }}><Button title={c.approve} label={`${c.approve}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}`} loading={busy === `${item.id}:approve`} disabled={!!busy} onPress={() => confirm(`${c.approve}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}${qm}`, () => void decide(item.id, 'approve'), c.approve, c.cancel, false)} /></View>}
-          <View style={{ flex: 1 }}><Button title={c.hide} label={`${c.hide}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}`} variant="danger" loading={busy === `${item.id}:hide`} disabled={!!busy} onPress={() => confirm(`${c.hide}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}${qm}`, () => void decide(item.id, 'hide'), c.hide, c.cancel)} /></View>
+          {status === 'pending' && <View style={{ flex: 1 }}><Button title={c.approve} label={`${c.approve}: ${language === 'ar' ? item.nameAr : item.nameEn || item.nameAr}`} loading={busy === `${item.id}:approve`} disabled={!!busy} onPress={() => confirm(`${c.approve}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}${qm}`, () => void decide(item.id, 'approve'), c.approve, c.cancel, false)} /></View>}
+          <View style={{ flex: 1 }}><Button title={c.hide} label={`${c.hide}: ${language === 'ar' ? item.nameAr : item.nameEn || item.nameAr}`} variant="danger" loading={busy === `${item.id}:hide`} disabled={!!busy} onPress={() => confirm(`${c.hide}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}${qm}`, () => void decide(item.id, 'hide'), c.hide, c.cancel)} /></View>
         </Row>
       </Card>)}
     </View>}

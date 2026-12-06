@@ -22,14 +22,31 @@ assert.ok(files.length > 50, 'the source tree was found');
 const code = source => source.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:])\/\/.*$/gm, '$1');
 const where = file => path.relative(srcDir, file).split(path.sep).join('/');
 
-const logical = /\b(?:padding|margin)(?:Start|End)\b|\bborder(?:Start|End)(?:Width|Color)\b|\bborder(?:Top|Bottom)?(?:Start|End)(?:Start|End)?Radius\b|\b(?:padding|margin|border)Inline(?:Start|End)\b/;
+const logical = /\b(?:padding|margin)(?:Start|End)\b|\bborder(?:Start|End)(?:Width|Color)\b|\bborder(?:Top|Bottom)?(?:Start|End)(?:Start|End)?Radius\b|\b(?:padding|margin|border|inset)Inline(?:Start|End)\b/;
 for (const file of files) {
   code(fs.readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
     assert.ok(!logical.test(line), `${where(file)}:${i + 1} uses a logical edge (start/end): pick left or right from useCopy().rtl`);
-    // A positioned view's `start`/`end` offset is a logical edge too (the profile dot used `end: -2`).
-    assert.ok(!(/position: 'absolute'/.test(line) && /[{,]\s*(?:start|end):\s*-?\d/.test(line)), `${where(file)}:${i + 1} positions with start/end: pick left or right from useCopy().rtl`);
   });
 }
+
+// A `start`/`end` offset is a logical edge too (the profile dot used `end: -2`). It is caught in a positioned style object
+// on any number of lines, and anywhere inside a style array, whatever its value; plain data objects ({ start: 16 }) pass.
+const offset = /[{,\s](?:start|end)\s*:/;
+const lineOf = (source, index) => source.slice(0, index).split('\n').length;
+for (const file of files) {
+  const source = code(fs.readFileSync(file, 'utf8'));
+  for (const m of source.matchAll(/\{[^{}]*\}/g)) {
+    const positioned = /\bposition\s*:\s*['"](?:absolute|relative)['"]/.test(m[0]);
+    assert.ok(!(positioned && offset.test(m[0])), `${where(file)}:${lineOf(source, m.index)} positions with start/end: pick left or right from useCopy().rtl`);
+  }
+  for (const m of source.matchAll(/style=\{\[([\s\S]*?)\]\}/g)) {
+    assert.ok(!offset.test(m[1]), `${where(file)}:${lineOf(source, m.index)} offsets a style with start/end: pick left or right from useCopy().rtl`);
+  }
+}
+// The guard itself: a multi-line positioned object and a split style array are both caught.
+assert.ok(offset.test("{ position: 'absolute',\n  end: inset }") && /\bposition\s*:\s*['"]absolute['"]/.test("{ position: 'absolute',\n  end: inset }"));
+assert.ok(offset.test('[styles.dot, { end: -2 }]'));
+assert.ok(!offset.test("{ id: 1, started: 2, endAt: 3 }"));
 
 // An entrance animation is undefined while reduced motion is on: every `entering={…}` expression names `reduced` or `still`
 // (the useReducedMotion result) and the file calls the hook. motion.tsx owns the primitives and checks it itself.

@@ -110,7 +110,7 @@ export default function Users() {
     {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="people-outline" title={c.noUsers} />
       : data.map(user => <AdminLine key={user.id}>
         <Press onPress={() => setOpenId(openId === user.id ? null : user.id)} accessibilityState={{ expanded: openId === user.id }}
-          accessibilityLabel={[user.name, user.phone && ltr(user.phone), c[user.role], c[user.status], user.vehicle && c[user.vehicle], user.permanentlyApprovedAt && c.permanentlyApproved].filter(Boolean).join(listSep(language))}
+          accessibilityLabel={[user.name, user.phone, c[user.role], c[user.status], user.vehicle && c[user.vehicle], user.permanentlyApprovedAt && c.permanentlyApproved].filter(Boolean).join(listSep(language))}
           style={{ minHeight: 44, justifyContent: 'center' }}>
           <Row gap={12} style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
             <View style={{ flex: 1, minWidth: 130 }}>
