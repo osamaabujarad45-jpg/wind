@@ -41,7 +41,7 @@ try {
   const decide = upgraded.prepare("UPDATE cash_entries SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending'");
   assert.equal(decide.run('confirmed', Date.now(), driverDecision.id).changes, 1, 'driver confirms a pre-upgrade pending remittance');
   const resolve = upgraded.prepare("UPDATE cash_entries SET status = ?, decided_at = ?, resolved_by = ?, resolution_note = ? WHERE id = ? AND status = 'pending'");
-  assert.throws(() => resolve.run('disputed', Date.now(), 1, ' no ', officeDecision.id), /append-only/, 'office decision needs a real reason');
+  assert.throws(() => resolve.run('disputed', Date.now(), 1, '  no  ', officeDecision.id), /append-only/, 'office decision needs five characters after trimming');
   assert.equal(resolve.run('disputed', Date.now(), 1, 'Counted short at the office', officeDecision.id).changes, 1,
     'office resolves a pre-upgrade pending remittance');
   assert.throws(() => upgraded.prepare("UPDATE cash_entries SET status = 'confirmed', decided_at = ? WHERE id = ?").run(Date.now(), driverDecision.id),
