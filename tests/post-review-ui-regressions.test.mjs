@@ -207,4 +207,6 @@ assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.re
 const earnings = read('../src/app/driver/earnings.tsx');
 assert.match(earnings, /onRefresh=\{\(\) => Promise\.all\(\[reload\(\), cash\.reload\(\)\]\)\}/, 'refresh reloads earnings and cash');
 assert.match(earnings, /styles\.capAlert\} accessibilityRole="alert" accessibilityLiveRegion="polite"/, 'the cash-limit alert is live');
+// 19. The kit's sizes come from the theme scale, not numbers of its own (A17).
+assert.match(ui, /export const size = \{ control: sizes\.control, small: sizes\.controlSm, row: sizes\.row, radius: radius\.lg, gutter: space\[4\] \};/, 'ui.tsx size reads theme.ts');
 console.log('post-review UI regressions passed');
