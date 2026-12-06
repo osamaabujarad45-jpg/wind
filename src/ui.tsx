@@ -44,7 +44,7 @@ export const sheetShadow: ViewStyle = themeKits.day.sheetShadow;
 // Compact scale (Material 3 / Apple HIG): 14pt body, 40–48pt controls, every tap target ≥ 48dp in its own box.
 // A hitSlop only reaches over the control beside it, and the sibling on top takes the tap, so the box carries the target.
 // Read from the theme scale (A17): a list row is 56, a compact icon face 40 (drawn inside the 48 iconButton, which stays the touch area).
-export const size = { control: sizes.control, small: sizes.controlSm, row: sizes.row, radius: radius.lg, gutter: space[4] };
+export const size = { control: sizes.control, large: sizes.controlLg, small: sizes.controlSm, row: sizes.row, radius: radius.lg, gutter: space[4] };
 // Icon sizes: one scale, so glyphs keep the same rhythm across screens (odd 15/17/19 were snapped to it).
 export const iconSize = { xs: 14, sm: 16, md: 18, lg: 20, xl: 22 } as const;
 
@@ -858,7 +858,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   card: { backgroundColor: palette.card, borderRadius: size.radius, padding: 14, marginBottom: 12 },
   button: { minHeight: size.control, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, gap: 8 },
   buttonSmall: { minHeight: size.control, borderRadius: 20, paddingHorizontal: 10 },
-  buttonLarge: { minHeight: sizes.controlLg, borderRadius: 28, paddingHorizontal: 18 },
+  buttonLarge: { minHeight: size.large, borderRadius: 28, paddingHorizontal: 18 },
   outline: { borderWidth: 1, borderColor: palette.field },
   dangerEdge: { borderWidth: 1, borderColor: palette.error },
   buttonOff: { borderWidth: 1, borderColor: palette.line },
