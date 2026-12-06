@@ -62,4 +62,12 @@ assert.match(sheet, /const reported = useRef<\{ side: boolean; peek: number \} \
 assert.match(sheet, /if \(side \|\| !open \|\| last\?\.side !== side \|\| value > last\.peek\)/,
   'MapSheet holds a smaller peek while a portrait sheet is open, and reports a rotation or a larger footprint');
 
+// 5. Book's service choice is the kit OptionRow (P-Review) inside a named radio group; no local copy of the row remains.
+const book = read('../src/app/book.tsx');
+assert.match(book, /<View accessibilityRole="radiogroup" accessibilityLabel=\{c\.personalServices\} style=\{styles\.services\}>/,
+  'Book groups its service options as a named radio group');
+assert.match(book, /<OptionRow key=\{line\} service=\{s\}[^>]*selected=\{on\} disabled=\{serviceControlsLocked\}/,
+  'Book draws each service option with the kit OptionRow, locked while a request is on its way');
+assert.doesNotMatch(book, /serviceOn/, 'the local service row style is gone');
+
 console.log('Slice 2 Home + LiveTracking + DOT-R5 regressions passed');

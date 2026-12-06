@@ -1,6 +1,6 @@
 # Components
 
-Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked; `LiveStrip` (Home) and `CodeCells` (order codes) are in use since 1.1.14, the rest wait for their slices). Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
+Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked; `LiveStrip` (Home) and `CodeCells` (order codes) are in use since 1.1.14; `ServiceTabs`, `SearchPill`, `ProfileChip` and `MapChip` on Home and `OptionRow` on Book since 6 Dec; the rest wait for their slices). Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
 
 ## 1. Token additions (`src/theme.ts`)
 
@@ -38,12 +38,12 @@ export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, s
 | `MapSheet` (detents, resting-peek padding, dim) | `map-sheet.tsx` | **changed** (done) | every map screen |
 | Pin panel (fixed height) | `app/book.tsx` | **changed** (done) | P-Pin, MapPin |
 | `MapControls` | `wind-kit.tsx` | new | all map screens |
-| `MapChip` | `wind-kit.tsx` | new | P-Home (Roads), C-* (Report), step titles |
-| `ProfileChip` | `wind-kit.tsx` | new | P-Home, C-Offline, C-Online |
-| `ServiceTabs` | `wind-kit.tsx` | new — replaces the segmented Ride/Send/Shop on Home | P-Home, P-HomeActive |
-| `SearchPill` | `wind-kit.tsx` | new | P-Home |
+| `MapChip` | `wind-kit.tsx` | **used** on Home (Roads; the name when profiles are off) | P-Home (Roads), C-* (Report), step titles |
+| `ProfileChip` | `wind-kit.tsx` | **used** on Home | P-Home, C-Offline, C-Online |
+| `ServiceTabs` | `wind-kit.tsx` | **used** — replaced the segmented Ride/Send/Shop on Home | P-Home, P-HomeActive |
+| `SearchPill` | `wind-kit.tsx` | **used** on Home | P-Home |
 | `LiveStrip` + `StateMark` | `wind-kit.tsx` | new — replaces Home's order card | P-HomeActive |
-| `OptionRow` | `wind-kit.tsx` | new — replaces the service `Press` blocks in `book.tsx` | P-Review, P-SendDetails |
+| `OptionRow` | `wind-kit.tsx` | **used** — replaced the service `Press` blocks in `book.tsx` | P-Review, P-SendDetails |
 | `PersonRow` | `wind-kit.tsx` | new | P-Matched … P-OnTheWay, C-ToPickup … C-InTrip |
 | `JourneyRail` | `wind-kit.tsx` | new | P-Searching, C-Apply, S-Open |
 | `Countdown` | `wind-kit.tsx` | new — the outcome sentence is required | P-AtPickup, P-Consent, C-Offer, C-AtPickup |
@@ -74,13 +74,13 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **MapControls** — end corner, 16 from the edge and from the sheet's resting peek; 44 buttons with 8 between; in landscape add the side sheet's width. Children are `IconButton`s (locate, zoom in, zoom out, Recenter, Safety).
 
-**ServiceTabs** — three equal tabs, 48 tall, underline 3 px forest under the selected one, glyph in the line colour, label ink when selected and ink-secondary otherwise. Only enabled lines appear (ONE-13). The choice is remembered.
+**ServiceTabs** — three equal tabs, 48 tall, underline 3 px forest under the selected one, glyph in the line colour, label ink when selected and ink-secondary otherwise. Only enabled lines appear (ONE-13). The choice is remembered. A radio group named by its `label` prop (Home: "Services"); each tab is a radio with `checked`, because picking one changes the question and the map, not a panel below it.
 
-**SearchPill** — 52 tall, sunken fill, search icon, the question in `title`. Its words follow the service: "Where to?", "Where are you sending it?", "Deliver to …".
+**SearchPill** — 52 tall, sunken fill, search icon, the question in `title` with 10 vertical padding so Arabic marks above and below are not clipped. Its words follow the service: "Where to?", "Where are you sending it?", "Deliver to …".
 
 **LiveStrip** — card, 64 min height: state mark, title (state word + the one number: "On the way · 12 min"), one caption line (who · plate · where), chevron. At most two on Home, then "N more current orders" as a text link. Attention states colour the title amber.
 
-**OptionRow** — 72 min, radius 12, 1 px line edge, 2 px forest edge when selected, line tile, title, one caption, price at the end. Radio semantics.
+**OptionRow** — 72 min, radius 12, 1 px line edge, 2 px forest edge when selected, line tile, title, one caption, price at the end. Radio semantics; the spoken name is title, caption and price. Rows stack with 8 between inside a `radiogroup`. On Book the chosen row shows no price: the footer carries it.
 
 **PersonRow** — 64: avatar (forest with lime initial), name and rating, plate (LTR, outlined) and vehicle, message and call as 44 round buttons on the sunken fill.
 
@@ -92,7 +92,7 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **CodeCells** — 40×48 (in a sheet) or 52×60 (the arrival screen), sunken fill, `display` digits, LTR, read as separate digits.
 
-**ProfileChip** — 44 pill: avatar 32 (with the red dot when another profile needs you), optional state (captain: dot + Online/Offline), name, chevron. Opens Switch profile.
+**ProfileChip** — 44 pill: avatar 32 (with the red dot when another profile needs you), optional state (captain: dot + Online/Offline), name, chevron. Opens Switch profile. The name shrinks before the chevron is pushed off; the spoken name says the name and how many profiles need attention.
 
 ## 5. Accessibility, every component
 
