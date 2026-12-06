@@ -178,7 +178,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
           detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
-          <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => term)} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
+          <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
         {wide && !wide.hits && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {onSuggest && !!term && !!shown && !shown.failed && <Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { Keyboard.dismiss(); onSuggest(field, term); }} />}
         {(shown?.hits.length ?? 0) > 0 && <Txt variant="micro" style={{ marginTop: 12, textAlign: align }}>{c.mapCredit}</Txt>}

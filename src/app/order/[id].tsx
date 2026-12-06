@@ -1047,12 +1047,12 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
         {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.olivePale : palette.muted }]}
           accessible accessibilityLabel={`${m.mine ? c.you : c[m.role]}: ${m.body}, ${stamp(m.createdAt)}`}>
           {!m.mine && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
-          <Txt>{m.body}</Txt>
+          <Txt>{isolate(m.body)}</Txt>
           <Txt variant="micro" style={styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
         </View>)}
       </View>}
     {mineUnsent.map(u => <View key={u.requestId} style={[styles.bubble, styles.unsent, { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}>
-      <Txt accessibilityLabel={`${c.you}: ${u.body}, ${c.chatNotSent}`}>{u.body}</Txt>
+      <Txt accessibilityLabel={`${c.you}: ${u.body}, ${c.chatNotSent}`}>{isolate(u.body)}</Txt>
       <Row gap={12} style={{ marginTop: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <Txt variant="micro" style={{ color: palette.warn }}>{c.chatNotSent}</Txt>
         {canWrite && <Press accessibilityLabel={`${c.chatResend}: ${u.body}`} disabled={busy} onPress={() => send(u.body)} style={styles.unsentAction}>

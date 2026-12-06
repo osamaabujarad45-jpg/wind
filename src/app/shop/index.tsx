@@ -46,7 +46,7 @@ export default function ShopList() {
       style={{ paddingVertical: 16, borderTopWidth: 1, borderTopColor: palette.line, gap: 6 }}
       accessibilityLabel={[m.name, c[`shopCat_${m.category}`], m.open ? c.shopOpen : c.shopClosed, isCity(m.city) && city(m.city)[language], today(m),
         fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) }), fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) }),
-        fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join('، ')}>
+        fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join(language === 'ar' ? '، ' : ', ')}>
         <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <Txt variant="h2" style={{ flexShrink: 1 }}>{isolate(m.name)}</Txt>
           <Badge label={m.open ? c.shopOpen : c.shopClosed} status={m.open ? 'completed' : 'requested'} icon={m.open ? 'checkmark-circle-outline' : 'time-outline'} />

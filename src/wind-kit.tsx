@@ -196,11 +196,11 @@ export function CodeCells({ code, label, size = 'md' }: { code: string; label: s
 export function ProfileChip({ initial, name, state, dot, onPress, label }: { initial: string; name: string; state?: React.ReactNode; dot?: boolean; onPress: () => void; label: string }) {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { row, rtl } = useCopy();
   return <Press onPress={onPress} accessibilityLabel={label} style={[styles.chip, shadow, { flexDirection: row, paddingHorizontal: 6 }]}>
     <View>
       <View style={[styles.avatarSm, { backgroundColor: palette.forest }]}><Txt variant="label" style={{ color: palette.lime }}>{initial}</Txt></View>
-      {dot && <View style={[styles.dot, { backgroundColor: palette.error, borderColor: palette.card }]} />}
+      {dot && <View style={[styles.dot, rtl ? { left: -1 } : { right: -1 }, { backgroundColor: palette.error, borderColor: palette.card }]} />}
     </View>
     {state}
     <Txt variant="label" numberOfLines={1}>{name}</Txt>
@@ -220,7 +220,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   person: { minHeight: 64, alignItems: 'center', gap: 12 },
   avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   avatarSm: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  dot: { position: 'absolute', top: -1, right: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
+  dot: { position: 'absolute', top: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
   plate: { minHeight: 28, borderRadius: 6, borderWidth: 1, paddingHorizontal: 8, justifyContent: 'center' },
   round: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   banner: { minHeight: 48, borderRadius: 12, alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },

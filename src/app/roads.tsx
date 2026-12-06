@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { api, useApi } from '../api';
-import { cities, city, type CityId, type Point, type Road } from '../model';
+import { cities, city, isolate, type CityId, type Point, type Road } from '../model';
 import PinSheet from '../pin-sheet';
 import { canPin } from '../route-map';
 import { useSession } from '../session';
@@ -53,13 +53,13 @@ export default function Roads() {
       : data.map(road => <Card key={road.id}>
         <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
           <View style={{ flex: 1 }}>
-            <Txt variant="title">{road.name}</Txt>
+            <Txt variant="title">{isolate(road.name)}</Txt>
             <Txt variant="caption">{road.cities.map(id => city(id)[language]).join(' · ')}</Txt>
           </View>
           <Badge label={road.status ? c[`road_${road.status}`] : c.roadUnknown} tone={road.status ? tones[roadTone[road.status]] : tones.muted} />
         </Row>
         {road.reportedAt && <Txt variant="caption" style={{ marginTop: 6 }}>{`${ago(road.reportedAt)} · ${fill(c.roadAgreeing, { n: road.agreeing })}`}</Txt>}
-        {!!road.note && <Txt style={{ marginTop: 4 }}>{road.note}</Txt>}
+        {!!road.note && <Txt style={{ marginTop: 4 }}>{isolate(road.note)}</Txt>}
         {canReport && <Row gap={8} style={{ marginTop: 10, flexWrap: 'wrap' }}>
           {(['open', 'slow', 'closed'] as const).map(status => <View key={status} style={{ flexGrow: 1, flexBasis: 90 }}>
             <Button title={fill(c.roadReportAs, { s: c[`road_${status}`] })} label={fill(c.roadReportLabel, { name: road.name, s: c[`road_${status}`] })}
