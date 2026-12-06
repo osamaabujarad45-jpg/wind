@@ -353,12 +353,12 @@ function BookForm() {
     applyPlace(pinFor, { city: pinServed, point: pinPoint, note });
   }
   useEffect(() => {
-    if (!focused) return;
     const leave = () => {
       if (step === 'pin') { locationRequest.current?.abort(); setLocating(false); setStep(routeChosen ? 'trip' : 'search'); return true; }
       if (step === 'search' && routeChosen) { setStep('trip'); return true; }
       return false;
     };
+    if (!focused) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', leave);
     return () => subscription.remove();
   }, [focused, step, routeChosen]);
