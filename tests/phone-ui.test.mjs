@@ -46,7 +46,7 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   assert.equal(screen.match(/<OrderCode digits=\{boardingPin\} label=\{c\.rideBoardingCode\}[^>]*selectable/g)?.length, 1, 'the PIN shows once and can be copied');
   assert.match(screen, /const spoken = `\$\{label\} \$\{digits\.split\(''\)\.join\(' '\)\}`;[\s\S]*?<Text selectable[^>]*accessibilityLabel=\{aloud\(spoken\)\}/,
     'the selectable PIN reads as separate digits');
-  assert.match(ui.slice(ui.indexOf('export function Txt'), ui.indexOf('// Section heading')), /<Text[^>]*accessibilityLabel=\{aloud\(accessibilityLabel\)\}/);
+  assert.match(ui.slice(ui.indexOf('export function Txt'), ui.indexOf('// Section heading')), /<Text[^>]*accessibilityLabel=\{aloud\(accessibilityLabel \?\? markedWords\(children\)\)\}/);
 
   // Status and receipt effects are exercised with the permanent root in order-announcements.test.mjs.
   assert.match(screen, /useOrderAnnouncements\(polled, me\?\.user, c\)/);

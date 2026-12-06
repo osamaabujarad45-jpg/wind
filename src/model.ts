@@ -589,7 +589,7 @@ export function isolate(text: string): string {
 export function aloud(text: string): string;
 export function aloud(text: string | undefined): string | undefined;
 export function aloud(text: string | undefined) {
-  return text === undefined ? undefined : text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim();
+  return text === undefined ? undefined : text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** The list comma of the reading language: Arabic "\u060c ", English ", ". */

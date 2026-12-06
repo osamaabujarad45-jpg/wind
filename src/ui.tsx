@@ -21,6 +21,14 @@ import { themedStyles, themeKits, useTheme } from './theme-context';
 const inkFit = Platform.OS === 'android';
 // A choice or chip label on screen: isolated, unless the caller already placed its own marks (a name beside a price), which
 // one outer isolate would strip. What a reader hears is aloud(label) either way.
+// The words of plain-text children, for a reader, when they carry direction marks: a Txt with no label of its own then speaks
+// them through aloud() (an unlabelled native Text reads its marks). Undefined for clean or non-text children, which speak as they are.
+const markedWords = (children: React.ReactNode) => {
+  const parts = Array.isArray(children) ? children : [children];
+  if (!parts.every(p => p == null || p === false || typeof p === 'string' || typeof p === 'number')) return undefined;
+  const words = parts.filter(p => typeof p === 'string' || typeof p === 'number').join('');
+  return /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(words) ? words : undefined;
+};
 const ownText = (text: string) => /[\u2066-\u2069]/.test(text) ? text : isolate(text);
 
 // The Day palette, shared with the Souq app (client/src/styles/index.css): same ground, ink, forest, lime and clay. Values live in
@@ -265,7 +273,7 @@ export function Txt({ children, variant = 'body', style, center, numberOfLines, 
   const lines = clamp ?? scaled;
   // T42/X-01: OS text scaling stays on up to maxScale; line heights scale with it and containers use minHeight.
   // Keyed by language: Android kept the Arabic width after an in-app switch and clipped "Your current order".
-  return <Text key={language} textBreakStrategy="simple" maxFontSizeMultiplier={maxScale} numberOfLines={lines} selectable={selectable} accessibilityLabel={aloud(accessibilityLabel)} accessibilityRole={header ? 'header' : undefined} style={[textVariants[variant], { textAlign: center ? 'center' : align }, style]}>{typeof children === 'string' && !selectable ? tailRoom(children, inkFit) : children}</Text>;
+  return <Text key={language} textBreakStrategy="simple" maxFontSizeMultiplier={maxScale} numberOfLines={lines} selectable={selectable} accessibilityLabel={aloud(accessibilityLabel ?? markedWords(children))} accessibilityRole={header ? 'header' : undefined} style={[textVariants[variant], { textAlign: center ? 'center' : align }, style]}>{typeof children === 'string' && !selectable ? tailRoom(children, inkFit) : children}</Text>;
 }
 
 // Section heading with an optional trailing link ("See all").
@@ -569,7 +577,7 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
     </View>
     {!!error && <Row gap={5} style={{ marginTop: 5 }}>
       <Ionicons name="alert-circle" size={14} color={palette.error} />
-      <Text maxFontSizeMultiplier={maxScale} accessibilityLiveRegion="polite" style={styles.fieldError}>{error}</Text>
+      <Text maxFontSizeMultiplier={maxScale} accessibilityLiveRegion="polite" accessibilityLabel={aloud(error)} style={styles.fieldError}>{error}</Text>
     </Row>}
     {/* screen readers hear the hint on the input itself */}
     {!error && !!hint && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden style={{ marginTop: 5 }}><Txt variant="caption">{hint}</Txt></View>}
@@ -582,7 +590,7 @@ export function ErrorText({ children }: { children?: string }) {
   useEffect(() => { if (children && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(children)); }, [children]);
   if (!children) return null;
   return <Animated.View entering={reduced ? undefined : FadeInDown.duration(200)}>
-    <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" style={styles.error}>{children}</Text>
+    <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" accessibilityLabel={aloud(children)} style={styles.error}>{children}</Text>
   </Animated.View>;
 }
 

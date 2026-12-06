@@ -113,9 +113,12 @@ const unspoken = source => {
   const found = [];
   for (const m of source.matchAll(/<([\w.]+)\b/g)) {
     if (declared.has(m[1]) || !/^[A-Z]/.test(m[1])) continue;
-    for (let i = m.index + m[0].length; i < source.length && source[i] !== '>' && !(source[i] === '/' && source[i + 1] === '>');) {
-      const a = /^(?:accessibilityLabel|accessibilityHint|aria-label)=(\{|")/.exec(source.slice(i, i + 40));
-      if (a && a[1] === '{') {
+    let labelled = false, alerting = false, i = m.index + m[0].length;
+    while (i < source.length && source[i] !== '>' && !(source[i] === '/' && source[i + 1] === '>')) {
+      const a = /^(accessibilityLabel|accessibilityHint|aria-label)=(\{|")/.exec(source.slice(i, i + 40));
+      if (a) labelled ||= a[1] !== 'accessibilityHint';
+      if (/^(?:accessibilityRole="alert"|accessibilityLiveRegion=|aria-live=|role="alert")/.test(source.slice(i, i + 40))) alerting = true;
+      if (a && a[2] === '{') {
         const open = i + a[0].length - 1, end = close(source, open), said = source.slice(open + 1, end).trim();
         if (!copyKey.test(said) && !throughAloud(said)) found.push(i);
         i = end + 1; continue;
@@ -123,6 +126,8 @@ const unspoken = source => {
       if (a) { i = source.indexOf('"', i + a[0].length) + 1; continue; } // a quoted literal is written in the source, unmarked
       i = source[i] === '{' ? close(source, i) + 1 : i + 1;
     }
+    // An alert or live text node reads its own children; with no label it would read their marks.
+    if (alerting && !labelled && /^(?:Animated\.)?Text$/.test(m[1])) found.push(m.index);
   }
   for (const m of source.matchAll(/\bannounceForAccessibility\w*\(/g)) {
     const open = m.index + m[0].length - 1, args = source.slice(open + 1, close(source, open));
@@ -135,7 +140,13 @@ const unspoken = source => {
   }
   return found;
 };
-for (const file of [...files, ...fs.readdirSync(srcDir).filter(name => /\.ts$/.test(name)).map(name => path.join(srcDir, name))]) {
+const scripts = [];
+const walkScripts = dir => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  const full = path.join(dir, entry.name);
+  if (entry.isDirectory()) walkScripts(full); else if (/\.ts$/.test(entry.name)) scripts.push(full);
+} };
+walkScripts(srcDir);
+for (const file of [...files, ...scripts]) {
   const source = code(fs.readFileSync(file, 'utf8'));
   for (const index of unspoken(source)) {
     assert.fail(`${where(file)}:${lineOf(source, index)} speaks text that can carry direction marks: wrap it in aloud() from src/model.ts`);
@@ -150,6 +161,8 @@ for (const caught of [
   '<Pressable accessibilityLabel={aloud(a) + b} />',
   'AccessibilityInfo.announceForAccessibility(`${name}: ${shown}`);',
   'AccessibilityInfo.announceForAccessibilityWithOptions(next.text, { queue: false });',
+  '<Text accessibilityRole="alert" style={styles.error}>{children}</Text>',
+  '<Text accessibilityLiveRegion="polite">{error}</Text>',
 ]) assert.ok(unspoken(caught).length, `the guard catches: ${caught}`);
 for (const passes of [
   '<Pressable accessibilityLabel={aloud(label)} />',
@@ -159,10 +172,16 @@ for (const passes of [
   '<Button title={isolate(name)} />',
   'AccessibilityInfo.announceForAccessibilityWithOptions(aloud(next.text), { queue: false });',
   'AccessibilityInfo.announceForAccessibility(c.saved);',
+  '<Text accessibilityRole="alert" accessibilityLabel={aloud(children)}>{children}</Text>',
+  '<View accessibilityLiveRegion="polite"><Txt>{message}</Txt></View>', // Txt speaks marked words through aloud() itself
 ]) assert.equal(unspoken(passes).length, 0, `the guard lets pass: ${passes}`);
 // The shared components hand their labels to those primitives as they are, so the primitives' aloud() covers every caller.
+// A Txt without a label of its own speaks its marked plain-text children through aloud() too (an unlabelled native Text reads
+// them), and announce() cleans its text once on entry, so the iOS completion echo and the web live region match what was said.
 const uiSource = fs.readFileSync(path.join(srcDir, 'ui.tsx'), 'utf8');
-for (const said of ['accessibilityLabel={aloud(accessibilityLabel)}', 'accessibilityLabel={aloud(item.label)}', 'announceForAccessibility(aloud(children))'])
+assert.ok(fs.readFileSync(path.join(srcDir, 'announcements.tsx'), 'utf8').includes('const text = aloud(raw);'), 'announce() cleans its text on entry');
+assert.ok(fs.readFileSync(path.join(srcDir, 'scene-map.tsx'), 'utf8').includes('const spokenLabel = aloud(label);'), 'the map frame title and aria-label are cleaned');
+for (const said of ['accessibilityLabel={aloud(accessibilityLabel ?? markedWords(children))}', 'accessibilityLabel={aloud(item.label)}', 'announceForAccessibility(aloud(children))'])
   assert.ok(uiSource.includes(said), `ui.tsx speaks through aloud(): ${said}`);
 
 // An entrance animation is undefined while reduced motion is on: every `entering={…}` expression names `reduced` or `still`

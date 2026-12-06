@@ -80,7 +80,7 @@ assert.doesNotMatch(receipt.match(/stackedValue: \{[^}]*\}/)[0], /flex/);
 
 // 1. Web map frame: a translated, short name; pin mode names the action, not the long hint.
 assert.match(map, /title=\{String\(config\.accessibleTitle \?\? 'map'\)\}/, 'web map iframe uses a translated accessible title');
-assert.match(scene, /accessibleTitle: mode === 'pin' \? c\.setOnMap : label \?\? c\.routeOnMap/, 'map scenes provide a short accessible title');
+assert.match(scene, /accessibleTitle: mode === 'pin' \? c\.setOnMap : spokenLabel \?\? c\.routeOnMap/, 'map scenes provide a short accessible title');
 
 // 1. map.html: the role follows the mode the update leads to. Run the page's own lines against a fake map element.
 {

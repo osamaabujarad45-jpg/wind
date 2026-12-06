@@ -58,7 +58,10 @@ function finishSpeech() {
   readNext();
 }
 
-export function announce(text: string, { revision = apiSessionRevision(), once }: { revision?: number; once?: string } = {}) {
+export function announce(raw: string, { revision = apiSessionRevision(), once }: { revision?: number; once?: string } = {}) {
+  // Cleaned once, here: the iOS completion event echoes the spoken string back, the web live region shows it, and a notice
+  // that is only marks or spaces says nothing.
+  const text = aloud(raw);
   if (!text || revision !== apiSessionRevision() || once && delivered.has(once)) return;
   if (Platform.OS !== 'web' && Platform.OS !== 'ios') {
     markDelivered(once);

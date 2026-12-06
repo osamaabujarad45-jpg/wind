@@ -72,6 +72,7 @@ export function SceneMapView(props: SceneMapProps) {
   const theme = useTheme(), { palette } = theme;
   const styles = useStyles();
   const { mode, pinKind, height = 220, fill, center, zoom, pickup, dropoff, driver, road, approach, closed, focus, stale, follow, user, insets, labels, eta, label, cars } = props;
+  const spokenLabel = aloud(label); // the frame title and the map's aria-label are only ever read aloud
   const { c, language } = useCopy();
   const still = useReducedMotion();
   const [attempt, setAttempt] = useState(0);
@@ -105,11 +106,11 @@ export function SceneMapView(props: SceneMapProps) {
   const config = { mode, ...(pinKind && { pinKind }), fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
     tilt: !!props.tilt, buildings: c.map3d, flat: c.map2d,
     // the frame's name on the web, in the reader's language
-    accessibleTitle: mode === 'pin' ? c.setOnMap : label ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
+    accessibleTitle: mode === 'pin' ? c.setOnMap : spokenLabel ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
     padding: margin };
   const update = { mode, ...(pinKind && { pinKind }), ...(center && { center }), ...(Number.isFinite(zoom) && { zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
     // Cleared fields cross as cleared: the next screen on a shared page never keeps the last one's focus or insets.
-    closed: closed ?? [], focus: focus ?? null, stale: !!stale, follow: !!follow, user: dot, insets: insets ?? { top: 0, bottom: 0 }, labels: labels ?? null, eta: eta ?? null, ...(label && { label }),
+    closed: closed ?? [], focus: focus ?? null, stale: !!stale, follow: !!follow, user: dot, insets: insets ?? { top: 0, bottom: 0 }, labels: labels ?? null, eta: eta ?? null, ...(spokenLabel && { label: spokenLabel }),
     // Always send the collection so a later empty response removes markers from the page.
     cars: (cars ?? []).map(car => ({ latitude: car.latitude, longitude: car.longitude })),
     theme: night ? 'night' as const : 'day' as const, padding: margin, tilt: !!props.tilt, ...(props.scene !== undefined && { scene: props.scene }) };

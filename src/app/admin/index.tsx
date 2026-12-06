@@ -51,13 +51,13 @@ export default function Dashboard() {
       {!!data.proofLocked?.length && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.ownerProofLocked, { n: data.proofLockedCount ?? data.proofLocked.length })}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerProofLockedBody}</Txt>
-        {data.proofLocked.map(id => <Link key={id} href={`/order/${id}`} style={styles.reviewLink}>{ltr(orderCode(id))}</Link>)}
+        {data.proofLocked.map(id => <Link key={id} href={`/order/${id}`} accessibilityLabel={aloud(orderCode(id))} style={styles.reviewLink}>{ltr(orderCode(id))}</Link>)}
       </AdminLine></View>}
       {/* D-7: a ride ended on the captain's word; the owner phones the rider to check they arrived. */}
       {!!data.ridesWithoutCode?.length && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.ownerNoCodeRides, { n: data.ridesWithoutCodeCount ?? data.ridesWithoutCode.length })}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerNoCodeRidesBody}</Txt>
-        {data.ridesWithoutCode.map(ride => <Link key={ride.orderId} href={`/order/${ride.orderId}`} style={styles.reviewLink}>{ltr(orderCode(ride.orderId))}</Link>)}
+        {data.ridesWithoutCode.map(ride => <Link key={ride.orderId} href={`/order/${ride.orderId}`} accessibilityLabel={aloud(orderCode(ride.orderId))} style={styles.reviewLink}>{ltr(orderCode(ride.orderId))}</Link>)}
       </AdminLine></View>}
       {!!data.blockReviewsOverdue && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{fill(c.blockReviewsOverdue, { n: data.blockReviewsOverdue })}</Txt>
@@ -70,7 +70,7 @@ export default function Dashboard() {
           const reason = c[`pickup_${review.reason}`];
           const suggestion = review.suggestedCents == null ? c.pickupPayNoSuggestion
             : fill(c.pickupPaySuggestion, { pay: money(review.suggestedCents / 100) });
-          return <Link key={review.orderId} href={`/order/${review.orderId}`} style={styles.reviewLink}>
+          return <Link key={review.orderId} href={`/order/${review.orderId}`} accessibilityLabel={aloud([review.orderCode, review.driverName, reason, suggestion].filter(Boolean).join(' · '))} style={styles.reviewLink}>
             {ltr(review.orderCode)}{review.driverName && ` · ${isolate(review.driverName)}`}{` · ${reason} · ${suggestion}`}
           </Link>;
         })}
