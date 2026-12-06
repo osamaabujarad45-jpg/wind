@@ -13,6 +13,7 @@ import { commandSlot, memorySlot, sessionScope, stableDeviceId, storedSlot } fro
 import { issueBody, phoneRequests, proveBody, recoveryIssueBody, recoveryProveBody } from '../src/phone/requests.ts';
 import { copy, fill } from '../src/copy.ts';
 import * as model from '../src/model.ts';
+import * as merchantCatalogue from '../src/merchant-catalogue.ts';
 import { ApiError, errorCode } from '../src/api-client.ts';
 import { webGet, webSet } from '../src/web-storage.ts';
 import { makeOnce } from '../src/use-once.ts';
@@ -122,9 +123,10 @@ for (const [input, expected] of [
     useState(value) { const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value };
       return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
     useRef(value) { return slots[cursor++] ??= { current: value }; },
+    useMemo(fn) { return fn(); },
     useEffect(fn) { if (first) fn(); },
   };
-  const ui = Object.fromEntries(['Appear', 'Avatar', 'BoundedFooter', 'Button', 'Check', 'Choices', 'ErrorText', 'Field', 'Header', 'Loading', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name]));
+  const ui = Object.fromEntries(['Appear', 'Avatar', 'BoundedFooter', 'Button', 'Check', 'Choices', 'Empty', 'ErrorText', 'Field', 'FilterChips', 'Header', 'Loading', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name]));
   const user = { id: 1, name: 'Test', email: 'test@example.com', emailVerifiedAt: null, createdAt: 0 };
   const modules = {
     react, 'react/jsx-runtime': { Fragment: 'Fragment', jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
@@ -259,9 +261,9 @@ for (const [input, expected] of [
     let items = [item];
     const edits = [];
     Object.assign(modules, {
-      '../../api': { ApiError, useApi: () => ({ data: { items }, reload: async () => {} }),
+      '../../api': { ApiError, useApi: path => ({ data: path === '/merchant' ? { merchant: { category: 'grocery' } } : { items }, reload: async () => {} }),
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
-      '../../command-id': { newRequestId: newId }, '../../model': model, '../../session': modules['../session'],
+      '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language: 'en', money: String, err: String }) },
       ...themeModules('../../'),

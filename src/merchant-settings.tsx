@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { AccessibilityInfo, Platform, View } from 'react-native';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
-import { hhmm, isolate, latinDigits, minuteFromText, type Merchant } from './model';
+import { hhmm, isolate, latinDigits, ltr, minuteFromText, type Merchant } from './model';
+import { HOURS_PRESETS } from './merchant-catalogue';
 import { useSession } from './session';
-import { Button, ErrorText, Field, fill, Loading, Row, Section, Txt, useCopy } from './ui';
+import { Button, ErrorText, Field, FilterChips, fill, Loading, Row, Section, Stepper, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
 
 type Statement = {
@@ -89,8 +90,15 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
   }
 
   const edit = (set: (value: string) => void) => (value: string) => { set(value); if (saved) onSaved(false); };
+  const activePreset = HOURS_PRESETS.find(p => p.open === opens && p.close === closes)?.id ?? '';
   return <View style={{ marginBottom: 24 }}>
     <Section title={c.merchantHours} />
+    <FilterChips label={c.merchantHours} value={activePreset} onChange={id => {
+      const preset = HOURS_PRESETS.find(p => p.id === id);
+      if (!preset) return;
+      setOpens(preset.open); setCloses(preset.close);
+      if (saved) onSaved(false);
+    }} items={HOURS_PRESETS.map(p => ({ key: p.id, label: p.allDay ? c.merchantHours24 : ltr(`${p.open}–${p.close}`) }))} />
     <Row gap={12} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
       <View style={{ flexGrow: 1, flexBasis: 138 }}>
         <Field label={c.merchantOpens} value={opens} onChangeText={edit(v => setOpens(clockText(v)))} keyboardType="number-pad" maxLength={5} />
@@ -104,6 +112,42 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
     <View style={{ marginTop: 8, alignItems: 'flex-start' }}>
       <Button title={c.merchantSaveHours} size="sm" variant="outline" loading={busy} disabled={!ok} reason={ok ? undefined : c.merchantHoursBad} onPress={save} />
     </View>
+    {saved && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 6 }}>{c.saved}</Txt></View>}
+    <ErrorText>{error}</ErrorText>
+  </View>;
+}
+
+export function MerchantPrep({ merchant, reload }: MerchantSettingsProps) {
+  const [saved, setSaved] = useState(false);
+  return <PrepEditor key={merchant.prepMinutes} merchant={merchant} saved={saved} onSaved={done => {
+    setSaved(done);
+    if (done) void reload();
+  }} />;
+}
+
+function PrepEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: boolean; onSaved: (done: boolean) => void }) {
+  const { c, err } = useCopy();
+  const [minutes, setMinutes] = useState(() => Math.min(120, Math.max(5, Math.round((merchant.prepMinutes || 20) / 5) * 5)));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const dirty = minutes !== merchant.prepMinutes;
+
+  async function save() {
+    setBusy(true); setError(''); onSaved(false);
+    try {
+      await api('/merchant/settings', { prepMinutes: minutes });
+      onSaved(true);
+      if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(c.saved);
+    } catch (e) { setError(err(e)); }
+    finally { setBusy(false); }
+  }
+
+  return <View style={{ marginBottom: 24 }}>
+    <Section title={c.merchantPrepMinutes} />
+    <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+      <Stepper value={minutes} min={5} max={120} step={5} label={c.merchantPrepMinutes} onChange={v => { setMinutes(v); if (saved) onSaved(false); }} />
+      <Button title={c.save} size="sm" variant="outline" loading={busy} disabled={!dirty || busy} onPress={save} />
+    </Row>
     {saved && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 6 }}>{c.saved}</Txt></View>}
     <ErrorText>{error}</ErrorText>
   </View>;

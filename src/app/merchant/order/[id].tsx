@@ -7,7 +7,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
 import { assessWeight } from '../../../merchant-input';
 import { useOnce } from '../../../use-once';
-import { isolate, latinDigits, ltr, merchantRejects, type MerchantItem, type Order, type ShopLine } from '../../../model';
+import { isolate, latinDigits, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
 import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, useCountdown } from '../../../shop-ui';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
@@ -20,7 +20,9 @@ export default function MerchantOrder() {
   const { time } = useFormat();
   const { data: order, error, reload, setData } = useApi<Order>(`/orders/${Number(id)}`, 10_000);
   const catalogue = useApi<{ items: MerchantItem[] }>('/merchant/catalogue');
-  const [prep, setPrep] = useState(20);
+  const mine = useApi<{ merchant: Merchant | null }>('/merchant');
+  const [prepChoice, setPrep] = useState<number | null>(null);
+  const prep = prepChoice ?? Math.min(120, Math.max(5, Math.round(((mine.data?.merchant?.prepMinutes) ?? 20) / 5) * 5));
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reject, setReject] = useState<(typeof merchantRejects)[number] | null>(null); // never pre-selected: the reason decides DLV-23 money
   const [busy, setBusy] = useState('');

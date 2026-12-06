@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15411,
+    "copyWords": 15407,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -157,7 +157,7 @@
     },
     "src/app/merchant/catalogue.tsx": {
       "explanations": 4,
-      "words": 40,
+      "words": 36,
       "reasons": 1
     },
     "src/app/merchant/index.tsx": {
@@ -206,8 +206,8 @@
       "reasons": 5
     },
     "src/app/shop/[id].tsx": {
-      "explanations": 2,
-      "words": 47,
+      "explanations": 1,
+      "words": 14,
       "reasons": 0
     },
     "src/app/shop/cart.tsx": {
@@ -315,6 +315,11 @@
       "words": 0,
       "reasons": 0
     },
+    "src/map-host.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
     "src/map-page.native.tsx": {
       "explanations": 0,
       "words": 0,
@@ -350,6 +355,11 @@
       "words": 55,
       "reasons": 0
     },
+    "src/nav-pass-through.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
     "src/office-ui.tsx": {
       "explanations": 7,
       "words": 148,
@@ -372,8 +382,13 @@
     },
     "src/pin-sheet.tsx": {
       "explanations": 9,
-      "words": 343,
-      "reasons": 1
+      "words": 284,
+      "reasons": 0
+    },
+    "src/place-sheet.tsx": {
+      "explanations": 1,
+      "words": 15,
+      "reasons": 0
     },
     "src/place-suggestion.tsx": {
       "explanations": 0,
@@ -411,6 +426,11 @@
       "reasons": 0
     },
     "src/scene-map.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
+    "src/screen-content-view.tsx": {
       "explanations": 0,
       "words": 0,
       "reasons": 0

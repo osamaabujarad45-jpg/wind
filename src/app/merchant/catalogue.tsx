@@ -1,13 +1,14 @@
 // The shop's catalogue (DLV-01, MER-02): sections, items, prices in shekels (stored as agorot), sold by weight, and the
 // out-of-stock switch, which is the edit a busy shop makes most often.
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Switch, View } from 'react-native';
 import { api, ApiError, useApi } from '../../api';
-import { isolate, minorFromText, type MerchantItem } from '../../model';
+import { isolate, minorFromText, type Merchant, type MerchantItem, type ShopCategory } from '../../model';
 import { newRequestId } from '../../command-id';
+import { filterCatalogueItems, resolveItemNames, sectionSuggestions, type StockFilter } from '../../merchant-catalogue';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
-import { Button, Choices, Empty, ErrorText, Field, fill, Header, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 
 export default function MerchantCatalogue() {
@@ -16,11 +17,19 @@ export default function MerchantCatalogue() {
   const { me } = useSession();
   const back = me?.accountProfile?.mode !== 'shop';
   const { data, error, reload } = useApi<{ items: MerchantItem[] }>('/merchant/catalogue');
+  const mine = useApi<{ merchant: Merchant | null }>('/merchant');
   // Each opening is its own object, so a save that answers late closes only the form that sent it (never a later "new" one).
   const [editing, setEditing] = useState<{ item: MerchantItem | null } | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [rowError, setRowError] = useState<{ id: number; message: string } | null>(null);
+  const [query, setQuery] = useState('');
+  const [stockFilter, setStockFilter] = useState<StockFilter>('all');
   const once = useOnce();
+  const allItems = data?.items;
+  const allSections = useMemo(() => [...new Set((allItems ?? []).map(i => i.section))], [allItems]);
+  const filtered = useMemo(() => filterCatalogueItems(allItems ?? [], query, stockFilter), [allItems, query, stockFilter]);
+  const inStockCount = useMemo(() => (allItems ?? []).filter(i => i.available).length, [allItems]);
+  const outOfStockCount = (allItems?.length ?? 0) - inStockCount;
   if (!data) return <Screen><Header title={c.merchantCatalogue} back={back} /><Loading failed={!!error} onRetry={reload} /></Screen>;
   function toggle(item: MerchantItem) {
     return once(async () => {
@@ -31,19 +40,30 @@ export default function MerchantCatalogue() {
       finally { setBusy(null); }
     });
   }
-  const sections = [...new Set(data.items.map(i => i.section))];
+  const sections = [...new Set(filtered.map(i => i.section))];
   // The form is its own screen. Each opening is its own object, so a save that answers late closes only the form that sent it.
   if (editing) return <ItemForm item={editing.item} available={data.items.find(i => i.id === editing.item?.id)?.available}
+    existingSections={allSections} category={mine.data?.merchant?.category}
     onRefresh={reload} onCancel={() => setEditing(null)}
+    onAdded={reload}
     onDone={async () => { setEditing(current => current === editing ? null : current); await reload(); }} />;
   const refresh = () => { setRowError(null); return reload(); };
   return <Screen onRefresh={refresh} footer={<Button title={c.merchantAddItem} icon="add" onPress={() => setEditing({ item: null })} />}>
     <Header title={c.merchantCatalogue} back={back} />
     {!data.items.length && <Empty icon="pricetags-outline" title={c.merchantNoItems} body={c.merchantNoItemsBody} />}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
+    {data.items.length >= 4 && <View style={{ marginBottom: 12 }}>
+      <Field label={c.merchantSearchItems} value={query} onChangeText={setQuery} maxLength={60} />
+      <FilterChips label={c.merchantCatalogue} value={stockFilter} onChange={setStockFilter} items={[
+        { key: 'all', label: `${c.all} ${data.items.length}` },
+        { key: 'in', label: `${c.merchantInStock} ${inStockCount}` },
+        { key: 'out', label: `${c.merchantNotInStock} ${outOfStockCount}` },
+      ]} />
+    </View>}
+    {data.items.length > 0 && !filtered.length && <Empty icon="search-outline" title={c.merchantNoItems} />}
     {sections.map(section => <View key={section} style={{ marginBottom: 20 }}>
       <Section title={isolate(section)} />
-      {data.items.filter(i => i.section === section).map(i => <View key={i.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 8 }}>
+      {filtered.filter(i => i.section === section).map(i => <View key={i.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 8 }}>
         <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <View style={{ flexGrow: 1, flexBasis: 132, minWidth: 0 }}>
             <Txt variant="title">{isolate(language === 'ar' ? i.nameAr : i.nameEn)}</Txt>
@@ -68,44 +88,63 @@ export default function MerchantCatalogue() {
   </Screen>;
 }
 
-function ItemForm({ item, available, onRefresh, onCancel, onDone }: {
-  item: MerchantItem | null; available?: boolean; onRefresh: () => Promise<unknown>; onCancel: () => void; onDone: () => void;
+function ItemForm({ item, available, existingSections, category, onRefresh, onCancel, onAdded, onDone }: {
+  item: MerchantItem | null; available?: boolean; existingSections: string[]; category?: ShopCategory;
+  onRefresh: () => Promise<unknown>; onCancel: () => void; onAdded: () => Promise<unknown>; onDone: () => void;
 }) {
-  const { c, err } = useCopy();
-  const [section, setSection] = useState(item?.section ?? '');
+  const { c, language, err } = useCopy();
+  const [section, setSection] = useState(item?.section ?? existingSections[0] ?? '');
   const [nameAr, setNameAr] = useState(item?.nameAr ?? '');
   const [nameEn, setNameEn] = useState(item?.nameEn ?? '');
   const [price, setPrice] = useState(item ? String(item.priceAgorot / 100) : '');
   const [byWeight, setByWeight] = useState(item?.byWeight ?? false);
   const [busy, setBusy] = useState(false);
+  const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState('');
   const requestId = useRef<string | null>(null);
   const once = useOnce();
+  const suggestions = useMemo(() => sectionSuggestions(existingSections, category, language), [existingSections, category, language]);
+  const names = resolveItemNames(nameAr, nameEn);
   const priceAgorot = minorFromText(price);
-  const reason = !section.trim() ? c.merchantSectionNeeded : !nameAr.trim() || !nameEn.trim() ? c.merchantNamesNeeded
+  const reason = !section.trim() ? c.merchantSectionNeeded : !names ? c.merchantNamesNeeded
     : !(Number.isSafeInteger(priceAgorot) && priceAgorot >= 1) ? c.merchantPriceNeeded : '';
-  function save() {
+  function submit(keepOpen: boolean) {
     return once(async () => {
-      setBusy(true); setError('');
+      if (!names) return;
+      setBusy(true); setError(''); setSavedToast(false);
       try {
         if (item && available === undefined) throw new ApiError('not_found');
         if (!item) requestId.current ??= newRequestId();
-        await api(item ? `/merchant/items/${item.id}` : '/merchant/items', { section: section.trim(), nameAr: nameAr.trim(), nameEn: nameEn.trim(),
+        await api(item ? `/merchant/items/${item.id}` : '/merchant/items', { section: section.trim(), nameAr: names.nameAr, nameEn: names.nameEn,
           // Older servers write stock on edits, so echo the current catalogue value for rollback compatibility.
           priceAgorot, byWeight, available: item ? available : true, ...(!item && { requestId: requestId.current }) });
-        await onDone();
+        if (keepOpen && !item) {
+          requestId.current = null;
+          setNameAr(''); setNameEn(''); setPrice(''); setSavedToast(true);
+          void onAdded();
+        } else {
+          await onDone();
+        }
       } catch (e) { setError(err(e)); }
       finally { setBusy(false); }
     });
   }
   return <Screen onRefresh={onRefresh}>
     <Header title={item ? c.merchantEditItem : c.merchantAddItem} right={<Button title={c.cancel} variant="ghost" onPress={onCancel} />} />
-    <Field label={c.merchantSection} value={section} onChangeText={setSection} maxLength={40} />
-    <Field label={c.merchantNameAr} value={nameAr} onChangeText={setNameAr} maxLength={80} />
-    <Field label={c.merchantNameEn} value={nameEn} onChangeText={setNameEn} maxLength={80} />
+    <Field label={c.merchantSection} value={section} onChangeText={v => { setSection(v); setSavedToast(false); }} maxLength={40} />
+    {suggestions.length > 0 && <View style={{ marginBottom: 8 }}>
+      <FilterChips label={c.merchantSection} value={section} onChange={v => { setSection(v); setSavedToast(false); }}
+        items={suggestions.map(s => ({ key: s, label: isolate(s) }))} />
+    </View>}
+    <Field label={c.merchantNameAr} value={nameAr} onChangeText={v => { setNameAr(v); setSavedToast(false); }} maxLength={80} />
+    <Field label={c.merchantNameEn} value={nameEn} onChangeText={v => { setNameEn(v); setSavedToast(false); }} maxLength={80} />
     <Choices label={c.merchantSoldBy} value={byWeight ? 'kg' : 'each'} onChange={k => setByWeight(k === 'kg')} items={[{ key: 'each', label: c.merchantSoldEach }, { key: 'kg', label: c.merchantSoldKg }]} />
-    <Field label={byWeight ? c.merchantPricePerKg : c.merchantPrice} value={price} onChangeText={setPrice} keyboardType="decimal-pad" />
+    <Field label={byWeight ? c.merchantPricePerKg : c.merchantPrice} value={price} onChangeText={v => { setPrice(v); setSavedToast(false); }} keyboardType="decimal-pad" />
+    {savedToast && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 6 }}>{c.saved}</Txt></View>}
     <ErrorText>{error}</ErrorText>
-    <Button title={c.save} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={save} />
+    <View style={{ gap: 8 }}>
+      <Button title={c.save} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={() => submit(false)} />
+      {!item && <Button title={c.merchantSaveAndAdd} icon="add" variant="outline" disabled={!!reason || busy} onPress={() => submit(true)} />}
+    </View>
   </Screen>;
 }
