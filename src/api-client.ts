@@ -69,7 +69,7 @@ export function configureApiModeRevision(revision: number | undefined) {
 }
 let onUnauthorized = () => {};
 export function configureApi(nextToken: string | null, unauthorized: () => void) {
-  if (nextToken !== token) { modeRevision = undefined; sessionSigningOut = false; invalidateApiSessionActions(); }
+  if (nextToken !== token || sessionSigningOut) { modeRevision = undefined; sessionSigningOut = false; invalidateApiSessionActions(); }
   token = nextToken;
   onUnauthorized = unauthorized;
 }

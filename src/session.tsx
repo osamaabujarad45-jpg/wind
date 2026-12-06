@@ -490,7 +490,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     clientDiagnostics.clear();
     ++signOutSeq.current;
     setSigningOutState(false);
+    const revBeforeConfigure = apiSessionRevision();
     configureApi(token, expired);
+    setApiSessionSigningOut(false);
+    if (apiSessionRevision() === revBeforeConfigure) {
+      configureApiModeRevision(undefined);
+      invalidateApiSessionActions();
+    }
     endingCredential.current = null;
     syncInFlight.current = null;
     void storage.set('onboarded', '1').catch(() => {});
