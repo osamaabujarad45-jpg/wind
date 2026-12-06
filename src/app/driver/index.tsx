@@ -61,6 +61,7 @@ export default function Jobs() {
   const scroll = useRef<ScrollView>(null);
   const presenceOn = me?.capabilities?.driverPresence !== false;
   const [locateOn, setLocateOn] = useState(false); // their own tap: GPS for the dot and pickup distances, for this visit to the screen only
+  const [mapGpsFailed, setMapGpsFailed] = useState(false);
   const locateRequest = useRef<AbortController | null>(null);
   const [manualOpen, setManualOpen] = useState<boolean | null>(null); // until the driver chooses, the sheet opens when there are offers
   const [focused, setFocused] = useState(true);
@@ -96,7 +97,7 @@ export default function Jobs() {
   // Until its first tick it is not current: no countdown is shown or announced and the offer cannot be answered.
   const clock = useSecondTick(focused && !!jobs?.some(job => job.dispatch?.myOffer));
   const now = clock.now;
-  const [offering, setOffering] = useState<{ id: number; text: string } | null>(null); // the open "offer your price" form
+  const [offering, setOffering] = useState<{ id: number; text: string; blurred?: boolean } | null>(null); // the open "offer your price" form
   const rate = me?.plan === 'pro' ? me.settings.proCommission : me?.settings.commission ?? 0;
   const located = work.tracking === 'sharing';
   const locating = work.tracking === 'starting';
@@ -215,6 +216,7 @@ export default function Jobs() {
     if (locateRequest.current) return;
     const request = locateRequest.current = new AbortController();
     setActionError('');
+    setMapGpsFailed(false);
     pickupLocation(request.signal)
       .then(() => { if (!request.signal.aborted) setLocateOn(true); })
       .catch(() => { if (!request.signal.aborted) { setActionError(c.driverLocateFailed); setManualOpen(true); } }) // their tap: show why, even on a sheet they closed
@@ -282,7 +284,7 @@ export default function Jobs() {
     : fill(nextOrder.discount > 0 ? c.collectCash : c.customerPays, { p: money(nextOrder.price - nextOrder.discount) }));
   const waiting = selected && acceptReason(selected);
   const priceForm = selected && offering?.id === selected.id && !selected.dispatch && selected.recommendedPrice != null
-    ? { order: selected, text: offering.text, recommended: selected.recommendedPrice } : null;
+    ? { order: selected, text: offering.text, blurred: !!offering.blurred, recommended: selected.recommendedPrice } : null;
   const [lo, hi] = priceForm ? offerRange(priceForm.recommended) : [0, 0];
   const proposed = Number(priceForm?.text);
   const priceOK = !!priceForm && Number.isInteger(proposed) && proposed >= lo && proposed <= hi && priceForm.text !== '';
@@ -336,13 +338,13 @@ export default function Jobs() {
   const headingRow = <View style={styles.rule}>
     <CaptainDisclosure icon="trail-sign-outline" label={c.headingTo} value={me?.user.heading ? city(me.user.heading.city)[language] : c.headingAny}
       expanded={headingOpen} onPress={() => { setHeadingOpen(value => !value); setManualOpen(true); }} />
-    {headingOpen && <FilterChips items={[{ key: 'any' as const, label: c.headingAny }, ...cities.map(x => ({ key: x.id, label: x[language] }))]}
+    {headingOpen && <FilterChips label={c.headingTo} items={[{ key: 'any' as const, label: c.headingAny }, ...cities.map(x => ({ key: x.id, label: x[language] }))]}
       value={me?.user.heading?.city ?? 'any'} disabled={headingBusy} onChange={key => { void head(key); }} />}
     {me?.user.heading && <Txt variant="caption">{fill(c.headingUntil, { city: city(me.user.heading.city)[language], t: time(me.user.heading.until) })}</Txt>}
   </View>;
 
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
-    {focused && <DriverMap active={work.presenceState === 'online' || assigned || locateOn || !!permission?.granted} bottom={peek} label={c.jobs} onHere={setHere} />}
+    {focused && <DriverMap active={work.presenceState === 'online' || assigned || locateOn || !!permission?.granted} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]}>
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start' }} pointerEvents="box-none">
         <View style={[styles.title, shadow]}><Txt variant="label" numberOfLines={1}>{c.jobs}{jobs?.length ? ` (${jobs.length})` : ''}</Txt></View>
@@ -383,6 +385,9 @@ export default function Jobs() {
             <ListRow icon="flash-outline" label={`${c.jobs} (${takeableJobs.length})`} onPress={() => setManualOpen(true)} />
           </View>}
           {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
+          {!here && !assigned && mapGpsFailed && !actionError && <View accessibilityLiveRegion="polite">
+            <Txt variant="caption" style={{ color: palette.warn }}>{c.locationOff}</Txt>
+          </View>}
           <ErrorText>{actionError || ((error || work.error) && err(error || work.error))}</ErrorText>
           {assigned && work.known && (located || locating || (permission?.canAskAgain === false && !permission.granted)) && <View accessibilityLiveRegion="polite">
             {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
@@ -475,9 +480,10 @@ export default function Jobs() {
           {priceForm ? <View style={styles.section}>
             <Txt variant="caption">{fill(c.recommendedIs, { p: money(priceForm.recommended) })}</Txt>
             <Field label={`${c.offerPrice} (₪)`} keyboardType="number-pad" value={priceForm.text} maxLength={4}
-              onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, '') })}
-              error={priceForm.text && !priceOK ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined} />
-            {!priceForm.text && <Txt variant="caption">{fill(c.offerWhole, { lo: money(lo), hi: money(hi) })}</Txt>}
+              onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, ''), blurred: false })}
+              onBlur={() => setOffering(cur => cur ? { ...cur, blurred: true } : cur)}
+              error={priceForm.text && !priceOK && (priceForm.blurred || priceForm.text.length >= String(hi).length) ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined} />
+            {(!priceForm.text || (!priceOK && !priceForm.blurred && priceForm.text.length < String(hi).length)) && <Txt variant="caption">{fill(c.offerWhole, { lo: money(lo), hi: money(hi) })}</Txt>}
             {sendOfferButton}
             <Button title={c.cancel} variant="ghost" onPress={() => setOffering(null)} />
           </View> : !selected.dispatch && selected.recommendedPrice != null && !(assigned && blocked(selected)) && <Button title={c.offerPrice} icon="pricetags-outline" variant="ghost"

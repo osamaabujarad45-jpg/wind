@@ -313,15 +313,16 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
     <Txt>{fill(c.shopPackages, { n: packages.length, sealed: packages.filter(p => p.sealed).length })}</Txt>
     {packages.filter(p => !p.sealed).map(p => <Txt key={p.no} variant="caption" style={{ marginTop: 2 }}>{fill(c.shopOpenBag, { n: p.no,
       items: s.lines.filter(l => p.lineIds.includes(l.id)).map(l => `${lineName(l, language)} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join('، ') })}</Txt>)}
-    <Field label={c.shopPickupCode} value={code} onChangeText={t => setCode(latinDigits(t).replace(/\D/g, '').slice(0, 4))} keyboardType="number-pad" maxLength={4} />
+    <Field label={c.shopPickupCode} value={code} onChangeText={t => { setCode(latinDigits(t).replace(/\D/g, '').slice(0, 4)); if (error) setError(''); }}
+      keyboardType="number-pad" maxLength={4} error={!reporting ? error || undefined : undefined} />
     <Button title={c.shopCollected} icon="checkmark" loading={busy === 'ok'} disabled={code.length !== 4} reason={code.length !== 4 ? c.shopCodeNeeded : undefined}
       onPress={() => send({ result: 'ok' })} />
     {reporting ? <>
       <Choices label={c.shopProblem} value={problem} onChange={setProblem} items={handoverExceptions.map(k => ({ key: k, label: c[`handover_${k}`] }))} />
       <Button title={c.shopReportProblem} variant="outline" loading={busy === 'exception'} disabled={!problem} hint={problem ? undefined : c.shopProblem} onPress={() => { if (problem) send({ result: 'exception', exception: problem }); }} />
-      <Button title={c.cancel} variant="ghost" disabled={!!busy} onPress={() => setReporting(false)} />
-    </> : <Button title={c.shopReportProblem} variant="ghost" onPress={() => setReporting(true)} />}
-    <ErrorText>{error}</ErrorText>
+      <Button title={c.cancel} variant="ghost" disabled={!!busy} onPress={() => { setReporting(false); setError(''); }} />
+    </> : <Button title={c.shopReportProblem} variant="ghost" onPress={() => { setReporting(true); setError(''); }} />}
+    <ErrorText>{reporting ? error : ''}</ErrorText>
   </Card>;
 }
 
