@@ -15,7 +15,7 @@ import { formatMoney } from './format-money';
 import { ApiError, errorCode } from './api';
 import { useSession } from './session';
 import { ltr, type OrderStatus } from './model';
-import { face, journeyState, palettes, type JourneyState, type StateLook } from './theme';
+import { face, journeyState, palettes, radius, sizes, space, type JourneyState, type StateLook } from './theme';
 import { themedStyles, themeKits, useTheme } from './theme-context';
 // Room for a final ر or ز (tailRoom) is an Android layout fix: web and iOS draw labels exactly as written.
 const inkFit = Platform.OS === 'android';
@@ -32,7 +32,8 @@ export const sheetShadow: ViewStyle = themeKits.day.sheetShadow;
 
 // Compact scale (Material 3 / Apple HIG): 14pt body, 36–48pt controls, every tap target ≥ 48dp in its own box.
 // A hitSlop only reaches over the control beside it, and the sibling on top takes the tap, so the box carries the target.
-export const size = { control: 48, small: 36, row: 52, radius: 16, gutter: 16 };
+// Read from the theme scale (A17): a list row is 56, a compact icon face 40 (drawn inside the 48 iconButton, which stays the touch area).
+export const size = { control: sizes.control, small: sizes.controlSm, row: sizes.row, radius: radius.lg, gutter: space[4] };
 // Icon sizes: one scale, so glyphs keep the same rhythm across screens (odd 15/17/19 were snapped to it).
 export const iconSize = { xs: 14, sm: 16, md: 18, lg: 20, xl: 22 } as const;
 
