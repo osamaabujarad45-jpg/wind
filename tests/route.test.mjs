@@ -101,7 +101,7 @@ try {
   const ride = await call('/price', { token: customer.token, body: { service: 'ride', pickupCity: 'ramallah', dropoffCity: 'nablus',
     pickupPoint: { latitude: 31.90381, longitude: 35.20341 }, dropoffPoint: { latitude: 32.2211, longitude: 35.2544 },
     option: '1', scheduledFor: Date.UTC(2026, 10, 28, 10) } });
-  assert.deepEqual([ride.km, ride.price, ride.estimated], [61.2, 65, false], 'the reduced ride tariff uses kilometres from OSRM');
+  assert.deepEqual([ride.km, ride.price, ride.estimated], [61.2, 75, false], 'the cash pilot ride tariff (₪8 + ₪1.10/km) uses kilometres from OSRM');
   assert.equal(calls, 1, 'the quote prices the same route as the map');
   // A via point is passed through: the driver's banner must not say "arrive" there.
   mode = 'legs';

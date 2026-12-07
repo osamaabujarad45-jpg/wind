@@ -262,9 +262,9 @@ try {
   const d2Jobs = (await f.call('/jobs?page=1', { token: f.d2.token })).jobs;
   assert.equal(d2Jobs.find(j => j.id === relOrder.id)?.codGoodsMinor, 40_000, 'paged jobs exposes open goods COD so the counter form matches the server cash ceiling');
   assert.equal((await f.call(`/orders/${relOrder.id}`, { token: f.customer.token })).codGoodsMinor, undefined, 'customer order view omits codGoodsMinor');
-  // A driver offer, and the customer's accept of one, count the goods COD too (₪200 + ₪400 > ₪500).
-  assert.equal((await f.call(`/jobs/${relOrder.id}/offer`, { token: f.d2.token, body: { price: 200 }, expect: 409 })).error, 'over_cash_ceiling');
-  await f.db.run('INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)', relOrder.id, f.d2.user.id, 200, Date.now());
+  // A driver offer, and the customer's accept of one, count the goods COD too (₪320 + ₪400 > ₪500).
+  assert.equal((await f.call(`/jobs/${relOrder.id}/offer`, { token: f.d2.token, body: { price: 320 }, expect: 409 })).error, 'over_cash_ceiling');
+  await f.db.run('INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)', relOrder.id, f.d2.user.id, 320, Date.now());
   assert.equal((await f.call(`/orders/${relOrder.id}/offers/${f.d2.user.id}/accept`, { token: f.customer.token, body: {}, expect: 409 })).error, 'over_cash_ceiling');
   // A ceiling lowered below the open goods COD leaves no room: the release still goes through and keeps the booked fare (never ₪0).
   await f.db.run("DELETE FROM order_offers WHERE order_id=?", relOrder.id);

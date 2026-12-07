@@ -26,16 +26,16 @@ try {
   const driverReg = await call('/auth/register', { body: { phone: '0599300003', name: 'Sami', password: 'secret1', role: 'driver', vehicle: 'car' } });
   await call(`/admin/users/${driverReg.user.id}/approve`, { token: admin.token, body: {} });
   const driver = driverReg;
-  await call('/admin/promos', { token: admin.token, body: { code: 'FIX40', amount: 40, maxUses: 5, days: 30 } });
+  await call('/admin/promos', { token: admin.token, body: { code: 'FIX55', amount: 55, maxUses: 5, days: 30 } });
 
-  // Ride at the smart price with a ₪15 code; a cheaper accepted offer caps the discount at fare-1.
+  // Ride at the smart price with a ₪55 code; a cheaper accepted offer caps the discount at fare-1.
   const trip = { service: 'ride', pickupCity: 'ramallah', dropoffCity: 'nablus', option: '1',
     pickupPoint: { latitude: 31.9022, longitude: 35.2063 }, dropoffPoint: { latitude: 32.2211, longitude: 35.2544 } };
   const rec = await call('/price', { token: customer.token, body: trip });
   assert.ok(rec.price > 20, `need headroom for the discount math, got ${rec.price}`);
   let order = await call('/orders', { token: customer.token, body: { ...trip, shared: false, pickupNote: 'Gate', dropoffNote: 'Door',
-    contact: '0599300002', pricing: 'smart', quotedPrice: rec.price, promoCode: 'FIX40', expectedDiscount: Math.min(40, rec.price - 1), requestId: randomUUID() } });
-  assert.equal(order.discount, Math.min(40, rec.price - 1));
+    contact: '0599300002', pricing: 'smart', quotedPrice: rec.price, promoCode: 'FIX55', expectedDiscount: Math.min(55, rec.price - 1), requestId: randomUUID() } });
+  assert.equal(order.discount, Math.min(55, rec.price - 1));
   const cheap = offerRange(rec.price)[0]; // the cheapest offer the band allows: its fare-1 cap bites
   await call(`/jobs/${order.id}/offer`, { token: driver.token, body: { price: cheap } });
   order = await call(`/orders/${order.id}/offers/${driver.user.id}/accept`, { token: customer.token, body: {} });
@@ -45,7 +45,7 @@ try {
   order = await call(`/orders/${order.id}`, { token: customer.token });
   assert.equal(order.status, 'searching');
   assert.equal(order.price, rec.price, 'release restores the recommended fare');
-  assert.equal(order.discount, Math.min(40, rec.price - 1), 'release restores the discount the restored fare carries');
+  assert.equal(order.discount, Math.min(55, rec.price - 1), 'release restores the discount the restored fare carries');
 
   // Phones are visible to the parties during the trip and gone 24h after it ends.
   const parcel = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
