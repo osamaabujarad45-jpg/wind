@@ -138,11 +138,13 @@ try {
   await call('/orders', { token: customer.token, body: { ...orderInput, quoteId: price5.quoteId, price: 999, requestId: randomUUID() }, expect: 400 });
   console.log('✓ quote-bound cannot supply total');
 
-  // Pins added after an unpinned quote still cannot name one spot twice.
+  // Unpinned same-town parcels require pins first; pins added after an inter-town unpinned quote still cannot name one spot twice.
   const local = { ...orderInput, dropoffCity: orderInput.pickupCity };
+  assert.equal((await call('/price', { token: customer.token, body: local, expect: 400 })).error, 'parcel_pin_required');
+  const nearby = { ...orderInput, dropoffCity: 'bireh' };
   const spot = { latitude: 31.905, longitude: 35.205 };
-  const priceSameSpot = await call('/price', { token: customer.token, body: local });
-  assert.equal((await call('/orders', { token: customer.token, body: { ...local, quoteId: priceSameSpot.quoteId, pickupPoint: spot, dropoffPoint: spot, requestId: randomUUID() }, expect: 400 })).error, 'same_place');
+  const priceSameSpot = await call('/price', { token: customer.token, body: nearby });
+  assert.equal((await call('/orders', { token: customer.token, body: { ...nearby, quoteId: priceSameSpot.quoteId, pickupPoint: spot, dropoffPoint: spot, requestId: randomUUID() }, expect: 400 })).error, 'same_place');
 
   // A distance-priced ride quoted on city centres cannot take pins the quote never priced: the route would change, the fare not.
   const ride = { service: 'ride', pickupCity: 'ramallah', dropoffCity: 'bireh', option: '1', shared: false, pickupNote: 'Manara', dropoffNote: 'Market', contact: '0599000102' };
