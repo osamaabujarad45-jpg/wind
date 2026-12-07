@@ -11,7 +11,8 @@ import { QtyControl, todayHours } from '../../shop-ui';
 import { View } from 'react-native';
 import { Badge, Button, confirm, Empty, ErrorText, Field, FilterChips, fill, Header, IconButton, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
-import { face } from '../../theme';
+import { face, space } from '../../theme';
+import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type CatalogueItemRowProps = {
   item: MerchantItem;
@@ -36,7 +37,7 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
   // The catalogue API currently omits unavailable rows; keep this defensive guard for cached/in-cart rows
   // so sold-out or closed-shop items cannot be added or increased while still allowing decrease and removal.
   const available = item.available !== false;
-  return <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: 1, borderTopColor: lineColor }}>
+  return <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: space[2], borderTopWidth: 1, borderTopColor: lineColor }}>
     <View style={{ flexGrow: 1, flexBasis: 120, minWidth: 0 }}>
       <Txt style={{ color: available ? inkColor : secondaryColor, fontFamily: face.medium }}>{isolate(name)}</Txt>
       <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{priceText}</Txt>
@@ -103,7 +104,7 @@ export default function ShopStore() {
       setQuantity(shopInfo, item, qty);
     }
   }, []);
-  if (!data) return <Screen><Header title={c.shop} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
+  if (!data) return <Screen><Header title={c.shop} back />{error ? <Loading failed onRetry={reload} error={error} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={4} decorative /></View>}</Screen>;
   const m = data.merchant;
   const mine = cart?.merchantId === m.id ? cart : null;
   const total = money(cartGoods(mine) / 100);
@@ -112,27 +113,28 @@ export default function ShopStore() {
     onPress={() => router.push({ pathname: '/shop/cart', params: { destinationOrder } })} /> : undefined;
   return <Screen onRefresh={reload} footer={footer}>
     <Header title={isolate(m.name)} back />
-    <View style={{ gap: 6, marginBottom: 20 }}>
+    <View style={{ gap: space[2], marginBottom: space[5] }}>
       <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
         <Badge label={m.open ? c.shopOpen : c.shopClosed} status={m.open ? 'completed' : 'requested'} icon={m.open ? 'checkmark-circle-outline' : 'time-outline'} />
-        {!m.open && hours && <Txt variant="caption" style={{ flexShrink: 1 }}>{hours}</Txt>}
+        {!!hours && <Txt variant="caption" style={{ flexShrink: 1 }}>{hours}</Txt>}
       </Row>
       {!m.open && <Txt>{c.shopClosedBody}</Txt>}
-      <Row style={{ flexWrap: 'wrap', columnGap: 16, rowGap: 2 }}>
-        <Txt variant="label">{fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) })}</Txt>
-        <Txt variant="label">{fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) })}</Txt>
+      <Row style={{ flexWrap: 'wrap', columnGap: space[4], rowGap: 2 }}>
+        <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) })}</Txt>
+        <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) })}</Txt>
+        <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopPrepTime, { n: m.prepMinutes })}</Txt>
       </Row>
     </View>
     {error && <ErrorText>{err(error)}</ErrorText>}
-    {data.items.length >= 4 && <View style={{ marginBottom: 8 }}>
+    {data.items.length >= 4 && <View style={{ marginBottom: space[2] }}>
       <Field label={c.merchantSearchItems} value={query} onChangeText={setQuery} maxLength={60} />
     </View>}
-    {allSections.length >= 2 && <View style={{ marginBottom: 12 }}>
+    {allSections.length >= 2 && <View style={{ marginBottom: space[3] }}>
       <FilterChips label={c.merchantSection} value={activeSection} onChange={setSectionFilter}
         items={[{ key: '', label: c.all }, ...allSections.map(s => ({ key: s, label: s }))]} />
     </View>}
     {!groupedSections.length && <Empty icon={data.items.length ? 'search-outline' : 'basket-outline'} title={c.shopNoItems} />}
-    {groupedSections.map(({ section, items }) => <View key={section} style={{ marginBottom: 20 }}>
+    {groupedSections.map(({ section, items }) => <View key={section} style={{ marginBottom: space[5] }}>
       <Section title={isolate(section)} />
       {items.map(item => {
         const qty = qtyOf(mine, item.id);

@@ -97,6 +97,7 @@ const suites = [
   "schedule.test.mjs",
   "cancel-race.test.mjs",
   "roads.test.mjs",
+  "roads-utils.test.mjs",
   "chat.test.mjs",
   "chat-outbox.test.mjs",
   "legacy-restore.test.mjs",

@@ -348,4 +348,12 @@ assert.ok(offerClockSource.includes('<Countdown') && offerClockSource.includes("
 assert.ok(offerClockSource.includes('AccessibilityInfo.announceForAccessibility(aloud(announcement))') && offerClockSource.includes('accessibilityLiveRegion="polite"'), 'OfferClock preserves native and web accessibility announcements');
 assert.ok(driverIndexSource.includes('offerWindowSeconds(order.dispatch.myOffer)') && driverIndexSource.includes('Number.isFinite(span) && span > 0'), 'driver/index.tsx guards computed offer window before passing total to OfferClock');
 
+// R4.1: Roads urgency sorting + city corridor filter + skeleton loading + token cleanup, and Shop storefront polish.
+const roadsSource = fs.readFileSync(path.join(srcDir, 'app/roads.tsx'), 'utf8');
+assert.ok(roadsSource.includes('sortRoadsByUrgency(') && roadsSource.includes('<FilterChips label={c.roadCities}') && roadsSource.includes('<SkeletonList rows={4} />'), 'roads.tsx adopts urgency sorting, corridor FilterChips, and SkeletonList');
+assert.doesNotMatch(roadsSource, /paddingHorizontal:\s*14\b|marginTop:\s*10\b/, 'roads.tsx avoids off-scale 14/10 spacing drift');
+assert.ok(shopSource.includes('<SkeletonCard />') && shopSource.includes('<SkeletonList rows={4} decorative />'), 'shop/[id].tsx renders SkeletonCard + decorative SkeletonList on initial load');
+assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('{!!hours && <Txt variant="caption"'), 'shop/[id].tsx displays today hours for open shops as well as closed ones');
+assert.ok(shopSource.includes('c.shopPrepTime') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 4, 'shop/[id].tsx shows shopPrepTime and uses tabular-nums on summary fees and item prices');
+
 console.log('design rtl and motion ok');
