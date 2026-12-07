@@ -1535,10 +1535,43 @@ async function endOtherSessions({ user, body, req }: Pick<Ctx, 'body' | 'req'> &
   return { ok: true };
 }
 
-async function createCaptainApplication(userId: number, vehicle: Vehicle, plate: string | null) {
+async function createCaptainApplication(userId: number, vehicle: Vehicle, plate: string | null, metadata?: Record<string, unknown>) {
   const inserted = await run(`INSERT INTO captain_profiles(user_id, state, vehicle, plate, legacy_role, legacy_status, application_id)
     VALUES (?, 'under_review', ?, ?, 'customer', 'active', ?) ON CONFLICT (user_id) DO NOTHING`, userId, vehicle, plate, randomBytes(16).toString('hex'));
-  if (inserted.changes) await queuePush(await adminIds(), 'attention', 0, '/admin');
+  if (inserted.changes) {
+    if (metadata) await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'CAPTAIN_APPLICATION_SUBMITTED', ?, ?)`,
+      userId, JSON.stringify(metadata), Date.now());
+    await queuePush(await adminIds(), 'attention', 0, '/admin');
+  }
+}
+
+const allowedCaptainPapers = new Set(['licence', 'registration', 'selfie']);
+function parseCaptainMetadata(body: Row): Record<string, unknown> | undefined {
+  if (body.carDetails === undefined && body.documents === undefined) return undefined;
+  const out: Record<string, unknown> = {};
+  if (body.carDetails !== undefined) {
+    if (!body.carDetails || typeof body.carDetails !== 'object' || Array.isArray(body.carDetails)) fail(400, 'invalid_input');
+    const d = body.carDetails as Row;
+    const make = d.make === undefined ? undefined : text(d.make, 40, false);
+    const colour = d.colour === undefined ? undefined : text(d.colour, 30, false);
+    const year = d.year === undefined ? undefined : (Number.isInteger(d.year) && (d.year as number) >= 1980 && (d.year as number) <= new Date().getFullYear() + 1 ? d.year : fail(400, 'invalid_input'));
+    const seats = d.seats === undefined ? undefined : (Number.isInteger(d.seats) && (d.seats as number) >= 0 && (d.seats as number) <= 7 ? d.seats : fail(400, 'invalid_input'));
+    const sharedRides = d.sharedRides === undefined ? undefined : (typeof d.sharedRides === 'boolean' ? d.sharedRides : fail(400, 'invalid_input'));
+    out.carDetails = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(year !== undefined ? { year } : {}), ...(seats !== undefined ? { seats } : {}), ...(sharedRides !== undefined ? { sharedRides } : {}) };
+  }
+  if (body.documents !== undefined) {
+    if (!body.documents || typeof body.documents !== 'object' || Array.isArray(body.documents)) fail(400, 'invalid_input');
+    const docs: Record<string, { kind: string; label: string }> = {};
+    for (const [k, raw] of Object.entries(body.documents as Record<string, unknown>)) {
+      if (!allowedCaptainPapers.has(k) || !raw || typeof raw !== 'object' || Array.isArray(raw)) fail(400, 'invalid_input');
+      const r = raw as Row;
+      if (r.kind !== 'file' && r.kind !== 'reference') fail(400, 'invalid_input');
+      const label = text(r.label, 80, true);
+      docs[k] = { kind: r.kind, label };
+    }
+    out.documents = docs;
+  }
+  return out;
 }
 
 async function applyAsCaptain({ req, body }: Pick<Ctx, 'body' | 'req'>) {
@@ -1546,9 +1579,12 @@ async function applyAsCaptain({ req, body }: Pick<Ctx, 'body' | 'req'>) {
   const user = await authenticate(req, false) ?? fail(401, 'unauthorized');
   need(user, 'customer'); needActive(user);
   if (!vehicles.includes(body.vehicle)) fail(400, 'invalid_vehicle');
+  const plate = text(body.plate, 12, false) || null;
+  if (body.vehicle !== 'bicycle' && (!plate || plate.length < 2)) fail(400, 'invalid_plate');
+  const metadata = parseCaptainMetadata(body);
   const account = await one('SELECT role FROM users WHERE id = ?', user.id);
   if (account?.role !== 'customer') fail(409, 'profile_exists');
-  await createCaptainApplication(user.id, body.vehicle, text(body.plate, 12, false) || null);
+  await createCaptainApplication(user.id, body.vehicle, plate, metadata);
   return me(user, false, sha(bearer(req)!));
 }
 

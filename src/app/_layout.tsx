@@ -150,6 +150,7 @@ function Routes() {
     </Stack.Protected>
     <Stack.Protected guard={!!profile}>
       <Stack.Screen name="profiles" />
+      <Stack.Screen name="captain-apply" />
     </Stack.Protected>
     {/* Reachable signed in or out: store review requires support before sign-in. */}
     <Stack.Screen name="help" />

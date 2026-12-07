@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16680,
+    "copyWords": 16862,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -114,6 +114,11 @@
       "explanations": 40,
       "words": 855,
       "reasons": 2
+    },
+    "src/app/captain-apply.tsx": {
+      "explanations": 1,
+      "words": 32,
+      "reasons": 0
     },
     "src/app/driver/_layout.tsx": {
       "explanations": 0,
@@ -249,6 +254,11 @@
       "explanations": 0,
       "words": 0,
       "reasons": 0
+    },
+    "src/captain-signup-views.tsx": {
+      "explanations": 8,
+      "words": 163,
+      "reasons": 1
     },
     "src/cash-code-views.tsx": {
       "explanations": 10,
