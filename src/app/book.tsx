@@ -23,6 +23,7 @@ import { reversePlace } from '../reverse-place';
 import { TripSearch, type TripField, type TripPlace } from '../trip-search';
 import { pinCaption } from '../place-search';
 import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../place-detail';
+import { roadCityIds, sortRoadsByUrgency } from '../roads-utils';
 import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
@@ -244,7 +245,9 @@ function BookForm() {
   useEffect(() => { if (isCustomer) api<Referral>('/me/referral').then(r => setCredits(r.credits)).catch(() => undefined); }, [isCustomer]);
   const [roads, setRoads] = useState<Road[]>([]);
   useEffect(() => { api<Road[]>('/roads').then(setRoads).catch(() => undefined); }, []);
-  const alerts = roadAlerts(roads, pickupCity, dropoffCity);
+  const alerts = sortRoadsByUrgency(roadAlerts(roads, pickupCity, dropoffCity));
+  const hasClosedAlert = alerts.some(r => r.status === 'closed');
+  const alertCities = roadCityIds(alerts);
   // The booking map is the baseline renderer, so its line is the free OSRM route; the provenance guard stays.
   // Money never reads it: fares, feasibility and the servedCity bound stay on the server's /price and /orders policy.
   const previewFrom = pickupPoint ?? city(pickupCity), previewTo = dropoffPoint ?? city(dropoffCity);
@@ -1000,9 +1003,9 @@ function BookForm() {
         cityName={city(pickupCity)[language]} parcelPrice={settings.parcelPrice} disabled={locked}
         onAskWind={() => openPinSupport(pickupCity, !pickupPoint ? pickupNote : dropoffNote, null)} />}
       {routeChosen && alerts.length > 0 && <View accessibilityLiveRegion="polite"><Card tone="warn">
-        <Row gap={8} style={{ marginBottom: 6 }}><Ionicons name="warning-outline" size={18} color={palette.warn} /><Txt variant="title" style={{ flex: 1 }}>{c.roadAlert}</Txt></Row>
+        <Row gap={8} style={{ marginBottom: 6 }}><Ionicons name="warning-outline" size={18} color={hasClosedAlert ? palette.error : palette.warn} /><Txt variant="title" style={{ flex: 1 }}>{c.roadAlert}</Txt></Row>
         {alerts.map(r => <Txt key={r.id} variant="caption">{`${rtl ? '\u200f' : '\u200e'}${isolate(r.name)}: ${c[`road_${r.status!}`]}${r.note ? ` · ${isolate(r.note)}` : ''}`}</Txt>)}
-        <Button title={c.roads} variant="ghost" size="sm" icon="trail-sign-outline" onPress={() => router.push('/roads')} />
+        <Button title={c.roads} variant="ghost" size="sm" icon="trail-sign-outline" onPress={() => router.push(alertCities.length === 1 ? { pathname: '/roads', params: { city: alertCities[0] } } : '/roads')} />
       </Card></View>}
 
 

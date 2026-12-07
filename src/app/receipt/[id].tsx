@@ -12,7 +12,9 @@ import { qtyLabel, reorderShop } from '../../shop-ui';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
 import { Appear, Badge, Button, ErrorText, fill, haptic, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
+import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
+import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
 export default function Receipt() {
   const { palette } = useTheme();
@@ -30,7 +32,7 @@ export default function Receipt() {
   const [ratingError, setRatingError] = useState('');
   const rateOnce = useOnce();
 
-  if (!order || !me) return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen>;
+  if (!order || !me) return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText>{error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
 
   // a receipt exists only for a completed order (the order screen links it only then): a deep link to any other order
   // opens the order itself, so a cancelled job never shows earnings
@@ -101,21 +103,21 @@ export default function Receipt() {
     <Header title={c.receipt} back />
     <Appear>
       <View style={styles.paper}>
-        <View style={{ alignItems: 'center', gap: 8, paddingBottom: 12 }}>
+        <View style={{ alignItems: 'center', gap: space[2], paddingBottom: space[3] }}>
           <Logo size={44} />
           <Txt variant="h2" center>{c.brand}</Txt>
           <View style={{ flexDirection: 'row' /* ltr: one centred badge, direction unused */ }}><Badge label={statusText(c, order)} status={order.status} /></View>
           <ReceiptCashHeader amount={money(cash)} subtitle={cashSubtitle} />
         </View>
         <View style={styles.tear} />
-        {lines.map(([label, value], i) => <Row key={i} gap={stacked ? 2 : 8} style={[styles.line, stacked && styles.lineStacked]}>{/* two items can share a name (Sol R3-L2); the list is static */}
+        {lines.map(([label, value], i) => <Row key={i} gap={stacked ? 2 : space[2]} style={[styles.line, stacked && styles.lineStacked]}>{/* two items can share a name (Sol R3-L2); the list is static */}
           <Txt variant="caption" style={stacked ? styles.stackedLabel : styles.label}>{label}</Txt>
           <Txt variant="title" style={stacked ? styles.stackedValue : styles.value}>{value}</Txt>
         </Row>)}
         <View style={styles.tear} />
-        <Row style={{ justifyContent: 'space-between', paddingTop: 14 }}>
+        <Row style={{ justifyContent: 'space-between', paddingTop: space[3] }}>
           <Txt variant="title">{order.service === 'ride' ? c.receiptCashPaid : c.total}</Txt>
-          <Txt variant="h1" style={{ color: palette.olive }}>{money(cash)}</Txt>
+          <Txt variant="h1" style={{ color: palette.olive, fontVariant: ['tabular-nums'] }}>{money(cash)}</Txt>
         </Row>
         {role === 'driver' && <Row style={styles.sub}>
           <Txt>{c.commission}</Txt><Txt variant="title">{money(-commission)}</Txt>
@@ -143,13 +145,13 @@ export default function Receipt() {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  paper: { backgroundColor: palette.card, borderRadius: 22, padding: 20, borderWidth: 1, borderColor: palette.line, marginBottom: 16 },
-  tear: { borderBottomWidth: 2, borderStyle: 'dashed', borderColor: palette.line, marginVertical: 4 },
-  line: { paddingVertical: 9, alignItems: 'flex-start' },
+  paper: { backgroundColor: palette.card, borderRadius: radius.xl, padding: space[5], borderWidth: 1, borderColor: palette.line, marginBottom: space[4] },
+  tear: { borderBottomWidth: 2, borderStyle: 'dashed', borderColor: palette.line, marginVertical: space[1] },
+  line: { paddingVertical: space[2], alignItems: 'flex-start' },
   lineStacked: { flexDirection: 'column', alignItems: 'stretch' }, // full width, so Arabic text sits at the right edge
   label: { flexBasis: 104, flexShrink: 1, minWidth: 88 },
   stackedLabel: { width: '100%' },
-  value: { flex: 1, fontSize: 14, lineHeight: 24 },
-  stackedValue: { fontSize: 14, lineHeight: 24 }, // no flex in a column: the value takes its own height under the label
-  sub: { justifyContent: 'space-between', paddingTop: 8 },
+  value: { flex: 1, fontSize: 14, lineHeight: 24, fontVariant: ['tabular-nums'] },
+  stackedValue: { fontSize: 14, lineHeight: 24, fontVariant: ['tabular-nums'] }, // no flex in a column: the value takes its own height under the label
+  sub: { justifyContent: 'space-between', paddingTop: space[2] },
 }));

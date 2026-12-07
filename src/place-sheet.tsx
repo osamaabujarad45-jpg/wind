@@ -6,9 +6,11 @@ import { router } from 'expo-router';
 import type { MapPlaceTap } from './map-bridge';
 import { MapSheet } from './map-sheet';
 import { distanceKm, isolate, servedCity, type Point, type Service } from './model';
-import { categoryLabel, placeHours, placeOpenLabel, placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from './place-detail';
+import { categoryLabel, placeHours, placeOpenLabel, placeOpenState, placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from './place-detail';
 import { reversePlace } from './reverse-place';
-import { BoundedFooter, Button, fill, IconButton, Txt, useCopy } from './ui';
+import { space } from './theme';
+import { useTheme } from './theme-context';
+import { BoundedFooter, Button, fill, IconButton, Row, Txt, useCopy } from './ui';
 
 // Same name after case, marks and spaces are set aside: only then do the reverse answer's phone, site and hours belong to the tapped place.
 const fold = (text: string) => text.normalize('NFKD').replace(/[ً-ٰٟ̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -31,8 +33,10 @@ export function placeDistance(from: Point | null | undefined, to: Point, c: { km
 export function PlaceSheet({ place, here, service, onClose, onPeek }: {
   place: MapPlaceTap; here?: Point | null; service?: Service; onClose: () => void; onPeek?: (height: number) => void;
 }) {
+  const { palette } = useTheme();
   const { c, language, row, rtl, openLink } = useCopy();
-  const [answer, setAnswer] = useState<{ place: MapPlaceTap; language: string; hit: EnrichedMapHit } | null>(null);
+  const [openedAt] = useState(Date.now);
+  const [answer, setAnswer] = useState<{ place: MapPlaceTap; language: string; hit: EnrichedMapHit; at: number } | null>(null);
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
   // Android back closes the details and returns to Home, as the close button does.
@@ -42,14 +46,16 @@ export function PlaceSheet({ place, here, service, onClose, onPeek }: {
   }, []);
   useEffect(() => {
     const request = new AbortController();
-    reversePlace(place, language, request.signal).then(hit => { if (!request.signal.aborted) setAnswer({ place, language, hit }); }).catch(() => undefined);
+    reversePlace(place, language, request.signal).then(hit => { if (!request.signal.aborted) setAnswer({ place, language, hit, at: Date.now() }); }).catch(() => undefined);
     return () => request.abort();
   }, [place, language]);
   // Only the answer for this place and language: a newly tapped place never borrows the last one's phone or hours.
   const hit = answer?.place === place && answer.language === language ? answer.hit : null;
   const facts = placeFacts(place, hit);
   const category = categoryLabel(facts.category, language);
-  const status = placeOpenLabel(facts.hours, language) || placeHours(facts.hours, language);
+  const now = hit && answer ? answer.at : openedAt;
+  const openState = placeOpenState(facts.hours, now);
+  const status = placeOpenLabel(facts.hours, language, now) || placeHours(facts.hours, language);
   const where = [facts.detail && isolate(facts.detail), placeDistance(here, place, c)].filter(Boolean).join(' · ');
   const phone = placePhone(facts), website = placeWebsite(facts);
   const placeCity = servedCity(place);
@@ -68,7 +74,11 @@ export function PlaceSheet({ place, here, service, onClose, onPeek }: {
         <Txt variant="h1" header clamp={2} style={{ flex: 1 }}>{isolate(place.name)}</Txt>
         <IconButton icon="close" label={c.close} tone="muted" onPress={onClose} />
       </View>
-      {!!(category || status) && <Txt variant="label" numberOfLines={1}>{[category, status].filter(Boolean).join(' · ')}</Txt>}
+      {!!(category || status) && <Row gap={space[1]} style={{ flexWrap: 'wrap' }}>
+        {!!category && <Txt variant="label" numberOfLines={1} style={{ color: palette.secondary }}>{category}</Txt>}
+        {!!(category && status) && <Txt variant="label" style={{ color: palette.secondary }}>·</Txt>}
+        {!!status && <Txt variant="label" numberOfLines={1} style={openState ? { color: openState.open ? palette.olive : palette.error } : undefined}>{status}</Txt>}
+      </Row>}
       {!!where && <Txt variant="caption" numberOfLines={2}>{where}</Txt>}
       {!!(phone || website) && <View style={[styles.contacts, { flexDirection: row }]}>
         {!!phone && <Button title={c.call} icon="call-outline" size="sm" variant="outline" label={`${c.call}: ${phone}`} onPress={() => openLink(`tel:${phone}`)} />}
@@ -78,6 +88,7 @@ export function PlaceSheet({ place, here, service, onClose, onPeek }: {
         <Button title={c.placeSuggestEdit} size="sm" variant="ghost" onPress={() => router.push({ pathname: '/place-suggest',
           params: { ...(placeCity && { city: placeCity }), name: place.name, latitude: String(place.latitude), longitude: String(place.longitude) } } as never)} />
       </View>
+      {facts.source === 'osm' && <Txt variant="micro">{c.mapCredit}</Txt>}
     </View>}
     footer={placeCity && service ? <BoundedFooter>
       <Button title={c.placeSetDestination} icon="flag-outline" onPress={() => go('to')} />
@@ -86,7 +97,7 @@ export function PlaceSheet({ place, here, service, onClose, onPeek }: {
 }
 
 const styles = StyleSheet.create({
-  header: { gap: 6, paddingBottom: 4 },
-  title: { alignItems: 'center', gap: 8 },
-  contacts: { gap: 8, flexWrap: 'wrap', marginTop: 4 },
+  header: { gap: space[2], paddingBottom: space[1] },
+  title: { alignItems: 'center', gap: space[2] },
+  contacts: { gap: space[2], flexWrap: 'wrap', marginTop: space[1] },
 });

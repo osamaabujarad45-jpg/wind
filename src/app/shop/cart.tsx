@@ -18,7 +18,9 @@ import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
 import { ShopCartLowerNote } from '../../shop-pricing-views';
 import { QtyControl } from '../../shop-ui';
 import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
+import { Note } from '../../wind-kit';
 
 const deliveryRecoveryMs = 60 * 60_000;
 type CheckoutRecoveryAction = 'retry' | { reenterFor: string };
@@ -27,7 +29,7 @@ type AccountDelivery = { accountId: number | null; address: DeliveryAddress };
 
 export default function ShopCart() {
   const { palette } = useTheme();
-  const { c, err, language, money, rtl } = useCopy();
+  const { c, err, language, money } = useCopy();
   const { me } = useSession();
   const { changes, destinationOrder } = useLocalSearchParams<{ changes?: string; destinationOrder?: string }>();
   const cart = useCart(me?.user.id ?? null);
@@ -171,7 +173,7 @@ export default function ShopCart() {
   const canReenterDelivery = loadedKey === key && pending && reenterRequestId === pending.requestId;
   if (!key || loadedKey !== key || pending) return <Screen>
     <Header title={c.shopCart} back />
-    {loadedKey === key && pending && <View style={{ marginBottom: 16 }}><Section title={c.bookingPending} /><Txt>{canReenterDelivery ? c.shopRecoveryReenter : c.bookingRecoveryWait}</Txt></View>}
+    {loadedKey === key && pending && <View style={{ marginBottom: space[4] }}><Section title={c.bookingPending} /><Txt>{canReenterDelivery ? c.shopRecoveryReenter : c.bookingRecoveryWait}</Txt></View>}
     <ErrorText>{error}</ErrorText>
     {key && <Button title={c.retry} loading={busy} onPress={() => recoverCheckout('retry')} />}
     {key && pending && canReenterDelivery &&
@@ -251,17 +253,15 @@ export default function ShopCart() {
   return <Screen footer={footer} scrollRef={scroll}>
     <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
     {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error}</ErrorText>}
-    {!!changes && <View style={[rtl ? { borderRightWidth: 2, borderRightColor: palette.line, paddingRight: 12 } : { borderLeftWidth: 2, borderLeftColor: palette.line, paddingLeft: 12 }, { marginBottom: 16 }]}>
-      <Txt variant="label">{c.shopAgainChanged}</Txt><Txt>{isolate(changes)}</Txt>
-    </View>}
-    <View style={{ marginBottom: 20 }} onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
+    {!!changes && <View style={{ marginBottom: space[4] }}><Note icon="information-circle-outline" tone="attention">{`${c.shopAgainChanged}: ${isolate(changes)}`}</Note></View>}
+    <View style={{ marginBottom: space[5] }} onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
       <Section title={c.shopItems} />
-      <Txt variant="caption" style={{ marginBottom: 8 }}>{fill(c.shopMinimum, { r: money(cart.minOrderAgorot / 100) })}</Txt>
-      {!!shortage && <Txt variant="label" style={{ marginBottom: 8 }}>{shortage}</Txt>}
+      <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.shopMinimum, { r: money(cart.minOrderAgorot / 100) })}</Txt>
+      {!!shortage && <Txt variant="label" style={{ marginBottom: space[2] }}>{shortage}</Txt>}
       {cart.lines.map(l => {
         const name = language === 'ar' ? l.nameAr : l.nameEn;
         const expanded = policyItem === l.itemId;
-        return <View key={l.itemId} style={{ paddingTop: 8, borderTopWidth: 1, borderTopColor: palette.line }}>
+        return <View key={l.itemId} style={{ paddingTop: space[2], borderTopWidth: 1, borderTopColor: palette.line }}>
           <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
             <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}{l.byWeight ? ` · ${c.shopEstimateShort}` : ''}</Txt>
             <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} onChange={q => setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q)} />
@@ -274,13 +274,13 @@ export default function ShopCart() {
         </View>;
       })}
     </View>
-    {weighed && <View style={{ marginBottom: 20 }}>
+    {weighed && <View style={{ marginBottom: space[5] }}>
       <Section title={c.shopAgreedTitle} />
       <Txt variant="caption">{c.shopAgreedHint}</Txt>
       <Choices label={c.shopAgreedTitle} value={String(limit) as never} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
         items={limits.map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />
     </View>}
-    <View style={{ marginBottom: 20 }}>
+    <View style={{ marginBottom: space[5] }}>
       <Section title={c.shopDeliverTo} />
       {(!outsideTown || reason !== townRule) && <Txt variant="caption">{townRule}</Txt>}
       {!!destinationOrder && !preferred && !deliveryAddress && (retrySelection ? <>
@@ -293,7 +293,7 @@ export default function ShopCart() {
       <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} />
       <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" />
     </View>
-    <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 16, gap: 4 }}>
+    <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: space[4], gap: space[1] }}>
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Txt variant="title" header style={{ flexShrink: 1 }}>{c.shopCashAtDoor}</Txt>
         <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((goods + fees) / 100)}</Txt>
@@ -335,6 +335,6 @@ function ShopAddressSuggestion({ town, onSelect }: { town: CityId; onSelect: (ad
   const { data } = useApi<Places>(`/me/places?shopDelivery=1&town=${town}`);
   const address = data?.shopDelivery;
   // the margin keeps it from touching the map-pin button below
-  return address?.point && servedCity(address.point) === town ? <View style={{ marginVertical: 8 }}><Button title={fill(c.shopUseLastAddress, { address: isolate(address.note) })} variant="outline"
+  return address?.point && servedCity(address.point) === town ? <View style={{ marginVertical: space[2] }}><Button title={fill(c.shopUseLastAddress, { address: isolate(address.note) })} variant="outline"
     icon="time-outline" onPress={() => onSelect(address)} /></View> : null;
 }
