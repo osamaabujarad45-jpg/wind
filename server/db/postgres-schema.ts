@@ -3,7 +3,7 @@ import type { Persistence } from './persistence.ts';
 import { migratePostgresAccountProfiles } from './account-profiles.ts';
 
 export const MIGRATION_LOCK = 5703001;
-export const POSTGRES_SCHEMA_VERSION = 49;
+export const POSTGRES_SCHEMA_VERSION = 50;
 const firstMigration = 3, skippedMigration = 24;
 
 /** Runtime probes inspect the migration ledger without creating or changing it. */
@@ -216,6 +216,10 @@ export async function initializePostgres(database: Persistence, schema: string) 
     if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 49'))) {
       await database.run(readFileSync(new URL('./postgres-schema-parity.sql', import.meta.url), 'utf8'));
       await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(49,?)', Date.now());
+    }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 50'))) {
+      await database.run("ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(50,?)', Date.now());
     }
   });
 }

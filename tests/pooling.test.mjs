@@ -39,9 +39,10 @@ assert.ok(alongTheWay('tulkarm', 'ramallah', { pickupCity: 'nablus', dropoffCity
 assert.ok(!alongTheWay('tulkarm', 'ramallah', { pickupCity: 'nablus', dropoffCity: 'tulkarm' }), 'backwards');
 assert.ok(!alongTheWay('tulkarm', 'ramallah', { pickupCity: 'jenin', dropoffCity: 'ramallah' }), 'the destination alone does not make Jenin on-route');
 assert.ok(alongTheWay('tulkarm', 'tulkarm', { pickupCity: 'tulkarm', dropoffCity: 'tulkarm' }), 'in town');
-// A shared seat costs (1 − sharedDiscount) of the private fare, per seat.
+// A shared seat costs (1 − sharedDiscount) of the rounded private fare (min ₪5), per seat.
 const trip = { service: 'ride', option: '2', km: 76.5, minutes: 82, delayMinutes: 0, at: Date.UTC(2026, 10, 23, 10) };
-assert.equal(smartPrice(s, { ...trip, shared: true }), Math.round((s.rideBase + s.ridePerKm * 76.5 + s.perMinute * Math.max(0, 82 - 76.5 * 1.2)) * (1 - s.sharedDiscount) * 2));
+const private76 = Math.max(10, Math.floor(s.rideBase + s.ridePerKm * 76.5 + 0.5));
+assert.equal(smartPrice(s, { ...trip, shared: true }), Math.max(5, Math.floor(private76 * (1 - s.sharedDiscount) + 0.5)) * 2);
 assert.ok(smartPrice(s, { ...trip, option: '1', shared: true }) <= 35, 'a Tulkarm → Ramallah seat stays near what a service taxi asks');
 
 // ---- the API, on SQLite ----

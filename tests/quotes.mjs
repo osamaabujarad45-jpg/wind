@@ -10,7 +10,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { city, defaultSettings, quote } from '../src/model.ts';
-import { tariffVersionFor } from '../server/domain/quotes.ts';
+import { tariffSnapshotFor, tariffVersionFor } from '../server/domain/quotes.ts';
 import { apiCaller } from './support/api.mjs';
 
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-quotes-')), 'test.db');
@@ -138,11 +138,13 @@ try {
   await call('/orders', { token: customer.token, body: { ...orderInput, quoteId: price5.quoteId, price: 999, requestId: randomUUID() }, expect: 400 });
   console.log('✓ quote-bound cannot supply total');
 
-  // Pins added after an unpinned quote still cannot name one spot twice.
+  // Unpinned same-town parcels require pins first; pins added after an inter-town unpinned quote still cannot name one spot twice.
   const local = { ...orderInput, dropoffCity: orderInput.pickupCity };
+  assert.equal((await call('/price', { token: customer.token, body: local, expect: 400 })).error, 'parcel_pin_required');
+  const nearby = { ...orderInput, dropoffCity: 'bireh' };
   const spot = { latitude: 31.905, longitude: 35.205 };
-  const priceSameSpot = await call('/price', { token: customer.token, body: local });
-  assert.equal((await call('/orders', { token: customer.token, body: { ...local, quoteId: priceSameSpot.quoteId, pickupPoint: spot, dropoffPoint: spot, requestId: randomUUID() }, expect: 400 })).error, 'same_place');
+  const priceSameSpot = await call('/price', { token: customer.token, body: nearby });
+  assert.equal((await call('/orders', { token: customer.token, body: { ...nearby, quoteId: priceSameSpot.quoteId, pickupPoint: spot, dropoffPoint: spot, requestId: randomUUID() }, expect: 400 })).error, 'same_place');
 
   // A distance-priced ride quoted on city centres cannot take pins the quote never priced: the route would change, the fare not.
   const ride = { service: 'ride', pickupCity: 'ramallah', dropoffCity: 'bireh', option: '1', shared: false, pickupNote: 'Manara', dropoffNote: 'Market', contact: '0599000102' };
@@ -280,30 +282,33 @@ try {
   const localParcel = { ...orderInput, pickupCity: 'tulkarm', dropoffCity: 'tulkarm', option: 'large' };
   const localPins = { pickupPoint: city('tulkarm'), dropoffPoint: { latitude: 32.315, longitude: 35.025 } };
   await call('/admin/settings', { token: admin.token, body: { rideBase: 15, ridePerKm: 1.1 } });
-  const unpinnedParcelQuote = await call('/price', { token: customer2.token, body: localParcel });
-  assert.equal(unpinnedParcelQuote.priceMinor, 3000, 'city labels alone cannot lock a local fare');
-  const lateLocalPins = await call('/orders', { token: customer2.token, body: { ...localParcel, ...localPins,
-    quoteId: unpinnedParcelQuote.quoteId, requestId: randomUUID() }, expect: 409 });
-  assert.equal(lateLocalPins.error, 'itinerary_changed');
-  assert.equal((await persistence.one('SELECT consumed_at FROM quotes WHERE id = ?', unpinnedParcelQuote.quoteId)).consumed_at, null);
+  const unpinnedRefusal = await call('/price', { token: customer2.token, body: localParcel, expect: 400 });
+  assert.equal(unpinnedRefusal.error, 'parcel_pin_required', 'same-town parcel requires both door pins before quoting');
 
   const localQuote = await call('/price', { token: customer2.token, body: { ...localParcel, ...localPins } });
-  assert.equal(localQuote.priceMinor, 1000);
+  assert.equal(localQuote.priceMinor, 2000, 'same-town large parcel is ₪10 base + ₪10 large extra');
+  const localSmallQuote = await call('/price', { token: customer2.token, body: { ...localParcel, option: 'small', ...localPins } });
+  assert.equal(localSmallQuote.priceMinor, 1000, 'same-town small parcel is ₪10');
   const readTariff = id => persistence.one('SELECT tariff_snapshot::text AS snapshot, tariff_version AS version FROM quotes WHERE id = ?', id);
   const stored = await readTariff(localQuote.quoteId);
   const snapshot = JSON.parse(stored.snapshot);
   const { localParcel: localRule, ...oldSettings } = snapshot;
-  assert.deepEqual(localRule, { fareILS: 10, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: 20 });
+  assert.deepEqual(localRule, { fareILS: 10, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: 20, largeExtraILS: 10 });
   assert.equal(stored.version, localQuote.tariffVersion);
   assert.equal(stored.version, tariffVersionFor(snapshot));
   const oldVersion = tariffVersionFor(oldSettings);
   assert.notEqual(oldVersion, stored.version, 'the new parcel rule changes the hash even with explicit pre-upgrade ride rates');
+  // Ride formula version rotates tariff_version even if numeric ride settings stay identical.
+  const rideSnapshot = tariffSnapshotFor(oldSettings, 'ride');
+  assert.equal(rideSnapshot.rideFormula.version, 2);
+  assert.notEqual(tariffVersionFor(rideSnapshot), oldVersion, 'ride formula versioning changes tariff_version even with unchanged numeric settings');
 
-  // The prior flat tariff allowed a customer to add both pins when booking the quoted parcel.
+  // Pre-upgrade unpinned quote rows stored before B-PinNeeded still commit and replay safely.
   const legacyId = randomUUID();
   await persistence.run(`INSERT INTO quotes SELECT (jsonb_populate_record(q, jsonb_build_object(
-    'id', ?::uuid, 'tariff_snapshot', ?::jsonb, 'tariff_version', ?::text))).*
-    FROM quotes q WHERE q.id = ?`, legacyId, JSON.stringify(oldSettings), oldVersion, unpinnedParcelQuote.quoteId);
+    'id', ?::uuid, 'pickup_lat', NULL, 'pickup_lng', NULL, 'dropoff_lat', NULL, 'dropoff_lng', NULL,
+    'price_minor', 3000, 'tariff_snapshot', ?::jsonb, 'tariff_version', ?::text))).*
+    FROM quotes q WHERE q.id = ?`, legacyId, JSON.stringify(oldSettings), oldVersion, localQuote.quoteId);
   const legacyBooking = { ...localParcel, ...localPins, quoteId: legacyId, requestId: randomUUID() };
   const legacyBooked = await call('/orders', { token: customer2.token, body: legacyBooking });
   assert.equal(legacyBooked.price, 30);
@@ -315,9 +320,10 @@ try {
   const refused = await call('/orders', { token: customer2.token, body: { ...localParcel, dropoffPoint: city('qalqilya'), quoteId: localQuote.quoteId, requestId: randomUUID() }, expect: 409 });
   assert.equal(refused.error, 'itinerary_changed');
   assert.equal((await persistence.one('SELECT consumed_at FROM quotes WHERE id = ?', localQuote.quoteId)).consumed_at, null);
-  const committedLocal = await call('/orders', { token: customer2.token, body: { ...localParcel,
+  const committedLocal = await call('/orders', { token: customer2.token, body: { ...localParcel, ...localPins, cashPayer: 'recipient',
     quoteId: localQuote.quoteId, requestId: randomUUID() } });
-  assert.equal(committedLocal.price, 10, 'the original itinerary keeps the locked local fare');
+  assert.equal(committedLocal.price, 20, 'the original itinerary keeps the locked local large-parcel fare');
+  assert.equal(committedLocal.cashPayer, 'recipient', 'quote-bound parcel booking persists cashPayer');
 
   // Expired quotes nobody booked are deleted after a day; a consumed quote (the order's fare record) stays.
   const unused = await call('/price', { token: customer.token, body: orderInput });

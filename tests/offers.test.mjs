@@ -53,8 +53,8 @@ try {
   await call(`/roads/${atara.id}/report`, { token: rami.token, body: { status: 'closed' } });
   rec = await call('/price', { token: customer.token, body: trip });
   assert.deepEqual(rec.closed, ['Atara']);
-  assert.equal(rec.price, expected(SLOW_MINUTES + CLOSED_MINUTES));
-  assert.ok(rec.price > expected(0));
+  assert.equal(rec.delayMinutes, SLOW_MINUTES + CLOSED_MINUTES);
+  assert.equal(rec.price, expected(0), 'pilot cash pricing never adds a checkpoint delay surcharge');
 
   // ---- booking at the recommendation; a moved price asks again ----
   const input = { ...trip, shared: false, pickupNote: 'Al-Manara', dropoffNote: 'Hospital', contact: '0599200002', detail: 'Box', pricing: 'smart' };
@@ -83,8 +83,8 @@ try {
   await call(`/orders/${legacy.id}/cancel`, { token: otherRider.token, body: {} });
   await call(`/partner/orders/${souq.id}/cancel`, { partnerKey, body: {} });
 
-  // ---- drivers name prices inside the band; the customer sees them cheapest first, with stats ----
-  const low = Math.ceil(rec.price * 0.5), high = Math.floor(rec.price * 2);
+  // ---- drivers name prices inside the 80–125% band; the customer sees them cheapest first, with stats ----
+  const low = Math.ceil(rec.price * 0.8), high = Math.floor(rec.price * 1.25);
   for (const bad of [low - 1, high + 1, 30.5, '40', null]) await call(`/jobs/${order.id}/offer`, { token: sami.token, body: { price: bad }, expect: 400 });
   await call(`/jobs/${order.id}/offer`, { token: customer.token, body: { price: rec.price }, expect: 403 });
   let mine = await call(`/jobs/${order.id}/offer`, { token: sami.token, body: { price: rec.price + 5 } });
@@ -137,13 +137,24 @@ try {
   await call(`/orders/${other.id}/cancel`, { token: otherRider.token, body: {} });
   await call(`/orders/${order.id}/cancel`, { token: customer.token, body: {} });
 
+  // ---- 2-seat shared ride offer band rounds per seat (₪9/seat -> ₪8–11/seat -> ₪16–22, never ₪15) ----
+  const sharedInput = { ...input, option: '2', shared: true, pickupCity: 'tulkarm', dropoffCity: 'nablus', pickupPoint: null, dropoffPoint: null };
+  const sharedRec = await call('/price', { token: customer.token, body: sharedInput });
+  const sharedOrder = await call('/orders', { token: customer.token, body: { ...sharedInput, quotedPrice: sharedRec.price, requestId: randomUUID() } });
+  const perSeatLo = Math.max(1, Math.ceil((sharedRec.price / 2) * 0.8));
+  const perSeatHi = Math.max(1, Math.floor((sharedRec.price / 2) * 1.25));
+  await call(`/jobs/${sharedOrder.id}/offer`, { token: rami.token, body: { price: perSeatLo * 2 - 1 }, expect: 400 });
+  await call(`/jobs/${sharedOrder.id}/offer`, { token: rami.token, body: { price: perSeatHi * 2 + 1 }, expect: 400 });
+  await call(`/jobs/${sharedOrder.id}/offer`, { token: rami.token, body: { price: perSeatLo * 2 } });
+  await call(`/orders/${sharedOrder.id}/cancel`, { token: customer.token, body: {} });
+
   // ---- a promo discount never exceeds a cheaper accepted price minus ₪1 ----
   await call('/admin/promos', { token: admin.token, body: { code: 'OFFER50', amount: 50, maxUses: 5, days: 30 } });
   const near = { ...input, dropoffCity: 'bireh', dropoffPoint: { latitude: 31.9106, longitude: 35.2167 } };
   const nearRec = await call('/price', { token: customer.token, body: near });
   let promo = await call('/orders', { token: customer.token, body: { ...near, quotedPrice: nearRec.price, promoCode: 'OFFER50',
     expectedDiscount: Math.min(50, nearRec.price - 1), requestId: randomUUID() } });
-  const cheapest = Math.ceil(nearRec.price * 0.5);
+  const cheapest = Math.ceil(nearRec.price * 0.8);
   assert.ok(cheapest - 1 < Math.min(50, nearRec.price - 1), 'the test needs an offer below the promo');
   await call(`/jobs/${promo.id}/offer`, { token: sami.token, body: { price: cheapest } });
   promo = await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, { token: customer.token, body: {} });

@@ -1,4 +1,4 @@
-import { isCity, optionsFor, services, validParcelPriority, type CityId, type Order, type ParcelPriority, type Point, type Role, type Service } from './model.ts';
+import { isCity, optionsFor, services, validParcelPriority, type CashPayer, type CityId, type Order, type ParcelPriority, type Point, type Role, type Service } from './model.ts';
 import { validFreightScope, type FreightScope } from './freight-scope.ts';
 import { newRequestId } from './command-id.ts';
 import { serverOffset } from './api-clock.ts';
@@ -19,6 +19,7 @@ export type BookingPayload = {
   recipientName?: string; recipientPhone?: string; // parcels and loads (SPEC-parcel-recipient.md)
   pricing?: 'smart'; // the server's recommended price (SPEC-driver-offers.md); absent = fixed tariff
   priority?: ParcelPriority; // A12: parcels only; absent is standard
+  cashPayer?: CashPayer; // parcels only: sender pays at pickup vs recipient pays at delivery (7 Dec 2026)
   confirmCaptainOffline?: true;
 };
 export type PendingBooking = {
@@ -58,7 +59,7 @@ export function againForm(order: Order) {
     recipientName: order.recipientName ?? '', recipientPhone: order.recipientPhone ?? '',
     option: optionsFor(order.service).includes(order.option) ? order.option : optionsFor(order.service)[0],
     loadingHelp: order.loadingHelp, shared: order.service === 'ride' && !!order.shared,
-    ...(order.service === 'parcel' && { priority: order.priority ?? 'standard' }),
+    ...(order.service === 'parcel' && { priority: order.priority ?? 'standard', ...(order.cashPayer && { cashPayer: order.cashPayer }) }),
   };
 }
 
@@ -83,6 +84,7 @@ export function readBooking(saved: string | null): PendingBooking | null {
     || ['recipientName', 'recipientPhone'].some(key => p[key as 'recipientName'] !== undefined && typeof p[key as 'recipientName'] !== 'string')
     || (p.pricing !== undefined && p.pricing !== 'smart')
     || !validParcelPriority(p.service, p.priority)
+    || (p.cashPayer !== undefined && (p.service !== 'parcel' || (p.cashPayer !== 'sender' && p.cashPayer !== 'recipient')))
     || (p.quoteId !== undefined && !uuid.test(p.quoteId))
     || (p.declaredScope !== undefined && (p.service !== 'freight' || !validFreightScope(p.declaredScope)))
     || (booking.sentAt !== undefined && !Number.isFinite(booking.sentAt))

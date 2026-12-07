@@ -70,8 +70,8 @@ import { brotliCompress } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, serviceCities, services, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
-  type AccountMode, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
+  type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
 import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
@@ -432,6 +432,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     driverLocation: live && (owner || assigned) ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, ageSeconds: Math.max(0, Math.round((Date.now() - r.loc_at) / 1000)),
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
     recommendedPrice: r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
+    ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
     ...(viewer.role === 'driver' && r.status === 'searching' && r.recommended_price != null
       && await (async () => {
         const codMinor = cards?.codGoods ? cards.codGoods.get(Number(r.id)) ?? 0 : await codGoodsMinor(persistence, Number(r.id));
@@ -2409,6 +2410,10 @@ route('POST', '/api/price', async ({ user, body }) => {
   needActive(user);
   (await limit(identityKey('price', user.id), 120, 10 * 60_000));
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
+  // B-PinNeeded (7 Dec 2026): a same-town parcel needs verified door pins before quoting (never silently price at inter-town).
+  if (body.service === 'parcel' && isServiceCity(body.pickupCity) && body.pickupCity === body.dropoffCity
+    && (!bookedPoint(body.pickupPoint, body.pickupCity) || !bookedPoint(body.dropoffPoint, body.dropoffCity)))
+    fail(400, 'parcel_pin_required');
   const tariff = await settings();
   const base = await recommend(user, body, tariff);
   checkPriorityCutoff(base.priority ?? 'standard', fail);
@@ -2530,7 +2535,7 @@ async function guardRideAssignment(orderId: number) {
     fail(409, 'rider_ride_active');
 }
 
-async function createOrder(user: User, body: Row, smart?: { price: number; km: number }, authorize?: () => Promise<User>) {
+async function createOrder(user: User, body: Row, smart?: { price: number; km: number }, authorize?: () => Promise<User>, allowUnpinnedLocal = false) {
   // T21: the cap check and the insert share the caller's write transaction — every booking path enters
   // createOrder inside BEGIN IMMEDIATE (SQLite) or persistence.atomic (PostgreSQL), and PostgreSQL takes a
   // per-customer advisory lock so concurrent creates cannot slip past the count under READ COMMITTED.
@@ -2655,19 +2660,22 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const dropoff = effDropoffPoint;
     const recipientName = effRecipientName;
     const recipientPhone = effRecipientPhone;
+    const cashPayer: CashPayer | null = body.cashPayer == null ? null
+      : service === 'parcel' && (body.cashPayer === 'sender' || body.cashPayer === 'recipient') ? body.cashPayer
+      : fail(400, 'invalid_input');
     checkPriorityCutoff(priority, fail); // re-judged at the write: a route wait may have crossed noon
     if (authorize) user = await authorize();
     const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
-    recipient_name, recipient_phone, quote_id, priority)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::uuid, ?)`,
+    recipient_name, recipient_phone, quote_id, priority, cash_payer)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::uuid, ?, ?)`,
     user.id, service, Number(quoted.shared), quoted.pickup_city, quoted.dropoff_city,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     effPickupNote, effDropoffNote, contact,
     pickupContact ?? contact,
     effDetail,
     quoted.option as string, Number(quoted.loading_help), price, String(randomInt(1000, 10000)), nowTs, nowTs, scheduledFor, promo?.discount ?? null,
-    service === 'parcel' ? null : price, null, recipientName, recipientPhone, quoteId, priority)).lastInsertRowid);
+    service === 'parcel' ? null : price, null, recipientName, recipientPhone, quoteId, priority, cashPayer)).lastInsertRowid);
     if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, nowTs));
     else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, nowTs));
@@ -2698,6 +2706,10 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   const contact = normalizePhone(String(body.contact ?? '')) ?? fail(400, 'invalid_phone');
   const point = bookedPoint(body.pickupPoint, body.pickupCity), dropoff = bookedPoint(body.dropoffPoint, body.dropoffCity);
   if (service === 'freight' && body.declaredScope != null && (!point || !dropoff)) fail(400, 'freight_pins_required');
+  if (!allowUnpinnedLocal && service === 'parcel' && body.pickupCity === body.dropoffCity && (!point || !dropoff)) fail(400, 'parcel_pin_required');
+  const cashPayer: CashPayer | null = body.cashPayer == null ? null
+    : service === 'parcel' && (body.cashPayer === 'sender' || body.cashPayer === 'recipient') ? body.cashPayer
+    : fail(400, 'invalid_input');
   apartPins(body.pickupPoint, body.dropoffPoint);
   const shared = !!body.shared, loadingHelp = service === 'freight' && !!body.loadingHelp;
   // Who receives a parcel or load (SPEC-parcel-recipient.md); optional, never on a ride.
@@ -2737,8 +2749,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   }
   const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
-    recipient_name, recipient_phone, priority)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    recipient_name, recipient_phone, priority, cash_payer)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     user.id, service, shared ? 1 : 0, body.pickupCity, body.dropoffCity,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     text(body.pickupNote, 200), text(body.dropoffNote, 200), contact,
@@ -2746,7 +2758,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     text(body.detail, 500, service !== 'ride'),
     // Every order gets its code; a ride's ends the trip once the rider has paid (owner, 23 Nov 2026, D-7).
     option, loadingHelp ? 1 : 0, price, String(randomInt(1000, 10000)), now, now, scheduledFor, promo?.discount ?? null,
-    recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority)).lastInsertRowid); // the km the price used, shown on the driver's job card
+    recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority, cashPayer)).lastInsertRowid); // the km the price used, shown on the driver's job card
   if (body.declaredScope !== undefined && body.declaredScope !== null) {
     if (!(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
     await saveDeclaredScope(persistence, fail, id, service, validateDeclaredScope(service, body.declaredScope, fail));
@@ -2934,7 +2946,7 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
       await persistence.exec('BEGIN IMMEDIATE'); // SQLite also needs the order and its reference to commit together.
       let order: Order;
       try {
-        order = (await createOrder(user, { ...input, service: 'parcel' }));
+        order = (await createOrder(user, { ...input, service: 'parcel' }, undefined, undefined, true));
         (await run('INSERT INTO partner_orders (external_ref, payload_hash, order_id) VALUES (?, ?, ?)', ref, hash, order.id));
       } catch (error) { bookingFailed = true; await persistence.exec('ROLLBACK'); throw error; }
       // A real SQLite COMMIT failure is not a booking race; leave bookingFailed false.
@@ -3595,7 +3607,8 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   if (!enabledServices.includes(order.service) || !servesFor(user.vehicle).includes(order.service)
     || (order.service === 'ride' && !order.shared && !canTake([], order.service, order, user.vehicle))) fail(409, 'wrong_vehicle');
   if (!canTake((await activeLoad(user.id)), order.service, order, user.vehicle)) fail(409, 'vehicle_busy');
-  const [min, max] = offerRange(recommended);
+  const seats = order.service === 'ride' && order.shared ? seatsOf(order) : 1;
+  const [min, max] = offerRange(recommended, seats);
   if (!Number.isInteger(body.price) || body.price < min || body.price > max) fail(400, 'invalid_offer');
   await guardCashCeiling(body.price, order.id); // a driver's own price may not take the order past the ceiling either
   await guardCashCap(user.id, body.price, await driverRate(user.id));

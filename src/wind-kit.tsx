@@ -193,6 +193,40 @@ export function Note({ icon, children, tone }: { icon: IconName; children: strin
   </View>;
 }
 
+/** Wind 4 Safety Sky surface (safety, trust, cash certainty, privacy, custody): sky tint + sky icon + ink copy. */
+export function SafetyRow({ icon = 'shield-checkmark-outline', children, tone = 'safety' }: {
+  icon?: IconName; children: string; tone?: 'safety' | 'warn' | 'muted';
+}) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  const look = tone === 'warn' ? { bg: palette.warnPale, fg: palette.warn }
+    : tone === 'muted' ? { bg: palette.muted, fg: palette.secondary }
+    : { bg: palette.bluePale, fg: palette.blue };
+  return <View style={[styles.safetyRow, { backgroundColor: look.bg, flexDirection: row }]}>
+    <Ionicons name={icon} size={iconSize.md} color={look.fg} style={{ marginTop: 2 }} />
+    <Txt variant="caption" style={{ flex: 1, color: palette.ink }}>{children}</Txt>
+  </View>;
+}
+
+/** One line of a cash breakdown card: label at reading start, tabular-nums amount at end, optional strikethrough old value. */
+export function MoneyLine({ label, value, strikeValue, strong, divider, tone = 'default' }: {
+  label: string; value: string; strikeValue?: string; strong?: boolean; divider?: boolean; tone?: 'default' | 'olive' | 'warn';
+}) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  const color = tone === 'olive' ? palette.olive : tone === 'warn' ? palette.warn : palette.ink;
+  return <View accessible accessibilityLabel={aloud(`${label}: ${value}`)}
+    style={[styles.moneyLine, { flexDirection: row }, divider && { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: 10, marginTop: 2 }]}>
+    <Txt variant={strong ? 'label' : 'body'} style={{ flexShrink: 1, color: strong ? palette.ink : palette.secondary }}>{label}</Txt>
+    <View style={{ flexDirection: row, alignItems: 'center', gap: 6, flexShrink: 0 }}>
+      {!!strikeValue && <Txt variant="body" style={{ color: palette.secondary, textDecorationLine: 'line-through', fontVariant: ['tabular-nums'] }}>{strikeValue}</Txt>}
+      <Txt variant={strong ? 'title' : 'body'} style={{ color, fontVariant: ['tabular-nums'] }}>{value}</Txt>
+    </View>
+  </View>;
+}
+
 /** Reserves the exact height of the text it stands for, so nothing moves when the text arrives. */
 export function Skeleton({ width, height, style }: { width: `${number}%` | number; height: number; style?: StyleProp<ViewStyle> }) {
   const { palette } = useTheme();
@@ -245,4 +279,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   round: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   banner: { minHeight: 48, borderRadius: 12, alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
   bannerAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  safetyRow: { borderRadius: 12, alignItems: 'flex-start', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
+  moneyLine: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingVertical: 4 },
 }));

@@ -71,8 +71,10 @@ try {
   console.log('✓ road restriction blocks and unblocks correctly');
 
   // 3. Same-city / rural pin handling
-  // Same city should be allowed
-  const sameCity = await call('/price', { token: customer.token, body: { ...orderInput, pickupCity: 'ramallah', dropoffCity: 'ramallah' } });
+  // Same-city parcels require both pins before quoting; with pins inside Ramallah it quotes cleanly.
+  assert.equal((await call('/price', { token: customer.token, body: { ...orderInput, pickupCity: 'ramallah', dropoffCity: 'ramallah' }, expect: 400 })).error, 'parcel_pin_required');
+  const sameCity = await call('/price', { token: customer.token, body: { ...orderInput, pickupCity: 'ramallah', dropoffCity: 'ramallah',
+    pickupPoint: { latitude: 31.9038, longitude: 35.2034 }, dropoffPoint: { latitude: 31.91, longitude: 35.21 } } });
   assert.ok(sameCity.quoteId);
   assert.ok(sameCity.feasibility);
   // Rural pin within SERVICE_KM (20km) of Ramallah should be allowed

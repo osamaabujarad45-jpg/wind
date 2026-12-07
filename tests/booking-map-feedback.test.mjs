@@ -99,7 +99,7 @@ assert.match(book, /setSwapNotice\(fill\(c.swapDone/);
 assert.match(book, /<View accessibilityLiveRegion="polite"[^\n]*<Txt[^\n]*swapNotice/, 'swap feedback uses a native live-region host, not an unsupported Txt prop');
 assert.match(book, /\(showFare \|\| pending \|\| quoteStatus\) && <View style=\{\[styles.quoteWindow/, 'loading, failure and a settled quote share the same region');
 assert.match(book, /quoteWindow: \{ minHeight: (?:4[89]|[5-9]\d)/, 'the quote region keeps space as its state changes');
-assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !quoting && !quoteFailed && !!smart/, 'a loading or failed quote cannot supply the fare');
+assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !parcelNeedsPin && !routeClosedNow && !quoting && !quoteFailed && !!smart/, 'a loading, failed, unpinned or closed-route quote cannot supply the fare');
 assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
 assert.match(book, /footer=\{<>[\s\S]*?<BoundedFooter>[\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?title=\{requestTitle\}[\s\S]*?<\/BoundedFooter>/,
   'the fare, cash terms and route precede Request in the same scroll area');

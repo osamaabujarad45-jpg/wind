@@ -20,11 +20,11 @@ assert.equal(quote(s, { ...trip, pickupCity: 'hebron', dropoffCity: 'jenin' }), 
 assert.equal(quote(s, { ...trip, option: 'large' }), 30);
 assert.equal(quote(s, { ...trip, plus: true }), 17);
 const rideTrip = { service: 'ride', pickupCity: 'ramallah', dropoffCity: 'nablus', option: '1', shared: false };
-assert.equal(quote(s, rideTrip), Math.round(s.rideBase + s.ridePerKm * km));
+assert.equal(quote(s, rideTrip), Math.max(10, Math.floor(s.rideBase + s.ridePerKm * km + 0.5)));
 assert.ok(quote(s, { ...rideTrip, plus: true }) < quote(s, rideTrip));
 const ride = { service: 'ride', pickupCity: 'hebron', dropoffCity: 'hebron', shared: true };
-assert.equal(quote(s, { ...ride, option: '3' }), Math.round(s.rideBase * (1 - s.sharedDiscount) * 3)); // shared rides are per seat
-assert.equal(quote(s, { ...ride, option: '3', shared: false }), s.rideBase);
+assert.equal(quote(s, { ...ride, option: '3' }), 15); // ₪5 minimum per shared seat × 3 seats
+assert.equal(quote(s, { ...ride, option: '3', shared: false }), 10); // ₪10 minimum private ride
 
 assert.equal(nextStatus('completed'), 'completed');
 assert.equal(nextStatus('cancelled'), 'cancelled');
@@ -86,11 +86,19 @@ assert.deepEqual(roadAlerts(roads, 'jenin', 'jenin'), []);
 const noon = Date.UTC(2026, 9, 6, 9, 0), night = Date.UTC(2026, 9, 6, 20, 30);
 assert.ok(!isNight(noon) && isNight(night) && isNight(Date.UTC(2026, 9, 6, 2, 59)) && !isNight(Date.UTC(2026, 9, 6, 3, 0)));
 const trip60 = { service: 'ride', option: '1', km: 53.3, minutes: 61, delayMinutes: 0, at: noon };
-const ride60 = s.rideBase + s.ridePerKm * 53.3;
-assert.equal(smartPrice(s, trip60), Math.round(ride60)); // intercity at 50+ km/h: distance only
-assert.equal(smartPrice(s, { ...trip60, minutes: 80 }), Math.round(ride60 + s.perMinute * (80 - 53.3 * 1.2))); // slow traffic
-assert.equal(smartPrice(s, { ...trip60, delayMinutes: 15 }), Math.round(ride60 + s.perMinute * 15)); // slow checkpoint
+const ride60 = Math.max(10, Math.floor(s.rideBase + s.ridePerKm * 53.3 + 0.5));
+assert.equal(smartPrice(s, trip60), ride60); // intercity at 50+ km/h: distance only
+assert.equal(smartPrice(s, { ...trip60, minutes: 80 }), ride60); // pilot cash pricing: no time surcharge
+assert.equal(smartPrice(s, { ...trip60, delayMinutes: 15 }), ride60); // pilot cash pricing: no checkpoint delay surcharge
 assert.ok(smartPrice(s, { ...trip60, km: 60 }) > smartPrice(s, trip60)); // a detour costs its km
+// Cash pricing demo numbers (7 Dec 2026 handoff): 3 km, 21 km (Tulkarm → An-Najah), 50 km.
+assert.equal(smartPrice(s, { ...trip60, km: 3, minutes: 5 }), 11);
+assert.equal(smartPrice(s, { ...trip60, km: 3, minutes: 5, shared: true }), 5);
+assert.equal(smartPrice(s, { ...trip60, km: 21, minutes: 35 }), 31);
+assert.equal(smartPrice(s, { ...trip60, km: 21, minutes: 35, shared: true }), 9);
+assert.equal(smartPrice(s, { ...trip60, km: 21, minutes: 35, shared: true, option: '2' }), 18);
+assert.equal(smartPrice(s, { ...trip60, km: 50, minutes: 60 }), 63);
+assert.equal(smartPrice(s, { ...trip60, km: 50, minutes: 60, shared: true }), 19);
 // FLOWS S12: the breakdown shown before confirm adds up to the recommended price, for every service, option and multiplier.
 for (let i = 0; i < 400; i++) {
   const service = ['ride', 'freight'][i % 2], option = service === 'ride' ? String(1 + (i % 4)) : ['small', 'large'][i % 2 ? 1 : 0];
@@ -105,8 +113,10 @@ for (let i = 0; i < 400; i++) {
 }
 assert.equal(smartPriceParts(s, { service: 'parcel', option: 'small', km: 5, minutes: 10, delayMinutes: 0, night: false }), null);
 const sharedNight = smartPriceParts(s, { service: 'ride', option: '2', km: 40, minutes: 40, delayMinutes: 0, night: true, shared: true });
-assert.deepEqual(sharedNight.parts.map(p => p.key), ['base', 'distance', 'shared', 'night']);
+assert.deepEqual(sharedNight.parts.map(p => p.key), ['base', 'distance', 'shared']);
 assert.equal(sharedNight.parts.find(p => p.key === 'shared').seats, 2);
+const nightConfigured = smartPriceParts({ ...s, nightExtra: 0.2 }, { service: 'ride', option: '2', km: 40, minutes: 40, delayMinutes: 0, night: true, shared: true });
+assert.deepEqual(nightConfigured.parts.map(p => p.key), ['base', 'distance', 'night', 'shared']);
 // Plus on and off give different totals, and each breakdown matches its own price (book.tsx re-quotes on a plan change).
 const plusTrip = { service: 'ride', option: '1', km: 30, minutes: 30, delayMinutes: 0, night: false };
 const plusOn = smartPriceParts(s, { ...plusTrip, plus: true }), plusOff = smartPriceParts(s, plusTrip);
@@ -127,15 +137,15 @@ assert.deepEqual(cashMeter(NaN, 100000), { used: 0, warn: false, fillPercent: 0,
 assert.deepEqual(cashMeter(99900, 100000), { used: 0.999, warn: true, fillPercent: 99, usedPercent: 99 }); // room left: never 100%, fill matches announced value
 assert.deepEqual(cashMeter(100000, 100000), { used: 1, warn: true, fillPercent: 100, usedPercent: 100 });
 assert.deepEqual(cashMeter(250000, 100000), { used: 1, warn: true, fillPercent: 100, usedPercent: 100 });
-assert.equal(smartPrice(s, { ...trip60, at: night }), Math.round(ride60 * (1 + s.nightExtra)));
-assert.equal(smartPrice(s, { ...trip60, plus: true }), Math.round(ride60 * (1 - s.plusDiscount)));
+assert.equal(smartPrice(s, { ...trip60, at: night }), ride60); // pilot cash pricing: no night surcharge
+assert.equal(smartPrice(s, { ...trip60, plus: true }), Math.floor(ride60 * (1 - s.plusDiscount) + 0.5));
 // Parcels ignore distance, time, checkpoints and night: the standard price.
 const parcel60 = { ...trip60, service: 'parcel', option: 'small' };
 for (const extra of [{}, { km: 97 }, { minutes: 200 }, { delayMinutes: 45 }, { at: night }]) assert.equal(smartPrice(s, { ...parcel60, ...extra }), 20);
 assert.equal(smartPrice(s, { ...parcel60, option: 'large' }) - smartPrice(s, parcel60), s.parcelLarge);
 assert.equal(smartPrice(s, { service: 'freight', option: 'small', loadingHelp: true, km: 10, minutes: 12, delayMinutes: 0, at: noon }),
   Math.round(s.freightBase + s.freightPerKm * 10 + s.loadingHelp));
-assert.equal(smartPrice({ ...s, rideBase: 0, ridePerKm: 0 }, { ...trip60, km: 0, minutes: 0 }), 1); // never below ₪1
+assert.equal(smartPrice({ ...s, rideBase: 0, ridePerKm: 0 }, { ...trip60, km: 0, minutes: 0 }), 10); // private ride floor ₪10
 assert.equal(smartPrice({ ...s, parcelPrice: 0 }, parcel60), 1);
 
 // A courier carries many parcels; a ride or freight load is exclusive and never mixed with parcels.
@@ -144,8 +154,13 @@ assert.ok(canTake([], 'ride') && canTake([], 'parcel') && canTake([p, p, p], 'pa
 assert.ok(!canTake([p], 'ride') && !canTake([r], 'parcel') && !canTake([r], 'freight'));
 assert.ok(!canTake(Array(PARCEL_LOAD).fill(p), 'parcel') && canTake(Array(PARCEL_LOAD - 1).fill(p), 'parcel'));
 assert.ok(PARCEL_LOAD >= 100);
-assert.deepEqual(offerRange(55), [28, 110]);
-assert.deepEqual(offerRange(1), [1, 2]);
+assert.deepEqual(offerRange(31), [25, 38], 'Tulkarm → An-Najah ₪31 offers 80–125% inward');
+assert.deepEqual(offerRange(20), [16, 25], 'inter-town parcel ₪20 offers 80–125% inward');
+assert.deepEqual(offerRange(9), [8, 11], 'shared seat ₪9 offers 80–125% inward');
+assert.deepEqual(offerRange(18, 2), [16, 22], '2-seat shared booking rounds per-seat ₪8–11 then multiplies by 2 (rejects ₪15)');
+assert.equal(smartPrice({ ...s, rideBase: 8, ridePerKm: 1.14 }, { service: 'ride', option: '1', km: 75, minutes: 80, delayMinutes: 0, at: Date.parse('2026-10-06T09:00:00Z') }), 94, 'decimal tie 8 + 1.14 * 75 = 93.50 rounds half up to 94 despite float drift');
+assert.deepEqual(offerRange(55), [44, 68]);
+assert.deepEqual(offerRange(1), [1, 1]);
 // Run sheet (SPEC-run-sheet.md): stage first, then the biggest city group, ids ascending; finished orders left out.
 const o = (id, status, pickupCity, dropoffCity) => ({ id, status, pickupCity, dropoffCity });
 const sheet = runSheet([o(9, 'in_transit', 'ramallah', 'nablus'), o(3, 'assigned', 'ramallah', 'jenin'), o(4, 'returning', 'hebron', 'nablus'),
@@ -183,18 +198,22 @@ assert.equal(ltr(''), '');
 assert.equal(ltr('\u061c'), '');
 assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');
 
-// Wind 4 quick counter-price presets and bounds stay finite, integer, unique, inside offerRange(), and below any cash ceiling minus open goods COD.
+// Wind 4 quick counter-price presets and bounds stay finite, integer, unique, inside offerRange() (80–125%), and below any cash ceiling minus open goods COD.
 {
-  const { counterOfferBounds, counterPresets, offerRange, overCashCeiling } = await import('../src/model.ts');
-  assert.deepEqual(counterOfferBounds(499, 500, 0), [250, 500]);
-  assert.deepEqual(counterOfferBounds(400, 500, 40_000), [200, 100], '₪400 goods COD under ₪500 ceiling leaves hi < lo');
-  assert.deepEqual(counterOfferBounds(400, 500, 20_000), [200, 300], '₪200 goods COD under ₪500 ceiling caps counter offers at ₪300');
-  assert.deepEqual(counterOfferBounds(500, 500, 1), [250, 499], '1 agora COD lowers whole-shekel ceiling by ₪1');
-  assert.deepEqual(counterOfferBounds(400, 499.999, 30_000), [200, 199], 'fractional ceiling 499.999 + ₪300 COD rejects ₪200 just like guardCashCeiling');
-  assert.deepEqual(counterOfferBounds(400, 500.009, 20_001), [200, 299], 'fractional ceiling 500.009 + ₪200.01 COD rejects ₪300 just like guardCashCeiling');
-  assert.deepEqual(counterOfferBounds(40, 50.29, 29), [20, 50], 'IEEE-754 subtraction drift (50.29 - 0.29) still allows ₪50 when 50 + 0.29 <= 50.29');
-  assert.deepEqual(counterOfferBounds(499, 200, 0), [250, 200], 'lowered ceiling below offerRange floor produces hi < lo');
-  for (const [rec, ceiling, codMinor] of [[400, 499.999, 30_000], [400, 500.009, 20_001], [40, 50.29, 29], [40, 50.14, 14], [100, 100.3, 30], [500, 500, 1]]) {
+  const { counterOfferBounds, counterPresets, offerRange, overCashCeiling, sharedRideAllowed } = await import('../src/model.ts');
+  assert.equal(sharedRideAllowed('tulkarm', 'nablus'), true);
+  assert.equal(sharedRideAllowed('nablus', 'tulkarm'), true);
+  assert.equal(sharedRideAllowed('ramallah', 'nablus'), false);
+  assert.deepEqual(counterOfferBounds(18, 500, 0, 2), [16, 22], '2-seat shared ride counter bounds use per-seat band');
+  assert.deepEqual(counterOfferBounds(499, 500, 0), [400, 500]);
+  assert.deepEqual(counterOfferBounds(400, 500, 40_000), [320, 100], '₪400 goods COD under ₪500 ceiling leaves hi < lo');
+  assert.deepEqual(counterOfferBounds(400, 500, 10_000), [320, 400], '₪100 goods COD under ₪500 ceiling caps counter offers at ₪400');
+  assert.deepEqual(counterOfferBounds(500, 500, 1), [400, 499], '1 agora COD lowers whole-shekel ceiling by ₪1');
+  assert.deepEqual(counterOfferBounds(400, 499.999, 10_000), [320, 399], 'fractional ceiling 499.999 + ₪100 COD rejects ₪400 just like guardCashCeiling');
+  assert.deepEqual(counterOfferBounds(400, 500.009, 10_001), [320, 399], 'fractional ceiling 500.009 + ₪100.01 COD rejects ₪400 just like guardCashCeiling');
+  assert.deepEqual(counterOfferBounds(40, 50.29, 29), [32, 50], 'IEEE-754 subtraction drift (50.29 - 0.29) still allows ₪50 when 50 + 0.29 <= 50.29');
+  assert.deepEqual(counterOfferBounds(499, 200, 0), [400, 200], 'lowered ceiling below offerRange floor produces hi < lo');
+  for (const [rec, ceiling, codMinor] of [[400, 499.999, 10_000], [400, 500.009, 10_001], [40, 50.29, 29], [40, 50.14, 14], [100, 100.3, 30], [500, 500, 1]]) {
     const [lo, hi] = counterOfferBounds(rec, ceiling, codMinor);
     const cod = codMinor / 100;
     if (hi >= lo) assert.equal(overCashCeiling({ orderCashCeiling: ceiling }, hi + cod), false, `hi=${hi} accepted by server for ${ceiling}/${cod}`);
