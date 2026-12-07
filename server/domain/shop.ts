@@ -418,6 +418,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
       prepMinutes: s.prep_minutes == null ? null : Number(s.prep_minutes), acceptedAt: s.accepted_at ?? null, readyAt: s.ready_at ?? null, handedOverAt: s.handed_over_at ?? null,
       goodsEstimateAgorot: Number(s.goods_estimate_agorot), goodsCapAgorot: Number(s.goods_cap_agorot), goodsAgorot: goods,
       deliveryFeeAgorot: Number(s.delivery_fee_agorot), serviceFeeAgorot: Number(s.service_fee_agorot),
+      ...(r.recommended_price != null && Math.round(Number(r.recommended_price) * 100) > Number(s.delivery_fee_agorot)
+        ? { originalDeliveryFeeAgorot: Math.round(Number(r.recommended_price) * 100) } : {}),
       cashAgorot: goods + Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot),
       // The captain sees what to collect and how many packages, not the basket's names until they hold it.
       lines: role === 'driver' && viewer.id !== r.driver_id ? [] : lines,

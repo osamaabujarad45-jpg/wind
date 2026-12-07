@@ -80,6 +80,7 @@ const modules = {
   '../../shop-cart': { useCart: () => cart, storedCart: async required => { if (cartReadFails && required) throw new Error('basket unavailable'); return cart; }, clearCart: async () => { cartCleared = true; },
     refreshCart: async merchant => { cart = { ...cart, deliveryFeeAgorot: merchant.deliveryFeeAgorot }; return true; },
     cartGoods: () => 2000, setPolicy() {}, setQuantity() {} },
+  '../../shop-pricing-views': { ShopCartLowerNote: 'ShopCartLowerNote' },
   '../../shop-ui': { QtyControl: 'QtyControl' },
   '../../ui': ui,
   ...themeModules('../../'),

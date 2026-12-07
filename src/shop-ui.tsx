@@ -11,6 +11,7 @@ import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFrom
 import { currentCart, replaceCart } from './shop-cart';
 import { canEditShopLines, canEditShopNote, draftQty, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
+import { ShopDriverLoweredCard } from './shop-pricing-views';
 import { newRequestId } from './booking';
 import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
@@ -104,13 +105,19 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
   return <>
     {!totalsOnly && s.lines.filter(l => !l.removed).map(l => <Row key={l.id} style={{ justifyContent: 'space-between', paddingVertical: 4 }}>
       <Txt style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(lineName(l, language))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`}{l.substituteFor ? ` · ${c.shopSubstitute}` : ''}</Txt>
-      <Txt style={{ writingDirection: 'ltr' }}>{`${money((l.finalAgorot ?? l.estimateAgorot) / 100)}${l.byWeight && l.finalAgorot == null ? ` ${c.shopEstimateShort}` : ''}`}</Txt>
+      <Txt style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{`${money((l.finalAgorot ?? l.estimateAgorot) / 100)}${l.byWeight && l.finalAgorot == null ? ` ${c.shopEstimateShort}` : ''}`}</Txt>
     </Row>)}
     {!totalsOnly && s.lines.some(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)) &&
       <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join(listSep(language)) })}</Txt>}
     <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: 8, paddingTop: 8, gap: 4 }}>
       <Money label={c.shopGoods} value={money(s.goodsAgorot / 100)} />
-      <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
+      {s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? <Row style={{ justifyContent: 'space-between' }}>
+        <Txt variant="body">{c.shopDeliveryFeeLine}</Txt>
+        <Row gap={6}>
+          <Txt variant="caption" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'], textDecorationLine: 'line-through', color: palette.secondary }}>{money(s.originalDeliveryFeeAgorot / 100)}</Txt>
+          <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(s.deliveryFeeAgorot / 100)}</Txt>
+        </Row>
+      </Row> : <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />}
       {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
       <Money label={c.shopCashAtDoor} value={money(order.status === 'returned' ? 0 : s.cashAgorot / 100)} strong />
       {s.state !== 'handed_over' && order.status !== 'completed' && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(s.goodsCapAgorot / 100) })}</Txt>}
@@ -120,7 +127,7 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
 function Money({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return <Row style={{ justifyContent: 'space-between' }}>
     <Txt variant={strong ? 'label' : 'body'}>{label}</Txt>
-    <Txt variant={strong ? 'label' : 'body'} style={{ writingDirection: 'ltr' }}>{value}</Txt>
+    <Txt variant={strong ? 'label' : 'body'} style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{value}</Txt>
   </Row>;
 }
 
@@ -150,6 +157,9 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   const s = order.shop!;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [dismissedLowered, setDismissedLowered] = useState<string | null>(null);
+  const loweredKey = order.status !== 'returned' && order.status !== 'cancelled' && s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot
+    ? `${order.id}:${s.deliveryFeeAgorot}` : null;
   const consent = useCountdown(s.change?.expiresAt ?? null, c.shopConsentTimer, c.shopConsentExpired);
   const once = useOnce();
   const onceAgain = useOnce(); // its own guard: reordering never waited on the other shop actions
@@ -175,6 +185,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   const change = s.change;
   const consentPath = `/orders/${order.id}/shop/consent`;
   return <>
+    {loweredKey && dismissedLowered !== loweredKey && <ShopDriverLoweredCard order={order} onDismiss={() => setDismissedLowered(loweredKey)} />}
     {change && <Card tone="warn" style={{ gap: 12, marginBottom: 20 }}>
       <Txt variant="h2" header>{c.shopConsentTitle}</Txt>
       <Txt>{change.kind === 'weight'
@@ -182,7 +193,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
         : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
-        <Txt variant="display" style={{ writingDirection: 'ltr' }}>{money(change.goodsAfterAgorot / 100)}</Txt>
+        <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(change.goodsAfterAgorot / 100)}</Txt>
       </Row>
       <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
       {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}

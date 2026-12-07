@@ -72,7 +72,7 @@ import { brotliCompress } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, SHOP_DELIVERY_MIN_FARE, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
   type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
@@ -436,9 +436,9 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     driverPlate: owner || assigned || viewer.role === 'admin' ? r.driver_plate ?? null : null,
     driverLocation: live && (owner || assigned) ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, ageSeconds: Math.max(0, Math.round((Date.now() - r.loc_at) / 1000)),
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
-    recommendedPrice: r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
+    recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
     ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
-    ...(viewer.role === 'driver' && r.status === 'searching' && r.recommended_price != null
+    ...(viewer.role === 'driver' && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null
       && await (async () => {
         const codMinor = cards?.codGoods ? cards.codGoods.get(Number(r.id)) ?? 0 : await codGoodsMinor(persistence, Number(r.id));
         return codMinor > 0 ? { codGoodsMinor: codMinor } : {};
@@ -451,12 +451,12 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     customerRating: assigned || viewer.role === 'admin' ? r.customer_rating ?? null : null,
     ...(viewer.role === 'driver' && (assigned || r.status === 'searching') && { customerStats: cards
       ? cards.customers.get(Number(r.customer_id)) ?? { rating: null, trips: 0 } : await customerStats(r.customer_id) }),
-    ...(personal && r.status === 'searching' && r.recommended_price != null && { offers: (await offersFor(r.id)) }),
-    ...((personal || viewer.role === 'driver') && r.status === 'searching' && r.recommended_price != null && r.discount != null && await (async () => {
+    ...(personal && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && { offers: (await offersFor(r.id)) }),
+    ...((personal || viewer.role === 'driver') && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && r.discount != null && await (async () => {
       const cap = await promoCapFor(Number(r.id), Number(r.discount));
       return cap != null && cap > Number(r.discount) ? { promoAmount: cap } : {};
     })()),
-    ...(personal && r.status === 'searching' && r.recommended_price != null && await (async () => {
+    ...(personal && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && await (async () => {
       const rel = await one('SELECT u.name, x.released_at AS at FROM order_releases x JOIN users u ON u.id = x.driver_id WHERE x.order_id = ? ORDER BY x.released_at DESC LIMIT 1', r.id);
       const blk = await one("SELECT detail, created_at AS at FROM security_events WHERE order_id = ? AND action = 'COURIER_BLOCKED' ORDER BY created_at DESC, id DESC LIMIT 1", r.id);
       let blkName: string | null = null;
@@ -3578,6 +3578,18 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   const freshDriver = (await one('SELECT id, role, status, vehicle, approved_at FROM users WHERE id = ?', user.id));
   if (!freshDriver || freshDriver.role !== 'driver' || freshDriver.status !== 'active') fail(403, 'blocked');
   user.vehicle = freshDriver!.vehicle;
+  const resolveShopAcceptFee = (target: Order, rawFee: unknown): { effectivePrice: number; loweredAgorot: number | null } => {
+    if (rawFee === undefined) return { effectivePrice: target.price, loweredAgorot: null };
+    const shopView = target.shop;
+    if (target.service !== 'shop' || !shopView || typeof rawFee !== 'number' || !Number.isFinite(rawFee)) return fail(400, 'invalid_input');
+    const fee: number = rawFee;
+    const currentAgorot = Math.round(shopView.deliveryFeeAgorot);
+    const currentShekels = currentAgorot / 100;
+    if (fee === currentShekels) return { effectivePrice: target.price, loweredAgorot: null };
+    // D-ShopFee (7 Dec 2026): captain may lower shop delivery to a whole shekel down to ₪7, never higher.
+    if (!Number.isInteger(fee) || fee < SHOP_DELIVERY_MIN_FARE || fee * 100 >= currentAgorot) return fail(400, 'invalid_input');
+    return { effectivePrice: fee, loweredAgorot: fee * 100 };
+  };
   if (body.offerId !== undefined || body.leaseNonce !== undefined) {
     const dispatched = await dispatch.acceptOffer({ driverId: user.id, orderId: Number(params[0]), offerId: body.offerId, leaseNonce: body.leaseNonce, capacityProtocol: body.capacityProtocol, expectedRequirementsRevision: body.expectedRequirementsRevision }, guardRideAssignment, async () => {
       const offered = (await getOrder(Number(params[0]), user));
@@ -3586,9 +3598,17 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       const carryingOffer = (await activeLoad(user.id));
       if (!canTake(carryingOffer, offered.service, offered, user.vehicle)) fail(409, 'vehicle_busy');
       const offeredRate = await driverRate(user.id);
-      await guardCashCap(user.id, offered.price, offeredRate);
-      const changedOffer = (await run(`UPDATE orders SET driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`, user.id, commissionOn(offered.price, offeredRate), Date.now(), Date.now(), offered.id, offered.id, user.id)).changes;
+      const { effectivePrice: offeredPrice, loweredAgorot: offeredLowered } = resolveShopAcceptFee(offered, body.deliveryFee);
+      await guardCashCap(user.id, offeredPrice, offeredRate);
+      const changedOffer = (await run(
+        offeredLowered !== null
+          ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
+          : `UPDATE orders SET driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
+        ...(offeredLowered !== null ? [offeredPrice] : []),
+        user.id, commissionOn(offeredPrice, offeredRate), Date.now(), Date.now(), offered.id, offered.id, user.id,
+      )).changes;
       if (!changedOffer) fail(409, 'already_taken');
+      if (offeredLowered !== null) await run('UPDATE shop_orders SET delivery_fee_agorot = ? WHERE order_id = ?', offeredLowered, offered.id);
       await run('UPDATE orders SET commission_rate = ? WHERE id = ?', offeredRate, offered.id); // T33: both backends bind the rate snapshot
       await rideLifecycle.ensureAssignment(offered.id, user.id, 'dispatch');
       (await run(`DELETE FROM order_offers WHERE order_id = ?${poolable(offered) ? '' : ' OR driver_id = ?'}`, offered.id, ...(poolable(offered) ? [] : [user.id])));
@@ -3611,17 +3631,25 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   const carrying = (await activeLoad(user.id));
   const rate = await driverRate(user.id);
   if (order.status !== 'searching') fail(409, 'already_taken'); // say so before any cash message; the UPDATE below still decides
+  const { effectivePrice, loweredAgorot } = resolveShopAcceptFee(order, body.deliveryFee);
   // The driver checks shared with the admin assign (driver-refusal.ts). Parcels stack up to PARCEL_LOAD; rides and freight are exclusive.
   const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal },
-    { id: order.id, service: order.service, price: order.price, scheduled_for: order.scheduledFor, shared: order.shared, option: order.option }, freshDriver!, rate);
+    { id: order.id, service: order.service, price: effectivePrice, scheduled_for: order.scheduledFor, shared: order.shared, option: order.option }, freshDriver!, rate);
   if (refused) fail(409, refused);
   await guardRideAssignment(order.id);
   const now = Date.now();
   if (shippingOrder(order)) await recordAssignedFrom(order.id, user.id, user.id, body.position);
-  const changed = (await run(`UPDATE orders SET driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ?
-    WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
-  user.id, commissionOn(order.price, rate), now, now, order.id, order.id, user.id)).changes;
+  const changed = (await run(
+    loweredAgorot !== null
+      ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ?
+        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
+      : `UPDATE orders SET driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ?
+        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
+    ...(loweredAgorot !== null ? [effectivePrice] : []),
+    user.id, commissionOn(effectivePrice, rate), now, now, order.id, order.id, user.id,
+  )).changes;
   if (!changed) fail(409, 'already_taken');
+  if (loweredAgorot !== null) await run('UPDATE shop_orders SET delivery_fee_agorot = ? WHERE order_id = ?', loweredAgorot, order.id);
   await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, order.id); // T33: both backends bind the rate snapshot
   await rideLifecycle.ensureAssignment(order.id, user.id, 'legacy');
   // Settled. Taking exclusive work makes the driver busy, so their other offers end; a shared ride or a parcel leaves room (RIDE-13).
@@ -3641,6 +3669,7 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   needActive(user);
   const order = (await getOrder(Number(params[0]), user)); // 404 unless an open job this driver may take
   if (order.status !== 'searching') fail(409, 'already_taken');
+  if (order.service === 'shop') fail(409, 'fixed_price');
   const recommended = order.recommendedPrice ?? fail(409, 'fixed_price'); // Souq and older apps: accept at the shown price
   if (!enabledServices.includes(order.service) || !servesFor(user.vehicle).includes(order.service)
     || (order.service === 'ride' && !order.shared && !canTake([], order.service, order, user.vehicle))) fail(409, 'wrong_vehicle');

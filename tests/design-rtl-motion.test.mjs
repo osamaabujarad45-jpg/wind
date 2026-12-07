@@ -291,4 +291,12 @@ assert.ok(rideViewsSource.includes('export function RideReviewSection') && rideV
 assert.ok(bookSource.includes('<RideReviewSection') && bookSource.includes('sharedRideAllowed(pickupCity, dropoffCity)') && bookSource.includes('quotedTotal={price}') && bookSource.includes('c.rideRequestCash'), 'book.tsx wires B-RideReview with Tulkarm<->Nablus shared corridor gating, authoritative quotedTotal, and cash CTA');
 assert.ok(driverIndexSource.includes('<CaptainSharedJobCard') && driverIndexSource.includes('styles.decisionSelected') && driverIndexSource.includes('minWidth: 120'), 'driver/index.tsx wires D-JobsFix single-filled selected card, 120px single-line offer button, and D-SharedJob');
 assert.ok(receiptSource.includes('<ReceiptCashHeader') && receiptSource.includes('<ReceiptTipNote />') && receiptSource.includes('<ReceiptRatingCard') && receiptSource.includes('useOnce') && receiptSource.includes('c.receiptPromo'), 'receipt/[id].tsx wires R-ReceiptCash hero total, promo dash line, PAY-08 tip note, and useOnce-guarded inline customer rating');
+// Cash pricing Group 5: P-CartPrice, D-ShopFee, and P-DriverLowered wired across shop/cart.tsx, driver/index.tsx, and shop-ui.tsx.
+const shopPricingViewsSource = fs.readFileSync(path.join(srcDir, 'shop-pricing-views.tsx'), 'utf8');
+const cartSource = fs.readFileSync(path.join(srcDir, 'app/shop/cart.tsx'), 'utf8');
+const shopUiSource = fs.readFileSync(path.join(srcDir, 'shop-ui.tsx'), 'utf8');
+assert.ok(shopPricingViewsSource.includes('export function ShopCartLowerNote') && shopPricingViewsSource.includes('export function CaptainShopFeePanel') && shopPricingViewsSource.includes('export function ShopDriverLoweredCard'), 'shop-pricing-views exports P-CartPrice, D-ShopFee, and P-DriverLowered components');
+assert.ok(cartSource.includes('<ShopCartLowerNote') && cartSource.includes('palette.olive') && cartSource.includes('trailing={money((goods + fees) / 100)}'), 'shop/cart.tsx wires P-CartPrice SafetyRow, olive ₪0 service fee, and total-labeled Place order CTA');
+assert.ok(driverIndexSource.includes('<CaptainShopFeePanel') && driverIndexSource.includes('deliveryFee: chosenFee'), 'driver/index.tsx wires D-ShopFee downward-only fee chips and accept payload');
+assert.ok(shopUiSource.includes('<ShopDriverLoweredCard') && shopUiSource.includes('originalDeliveryFeeAgorot'), 'shop-ui.tsx wires P-DriverLowered informational notice and strikethrough lowered fee');
 console.log('design rtl and motion ok');
