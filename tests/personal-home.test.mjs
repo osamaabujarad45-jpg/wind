@@ -7,11 +7,13 @@ import { shopAddressForOrder } from '../src/personal-services.ts';
 
 // Render the real route functions with deterministic hooks and inspect their controls. Navigation,
 // storage and the order feed are boundaries; selecting a control runs the route's own event handler.
-function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}, orders = [], places = undefined, error = undefined, reload = () => {}, userId = 1, profiles = false, updates = 0 } = {}) {
+function harness(opts = {}) {
+  const { enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}, places = undefined, error = undefined, reload = () => {}, userId = 1, profiles = false, updates = 0 } = opts;
+  const orders = 'orders' in opts ? opts.orders : [];
   const modules = new Map(), effects = [], pushes = [], saved = new Map(Object.entries(initial));
-  let state = [], cursor = 0, continued = 0;
+  let state = [], cursor = 0, continued = 0, writes = 0;
   const languages = [];
-  let writeGate;
+  let writeGate, readGate;
   const element = (type, props) => ({ type, props });
   const passthrough = new Proxy({}, { get: (_, key) => key });
   const stub = {
@@ -45,8 +47,8 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
       setLanguage: language => languages.push(language) }) },
     'src/install-link.tsx': { InstallLink: 'InstallLink' },
     'src/storage.ts': { storage: {
-      get: async key => saved.get(key) ?? null,
-      set: async (key, value) => { if (writeGate) await writeGate; saved.set(key, value); },
+      get: async key => { if (readGate && key.startsWith('wind.homePlaces.')) await readGate; return saved.get(key) ?? null; },
+      set: async (key, value) => { if (writeGate) await writeGate; if (key.startsWith('wind.homePlaces.')) writes++; saved.set(key, value); },
       exclusive: (run, key) => load('src/serial-lock.ts').inProcess(key, run),
     } },
     'src/map-sheet.tsx': { MapSheet: 'MapSheet', useSideSheet: () => false },
@@ -99,6 +101,8 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
     },
     remount() { state = []; effects.length = 0; },
     holdWrites() { let release; writeGate = new Promise(resolve => { release = resolve; }); return release; },
+    holdReads() { let release; readGate = new Promise(resolve => { release = resolve; }); return release; },
+    stored: saved, get writes() { return writes; },
     pushes, languages, get continued() { return continued; },
   };
 }
@@ -345,4 +349,63 @@ test('Home hydrates cached saved/shop shortcuts immediately when offline and sho
   await other.render(home);
   const otherTree = await other.render(home);
   assert.ok(!labels(otherTree).some(l => l?.includes('Al-Manara')), 'per-account isolation prevents cross-account home shortcut leakage');
+});
+
+test('Home defers cache writes until hydration completes and preserves cached fields on partial live loads', async () => {
+  const ramallah = { latitude: 31.9038, longitude: 35.2034 };
+  const snapshot = {
+    schemaVersion: 1,
+    accountId: 1,
+    savedAt: Date.now(),
+    saved: [{ id: 11, label: 'home', city: 'ramallah', note: 'Al-Manara', point: ramallah }],
+    recent: [{ orderId: 22, city: 'nablus', note: 'Clock Tower', point: null }],
+    shopDelivery: { id: 33, city: 'ramallah', note: 'Blue Gate', point: ramallah },
+  };
+  const key = 'wind.homePlaces.v1.1';
+
+  // Case 1: Both /orders (no shop order) and /me/places (without shopDelivery) are already present on first render.
+  // While cache hydration is still in flight, zero cache writes occur; once hydrated, cached shopDelivery is preserved.
+  const bothLoaded = harness({
+    userId: 1,
+    orders: [],
+    places: { saved: snapshot.saved, recent: [] },
+    initial: { [key]: JSON.stringify(snapshot) },
+  });
+  const releaseRead = bothLoaded.holdReads();
+  await bothLoaded.render(home);
+  assert.equal(bothLoaded.writes, 0, 'no cache write occurs before disk hydration settles');
+  releaseRead();
+  await new Promise(resolve => setImmediate(resolve));
+  await bothLoaded.render(home);
+  await bothLoaded.render(home);
+  const afterBoth = JSON.parse(bothLoaded.stored.get(key));
+  assert.equal(afterBoth.shopDelivery?.note, 'Blue Gate', 'cached shopDelivery survives ride-mode /me/places load');
+
+  // Case 2: Only /orders resolves while /me/places is still pending; cached saved & shopDelivery survive.
+  const ordersOnly = harness({
+    userId: 1,
+    orders: [{ id: 44, service: 'ride', status: 'completed', pickupCity: 'ramallah', dropoffCity: 'bethlehem', dropoffNote: 'Manger Sq', dropoffPoint: null }],
+    places: undefined,
+    initial: { [key]: JSON.stringify(snapshot) },
+  });
+  await ordersOnly.render(home);
+  await ordersOnly.render(home);
+  const afterOrdersOnly = JSON.parse(ordersOnly.stored.get(key));
+  assert.equal(afterOrdersOnly.saved[0]?.note, 'Al-Manara', 'cached saved places survive orders-only partial load');
+  assert.equal(afterOrdersOnly.shopDelivery?.note, 'Blue Gate', 'cached shopDelivery survives orders-only partial load');
+  assert.equal(afterOrdersOnly.recent[0]?.note, 'Manger Sq', 'live orders refresh recent destinations');
+
+  // Case 3: Only /me/places resolves while /orders is still pending; cached recent & shopDelivery survive.
+  const placesOnly = harness({
+    userId: 1,
+    orders: undefined,
+    places: { saved: [{ id: 12, label: 'work', city: 'ramallah', note: 'Office', point: ramallah }], recent: [] },
+    initial: { [key]: JSON.stringify(snapshot) },
+  });
+  await placesOnly.render(home);
+  await placesOnly.render(home);
+  const afterPlacesOnly = JSON.parse(placesOnly.stored.get(key));
+  assert.equal(afterPlacesOnly.saved[0]?.note, 'Office', 'live /me/places updates saved places');
+  assert.equal(afterPlacesOnly.recent[0]?.note, 'Clock Tower', 'cached recent destinations survive places-only partial load');
+  assert.equal(afterPlacesOnly.shopDelivery?.note, 'Blue Gate', 'cached shopDelivery survives places-only partial load');
 });

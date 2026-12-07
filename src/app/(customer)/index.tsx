@@ -77,19 +77,18 @@ export default function Home() {
   useEffect(() => {
     if (accountId === null) return;
     let active = true;
-    void loadHomePlacesCache(accountId).then(snapshot => {
+    void loadHomePlacesCache(accountId).catch(() => null).then(snapshot => {
       if (active) setCacheState({ accountId, snapshot });
-    }).catch(() => undefined);
+    });
     return () => { active = false; };
   }, [accountId]);
   const lastSavedRef = useRef<{ accountId: number; json: string } | null>(null);
   useEffect(() => {
-    if (accountId === null || (places === undefined && data === undefined)) return;
-    if (cacheState.accountId !== accountId && (places === undefined || data === undefined)) return;
+    if (accountId === null || cacheState.accountId !== accountId || (places === undefined && data === undefined)) return;
     const savedForCache = places !== undefined ? places.saved : (cachedPlaces?.saved ?? []);
     const shopDeliveryForCache = places?.shopDelivery !== undefined
       ? places.shopDelivery
-      : lastShopAddress(data ?? []) ?? cachedPlaces?.shopDelivery;
+      : (data !== undefined ? lastShopAddress(data) : null) ?? cachedPlaces?.shopDelivery ?? null;
     const mergedPlaces: Places = { saved: savedForCache, recent: places?.recent ?? [], shopDelivery: shopDeliveryForCache };
     const built = buildHomePlacesCache(accountId, mergedPlaces, data ?? []);
     const snapshot: HomePlacesSnapshot = data === undefined && cachedPlaces
