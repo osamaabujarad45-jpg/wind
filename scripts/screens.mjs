@@ -972,7 +972,7 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
         await decision.getByRole('button', { name: t.offerPrice, exact: true }).click();
         await scaleText(page, scale);
         const priceInput = decision.getByLabel(`${t.offerPrice} (₪)`);
-        const sendPrefix = t.sendOffer.split('{p}')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const sendPrefix = t.sendOffer.split('{p}')[0].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const sendBtn = decision.getByRole('button', { name: new RegExp(`^${sendPrefix}`) });
         await priceInput.fill('');
         assert.equal(await sendBtn.isDisabled(), true, `counter form ${language} ${width}px ${scale}x: empty input disables Send`);
