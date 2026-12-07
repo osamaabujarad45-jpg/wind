@@ -53,10 +53,13 @@ assert.match(read('../src/wind-kit.tsx'), /export function JourneyRail[\s\S]*?ac
   'JourneyRail exposes progressbar accessibility semantics');
 assert.match(order, /<EtaLine eta=\{eta\} km=\{km\} now=\{now\} slow=\{alerts\.length > 0\} toPickup=\{toPickup\} hero \/>/,
   'Live order sheet uses hero EtaLine typography');
-assert.match(order, /plate: \{[^}]*borderWidth: 1\.5[^}]*borderColor: palette\.ink/,
-  'Vehicle plate renders as a bordered Wind .w-plate kerb pill');
-assert.match(order, /icon="chatbubble-ellipses-outline" label=\{c\.messages\}/,
-  'Live driver/customer card exposes 1-tap Chat beside Call');
+const kitSrc = read('../src/wind-kit.tsx');
+assert.match(order, /<PersonRow[\s\S]*?plate=\{plate\}[\s\S]*?messageLabel=\{c\.messages\}/,
+  'Live driver/customer card delegates to kit PersonRow with plate and 1-tap Chat');
+assert.match(kitSrc, /plate: \{[^}]*borderWidth: 1\.5[^}]*borderColor: palette\.ink/,
+  'Vehicle plate renders as a bordered Wind .w-plate kerb pill in PersonRow');
+assert.match(kitSrc, /export function PersonRow[\s\S]*?name="chatbubble-ellipses-outline"[\s\S]*?name="call-outline"/,
+  'PersonRow exposes 1-tap Chat beside Call');
 
 // 4. DOT-R5 MapSheet framing policy: hold collapsed peek while portrait sheet is expanded.
 assert.match(sheet, /const reported = useRef<\{ side: boolean; peek: number \} \| null>\(null\);/,

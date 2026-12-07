@@ -331,4 +331,12 @@ const customerOrdersSource = fs.readFileSync(path.join(srcDir, 'app/(customer)/o
 const customerHomeSource = fs.readFileSync(path.join(srcDir, 'app/(customer)/index.tsx'), 'utf8');
 assert.ok(customerOrdersSource.includes('<SkeletonList') && customerHomeSource.includes('<SkeletonList') && earningsSource.includes('<SkeletonList'), 'customer orders, customer home, and driver earnings render SkeletonList');
 
+// R2.3: PersonRow verification badge + LTR plate + aloud labels, Order Live PersonRow delegation, and Captain Jobs kit/token adoption.
+const personRowSection = kitSource.slice(kitSource.indexOf('export function PersonRow'), kitSource.indexOf('export function JourneyRail'));
+assert.ok(personRowSection.includes('approved?: boolean') && personRowSection.includes('palette.blue') && personRowSection.includes('ltr(plate)') && personRowSection.includes('aloud(approvedLabel)') && personRowSection.includes('aloud(messageLabel)') && personRowSection.includes('aloud(callLabel)'), 'PersonRow supports optional title, Safety Sky approved badge, LTR plate, and aloud-wrapped accessibility labels');
+const orderPersonSection = orderScreenSource.slice(orderScreenSource.indexOf('function Person('), orderScreenSource.indexOf('function Detail('));
+assert.ok(orderPersonSection.includes('<PersonRow') && !orderPersonSection.includes('<Avatar') && !orderScreenSource.includes('styles.plate'), 'order/[id].tsx delegates Person directly to PersonRow without duplicate local plate/person styles');
+assert.ok(driverIndexSource.includes('<MapChip label={') && driverIndexSource.includes('<Banner icon="location-outline"') && driverIndexSource.includes('<SkeletonList rows={3}'), 'driver/index.tsx adopts MapChip, Banner, and SkeletonList');
+assert.doesNotMatch(driverIndexSource, /paddingHorizontal:\s*10\b|paddingVertical:\s*10\b/, 'driver/index.tsx avoids off-scale 10px padding drift');
+
 console.log('design rtl and motion ok');

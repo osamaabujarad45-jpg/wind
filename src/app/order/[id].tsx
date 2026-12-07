@@ -41,11 +41,11 @@ import { useSession, type Me } from '../../session';
 import { announce, useAnnouncement } from '../../announcements';
 import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../order-announcements';
 import {
-  Appear, Avatar, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
+  Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
-import { space } from '../../theme';
+import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { CodeCells, JourneyRail, Note, SkeletonCard, SkeletonList } from '../../wind-kit';
+import { CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 const DONE = ZoomIn.duration(300);
 
@@ -1234,29 +1234,10 @@ function NextStop({ label, place, note, dropoff, onNavigate }: { label: string; 
 }
 
 function Person({ title, name, sub, plate, phone, approved, onChat, onCall }: { title?: string; name: string; sub?: string; plate?: string; phone?: string | null; approved?: boolean; onChat?: () => void; onCall?: () => void }) {
-  const { palette } = useTheme();
-  const { c, rtl, openLink } = useCopy();
-  const styles = useStyles();
-  return <Row gap={10} style={styles.person}>
-    <Avatar name={name} size={36} />
-    <View style={{ flex: 1 }}>
-      {!!title && <Txt variant="caption">{title}</Txt>}
-      <Row gap={6}>
-        <Txt variant="title" numberOfLines={2} style={{ flexShrink: 1 }}>{isolate(name)}</Txt>
-        {/* Only an approved captain can take an order (pending accounts are refused by the server): the mark states a real gate. */}
-        {approved && <Ionicons name="shield-checkmark" size={16} color={palette.olive} accessibilityLabel={c.driverApproved} accessibilityRole="image" />}
-      </Row>
-      {!!sub && <Txt variant="caption">{sub}</Txt>}
-      {/* the plate is what you match at the kerb: a bordered plate pill (Claude Wind .w-plate) */}
-      {!!plate && <View style={[styles.plate, { alignSelf: rtl ? 'flex-end' : 'flex-start' }]}>
-        <Txt variant="label" style={styles.plateText}>{ltr(plate)}</Txt>
-      </View>}
-    </View>
-    {(onChat || phone) && <Row gap={8}>
-      {onChat && <IconButton icon="chatbubble-ellipses-outline" label={c.messages} tone="muted" onPress={onChat} />}
-      {phone && <IconButton icon="call" label={`${c.call} ${name}`} onPress={() => onCall ? onCall() : openLink(`tel:${phone}`)} />}
-    </Row>}
-  </Row>;
+  const { c, openLink } = useCopy();
+  return <PersonRow title={title} name={name} initial={name} detail={sub} plate={plate} approved={approved} approvedLabel={c.driverApproved}
+    onMessage={onChat} onCall={phone ? () => (onCall ? onCall() : openLink(`tel:${phone}`)) : undefined}
+    messageLabel={c.messages} callLabel={`${c.call} ${name}`} />;
 }
 
 // Label at the start, value pushed to the far end: reads like a receipt line.
@@ -1325,18 +1306,15 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8, zIndex: 2 },
-  topRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  topPill: { flexShrink: 1, backgroundColor: palette.card, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 6 },
-  topActions: { alignItems: 'center', gap: 8 },
+  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingVertical: space[2], zIndex: 2 },
+  topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
+  topPill: { flexShrink: 1, backgroundColor: palette.card, borderRadius: radius.pill, paddingHorizontal: space[4], paddingVertical: space[2] },
+  topActions: { alignItems: 'center', gap: space[2] },
   nav: { alignItems: 'center', gap: 12, backgroundColor: palette.forest, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 },
   liveHead: { gap: 8, marginBottom: 8 },
-  plate: { marginTop: 4, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, borderWidth: 1.5, borderColor: palette.ink, backgroundColor: palette.card },
-  plateText: { letterSpacing: 1.2, fontVariant: ['tabular-nums'], color: palette.ink },
   map: { borderRadius: 16, overflow: 'hidden', backgroundColor: palette.card, marginBottom: 12 },
   divider: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },
   section: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 10 },
-  person: { paddingVertical: 8 },
   infoRow: { paddingVertical: 8 },
   code: { alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingVertical: 8 },
   codeText: { flexGrow: 1, flexShrink: 1, flexBasis: 140, gap: 2 },

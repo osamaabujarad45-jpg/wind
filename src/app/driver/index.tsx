@@ -27,7 +27,9 @@ import { CaptainOnlineGuide } from '../../guide-coach';
 import { OfferClock } from '../../driver-offer-clock';
 import { ProfileButton } from '../../profile-switch';
 import { BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, IconButton, iconSize, ListRow, Loading, Press, Reason, Row, Screen, Txt, useCopy } from '../../ui';
+import { radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
+import { Banner, MapChip, SkeletonList } from '../../wind-kit';
 
 type JobsPage = { version: 1; jobs: Order[]; nextCursor: string | null };
 
@@ -37,7 +39,7 @@ const wallClock = () => Date.now();
 type JobSelection = { page: string; id: number; chosen: boolean };
 
 export default function Jobs() {
-  const { palette, shadow } = useTheme();
+  const { palette } = useTheme();
   const styles = useStyles();
   const { me, refresh, setCaptainOnline } = useSession();
   const { c, money, err, language, rtl } = useCopy();
@@ -384,7 +386,7 @@ export default function Jobs() {
     {focused && <DriverMap active={work.presenceState === 'online' || assigned || locateOn || !!permission?.granted} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]}>
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start' }} pointerEvents="box-none">
-        <View style={[styles.title, shadow]}><Txt variant="label" numberOfLines={1}>{c.jobs}{jobs?.length ? ` (${jobs.length})` : ''}</Txt></View>
+        <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />
         <View style={{ gap: 8 }}>
           <ProfileButton />
           <IconButton icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
@@ -422,9 +424,7 @@ export default function Jobs() {
             <ListRow icon="flash-outline" label={`${c.jobs} (${takeableJobs.length})`} onPress={() => setManualOpen(true)} />
           </View>}
           {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
-          {!here && !assigned && mapGpsFailed && !actionError && <View accessibilityLiveRegion="polite">
-            <Txt variant="caption" style={{ color: palette.warn }}>{c.locationOff}</Txt>
-          </View>}
+          {!here && !assigned && mapGpsFailed && !actionError && <Banner icon="location-outline" text={c.locationOff} tone="attention" action={c.useLocation} onAction={locate} />}
           <ErrorText>{actionError || ((error || work.error) && err(error || work.error))}</ErrorText>
           {assigned && work.known && (located || locating || (permission?.canAskAgain === false && !permission.granted)) && <View accessibilityLiveRegion="polite">
             {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
@@ -560,7 +560,7 @@ export default function Jobs() {
             && <Button title={c.dispatchOfferSettings} variant="ghost" onPress={() => router.push('/profile')} />}
         </View> : !!jobs?.length || profile && offline ? null : pagingUnavailable ? <View style={styles.section}>
           <Txt variant="h2" header>{c.jobsPagingTitle}</Txt><Txt>{c.jobsPagingUnavailable}</Txt>
-        </View> : !jobs ? <Loading failed={!!error} onRetry={reload} /> : <View style={styles.section}>
+        </View> : !jobs ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={3} />) : <View style={styles.section}>
           {(cursors.length > 0 || assigned || !!profile || showPresence) && <Txt variant="h2" header>{cursors.length ? c.jobsNoMore : c.noJobs}</Txt>}
           <Txt>{cursors.length ? c.jobsNoMoreDesc : c.noJobsDesc}</Txt>
         </View>}
@@ -596,21 +596,20 @@ export default function Jobs() {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, zIndex: 2 },
-  title: { backgroundColor: palette.card, borderRadius: 24, paddingHorizontal: 16, justifyContent: 'center', minHeight: 44 },
-  approval: { gap: 12, paddingVertical: 24 },
-  summary: { paddingBottom: 12, gap: 8 },
-  statusAction: { minHeight: 44, justifyContent: 'center' },
-  section: { paddingVertical: 12, gap: 8 },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: 2 },
+  approval: { gap: space[3], paddingVertical: space[6] },
+  summary: { paddingBottom: space[3], gap: space[2] },
+  statusAction: { minHeight: sizes.touchMin, justifyContent: 'center' },
+  section: { paddingVertical: space[3], gap: space[2] },
   rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
-  decision: { backgroundColor: palette.card, borderRadius: 16, borderWidth: 1, borderColor: palette.line, padding: 16, marginVertical: 8, gap: 8 },
+  decision: { backgroundColor: palette.card, borderRadius: radius.lg, borderWidth: 1, borderColor: palette.line, padding: space[4], marginVertical: space[2], gap: space[2] },
   decisionSelected: { borderWidth: 2, borderColor: palette.ink },
-  jobsCount: { marginTop: 4 },
+  jobsCount: { marginTop: space[1] },
   jobActions: { flexWrap: 'wrap', alignItems: 'stretch' },
   acceptWrap: { flex: 1, minWidth: 160 },
   offerWrap: { minWidth: 120, flexShrink: 0 },
-  servicePill: { alignItems: 'center', borderWidth: 1, borderColor: palette.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, maxWidth: '65%' },
-  fact: { alignItems: 'flex-start', paddingTop: 4 },
-  offerRow: { minHeight: 44, paddingVertical: 10, justifyContent: 'center' },
-  options: { marginTop: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
+  servicePill: { alignItems: 'center', borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: space[3], paddingVertical: space[1], maxWidth: '65%' },
+  fact: { alignItems: 'flex-start', paddingTop: space[1] },
+  offerRow: { minHeight: sizes.touchMin, paddingVertical: space[3], justifyContent: 'center' },
+  options: { marginTop: space[4], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
 }));
