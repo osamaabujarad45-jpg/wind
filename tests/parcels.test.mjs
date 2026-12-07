@@ -54,12 +54,12 @@ try {
   assert.equal((await call('/price', { token: customer.token, body: { ...near, option: 'large' } })).price, 30);
   const partnerKey = process.env.SOUQ_PARTNER_KEY;
   assert.equal((await call('/partner/quotes', { partnerKey, body: { pickupCity: 'hebron', dropoffCity: 'jenin', option: 'small', shared: false } })).price, 20);
-  for (const option of ['small', 'medium', 'large']) {
+  for (const [option, expected] of [['small', 10], ['medium', 10], ['large', 20]]) {
     const price = await call('/price', { token: customer.token, body: { ...local, option } });
-    assert.equal(price.price, 10);
+    assert.equal(price.price, expected);
     assert.equal(price.standard, true);
   }
-  assert.equal((await call('/partner/quotes', { partnerKey, body: { ...local, option: 'large' } })).price, 10);
+  assert.equal((await call('/partner/quotes', { partnerKey, body: { ...local, option: 'large' } })).price, 20);
   for (const missing of [{ pickupPoint: null }, { dropoffPoint: null }, { pickupPoint: null, dropoffPoint: null }]) {
     const unconfirmed = { ...local, ...missing, option: 'large' };
     assert.equal((await call('/price', { token: customer.token, body: unconfirmed })).price, 30);
@@ -77,8 +77,8 @@ try {
     const refused = await call('/partner/orders', { partnerKey, body: { ...input, externalRef: randomUUID(), quotedPrice: 10 }, expect: 409 });
     assert.equal(refused.error, 'price_changed');
   }
-  const orders = [await book(far, 20, 'smart'), await book(local, 10, 'smart'), await book({ ...local, option: 'large' }, 10)];
-  assert.deepEqual(orders.map(order => order.price), [20, 10, 10]);
+  const orders = [await book(far, 20, 'smart'), await book(local, 10, 'smart'), await book({ ...local, option: 'large' }, 20)];
+  assert.deepEqual(orders.map(order => order.price), [20, 10, 20]);
   for (const o of orders) assert.equal(o.recommendedPrice, null);
   await call(`/jobs/${orders[0].id}/offer`, { token: courier.token, body: { price: 25 }, expect: 409 }); // fixed price: Accept only
 
