@@ -21,7 +21,7 @@ import { registerPickupPayRoutes } from './domain/pickup-pay-review.ts';
 import { ResourceScope, registerResourceScopeRoutes, validateDeclaredScope, saveDeclaredScope, scopeAvailable, scopePayloadHash } from './domain/resource-scope.ts';
 import { createPrivateObjects, registerPrivateObjectRoutes } from './domain/private-objects.ts';
 import { Ledger, ledgerAvailable, registerLedgerRoutes, RETURN_NO_FARE } from './domain/ledger.ts';
-import { codGoodsMinor, createPayments, registerPaymentsRoutes } from './domain/payments.ts';
+import { codGoodsMinor, codGoodsMinorBatch, createPayments, registerPaymentsRoutes } from './domain/payments.ts';
 import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
 import { needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
 import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes } from './domain/native-push.ts';
@@ -351,7 +351,7 @@ const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.pho
   LEFT JOIN driver_locations l ON l.driver_id = o.driver_id AND l.updated_at >= COALESCE(o.assigned_at, 0) LEFT JOIN order_disputes od ON od.order_id = o.id`;
 
 type JobCardData = { customers: Map<number, { rating: number | null; trips: number }>;
-  offers: Map<number, { price: number; createdAt: number }>; shop?: ShopBatch };
+  offers: Map<number, { price: number; createdAt: number }>; codGoods?: Map<number, number>; shop?: ShopBatch };
 
 const privateSqliteCustody = () => persistence.backend === 'sqlite' && privateAdminEnabled();
 async function canStartSupportReturn(order: Row) {
@@ -432,6 +432,11 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     driverLocation: live && (owner || assigned) ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, ageSeconds: Math.max(0, Math.round((Date.now() - r.loc_at) / 1000)),
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
     recommendedPrice: r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
+    ...(viewer.role === 'driver' && r.status === 'searching' && r.recommended_price != null
+      && await (async () => {
+        const codMinor = cards?.codGoods ? cards.codGoods.get(Number(r.id)) ?? 0 : await codGoodsMinor(persistence, Number(r.id));
+        return codMinor > 0 ? { codGoodsMinor: codMinor } : {};
+      })()),
     // The courier has other stops on this run, so a straight-to-you ETA would be wrong (SPEC-courier-run-eta.md).
     sharedRun: (owner || assigned) && activeStatuses.includes(r.status) && !!r.shared_run,
     myOffer: viewer.role === 'driver' && r.status === 'searching'
@@ -497,7 +502,8 @@ async function jobCardData(rows: Row[], driverId: number): Promise<JobCardData> 
   for (const row of rowsWithOffers) offers.set(Number(row.order_id), { price: Number(row.price), createdAt: Number(row.created_at) });
   const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
   const shopBatch = shopIds.length ? await shop.preload(shopIds) : undefined;
-  return { customers, offers, shop: shopBatch };
+  const codGoods = await codGoodsMinorBatch(persistence, orderIds);
+  return { customers, offers, codGoods, shop: shopBatch };
 }
 const offersFor = async (orderId: number): Promise<Offer[]> => {
   const order = await one('SELECT service, shared, option FROM orders WHERE id = ?', orderId);

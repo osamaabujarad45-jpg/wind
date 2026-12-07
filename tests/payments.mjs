@@ -259,6 +259,8 @@ try {
   await pay.createCod(admin, relOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor: 40_000, remittanceDueAt: Date.now() + 86_400_000 });
   await f.call(`/orders/${relOrder.id}/release`, { token: f.d1.token, body: {} });
   assert.equal(Number((await f.db.one('SELECT price FROM orders WHERE id=?', relOrder.id)).price), 100, 'release restores min(recommended, ceiling - COD goods), not the recommendation');
+  const d2Jobs = (await f.call('/jobs', { token: f.d2.token })).jobs;
+  assert.equal(d2Jobs.find(j => j.id === relOrder.id)?.codGoodsMinor, 40_000, 'open job exposes open goods COD so the counter form matches the server cash ceiling');
   // A driver offer, and the customer's accept of one, count the goods COD too (₪200 + ₪400 > ₪500).
   assert.equal((await f.call(`/jobs/${relOrder.id}/offer`, { token: f.d2.token, body: { price: 200 }, expect: 409 })).error, 'over_cash_ceiling');
   await f.db.run('INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)', relOrder.id, f.d2.user.id, 200, Date.now());

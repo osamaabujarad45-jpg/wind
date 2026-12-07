@@ -183,12 +183,18 @@ assert.equal(ltr(''), '');
 assert.equal(ltr('\u061c'), '');
 assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');
 
-// Wind 4 quick counter-price presets stay finite, integer, unique, inside offerRange(), and below any cash ceiling.
+// Wind 4 quick counter-price presets and bounds stay finite, integer, unique, inside offerRange(), and below any cash ceiling minus open goods COD.
 {
-  const { counterPresets, offerRange } = await import('../src/model.ts');
+  const { counterOfferBounds, counterPresets, offerRange } = await import('../src/model.ts');
+  assert.deepEqual(counterOfferBounds(499, 500, 0), [250, 500]);
+  assert.deepEqual(counterOfferBounds(400, 500, 40_000), [200, 100], '₪400 goods COD under ₪500 ceiling leaves hi < lo');
+  assert.deepEqual(counterOfferBounds(400, 500, 20_000), [200, 300], '₪200 goods COD under ₪500 ceiling caps counter offers at ₪300');
+  assert.deepEqual(counterOfferBounds(500, 500, 1), [250, 499], '1 agora COD lowers whole-shekel ceiling by ₪1');
+  assert.deepEqual(counterOfferBounds(499, 200, 0), [250, 200], 'lowered ceiling below offerRange floor produces hi < lo');
   assert.deepEqual(counterPresets(34), [32, 34, 36, 38]);
   assert.deepEqual(counterPresets(60), [55, 60, 65, 70]);
   assert.deepEqual(counterPresets(499, 500), [494, 499]);
+  assert.deepEqual(counterPresets(400, 500, 40_000), [], 'goods COD past ceiling room returns no presets');
   assert.deepEqual(counterPresets(33.6), [32, 34, 36, 38]);
   for (const bad of [Infinity, -Infinity, NaN, 0, -10]) assert.deepEqual(counterPresets(bad), [], `reject ${bad}`);
   assert.deepEqual(counterPresets(600, 200), [], 'ceiling below offerRange floor returns empty');
