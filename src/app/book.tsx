@@ -774,7 +774,7 @@ function BookForm() {
     : rideKm != null ? smartPrice(settings, { service: 'ride', option: '1', pickupCity, dropoffCity, pickupPoint, dropoffPoint,
       km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: false })
     : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: '1', shared: false, plus });
-  const rideSeatPrice = service === 'ride' && sharedSeats && smart ? Math.max(1, Math.round(smart.price / Math.max(1, Number(option) || 1)))
+  const rideSeatPrice = service === 'ride' && sharedSeats && Number(option) === 1 && smart ? smart.price
     : rideKm != null ? smartPrice(settings, { service: 'ride', option: '1', pickupCity, dropoffCity, pickupPoint, dropoffPoint,
       km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: true })
     : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: '1', shared: true, plus });
@@ -992,7 +992,7 @@ function BookForm() {
         onSelectOption={next => { haptic.tap(); setOption(next); }} onSelectPayer={next => { haptic.tap(); setCashPayer(next); }} />}
       {!routeUnavailableMode && !pending && service === 'ride' && routeChosen && <RideReviewSection
         dropoffTitle={dropoffTitle || city(dropoffCity)[language]} km={rideKm} etaText={eta}
-        privatePrice={ridePrivatePrice} seatPrice={rideSeatPrice} seats={Number(option) || 1}
+        privatePrice={ridePrivatePrice} seatPrice={rideSeatPrice} quotedTotal={price} seats={Number(option) || 1}
         shared={sharedSeats} sharedEligible={pooling && sharedCorridor} payAmount={pay} disabled={locked}
         onSelectShared={next => { haptic.tap(); setShared(next); }}
         onSeats={n => { haptic.tap(); setOption(String(n)); }} />}

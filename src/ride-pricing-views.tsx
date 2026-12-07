@@ -8,17 +8,16 @@ import { Badge, Button, Card, ErrorText, fill, Press, Row, Stepper, Txt, useCopy
 import { OptionRow } from './wind-kit';
 
 /** B-RideReview: private vs shared-seat cards (shared shown only on Tulkarm <-> Nablus), seat stepper, and cash/offer rule. */
-export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, seatPrice, seats, shared, sharedEligible,
+export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, seatPrice, quotedTotal, seats, shared, sharedEligible,
   payAmount, disabled, onSelectShared, onSeats }: {
   dropoffTitle: string; km: number | null; etaText: string | null;
-  privatePrice: number; seatPrice: number; seats: number; shared: boolean; sharedEligible: boolean;
+  privatePrice: number; seatPrice: number; quotedTotal: number; seats: number; shared: boolean; sharedEligible: boolean;
   payAmount: number; disabled?: boolean; onSelectShared: (next: boolean) => void; onSeats: (next: number) => void;
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
   const sharedActive = shared && sharedEligible;
-  const activeTotal = sharedActive ? seatPrice * seats : privatePrice;
-  const [lo, hi] = offerRange(activeTotal, sharedActive ? seats : 1);
+  const [lo, hi] = offerRange(quotedTotal, sharedActive ? seats : 1);
   const summaryMeta = [km != null && km > 0 ? `${km} ${c.km}` : null, etaText].filter(Boolean).join(' · ');
 
   return <View style={styles.stack}>

@@ -563,7 +563,7 @@ export function sharedRideSummary(
 ) {
   const activeRiders = carrying.filter(o => o.service === 'ride' && !!o.shared && o.id !== order.id);
   const incomingSeats = seatsOf(order);
-  const totalSeats = seatsFor(vehicle ?? 'car');
+  const totalSeats = vehicle === undefined ? 4 : seatsFor(vehicle);
   const bookedSeats = activeRiders.reduce((n, o) => n + seatsOf(o), 0) + incomingSeats;
   const freeSeatsAfter = Math.max(0, totalSeats - bookedSeats);
   const perSeatPrice = Math.max(1, Math.round(order.price / Math.max(1, incomingSeats)));

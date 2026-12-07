@@ -10,6 +10,7 @@ import { receiptActions } from '../../receipt-actions';
 import { ReceiptCashHeader, ReceiptRatingCard, ReceiptTipNote } from '../../ride-pricing-views';
 import { qtyLabel, reorderShop } from '../../shop-ui';
 import { useSession } from '../../session';
+import { useOnce } from '../../use-once';
 import { Appear, Badge, Button, ErrorText, fill, haptic, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 
@@ -27,6 +28,7 @@ export default function Receipt() {
   const [actionError, setActionError] = useState('');
   const [ratingBusy, setRatingBusy] = useState(false);
   const [ratingError, setRatingError] = useState('');
+  const rateOnce = useOnce();
 
   if (!order || !me) return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen>;
 
@@ -70,15 +72,17 @@ export default function Receipt() {
   async function submitRating(stars: number) {
     if (!order || ratingBusy || order.rating) return;
     const targetId = order.id;
-    setRatingBusy(true); setRatingError('');
-    try {
-      await api(`/orders/${targetId}/rate`, { rating: stars });
-      haptic.success();
-      await reload();
-    } catch (e) {
-      haptic.error();
-      setRatingError(err(e));
-    } finally { setRatingBusy(false); }
+    await rateOnce(async () => {
+      setRatingBusy(true); setRatingError('');
+      try {
+        await api(`/orders/${targetId}/rate`, { rating: stars });
+        haptic.success();
+        await reload();
+      } catch (e) {
+        haptic.error();
+        setRatingError(err(e));
+      } finally { setRatingBusy(false); }
+    });
   }
   async function orderShopAgain() {
     if (busy) return;

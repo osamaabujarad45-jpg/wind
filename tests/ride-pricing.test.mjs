@@ -49,6 +49,22 @@ assert.equal(summary2.perSeatPrice, 9);
 assert.equal(summary2.totalFare, 18);
 assert.equal(summary2.earn, 15.3);
 
+// Null vehicle reports 0 total & 0 free seats (consistent with canTake), and motorcycle reports 1 total seat.
+const noVehicle = sharedRideSummary(incoming, [], null, defaultSettings.commission);
+assert.equal(noVehicle.totalSeats, 0);
+assert.equal(noVehicle.freeSeatsAfter, 0);
+const moto = sharedRideSummary(incoming, [], 'motorcycle', defaultSettings.commission);
+assert.equal(moto.totalSeats, 1);
+assert.equal(moto.freeSeatsAfter, 0);
+
+// Multi-seat Plus discount rounds after multiplying seats (25 km: 1 seat = ₪9, 2 seats = ₪19, offerRange uses authoritative ₪19).
+const oneSeatPlus = smartPrice(defaultSettings, { ...base, km: 25, minutes: 35, shared: true, option: '1', plus: true });
+const twoSeatsPlus = smartPrice(defaultSettings, { ...base, km: 25, minutes: 35, shared: true, option: '2', plus: true });
+assert.equal(oneSeatPlus, 9);
+assert.equal(twoSeatsPlus, 19);
+assert.notEqual(oneSeatPlus * 2, twoSeatsPlus);
+assert.deepEqual(offerRange(twoSeatsPlus, 2), [16, 22], 'authoritative two-seat Plus total drives offer range without seat-division drift');
+
 // 3. Copy parity & D-JobsFix single-verb Offer a price / عرض سعر.
 assert.equal(copy.en.offerPrice, 'Offer a price');
 assert.equal(copy.ar.offerPrice, 'عرض سعر');
