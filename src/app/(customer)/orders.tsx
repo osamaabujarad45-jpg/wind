@@ -6,8 +6,10 @@ import { isOpen, type Service } from '../../model';
 import { bookingService, personalServices, type PersonalService } from '../../personal-services';
 import { MoreOrders, OrderRow, useOrders } from '../../parts';
 import { useSession } from '../../session';
+import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
-import { Button, Choices, ErrorText, FilterChips, Header, Loading, Screen, Txt, useCopy } from '../../ui';
+import { Button, Choices, ErrorText, FilterChips, Header, Screen, Txt, useCopy } from '../../ui';
+import { SkeletonList } from '../../wind-kit';
 
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
 
@@ -35,8 +37,8 @@ export default function Orders() {
     {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
       value={service} onChange={setService} />}
     <ErrorText>{error && err(error)}</ErrorText>
-    {!visible ? !error && <Loading /> : <>
-      {empty ? <View style={{ gap: 8, alignItems: 'center', paddingVertical: 40 }}>
+    {!visible ? !error && <SkeletonList rows={4} /> : <>
+      {empty ? <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>
         <Ionicons name="receipt-outline" size={28} color={palette.olive} />
         <Txt variant="h2" center header>{service !== 'all' ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
       </View> : visible.map(order => <View key={order.id} style={{ borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>

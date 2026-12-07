@@ -8,7 +8,9 @@ import { cashMeter, isolate, ltr } from '../../model';
 import { useOnce } from '../../use-once';
 import { useFormat } from '../../parts';
 import { BoundedFooter, Button, confirm, ErrorText, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
+import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Bucket = { jobs: number; gross: number; commission: number; net: number; earnedNet?: number; tripPayCents?: number };
 type PeriodKey = 'today' | 'week' | 'all';
@@ -70,7 +72,7 @@ export default function Earnings() {
   return <Screen onRefresh={() => Promise.all([reload(), cash.reload()])} footer={footer}>
     <Header title={c.earnings} />
     <ErrorText>{error && err(error)}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : (() => {
+    {!data ? (error ? <Loading failed onRetry={reload} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={3} decorative /></View>) : (() => {
       const periods: { key: PeriodKey; label: string }[] = [
         { key: 'today', label: c.today },
         { key: 'week', label: c.week },

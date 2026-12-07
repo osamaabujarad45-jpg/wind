@@ -9,8 +9,10 @@ import { filterMerchants } from '../../merchant-catalogue';
 import { useSession } from '../../session';
 import { useCart, cartGoods } from '../../shop-cart';
 import { todayHours } from '../../shop-ui';
-import { Badge, Button, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { Badge, Button, Choices, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
+import { SkeletonList } from '../../wind-kit';
 
 export default function ShopList() {
   const { palette } = useTheme();
@@ -23,7 +25,7 @@ export default function ShopList() {
   const [query, setQuery] = useState('');
   const allMerchants = data?.merchants;
   const merchants = useMemo(() => filterMerchants(allMerchants ?? [], category, query), [allMerchants, category, query]);
-  if (!data) return <Screen><Header title={c.shop} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
+  if (!data) return <Screen><Header title={c.shop} back />{error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />}</Screen>;
   const today = (m: Merchant) => todayHours(m, c, listSep(language));
   const categories = shopCategories.filter(value => category === value || data.merchants.some(merchant => merchant.category === value));
   const town = isCity(data.town) ? city(data.town) : null;
@@ -32,24 +34,15 @@ export default function ShopList() {
   return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.shop} back subtitle={town ? fill(c.shopPilotTown, { town: town[language] }) : undefined} />
     {error && <ErrorText>{err(error)}</ErrorText>}
-    {data.merchants.length >= 4 && <View style={{ marginBottom: 8 }}>
+    {data.merchants.length >= 4 && <View style={{ marginBottom: space[2] }}>
       <Field label={c.shopSearch} value={query} onChangeText={setQuery} maxLength={60} />
     </View>}
-    {(categories.length > 1 || category !== 'all') && <View accessibilityRole="radiogroup" accessibilityLabel={c.merchantCategory}>
-      <Row style={{ flexWrap: 'wrap', marginBottom: 12 }}>
-        {(['all', ...categories] as const).map(value => {
-          const label = value === 'all' ? c.all : c[`shopCat_${value}`];
-          return <Press key={value} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: category === value }}
-            onPress={() => setCategory(value)}
-            style={{ minHeight: 44, borderBottomWidth: 2, borderBottomColor: category === value ? palette.olive : 'transparent', justifyContent: 'center', paddingHorizontal: 8 }}>
-            <Txt variant="label">{label}</Txt>
-          </Press>;
-        })}
-      </Row>
+    {(categories.length > 1 || category !== 'all') && <View style={{ marginBottom: space[3] }}>
+      <Choices tabs="underline" label={c.merchantCategory} items={(['all', ...categories] as const).map(value => ({ key: value, label: value === 'all' ? c.all : c[`shopCat_${value}`] }))} value={category} onChange={setCategory} />
     </View>}
     {!merchants.length && <Empty icon="storefront-outline" title={c.shopNone} body={category === 'all' && !query.trim() ? c.shopNoneBody : undefined} />}
     {merchants.map(m => <Press key={m.id} onPress={() => router.push({ pathname: '/shop/[id]', params: { id: String(m.id), destinationOrder } })}
-      style={{ paddingVertical: 16, borderTopWidth: 1, borderTopColor: palette.line, gap: 6 }}
+      style={{ paddingVertical: space[4], borderTopWidth: 1, borderTopColor: palette.line, gap: space[2] }}
       accessibilityLabel={[m.name, c[`shopCat_${m.category}`], m.open ? c.shopOpen : c.shopClosed, isCity(m.city) && city(m.city)[language], today(m),
         fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) }), fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) }),
         fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join(listSep(language))}>
@@ -59,7 +52,7 @@ export default function ShopList() {
         </Row>
         <Txt variant="caption">{[c[`shopCat_${m.category}`], isCity(m.city) && city(m.city)[language]].filter(Boolean).join(' · ')}</Txt>
         <View style={{ gap: 2 }}>
-          <Row style={{ flexWrap: 'wrap', columnGap: 16, rowGap: 2 }}>
+          <Row style={{ flexWrap: 'wrap', columnGap: space[4], rowGap: 2 }}>
             <Txt variant="label">{fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) })}</Txt>
             <Txt variant="label">{fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) })}</Txt>
           </Row>

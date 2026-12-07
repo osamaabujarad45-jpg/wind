@@ -249,6 +249,39 @@ export function Skeleton({ width, height, style }: { width: `${number}%` | numbe
     style={[{ width, height, borderRadius: radius.sm, backgroundColor: palette.muted, opacity }, style]} />;
 }
 
+/** Calm shimmer rows for loading lists, announced once as a progressbar (pass `decorative` when paired with `SkeletonCard`). */
+export function SkeletonList({ rows = 4, decorative = false }: { rows?: number; decorative?: boolean }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, row } = useCopy();
+  return <View accessible={!decorative} accessibilityRole={decorative ? undefined : 'progressbar'} accessibilityLabel={aloud(decorative ? undefined : c.loadingState)}
+    accessibilityElementsHidden={decorative} importantForAccessibility={decorative ? 'no-hide-descendants' : 'auto'}
+    style={{ gap: space[3], paddingVertical: space[3] }}>
+    {Array.from({ length: rows }, (_, i) => (
+      <View key={i} style={[styles.skeletonRow, { flexDirection: row, borderBottomColor: palette.hair }]}>
+        <Skeleton width={sizes.controlSm} height={sizes.controlSm} style={{ borderRadius: radius.md }} />
+        <View style={{ flex: 1, gap: space[2] }}>
+          <Skeleton width="64%" height={16} />
+          <Skeleton width="42%" height={12} />
+        </View>
+      </View>
+    ))}
+  </View>;
+}
+
+/** Elevated card shimmer for hero summary and live order first loads. */
+export function SkeletonCard() {
+  const { shadow } = useTheme();
+  const styles = useStyles();
+  const { c } = useCopy();
+  return <View accessible accessibilityRole="progressbar" accessibilityLabel={aloud(c.loadingState)} style={[styles.skeletonCard, shadow]}>
+    <Skeleton width="52%" height={22} />
+    <Skeleton width="38%" height={32} />
+    <Skeleton width="82%" height={14} />
+    <Skeleton width="60%" height={14} />
+  </View>;
+}
+
 /** A handover, trip, pickup or return code to show (not type): one digit per cell, always left to right. */
 export function CodeCells({ code, label, size = 'md', tone = 'muted' }: { code: string; label: string; size?: 'md' | 'lg'; tone?: 'muted' | 'clay' }) {
   const { palette } = useTheme();
@@ -298,4 +331,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   bannerAction: { minHeight: sizes.touchMin, justifyContent: 'center', paddingHorizontal: space[1] },
   safetyRow: { borderRadius: radius.md, alignItems: 'flex-start', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   moneyLine: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: space[2], paddingVertical: space[1] },
+  skeletonRow: { alignItems: 'center', gap: space[3], paddingBottom: space[3], borderBottomWidth: StyleSheet.hairlineWidth },
+  skeletonCard: { borderRadius: radius.lg, backgroundColor: palette.card, padding: space[4], gap: space[3] },
 }));

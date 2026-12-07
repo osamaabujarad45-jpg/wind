@@ -319,4 +319,16 @@ for (const [name, source] of [['wind-kit.tsx', kitSource], ['admin/support.tsx',
   assert.doesNotMatch(source, /borderRadius:\s*14\b|paddingHorizontal:\s*14\b|paddingVertical:\s*10\b/, `${name} avoids off-scale 14/10 radius and padding drift`);
 }
 
+// R2.2: SkeletonList & SkeletonCard expose progressbar loading semantics using Skeleton; core screens adopt SkeletonList/SkeletonCard, JourneyRail, Note, and underline Choices.
+const skeletonListSection = kitSource.slice(kitSource.indexOf('export function SkeletonList'), kitSource.indexOf('export function SkeletonCard'));
+const skeletonCardSection = kitSource.slice(kitSource.indexOf('export function SkeletonCard'), kitSource.indexOf('export function CodeCells'));
+assert.ok(skeletonListSection.includes("'progressbar'") && skeletonListSection.includes('c.loadingState') && skeletonListSection.includes('<Skeleton') && skeletonListSection.includes('decorative'), 'SkeletonList announces loading as progressbar (with decorative opt-out when paired) and renders Skeleton rows');
+assert.ok(skeletonCardSection.includes('accessibilityRole="progressbar"') && skeletonCardSection.includes('c.loadingState') && skeletonCardSection.includes('<Skeleton'), 'SkeletonCard announces loading as progressbar and renders Skeleton blocks');
+assert.ok(orderScreenSource.includes('<JourneyRail') && orderScreenSource.includes('<Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note>') && orderScreenSource.includes('<SkeletonCard'), 'order/[id].tsx adopts JourneyRail, Note for safetyPaused, and SkeletonCard');
+const shopListSource = fs.readFileSync(path.join(srcDir, 'app/shop/index.tsx'), 'utf8');
+assert.ok(shopListSource.includes('<Choices tabs="underline"') && shopListSource.includes('<SkeletonList'), 'shop/index.tsx adopts underline Choices tabs and SkeletonList');
+const customerOrdersSource = fs.readFileSync(path.join(srcDir, 'app/(customer)/orders.tsx'), 'utf8');
+const customerHomeSource = fs.readFileSync(path.join(srcDir, 'app/(customer)/index.tsx'), 'utf8');
+assert.ok(customerOrdersSource.includes('<SkeletonList') && customerHomeSource.includes('<SkeletonList') && earningsSource.includes('<SkeletonList'), 'customer orders, customer home, and driver earnings render SkeletonList');
+
 console.log('design rtl and motion ok');
