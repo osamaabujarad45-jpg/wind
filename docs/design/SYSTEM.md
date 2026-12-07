@@ -4,7 +4,7 @@ One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) o
 
 - Machine-readable tokens: [`design/tokens.json`](../../design/tokens.json) (generated from `src/theme.ts` by `node scripts/export-design-tokens.mjs`; `tests/design-tokens.test.mjs` fails if it drifts).
 - Visual boards: Design canvas "Wind Design System 4 (canonical)" on claude.ai (artifact `AGVVwx6eJTXJJRV7hwrL8R`, private to the owner account). Older boards: design system `RStqwTQ9eqkKgo5k5i7Y6u`, canvas `WnPQQhPMucVDXmipsSCuhJ`.
-- Brand is **evolved, not replaced**: forest `#12342A`, lime `#D3F27A`, clay `#CB6845`, warm paper, Readex Pro. The "Wind 4" rebrand (limestone/ink/clay) is parked on `backup/wind-brand-4-20261203`.
+- Brand is **Wind 4** ("The road between us" / الطريق بيننا — owner decision, 7 December 2026): limestone `#F5EFE5`, warm ink `#1A1612`, clay `#E05A2B`, night ember `#FF9466`, Safety Sky `#2A5FBF`, the clay-ring waw mark, one-screen Dusk Welcome, and Readex Pro ([`brand-4/README.md`](brand-4/README.md)).
 
 ## 1. Quick start for an agent
 
@@ -28,14 +28,14 @@ Source: `src/theme.ts` (`colors` v2 roles, `palettes` v1 keys screens use, `line
 
 | Role | Day | Use |
 | --- | --- | --- |
-| ground / surface | `#F3F2EC` / `#FFFFFF` | page / cards, sheets |
-| ink / inkSecondary / inkFaint | `#0E1F19` / `#56635C` / `#606B65` | text (all AA on ground and surface) |
-| action | forest `#12342A` fill, white `#FFFFFF` label, lime `#D3F27A` for a trailing figure | the one primary button |
-| clay | `#CB6845` | logo pin and destination marker only; too light for text (`clayInk` for text) |
-| lines | Ride `#2F5E8C`, Send `#2F6F54`, Shop `#8A3D6A` | service glyphs only, never state or action |
-| states | wait grey, live forest/lime, attention ochre, problem red, done grey | badges, dots, ETA figure |
+| ground / surface | `#F5EFE5` / `#FFFFFF` | limestone page / cards, sheets |
+| ink / inkSecondary / inkFaint | `#1A1612` / `#5E554B` / `#675E53` | text (all AA on ground, surface and muted) |
+| action | warm ink `#1A1612` fill, white `#FFFFFF` label, ember `#FF9C6B` on ink (Night: ember `#FF9466` fill, ink label) | the one primary button |
+| clay / clayInk | `#E05A2B` / `#B0431D` | clay for logo head and destination marker only; `clayInk` for clay text |
+| lines & safety | Ride & Safety Sky `#2A5FBF`, Send `#436B2A`, Shop `#8B3A62` | service glyphs and Safety Sky trust moments (`SafetyRow`, verified, share trip, help) |
+| states | wait warm grey, live ink/ember (Night ember/ink), attention ochre `#82570A`, problem red `#B3261E`, done warm grey | badges, dots, ETA figure |
 
-Rules: service hues only on service glyphs; clay only on logo pin and destination; amber waits on a person; solid red is a real problem; lime only on forest. Contrast is computed for every key pair in `design/tokens.json` (`contrast`) and enforced by `tests/design-theme.test.mjs` and `tests/design-tokens.test.mjs`.
+Rules: service hues only on service glyphs; Safety Sky (`blue`/`bluePale`) reserved for Ride and high-trust safety moments; clay only on logo head and destination; amber waits on a person; solid red is a real problem; ember only on ink (Day) or as the Night action. Contrast is computed for every key pair in `design/tokens.json` (`contrast`) and enforced by `tests/design-theme.test.mjs` and `tests/design-tokens.test.mjs`.
 
 ## 4. Type
 
@@ -86,7 +86,8 @@ Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; not
 | --- | --- |
 | 2026-11-27 | Skill rules override the older design system on words and boxes (`DIRECTION-2026-11-27.md`). |
 | 2026-12-03 | Design system 3: map contract, kit, SCREENS for every mode (`system-2026-12/`). |
-| 2026-12-06 | Canonical entry + `design/tokens.json` + cross-agent entry files. Brand evolves (no Wind 4 switch). Day olive darkened `#34765A`→`#2F6F54` (olive text on muted failed 4.5:1); sheet grip uses `field` (was `dash`, 1.9:1). Every screen is in scope; one PR per slice. |
+| 2026-12-06 | Canonical entry + `design/tokens.json` + cross-agent entry files. Day olive darkened; sheet grip uses `field`. Every screen is in scope; one PR per slice. |
+| 2026-12-07 | Owner approved adopting **Wind 4** brand (`brand-4/`): limestone `#F5EFE5`, warm ink `#1A1612`, clay `#E05A2B`, night ember `#FF9466`, Safety Sky `#2A5FBF`, clay-ring waw mark, and one-screen Dusk Welcome, keeping post-Dec-3 focus rings, map ground parity, and safety contracts intact. |
 
 ## 12. Known gaps (tracked in [`AUDIT-2026-12-06.md`](AUDIT-2026-12-06.md))
 

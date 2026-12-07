@@ -16,9 +16,9 @@ const compile = rel => ts.transpileModule(read(rel), {
 test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-area vars and touch polish', () => {
   const html = read('../public/index.html');
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"\s*\/>/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F3F2EC"\s*\/>/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0D1915"\s*\/>/);
-  assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon\.png\?v=mark2"\s*\/>/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5EFE5"\s*\/>/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#12100D"\s*\/>/);
+  assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon\.png\?v=mark4b"\s*\/>/);
   assert.match(html, /--sat:\s*env\(safe-area-inset-top,\s*0px\)/);
   assert.match(html, /--sab:\s*env\(safe-area-inset-bottom,\s*0px\)/);
   assert.match(html, /--sal:\s*env\(safe-area-inset-left,\s*0px\)/);
@@ -31,9 +31,9 @@ test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-ar
 test('public/install.html and install.css provide bilingual AR+EN iPhone Safari and iOS 16.4+ Web Push guidance', () => {
   const html = read('../public/install.html');
   const css = read('../public/install.css');
-  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=pilot1204a">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F3F2EC">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0D1915">/);
+  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=wind4a">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5EFE5">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#12100D">/);
   const iphoneSection = html.slice(html.indexOf('<section id="iphone"'), html.indexOf('</section>', html.indexOf('<section id="iphone"')));
   assert.match(iphoneSection, /id="ios-push-guide"/);
   assert.match(iphoneSection, /iOS 16\.4/);
@@ -43,7 +43,7 @@ test('public/install.html and install.css provide bilingual AR+EN iPhone Safari 
   assert.match(css, /min-height:\s*100dvh;/);
   assert.match(css, /overscroll-behavior-y:\s*none;/);
   assert.match(css, /@media\s*\(prefers-color-scheme:\s*dark\)/);
-  assert.match(css, /--paper:#0D1915/);
+  assert.match(css, /--paper:#12100D/);
 });
 
 test('public/sw.js caches only immutable static assets, bypasses API/HTML/manifest/sw.js, and cleans old caches on activate', async () => {

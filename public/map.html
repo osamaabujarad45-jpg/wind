@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Jp4jnfWeYkdv2fotCVNbZp6crCCayFbm5SygpAZYq6U='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-3ZgVpUrbUaHzJeySrCR+MnL1SXF7hdmW1LU+HtUSCss='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-gl.css">
 
@@ -19,7 +19,7 @@
      Fetched only by a labelled route. */
   @font-face { font-family: "Readex Pro"; font-weight: 600; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2") format("woff2"); }
   :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; --pin-top: 0px; --pin-bottom: 0px; --pin-left: 0px; --pin-right: 0px; }
-  html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #EEECE3; touch-action: none; overscroll-behavior: contain; user-select: none; }
+  html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #F1EADD; touch-action: none; overscroll-behavior: contain; user-select: none; }
   #map canvas { cursor: grab; }
   #map canvas:active { cursor: grabbing; }
   /* The pin's point sits at the centre of the map's padding (--pin-*, set with the padding itself), so it moves only when the map does. */
@@ -39,32 +39,32 @@
   .maplibregl-ctrl-bottom-left { left: var(--inset-left); }
   .stop { position: relative; }
   .stop-label { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); box-sizing: border-box; max-width: var(--stop-chip-width, 170px); display: flex; align-items: center; gap: 6px; white-space: nowrap;
-    background: #fff; color: #12342A; font: 600 12px/1.75 "Readex Pro", system-ui, sans-serif; padding: 3px 10px; border-radius: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.22); pointer-events: none; }
+    background: #fff; color: #1A1612; font: 600 12px/1.75 "Readex Pro", system-ui, sans-serif; padding: 3px 10px; border-radius: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.22); pointer-events: none; }
   .stop-label[hidden] { display: none; }
   .stop-label span { overflow: hidden; text-overflow: ellipsis; }
   #map.narrow-route .stop-label.other-stop { display: none; }
   #map.narrow-route .stop-label b { box-sizing: border-box; max-width: 100%; white-space: normal; text-align: center; }
   #map.narrow-route .stop-label b + span { min-width: 0; }
   #map.narrow-route .stop-label span.too-short { visibility: hidden; }
-  .stop-label b { flex: none; background: #12342A; color: #fff; border-radius: 9px; padding: 0 7px; font-weight: 600; }
-  /* Night (design system v2): surface, ink and the lime accent from the Night tokens */
-  .night #recenter { background: #121F1A; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
-  .night .stop-label { background: #121F1A; color: #EEF1EA; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
-  .night .stop-label b { background: #D3F27A; color: #0E1F19; }
+  .stop-label b { flex: none; background: #1A1612; color: #fff; border-radius: 9px; padding: 0 7px; font-weight: 600; }
+  /* Night (Wind 4): surface, ink and the ember accent from the Night tokens */
+  .night #recenter { background: #1C1814; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  .night .stop-label { background: #1C1814; color: #F3ECE1; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
+  .night .stop-label b { background: #FF9466; color: #1A1612; }
   /* 3D/2D: a compact control in the end corner under the top chrome, never in pin mode (pin mode hides it) */
   #tilt { position: absolute; top: calc(var(--inset-top) + 12px); right: calc(var(--inset-right) + 10px); min-width: 44px; height: 44px; border-radius: 22px; border: 0; padding: 0 10px;
-    background: #fff; color: #12342A; font: 600 13px/1.7 "Readex Pro", system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+    background: #fff; color: #1A1612; font: 600 13px/1.7 "Readex Pro", system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
   #tilt[hidden] { display: none; }
-  .night #tilt { background: #121F1A; color: #EEF1EA; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
-  #recenter:focus-visible, #tilt:focus-visible { outline: 2px solid #1D5FA8; outline-offset: 2px; }
-  .night #recenter:focus-visible, .night #tilt:focus-visible { outline-color: #8EC1FF; }
+  .night #tilt { background: #1C1814; color: #F3ECE1; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  #recenter:focus-visible, #tilt:focus-visible { outline: 2px solid #2A5FBF; outline-offset: 2px; }
+  .night #recenter:focus-visible, .night #tilt:focus-visible { outline-color: #93B6F2; }
   @media (prefers-reduced-motion: reduce) { html.pin-snap #pin, #pin, #pin-base { transition: none; } }
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div id="pin-base" hidden></div>
-<div id="pin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#CB6845" stroke="#fff" stroke-width="1" d="M12 1.5c-4.1 0-7.5 3.2-7.5 7.3 0 5.5 7.5 13.7 7.5 13.7s7.5-8.2 7.5-13.7c0-4.1-3.4-7.3-7.5-7.3zm0 10a2.8 2.8 0 1 1 0-5.6 2.8 2.8 0 0 1 0 5.6z"/></svg></div>
+<div id="pin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#E05A2B" stroke="#fff" stroke-width="1" d="M12 1.5c-4.1 0-7.5 3.2-7.5 7.3 0 5.5 7.5 13.7 7.5 13.7s7.5-8.2 7.5-13.7c0-4.1-3.4-7.3-7.5-7.3zm0 10a2.8 2.8 0 1 1 0-5.6 2.8 2.8 0 0 1 0 5.6z"/></svg></div>
 <button id="recenter" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
 <button id="tilt" type="button" hidden>3D</button>
 <script type="module">
@@ -74,7 +74,7 @@ let config;
 try { config = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { send({ type: 'failed' }); throw new Error('bad config'); }
 if (!config || typeof config !== 'object') { send({ type: 'failed' }); throw new Error('bad config'); }
 document.documentElement.lang = config.language === 'ar' ? 'ar' : 'en';
-const defaultColors = { forest: '#12342A', olive: '#34765A', clay: '#CB6845', blue: '#2F5E8C' }; // palette from src/ui.tsx
+const defaultColors = { forest: '#1A1612', olive: '#436B2A', clay: '#E05A2B', blue: '#2A5FBF' }; // palette from src/ui.tsx (Wind 4)
 // The public page can be opened with an arbitrary URL fragment. These values
 // reach SVG markup and CSS, so accept only the app's six-digit hex colors.
 const incomingColors = config.colors && typeof config.colors === 'object' && !Array.isArray(config.colors) ? config.colors : {};
@@ -83,8 +83,8 @@ const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback])
 const NIGHT = config.theme === 'night';
 // Both palettes stay loaded: the app switches Day and Night on a live map (window.wind({ theme })) without reloading it.
 const THEMES = {
-  night: { land: '#0F1B17', block: '#16241F', blockLine: '#0A1411', resid: '#132019', park: '#13261D', water: '#0B1C24', road: '#24352F', major: '#34463F', casing: '#0A1411', label: '#9AA8A1', route: '#D3F27A', routeCasing: '#0C1713', approach: '#8DB8E6', ring: '#EEF1EA', control: '#D3F27A', building: '#1A2C25', buildingOpacity: 0.68 },
-  day: { land: '#EEECE3', block: '#E3E0D4', blockLine: '#D6D3C6', resid: '#E8E6DC', park: '#DDE8D2', water: '#CBDBE4', road: '#FFFFFF', major: '#FBF3D9', casing: '#D6D3C6', label: '#56635C', route: C.forest, routeCasing: '#FFFFFF', approach: C.blue, ring: C.forest, control: C.blue, building: '#DFDACD', buildingOpacity: 0.72 },
+  night: { land: '#15120E', block: '#1D1914', blockLine: '#0E0C09', resid: '#191510', park: '#182013', water: '#0F1A22', road: '#2C2620', major: '#3D342A', casing: '#0E0C09', label: '#A99D8C', route: '#FF9466', routeCasing: '#12100D', approach: '#93B6F2', ring: '#F3ECE1', control: '#FF9466', building: '#231E18', buildingOpacity: 0.68 },
+  day: { land: '#F1EADD', block: '#E7DECF', blockLine: '#D9CFBE', resid: '#EDE5D7', park: '#DFE6CF', water: '#C9DBE6', road: '#FFFFFF', major: '#FCEFD3', casing: '#D9CFBE', label: '#5E554B', route: C.forest, routeCasing: '#FFFFFF', approach: C.blue, ring: C.forest, control: C.blue, building: '#E7DECF', buildingOpacity: 0.72 },
 };
 let night = NIGHT;
 const M = { ...THEMES[night ? 'night' : 'day'] };
@@ -368,7 +368,7 @@ function stopMarker(color, square) {
 }
 function noEntry() { // closed checkpoint
   const el = document.createElement('div');
-  el.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="#A3392A" stroke="#fff" stroke-width="2"/><rect x="5.5" y="9.5" width="11" height="3" rx="1" fill="#fff"/></svg>';
+  el.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="#B3261E" stroke="#fff" stroke-width="2"/><rect x="5.5" y="9.5" width="11" height="3" rx="1" fill="#fff"/></svg>';
   el.style.cssText = 'width:22px;height:22px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))';
   return el;
 }
@@ -395,7 +395,7 @@ function drawPin() {
   const kind = state.pinKind === 'pickup' ? 'pickup' : 'dropoff';
   pinEl.dataset.pinKind = kind;
   pinEl.innerHTML = kind === 'pickup'
-    ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16.5V22.5" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M12 16.5V22.5" stroke="${M.ring}" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="9.5" r="7.5" fill="#fff"/><circle cx="12" cy="9.5" r="6" fill="${night ? '#121F1A' : '#fff'}" stroke="${M.ring}" stroke-width="3.2"/></svg>`
+    ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16.5V22.5" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M12 16.5V22.5" stroke="${M.ring}" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="9.5" r="7.5" fill="#fff"/><circle cx="12" cy="9.5" r="6" fill="${night ? '#1C1814' : '#fff'}" stroke="${M.ring}" stroke-width="3.2"/></svg>`
     : `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="${C.clay}" stroke="#fff" stroke-width="1" d="M12 1.5c-4.1 0-7.5 3.2-7.5 7.3 0 5.5 7.5 13.7 7.5 13.7s7.5-8.2 7.5-13.7c0-4.1-3.4-7.3-7.5-7.3zm0 10a2.8 2.8 0 1 1 0-5.6 2.8 2.8 0 0 1 0 5.6z"/></svg>`;
 }
 drawPin();

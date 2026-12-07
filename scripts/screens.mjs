@@ -283,7 +283,7 @@ await new Promise(resolve => web.listen(WEB_PORT, resolve));
 // theme: 'night' captures the Night theme (design system v2); every other shot pins Day, so a run after sunset still matches.
 const screens = [
   { id: 'intro', group: 'Launch', name: 'Branded launch frame', route: '/', file: 'src/intro.tsx', role: 'customer', holdSession: true },
-  { id: 'welcome', group: 'Launch', name: 'Welcome', route: '/', file: 'src/welcome-carousel.tsx', role: null, fresh: true },
+  { id: 'welcome', group: 'Launch', name: 'Welcome', route: '/', file: 'src/app/welcome.tsx', role: null, fresh: true },
   { id: 'tour', group: 'Launch', name: 'App tour (from Help)', route: '/tour', file: 'src/welcome-carousel.tsx', role: 'customer' },
   { id: 'sign-in', group: 'Launch', name: 'Sign in', route: '/auth', file: 'src/app/auth.tsx', role: null },
   { id: 'sign-up', group: 'Launch', name: 'Create account (driver)', route: '/auth', file: 'src/app/auth.tsx', role: null, clicks: ['signUp', 'driver'] },
@@ -578,11 +578,11 @@ for (const language of ['ar', 'en']) {
       console.log(`Shop checkout passed a browser restart in ${language}`);
     }
     if (screen.theme === 'night') {
-      // A Night shot is evidence only if the app drew Night: the Night ground (palettes.night.paper #0C1713) is painted and the Day
-      // paper (#F3F2EC) and Day card (#FFFFFF) are nowhere on the page.
+      // A Night shot is evidence only if the app drew Night: the Night ground (palettes.night.paper #12100D) is painted and the Day
+      // paper (#F5EFE5) and Day card (#FFFFFF) are nowhere on the page.
       const grounds = new Set(await page.evaluate(() => [...document.querySelectorAll('div')].map(el => getComputedStyle(el).backgroundColor)));
-      assert.ok(grounds.has('rgb(12, 23, 19)'), `${screen.id} ${language}: no Night ground on a Night shot`);
-      for (const day of ['rgb(243, 242, 236)', 'rgb(255, 255, 255)']) assert.ok(!grounds.has(day), `${screen.id} ${language}: a Day surface (${day}) on a Night shot`);
+      assert.ok(grounds.has('rgb(18, 16, 13)'), `${screen.id} ${language}: no Night ground on a Night shot`);
+      for (const day of ['rgb(245, 239, 229)', 'rgb(255, 255, 255)']) assert.ok(!grounds.has(day), `${screen.id} ${language}: a Day surface (${day}) on a Night shot`);
     }
     if (screen.id === 'admin-desktop') {
       // the tabs are a rail on the reading-start side, not a bottom bar

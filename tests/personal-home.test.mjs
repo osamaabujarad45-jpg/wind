@@ -30,7 +30,7 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
       useCallback: f => f,
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView' }, StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: {} },
+    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', Image: 'Image' }, StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: {} },
       PanResponder: { create: config => ({ panHandlers: {}, config }) }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: () => {} },
     'react-native-safe-area-context': passthrough,
@@ -220,35 +220,23 @@ test('Orders hides unavailable filters and keeps orders from disabled services r
   assert.deepEqual(visibleOrderIds(active), [3]);
 });
 
-test('Welcome is the tour: it shows the enabled lines, Get started or Skip completes onboarding', async () => {
+test('Welcome (Wind 4) is one screen: the line, one sentence, the three lines, and Let\'s go completes onboarding immediately', async () => {
   const h = harness({ enabled: ['parcel'] });
-  const text = tree => nodes(tree).map(n => n.props.children).filter(child => typeof child === 'string');
-  const button = (tree, title) => nodes(tree).find(n => n.type === 'Button' && n.props.title === title);
-  let tree = await h.render('welcome', { deep: true });
-  assert.equal(tree.type, 'SafeAreaView', 'the route renders the tour');
-  assert.ok(!nodes(tree).some(n => n.type === 'Card'), 'no card: the scene and the words stand on the ground');
+  const tree = await h.render('welcome');
+  assert.equal(nodes(tree).filter(n => n.type === 'Card').length, 0, 'no card: the sheet is the screen');
   assert.ok(!nodes(tree).some(n => n.props.accessibilityRole === 'radio'));
+  // The hero illustration is decoration: screen readers skip it.
+  assert.ok(nodes(tree).some(n => n.type === 'Image' && n.props.accessible === false && n.props.importantForAccessibility === 'no'));
   // The switch is named in the language it switches to, and tagged with that language.
   const language = nodes(tree).find(n => n.props.accessibilityLabel === 'اللغة: العربية' && n.props.accessibilityLanguage === 'ar');
+  assert.ok(language);
   language.props.onPress();
   assert.deepEqual(h.languages, ['ar']);
-  // Only Send is enabled: no Ride or Shop slide (SRS ONE-13); cash and the live map always close the tour.
-  assert.ok(text(tree).includes('Inter-city parcels'));
-  assert.ok(!text(tree).includes('West Bank rides') && !text(tree).includes('Local shop delivery'));
-  assert.ok(nodes(tree).some(n => n.props.accessibilityLabel === 'Slide 1 of 2'));
-  assert.equal(button(tree, 'Get started'), undefined, 'the finish button waits for the last slide');
-  button(tree, 'Next').props.onPress();
-  tree = await h.render('welcome', { deep: true });
-  assert.ok(text(tree).includes('Pay cash, track live'));
-  assert.ok(nodes(tree).some(n => n.props.accessibilityLabel === 'Slide 2 of 2'));
-  assert.ok(!nodes(tree).some(n => n.props.accessibilityLabel === 'Skip'), 'Skip leaves on the last slide');
-  assert.ok(nodes(tree).some(n => n.type === 'InstallLink'), 'the install link stays on the first launch, at the end');
-  button(tree, 'Get started').props.onPress();
+  assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children === 'The road between us'));
+  assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children.startsWith('Rides, parcels and shops')));
+  assert.ok(nodes(tree).some(n => n.type === 'InstallLink'), 'the install link stays on the first launch');
+  nodes(tree).find(n => n.type === 'Button' && n.props.title === "Let's go").props.onPress();
   assert.equal(h.continued, 1);
-
-  const skipper = harness({ enabled: ['parcel'] });
-  nodes(await skipper.render('welcome', { deep: true })).find(n => n.props.accessibilityLabel === 'Skip').props.onPress();
-  assert.equal(skipper.continued, 1, 'Skip on the first slide completes onboarding at once');
 });
 
 test('Nearby places explains its loading, empty and failed states', () => {

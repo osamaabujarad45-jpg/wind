@@ -246,7 +246,7 @@ test('tour and guide strings are short, unpunctuated and never count as explanat
     else if (/Body$/.test(key)) assert.ok(words(text) >= 4 && words(text) <= 7, `${language}.${key}: four to seven words`);
     else assert.ok(words(text) <= 7, `${language}.${key}: seven words at most`);
   }
-  for (const gone of ['welcomeTitle', 'welcomeBody', 'ob1Body', 'ob2Body', 'ob3Body']) assert.equal(copy.en[gone], undefined, `${gone} is retired`);
+  for (const gone of ['ob1Body', 'ob2Body', 'ob3Body']) assert.equal(copy.en[gone], undefined, `${gone} is retired`);
 });
 
 // ---------- the guides ----------
@@ -365,9 +365,9 @@ test('guide screens: the pin pill leaves on the first drag, the captain line has
 });
 
 test('float shadow and sheet depth tokens, in Day and Night, reach every screen through useTheme()', () => {
-  assert.match(shadows.day.float, /rgba\(14,31,25,/);
+  assert.match(shadows.day.float, /rgba\(26,22,18,/);
   assert.ok(shadows.night.float.includes(colors.night.line), 'Night floats with the line edge, as cards do');
-  assert.equal(sheetDepth.dim, 'rgba(14,31,25,0.18)');
+  assert.equal(sheetDepth.dim, 'rgba(26,22,18,0.18)');
   assert.equal(sheetDepth.rim.night, colors.night.line);
   const context = read('../src/theme-context.tsx');
   assert.match(context, /floatShadow: ViewStyle;/);
@@ -377,7 +377,7 @@ test('float shadow and sheet depth tokens, in Day and Night, reach every screen 
 
 test('the routes: Welcome finishes onboarding, /tour goes back, and Help links the tour for everyone', () => {
   const welcome = read('../src/app/welcome.tsx');
-  assert.match(welcome, /<WelcomeCarousel mode="onboarding" onDone=\{finishOnboarding\} \/>/);
+  assert.match(welcome, /onPress=\{finishOnboarding\}/);
   const tourRoute = read('../src/app/tour.tsx');
   assert.match(tourRoute, /<WelcomeCarousel mode="replay" onDone=\{leave\} \/>/);
   assert.match(tourRoute, /router\.canGoBack\(\)\) router\.back\(\)/);
