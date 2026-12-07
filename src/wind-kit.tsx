@@ -124,7 +124,7 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
 
 /** The other person on a job: optional title, name, verified badge, rating, plate (LTR) and vehicle, with message and call. */
 export function PersonRow({ title, name, initial, detail, plate, approved, approvedLabel, onMessage, onCall, messageLabel, callLabel }: {
-  title?: string; name: string; initial: string; detail?: string; plate?: string; approved?: boolean; approvedLabel?: string; onMessage?: () => void; onCall?: () => void; messageLabel: string; callLabel: string;
+  title?: string; name: string; initial: string; detail?: string; plate?: string; approved?: boolean; approvedLabel?: string; onMessage?: () => void; onCall?: () => void; messageLabel?: string; callLabel?: string;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();

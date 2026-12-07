@@ -6,8 +6,10 @@ import { statusText } from '../../copy';
 import { activeStatuses, city, ltr, orderCode, runSheet, type Order } from '../../model';
 import { MoreOrders, ServiceIcon, tripTitle, useFormat, useOrders } from '../../parts';
 import { BoundedFooter, Button, ErrorText, fill, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { useSession } from '../../session';
+import { SkeletonList } from '../../wind-kit';
 
 export default function Trips() {
   const styles = useStyles();
@@ -22,7 +24,7 @@ export default function Trips() {
   return <Screen onRefresh={reload} footer={footer && <BoundedFooter>{footer}</BoundedFooter>}>
     <Header title={c.trips} />
     <ErrorText>{error && err(error)}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0
+    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0
       ? <View style={styles.heading}><Txt variant="h1" header>{c.noTrips}</Txt><Txt>{c.noTripsDesc}</Txt></View>
       : <>
         {next && <View style={styles.heading}><CaptainNextStop orders={active} /></View>}
@@ -60,12 +62,12 @@ function TripRow({ order, status = true }: { order: Order; status?: boolean }) {
   const code = ltr(orderCode(order.id));
   return <Press onPress={() => router.push(`/order/${order.id}`)} style={styles.row}
     accessibilityLabel={[code, service, route, money(fare), state, stamp].join(', ')}>
-    <Row gap={12} style={{ alignItems: 'flex-start' }}>
+    <Row gap={space[3]} style={{ alignItems: 'flex-start' }}>
       <ServiceIcon service={order.service} size={28} />
       <View style={{ flex: 1 }}>
         <Txt variant="title">{route}</Txt>
         <Txt variant="caption">{service}</Txt>
-        <Row gap={8} style={{ flexWrap: 'wrap' }}>
+        <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>
           <Txt variant="micro">{stamp}</Txt>
           <Txt variant="micro">{code}</Txt>
         </Row>
@@ -81,9 +83,9 @@ function TripRow({ order, status = true }: { order: Order; status?: boolean }) {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  heading: { gap: 8, paddingVertical: 16 },
-  section: { marginTop: 12, marginBottom: 8 },
-  row: { borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 10, minHeight: 44 },
+  heading: { gap: space[2], paddingVertical: space[4] },
+  section: { marginTop: space[3], marginBottom: space[2] },
+  row: { borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: space[3], minHeight: sizes.touchMin },
   dot: { height: 6, width: 6, borderRadius: 3, marginTop: 10 },
   money: { fontVariant: ['tabular-nums'], flexShrink: 1 },
 }));

@@ -366,4 +366,25 @@ assert.doesNotMatch(receiptSource, /borderRadius:\s*22\b|paddingVertical:\s*9\b/
 assert.ok(supportSource.includes('<SkeletonList rows={3} />'), 'support.tsx renders SkeletonList while loading');
 assert.ok(cartSource.includes('<Note icon="information-circle-outline" tone="attention">'), 'shop/cart.tsx uses kit Note for reorder changes');
 
+// R5.1: Guest Live Tracking, Captain Trips, and Merchant Inbox adopt Wind 4 kit components, tabular figures, touchMin, and spacing/radius tokens.
+const trackSource = fs.readFileSync(path.join(srcDir, 'app/track/[token].tsx'), 'utf8');
+assert.ok(
+  trackSource.includes('<SkeletonCard /><SkeletonList rows={2} decorative />') &&
+  trackSource.includes('<Banner icon="cloud-offline-outline" tone="attention"') &&
+  trackSource.includes('<PersonRow') &&
+  trackSource.includes('radius.lg') &&
+  trackSource.includes('space[3]'),
+  'track/[token].tsx adopts SkeletonCard + decorative SkeletonList, Banner, PersonRow, and radius.lg / space tokens',
+);
+const tripsSource = fs.readFileSync(path.join(srcDir, 'app/driver/trips.tsx'), 'utf8');
+assert.ok(tripsSource.includes('<SkeletonList rows={4} />') && tripsSource.includes('minHeight: sizes.touchMin'), 'driver/trips.tsx renders SkeletonList and uses sizes.touchMin');
+assert.doesNotMatch(tripsSource, /paddingVertical:\s*10\b|minHeight:\s*44\b/, 'driver/trips.tsx avoids off-scale 10/44 drift');
+const merchantInboxSource = fs.readFileSync(path.join(srcDir, 'app/merchant/index.tsx'), 'utf8');
+assert.ok(
+  (merchantInboxSource.match(/<SkeletonList rows=\{4\} \/>/g)?.length ?? 0) === 2 &&
+  (merchantInboxSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 3 &&
+  merchantInboxSource.includes('space[3]'),
+  'merchant/index.tsx renders SkeletonList for both profile and inbox loads and uses tabular-nums + space tokens',
+);
+
 console.log('design rtl and motion ok');
