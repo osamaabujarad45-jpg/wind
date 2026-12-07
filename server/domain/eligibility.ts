@@ -1,7 +1,7 @@
 import { needStaff, staffActor } from './ops.ts';
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
-import { offerRange, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Vehicle } from '../../src/model.ts';
+import { offerRange, poolable, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Service, type Vehicle } from '../../src/model.ts';
 import { declaredScopeRow } from './resource-scope.ts';
 import { returnCustody } from './office.ts';
 
@@ -14,6 +14,7 @@ const states = ['draft','submitted','under_review','approved','changes_required'
 const classes = ['bicycle','motorcycle','car','van','truck'];
 const services = ['ride','parcel','freight'];
 export const approachMaxAgeMs = 300_000;
+const poolableOrder = (order: { service: string; shared?: unknown }) => poolable({ service: order.service as Service, shared: order.shared as boolean | number | null | undefined });
 export const eligibilityDefaults = Object.freeze({ version: 1, boundary: 'ST_Covers', coordinateOrder: 'longitude_latitude',
   dimensionPolicy: 'fixed_axes_no_stacking', reservationPolicy: 'all_accepted_pickups_until_finished', secondaryCountLimit: 200,
   insertionOptimization: false, identityScansCollected: false, legacyCapacityMeasured: false,
@@ -334,19 +335,22 @@ export class Eligibility {
     }
     const hasDeclaredTable=!!(await this.db.one("SELECT to_regclass('order_declared_scope') AS t"))?.t;
     const loads=await this.db.all(hasDeclaredTable
-      ? `SELECT r.*,o.service,q.items reserved_items,ds.length_mm declared_length_mm,ds.width_mm declared_width_mm,ds.height_mm declared_height_mm FROM capacity_reservations r JOIN orders o ON o.id=r.order_id
+      ? `SELECT r.*,o.service,o.shared,o.option,q.items reserved_items,ds.length_mm declared_length_mm,ds.width_mm declared_width_mm,ds.height_mm declared_height_mm FROM capacity_reservations r JOIN orders o ON o.id=r.order_id
       LEFT JOIN order_requirements q ON q.order_id=r.order_id LEFT JOIN order_declared_scope ds ON ds.order_id=r.order_id
       WHERE r.vehicle_id=? AND o.status IN ${active} AND o.driver_id=r.driver_id AND o.id<>?`
-      : `SELECT r.*,o.service,q.items reserved_items FROM capacity_reservations r JOIN orders o ON o.id=r.order_id
+      : `SELECT r.*,o.service,o.shared,o.option,q.items reserved_items FROM capacity_reservations r JOIN orders o ON o.id=r.order_id
       LEFT JOIN order_requirements q ON q.order_id=r.order_id
       WHERE r.vehicle_id=? AND o.status IN ${active} AND o.driver_id=r.driver_id AND o.id<>?`,v.id,orderId);
     const now=Date.now();
     if (loads.some(x=>x.planned_end<=now)) this.fail(409,'prior_run_overdue');
-    if (loads.some(x=>x.service!=='parcel') || (order.service!=='parcel' && loads.length)) this.fail(409,'shared_vehicle_busy');
+    const incomingPoolable=poolableOrder({service:String(order.service),shared:order.shared});
+    const hasNonPoolableLoad=loads.some(load=>!poolableOrder({service:String(load.service),shared:load.shared}));
+    if (loads.some(x=>Number(x.driver_id)!==driverId) || (loads.length>0 && (!incomingPoolable || hasNonPoolableLoad))) this.fail(409,'shared_vehicle_busy');
     if (loads.length>=200 || loads.reduce((s,x)=>s+x.pieces,eff.pieces)>Math.min(200,v.max_pieces)) this.fail(409,'piece_capacity_exceeded');
     if (loads.reduce((s,x)=>s+x.grams,eff.grams)>v.usable_grams || loads.reduce((s,x)=>s+x.cm3,eff.cm3)>v.usable_cm3) this.fail(409,'measured_capacity_exceeded');
+    const usedSeats=loads.reduce((sum,x)=>sum+(x.service==='ride' ? rideSeatDemand(x.option,Number(x.seats??0)) : Number(x.seats??0)),0);
     const seats = order.service === 'ride' ? rideSeatDemand(order.option, Number(eff.seats)) : Number(eff.seats);
-    if (seats > v.seats || (order.service === 'ride' && seats > seatsFor(v.class))) this.fail(409,'seats_unavailable');
+    if (usedSeats+seats > v.seats || (order.service === 'ride' && usedSeats+seats > seatsFor(v.class))) this.fail(409,'seats_unavailable');
     if (eff.equipment.some((x:string)=>!v.equipment.includes(x))) this.fail(409,'equipment_unavailable');
     // Deliberately conservative packing certificate: fixed axes, every piece occupies its own
     // longitudinal slice, full width/height. Summed volume or sorted dimensions is NOT packing proof.
@@ -384,7 +388,7 @@ export class Eligibility {
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET vehicle_id=excluded.vehicle_id,driver_id=excluded.driver_id,vehicle_revision=excluded.vehicle_revision,
         driver_revision=excluded.driver_revision,policy_revision=excluded.policy_revision,requirements_revision=excluded.requirements_revision,run_revision=excluded.run_revision,
         grams=excluded.grams,cm3=excluded.cm3,pieces=excluded.pieces,seats=excluded.seats,service=excluded.service,planned_end=excluded.planned_end,created_at=excluded.created_at,evidence_kind='new_acceptance'`,
-        orderId,v.id,driverId,v.revision,d.revision,policy.revision,eff.revision,run.revision+1,eff.grams,eff.cm3,eff.pieces,eff.seats,order.service,plannedEnd,Date.now());
+        orderId,v.id,driverId,v.revision,d.revision,policy.revision,eff.revision,run.revision+1,eff.grams,eff.cm3,eff.pieces,seats,order.service,plannedEnd,Date.now());
       await this.db.run('DELETE FROM capacity_stops WHERE order_id=?',orderId);
       for (const position of [0,1]) await this.db.run(`INSERT INTO capacity_stops(order_id,position,kind,not_before,not_after,service_seconds,grams_delta,cm3_delta,pieces_delta) VALUES(?,?,?,?,?,?,?,?,?)`,
         orderId,position,position?'dropoff':'pickup',position?pickup:eff.pickup_after,position?eff.dropoff_before:eff.pickup_before,eff.service_seconds,
