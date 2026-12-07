@@ -269,6 +269,8 @@ export type Order = {
   pickupArea?: string; dropoffArea?: string; pickupKm?: number | null; // job cards: the neighbourhoods, and how far the pickup is from the driver
   myOffer?: { price: number; createdAt: number } | null; // the viewing driver's pending offer
   offers?: Offer[]; // the customer's open offers, cheapest first
+  /** Uncapped promo/credit amount on a searching order when an earlier lower offer capped order.discount (O-Offers/O-PriceChanged/D-OfferRange). */
+  promoAmount?: number;
   /** Set on a customer's searching order after an assigned captain released it: any higher price needs a new yes (O-PriceChanged, 7 Dec 2026). */
   reassignedFrom?: { driverName: string; agreedPrice: number };
   customerRating?: number | null; // stars the driver gave the customer (driver and admin only)

@@ -27,12 +27,13 @@ export function CustomerOffersPanel({ order, now, busy, onAccept }: {
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
-  const sorted = sortOffersByCash(order.offers ?? [], order.discount);
+  const promoCap = order.promoAmount ?? order.discount;
+  const sorted = sortOffersByCash(order.offers ?? [], promoCap);
   if (!sorted.length) return null;
   return <View style={styles.stack}>
     <Txt variant="caption">{c.offersSortedCash}</Txt>
     {sorted.map((offer, index) => {
-      const cash = offerCustomerCash(offer.price, order.discount);
+      const cash = offerCustomerCash(offer.price, promoCap);
       const promo = offer.price - cash;
       const endsAt = offer.createdAt + OFFER_TTL_MS;
       const baseLine = order.recommendedPrice != null && offer.price === order.recommendedPrice
@@ -78,7 +79,8 @@ export function ReassignedHigherOfferCard({ order, offer, now, busy, onAccept, o
   const styles = useStyles();
   const { c, money } = useCopy();
   const prev = order.reassignedFrom!;
-  const cash = offerCustomerCash(offer.price, order.discount);
+  const promoCap = order.promoAmount ?? order.discount;
+  const cash = offerCustomerCash(offer.price, promoCap);
   const promo = offer.price - cash;
   const diff = offer.price - prev.agreedPrice;
   const endsAt = offer.createdAt + OFFER_TTL_MS;
@@ -121,7 +123,8 @@ export function CaptainOfferBreakdown({ order, proposed, priceOK, lo, hi, commis
   const shownPrice = priceOK ? proposed : (order.recommendedPrice ?? order.price);
   const { fee, earn } = captainEarningsBreakdown(shownPrice, commissionRate);
   const pct = Math.round(commissionRate * 100);
-  const customerCash = offerCustomerCash(shownPrice, order.discount);
+  const promoCap = order.promoAmount ?? order.discount;
+  const customerCash = offerCustomerCash(shownPrice, promoCap);
   const promo = shownPrice - customerCash;
   return <View style={styles.stack}>
     <Txt variant="caption">{fill(c.offerRangeRoute, { lo: money(lo), hi: money(hi) })}</Txt>

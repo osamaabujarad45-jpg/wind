@@ -448,7 +448,11 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     ...(viewer.role === 'driver' && (assigned || r.status === 'searching') && { customerStats: cards
       ? cards.customers.get(Number(r.customer_id)) ?? { rating: null, trips: 0 } : await customerStats(r.customer_id) }),
     ...(personal && r.status === 'searching' && r.recommended_price != null && { offers: (await offersFor(r.id)) }),
-    ...(personal && r.status === 'searching' && await (async () => {
+    ...((personal || viewer.role === 'driver') && r.status === 'searching' && r.recommended_price != null && r.discount != null && await (async () => {
+      const cap = await promoCapFor(Number(r.id), Number(r.discount));
+      return cap != null && cap > Number(r.discount) ? { promoAmount: cap } : {};
+    })()),
+    ...(personal && r.status === 'searching' && r.recommended_price != null && await (async () => {
       const rel = await one('SELECT u.name FROM order_releases x JOIN users u ON u.id = x.driver_id WHERE x.order_id = ? ORDER BY x.released_at DESC LIMIT 1', r.id);
       return rel ? { reassignedFrom: { driverName: String(rel.name), agreedPrice: Number(r.price) } } : {};
     })()),
@@ -3667,12 +3671,18 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
   return (await getOrder(Number(params[0]), user));
 });
 
+async function promoCapFor(orderId: number, current: number | null) {
+  if (current == null || current < 0) return null;
+  const redemption = (await one('SELECT p.amount FROM promo_redemptions pr JOIN promo_codes p ON p.id = pr.promo_id WHERE pr.order_id = ?', orderId));
+  if (redemption) return Number(redemption.amount);
+  if ((await one('SELECT referee_id FROM referrals WHERE order_id = ?', orderId))) return REFERRAL_REWARD;
+  return current;
+}
+
 async function restoredDiscount(orderId: number, price: number, current: number | null) {
   if (current == null || price < 2) return current;
-  const redemption = (await one('SELECT p.amount FROM promo_redemptions pr JOIN promo_codes p ON p.id = pr.promo_id WHERE pr.order_id = ?', orderId));
-  if (redemption) return Math.min(Number(redemption.amount), price - 1);
-  if ((await one('SELECT referee_id FROM referrals WHERE order_id = ?', orderId))) return Math.min(REFERRAL_REWARD, price - 1);
-  return current;
+  const cap = await promoCapFor(orderId, current);
+  return cap == null ? current : Math.min(cap, price - 1);
 }
 
 registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder });
@@ -4904,6 +4914,7 @@ const editUser: Handler = async ({ user, params, body }) => {
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
         (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
           job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, backPrice, backDiscount, now, now, o.id));
+        (await run('INSERT OR IGNORE INTO order_releases (order_id, driver_id, released_at) VALUES (?, ?, ?)', o.id, target.id, now));
         await rideLifecycle.clearAssignment(Number(o.id));
       }
       else if (o.service === 'ride') {

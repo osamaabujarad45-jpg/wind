@@ -426,7 +426,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
   const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
   const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
-    ? sortOffersByCash(order.offers, order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
+    ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
     : null;
   const acceptCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
     act(`offer${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/accept`, { expectedPrice: offer.price });
