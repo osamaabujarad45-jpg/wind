@@ -549,7 +549,7 @@ function BookForm() {
     : [smart.minutes, smart.minutes];
   const slowRoute = !!smart && (smart.slow.length > 0 || smart.closed.length > 0);
 
-  const price = pending?.payload.quotedPrice ?? smart?.price ?? quote(settings, { service, pickupCity, dropoffCity, option, loadingHelp, shared: sharedSeats, plus });
+  const price = pending?.payload.quotedPrice ?? smart?.price ?? quote(settings, { service, pickupCity, dropoffCity, pickupPoint, dropoffPoint, option, loadingHelp, shared: sharedSeats, plus });
   const reasons = smart && [smart.night && c.nightRate,
     ...smart.slow.map(name => fill(c.slowDelay, { name, m: SLOW_MINUTES })), ...smart.closed.map(name => fill(c.closedDelay, { name, m: CLOSED_MINUTES }))]
     .filter(Boolean).join(' · ');

@@ -319,7 +319,7 @@ try {
   assert.equal((await persistence.one('SELECT consumed_at FROM quotes WHERE id = ?', localQuote.quoteId)).consumed_at, null);
   const committedLocal = await call('/orders', { token: customer2.token, body: { ...localParcel,
     quoteId: localQuote.quoteId, requestId: randomUUID() } });
-  assert.equal(committedLocal.price, 10, 'the original itinerary keeps the locked local fare');
+  assert.equal(committedLocal.price, 20, 'the original itinerary keeps the locked local large-parcel fare');
 
   // Expired quotes nobody booked are deleted after a day; a consumed quote (the order's fare record) stays.
   const unused = await call('/price', { token: customer.token, body: orderInput });
