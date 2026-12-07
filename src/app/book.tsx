@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey } from '../customer-location';
 import { HERE_PICKUP_MS, pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
+import { city, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -17,6 +17,7 @@ import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../part
 import { SceneMap } from '../scene-map';
 import { OptionRow } from '../wind-kit';
 import { parcelCashTerms, ParcelPinNeededCard, ParcelPinOverlay, ParcelPriceSection, pinSupportDraft, routeSupportDraft, RouteUnavailableCard, type RouteUnavailableMode } from '../parcel-pricing-views';
+import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
 import { TripSearch, type TripField, type TripPlace } from '../trip-search';
@@ -117,7 +118,8 @@ function BookForm() {
   const [option, setOption] = useState(optionsFor(service)[0]);
   const [shared, setShared] = useState(false); // RIDE-13: seats in a car that may pick up other riders going the same way
   const pooling = !!me?.capabilities?.pooling;
-  const sharedSeats = service === 'ride' && shared && pooling;
+  const sharedCorridor = sharedRideAllowed(pickupCity, dropoffCity);
+  const sharedSeats = service === 'ride' && shared && pooling && sharedCorridor;
   const [priority, setPriority] = useState<ParcelPriority>('standard'); // A12: parcels only
   const [cashPayer, setCashPayer] = useState<CashPayer>('sender'); // B-ParcelPrice (7 Dec 2026): sender at pickup vs recipient at delivery
   // 12:00 Jerusalem, judged on the server's clock; the form re-judges it every 15 s.
@@ -767,6 +769,15 @@ function BookForm() {
     : quote(settings, { service: 'parcel', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: 'small', shared: false, plus });
   const parcelLargePrice = service === 'parcel' && option === 'large' && smart ? smart.price
     : quote(settings, { service: 'parcel', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: 'large', shared: false, plus });
+  const rideKm = smart?.km ?? preview?.km ?? null;
+  const ridePrivatePrice = service === 'ride' && !sharedSeats && smart ? smart.price
+    : rideKm != null ? smartPrice(settings, { service: 'ride', option, pickupCity, dropoffCity, pickupPoint, dropoffPoint,
+      km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: false })
+    : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option, shared: false, plus });
+  const rideSeatPrice = service === 'ride' && sharedSeats && Number(option) === 1 && smart ? smart.price
+    : rideKm != null ? smartPrice(settings, { service: 'ride', option: '1', pickupCity, dropoffCity, pickupPoint, dropoffPoint,
+      km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: true })
+    : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: '1', shared: true, plus });
   const pinOtherCity = pinFor === 'pickup' ? dropoffCity : pickupCity;
   const pinInSameTown = !!pinServed && pinServed === pinOtherCity;
   const pinParcelPrice = quote(settings, { service: 'parcel', pickupCity: pinFor === 'pickup' ? (pinServed ?? pickupCity) : pickupCity,
@@ -781,6 +792,7 @@ function BookForm() {
   const requestTitle = askCaptainOffline ? c.bookAndGoOffline
     : scheduledFor !== null ? c.scheduleRequest
     : service === 'parcel' && hasQuote ? fill(c.parcelRequestCash, { p: money(pay) })
+    : service === 'ride' && hasQuote ? fill(c.rideRequestCash, { p: money(pay) })
     : c.request;
   const reviewing = hasQuote && !missingField && !missingStop;
   const showFare = hasQuote && (!sheetOpen || reviewing) && !keyboardInset;
@@ -978,6 +990,12 @@ function BookForm() {
         smallPrice={parcelSmallPrice} largePrice={parcelLargePrice} payAmount={pay} plus={plus} offersAllowed={!!smart}
         cashPayer={cashPayer} recipientName={recipientName} disabled={locked}
         onSelectOption={next => { haptic.tap(); setOption(next); }} onSelectPayer={next => { haptic.tap(); setCashPayer(next); }} />}
+      {!routeUnavailableMode && !pending && service === 'ride' && routeChosen && <RideReviewSection
+        dropoffTitle={dropoffTitle || city(dropoffCity)[language]} km={rideKm} etaText={eta}
+        privatePrice={ridePrivatePrice} seatPrice={rideSeatPrice} quotedTotal={price} seats={Number(option) || 1}
+        shared={sharedSeats} sharedEligible={pooling && sharedCorridor} payAmount={pay} disabled={locked}
+        onSelectShared={next => { haptic.tap(); setShared(next); }}
+        onSeats={n => { haptic.tap(); setOption(String(n)); }} />}
       {!routeUnavailableMode && !pending && parcelNeedsPin && <ParcelPinNeededCard
         cityName={city(pickupCity)[language]} parcelPrice={settings.parcelPrice} disabled={locked}
         onAskWind={() => openPinSupport(pickupCity, !pickupPoint ? pickupNote : dropoffNote, null)} />}
@@ -1018,32 +1036,19 @@ function BookForm() {
       {wantsScope && !pending && <View style={styles.group} onLayout={e => { offsets.current.scope = e.nativeEvent.layout.y; }}>
         <FreightScopeForm draft={freight} onChange={setFreight} disabled={locked} invalid={scopeInvalid} />
       </View>}
-      {!pending && <View style={styles.section}>
+      {!pending && service !== 'ride' && <View style={styles.section}>
         <ListRow icon="options-outline" label={c.bookingOptions} expanded={optionsOpen} onPress={toggleBookingOptions} />
         {optionsOpen && <View style={styles.disclosure}>
-          {service === 'ride'
-            ? <>
-              {pooling && <>
-                <Txt variant="label" style={{ marginBottom: 6 }}>{c.rideKind}</Txt>
-                <Choices label={c.rideKind} items={[{ key: 'private', label: c.ridePrivate }, { key: 'shared', label: c.rideShared }]}
-                  value={shared ? 'shared' : 'private'} onChange={k => setShared(k === 'shared')} disabled={locked} />
-                {sharedSeats && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.rideSharedHint}</Txt>}
-              </>}
-              <Row style={{ justifyContent: 'space-between' }}>
-                <Txt variant="label">{sharedSeats ? c.seats : c.passengers}</Txt>
-                <Stepper label={sharedSeats ? c.seats : c.passengers} value={Number(option)} min={1} max={4} onChange={n => setOption(String(n))} disabled={locked} />
-              </Row>
-            </>
-            : <>
-              <Txt variant="label" style={{ marginBottom: 6 }}>{c.size}</Txt>
-              {service === 'freight' && canChangeSendSize && <Choices label={c.size} items={[{ key: 'parcel', label: c.parcel }, { key: 'freight', label: c.freight }]}
-                value={service} onChange={next => { if (next !== service) switchService(next); }} disabled={locked} />}
-              <Choices label={service === 'freight' && canChangeSendSize ? c.freight : c.size}
-                items={[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
-                  ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])]}
-                value={option} onChange={next => next === 'freight' ? switchService('freight') : setOption(next)} disabled={locked} />
-              {service === 'parcel' && !enabledServices.includes('freight') && <Txt variant="caption">{c.personalFreightUnavailable}</Txt>}
-            </>}
+          <>
+            <Txt variant="label" style={{ marginBottom: 6 }}>{c.size}</Txt>
+            {service === 'freight' && canChangeSendSize && <Choices label={c.size} items={[{ key: 'parcel', label: c.parcel }, { key: 'freight', label: c.freight }]}
+              value={service} onChange={next => { if (next !== service) switchService(next); }} disabled={locked} />}
+            <Choices label={service === 'freight' && canChangeSendSize ? c.freight : c.size}
+              items={[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
+                ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])]}
+              value={option} onChange={next => next === 'freight' ? switchService('freight') : setOption(next)} disabled={locked} />
+            {service === 'parcel' && !enabledServices.includes('freight') && <Txt variant="caption">{c.personalFreightUnavailable}</Txt>}
+          </>
           {service === 'parcel' && <>
             <Txt variant="label" style={{ marginVertical: 6 }}>{c.parcelPriority}</Txt>
             <Choices label={c.parcelPriority} disabled={locked}

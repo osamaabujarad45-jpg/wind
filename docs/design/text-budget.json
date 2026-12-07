@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16022,
+    "copyWords": 16140,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -111,8 +111,8 @@
       "reasons": 4
     },
     "src/app/book.tsx": {
-      "explanations": 42,
-      "words": 896,
+      "explanations": 40,
+      "words": 855,
       "reasons": 2
     },
     "src/app/driver/_layout.tsx": {
@@ -131,8 +131,8 @@
       "reasons": 0
     },
     "src/app/driver/index.tsx": {
-      "explanations": 26,
-      "words": 484,
+      "explanations": 25,
+      "words": 469,
       "reasons": 0
     },
     "src/app/driver/trips.tsx": {
@@ -178,7 +178,7 @@
     "src/app/order/[id].tsx": {
       "explanations": 93,
       "words": 2041,
-      "reasons": 16
+      "reasons": 15
     },
     "src/app/place-suggest.tsx": {
       "explanations": 0,
@@ -375,6 +375,11 @@
       "words": 148,
       "reasons": 2
     },
+    "src/parcel-pricing-views.tsx": {
+      "explanations": 9,
+      "words": 206,
+      "reasons": 0
+    },
     "src/parts.tsx": {
       "explanations": 15,
       "words": 275,
@@ -389,11 +394,6 @@
       "explanations": 9,
       "words": 181,
       "reasons": 3
-    },
-    "src/parcel-pricing-views.tsx": {
-      "explanations": 9,
-      "words": 206,
-      "reasons": 0
     },
     "src/pin-sheet.tsx": {
       "explanations": 9,
@@ -413,6 +413,11 @@
     "src/profile-switch.tsx": {
       "explanations": 0,
       "words": 0,
+      "reasons": 0
+    },
+    "src/ride-pricing-views.tsx": {
+      "explanations": 4,
+      "words": 118,
       "reasons": 0
     },
     "src/road.tsx": {

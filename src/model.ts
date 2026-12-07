@@ -554,6 +554,26 @@ export function collectCashSummary(order: Pick<Order, 'price' | 'discount' | 'co
   const pct = agreed > 0 ? Math.round((fee / agreed) * 100) : Math.round(commissionRate * 100);
   return { agreed, goods, serviceFee, promo, collect, fee, earn, pct };
 }
+/** Captain shared-ride job summary (D-SharedJob, 7 Dec 2026): booked/free seats, per-seat fare, Wind 15%, captain net, and per-seat offer range. */
+export function sharedRideSummary(
+  order: Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price'>,
+  carrying: readonly Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price' | 'pickupCity' | 'customerName' | 'pickupArea' | 'pickupNote' | 'pickupKm'>[],
+  vehicle: Vehicle | null | undefined,
+  commissionRate: number,
+) {
+  const activeRiders = carrying.filter(o => o.service === 'ride' && !!o.shared && o.id !== order.id);
+  const incomingSeats = seatsOf(order);
+  const totalSeats = vehicle === undefined ? 4 : seatsFor(vehicle);
+  const bookedSeats = activeRiders.reduce((n, o) => n + seatsOf(o), 0) + incomingSeats;
+  const freeSeatsAfter = Math.max(0, totalSeats - bookedSeats);
+  const perSeatPrice = Math.max(1, Math.round(order.price / Math.max(1, incomingSeats)));
+  const totalFare = activeRiders.reduce((sum, o) => sum + o.price, 0) + order.price;
+  const fee = commissionOn(totalFare, commissionRate);
+  const earn = Math.round((totalFare - fee) * 100) / 100;
+  const pct = totalFare > 0 ? Math.round((fee / totalFare) * 100) : Math.round(commissionRate * 100);
+  const seatOfferRange = offerRange(perSeatPrice, 1);
+  return { activeRiders, incomingSeats, totalSeats, bookedSeats, freeSeatsAfter, perSeatPrice, totalFare, fee, earn, pct, seatOfferRange };
+}
 /** Whole-shekel offer band (80%–125%, rounded inward). Shared rides round per seat, then multiply by seats. */
 export function offerRange(recommended: number, seats = 1): readonly [number, number] {
   const count = Number.isInteger(seats) && seats > 1 ? seats : 1;

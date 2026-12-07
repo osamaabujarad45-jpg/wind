@@ -1,0 +1,77 @@
+// Wind 4 Cash Pricing Group 4 (Rides): B-RideReview, D-JobsFix, D-SharedJob, R-ReceiptCash.
+import assert from 'node:assert/strict';
+import { copy } from '../src/copy.ts';
+import { defaultSettings, offerRange, sharedRideAllowed, sharedRideSummary, smartPrice } from '../src/model.ts';
+
+// 1. B-RideReview pricing math & Tulkarm <-> Nablus shared launch corridor (7 Dec 2026 handoff).
+const base = { service: 'ride', option: '1', pickupCity: 'tulkarm', dropoffCity: 'nablus', delayMinutes: 0, at: Date.UTC(2026, 11, 7, 10, 0) };
+assert.equal(smartPrice(defaultSettings, { ...base, km: 21, minutes: 35, shared: false }), 31, 'Tulkarm -> An-Najah 21 km private = ₪ 31');
+assert.equal(smartPrice(defaultSettings, { ...base, km: 21, minutes: 35, shared: true }), 9, 'Tulkarm -> An-Najah 21 km shared seat = ₪ 9');
+assert.equal(smartPrice(defaultSettings, { ...base, km: 21, minutes: 35, shared: true, option: '2' }), 18, '2 shared seats = ₪ 18');
+assert.deepEqual(offerRange(31, 1), [25, 38], 'private ₪ 31 offers ₪ 25–38');
+assert.deepEqual(offerRange(9, 1), [8, 11], 'shared ₪ 9 seat offers ₪ 8–11');
+assert.deepEqual(offerRange(18, 2), [16, 22], '2 shared seats at ₪ 9 offer ₪ 16–22');
+
+assert.equal(sharedRideAllowed('tulkarm', 'nablus'), true, 'Tulkarm -> Nablus opens shared seats');
+assert.equal(sharedRideAllowed('nablus', 'tulkarm'), true, 'Nablus -> Tulkarm opens shared seats');
+assert.equal(sharedRideAllowed('ramallah', 'nablus'), false, 'Ramallah -> Nablus hides shared seats at launch');
+assert.equal(sharedRideAllowed('tulkarm', 'ramallah'), false, 'Tulkarm -> Ramallah hides shared seats at launch');
+assert.equal(sharedRideAllowed('tulkarm', 'tulkarm'), false, 'Intra-town hides shared seats at launch');
+
+// 2. D-SharedJob multi-rider summary (2 booked + 2 free = ₪ 18 total, Wind 15% = ₪ 2.70, captain earns ₪ 15.30, offers ₪ 8–11/seat).
+const carrying = [
+  { id: 101, service: 'ride', shared: true, option: '1', price: 9, customerName: 'Nour', pickupArea: "Al-Sha'arawiya St", pickupNote: '', pickupKm: 1.2 },
+];
+const incoming = { id: 102, service: 'ride', shared: true, option: '1', price: 9 };
+const summary = sharedRideSummary(incoming, carrying, 'car', defaultSettings.commission);
+assert.equal(summary.totalSeats, 4);
+assert.equal(summary.bookedSeats, 2);
+assert.equal(summary.freeSeatsAfter, 2);
+assert.equal(summary.perSeatPrice, 9);
+assert.equal(summary.totalFare, 18);
+assert.equal(summary.fee, 2.7);
+assert.equal(summary.earn, 15.3);
+assert.equal(summary.pct, 15);
+assert.deepEqual(summary.seatOfferRange, [8, 11]);
+assert.equal(summary.activeRiders.length, 1);
+
+// Single incoming 2-seat shared booking with empty car gives identical totals and excludes non-shared / parcel orders from rider list.
+const summary2 = sharedRideSummary(
+  { id: 103, service: 'ride', shared: true, option: '2', price: 18 },
+  [{ id: 201, service: 'parcel', shared: false, option: 'small', price: 20 }],
+  'car',
+  defaultSettings.commission,
+);
+assert.equal(summary2.activeRiders.length, 0);
+assert.equal(summary2.bookedSeats, 2);
+assert.equal(summary2.freeSeatsAfter, 2);
+assert.equal(summary2.perSeatPrice, 9);
+assert.equal(summary2.totalFare, 18);
+assert.equal(summary2.earn, 15.3);
+
+// Null vehicle reports 0 total & 0 free seats (consistent with canTake), and motorcycle reports 1 total seat.
+const noVehicle = sharedRideSummary(incoming, [], null, defaultSettings.commission);
+assert.equal(noVehicle.totalSeats, 0);
+assert.equal(noVehicle.freeSeatsAfter, 0);
+const moto = sharedRideSummary(incoming, [], 'motorcycle', defaultSettings.commission);
+assert.equal(moto.totalSeats, 1);
+assert.equal(moto.freeSeatsAfter, 0);
+
+// Multi-seat Plus discount rounds after multiplying seats (25 km: 1 seat = ₪9, 2 seats = ₪19, offerRange uses authoritative ₪19).
+const oneSeatPlus = smartPrice(defaultSettings, { ...base, km: 25, minutes: 35, shared: true, option: '1', plus: true });
+const twoSeatsPlus = smartPrice(defaultSettings, { ...base, km: 25, minutes: 35, shared: true, option: '2', plus: true });
+assert.equal(oneSeatPlus, 9);
+assert.equal(twoSeatsPlus, 19);
+assert.notEqual(oneSeatPlus * 2, twoSeatsPlus);
+assert.deepEqual(offerRange(twoSeatsPlus, 2), [16, 22], 'authoritative two-seat Plus total drives offer range without seat-division drift');
+
+// 3. Copy parity & D-JobsFix single-verb Offer a price / عرض سعر.
+assert.equal(copy.en.offerPrice, 'Offer a price');
+assert.equal(copy.ar.offerPrice, 'عرض سعر');
+for (const key of ['rideReviewTo', 'ridePrivateTitle', 'rideSharedTitle', 'rideReviewRule', 'rideRequestCash',
+  'jobsNearCount', 'sharedJobFilling', 'sharedJobSeatsCount', 'sharedJobCommissionLine', 'sharedJobYouEarn',
+  'sharedJobFootnote', 'receiptPaidCashTo', 'receiptPromo', 'receiptCashPaid', 'receiptTipNote', 'receiptRatePrompt', 'receiptSendRating']) {
+  assert.ok(copy.en[key] && copy.ar[key], `both EN and AR define ${key}`);
+}
+
+console.log('ride pricing group 4: ok');
