@@ -25,7 +25,7 @@ export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, sea
       <Txt variant="title" style={{ flex: 1 }}>{fill(c.rideReviewTo, { to: isolate(dropoffTitle) })}</Txt>
       {!!summaryMeta && <Txt variant="caption" style={styles.num}>{summaryMeta}</Txt>}
     </Row>
-    <View accessibilityRole="radiogroup" accessibilityLabel={c.rideKind} style={styles.options}>
+    <View accessibilityRole="radiogroup" accessibilityLabel={aloud(c.rideKind)} style={styles.options}>
       <OptionRow service="ride" title={c.ridePrivateTitle} subtitle={c.ridePrivateDesc}
         price={money(privatePrice)} selected={!sharedActive} disabled={disabled} onPress={() => onSelectShared(false)} />
       {sharedEligible && <OptionRow service="ride" title={c.rideSharedTitle} subtitle={c.rideSharedDesc}
@@ -71,7 +71,8 @@ export function CaptainSharedJobCard({ order, carrying, vehicle, commissionRate 
       {riders.map(rider => {
         const riderSeats = seatsOf(rider);
         const riderName = rider.customerName ? isolate(rider.customerName) : c.customer;
-        const stopDetail = [rider.pickupArea || rider.pickupNote || city(rider.pickupCity)[language],
+        const rawStop = rider.pickupArea || rider.pickupNote;
+        const stopDetail = [rawStop ? isolate(rawStop) : city(rider.pickupCity)[language],
           rider.pickupKm != null ? `${rider.pickupKm} ${c.km}` : null].filter(Boolean).join(' · ');
         return <Row key={rider.id} gap={10} style={styles.stopRow}>
           <View style={[styles.dot, { backgroundColor: palette.ink }]} />
@@ -85,7 +86,7 @@ export function CaptainSharedJobCard({ order, carrying, vehicle, commissionRate 
       <Row gap={10} style={styles.stopRow}>
         <View style={[styles.square, { backgroundColor: palette.clay }]} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Txt variant="label">{order.dropoffArea || order.dropoffNote || to}</Txt>
+          <Txt variant="label">{order.dropoffArea || order.dropoffNote ? isolate(order.dropoffArea || order.dropoffNote) : to}</Txt>
           <Txt variant="caption">{`${c.sharedJobDropHere} · ${km} ${c.km}`}</Txt>
         </View>
       </Row>

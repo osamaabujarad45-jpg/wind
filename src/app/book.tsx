@@ -771,9 +771,9 @@ function BookForm() {
     : quote(settings, { service: 'parcel', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: 'large', shared: false, plus });
   const rideKm = smart?.km ?? preview?.km ?? null;
   const ridePrivatePrice = service === 'ride' && !sharedSeats && smart ? smart.price
-    : rideKm != null ? smartPrice(settings, { service: 'ride', option: '1', pickupCity, dropoffCity, pickupPoint, dropoffPoint,
+    : rideKm != null ? smartPrice(settings, { service: 'ride', option, pickupCity, dropoffCity, pickupPoint, dropoffPoint,
       km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: false })
-    : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: '1', shared: false, plus });
+    : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option, shared: false, plus });
   const rideSeatPrice = service === 'ride' && sharedSeats && Number(option) === 1 && smart ? smart.price
     : rideKm != null ? smartPrice(settings, { service: 'ride', option: '1', pickupCity, dropoffCity, pickupPoint, dropoffPoint,
       km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: true })
