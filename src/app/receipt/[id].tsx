@@ -68,10 +68,11 @@ export default function Receipt() {
     ? fill(c.receiptPaidCashTo, { name: isolate(order.driverName) })
     : paymentLine(c, role, order.collected, money, fill);
   async function submitRating(stars: number) {
-    if (ratingBusy || order?.rating) return;
+    if (!order || ratingBusy || order.rating) return;
+    const targetId = order.id;
     setRatingBusy(true); setRatingError('');
     try {
-      await api(`/orders/${order!.id}/rate`, { rating: stars });
+      await api(`/orders/${targetId}/rate`, { rating: stars });
       haptic.success();
       await reload();
     } catch (e) {
@@ -126,7 +127,7 @@ export default function Receipt() {
         </Row>}
       </View>
       <ReceiptTipNote />
-      {role === 'customer' && <ReceiptRatingCard driverName={order.driverName} rating={order.rating} busy={ratingBusy} error={ratingError} onSubmit={stars => void submitRating(stars)} />}
+      {role === 'customer' && <ReceiptRatingCard key={order.id} driverName={order.driverName} rating={order.rating} busy={ratingBusy} error={ratingError} onSubmit={stars => void submitRating(stars)} />}
     </Appear>
     {/* Web has no reliable share sheet; the page itself can be printed or screenshotted. */}
     {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" loading={busy} disabled={busy}

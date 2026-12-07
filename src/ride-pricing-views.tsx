@@ -2,7 +2,7 @@
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { city, distanceKm, isolate, offerRange, seatsOf, sharedRideSummary, type Order, type Vehicle } from './model';
+import { aloud, city, distanceKm, isolate, offerRange, seatsOf, sharedRideSummary, type Order, type Vehicle } from './model';
 import { themedStyles, useTheme } from './theme-context';
 import { Badge, Button, Card, ErrorText, fill, Press, Row, Stepper, Txt, useCopy } from './ui';
 import { OptionRow } from './wind-kit';
@@ -143,11 +143,11 @@ export function ReceiptRatingCard({ driverName, rating, busy, error, onSubmit }:
   const prompt = driverName ? fill(c.receiptRatePrompt, { name: isolate(driverName) }) : c.rateDriver;
   return <View style={styles.rateWrap}>
     <Txt variant="title">{prompt}</Txt>
-    <View accessibilityRole="radiogroup" accessibilityLabel={prompt}>
+    <View accessibilityRole="radiogroup" accessibilityLabel={aloud(prompt)}>
       <Row gap={8} style={styles.chipsRow}>
         {[1, 2, 3, 4, 5].map(n => {
           const on = selected === n;
-          return <Press key={n} accessibilityRole="radio" accessibilityLabel={`${prompt} ${n}`}
+          return <Press key={n} accessibilityRole="radio" accessibilityLabel={aloud(`${prompt} ${n}`)}
             accessibilityState={{ checked: on }}
             style={[styles.rateChip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}
             disabled={busy} onPress={() => setSelected(n)}>
