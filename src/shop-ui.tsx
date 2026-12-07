@@ -105,7 +105,7 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
   return <>
     {!totalsOnly && s.lines.filter(l => !l.removed).map(l => <Row key={l.id} style={{ justifyContent: 'space-between', paddingVertical: 4 }}>
       <Txt style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(lineName(l, language))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`}{l.substituteFor ? ` · ${c.shopSubstitute}` : ''}</Txt>
-      <Txt style={{ writingDirection: 'ltr' }}>{`${money((l.finalAgorot ?? l.estimateAgorot) / 100)}${l.byWeight && l.finalAgorot == null ? ` ${c.shopEstimateShort}` : ''}`}</Txt>
+      <Txt style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{`${money((l.finalAgorot ?? l.estimateAgorot) / 100)}${l.byWeight && l.finalAgorot == null ? ` ${c.shopEstimateShort}` : ''}`}</Txt>
     </Row>)}
     {!totalsOnly && s.lines.some(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)) &&
       <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join(listSep(language)) })}</Txt>}
@@ -193,7 +193,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
         : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
-        <Txt variant="display" style={{ writingDirection: 'ltr' }}>{money(change.goodsAfterAgorot / 100)}</Txt>
+        <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(change.goodsAfterAgorot / 100)}</Txt>
       </Row>
       <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
       {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
