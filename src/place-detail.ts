@@ -366,6 +366,8 @@ export function placeDetail(hit: EnrichedMapHit, language: 'ar' | 'en') {
 }
 
 export function placePhone(hit: EnrichedMapHit) {
+  // Unverified OSM source-only strings must never render a clickable tel: call action (West Bank map completeness rule).
+  if (hit.contactStatus === 'source_only') return '';
   const first = hit.phone ? placePhoneDigits(hit.phone.split(/[·/;]/)[0] ?? '') : '';
   for (const raw of first.split(/(?=\+)/)) {
     const trimmed = raw.trim();

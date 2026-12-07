@@ -82,6 +82,11 @@ sqlite.prepare(`INSERT INTO place_suggestions(author_id,name_ar,name_en,city,not
 const placeSuggestion=sqlite.prepare('SELECT max(id) id FROM place_suggestions').get().id;
 sqlite.prepare("INSERT INTO place_suggestion_audit(suggestion_id,actor_id,action,reason,created_at) VALUES(?,?,'submitted','',?)").run(placeSuggestion,user,now);
 sqlite.prepare("INSERT INTO place_suggestion_audit(suggestion_id,actor_id,action,reason,created_at) VALUES(?,?,'approve','',?)").run(placeSuggestion,admin,now);
+// Runtime place withdrawals (migration 52): an active withdrawal and its audit entry cross SQLite -> PG intact.
+sqlite.prepare(`INSERT INTO place_withdrawals(target_key,folded_name,lat,lng,scope,status,reason,created_by,restored_by,created_at,restored_at,updated_at)
+  VALUES('osm:n100001','مخبز الامل',32.3114,35.0296,'phone','active','Operator reported stale phone',?,NULL,?,NULL,?)`).run(admin,now,now);
+const placeWithdrawal=sqlite.prepare('SELECT max(id) id FROM place_withdrawals').get().id;
+sqlite.prepare("INSERT INTO place_withdrawal_audit(withdrawal_id,actor_id,action,reason,created_at) VALUES(?,?,'withdraw','Operator reported stale phone',?)").run(placeWithdrawal,admin,now);
 // Shop delivery (migration 33): one row in every shop table, so a cutover is shown to carry shops, baskets and their money.
 sqlite.prepare("INSERT INTO merchants(owner_user_id,name,category,city,lat,lng,phone,status,paused_new,min_order_agorot,delivery_fee_agorot,service_fee_agorot,commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at) VALUES(?,'مخبز تجريبي','bakery','tulkarm',32.312,35.029,'0599000003','active',0,2000,1000,200,1000,20,'TK-1',?,?,?)").run(user,now+86400000,now,now);
 const merchant=sqlite.prepare('SELECT max(id) id FROM merchants').get().id;
@@ -175,6 +180,9 @@ try {
   assert.deepEqual(await database.one('SELECT name_en,status,website FROM place_suggestions WHERE id=?',placeSuggestion),
     { name_en: 'Al-Amal Bakery', status: 'approved', website: 'https://amal-bakery.ps' }, 'an approved public place survives the import');
   assert.deepEqual((await database.all('SELECT action FROM place_suggestion_audit WHERE suggestion_id=? ORDER BY id',placeSuggestion)).map(r=>r.action),['submitted','approve']);
+  assert.deepEqual(await database.one('SELECT target_key,scope,status FROM place_withdrawals WHERE id=?',placeWithdrawal),
+    { target_key: 'osm:n100001', scope: 'phone', status: 'active' }, 'runtime place withdrawal survives the import');
+  assert.deepEqual((await database.all('SELECT action FROM place_withdrawal_audit WHERE withdrawal_id=? ORDER BY id',placeWithdrawal)).map(r=>r.action),['withdraw']);
   const redemptions=report.reconciliation.tables.find(t=>t.table==='promo_redemptions');
   assert.deepEqual(redemptions.keyColumns,['order_id'],'PK-less table uses its non-null unique natural key');
   assert.equal(redemptions.sourceRows,2);assert.equal(redemptions.targetRows,2);

@@ -276,5 +276,3 @@ The right completeness claim is a matrix, not a POI total. Wind can report how m
 
 This plan leaves the highest-risk facts deliberately unresolved until their owners confirm them. Archival directories, historic access reports, map tags, Overture confidence, building footprints and satellite imagery can select candidates and explain gaps. They cannot, by themselves, name a current public place, provide a verified phone, establish opening or booking eligibility, prove a safe route, or authorize publication. A field-level source manifest, stable crosswalk, staffed review queue and dated recheck owner are the controls that turn the existing map artifact into a directory people can use without being misled.
 
-
-

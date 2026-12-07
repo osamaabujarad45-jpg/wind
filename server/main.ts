@@ -1670,6 +1670,9 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), user.id));
     (await run("UPDATE place_suggestions SET author_id = NULL WHERE author_id = ?", user.id));
     (await run("UPDATE place_suggestion_audit SET actor_id = NULL WHERE actor_id = ?", user.id));
+    (await run("UPDATE place_withdrawals SET created_by = NULL WHERE created_by = ?", user.id));
+    (await run("UPDATE place_withdrawals SET restored_by = NULL WHERE restored_by = ?", user.id));
+    (await run("UPDATE place_withdrawal_audit SET actor_id = NULL WHERE actor_id = ?", user.id));
     (await run('DELETE FROM email_codes WHERE user_id = ?', user.id));
     await clearFirebaseReset(user.id);
     await run('DELETE FROM recovery_email_proofs WHERE user_id = ?', user.id);
@@ -4412,8 +4415,9 @@ registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limit
   transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
   defer: effect => persistence.defer(effect) });
 registerPlaceWithdrawalRoutes(route, { all, one, run, fail, need,
-  transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
-  defer: effect => persistence.defer(effect) });
+  transaction: work => persistence.backend === 'postgres'
+    ? persistence.atomic({ purpose: 'place_withdrawal' }, work)
+    : persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work() });
 
 // T07/T08 Google display-route proxy: budgets, validation and the HTTP boundary live in the domain
 // module; fares, feasibility and checkpoint policy keep reading the OSRM route, so it never sets money.

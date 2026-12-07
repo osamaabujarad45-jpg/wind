@@ -9,25 +9,30 @@ import { gunzipSync } from 'node:zlib';
 import { crowKm, foldPlace, servedCity } from '../src/model.ts';
 import { publicWebsite } from '../server/domain/public-url.ts';
 
-/** Minimal RFC-4180 CSV parser for the quoted locality checklist. */
+/** Minimal RFC-4180 CSV parser for the quoted locality checklist; records malformed line numbers instead of dropping silently. */
 export function parseCsv(text) {
-  const rows = [];
-  let row = [], cell = '', inQuotes = false;
+  const rawRows = [];
+  let row = [], cell = '', inQuotes = false, rowStartLine = 1, line = 1;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (inQuotes) {
       if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
       else if (ch === '"') inQuotes = false;
-      else cell += ch;
+      else { if (ch === '\n') line++; cell += ch; }
     } else if (ch === '"') inQuotes = true;
     else if (ch === ',') { row.push(cell); cell = ''; }
-    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch === '\n') { row.push(cell); rawRows.push({ line: rowStartLine, cells: row }); row = []; cell = ''; line++; rowStartLine = line; }
     else if (ch !== '\r') cell += ch;
   }
-  if (cell.length || row.length) { row.push(cell); rows.push(row); }
-  if (!rows.length) return [];
-  const header = rows[0];
-  return rows.slice(1).filter(r => r.length === header.length).map(r => Object.fromEntries(header.map((h, i) => [h, r[i]])));
+  if (cell.length || row.length) { row.push(cell); rawRows.push({ line: rowStartLine, cells: row }); }
+  if (!rawRows.length) return { rows: [], malformed: [] };
+  const header = rawRows[0].cells;
+  const rows = [], malformed = [];
+  for (const entry of rawRows.slice(1)) {
+    if (entry.cells.length !== header.length) { malformed.push(entry.line); continue; }
+    rows.push(Object.fromEntries(header.map((h, i) => [h, entry.cells[i]])));
+  }
+  return { rows, malformed };
 }
 
 export function auditPlaces({
@@ -78,7 +83,7 @@ export function auditPlaces({
 
   let checklist = null;
   if (existsSync(checklistPath)) {
-    const csvRows = parseCsv(readFileSync(checklistPath, 'utf8'));
+    const { rows: csvRows, malformed } = parseCsv(readFileSync(checklistPath, 'utf8'));
     const byGov = {};
     let total = 0, stlmt = 0, nonStlmt = 0;
     let missingLocAll = 0, missingLocNonStlmt = 0, missingPoiAll = 0, missingPoiNonStlmt = 0;
@@ -104,7 +109,7 @@ export function auditPlaces({
       else { g.nonStlmt++; if (missLoc) g.missingLocalityNonStlmt++; if (missPoi) g.missingPoiNonStlmt++; }
     }
     checklist = {
-      total, nonStlmt, stlmt,
+      total, nonStlmt, stlmt, malformedRows: malformed,
       missingLocalityAll: missingLocAll,
       missingLocalityNonStlmt: missingLocNonStlmt,
       missingPoiAll: missingPoiAll,
@@ -151,7 +156,11 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
     console.log(`  active WB=${wb.loadedPlaces}: bilingual=${wb.bilingual}, phone=${wb.withPhone}, site=${wb.withWebsite}, hours=${wb.withHours}, phone|site=${wb.withPhoneOrWebsite}, osmId=${wb.withOsmId}`);
     console.log(`  same-name POI pairs: <=100m=${wb.sameNameUnder100m}, 100m-1.5km=${wb.sameName100To1500m}`);
     if (checklist) {
-      console.log(`  checklist=${checklist.total} (${checklist.nonStlmt} non-STLMT + ${checklist.stlmt} STLMT): missing locality >1km=${checklist.missingLocalityNonStlmt} non-STLMT (${checklist.missingLocalityAll} total), missing POI >2km=${checklist.missingPoiNonStlmt} non-STLMT (${checklist.missingPoiAll} total)`);
+      console.log(`  checklist=${checklist.total} (${checklist.nonStlmt} non-STLMT + ${checklist.stlmt} STLMT, malformed=${checklist.malformedRows.length}): missing locality >1km=${checklist.missingLocalityNonStlmt} non-STLMT (${checklist.missingLocalityAll} total), missing POI >2km=${checklist.missingPoiNonStlmt} non-STLMT (${checklist.missingPoiAll} total)`);
+      if (checklist.malformedRows.length) {
+        console.error(`Malformed CSV rows at lines: ${checklist.malformedRows.join(', ')}`);
+        process.exitCode = 1;
+      }
     }
   }
 }

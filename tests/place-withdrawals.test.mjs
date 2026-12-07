@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { city } from '../src/model.ts';
+import { withdrawalMatches } from '../server/domain/place-withdrawals.ts';
 import { apiCaller } from './support/api.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-place-withdraw-'));
@@ -31,9 +32,10 @@ try {
   await call('/admin/place-withdrawals', { token: driver.token, expect: 403 });
   await call('/admin/place-withdrawals', { token: customer.token, body: { targetKey: 'osm:n1', scope: 'phone', reason: 'Operator request' }, expect: 403 });
   for (const bad of [
-    { targetKey: 'osm:n1', scope: 'invalid', reason: 'Operator request' },
-    { targetKey: 'osm:n1', scope: 'phone', reason: 'no' },
-    { targetKey: 'osm:n1', scope: 'phone', reason: 'Call 0599123456 instead' },
+    { targetKey: 'osm:n1', name: 'Test Place', latitude: 31.9, longitude: 35.2, scope: 'invalid', reason: 'Operator request' },
+    { targetKey: 'osm:n1', name: 'Test Place', latitude: 31.9, longitude: 35.2, scope: 'phone', reason: 'no' },
+    { targetKey: 'osm:n1', name: 'Test Place', latitude: 31.9, longitude: 35.2, scope: 'phone', reason: 'Call 0599123456 instead' },
+    { targetKey: 'osm:n1', scope: 'phone', reason: 'Missing name and coordinates' },
     { scope: 'phone', reason: 'Missing target key and coordinates' },
   ]) {
     assert.equal((await call('/admin/place-withdrawals', { token: admin, body: bad, expect: 400 })).error, 'invalid_input');
@@ -47,6 +49,7 @@ try {
     if (target) break;
   }
   assert.ok(target, 'found an OSM place with phone and placeKey in Ramallah');
+  assert.match(target.placeKey, /^osm:[nw]\d+$/, 'shipped v2 archive emits real OSM element placeKeys');
   assert.equal(target.source, 'osm');
   assert.equal(target.contactStatus, 'source_only');
 
@@ -106,7 +109,7 @@ try {
     WHEN NEW.action = 'withdraw' BEGIN SELECT RAISE(ABORT, 'audit fail'); END`);
   await call('/admin/place-withdrawals', {
     token: admin,
-    body: { targetKey: 'osm:n999999', scope: 'contacts', reason: 'Should roll back cleanly' },
+    body: { targetKey: 'osm:n999999', name: 'Test Pharmacy', latitude: ramallah.latitude, longitude: ramallah.longitude, scope: 'contacts', reason: 'Should roll back cleanly' },
     expect: 500,
   });
   assert.equal(db.prepare("SELECT COUNT(*) n FROM place_withdrawals WHERE target_key = 'osm:n999999'").get().n, 0);
@@ -125,6 +128,31 @@ try {
   assert.ok(approvedHit, 'tokenized Arabic search finds approved suggestion without exact substring');
   assert.equal(approvedHit.source, 'wind_verified');
   assert.equal(approvedHit.contactStatus, 'verified_public');
+  assert.equal(approvedHit.phone, '09 267 4321');
+
+  // 6. Cross-source protection: an osm:* withdrawal with name + coordinates also strips phone on a same-site approved suggestion.
+  const crossW = await call('/admin/place-withdrawals', {
+    token: admin,
+    body: { targetKey: 'osm:n888001', name: 'مخبز الأمل الحديث', latitude: spot.latitude, longitude: spot.longitude, scope: 'phone', reason: 'Operator withdrew stale phone' },
+  });
+  const afterCross = (await call(`/places/suggest?q=${encodeURIComponent('مخبز امل حديث')}&lang=ar&near=${spot.latitude},${spot.longitude}`, { token: customer.token })).hits
+    .find(h => h.name === 'مخبز الأمل الحديث');
+  assert.ok(afterCross, 'approved suggestion stays visible on phone-only cross-source withdrawal');
+  assert.equal(afterCross.phone, undefined, 'osm:* withdrawal blocks phone on same-site approved suggestion');
+  await call(`/admin/place-withdrawals/${crossW.withdrawal.id}/restore`, { token: admin, body: { reason: 'Operator restored verified phone' } });
+  const restoredCross = (await call(`/places/suggest?q=${encodeURIComponent('مخبز امل حديث')}&lang=ar&near=${spot.latitude},${spot.longitude}`, { token: customer.token })).hits
+    .find(h => h.name === 'مخبز الأمل الحديث');
+  assert.equal(restoredCross.phone, '09 267 4321', 'restored cross-source withdrawal immediately brings phone back');
+
+  // 7. Distinct OSM IDs never suppress each other by proximity; cross-source fallback stays strictly within 30 m.
+  const osmRule = { targetKey: 'osm:n10', foldedName: 'صيدليه النور', latitude: 31.9031, longitude: 35.2031 };
+  assert.equal(withdrawalMatches(osmRule, { placeKey: 'osm:n10', name: 'صيدلية النور', latitude: 31.9031, longitude: 35.2031 }), true);
+  assert.equal(withdrawalMatches(osmRule, { placeKey: 'osm:n11', name: 'صيدلية النور', latitude: 31.90311, longitude: 35.20311 }), false,
+    'distinct osm:* elements within 30 m must not suppress each other');
+  assert.equal(withdrawalMatches(osmRule, { placeKey: 'approved:5', name: 'صيدلية النور', latitude: 31.9032, longitude: 35.2031 }), true,
+    'cross-source same-name hit within ~11 m (<= 30 m) is suppressed');
+  assert.equal(withdrawalMatches(osmRule, { placeKey: 'approved:6', name: 'صيدلية النور', latitude: 31.9036, longitude: 35.2031 }), false,
+    'cross-source same-name branch ~55 m away (> 30 m) is not suppressed');
 
   console.log('place withdrawals: ok');
 } finally {

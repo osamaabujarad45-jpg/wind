@@ -5,7 +5,7 @@
 // Keeps what is inside the outlines below and has an Arabic or Latin name; Hebrew-only names are dropped, while
 // multilingual rows (such as East Jerusalem) retain their clean name:ar / name:en / alt_name tags.
 import { createHash } from 'node:crypto';
-import { createReadStream, writeFileSync } from 'node:fs';
+import { createReadStream, statSync, writeFileSync } from 'node:fs';
 import { Writable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
@@ -144,6 +144,12 @@ export function dedupePlaces(pois) {
   });
 }
 
+/** Deterministic build date: explicit override or the pinned input PBF's mtime (never wall-clock Date.now). */
+export function resolveBuiltDate(file, envBuilt = process.env.WIND_PLACES_BUILT) {
+  if (envBuilt && /^\d{4}-\d{2}-\d{2}$/.test(envBuilt.trim())) return envBuilt.trim();
+  return statSync(file).mtime.toISOString().slice(0, 10);
+}
+
 /** Deterministic archive payload with ODbL provenance manifest (backward-compatible with 10/11-field readers). */
 export function buildArchivePayload({ places, streets, points, built, sourceFile = '', sourceSha256 = '' }) {
   return {
@@ -226,7 +232,7 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
     if (i === undefined) { i = streets.length; streetIndex.set(key, i); streets.push([road.ar, road.en]); }
     for (let k = 0; k < road.samples.length; k += 2) points.push(i, road.samples[k], road.samples[k + 1]);
   }
-  const built = process.env.WIND_PLACES_BUILT || new Date().toISOString().slice(0, 10);
+  const built = resolveBuiltDate(file);
   const payload = buildArchivePayload({ places, streets, points, built, sourceFile: file, sourceSha256 });
   const out = gzipSync(JSON.stringify(payload), { level: 9 });
   writeFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url), out);
