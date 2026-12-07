@@ -114,8 +114,8 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
       {s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? <Row style={{ justifyContent: 'space-between' }}>
         <Txt variant="body">{c.shopDeliveryFeeLine}</Txt>
         <Row gap={6}>
-          <Txt variant="caption" style={{ writingDirection: 'ltr', textDecorationLine: 'line-through', color: palette.secondary }}>{money(s.originalDeliveryFeeAgorot / 100)}</Txt>
-          <Txt variant="label" style={{ writingDirection: 'ltr' }}>{money(s.deliveryFeeAgorot / 100)}</Txt>
+          <Txt variant="caption" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'], textDecorationLine: 'line-through', color: palette.secondary }}>{money(s.originalDeliveryFeeAgorot / 100)}</Txt>
+          <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(s.deliveryFeeAgorot / 100)}</Txt>
         </Row>
       </Row> : <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />}
       {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
@@ -127,7 +127,7 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
 function Money({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return <Row style={{ justifyContent: 'space-between' }}>
     <Txt variant={strong ? 'label' : 'body'}>{label}</Txt>
-    <Txt variant={strong ? 'label' : 'body'} style={{ writingDirection: 'ltr' }}>{value}</Txt>
+    <Txt variant={strong ? 'label' : 'body'} style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{value}</Txt>
   </Row>;
 }
 
@@ -158,7 +158,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [dismissedLowered, setDismissedLowered] = useState<string | null>(null);
-  const loweredKey = s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot
+  const loweredKey = order.status !== 'returned' && order.status !== 'cancelled' && s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot
     ? `${order.id}:${s.deliveryFeeAgorot}` : null;
   const consent = useCountdown(s.change?.expiresAt ?? null, c.shopConsentTimer, c.shopConsentExpired);
   const once = useOnce();

@@ -59,14 +59,14 @@ export function CaptainShopFeePanel({ order, chosenFee, commissionRate, disabled
       <MoneyLine label={fill(c.shopFeeCommission, { pct: breakdown.pct })} value={`− ${money(breakdown.fee)}`} />
       <MoneyLine label={c.youEarn} value={money(breakdown.earn)} tone="olive" />
     </View>
-    <Card tone="warn" style={styles.warnCard}>
+    <View style={styles.warnBox}>
       <Row gap={8} style={{ alignItems: 'flex-start' }}>
         <Ionicons name="warning-outline" size={18} color={palette.warn} style={{ marginTop: 2 }} />
         <Txt variant="caption" style={{ flex: 1, color: palette.ink }}>
           {fill(c.shopFeeGoodsWarn, { goods: money(breakdown.goods) })}
         </Txt>
       </Row>
-    </Card>
+    </View>
   </View>;
 }
 
@@ -76,7 +76,7 @@ export function ShopDriverLoweredCard({ order, onDismiss }: { order: Order; onDi
   const styles = useStyles();
   const { c, money } = useCopy();
   const s = order.shop;
-  if (!s || s.originalDeliveryFeeAgorot == null || s.originalDeliveryFeeAgorot <= s.deliveryFeeAgorot) return null;
+  if (!s || order.status === 'returned' || order.status === 'cancelled' || s.originalDeliveryFeeAgorot == null || s.originalDeliveryFeeAgorot <= s.deliveryFeeAgorot) return null;
   const oldFee = s.originalDeliveryFeeAgorot / 100;
   const newFee = s.deliveryFeeAgorot / 100;
   const saved = Math.round(s.originalDeliveryFeeAgorot - s.deliveryFeeAgorot) / 100;
@@ -107,6 +107,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   num: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
   breakdown: { backgroundColor: palette.muted, borderRadius: 12, padding: 12, gap: 4 },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: palette.line, marginVertical: 4 },
-  warnCard: { paddingVertical: 10, paddingHorizontal: 12 },
+  warnBox: { backgroundColor: palette.warnPale, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 12 },
   loweredCard: { marginBottom: 16, gap: 8 },
 }));
