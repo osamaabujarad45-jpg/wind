@@ -3,9 +3,10 @@ import { Linking, Platform, StyleSheet, View, type ScrollView } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { api, ApiError, apiSessionRevision, SUPPORT_URL, useApi } from '../../api';
-import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, poolable, seatsOf, type CityId, type Order, type Point } from '../../model';
+import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, poolable, seatsOf, shopDeliveryFeeChips, type CityId, type Order, type Point } from '../../model';
 import { CaptainOfferBreakdown } from '../../offer-pricing-views';
 import { CaptainSharedJobCard } from '../../ride-pricing-views';
+import { CaptainShopFeePanel } from '../../shop-pricing-views';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { DriverMap } from '../../driver-map';
 import { pickupLocation } from '../../pickup-location';
@@ -100,6 +101,7 @@ export default function Jobs() {
   const clock = useSecondTick(focused && !!jobs?.some(job => job.dispatch?.myOffer));
   const now = clock.now;
   const [offering, setOffering] = useState<{ id: number; text: string; blurred?: boolean } | null>(null); // the open "offer your price" form
+  const [shopFeeChoice, setShopFeeChoice] = useState<{ id: number; fee: number } | null>(null); // D-ShopFee downward-only chip choice
   const rate = me?.plan === 'pro' ? me.settings.proCommission : me?.settings.commission ?? 0;
   const located = work.tracking === 'sharing';
   const locating = work.tracking === 'starting';
@@ -148,7 +150,10 @@ export default function Jobs() {
       if (lease === null) { setActionError(c.dispatchExpired); reload(); return; }
       const position = await acceptPosition(order.service);
       if (!current()) return;
-      work.update(await api<Order>(`/jobs/${order.id}/accept`, { ...lease, ...capacityCommand(order), position }));
+      const chosenFee = order.service === 'shop' && order.shop && shopFeeChoice?.id === order.id
+        && shopDeliveryFeeChips(order.shop.deliveryFeeAgorot).includes(shopFeeChoice.fee)
+        && shopFeeChoice.fee * 100 < order.shop.deliveryFeeAgorot ? shopFeeChoice.fee : undefined;
+      work.update(await api<Order>(`/jobs/${order.id}/accept`, { ...lease, ...capacityCommand(order), position, ...(chosenFee !== undefined ? { deliveryFee: chosenFee } : {}) }));
       haptic.success();
       router.push(`/order/${order.id}`);
     } catch (e) {
@@ -286,7 +291,14 @@ export default function Jobs() {
   if (!selectedOnPage && defaultJob) setSelection({ page: pageKey, id: defaultJob.id, chosen: false });
   // A poll can remove the order someone was reading. Require a new selection before showing another decision.
   const selected = jobs?.find(job => job.id === selectedOnPage?.id && (!assigned || selectedOnPage?.chosen || !blocked(job)));
-  const earn = (order: Order) => money(order.price - commissionOn(order.price, rate));
+  const selectedShopChips = selected?.service === 'shop' && selected.shop ? shopDeliveryFeeChips(selected.shop.deliveryFeeAgorot) : [];
+  const selectedShopFee = selected?.service === 'shop' && selected.shop
+    ? (shopFeeChoice?.id === selected.id && selectedShopChips.includes(shopFeeChoice.fee) ? shopFeeChoice.fee : selected.shop.deliveryFeeAgorot / 100)
+    : null;
+  const earn = (order: Order) => {
+    const fare = order.id === selected?.id && selectedShopFee != null ? selectedShopFee : order.price;
+    return money(fare - commissionOn(fare, rate));
+  };
   // C-ToPickup (G4): the cash the next stop's order collects sits under the stop's name, in the job card's words.
   const nextStop = assigned ? nextCaptainStop(carrying) : undefined;
   const nextOrder = nextStop && nextStop.stage !== 'return' ? nextStop.order : undefined;
@@ -322,7 +334,9 @@ export default function Jobs() {
   const resumeFirst = assigned && !selectedOnPage?.chosen;
   const acceptTitle = selected?.service === 'ride' && selected.shared
     ? (seatsOf(selected) === 1 ? c.sharedJobAcceptSeat : fill(c.sharedJobAcceptSeats, { n: seatsOf(selected) }))
-    : c.accept;
+    : selected?.service === 'shop' && selectedShopFee != null
+      ? fill(c.shopFeeAcceptAt, { p: money(selectedShopFee) })
+      : c.accept;
   const acceptButton = selected && <Button title={acceptTitle} trailing={earn(selected)} icon="checkmark-circle-outline" disabled={!!waiting}
     onPress={() => accept(selected)} loading={busy === selected.id && !priceForm} variant={priceForm || needsTracking || resumeFirst ? 'outline' : 'primary'} />;
   const sendIsPrimary = !needsTracking && !consentOpen && !(connect && offline);
@@ -340,12 +354,14 @@ export default function Jobs() {
   const select = (order: Order) => {
     setSelection({ page: pageKey, id: order.id, chosen: true });
     setOffering(null);
+    setShopFeeChoice(null);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   const changePage = (next: string[]) => {
     setPages({ scope: pageScope, cursors: next });
     setSelection(null);
     setOffering(null);
+    setShopFeeChoice(null);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   const offerClock = (order: Order, spoken = true) => order.dispatch?.myOffer && clock.current && <OfferClock key={order.dispatch.myOffer.offerId} focused={focused} spoken={spoken}
@@ -469,6 +485,9 @@ export default function Jobs() {
             </View>
           </Row>
           {selected.service === 'ride' && selected.shared && <CaptainSharedJobCard order={selected} carrying={carrying} vehicle={vehicle} commissionRate={rate} />}
+          {selected.service === 'shop' && selected.shop && selectedShopFee != null && <CaptainShopFeePanel order={selected} chosenFee={selectedShopFee} commissionRate={rate}
+            disabled={busy !== null || blocked(selected) || !work.known || offline}
+            onChooseFee={fee => setShopFeeChoice({ id: selected.id, fee })} />}
           <RouteLine from={selected.pickupArea || city(selected.pickupCity)[language]} to={selected.dropoffArea || city(selected.dropoffCity)[language]}
             fromNote={selected.pickupNote || undefined} toNote={selected.dropoffNote || (selected.service === 'parcel' ? c.jobParcelReceiverCode : undefined)} ride={selected.service === 'ride'} />
           <Txt variant="caption">

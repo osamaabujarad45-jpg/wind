@@ -15,6 +15,7 @@ import { recoveryStorage } from '../../recovery-storage';
 import { useSession } from '../../session';
 import { cartGoods, clearCart, refreshCart, setPolicy, setQuantity, storedCart, useCart } from '../../shop-cart';
 import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
+import { ShopCartLowerNote } from '../../shop-pricing-views';
 import { QtyControl } from '../../shop-ui';
 import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
@@ -299,12 +300,13 @@ export default function ShopCart() {
       </Row>
       <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopGoodsEstimate}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(goods / 100)}</Txt></Row>
       <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopDeliveryFeeLine}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.deliveryFeeAgorot / 100)}</Txt></Row>
-      {cart.serviceFeeAgorot > 0 && <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr' }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>}
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr', color: cart.serviceFeeAgorot === 0 ? palette.olive : palette.ink }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>
+      <ShopCartLowerNote deliveryFeeAgorot={cart.deliveryFeeAgorot} />
       {weighed && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>}
       <Txt variant="caption">{c.shopCashOnly} {c.noChangeBook}</Txt>
       {!footer && <>
         {error !== c.shopCartReviewUpdated && <ErrorText>{error}</ErrorText>}
-        <Button title={c.shopPlace} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />
+        <Button title={c.shopPlace} trailing={money((goods + fees) / 100)} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />
       </>}
     </View>
     {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city)} onClose={() => setPinSelection(null)}

@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16140,
+    "copyWords": 16298,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -458,6 +458,11 @@
     "src/session.tsx": {
       "explanations": 0,
       "words": 0,
+      "reasons": 0
+    },
+    "src/shop-pricing-views.tsx": {
+      "explanations": 6,
+      "words": 158,
       "reasons": 0
     },
     "src/shop-ui.tsx": {

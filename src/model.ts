@@ -144,6 +144,7 @@ export function optionsFor(service: Service): string[] {
 }
 
 export const IN_CITY_DELIVERY_FARE = 10;
+export const SHOP_DELIVERY_MIN_FARE = 7; // captain may lower shop delivery down to ₪7, never up (7 Dec 2026)
 export const RIDE_MIN_FARE = 10;
 export const SHARED_SEAT_MIN_FARE = 5;
 /** Round half up once at each published whole-shekel price step (Wind cash pricing, 7 Dec 2026).
@@ -554,7 +555,26 @@ export function collectCashSummary(order: Pick<Order, 'price' | 'discount' | 'co
   const pct = agreed > 0 ? Math.round((fee / agreed) * 100) : Math.round(commissionRate * 100);
   return { agreed, goods, serviceFee, promo, collect, fee, earn, pct };
 }
-/** Captain shared-ride job summary (D-SharedJob, 7 Dec 2026): booked/free seats, per-seat fare, Wind 15%, captain net, and per-seat offer range. */
+/** Whole-shekel downward-only shop delivery fee chips (D-ShopFee, 7 Dec 2026): current fee down to ₪7 floor. */
+export function shopDeliveryFeeChips(deliveryFeeAgorot: number): number[] {
+  if (!Number.isFinite(deliveryFeeAgorot) || deliveryFeeAgorot <= 0) return [];
+  const current = deliveryFeeAgorot / 100;
+  if (!Number.isInteger(current) || current <= SHOP_DELIVERY_MIN_FARE) return [];
+  const chips: number[] = [];
+  for (let fee = current; fee >= SHOP_DELIVERY_MIN_FARE; fee -= 1) chips.push(fee);
+  return chips;
+}
+/** Captain shop-delivery earnings & door-cash breakdown (D-ShopFee, 7 Dec 2026): goods belong to the shop; 15% applies only to delivery. */
+export function shopDeliveryBreakdown(goodsAgorot: number, deliveryFeeShekels: number, serviceFeeAgorot: number, commissionRate: number) {
+  const goods = Math.round(goodsAgorot) / 100;
+  const serviceFee = Math.round(serviceFeeAgorot) / 100;
+  const delivery = Math.round(deliveryFeeShekels * 100) / 100;
+  const collect = Math.round(goodsAgorot + deliveryFeeShekels * 100 + serviceFeeAgorot) / 100;
+  const fee = commissionOn(delivery, commissionRate);
+  const earn = Math.round((delivery - fee) * 100) / 100;
+  const pct = delivery > 0 ? Math.round((fee / delivery) * 100) : Math.round(commissionRate * 100);
+  return { goods, delivery, serviceFee, collect, fee, earn, pct };
+}
 export function sharedRideSummary(
   order: Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price'>,
   carrying: readonly Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price' | 'pickupCity' | 'customerName' | 'pickupArea' | 'pickupNote' | 'pickupKm'>[],
@@ -781,6 +801,8 @@ export type ShopView = {
   merchantId: number; merchantName: string; merchantPoint: Point | null; state: MerchantState | null;
   acceptDeadline: number; acceptExtended: boolean; shopAcceptUntil?: number; acceptExtensionMinutes?: number; prepMinutes: number | null; acceptedAt: number | null; readyAt: number | null; handedOverAt: number | null;
   goodsEstimateAgorot: number; goodsCapAgorot: number; goodsAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
+  /** Pre-lowering delivery fee (agorot) when the assigned captain lowered delivery at accept (P-DriverLowered, 7 Dec 2026). */
+  originalDeliveryFeeAgorot?: number;
   /** What the captain collects at the door now: goods so far plus both fees. */
   cashAgorot: number;
   lines: ShopLine[]; change: ShopChange | null; cancelReason: ShopCancelReason | null; handoverException: HandoverException | null;
