@@ -2,15 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView, Linking, Platform, View } from 'react-native';
 import { api, ApiError, SUPPORT_URL } from '../api';
-import { isolate, vehicles, type AccountMode, type Vehicle } from '../model';
+import { isolate, type AccountMode } from '../model';
 import { captainStateLabel, shopStateLabel } from '../profile-switch';
 import { useSession } from '../session';
-import { Avatar, BoundedFooter, Button, Choices, ErrorText, Field, fill, Header, ListGroup, ListRow, Row, Screen, Txt, useCopy } from '../ui';
+import { Avatar, BoundedFooter, Button, ErrorText, Field, fill, Header, ListGroup, ListRow, Row, Screen, Txt, useCopy } from '../ui';
 
 const home = { personal: '/', captain: '/driver', shop: '/merchant' } as const;
 
 export default function Profiles() {
-  const { me, switchMode, refresh, refreshAccount } = useSession();
+  const { me, switchMode, refreshAccount } = useSession();
   const { c, err } = useCopy();
   const profile = me?.accountProfile;
   const { notice: noticeRef } = useLocalSearchParams<{ notice?: string }>();
@@ -22,10 +22,7 @@ export default function Profiles() {
   const noticeMode = targetNotice?.ref === noticeRef ? targetNotice?.mode : undefined;
   const [password, setPassword] = useState('');
   const [signingOut, setSigningOut] = useState(false);
-  const [applying, setApplying] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
-  const [vehicle, setVehicle] = useState<Vehicle>('car');
-  const [plate, setPlate] = useState('');
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const refreshing = useRef(false);
@@ -123,25 +120,12 @@ export default function Profiles() {
     catch (e) { setError(err(e)); }
     finally { setPassword(''); sending.current = false; setBusy(false); }
   }
-  async function applyAsCaptain() {
-    if (sending.current) return;
-    sending.current = true; setBusy(true); setError('');
-    try {
-      await api('/captain/application', { vehicle, plate: vehicle === 'bicycle' ? '' : plate });
-      await refresh(true);
-      setApplying(false);
-    } catch (e) { setError(err(e)); }
-    finally { sending.current = false; setBusy(false); }
-  }
-
   const workInHand = profile.mode === 'captain' && profile.workInHand;
-  const applyOpen = applying && profile.mode === 'personal' && !profile.captain;
   const updateTitle = noticeMode && noticeMode !== profile.mode
     ? fill(c.profileOpenUpdate, { profile: noticeMode === 'captain' ? c.profileCaptain : noticeMode === 'shop' ? c.profileShop : c.profilePersonal }) : undefined;
-  const primary = workInHand ? 'work' : confirm ? 'confirm' : !signingOut && !applyOpen && updateTitle ? 'update' : null;
+  const primary = workInHand ? 'work' : confirm ? 'confirm' : !signingOut && updateTitle ? 'update' : null;
   const switchUpdate = updateTitle && noticeMode && <Button title={updateTitle} variant={primary === 'update' ? 'primary' : 'outline'}
     loading={busy} onPress={() => select(noticeMode)} />;
-  const submitApplication = <Button title={c.profileSubmitApplication} loading={busy} disabled={vehicle !== 'bicycle' && !plate.trim()} hint={vehicle !== 'bicycle' && !plate.trim() ? c.fieldRequired : undefined} onPress={applyAsCaptain} />;
   const submitSignOut = <Button title={c.profileEndSessions} disabled={!password} loading={busy} onPress={endOtherSessions} />;
   const submitSwitch = confirm && <Button title={c.profileSwitch} variant={primary === 'confirm' ? 'primary' : 'outline'}
     loading={busy} onPress={() => select(confirm, true)} />;
@@ -185,17 +169,8 @@ export default function Profiles() {
         <Button title={c.cancel} variant="ghost" onPress={() => setConfirm(null)} />
       </View>}
       {profile.mode === 'personal' && (!profile.captain || (!profile.shop && me?.capabilities?.enabledServices.includes('shop'))) && <ListGroup bare>
-        {!profile.captain && <View>
-          <ListRow icon="car-outline" label={c.profileApplyCaptain} expanded={applyOpen}
-            onPress={() => { if (!applying) { setError(''); setApplying(true); } else if (!busy) setApplying(false); }} />
-          {applyOpen && <View style={{ paddingHorizontal: 14 }}>
-            <Txt variant="label">{c.vehicle}</Txt>
-            <Choices label={c.vehicle} value={vehicle} onChange={setVehicle} items={vehicles.map(key => ({ key, label: c[key] }))} />
-            {vehicle !== 'bicycle' && <Field label={c.plate} value={plate} onChangeText={setPlate} maxLength={12} />}
-            {submitApplication}
-            <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setApplying(false)} />
-          </View>}
-        </View>}
+        {!profile.captain && <ListRow icon="car-outline" label={c.profileApplyCaptain}
+          onPress={() => router.push('/captain-apply')} />}
         {!profile.shop && me?.capabilities?.enabledServices.includes('shop') &&
           <ListRow icon="add-circle-outline" label={c.merchantApplyTitle} onPress={() => router.push('/merchant')} />}
       </ListGroup>}
