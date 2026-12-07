@@ -260,4 +260,9 @@ assert.ok(bookSource.includes('locate: { position: \'absolute\', gap: 8 }'), 'bo
 assert.ok(pinSheetSource.includes("<IconButton compact icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet uses compact locate IconButton to match book pin mode');
 const countdownSection = kitSource.slice(kitSource.indexOf('export function Countdown'), kitSource.indexOf('export function Banner'));
 assert.ok(kitSource.includes('{isolate(name)}') && !countdownSection.includes('accessibilityLiveRegion'), 'PersonRow isolates names and Countdown omits ticking live-region spam');
+
+// Wind 4 Slice 2: Captain offers show price-labeled Accept, outline Counter, quick counter-price pills, and secondary buttons use colors.actionSoft.
+const driverIndexSource = fs.readFileSync(path.join(srcDir, 'app/driver/index.tsx'), 'utf8');
+assert.ok(driverIndexSource.includes('trailing={earn(selected)}') && driverIndexSource.includes('counterPresets(priceForm.recommended)'), 'Captain offers carry trailing earn figure on Accept and quick counter-price presets');
+assert.ok(uiSource.includes('secondary: { bg: colors.actionSoft, fg: colors.onActionSoft }'), 'Button secondary uses Wind 4 colors.actionSoft/onActionSoft pair');
 console.log('design rtl and motion ok');

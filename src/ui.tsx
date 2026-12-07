@@ -378,7 +378,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   const tone = {
     // `soft` (the second choice) is an outline: its pale fill read as disabled, and several together looked equal.
     // `secondary` (COMPONENTS.md §3): the soft action-soft fill (7:1) for a clear second choice.
-    primary: { bg: palette.forest, fg: palette.onFill }, secondary: { bg: palette.olivePale, fg: colors.onActionSoft },
+    primary: { bg: palette.forest, fg: palette.onFill }, secondary: { bg: colors.actionSoft, fg: colors.onActionSoft },
     soft: { bg: palette.card, fg: palette.ink },
     danger: { bg: palette.card, fg: palette.error }, ghost: { bg: 'transparent', fg: palette.secondary }, // danger is an error outline: a pale fill vanished on pale cards
     outline: { bg: palette.card, fg: palette.ink },

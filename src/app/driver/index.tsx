@@ -3,7 +3,7 @@ import { Linking, Platform, StyleSheet, View, type ScrollView } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { api, ApiError, apiSessionRevision, SUPPORT_URL, useApi } from '../../api';
-import { canTake, cities, city, commissionOn, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRange, poolable, type CityId, type Order, type Point } from '../../model';
+import { canTake, cities, city, commissionOn, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRange, poolable, type CityId, type Order, type Point } from '../../model';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { DriverMap } from '../../driver-map';
 import { pickupLocation } from '../../pickup-location';
@@ -303,7 +303,7 @@ export default function Jobs() {
   const connect = profile ? !profile.captainOnline && changeAvailability : showPresence && presence.connect;
   const disconnect = profile ? profile.captainOnline && changeAvailability : showPresence && presence.disconnect;
   const resumeFirst = assigned && !selectedOnPage?.chosen;
-  const acceptButton = selected && <Button title={c.accept} icon="checkmark-circle-outline" disabled={!!waiting}
+  const acceptButton = selected && <Button title={c.accept} trailing={earn(selected)} icon="checkmark-circle-outline" disabled={!!waiting}
     onPress={() => accept(selected)} loading={busy === selected.id && !priceForm} variant={priceForm || needsTracking || resumeFirst ? 'outline' : 'primary'} />;
   const sendIsPrimary = !needsTracking && !consentOpen && !(connect && offline);
   const sendOfferButton = priceForm && <Button title={fill(c.sendOffer, { p: priceOK ? money(proposed) : '' }).trim()} icon="paper-plane-outline"
@@ -431,11 +431,14 @@ export default function Jobs() {
         </View>}
         {connect && primary !== connect && <View style={styles.section}>{connect}</View>}
         {idleOffline ? null : selected ? <View testID={`captain-job-decision-${selected.id}`} style={styles.decision}>
-          <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <Txt variant="title" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{c[selected.service]}</Txt>
+          <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Row gap={6} style={styles.servicePill}>
+              <ServiceIcon service={selected.service} size={18} />
+              <Txt variant="label" style={{ flexShrink: 1 }}>{c[selected.service]}</Txt>
+            </Row>
             <View style={{ flexShrink: 0, alignItems: rtl ? 'flex-start' : 'flex-end' }}>
               <Txt variant="caption">{c.earnLabel}</Txt>
-              <Txt variant={assigned ? 'title' : 'display'} style={{ color: palette.olive, fontVariant: ['tabular-nums'] }}>{earn(selected)}</Txt>
+              <Txt variant={assigned ? 'title' : 'display'} style={{ color: palette.ink, fontVariant: ['tabular-nums'] }}>{earn(selected)}</Txt>
             </View>
           </Row>
           <RouteLine from={selected.pickupArea || city(selected.pickupCity)[language]} to={selected.dropoffArea || city(selected.dropoffCity)[language]}
@@ -480,6 +483,9 @@ export default function Jobs() {
             && <Button title={c.dispatchOfferSettings} variant="ghost" onPress={() => router.push('/profile')} />}
           {priceForm ? <View style={styles.section}>
             <Txt variant="caption">{fill(c.recommendedIs, { p: money(priceForm.recommended) })}</Txt>
+            <FilterChips label={c.offerPrice} value={priceForm.text}
+              items={counterPresets(priceForm.recommended).map(n => ({ key: String(n), label: money(n) }))}
+              onChange={key => setOffering({ id: priceForm.order.id, text: key, blurred: false })} />
             <Field label={`${c.offerPrice} (₪)`} keyboardType="number-pad" value={priceForm.text} maxLength={4}
               onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, ''), blurred: false })}
               onBlur={() => setOffering(cur => cur ? { ...cur, blurred: true } : cur)}
@@ -487,7 +493,7 @@ export default function Jobs() {
             {(!priceForm.text || (!priceOK && !priceForm.blurred && priceForm.text.length < String(hi).length)) && <Txt variant="caption">{fill(c.offerWhole, { lo: money(lo), hi: money(hi) })}</Txt>}
             {sendOfferButton}
             <Button title={c.cancel} variant="ghost" onPress={() => setOffering(null)} />
-          </View> : !selected.dispatch && selected.recommendedPrice != null && !(assigned && blocked(selected)) && <Button title={c.offerPrice} icon="pricetags-outline" variant="ghost"
+          </View> : !selected.dispatch && selected.recommendedPrice != null && !(assigned && blocked(selected)) && <Button title={c.offerPrice} icon="pricetags-outline" variant="outline"
             disabled={busy !== null || blocked(selected) || !work.known || offline}
             onPress={() => setOffering({ id: selected.id, text: String(selected.myOffer?.price ?? selected.recommendedPrice) })} />}
         </View> : !!jobs?.length || profile && offline ? null : pagingUnavailable ? <View style={styles.section}>
@@ -536,6 +542,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   section: { paddingVertical: 12, gap: 8 },
   rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
   decision: { backgroundColor: palette.card, borderRadius: 16, borderWidth: 1, borderColor: palette.line, padding: 16, marginVertical: 8, gap: 8 },
+  servicePill: { alignItems: 'center', borderWidth: 1, borderColor: palette.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, maxWidth: '65%' },
   fact: { alignItems: 'flex-start', paddingTop: 4 },
   offerRow: { minHeight: 44, paddingVertical: 10, justifyContent: 'center' },
   options: { marginTop: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },

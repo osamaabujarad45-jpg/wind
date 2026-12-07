@@ -419,7 +419,7 @@ async function unavailableJobAccepts(page, c) {
   const first = await page.locator(decisions).getAttribute('data-testid');
   const ids = await page.locator(choices).evaluateAll(rows => rows.map(row => row.getAttribute('data-testid')));
   const check = async () => {
-    for (const accept of await page.getByRole('button', { name: c.accept, exact: true, includeHidden: true }).all())
+    for (const accept of await page.getByRole('button', { name: new RegExp(`^${c.accept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`), includeHidden: true }).all())
       assert.equal(await accept.isDisabled(), true, 'a blocked job must never expose enabled Accept');
   };
   await check();
@@ -612,7 +612,7 @@ for (const language of ['ar', 'en']) {
       // C-Offline (G1): Heading to, Today and Go online; no job card, so nothing to accept until online.
       await page.getByTestId('captain-today').waitFor();
       assert.equal(await page.locator('[data-testid^="captain-job-decision-"], [data-testid^="captain-job-choice-"]').count(), 0);
-      assert.equal(await page.getByRole('button', { name: t.accept, exact: true, includeHidden: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: new RegExp(`^${t.accept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`), includeHidden: true }).count(), 0);
     }
     // A closed sheet's body is inert: includeHidden keeps this "never offered to a customer" check from passing for that reason alone.
     if (screen.id === 'order-parcel-live')
@@ -687,7 +687,7 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
     if (request.method() === 'POST' && request.url().endsWith('/api/location')) { publications++; lastLocation = request.postDataJSON(); }
   });
   await page.goto(`http://localhost:${WEB_PORT}/driver`, { waitUntil: 'networkidle' });
-  const acceptJob = page.getByRole('button', { name: copy.ar.accept, exact: true });
+  const acceptJob = page.getByRole('button', { name: new RegExp(`^${copy.ar.accept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`) });
   async function selectJob(id) {
     const decision = page.getByTestId(`captain-job-decision-${id}`);
     const select = page.getByTestId(`captain-job-choice-${id}`).getByRole('button');

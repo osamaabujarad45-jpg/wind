@@ -496,6 +496,15 @@ export const OFFER_BAND = [0.5, 2] as const; // ponytail: against typos, not a f
 export const offerRange = (recommended: number) =>
   [Math.max(1, Math.ceil(recommended * OFFER_BAND[0])), Math.max(1, Math.floor(recommended * OFFER_BAND[1]))] as const;
 
+/** Quick counter-price chips around a recommended fare, strictly whole shekels inside offerRange(recommended). */
+export function counterPresets(recommended: number): number[] {
+  const base = Math.max(1, Math.round(recommended));
+  const [lo, hi] = offerRange(recommended);
+  const step = base >= 40 ? 5 : 2;
+  const raw = [base - step, base, base + step, base + step * 2];
+  return [...new Set(raw.filter(n => n >= lo && n <= hi))];
+}
+
 export function commissionOn(price: number, rate: number): number {
   return Math.round(price * rate * 100) / 100;
 }

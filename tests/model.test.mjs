@@ -182,3 +182,17 @@ assert.equal(isolate('\u061c'), '');
 assert.equal(ltr(''), '');
 assert.equal(ltr('\u061c'), '');
 assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');
+
+// Wind 4 quick counter-price presets stay integer, unique, and inside offerRange().
+{
+  const { counterPresets, offerRange } = await import('../src/model.ts');
+  assert.deepEqual(counterPresets(34), [32, 34, 36, 38]);
+  assert.deepEqual(counterPresets(60), [55, 60, 65, 70]);
+  for (const r of [1, 2, 5, 15, 34, 40, 120]) {
+    const [lo, hi] = offerRange(r);
+    const presets = counterPresets(r);
+    assert.ok(presets.length >= 1 && presets.length <= 4, `presets count for ${r}`);
+    assert.ok(presets.every(p => Number.isInteger(p) && p >= lo && p <= hi), `presets in range for ${r}: ${presets}`);
+    assert.equal(new Set(presets).size, presets.length, `presets unique for ${r}`);
+  }
+}
