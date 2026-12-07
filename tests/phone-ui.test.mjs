@@ -266,6 +266,7 @@ for (const [input, expected] of [
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
       '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
+      '../../wind-kit': { SkeletonList: 'SkeletonList' },
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language: 'en', money: String, err: String }) },
       ...themeModules('../../'),
     });

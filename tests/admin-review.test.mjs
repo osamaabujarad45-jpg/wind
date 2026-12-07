@@ -100,6 +100,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
       AdminDisclosure: 'AdminDisclosure', AdminStatus: 'AdminStatus', AdminTabs: 'AdminTabs',
     },
     '../../ui': ui,
+    '../../wind-kit': { SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList' },
     ...themeModules('../../'),
     'expo-router': { router: {} },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },

@@ -11,6 +11,7 @@ import {
   Button, Card, Choices, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy,
 } from '../../ui';
 import { useTheme } from '../../theme-context';
+import { SkeletonList } from '../../wind-kit';
 
 export default function Users() {
   const { palette } = useTheme();
@@ -107,7 +108,7 @@ export default function Users() {
       <AdminTabs label={c.users} items={(['all', 'customer', 'driver', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : c[key] }))} value={role} onChange={setRole} />
     </View>
     <ErrorText>{actionError || (error && err(error))}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="people-outline" title={c.noUsers} />
+    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0 ? <Empty icon="people-outline" title={c.noUsers} />
       : data.map(user => <AdminLine key={user.id}>
         <Press onPress={() => setOpenId(openId === user.id ? null : user.id)} accessibilityState={{ expanded: openId === user.id }}
           accessibilityLabel={[user.name, user.phone, c[user.role], c[user.status], user.vehicle && c[user.vehicle], user.permanentlyApprovedAt && c.permanentlyApproved].filter(Boolean).join(listSep(language))}

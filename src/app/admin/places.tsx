@@ -4,6 +4,7 @@ import { api, useApi } from '../../api';
 import { useOnce } from '../../use-once';
 import { city, isolate, ltr, type CityId } from '../../model';
 import { Button, Card, Choices, confirm, Empty, ErrorText, Header, Loading, Row, Screen, Section, Txt, useCopy, haptic } from '../../ui';
+import { SkeletonList } from '../../wind-kit';
 
 type Suggestion = { id: number; nameAr: string; nameEn: string; city: CityId; note: string; latitude: number; longitude: number; phone: string; website: string; hours: string; status: 'pending' | 'approved' | 'hidden'; authorPhone?: string | null; createdAt: number };
 
@@ -29,7 +30,7 @@ export default function AdminPlaces() {
     <Choices tabs="underline" label={c.placeSuggestTitle} value={status} onChange={next => { setStatus(next); setFailure(''); }}
       items={[{ key: 'pending', label: c.placeSuggestPending }, { key: 'approved', label: c.placeSuggestApproved }]} />
     <ErrorText>{failure || (list.error ? err(list.error) : '')}</ErrorText>
-    {!list.data ? <Loading failed={!!list.error} onRetry={reload} /> : !suggestions.length ? <Empty icon="map-outline" title={status === 'pending' ? c.approvalsNone : c.placeSuggestNonePublished} /> : <View style={{ gap: 8 }}>
+    {!list.data ? (list.error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : !suggestions.length ? <Empty icon="map-outline" title={status === 'pending' ? c.approvalsNone : c.placeSuggestNonePublished} /> : <View style={{ gap: 8 }}>
       <Section title={`${status === 'pending' ? c.placeSuggestPending : c.placeSuggestApproved} · ${suggestions.length}`} />
       {suggestions.map(item => <Card key={item.id}>
         <Txt variant="title">{isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}</Txt>

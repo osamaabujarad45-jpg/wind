@@ -387,4 +387,35 @@ assert.ok(
   'merchant/index.tsx renders SkeletonList for both profile and inbox loads and uses tabular-nums + space tokens',
 );
 
+// R5.2: Remaining Merchant screens and core Admin operations screens adopt shimmer SkeletonCard/SkeletonList + touchMin/space tokens while preserving <Loading failed retry states.
+const merchantCatalogueSource = fs.readFileSync(path.join(srcDir, 'app/merchant/catalogue.tsx'), 'utf8');
+assert.ok(
+  merchantCatalogueSource.includes('<SkeletonList rows={4} />') &&
+  merchantCatalogueSource.includes('minHeight: sizes.touchMin') &&
+  merchantCatalogueSource.includes('space[2]') &&
+  merchantCatalogueSource.includes('<Loading failed onRetry={reload} />'),
+  'merchant/catalogue.tsx adopts SkeletonList, sizes.touchMin, space tokens, and error retry',
+);
+assert.doesNotMatch(merchantCatalogueSource, /minHeight:\s*44\b/, 'merchant/catalogue.tsx replaces 44dp switch row with sizes.touchMin');
+for (const [name, source] of [
+  ['merchant/shop.tsx', fs.readFileSync(path.join(srcDir, 'app/merchant/shop.tsx'), 'utf8')],
+  ['merchant/order/[id].tsx', fs.readFileSync(path.join(srcDir, 'app/merchant/order/[id].tsx'), 'utf8')],
+]) {
+  assert.ok(source.includes('<SkeletonCard /><SkeletonList rows={3} decorative />') && source.includes('<Loading failed onRetry={reload} />'), `${name} adopts SkeletonCard + decorative SkeletonList while keeping error retry`);
+}
+for (const [name, source, needle] of [
+  ['admin/index.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/index.tsx'), 'utf8'), '<SkeletonCard /><SkeletonList rows={3} decorative />'],
+  ['admin/settings.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/settings.tsx'), 'utf8'), '<SkeletonCard /><SkeletonList rows={3} decorative />'],
+  ['admin/orders.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/orders.tsx'), 'utf8'), '<SkeletonList rows={4} />'],
+  ['admin/cash.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/cash.tsx'), 'utf8'), '<SkeletonList rows={4} />'],
+  ['admin/users.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/users.tsx'), 'utf8'), '<SkeletonList rows={4} />'],
+  ['admin/merchants.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/merchants.tsx'), 'utf8'), '<SkeletonList rows={4} />'],
+  ['admin/places.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/places.tsx'), 'utf8'), '<SkeletonList rows={4} />'],
+  ['admin/support.tsx', adminSupportSource, '<SkeletonList rows={4} />'],
+  ['admin/approvals.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/approvals.tsx'), 'utf8'), '<SkeletonList rows={4} />'],
+]) {
+  assert.ok(source.includes(needle) && source.includes('<Loading failed'), `${name} adopts shimmer skeleton while keeping <Loading failed error retry`);
+}
+assert.ok(adminSupportSource.includes('<SkeletonList rows={3} />'), 'admin/support.tsx detail view adopts SkeletonList rows={3}');
+
 console.log('design rtl and motion ok');

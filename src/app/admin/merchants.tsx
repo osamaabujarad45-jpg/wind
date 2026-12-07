@@ -10,6 +10,7 @@ import { newRequestId } from '../../booking';
 import { useOnce } from '../../use-once';
 import { city, isolate, licenceExpiryFromText, listSep, ltr, minorFromText, orderCode, type Merchant, type Order } from '../../model';
 import { Button, confirm, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { SkeletonList } from '../../wind-kit';
 
 type AdminMerchant = Merchant & { balanceAgorot: number; payableAgorot: number };
 
@@ -20,7 +21,7 @@ export default function AdminMerchants() {
   const attention = useApi<{ orders: Order[] }>('/admin/shop/attention', 30_000);
   const why = (o: Order) => o.shop?.handoverException && o.status === 'at_pickup' ? c.adminAttn_handover : o.status === 'searching' ? c.adminAttn_no_captain
     : o.status === 'on_hold' || o.status === 'returned' ? c.adminAttn_fault : c.adminAttn_locked;
-  if (!data) return <Screen><Header title={c.adminShops} /><Loading failed={!!error} onRetry={reload} error={error} /></Screen>;
+  if (!data) return <Screen><Header title={c.adminShops} />{error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />}</Screen>;
   return <Screen onRefresh={reload}>
     <Header title={c.adminShops} />
     {!!attention.data?.orders.length && <>

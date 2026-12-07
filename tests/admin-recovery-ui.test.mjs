@@ -36,6 +36,7 @@ const modules = {
   '@expo/vector-icons': { Ionicons: 'Ionicons' },
   '../../ui': { ...ui, fill: copy.fill, useCopy: () => ({ c: copy.copy.en, err: e => e.message }),
     haptic: { success() {}, error() {} }, confirm: (_message, yes) => { confirmCount++; yes(); } },
+  '../../wind-kit': { SkeletonList: 'SkeletonList' },
   ...themeModules('../../'),
 };
 const source = ts.transpileModule(readFileSync(new URL('../src/app/admin/users.tsx', import.meta.url), 'utf8'),
