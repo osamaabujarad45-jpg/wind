@@ -31,7 +31,7 @@ test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-ar
 test('public/install.html and install.css provide bilingual AR+EN iPhone Safari and iOS 16.4+ Web Push guidance', () => {
   const html = read('../public/install.html');
   const css = read('../public/install.css');
-  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=pilot1204a">/);
+  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=wind4a">/);
   assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5EFE5">/);
   assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#12100D">/);
   const iphoneSection = html.slice(html.indexOf('<section id="iphone"'), html.indexOf('</section>', html.indexOf('<section id="iphone"')));

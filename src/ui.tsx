@@ -340,7 +340,7 @@ export const isKeyboardFocus = () => Platform.OS === 'web' && keyboardFocus;
 export const webNoOutline: StyleProp<ViewStyle> = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as ViewStyle) : undefined;
 export const focusRing = (color: string): ViewStyle => ({ outlineStyle: 'solid', outlineWidth: 2, outlineOffset: 2, outlineColor: color } as ViewStyle); // colors.focus (SYSTEM.md §8)
 
-export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityHint, accessibilityLanguage, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt }: {
+export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityHint, accessibilityLanguage, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt, focusColor }: {
   children: React.ReactNode; onPress?: () => void; style?: StyleProp<ViewStyle>; containerStyle?: StyleProp<ViewStyle>; disabled?: boolean;
   accessibilityLabel?: string; accessibilityRole?: 'button' | 'link' | 'radio' | 'checkbox'; accessibilityState?: { checked?: boolean; busy?: boolean; expanded?: boolean };
   accessibilityHint?: string; // read after the label on iOS and Android (the web has no equivalent and reads the text beside it)
@@ -349,6 +349,8 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   hitSlop?: number | { top?: number; bottom?: number; left?: number; right?: number }; // for controls drawn smaller than 44pt
   dim?: boolean; // false when the control draws its own disabled colours: a 50% wash turns white labels on forest into grey
   tilt?: boolean; // a tile that leans back in depth as it is pressed, like a key going down (home service tiles)
+  /** Override the keyboard focus ring colour on fixed-dark surfaces (e.g. the dusk hero on Welcome). */
+  focusColor?: string;
 }) {
   const [pressed, setPressed] = useState(false);
   const [ring, setRing] = useState(false);
@@ -360,7 +362,7 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
     accessibilityHint={aloud(accessibilityHint)} accessibilityLanguage={accessibilityLanguage} {...lang}
     aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => { setPressed(true); if (!keyboardFocus) setRing(false); }} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
     onFocus={() => setRing(Platform.OS === 'web' && keyboardFocus)} onBlur={() => setRing(false)}>
-    <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), ring && focusRing(colors.focus), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
+    <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), ring && focusRing(focusColor ?? colors.focus), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
   </Pressable>;
 }
 

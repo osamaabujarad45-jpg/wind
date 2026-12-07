@@ -69,7 +69,7 @@ Ionicons outline, 2px strokes, rounded ends, 18–22px in rows and 24px in the b
 
 **Dusk over the hills.** Flat cut-paper shapes: terraced limestone hills, olive trees, a town with a dome, a stone road that winds up to a clay dot, and the clay ring-sun of the mark. Warm earth only: ink, umber, limestone, olive, clay, ember. No people's faces, no flags, no politics. Used on first run, empty states and the quiet moments (no network: "the road is quiet").
 
-Source: `assets/Illustrations/welcome-hills.svg` (artboard 390 × 460; exported @3x for the app as `assets/welcome-hills.jpg`).
+Source: `docs/design/brand-4/welcome-hills.svg` (artboard 390 × 460; exported @3x for the app as `assets/welcome-hills.jpg`).
 
 ## Motion and haptics
 

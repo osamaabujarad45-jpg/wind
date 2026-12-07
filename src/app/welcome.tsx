@@ -37,6 +37,7 @@ export default function Welcome() {
             <Txt variant="title" style={{ flex: 1, color: STONE }}>{c.brand}</Txt>
             {/* Written and spoken in the language it switches to, so a reader of that language finds it. */}
             <Press accessibilityLabel={c.languageSwitch} accessibilityLanguage={language === 'ar' ? 'en' : 'ar'}
+              focusColor={colors.night.focus}
               onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} style={styles.language}>
               <Txt variant="label" style={{ color: STONE }}>{c.language}</Txt>
             </Press>
