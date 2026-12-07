@@ -138,7 +138,7 @@ export function PersonRow({ title, name, initial, detail, plate, approved, appro
         {approved && <Ionicons name="shield-checkmark" size={16} color={palette.blue} accessibilityLabel={aloud(approvedLabel)} accessibilityRole="image" />}
       </View>
       {(!!plate || !!detail) && <View style={{ flexDirection: row, alignItems: 'center', flexWrap: 'wrap', gap: space[2] }}>
-        {!!plate && <View style={[styles.plate, { borderColor: palette.field }]}><Txt variant="label" style={{ writingDirection: 'ltr' }}>{ltr(plate)}</Txt></View>}
+        {!!plate && <View style={styles.plate}><Txt variant="label" style={styles.plateText}>{ltr(plate)}</Txt></View>}
         {!!detail && <Txt variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>{detail}</Txt>}
       </View>}
     </View>
@@ -329,7 +329,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   person: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },
   dot: { position: 'absolute', top: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
-  plate: { minHeight: 28, borderRadius: radius.sm, borderWidth: 1, paddingHorizontal: space[2], justifyContent: 'center' },
+  plate: { minHeight: 28, borderRadius: radius.sm, borderWidth: 1.5, borderColor: palette.ink, backgroundColor: palette.card, paddingHorizontal: space[2], justifyContent: 'center' },
+  plateText: { writingDirection: 'ltr', letterSpacing: 1.2, fontVariant: ['tabular-nums'], color: palette.ink },
   round: { width: sizes.touchMin, height: sizes.touchMin, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   banner: { minHeight: sizes.control, borderRadius: radius.md, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   bannerAction: { minHeight: sizes.touchMin, justifyContent: 'center', paddingHorizontal: space[1] },
