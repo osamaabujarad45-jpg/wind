@@ -47,6 +47,7 @@ import { forgetDriver, registerNearbyRoutes, sawDriver } from './domain/nearby.t
 import { areaName, registerPlaceIndexRoutes, streetName } from './domain/place-index.ts';
 import { registerPlaceLinkRoutes } from './domain/place-link.ts';
 import { registerPlaceContributionRoutes } from './domain/place-contributions.ts';
+import { registerOfferRoutes } from './domain/offers.ts';
 import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
@@ -70,7 +71,7 @@ import { brotliCompress } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
   type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
@@ -447,6 +448,26 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     ...(viewer.role === 'driver' && (assigned || r.status === 'searching') && { customerStats: cards
       ? cards.customers.get(Number(r.customer_id)) ?? { rating: null, trips: 0 } : await customerStats(r.customer_id) }),
     ...(personal && r.status === 'searching' && r.recommended_price != null && { offers: (await offersFor(r.id)) }),
+    ...((personal || viewer.role === 'driver') && r.status === 'searching' && r.recommended_price != null && r.discount != null && await (async () => {
+      const cap = await promoCapFor(Number(r.id), Number(r.discount));
+      return cap != null && cap > Number(r.discount) ? { promoAmount: cap } : {};
+    })()),
+    ...(personal && r.status === 'searching' && r.recommended_price != null && await (async () => {
+      const rel = await one('SELECT u.name, x.released_at AS at FROM order_releases x JOIN users u ON u.id = x.driver_id WHERE x.order_id = ? ORDER BY x.released_at DESC LIMIT 1', r.id);
+      const blk = await one("SELECT detail, created_at AS at FROM security_events WHERE order_id = ? AND action = 'COURIER_BLOCKED' ORDER BY created_at DESC, id DESC LIMIT 1", r.id);
+      let blkName: string | null = null;
+      if (blk && (!rel || Number(blk.at) >= Number(rel.at))) {
+        try {
+          const d = JSON.parse(String(blk.detail)) as { driverId?: number; custody?: boolean };
+          if (!d.custody && typeof d.driverId === 'number' && Number.isInteger(d.driverId)) {
+            const u = await one('SELECT name FROM users WHERE id = ?', d.driverId);
+            if (u) blkName = String(u.name);
+          }
+        } catch { /* ignore malformed audit detail */ }
+      }
+      const driverName = blkName ?? (rel ? String(rel.name) : null);
+      return driverName ? { reassignedFrom: { driverName, agreedPrice: Number(r.price) } } : {};
+    })()),
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
@@ -467,7 +488,7 @@ async function toOrders(rows: Row[], viewer: User): Promise<Order[]> {
 
 // Driver offers (SPEC-driver-offers.md). An offer counts while it is fresh and its driver is active, free and has not
 // released the order; anything else is invisible and cannot be accepted.
-const OFFER_TTL = 10 * 60_000; // ponytail: inDrive-like window; tune from how long customers take to choose
+const OFFER_TTL = OFFER_TTL_MS; // 10-minute captain offer window (7 Dec 2026)
 // An offer stays open while its driver is free, or (RIDE-13) when the order is a parcel or a shared ride and everything the driver
 // carries can share the vehicle too. Seats are counted in code (offersFor, the offer accept): SQL only keeps the shape.
 const poolableSql = (t: string) => `(${t}.service = 'parcel' OR (${t}.service = 'ride' AND ${t}.shared <> 0))`;
@@ -2675,7 +2696,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     pickupContact ?? contact,
     effDetail,
     quoted.option as string, Number(quoted.loading_help), price, String(randomInt(1000, 10000)), nowTs, nowTs, scheduledFor, promo?.discount ?? null,
-    service === 'parcel' ? null : price, null, recipientName, recipientPhone, quoteId, priority, cashPayer)).lastInsertRowid);
+    price, null, recipientName, recipientPhone, quoteId, priority, cashPayer)).lastInsertRowid);
     if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, nowTs));
     else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, nowTs));
@@ -2697,8 +2718,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     return (await getOrder(id, user));
   }
   const service = services.includes(body.service) && body.service !== 'shop' ? body.service as Service : fail(400, 'invalid_service');
-  // Parcels have one standard price: nothing to offer on, so no recommendation (SPEC-parcel-standard.md).
-  const recommended = service === 'parcel' ? undefined : smart?.price;
+  // Smart in-app bookings (including parcels, 7 Dec 2026) enable 80–125% captain offers; Souq partner and legacy fixed bookings keep recommended = undefined.
+  const recommended = smart?.price;
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
   sharedRide(service, body.shared);
   if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity)) fail(400, 'invalid_city');
@@ -3612,16 +3633,17 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   if (!Number.isInteger(body.price) || body.price < min || body.price > max) fail(400, 'invalid_offer');
   await guardCashCeiling(body.price, order.id); // a driver's own price may not take the order past the ceiling either
   await guardCashCap(user.id, body.price, await driverRate(user.id));
-  // A driver changing their own live offer does not ring the customer again; a first or renewed one does.
+  // A driver changing their own live offer does not ring the customer again (SPEC-offer-alerts.md); exact-amount expectedPrice still guards acceptance.
   if (!(await one('SELECT 1 FROM order_offers WHERE order_id = ? AND driver_id = ? AND created_at > ?', order.id, user.id, Date.now() - OFFER_TTL)))
     await queuePush([(await one('SELECT customer_id FROM orders WHERE id = ?', order.id))!.customer_id as number], 'offer', order.id);
   (await run(`INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(order_id, driver_id) DO UPDATE SET price = excluded.price, created_at = excluded.created_at`, order.id, user.id, body.price, Date.now()));
   return (await getOrder(order.id, user));
 });
-route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params }) => {
+route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, body }) => {
   need(user, 'customer');
   needActive(user);
+  if (body?.expectedPrice !== undefined && !Number.isInteger(body.expectedPrice)) fail(400, 'invalid_input');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     if (persistence.backend === 'postgres') {
@@ -3634,6 +3656,7 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params }) 
     if (r.status !== 'searching') fail(409, 'order_changed');
     const f = (await one(`SELECT f.price, u.id, u.vehicle FROM order_offers f JOIN users u ON u.id = f.driver_id WHERE f.order_id = ? AND f.driver_id = ? ${offerOpen}`,
       r.id, Number(params[1]), Date.now() - OFFER_TTL)) ?? fail(409, 'offer_expired');
+    if (body?.expectedPrice !== undefined && Number(f.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
     if (!servesFor(f.vehicle).includes(r.service) || await profileAssignmentRefusal({ id: r.id, service: r.service }, Number(f.id))) fail(409, 'offer_expired');
     // Offers outlive a driver's next job while they can still pool (RIDE-13): one that no longer fits the vehicle has lapsed.
     const offerCarrying = await activeLoad(Number(f.id));
@@ -3644,9 +3667,11 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params }) 
     await guardCashCap(Number(f.id), Number(f.price), rate, 'offer_expired'); // the driver went over the cash cap since offering
     const now = Date.now();
     if (shippingOrder(r)) await recordAssignedFrom(r.id, Number(f.id), user.id);
-    // A promo or credit never discounts more than the fare minus ₪1 (as at booking).
-    (await run(`UPDATE orders SET driver_id = ?, price = ?, discount = CASE WHEN discount IS NULL THEN NULL ELSE MIN(discount, ? - 1) END,
-      commission = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'`, f.id, f.price, f.price, commissionOn(f.price, rate), now, now, r.id));
+    // A promo or credit never discounts more than the fare minus ₪1; restoring on a higher offer brings back full promo room.
+    const nextDiscount = r.discount == null ? null : await restoredDiscount(r.id, Number(f.price), Number(r.discount));
+    const cappedDiscount = nextDiscount == null ? null : Math.min(nextDiscount, Math.max(0, Number(f.price) - 1));
+    (await run(`UPDATE orders SET driver_id = ?, price = ?, discount = ?,
+      commission = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), now, now, r.id));
     await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, r.id); // T33: both backends bind the rate snapshot
     await rideLifecycle.ensureAssignment(r.id, Number(f.id), 'legacy');
     const pooled = poolable({ service: r.service as Service, shared: !!Number(r.shared ?? 0) });
@@ -3658,14 +3683,21 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params }) 
   return (await getOrder(Number(params[0]), user));
 });
 
-async function restoredDiscount(orderId: number, price: number, current: number | null) {
-  if (current == null || price < 2) return current;
+async function promoCapFor(orderId: number, current: number | null) {
+  if (current == null || current < 0) return null;
   const redemption = (await one('SELECT p.amount FROM promo_redemptions pr JOIN promo_codes p ON p.id = pr.promo_id WHERE pr.order_id = ?', orderId));
-  if (redemption) return Math.min(Number(redemption.amount), price - 1);
-  if ((await one('SELECT referee_id FROM referrals WHERE order_id = ?', orderId))) return Math.min(REFERRAL_REWARD, price - 1);
+  if (redemption) return Number(redemption.amount);
+  if ((await one('SELECT referee_id FROM referrals WHERE order_id = ?', orderId))) return REFERRAL_REWARD;
   return current;
 }
 
+async function restoredDiscount(orderId: number, price: number, current: number | null) {
+  if (current == null || price < 2) return current;
+  const cap = await promoCapFor(orderId, current);
+  return cap == null ? current : Math.min(cap, price - 1);
+}
+
+registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder });
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
   db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
@@ -3709,8 +3741,8 @@ route('POST', '/api/orders/:id/release', async ({ user, params }) => {
       await shop.guardCaptainExit({ id: current.id, service: current.service, status: current.status }, 'release');
       (await safetyFree(current.id));
       const now = Date.now();
-      // Back to the recommendation, but never above a per-order cash ceiling lowered since the booking (ADM-12).
-      const restoredPrice = await restoredFare(current.id, current.recommendedPrice ?? current.price, current.price);
+      // Never raise the customer's agreed fare after release without a new yes (7 Dec 2026); lowering back to the recommendation is allowed.
+      const restoredPrice = Math.min(current.price, await restoredFare(current.id, current.recommendedPrice ?? current.price, current.price));
       const discount = (await restoredDiscount(current.id, restoredPrice, current.discount));
       (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
         job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, restoredPrice, discount, now, now, current.id)); // back to the recommendation
@@ -4889,8 +4921,8 @@ const editUser: Handler = async ({ user, params, body }) => {
       // a pay review that requires a different deciding administrator. This transaction rolls back the block.
       if (privateAdminEnabled() && !o.requeued && !o.supportHolds
           && (o.service !== 'ride' || persistence.backend === 'postgres')) fail(409, 'handover_before_block');
-      if (o.requeued) { // not collected yet: back to the pool, as a release would
-        const backPrice = await restoredFare(Number(o.id), (o.recommended_price ?? o.price) as number, o.price as number); // ADM-12, as a release
+      if (o.requeued) { // not collected yet: back to the pool, never above the customer's agreed fare (7 Dec 2026)
+        const backPrice = Math.min(Number(o.price), await restoredFare(Number(o.id), (o.recommended_price ?? o.price) as number, o.price as number)); // ADM-12, as a release
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
         (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
           job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, backPrice, backDiscount, now, now, o.id));
@@ -5383,6 +5415,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         if (!enabledServices.includes(order.service)) fail(409, 'service_unavailable');
         await guardRideAssignment(Number(order.id)); // same lock order and refuse-before-write as a driver accept
         const offer = await one('SELECT price FROM order_offers WHERE order_id=? AND driver_id=?', Number(customerOffer[1]), Number(customerOffer[2]));
+        if (body?.expectedPrice !== undefined && !Number.isInteger(body.expectedPrice)) fail(400, 'invalid_input');
+        if (offer && body?.expectedPrice !== undefined && Number(offer.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
         if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2])), 'offer_expired');
         if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR UPDATE', Number(customerOffer[2])); // captain before policy (Sol R2-H1)
         await eligibility.guard(Number(customerOffer[2]), Number(customerOffer[1]), 'offer_accept', body.capacityProtocol, undefined, body.expectedRequirementsRevision);

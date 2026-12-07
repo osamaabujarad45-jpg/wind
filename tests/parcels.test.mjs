@@ -89,8 +89,13 @@ try {
   assert.equal(orders[1].cashPayer, 'sender');
   assert.equal('cashPayer' in orders[2], false, 'omitted cashPayer keeps WP01 wire shape');
   assert.equal((await call('/orders', { token: customer.token, body: { ...far, cashPayer: 'nobody', quotedPrice: 20, requestId: randomUUID() }, expect: 400 })).error, 'invalid_input');
-  for (const o of orders) assert.equal(o.recommendedPrice, null);
-  await call(`/jobs/${orders[0].id}/offer`, { token: courier.token, body: { price: 25 }, expect: 409 }); // fixed price: Accept only
+  // In-app smart parcels accept captain offers in 80–125% (7 Dec 2026); legacy/fixed parcels stay Accept-only.
+  assert.equal(orders[0].recommendedPrice, 20);
+  assert.equal(orders[1].recommendedPrice, 10);
+  assert.equal(orders[2].recommendedPrice, null);
+  await call(`/jobs/${orders[0].id}/offer`, { token: courier.token, body: { price: 18 } }); // ₪18 in ₪16–25
+  await call(`/jobs/${orders[0].id}/offer`, { token: courier.token, method: 'DELETE' }); // withdraw before accept
+  await call(`/jobs/${orders[2].id}/offer`, { token: courier.token, body: { price: 25 }, expect: 409 }); // fixed price: Accept only
 
   // ---- a courier stacks parcels and keeps sharing one location ----
   await call(`/jobs/${orders[0].id}/accept`, { token: courier.token, body: {} });

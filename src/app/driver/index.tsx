@@ -3,7 +3,8 @@ import { Linking, Platform, StyleSheet, View, type ScrollView } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { api, ApiError, apiSessionRevision, SUPPORT_URL, useApi } from '../../api';
-import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, poolable, seatsOf, type CityId, type Order, type Point } from '../../model';
+import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, poolable, seatsOf, type CityId, type Order, type Point } from '../../model';
+import { CaptainOfferBreakdown } from '../../offer-pricing-views';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { DriverMap } from '../../driver-map';
 import { pickupLocation } from '../../pickup-location';
@@ -199,8 +200,17 @@ export default function Jobs() {
     finally { setBusy(null); }
   }
 
+  async function withdrawOfferJob(order: Order) {
+    if (busy !== null) return;
+    setBusy(order.id); setActionError('');
+    try { await api<Order>(`/jobs/${order.id}/offer`, undefined, 'DELETE'); haptic.success(); setOffering(null); reload(); }
+    catch (e) { haptic.error(); setActionError(err(e)); reload(); }
+    finally { setBusy(null); }
+  }
+
   const accept = (order: Order) => once(() => acceptJob(order));
   const offer = (order: Order, price: number) => once(() => offerJob(order, price));
+  const withdrawOffer = (order: Order) => once(() => withdrawOfferJob(order));
   const decline = (order: Order) => once(() => declineJob(order));
 
   // Destination filter (SPEC-driver-destination.md): only jobs dropping off in that city, for 3 hours.
@@ -291,6 +301,7 @@ export default function Jobs() {
   const priceForm = counterEligible && offering?.id === selected.id
     ? { order: selected, text: offering.text, blurred: !!offering.blurred, recommended: selected.recommendedPrice! } : null;
   const presets = priceForm && !counterBlocked ? counterPresets(priceForm.recommended, cashCeiling, priceForm.order.codGoodsMinor, counterSeats) : [];
+  const offerChips = priceForm && !counterBlocked ? offerRangeChips(lo, hi, priceForm.recommended) : presets;
   const proposed = Number(priceForm?.text);
   const priceOK = !!priceForm && !counterBlocked && Number.isInteger(proposed) && proposed >= lo && proposed <= hi && priceForm.text !== '';
   const activeLabel = carrying.length > 1 ? fill(c.carryingParcels, { n: carrying.length }) : c.activeOrder;
@@ -489,14 +500,16 @@ export default function Jobs() {
           {priceForm ? <View style={styles.section}>
             <Txt variant="caption">{fill(c.recommendedIs, { p: money(priceForm.recommended) })}</Txt>
             {counterBlocked ? <Reason>{c.err_over_cash_ceiling}</Reason> : <>
-              {presets.length > 0 && <FilterChips label={c.offerPrice} value={priceForm.text}
-                items={presets.map(n => ({ key: String(n), label: money(n) }))}
+              {offerChips.length > 0 && <FilterChips label={c.offerPrice} value={priceForm.text}
+                items={offerChips.map(n => ({ key: String(n), label: money(n) }))}
                 onChange={key => setOffering({ id: priceForm.order.id, text: key, blurred: false })} />}
               <Field label={`${c.offerPrice} (₪)`} keyboardType="number-pad" value={priceForm.text} maxLength={4}
                 onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, ''), blurred: false })}
                 onBlur={() => setOffering(cur => cur ? { ...cur, blurred: true } : cur)}
                 error={priceForm.text && !priceOK && (priceForm.blurred || priceForm.text.length >= String(hi).length) ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined} />
-              {(!priceForm.text || (!priceOK && !priceForm.blurred && priceForm.text.length < String(hi).length)) && <Txt variant="caption">{fill(c.offerWhole, { lo: money(lo), hi: money(hi) })}</Txt>}
+              <CaptainOfferBreakdown order={priceForm.order} proposed={proposed} priceOK={priceOK} lo={lo} hi={hi}
+                commissionRate={rate} busy={busy !== null}
+                onWithdraw={priceForm.order.myOffer ? () => withdrawOffer(priceForm.order) : undefined} />
               {sendOfferButton}
             </>}
             <Button title={c.cancel} variant="ghost" onPress={() => setOffering(null)} />

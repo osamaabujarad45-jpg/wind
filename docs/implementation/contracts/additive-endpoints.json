@@ -798,6 +798,15 @@
         { "method": "POST", "path": "/api/admin/place-suggestions/:id/hide", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/place-suggestions/:id/decision", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "WP19-cash-offers",
+      "source": "server/domain/offers.ts",
+      "registrar": "registerOfferRoutes",
+      "endpoints": [
+        { "method": "DELETE", "path": "/api/jobs/:id/offer", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/orders/:id/offers/:driver/decline", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

@@ -269,6 +269,10 @@ export type Order = {
   pickupArea?: string; dropoffArea?: string; pickupKm?: number | null; // job cards: the neighbourhoods, and how far the pickup is from the driver
   myOffer?: { price: number; createdAt: number } | null; // the viewing driver's pending offer
   offers?: Offer[]; // the customer's open offers, cheapest first
+  /** Uncapped promo/credit amount on a searching order when an earlier lower offer capped order.discount (O-Offers/O-PriceChanged/D-OfferRange). */
+  promoAmount?: number;
+  /** Set on a customer's searching order after an assigned captain released it: any higher price needs a new yes (O-PriceChanged, 7 Dec 2026). */
+  reassignedFrom?: { driverName: string; agreedPrice: number };
   customerRating?: number | null; // stars the driver gave the customer (driver and admin only)
   customerStats?: { rating: number | null; trips: number }; // drivers only; rating from 3 ratings (SPEC-customer-rating.md)
   dispatch?: { roundId: string; state: string; closeReason: string | null; offersIssued: number; deadlineAt: number; startedAt: number;
@@ -524,6 +528,17 @@ export function cashMeter(exposureCents: number | undefined, capCents: number | 
   return { used, warn: used >= 0.75, fillPercent: percent, usedPercent: percent };
 }
 export const OFFER_BAND = [0.8, 1.25] as const; // cash pilot: 80%–125% of the price, rounded inward (7 Dec 2026)
+export const OFFER_TTL_MS = 10 * 60_000; // captain offers stay open 10 minutes
+/** Customer cash due on an offer after promo (promo never drops payable cash below ₪1). */
+export function offerCustomerCash(offerPrice: number, discount = 0): number {
+  const promo = discount > 0 ? Math.min(discount, Math.max(0, offerPrice - 1)) : 0;
+  return Math.max(1, offerPrice - promo);
+}
+/** Captain earnings breakdown in shekels (agorot precision via commissionOn). */
+export function captainEarningsBreakdown(price: number, commissionRate: number) {
+  const fee = commissionOn(price, commissionRate);
+  return { price, fee, earn: Math.round((price - fee) * 100) / 100 };
+}
 /** Whole-shekel offer band (80%–125%, rounded inward). Shared rides round per seat, then multiply by seats. */
 export function offerRange(recommended: number, seats = 1): readonly [number, number] {
   const count = Number.isInteger(seats) && seats > 1 ? seats : 1;
@@ -556,6 +571,16 @@ export function counterPresets(recommended: number, ceiling?: number | null, cod
   const step = base >= 40 ? 5 : 2;
   const raw = [base - step, base, base + step, base + step * 2];
   return [...new Set(raw.filter(n => n >= lo && n <= hi))];
+}
+
+/** Up to 5 whole-shekel offer chips spanning [lo..hi] including lo, recommended, and hi (D-OfferRange, 7 Dec 2026). */
+export function offerRangeChips(lo: number, hi: number, recommended: number): number[] {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi < lo) return [];
+  if (hi - lo <= 4) return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+  const mid = Math.max(lo, Math.min(hi, Math.round(recommended)));
+  const lowMid = Math.round((lo + mid) / 2);
+  const highMid = Math.floor((mid + hi) / 2);
+  return [...new Set([lo, lowMid, mid, highMid, hi])].sort((a, b) => a - b);
 }
 
 export function commissionOn(price: number, rate: number): number {

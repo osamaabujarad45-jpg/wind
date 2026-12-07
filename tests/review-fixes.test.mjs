@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { offerRange } from '../src/model.ts';
+import { offerCustomerCash, offerRange } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-review-fixes-'));
@@ -38,14 +38,31 @@ try {
   assert.equal(order.discount, Math.min(55, rec.price - 1));
   const cheap = offerRange(rec.price)[0]; // the cheapest offer the band allows: its fare-1 cap bites
   await call(`/jobs/${order.id}/offer`, { token: driver.token, body: { price: cheap } });
-  order = await call(`/orders/${order.id}/offers/${driver.user.id}/accept`, { token: customer.token, body: {} });
+  order = await call(`/orders/${order.id}/offers/${driver.user.id}/accept`, { token: customer.token, body: { expectedPrice: cheap } });
   assert.equal(order.price, cheap);
   assert.equal(order.discount, cheap - 1, 'the cheaper fare caps the discount');
   await call(`/orders/${order.id}/release`, { token: driver.token, body: {} });
   order = await call(`/orders/${order.id}`, { token: customer.token });
   assert.equal(order.status, 'searching');
-  assert.equal(order.price, rec.price, 'release restores the recommended fare');
-  assert.equal(order.discount, Math.min(55, rec.price - 1), 'release restores the discount the restored fare carries');
+  assert.equal(order.price, cheap, 'release never silently raises the agreed fare above what the customer accepted');
+  assert.equal(order.discount, cheap - 1, 'discount stays bounded by the kept agreed fare');
+  assert.equal(order.promoAmount, 55, 'customer view exposes uncapped promoAmount for prospective higher offers');
+  // When a second captain offers the recommended price, both sides preview exact cash due and acceptance charges the same.
+  const driver2 = await call('/auth/register', { body: { phone: '0599300004', name: 'Rami', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call(`/admin/users/${driver2.user.id}/approve`, { token: admin.token, body: {} });
+  const driver2Job = (await call('/jobs', { token: driver2.token })).find(j => j.id === order.id);
+  assert.equal(driver2Job.promoAmount, 55, 'captain board also exposes uncapped promoAmount for D-OfferRange');
+  const previewCash = offerCustomerCash(rec.price, order.promoAmount ?? order.discount);
+  await call(`/jobs/${order.id}/offer`, { token: driver2.token, body: { price: rec.price } });
+  order = await call(`/orders/${order.id}/offers/${driver2.user.id}/accept`, { token: customer.token, body: { expectedPrice: rec.price } });
+  assert.equal(order.price, rec.price);
+  assert.equal(order.discount, Math.min(55, rec.price - 1), 'explicitly accepting a higher offer restores full promo discount room');
+  assert.equal(order.price - order.discount, previewCash, 'accepted cash matches O-PriceChanged/D-OfferRange preview');
+  // Admin block requeue preserves reassignment provenance (order_releases -> reassignedFrom) just like voluntary release.
+  await call(`/admin/users/${driver2.user.id}`, { token: admin.token, body: { status: 'blocked', recovery: 'return' } });
+  order = await call(`/orders/${order.id}`, { token: customer.token });
+  assert.equal(order.status, 'searching');
+  assert.deepEqual(order.reassignedFrom, { driverName: 'Rami', agreedPrice: rec.price }, 'admin-block requeue exposes reassignedFrom for O-PriceChanged');
 
   // Phones are visible to the parties during the trip and gone 24h after it ends.
   const parcel = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,

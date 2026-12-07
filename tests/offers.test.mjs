@@ -117,12 +117,23 @@ try {
   assert.equal(order.offers, undefined);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM order_offers WHERE order_id = ?').get(order.id).n, 0);
 
-  // ---- release puts the order back at the recommendation ----
+  // ---- release never silently raises the customer's agreed fare (7 Dec 2026) ----
   await call(`/orders/${order.id}/release`, { token: winner.token, body: {} });
   order = await call(`/orders/${order.id}`, { token: customer.token });
   assert.equal(order.status, 'searching');
-  assert.equal(order.price, rec.price);
+  assert.equal(order.price, Math.min(paid, rec.price));
+  assert.deepEqual(order.reassignedFrom, { driverName: winner.user.name, agreedPrice: Math.min(paid, rec.price) });
   await call(`/jobs/${order.id}/offer`, { token: winner.token, body: { price: rec.price }, expect: 404 }); // released it
+
+  // ---- exact-amount offer consent, captain withdraw, and customer decline (O-Offers / D-OfferRange / O-PriceChanged) ----
+  await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: rec.price + 2 } });
+  const staleAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedPrice: rec.price + 1 }, expect: 409 });
+  assert.equal(staleAccept.error, 'offer_changed', 'accept refuses when offer changed from expectedPrice');
+  const afterDecline = await call(`/orders/${order.id}/offers/${omar.user.id}/decline`, { token: customer.token, body: {} });
+  assert.equal((afterDecline.offers ?? []).some(o => o.driverId === omar.user.id), false, 'Keep looking removes the declined higher offer');
+  await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: rec.price + 1 } });
+  const afterWithdraw = await call(`/jobs/${order.id}/offer`, { token: omar.token, method: 'DELETE' });
+  assert.equal(afterWithdraw.myOffer, null, 'captain can withdraw live offer before customer accepts');
 
   // ---- a busy driver's offer is hidden and refused ----
   await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: rec.price + 1 } });
