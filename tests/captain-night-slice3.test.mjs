@@ -58,6 +58,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../shop-pricing-views': { CaptainShopFeePanel: 'CaptainShopFeePanel' },
     '../../profile-switch': { ProfileButton: 'ProfileButton' },
     '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
+    '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', SkeletonList: 'SkeletonList' },
     ...themeModules('../../'),
   };
   const sandbox = { exports: {}, require: name => { assert.ok(name in modules, `missing stub: ${name}`); return modules[name]; }, AbortController };
@@ -180,7 +181,7 @@ test('C-ToPickup (G4): the next stop names the cash to collect, except on a retu
 test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in Jobs and Earnings', () => {
   const jobs = read('../src/app/driver/index.tsx');
   const earnings = read('../src/app/driver/earnings.tsx');
-  assert.match(jobs, /decision: \{ backgroundColor: palette\.card, borderRadius: 16, borderWidth: 1, borderColor: palette\.line, padding: 16/,
+  assert.match(jobs, /decision: \{ backgroundColor: palette\.card, borderRadius: radius\.lg, borderWidth: 1, borderColor: palette\.line, padding: space\[4\]/,
     'selected job decision card uses elevated Night/Day card surface with border');
   assert.match(jobs, /disabled=\{busy !== null \|\| blocked\(selected\) \|\| !work\.known \|\| offline \|\| counterBlocked\}/,
     'Offer your price button respects offline and cash-ceiling guards');

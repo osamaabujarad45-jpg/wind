@@ -10,7 +10,7 @@ import { themedStyles, useTheme } from './theme-context';
 import { useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
 import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, Txt, useCopy, webNoOutline, type IconName } from './ui';
-import { aloud, isolate } from './model';
+import { aloud, isolate, ltr } from './model';
 
 const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
 
@@ -122,9 +122,9 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   </Press>;
 }
 
-/** The other person on a job: name, rating, plate (LTR) and vehicle, with message and call. */
-export function PersonRow({ name, initial, detail, plate, onMessage, onCall, messageLabel, callLabel }: {
-  name: string; initial: string; detail?: string; plate?: string; onMessage?: () => void; onCall?: () => void; messageLabel: string; callLabel: string;
+/** The other person on a job: optional title, name, verified badge, rating, plate (LTR) and vehicle, with message and call. */
+export function PersonRow({ title, name, initial, detail, plate, approved, approvedLabel, onMessage, onCall, messageLabel, callLabel }: {
+  title?: string; name: string; initial: string; detail?: string; plate?: string; approved?: boolean; approvedLabel?: string; onMessage?: () => void; onCall?: () => void; messageLabel: string; callLabel: string;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -132,14 +132,18 @@ export function PersonRow({ name, initial, detail, plate, onMessage, onCall, mes
   return <View style={[styles.person, { flexDirection: row }]}>
     <Avatar name={initial} size={44} />
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Txt variant="title" numberOfLines={1}>{isolate(name)}</Txt>
-      <View style={{ flexDirection: row, alignItems: 'center', gap: 8 }}>
-        {!!plate && <View style={[styles.plate, { borderColor: palette.field }]}><Txt variant="label" style={{ writingDirection: 'ltr' }}>{plate}</Txt></View>}
-        {!!detail && <Txt variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>{detail}</Txt>}
+      {!!title && <Txt variant="caption">{title}</Txt>}
+      <View style={{ flexDirection: row, alignItems: 'center', gap: space[2] }}>
+        <Txt variant="title" numberOfLines={2} style={{ flexShrink: 1 }}>{isolate(name)}</Txt>
+        {approved && <Ionicons name="shield-checkmark" size={16} color={palette.blue} accessibilityLabel={aloud(approvedLabel)} accessibilityRole="image" />}
       </View>
+      {(!!plate || !!detail) && <View style={{ flexDirection: row, alignItems: 'center', flexWrap: 'wrap', gap: space[2] }}>
+        {!!plate && <View style={[styles.plate, { borderColor: palette.field }]}><Txt variant="label" style={{ writingDirection: 'ltr' }}>{ltr(plate)}</Txt></View>}
+        {!!detail && <Txt variant="caption" numberOfLines={1} style={{ flexShrink: 1 }}>{detail}</Txt>}
+      </View>}
     </View>
-    {onMessage && <Press onPress={onMessage} accessibilityLabel={messageLabel} style={[styles.round, { backgroundColor: palette.muted }]}><Ionicons name="chatbubble-ellipses-outline" size={iconSize.lg} color={palette.ink} /></Press>}
-    {onCall && <Press onPress={onCall} accessibilityLabel={callLabel} style={[styles.round, { backgroundColor: palette.muted }]}><Ionicons name="call-outline" size={iconSize.lg} color={palette.ink} /></Press>}
+    {onMessage && <Press onPress={onMessage} accessibilityLabel={aloud(messageLabel)} style={[styles.round, { backgroundColor: palette.muted }]}><Ionicons name="chatbubble-ellipses-outline" size={iconSize.lg} color={palette.ink} /></Press>}
+    {onCall && <Press onPress={onCall} accessibilityLabel={aloud(callLabel)} style={[styles.round, { backgroundColor: palette.muted }]}><Ionicons name="call-outline" size={iconSize.lg} color={palette.ink} /></Press>}
   </View>;
 }
 
