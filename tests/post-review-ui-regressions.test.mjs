@@ -197,7 +197,7 @@ const book = read('../src/app/book.tsx');
 assert.equal((book.match(/\(!!recipientPhone\.trim\(\) \|\| !!recipientName\.trim\(\)\) && !isValidPhone\(recipientPhone\)/g) ?? []).length, 2, 'a recipient name without a phone blocks both the field error and the sheet');
 assert.match(book, /recipientPhone: !pending && service !== 'ride'/, 'a replayed booking is never blocked by its own disabled recipient field');
 assert.match(order, /disabled=\{!!order\.rating \|\| busy\}/, 'stars wait while another action runs');
-assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRegion="polite"><Press accessibilityRole="button" onPress=\{\(\) => \{ void reload\(\); \}\}/, 'the paused-updates row is announced');
+assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRegion="polite"[^>]*><Banner icon="refresh-outline" text=\{c\.updatesPaused\} tone="attention" action=\{c\.retry\} onAction=\{\(\) => \{ void reload\(\); \}\} \/><\/View>/, 'the paused-updates banner is announced');
 // 17. Web keyboard focus is visible on every Press; a failed load says why next to its Retry.
 assert.match(ui, /onFocus=\{\(\) => setRing\(Platform\.OS === 'web' && keyboardFocus\)\}/, 'Press draws a ring after Tab on the web');
 assert.match(ui, /ring && focusRing\(colors\.focus\)/, 'the ring uses the system focus colour, not a service hue');

@@ -51,9 +51,10 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
   let receipt = { orderId: null };
   let old = { id: 42, ...pending.payload, pickupPoint: null, dropoffPoint: null };
   let post = async () => ({ id: 42 });
+  let cachedPlaces = null;
   const context = {
     readBooking, pendingOutcome, orderRequest, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
-    readHomeDestination: () => null, accountId: 1, savedKey: 'booking.1', params, homeDestination,
+    readHomeDestination: () => null, loadHomePlacesCache: async () => cachedPlaces, accountId: 1, savedKey: 'booking.1', params, homeDestination,
     copied: { current: null }, latest: { current: null }, pickupTouched: { current: false },
     placesRequest: { current: Promise.resolve({ saved: [{ id: 3, city: 'nablus', note: 'Saved gate' }] }) },
     applyHomeDestination: place => { state.applied.push(place.note); },
@@ -92,7 +93,8 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     Object.assign(globalThis, { retry: retryStorage, availability: retryAvailability, submit, release, checkPending });\n${restore}`), context);
   return { state, context, mount: () => effect(), allowCopy: (record = old) => { failCopy = false; old = record; },
     failRefresh: () => { failRefresh = true; }, hold: promise => { held = promise; }, holdStorage: promise => { heldStorage = promise; },
-    discardStorage: () => { saved = null; }, saved: () => saved, receipt: value => { receipt = value; }, post: handler => { post = handler; } };
+    discardStorage: () => { saved = null; }, saved: () => saved, receipt: value => { receipt = value; }, post: handler => { post = handler; },
+    setCachedPlaces: value => { cachedPlaces = value; } };
 }
 
 let releaseStorage;
@@ -133,6 +135,28 @@ missing.mount(); await settle();
 missing.context.placesRequest.current = Promise.resolve({ saved: [{ id: 4, city: 'nablus', note: 'Late gate' }] });
 missing.mount(); await settle();
 assert.deepEqual(missing.state.applied, [], 'a missing shortcut cannot apply later, after the search becomes editable');
+
+const offlineSaved = screen(null, { saved: '9' }, 'saved:9');
+offlineSaved.context.placesRequest.current = Promise.reject(new Error('network'));
+offlineSaved.setCachedPlaces({
+  schemaVersion: 1, accountId: 1, savedAt: Date.now(),
+  saved: [{ id: 9, label: 'home', city: 'ramallah', note: 'Cached Home', point: { latitude: 31.9038, longitude: 35.2034 } }],
+  recent: [], shopDelivery: null,
+});
+offlineSaved.mount(); await settle();
+assert.deepEqual(offlineSaved.state.applied, ['Cached Home'], 'offline saved shortcut falls back to per-account home places cache');
+assert.equal(offlineSaved.state.error, '');
+
+const offlineBadSaved = screen(null, { saved: '10' }, 'saved:10');
+offlineBadSaved.context.placesRequest.current = Promise.reject(new Error('network'));
+offlineBadSaved.setCachedPlaces({
+  schemaVersion: 1, accountId: 1, savedAt: Date.now(),
+  saved: [{ id: 10, label: 'other', city: 'gaza', note: 'Inactive city', point: { latitude: 31.5017, longitude: 34.4668 } }],
+  recent: [], shopDelivery: null,
+});
+offlineBadSaved.mount(); await settle();
+assert.deepEqual(offlineBadSaved.state.applied, [], 'cached saved place in inactive city is refused');
+assert.equal(offlineBadSaved.state.error, 'place unavailable');
 
 const recent = screen(null, { again: '42', keep: 'dropoff' }, '42:dropoff');
 recent.allowCopy({ id: 42, ...legacy.payload });

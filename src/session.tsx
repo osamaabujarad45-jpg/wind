@@ -8,6 +8,8 @@ import { configureRecoveryActor, savedOfflineSummary } from './offline-recovery'
 import { acknowledgeRecoveryWake, pendingRecoveryWake, recoveryStorage } from './recovery-storage';
 import { outboxKey } from './chat-outbox';
 import { clearShopCartForSignOut, setShopCartUser } from './shop-cart';
+import { clearHomePlacesCache } from './home-places-cache';
+import { clearHomeDestination } from './personal-services';
 import { deadlineWake } from './deadline-wake';
 import { createDeadlineReconciler } from './deadline-recovery';
 import { copy } from './copy';
@@ -121,6 +123,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     meRef.current = null;
     signedInUser.current = null;
     setShopCartUser(null);
+    clearHomeDestination();
     appliedAccountSeq.current = ++accountReadSeq.current;
     setLocationCleanupRequired(locationStopPending.current);
     accountLoaded.current = false;
@@ -161,6 +164,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (revoke && endedUser) await storage.set(outboxKey(endedUser), null).catch(() => {});
     if (!current()) return;
     if (revoke && endedUser) await clearShopCartForSignOut(endedUser).catch(() => {});
+    if (!current()) return;
+    if (endedUser) await clearHomePlacesCache(endedUser).catch(() => {});
     if (!current()) return;
     if (revoke && endedCredential) void api('/auth/logout', {}).catch(() => {});
     endLocally();
@@ -222,6 +227,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (readSeq !== undefined && readSeq > appliedAccountSeq.current) appliedAccountSeq.current = readSeq;
     configureApiModeRevision(data.accountProfile?.revision);
     configureRecoveryActor(data.user);
+    if (signedInUser.current !== null && signedInUser.current !== data.user.id) clearHomeDestination();
     signedInUser.current = data.user.id;
     setShopCartUser(data.user.id);
     const serialized = JSON.stringify(data);
@@ -383,6 +389,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       meRef.current = null;
       signedInUser.current = null;
       setShopCartUser(null);
+      clearHomeDestination();
       appliedAccountSeq.current = ++accountReadSeq.current;
       setLocationCleanupRequired(false);
       setMe(null); setOffline(false); setOfflineSummary(null);
