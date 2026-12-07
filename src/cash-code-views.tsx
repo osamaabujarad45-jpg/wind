@@ -84,7 +84,7 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
   const captainName = order.driverName ?? c.driver;
   const captain = isolate(captainName);
   const hasPickupCode = !!order.pickupCode;
-  const senderPays = order.cashPayer !== 'recipient';
+  const senderPays = order.cashPayer === 'sender';
   const captainMeta = [
     order.driverVehicle && c[order.driverVehicle],
     order.driverPlate && ltr(order.driverPlate),
