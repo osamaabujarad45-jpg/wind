@@ -2,19 +2,20 @@
 // and vehicle, and a live position only while it is fresh. Polls like the order screen.
 import { useEffect, useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { SUPPORT_URL, useApi, useLiveFix } from '../../api';
 import { locationState, newerFix, publicFixAgeMs, publicFixClock, retainedPublicFix } from '../../location-state';
 import { deadlineSeconds } from '../../api-clock';
 import type { JourneyEta } from '../../journey-contracts';
 import { etaRange, fromDriver } from '../../map-math';
-import { city, isolate, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
+import { city, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
 import { EtaLine, RouteLine, statusText } from '../../parts';
 import { shopStepOpen, trackShopKey, type TrackShopState } from '../../track-shop';
 import RouteMap from '../../route-map';
-import { BoundedFooter, Button, Empty, ErrorText, fill, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
+import { BoundedFooter, Button, Empty, ErrorText, fill, Header, Logo, Row, Screen, Txt, useCopy } from '../../ui';
+import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
+import { Banner, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Tracking = { orderCode: string; status: OrderStatus; service: Service; pickupCity: CityId; dropoffCity: CityId; updatedAt: number; scheduledFor?: number | null;
   driverTrackingEnded?: true; shopState?: TrackShopState;
@@ -25,7 +26,7 @@ export default function TrackScreen() {
   const { palette, statusTone } = useTheme();
   const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
-  const { c, language, rtl } = useCopy();
+  const { c, language } = useCopy();
   const valid = /^[a-f0-9]{64}$/.test(token ?? '');
   const [linkFailed, setLinkFailed] = useState(false); // Maps or support would not open: say so instead of a dead tap
   const { data: polled, error, reload } = useApi<Tracking>(valid ? `/track/${token}` : null, 10_000);
@@ -68,7 +69,7 @@ export default function TrackScreen() {
   if (!data) return <Screen><Header title={c.trackTitle} />
     {!valid ? <Empty icon="link-outline" title={c.trackEnded} /> : error
       ? <Empty icon="cloud-offline-outline" title={c.err_network} action={<Button title={c.retry} onPress={reload} />} />
-      : <Loading />}</Screen>;
+      : <><SkeletonCard /><SkeletonList rows={2} decorative /></>}</Screen>;
 
   const from = city(data.pickupCity), to = city(data.dropoffCity);
   const freshness = locationState(data.driverLocation && { ...data.driverLocation, ageSeconds: Math.floor(fixAge / 1000) }, now);
@@ -86,10 +87,7 @@ export default function TrackScreen() {
   // Pull to refresh on a phone; Retry here too, because a shared link usually opens in a browser, which has no pull gesture.
   return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.trackTitle} subtitle={ltr(data.orderCode)} />
-    {error && <Row gap={8} style={styles.note}>
-      <View style={{ flex: 1 }} accessibilityLiveRegion="polite"><Txt variant="caption">{c.trackPaused}</Txt></View>
-      <Button title={c.retry} variant="ghost" size="sm" icon="refresh-outline" onPress={() => { void reload(); }} />
-    </Row>}
+    {error && <View style={styles.note}><Banner icon="cloud-offline-outline" tone="attention" text={c.trackPaused} action={c.retry} onAction={() => { void reload(); }} /></View>}
     <View style={styles.summary}>
       {/* Only the status is live: the ETA line changes with every estimate and would talk over the page. */}
       <Row gap={8}>
@@ -111,20 +109,17 @@ export default function TrackScreen() {
       {fill(freshness?.stale ? c.lastDriver : c.trackUpdated, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })}
     </Txt>}
     <RouteLine from={from[language]} to={to[language]} ride={data.service === 'ride'} />
-    {data.driver && <Row gap={8} style={styles.driver}>
-      <Ionicons name="person-outline" size={18} color={palette.secondary} />
-      <Txt variant="label" style={{ flex: 1 }}>{data.driver.vehicle ? `${rtl ? '\u200f' : '\u200e'}${isolate(data.driver.firstName)} · ${c[data.driver.vehicle]}` : isolate(data.driver.firstName)}</Txt>
-    </Row>}
+    {data.driver && <View style={styles.driver}><PersonRow name={data.driver.firstName} initial={data.driver.firstName} detail={data.driver.vehicle ? c[data.driver.vehicle] : undefined} /></View>}
     {location && etaData?.sharedRun && <Txt variant="caption" style={styles.note}>{c.courierRun}</Txt>}
     {/* The recipient may never have used Wind: say whose page this is (design review D-41). */}
-    <Row gap={8} style={{ justifyContent: 'center', marginTop: 16 }}><Logo size={28} decorative /><Txt variant="h2">{c.brand}</Txt></Row>
+    <Row gap={space[2]} style={{ justifyContent: 'center', marginTop: space[4] }}><Logo size={28} decorative /><Txt variant="h2">{c.brand}</Txt></Row>
   </Screen>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  summary: { gap: 4, marginBottom: 12 },
+  summary: { gap: space[1], marginBottom: space[3] },
   mark: { width: 8, height: 8, borderRadius: 4 },
-  map: { borderRadius: 16, overflow: 'hidden', marginBottom: 8 },
-  note: { marginBottom: 12 },
-  driver: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 12, marginTop: 12 },
+  map: { borderRadius: radius.lg, overflow: 'hidden', marginBottom: space[2] },
+  note: { marginBottom: space[3] },
+  driver: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: space[3], marginTop: space[3] },
 }));

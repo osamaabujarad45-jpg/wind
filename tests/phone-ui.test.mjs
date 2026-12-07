@@ -560,11 +560,13 @@ assert.match(copy.en.err_storage_unavailable, /nothing was sent/);
   for (const path of ['users', 'cash', 'merchants', 'settings']) assert.ok(more.includes(`router.navigate('/admin/${path}')`), `More leads to ${path}`);
   assert.ok(!more.includes("router.navigate('/admin/subscriptions')"), 'More omits dropped month-plan subscriptions screen');
   // An Arabic name leading an English line flipped it ("Van · سائق" on the receipt): names in mixed lines are isolated.
-  for (const [file, name] of [['../src/app/receipt/[id].tsx', 'order.driverName'], ['../src/app/track/[token].tsx', 'data.driver.firstName'],
+  for (const [file, name] of [['../src/app/receipt/[id].tsx', 'order.driverName'],
     ['../src/admin-assign.tsx', 'd.name'], ['../src/app/admin/cash.tsx', 'entry.userName'], ['../src/app/admin/users.tsx', 'user.name'],
     ['../src/app/book.tsx', 'r.name'], ['../src/app/order/[id].tsx', 'r.name'], ['../src/app/merchant/order/[id].tsx', 'name(l)'],
     ['../src/shop-ui.tsx', 'lineName(l, language)']])
     assert.ok(readFileSync(new URL(file, import.meta.url), 'utf8').includes(`isolate(${name})`), `${file} isolates ${name}`);
+  assert.match(readFileSync(new URL('../src/app/track/[token].tsx', import.meta.url), 'utf8'), /<PersonRow[^>]*name=\{data\.driver\.firstName\}/, 'track delegates driver name isolation to PersonRow');
+  assert.ok(readFileSync(new URL('../src/wind-kit.tsx', import.meta.url), 'utf8').includes('isolate(name)'), 'PersonRow isolates names');
 }
 console.log('Phone UI rules passed');
 

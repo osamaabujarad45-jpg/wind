@@ -110,7 +110,7 @@ assert.match(track, /\{c\.trackPaused\}/);
 assert.doesNotMatch(track, /c\.updatesPaused/, 'guest tracking does not reuse the signed-in "orders" wording');
 assert.doesNotMatch(copy.ar.trackPaused, /الطلبات|اسحب/);
 assert.doesNotMatch(copy.en.trackPaused, /pull|order/i);
-assert.match(between(track, '{error && <Row', '</Row>}'), /title=\{c\.retry\}[^>]*onPress=\{\(\) => \{ void reload\(\); \}\}/, 'Retry beside the paused note');
+assert.match(between(track, '{error && <View style={styles.note}>', '</View>}'), /<Banner[^>]*text=\{c\.trackPaused\}[^>]*action=\{c\.retry\}[^>]*onAction=\{\(\) => \{ void reload\(\); \}\}/, 'Retry beside the paused note');
 
 // 3. D1: the device-off cause is told apart (behaviour in background-permission.test.mjs) and has its own words.
 assert.match(driverWork, /services:Location\.hasServicesEnabledAsync/, 'device location is read with expo-location hasServicesEnabledAsync');

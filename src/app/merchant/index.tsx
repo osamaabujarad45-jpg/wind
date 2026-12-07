@@ -15,7 +15,9 @@ import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
 import { shopAcceptDeadline, shopAcceptable, useCountdown } from '../../shop-ui';
 import { Badge, Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
+import { SkeletonList } from '../../wind-kit';
 
 export default function MerchantHome() {
   const { palette } = useTheme();
@@ -65,12 +67,12 @@ export default function MerchantHome() {
   useNewIds(orders?.filter(order => isOpen(order) && shopAcceptable(order, serverNow())).map(order => order.id), arrived =>
     localAlert(arrived.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: arrived.length }), merchant?.name ?? '', '/merchant'));
 
-  if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} /><Loading failed={!!mine.error} onRetry={mine.reload} /></Screen>;
+  if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} /> : <SkeletonList rows={4} />}</Screen>;
   if (!merchant) return <Apply onDone={mine.reload} />;
   if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
     <Header title={isolate(merchant.name)} back={!shopProfile} />
     <Empty icon="hourglass-outline" title={c.merchantPending} body={shopProfile ? c.merchantDraftCatalogue : c.merchantPendingBody} />
-    {shopProfile && <View style={{ gap: 8, marginTop: 12 }}>
+    {shopProfile && <View style={{ gap: space[2], marginTop: space[3] }}>
       <Button title={c.merchantCatalogue} icon="pricetags-outline" onPress={() => router.push('/merchant/catalogue')} />
       <Button title={c.merchantHours} icon="time-outline" variant="outline" onPress={() => router.push('/merchant/shop')} />
     </View>}
@@ -92,22 +94,22 @@ export default function MerchantHome() {
     : undefined;
   return <Screen onRefresh={() => Promise.all([mine.reload(), inbox.reload(), statement.reload()])} footer={footer}>
     <Header title={c.merchantInbox} back={!shopProfile} right={shopProfile ? <ProfileButton /> : undefined} />
-    <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 12 }}>
+    <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: space[3] }}>
       <Txt variant="title" style={{ flexShrink: 1 }}>{isolate(merchant.name)}</Txt>
       <Txt variant="caption" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
     </Row>
     {!!mine.error && <ErrorText>{err(mine.error)}</ErrorText>}
-    {!shopProfile && <Row style={{ flexWrap: 'wrap', marginBottom: 8 }}>
-      <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label">{open.length}</Txt>
+    {!shopProfile && <Row style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
+      <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{open.length}</Txt>
     </Row>}
     {!!inbox.error && inbox.data && <ErrorText>{err(inbox.error)}</ErrorText>}
     {inbox.data && <FilterChips label={c.merchantInbox} value={filter} onChange={setFilter}
       items={merchantFilters.map(key => ({ key, label: `${c[`merchantFilter_${key}`]} ${counts[key]}` }))} />}
-    {!inbox.data ? (offline && saved && actorId !== undefined && merchantId !== undefined && saved.actorId === actorId && saved.merchantId === merchantId && saved.orders.length ? <SavedOrders rows={saved.orders} onRetry={inbox.reload} /> : <Loading failed={!!inbox.error} onRetry={inbox.reload} />)
+    {!inbox.data ? (offline && saved && actorId !== undefined && merchantId !== undefined && saved.actorId === actorId && saved.merchantId === merchantId && saved.orders.length ? <SavedOrders rows={saved.orders} onRetry={inbox.reload} /> : inbox.error ? <Loading failed onRetry={inbox.reload} /> : <SkeletonList rows={4} />)
       : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
       : shown.map(order => <InboxRow key={order.id} order={order} />)}
     {!shopProfile && <>
-      <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: 16, marginBottom: 20 }}>
+      <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: space[4], marginBottom: space[5] }}>
         <ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} />
         <MerchantControls merchant={merchant} reload={mine.reload} />
       </View>
@@ -123,10 +125,10 @@ function SavedOrders({ rows, onRetry }: { rows: MerchantSnapshot['orders']; onRe
   const { palette } = useTheme();
   const { c, money } = useCopy();
   return <View>
-    <Txt variant="label" style={{ marginBottom: 8 }}>{c.merchantOffline}</Txt>
-    {rows.map(row => <View key={row.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 12, gap: 4 }}>
+    <Txt variant="label" style={{ marginBottom: space[2] }}>{c.merchantOffline}</Txt>
+    {rows.map(row => <View key={row.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: space[3], gap: space[1] }}>
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Txt variant="title">{ltr(`W-${String(row.id).padStart(5, '0')}`)}</Txt>
+        <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{ltr(`W-${String(row.id).padStart(5, '0')}`)}</Txt>
         <Txt variant="label">{c[`merchantFilter_${row.bucket}`]}</Txt>
       </Row>
       <Txt variant="caption">{fill(c.merchantLines, { n: row.lines, r: money(row.goodsAgorot / 100) })}</Txt>
@@ -150,9 +152,9 @@ function InboxRow({ order }: { order: Order }) {
   const lines = fill(c.merchantLines, { n: s.lines.filter(l => !l.removed).length, r: money(s.goodsAgorot / 100) });
   const deadline = requested ? clock.left === 0 ? c.shopAcceptExpired : fill(c.merchantAcceptTimer, { t: ltr(clock.text) }) : '';
   return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={[code, step, lines, deadline].filter(Boolean).join(', ')}
-    style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 12, gap: 4 }}>
+    style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: space[3], gap: space[1] }}>
     <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-      <Txt variant="title">{code}</Txt>
+      <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{code}</Txt>
       {requested ? <Txt variant="label" style={{ color: palette.warn }}>{step}</Txt> : <Badge label={step} status={order.status} />}
     </Row>
     <Txt variant="caption">{lines}</Txt>
@@ -197,11 +199,11 @@ function Apply({ onDone }: { onDone: () => void }) {
   const centre = city(town);
   return <Screen>
     <Header title={c.merchantApplyTitle} back />
-    <Txt style={{ marginBottom: 8 }}>{c.merchantApplyBody}</Txt>
+    <Txt style={{ marginBottom: space[2] }}>{c.merchantApplyBody}</Txt>
     <Field label={c.merchantName} value={name} onChangeText={setName} maxLength={80} />
     <Txt variant="label">{c.merchantCategory}</Txt>
     <Choices label={c.merchantCategory} value={category} onChange={setCategory} items={shopCategories.map(k => ({ key: k, label: c[`shopCat_${k}`] }))} />
-    <Txt variant="label" style={{ marginTop: 8 }}>{c.merchantTown}</Txt>
+    <Txt variant="label" style={{ marginTop: space[2] }}>{c.merchantTown}</Txt>
     <Choices label={c.merchantTown} value={town} onChange={t => { setTown(t); setPoint(null); }} items={serviceCities.map(x => ({ key: x.id, label: x[language] }))} />
     <Button title={point ? c.shopPinChange : c.merchantPinSet} variant={point ? 'outline' : 'soft'} icon="storefront-outline" onPress={() => setPicking(true)} />
     <Field label={c.merchantPhone} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" />
