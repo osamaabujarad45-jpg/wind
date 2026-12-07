@@ -58,7 +58,6 @@ DECLARE d driver_eligibility%ROWTYPE; r capacity_reservations%ROWTYPE; v vehicle
 BEGIN
   IF NEW.driver_id IS NULL OR NEW.status NOT IN('assigned','at_pickup','in_transit','on_hold','returning') THEN RETURN NEW; END IF;
   IF TG_OP='UPDATE' AND OLD.driver_id IS NOT DISTINCT FROM NEW.driver_id
-    AND OLD.service IS NOT DISTINCT FROM NEW.service
     AND OLD.shared IS NOT DISTINCT FROM NEW.shared
     AND OLD.status IN('assigned','at_pickup','in_transit','on_hold','returning') THEN RETURN NEW; END IF;
   SELECT * INTO d FROM driver_eligibility WHERE driver_id=NEW.driver_id FOR UPDATE;
