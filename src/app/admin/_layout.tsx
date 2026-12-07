@@ -12,7 +12,7 @@ export default function AdminTabs() {
   const shop = !!me?.capabilities?.enabledServices?.includes('shop');
   const { data } = useApi<{ pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null }>('/admin/stats', 10_000);
   // Approvals gathers every decision waiting on staff; its badge counts them all.
-  const waiting = (data?.pendingDrivers ?? 0) + (data?.pendingSubscriptions ?? 0) + (shop ? data?.pendingShops ?? 0 : 0) + (data?.pendingPlaceSuggestions ?? 0);
+  const waiting = (data?.pendingDrivers ?? 0) + (shop ? data?.pendingShops ?? 0 : 0) + (data?.pendingPlaceSuggestions ?? 0);
   // A phone shows five tabs (design system): the others sit under More. The desktop rail has room for every page.
   const onRail = wide ? undefined : null;
   return <WideContext.Provider value={wide}><Tabs backBehavior="history" tabBar={props => wide ? <SideRail {...props} title={`${c.brand} · ${c.admin}`} /> : <TabBar {...props} />}
@@ -26,8 +26,8 @@ export default function AdminTabs() {
       href: data && data.openSupport != null ? undefined : null }} />
     <Tabs.Screen name="cash" options={{ title: c.cashTab, tabBarIcon: tabIcon('cash-outline'), href: onRail }} />
     <Tabs.Screen name="merchants" options={{ title: c.adminShops, tabBarIcon: tabIcon('storefront-outline'), href: shop ? onRail : null }} />
-    {/* Plan requests are decided under Approvals; the full list is under More on a phone */}
-    <Tabs.Screen name="subscriptions" options={{ title: c.subscriptions, tabBarIcon: tabIcon('sparkles-outline'), href: onRail }} />
+    {/* Wind 4 cash pricing (7 Dec 2026): captain month plans are dropped; keep route hidden from navigation. */}
+    <Tabs.Screen name="subscriptions" options={{ title: c.subscriptions, tabBarIcon: tabIcon('sparkles-outline'), href: null }} />
     <Tabs.Screen name="settings" options={{ title: c.settings, tabBarIcon: tabIcon('settings-outline'), href: onRail }} />
     <Tabs.Screen name="places" options={{ title: c.placeSuggestTitle, tabBarIcon: tabIcon('map-outline'), href: onRail }} />
     <Tabs.Screen name="more" options={{ title: c.moreTab, tabBarIcon: tabIcon('menu-outline'), href: wide ? null : undefined }} />

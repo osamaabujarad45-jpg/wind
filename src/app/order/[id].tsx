@@ -17,6 +17,7 @@ import { shareableCode, shareMessage, sendToRecipient } from '../../share-messag
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
 import { CaptainCollectCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
+import { CancelOrderCard, MaskedCallModal, NoShowDecisionCard, ProblemSheetCard } from '../../flow-views';
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
@@ -129,6 +130,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   const reportOpen = report.id === id && report.open;
   const [sharedUrl, setSharedUrl] = useState<{ id: string; url: string } | null>(null);
   const [safety, setSafety] = useState<{ id: string; open: boolean }>();
+  const [problemSheet, setProblemSheet] = useState<{ id: string; mode: 'problem' | 'no_show' } | null>(null);
+  const [cancelSheet, setCancelSheet] = useState<{ id: string; open: boolean }>({ id, open: false });
+  const [callTarget, setCallTarget] = useState<{ id: string; name: string; phone: string } | null>(null);
   const [chatOpen, setChatOpen] = useState<{ id: string; open: boolean }>({ id, open: false });
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
   const [now, setNow] = useState(Date.now);
@@ -164,10 +168,12 @@ function OrderDetail({ me }: { me: Me | null }) {
     else if (next === 'at_pickup') localAlert(order!.service === 'ride' ? c.alertArrivedRide : c.alertArrivedTitle, c.alertArrivedBody, `/order/${order!.id}`);
   });
 
-  const hasLiveCountdown = !!customerView && (
-    (order?.status === 'searching' && !order.dispatch && !!order.offers?.length)
-    || (order?.service === 'parcel' && order?.status === 'at_pickup' && !order.safetyHold && (order.journey?.waiting?.waitingEndsAt ?? order.ride?.graceUntil) != null)
-  );
+  const hasLiveCountdown = (
+    !!customerView && (
+      (order?.status === 'searching' && !order.dispatch && !!order.offers?.length)
+      || (order?.service === 'parcel' && order?.status === 'at_pickup' && !order.safetyHold && (order.journey?.waiting?.waitingEndsAt ?? order.ride?.graceUntil) != null)
+    )
+  ) || (problemSheet?.id === id && (order?.journey?.waiting?.waitingEndsAt ?? order?.ride?.graceUntil) != null);
   useEffect(() => {
     if (!hasLiveCountdown) return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
@@ -368,11 +374,25 @@ function OrderDetail({ me }: { me: Me | null }) {
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
   };
-  const openChat = order.driverId && (isCustomer || mine) && activeStatuses.includes(order.status) ? () => {
+  const canChat = !!(order.driverId && (isCustomer || mine) && activeStatuses.includes(order.status));
+  const openChat = canChat ? () => {
     setChatOpen({ id, open: true });
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
   } : undefined;
+  const openCall = (name: string, phone: string) => {
+    setCallTarget({ id, name, phone });
+  };
+  const openProblemSheet = (mode: 'problem' | 'no_show') => {
+    setProblemSheet({ id, mode });
+    setSheetOpen(true);
+    sheetScroll.current?.scrollTo({ y: 0, animated: false });
+  };
+  const openCancelSheet = () => {
+    setCancelSheet({ id, open: true });
+    setSheetOpen(true);
+    sheetScroll.current?.scrollTo({ y: 0, animated: false });
+  };
   const safetyButton = showSafety && <IconButton icon="shield-checkmark-outline" label={c.safety} tone="muted" onPress={openSafety} />;
   const topSafetyButton = showSafety && <IconButton icon="shield-checkmark-outline" label={c.safety} onPress={openSafety} />;
   const openHelp = () => router.push({ pathname: '/help', params: { order: orderCode(order.id) } });
@@ -455,7 +475,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     ? reassignedHigherOffer
       ? <ReassignedHigherOfferCard order={order} offer={reassignedHigherOffer} now={now} busy={busy}
         onAccept={acceptCustomerOffer} onKeepLooking={declineCustomerOffer}
-        onCancel={() => confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />
+        onCancel={openCancelSheet} />
       : <CustomerOffersPanel order={order} now={now} busy={busy} onAccept={acceptCustomerOffer} />
     : null;
   const offerRows = offersAtPeek && <View>
@@ -468,6 +488,31 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!dockAccept && accept}
     {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
       open={safety?.id === id && safety.open} onClose={() => setSafety({ id, open: false })} />}
+    {mine && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && problemSheet.mode === 'problem' &&
+      <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={waitingLeft} hasWaitingClock={isWaiting}
+        canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
+        onCantFind={() => {
+          setProblemSheet(null);
+          if (openChat) openChat();
+          else if (order.contact) openCall(order.customerName ?? c.customer, order.contact);
+        }}
+        onNoShow={() => setProblemSheet({ id, mode: 'no_show' })}
+        onRoadClosed={() => { setProblemSheet(null); router.push('/roads'); }}
+        onBreakdown={() => confirm(c.releaseConfirm, () => { setProblemSheet(null); void act('release', `/orders/${order.id}/release`, {}, () => router.back()); }, c.release, c.no)}
+        onCancelJob={() => confirm(c.releaseConfirm, () => { setProblemSheet(null); void act('release', `/orders/${order.id}/release`, {}, () => router.back()); }, c.release, c.no)}
+        onBack={() => setProblemSheet(null)} />}
+    {rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
+      <NoShowDecisionCard riderName={order.customerName} busy={busy === 'no-show'}
+        onLeave={() => { void act('no-show', `/orders/${order.id}/ride/no-show`, { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { setProblemSheet(null); void work.reload(); }); }}
+        onWaitMore={() => setProblemSheet(null)} />}
+    {isCustomer && ['searching', 'assigned', 'at_pickup'].includes(order.status) && order.service !== 'shop' && cancelSheet.id === id && cancelSheet.open &&
+      <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
+        onKeep={() => setCancelSheet({ id, open: false })}
+        onConfirmCancel={() => { void act('cancel', `/orders/${order.id}/cancel`, {}, () => setCancelSheet({ id, open: false })); }} />}
+    {callTarget?.id === id && <MaskedCallModal visible name={callTarget.name} phone={callTarget.phone}
+      onDial={() => { const p = callTarget.phone; setCallTarget(null); openLink(`tel:${p}`); }}
+      onMessage={canChat ? () => { setCallTarget(null); openChat?.(); } : undefined}
+      onClose={() => setCallTarget(null)} />}
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
       <Row gap={8}>
         <Ionicons name="checkmark-circle" size={20} color={palette.olive} />
@@ -724,8 +769,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {order.service === 'ride' && order.status === 'in_transit' && !order.safetyHold && <Button title={c.rideNoCode} variant="ghost" size="sm" disabled={!!busy}
           onPress={() => confirm(c.rideNoCodeConfirm, () => act('advance', `/orders/${order.id}/advance`, { noCode: true }), c.rideNoCodeAction, c.no)} />}
         {rideNoShow && <Button title={c.rideNoShow} variant="outline" disabled={!!busy} loading={busy === 'no-show'}
-          onPress={() => confirm(c.rideNoShowConfirm, () => act('no-show', `/orders/${order.id}/ride/no-show`,
-            { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { void work.reload(); }), c.rideNoShow, c.no)} />}
+          onPress={() => openProblemSheet('no_show')} />}
         {!order.safetyHold && ((order.status === 'at_pickup' && order.service !== 'shop') || order.status === 'in_transit') && order.service !== 'ride' && <OrderSection key={`problem-${order.id}-${order.status}`} label={atPickup ? c.pickupProblem : c.reportProblem} icon="alert-circle-outline">
           {/* SHIP-17: at the pickup check a damaged parcel is a refusal with its own sub-reason, so `damaged` is not offered there */}
           <FilterChips items={(order.service === 'shop' ? [...shopExceptionReasons] : atPickup ? [...exceptionReasons.filter(k => k !== 'damaged'), pickupRefusal] : exceptionReasons)
@@ -740,8 +784,8 @@ function OrderDetail({ me }: { me: Me | null }) {
             onPress={() => confirm(atPickup ? c.pickupConfirm : c.reportConfirm, () => act('problem', `/orders/${order.id}/exception`,
               { reason: problem.reason, ...(problem.reason === pickupRefusal && { detail: problem.detail }), note: problem.note.trim(), ...shopProof }, () => setProblem({ reason: 'absent', note: '' })), atPickup ? c.pickupProblem : c.reportProblem, c.no)} />
         </OrderSection>}
-        {!order.safetyHold && (order.status === 'assigned' || atPickup) && <Button title={c.release} variant="ghost" size="sm" loading={busy === 'release'}
-          onPress={() => confirm(c.releaseConfirm, () => act('release', `/orders/${order.id}/release`, {}, () => router.back()), c.release, c.no)} />}
+        {!order.safetyHold && (order.status === 'assigned' || atPickup) && <Button title={c.problemButton} variant="ghost" size="sm" icon="alert-circle-outline" loading={busy === 'release'}
+          onPress={() => openProblemSheet('problem')} />}
       </>}
 
       {isCustomer && order.status === 'completed' && <RateDriver order={order} busy={!!busy} onRate={body => act('rate', `/orders/${order.id}/rate`, body)} />}
@@ -788,7 +832,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
       {((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding) && // the searching card already carries it
         <Button title={c.cancelOrder} variant="danger" size="sm" icon="close-circle-outline" loading={busy === 'cancel'}
-          onPress={() => confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />}
+          onPress={() => isCustomer ? openCancelSheet() : confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />}
       {maneuver && <ListRow label={c.helpWithOrder} icon="help-circle-outline"
         onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} />}
     </View>
@@ -877,10 +921,11 @@ function OrderDetail({ me }: { me: Me | null }) {
           </View>}
           {showParcelPickupCard && <SenderPickupCodeCard order={order} dueCents={dueCents}
             waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat}
-            onCall={order.driverPhone ? () => openLink(`tel:${order.driverPhone}`) : undefined} />}
+            onCall={order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
           {isCustomer && order.driverName && !showParcelPickupCard && <Person name={order.driverName} phone={order.driverPhone}
           sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
-          plate={order.driverPlate ?? undefined} approved onChat={openChat} />}
+          plate={order.driverPlate ?? undefined} approved onChat={openChat}
+          onCall={order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
           {/* A driver's next stop leads the closed sheet, as in ride-hail driver apps: Open in Maps goes there, so the sheet names it (UI compare, 22 Nov). */}
           {/* Not on hold: the item is kept safe while support decides, so there is no stop to head for yet. */}
           {mine && order.status !== 'on_hold' && !goodsWithSupport && !order.safetyHold && (() => {
@@ -892,7 +937,8 @@ function OrderDetail({ me }: { me: Me | null }) {
           })()}
           {mine && !goodsWithSupport && (order.status === 'on_hold' || order.safetyHold) && <ListRow label={c.navigate} icon="navigate-outline" onPress={navigate} />}
           {mine && !goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
-          {mine && !!order.contact && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} onChat={openChat} />}
+          {mine && !!order.contact && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} onChat={openChat}
+            onCall={() => openCall(order.customerName || c.customer, order.contact!)} />}
         </>}
       </View>}
       footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: 8 }}>
@@ -932,7 +978,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             : act('advance', `/orders/${order.id}/advance`, { code })} />}
       </View></BoundedFooter> : isCustomer && finding && order.service !== 'shop' && !reassignedHigherOffer ? <BoundedFooter>
         <Button title={offersAtPeek ? c.offerCancelFree : c.cancelOrder} variant={offersAtPeek ? 'ghost' : 'outline'} icon="close-circle-outline" loading={busy === 'cancel'}
-          onPress={() => confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />
+          onPress={openCancelSheet} />
       </BoundedFooter> : undefined}>
       {body}
     </MapSheet>
@@ -1014,7 +1060,7 @@ function Safety({ order, viewerId, driver, onChange, open, onClose }: {
 }
 
 type Message = { id: number; mine: boolean; role: 'customer' | 'driver'; body: string; createdAt: number };
-const quickReplies = ['qrOnMyWay', 'qrArrived', 'qrCallMe', 'qrLate'] as const;
+const quickReplies = ['qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner'] as const;
 
 // In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
 function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void }) {
@@ -1083,6 +1129,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows
   if (!canWrite && !recent.length && !error && !mineUnsent.length) return null;
   return <OrderSection label={c.messages} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange}>
+    <Txt variant="micro" center style={{ marginBottom: 8 }}>{c.chatPrivacyNote}</Txt>
     {error && !data ? <ErrorText>{err(error)}</ErrorText> : recent.length === 0
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
@@ -1111,6 +1158,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
       <Button title={c.retry} icon="refresh" variant="ghost" size="sm" onPress={reload} />
     </>}
     {canWrite && <>
+      <Txt variant="micro" style={{ marginBottom: 4 }}>{c.chatQuickReplies}</Txt>
       <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
         {quickReplies.map(key => <Press key={key} accessibilityLabel={`${c.send}: ${c[key]}`} disabled={busy} onPress={() => send(c[key])} style={styles.quick}>
           <Txt variant="label" style={{ color: palette.olive }}>{c[key]}</Txt>
@@ -1163,7 +1211,7 @@ function NextStop({ label, place, note, dropoff, onNavigate }: { label: string; 
   </Row>;
 }
 
-function Person({ title, name, sub, plate, phone, approved, onChat }: { title?: string; name: string; sub?: string; plate?: string; phone?: string | null; approved?: boolean; onChat?: () => void }) {
+function Person({ title, name, sub, plate, phone, approved, onChat, onCall }: { title?: string; name: string; sub?: string; plate?: string; phone?: string | null; approved?: boolean; onChat?: () => void; onCall?: () => void }) {
   const { palette } = useTheme();
   const { c, rtl, openLink } = useCopy();
   const styles = useStyles();
@@ -1184,7 +1232,7 @@ function Person({ title, name, sub, plate, phone, approved, onChat }: { title?: 
     </View>
     {(onChat || phone) && <Row gap={8}>
       {onChat && <IconButton icon="chatbubble-ellipses-outline" label={c.messages} tone="muted" onPress={onChat} />}
-      {phone && <IconButton icon="call" label={`${c.call} ${name}`} onPress={() => openLink(`tel:${phone}`)} />}
+      {phone && <IconButton icon="call" label={`${c.call} ${name}`} onPress={() => onCall ? onCall() : openLink(`tel:${phone}`)} />}
     </Row>}
   </Row>;
 }

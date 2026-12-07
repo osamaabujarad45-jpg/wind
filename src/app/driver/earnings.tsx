@@ -6,11 +6,12 @@ import { type CashBalance, cashLines } from '../../cash-lines';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { cashMeter, isolate, ltr } from '../../model';
 import { useOnce } from '../../use-once';
-import { PlanCard, useFormat } from '../../parts';
+import { useFormat } from '../../parts';
 import { BoundedFooter, Button, confirm, ErrorText, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 
 type Bucket = { jobs: number; gross: number; commission: number; net: number; earnedNet?: number; tripPayCents?: number };
+type PeriodKey = 'today' | 'week' | 'all';
 type CashEntry = { id: number; kind: 'remittance' | 'adjustment'; amountCents: number; note: string; source?: 'trip_pay' | 'pickup_pay' | 'payout';
   status: 'pending' | 'confirmed' | 'disputed'; reference: string | null; createdAt: number };
 type Cash = CashBalance & { pendingCents: number; capCents?: number; exposureCents?: number; entries: CashEntry[] };
@@ -30,7 +31,7 @@ export default function Earnings() {
   const [selected, setSelected] = useState<number | null>(null);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [entriesOpen, setEntriesOpen] = useState(false);
-  const [planOpen, setPlanOpen] = useState(false);
+  const [period, setPeriod] = useState<PeriodKey>('today');
   const [shown, setShown] = useState(10);
 
   const balance = cash.data;
@@ -69,30 +70,48 @@ export default function Earnings() {
   return <Screen onRefresh={() => Promise.all([reload(), cash.reload()])} footer={footer}>
     <Header title={c.earnings} />
     <ErrorText>{error && err(error)}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : <>
-      <View style={styles.hero}>
-        <Txt variant="label">{c.today} · {c.earnedPay}</Txt>
-        <Txt variant="display" header style={{ color: palette.olive }}>{money(data.today.earnedNet ?? data.today.net)}</Txt>
-        <Txt variant="caption">{fill(c.tripsCount, { n: data.today.jobs })}</Txt>
-      </View>
-      <Txt variant="caption" style={styles.note}>{c.earningsNote}</Txt>
-      <View>
-        {([[c.gross, data.today.gross], [c.commission, -data.today.commission], [c.tripPay, (data.today.tripPayCents ?? 0) / 100]] as const)
-          .filter(([label, value]) => value !== 0 || label === c.gross)
-          .map(([label, value]) => <LedgerLine key={label} label={label} amount={money(value)} />)}
-      </View>
-      <View style={styles.section}>
-        {([[c.week, data.week], [c.allTime, data.all]] as const).map(([title, bucket]) =>
-          <LedgerLine key={title} label={title} amount={money(bucket.earnedNet ?? bucket.net)}
-            detail={`${fill(c.tripsCount, { n: bucket.jobs })} · ${c.commission} ${money(-bucket.commission)}`} />)}
-      </View>
-    </>}
+    {!data ? <Loading failed={!!error} onRetry={reload} /> : (() => {
+      const periods: { key: PeriodKey; label: string }[] = [
+        { key: 'today', label: c.today },
+        { key: 'week', label: c.week },
+        { key: 'all', label: c.allTime },
+      ];
+      const bucket = data[period];
+      const periodLabel = periods.find(p => p.key === period)?.label ?? c.today;
+      const pct = bucket.gross > 0 && bucket.commission > 0 ? Math.round((bucket.commission / bucket.gross) * 100) : 15;
+      return <>
+        <View accessibilityRole="radiogroup" accessibilityLabel={c.earnings}>
+          <Row gap={6} style={styles.periodBar}>
+            {periods.map(p => {
+              const on = p.key === period;
+              return <Press key={p.key} accessibilityRole="radio" accessibilityLabel={p.label} accessibilityState={{ checked: on }}
+                onPress={() => setPeriod(p.key)}
+                style={[styles.periodTab, on && { backgroundColor: palette.forest }]}>
+                <Txt variant="label" style={on ? { color: palette.onFill } : { color: palette.secondary }}>{p.label}</Txt>
+              </Press>;
+            })}
+          </Row>
+        </View>
+        <View style={styles.hero}>
+          <Txt variant="label">{fill(c.earningsAfterCut, { period: periodLabel, pct })}</Txt>
+          <Txt variant="display" header style={[styles.amount, { color: palette.olive }]}>{money(bucket.earnedNet ?? bucket.net)}</Txt>
+          <Txt variant="caption" style={styles.amount}>{fill(c.earningsTripsAgreed, { n: bucket.jobs, p: money(bucket.gross) })}</Txt>
+        </View>
+        <Txt variant="caption" style={styles.note}>{c.earningsNote}</Txt>
+        <View>
+          {([[c.gross, bucket.gross], [c.commission, -bucket.commission], [c.tripPay, (bucket.tripPayCents ?? 0) / 100]] as const)
+            .filter(([label, value]) => value !== 0 || label === c.gross)
+            .map(([label, value]) => <LedgerLine key={label} label={label} amount={money(value)} />)}
+        </View>
+      </>;
+    })()}
 
     <View style={styles.section}>
       <Txt variant="h2" header style={styles.heading}>{c.cashSettlement}</Txt>
       {/* A failed first load says what went wrong under the heading: a lone Retry would not. */}
       {!balance ? <><ErrorText>{cash.error && err(cash.error)}</ErrorText><Loading failed={!!cash.error} onRetry={cash.reload} /></> : <>
-        <LedgerLine label={balance.owedCents < 0 ? c.windOwesYou : c.cashOwed} amount={money(Math.abs(balance.owedCents) / 100)} />
+        <LedgerLine label={balance.owedCents < 0 ? c.windOwesYou : c.earningsHandInOffice} amount={money(Math.abs(balance.owedCents) / 100)} />
+        <Txt variant="caption" style={styles.note}>{c.earningsTipsNote}</Txt>
         {remaining !== undefined && (remaining > 0
           ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{meter && <CapMeter meter={meter} />}
             <Txt variant="caption" style={styles.note}>{c.cashCapRule}</Txt></>
@@ -132,10 +151,6 @@ export default function Earnings() {
         </View>}
       </>}
     </View>
-    <View style={styles.rule}>
-      <CaptainDisclosure icon="sparkles-outline" label={c.proTitle} expanded={planOpen} onPress={() => setPlanOpen(value => !value)} />
-      <View style={planOpen ? undefined : { display: 'none' }}><PlanCard /></View>
-    </View>
   </Screen>;
 }
 
@@ -168,6 +183,8 @@ function LedgerLine({ label, amount, detail, status }: { label: string; amount: 
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
+  periodBar: { backgroundColor: palette.muted, borderRadius: 999, padding: 4, marginBottom: 10 },
+  periodTab: { flex: 1, minHeight: 44, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   hero: { backgroundColor: palette.card, borderRadius: 16, borderWidth: 1, borderColor: palette.line, padding: 16, marginTop: 4, marginBottom: 12 },
   note: { marginBottom: 8 },
   capAlert: { backgroundColor: palette.errorPale, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginVertical: 6 },

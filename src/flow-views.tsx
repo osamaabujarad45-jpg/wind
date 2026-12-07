@@ -1,0 +1,261 @@
+// Wind 4 flow views (Group 6): D-Problem, D-NoShow, O-Cancel, and D-Call.
+// Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
+import { useState } from 'react';
+import { Modal, StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { aloud, crowKm, isolate, ltr, orderCode, type Order } from './model';
+import { kmLabel } from './map-math';
+import { palettes } from './theme';
+import { themedStyles, useTheme } from './theme-context';
+import { Avatar, Button, Card, fill, Press, Row, Txt, useCopy } from './ui';
+import { MoneyLine, SafetyRow } from './wind-kit';
+
+export const CANCEL_REASONS = ['plans', 'far', 'other', 'mistake'] as const;
+export type CancelReasonKey = (typeof CANCEL_REASONS)[number];
+
+/** Format a whole-second countdown as m:ss (tabular LTR), clamping negatives to 0:00. */
+export function formatMmSs(seconds: number): string {
+  const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+/** D-Problem: captain's structured problem menu on the way to pickup or while waiting. */
+export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock, canNoShow, canRelease, busy, onCantFind, onNoShow, onRoadClosed, onBreakdown, onCancelJob, onBack }: {
+  order: Order;
+  dueCents: number;
+  waitingLeft: number;
+  hasWaitingClock: boolean;
+  canNoShow: boolean;
+  canRelease: boolean;
+  busy: boolean;
+  onCantFind: () => void;
+  onNoShow: () => void;
+  onRoadClosed: () => void;
+  onBreakdown: () => void;
+  onCancelJob: () => void;
+  onBack: () => void;
+}) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, money, row, rtl } = useCopy();
+  const party = order.customerName ? isolate(order.customerName) : c.customer;
+  const chevron = rtl ? 'chevron-back' : 'chevron-forward';
+  const priceText = money(dueCents / 100);
+
+  return <Card style={styles.sheetCard}>
+    <Txt variant="h1" header>{c.problemTitle}</Txt>
+    <Txt variant="caption" style={styles.num}>
+      {`${ltr(orderCode(order.id))} · ${party} · ${priceText} ${c.cash}`}
+    </Txt>
+    <View style={styles.list}>
+      <Press accessibilityRole="button" accessibilityLabel={aloud(fill(c.problemCantFind, { name: party }))}
+        disabled={busy} onPress={onCantFind} style={[styles.menuRow, { flexDirection: row }]}>
+        <View style={styles.menuGrow}>
+          <Txt variant="title">{fill(c.problemCantFind, { name: party })}</Txt>
+          <Txt variant="caption">{c.problemCantFindSub}</Txt>
+        </View>
+        <Ionicons name={chevron} size={20} color={palette.secondary} />
+      </Press>
+
+      {hasWaitingClock && <Press accessibilityRole="button"
+        accessibilityLabel={aloud(fill(c.problemNotHere, { name: party }))}
+        disabled={busy || !canNoShow} onPress={onNoShow}
+        style={[styles.menuRow, { flexDirection: row }, styles.menuDivider, !canNoShow && styles.rowLocked]}>
+        <View style={styles.menuGrow}>
+          <Txt variant="title">{fill(c.problemNotHere, { name: party })}</Txt>
+          <Txt variant="caption" style={styles.num}>
+            {canNoShow ? c.problemNotHereReady : fill(c.problemNotHereLocked, { t: ltr(formatMmSs(waitingLeft)) })}
+          </Txt>
+        </View>
+        {canNoShow && <Ionicons name={chevron} size={20} color={palette.secondary} />}
+      </Press>}
+
+      <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemRoadClosed)}
+        disabled={busy} onPress={onRoadClosed} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
+        <View style={styles.menuGrow}>
+          <Txt variant="title">{c.problemRoadClosed}</Txt>
+          <Txt variant="caption">{fill(c.problemRoadClosedSub, { name: party })}</Txt>
+        </View>
+        <Ionicons name={chevron} size={20} color={palette.secondary} />
+      </Press>
+
+      {canRelease && <>
+        <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemCarBroke)}
+          disabled={busy} onPress={onBreakdown} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
+          <View style={styles.menuGrow}>
+            <Txt variant="title">{c.problemCarBroke}</Txt>
+            <Txt variant="caption">{fill(c.problemCarBrokeSub, { name: party, p: priceText })}</Txt>
+          </View>
+          <Ionicons name={chevron} size={20} color={palette.secondary} />
+        </Press>
+
+        <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemCancelJob)}
+          disabled={busy} onPress={onCancelJob} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
+          <View style={styles.menuGrow}>
+            <Txt variant="title" style={{ color: palette.error }}>{c.problemCancelJob}</Txt>
+            <Txt variant="caption">{c.problemCancelJobSub}</Txt>
+          </View>
+          <Ionicons name={chevron} size={20} color={palette.secondary} />
+        </Press>
+      </>}
+    </View>
+    <SafetyRow icon="shield-outline">
+      {fill(c.problemPriceSafe, { name: party })}
+    </SafetyRow>
+    <Button title={c.problemBack} variant="ghost" disabled={busy} onPress={onBack} />
+  </Card>;
+}
+
+/** D-NoShow: captain leaves without penalty once the 5 free waiting minutes finish. */
+export function NoShowDecisionCard({ riderName, busy, onLeave, onWaitMore }: {
+  riderName?: string | null;
+  busy: boolean;
+  onLeave: () => void;
+  onWaitMore: () => void;
+}) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, money } = useCopy();
+  const party = riderName ? isolate(riderName) : c.customer;
+
+  return <Card style={styles.sheetCard}>
+    <Row gap={8}>
+      <View style={[styles.dot, { backgroundColor: palette.warn }]} />
+      <Txt variant="label" style={{ color: palette.warn }}>{c.noShowOver}</Txt>
+    </Row>
+    <Txt variant="display" style={styles.heroClock}>{ltr('5:00')}</Txt>
+    <Txt variant="h1" header>{fill(c.noShowTitle, { name: party })}</Txt>
+    <Txt variant="body">{c.noShowBody}</Txt>
+    <View style={styles.summaryBox}>
+      <MoneyLine label={fill(c.noShowPays, { name: party })} value={money(0)} strong />
+    </View>
+    <View style={styles.noteBox}>
+      <Txt variant="caption" style={{ color: palette.ink }}>{fill(c.noShowCashRule, { name: party })}</Txt>
+    </View>
+    <Button title={fill(c.noShowLeave, { name: party })} loading={busy} disabled={busy} onPress={onLeave} />
+    <Button title={c.noShowWaitMore} variant="outline" disabled={busy} onPress={onWaitMore} />
+  </Card>;
+}
+
+/** O-Cancel: rider/customer cancel panel showing free cash rule first, reason chips, Keep primary, Cancel error-text. */
+export function CancelOrderCard({ order, busy, onKeep, onConfirmCancel }: {
+  order: Order;
+  busy: boolean;
+  onKeep: () => void;
+  onConfirmCancel: (reason: CancelReasonKey | null) => void;
+}) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, row } = useCopy();
+  const [reason, setReason] = useState<CancelReasonKey | null>(null);
+  const isRide = order.service === 'ride';
+  const captain = order.driverName ? isolate(order.driverName) : '';
+  const kmAway = order.driverId && order.driverLocation && order.pickupPoint
+    ? crowKm(order.driverLocation, order.pickupPoint) : null;
+  const captainLine = !captain ? ''
+    : kmAway != null && kmAway >= 0.1
+      ? fill(c.cancelCaptainKm, { name: captain, km: kmLabel(kmAway) })
+      : fill(c.cancelCaptainOnWay, { name: captain });
+
+  return <Card style={styles.sheetCard}>
+    <Txt variant="h1" header>{isRide ? c.cancelRideTitle : c.cancelOrderTitle}</Txt>
+    <Txt variant="body">
+      {[isRide ? c.cancelFreeBody : c.cancelFreeOrderBody, captainLine].filter(Boolean).join(' ')}
+    </Txt>
+    <Txt variant="title">{c.cancelWhyTitle}</Txt>
+    <View accessibilityRole="radiogroup" accessibilityLabel={aloud(c.cancelWhyTitle)} style={[styles.chipsWrap, { flexDirection: row }]}>
+      {CANCEL_REASONS.map(key => {
+        const label = c[`cancelReason_${key}`];
+        const on = reason === key;
+        return <Press key={key} accessibilityRole="radio" accessibilityLabel={aloud(label)}
+          accessibilityState={{ checked: on }} disabled={busy}
+          onPress={() => setReason(on ? null : key)}
+          style={[styles.chip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}>
+          <Txt variant="label" style={on ? { color: palette.card } : undefined}>{label}</Txt>
+        </Press>;
+      })}
+    </View>
+    {!!order.driverId && <View style={styles.noteBox}>
+      <Txt variant="caption" style={{ color: palette.ink }}>{c.cancelPolicyNote}</Txt>
+    </View>}
+    <Button title={isRide ? c.keepMyRide : c.keepMyOrder} disabled={busy} onPress={onKeep} />
+    <Press accessibilityRole="button" accessibilityLabel={aloud(isRide ? c.cancelRideFree : c.cancelOrderFree)}
+      disabled={busy}
+      onPress={() => onConfirmCancel(reason)} style={styles.dangerTextBtn}>
+      <Txt variant="title" style={{ color: palette.error }}>
+        {isRide ? c.cancelRideFree : c.cancelOrderFree}
+      </Txt>
+    </Press>
+  </Card>;
+}
+
+/** D-Call (Night surface): privacy-first call modal through Wind, with direct dialer and quick fallback to in-trip chat. */
+export function MaskedCallModal({ visible, name, phone, onDial, onMessage, onClose }: {
+  visible: boolean;
+  name: string;
+  phone: string;
+  onDial: () => void;
+  onMessage?: () => void;
+  onClose: () => void;
+}) {
+  const { c, row } = useCopy();
+  const styles = useStyles();
+  const night = palettes.night;
+  const party = name ? isolate(name) : c.customer;
+
+  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <View style={[styles.callBackdrop, { backgroundColor: night.paper }]}>
+      <View style={styles.callInner}>
+        <Avatar name={name || c.customer} size={84} />
+        <Txt variant="h1" center style={{ color: night.ink, marginTop: 12 }}>{party}</Txt>
+        <Txt variant="body" center style={{ color: night.secondary }}>{c.callThroughWind}</Txt>
+        <View style={[styles.callSkyBox, { flexDirection: row, backgroundColor: night.bluePale }]}>
+          <Ionicons name="shield-outline" size={20} color={night.blue} style={{ marginTop: 2 }} />
+          <Txt variant="caption" style={{ flex: 1, color: night.ink }}>{c.callPrivacyNote}</Txt>
+        </View>
+        <View style={{ flex: 1 }} />
+        <Row gap={16} style={{ justifyContent: 'center', alignItems: 'center' }}>
+          <Press accessibilityRole="button" accessibilityLabel={aloud(`${c.callNow} ${party}`)}
+            disabled={!phone} onPress={onDial}
+            style={[styles.callPrimaryBtn, { flexDirection: row, backgroundColor: night.forest }]}>
+            <Ionicons name="call" size={24} color={night.onFill} />
+            <Txt variant="title" style={{ color: night.onFill }}>{c.callNow}</Txt>
+          </Press>
+          <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={onClose}
+            style={[styles.callCloseBtn, { backgroundColor: night.error }]}>
+            <Ionicons name="close" size={24} color={night.onFill} />
+          </Press>
+        </Row>
+        {onMessage && <Press accessibilityRole="button" accessibilityLabel={aloud(c.callNoAnswerMsg)}
+          onPress={onMessage} style={styles.callMsgBtn}>
+          <Txt variant="title" style={{ color: night.ink }}>{c.callNoAnswerMsg}</Txt>
+        </Press>}
+      </View>
+    </View>
+  </Modal>;
+}
+
+const useStyles = themedStyles(palette => StyleSheet.create({
+  sheetCard: { marginBottom: 14, gap: 12 },
+  num: { fontVariant: ['tabular-nums'] },
+  list: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
+  menuRow: { alignItems: 'center', gap: 12, paddingVertical: 12, minHeight: 56 },
+  menuDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
+  menuGrow: { flex: 1, minWidth: 0, gap: 2 },
+  rowLocked: { opacity: 0.6 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  heroClock: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
+  summaryBox: { backgroundColor: palette.muted, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  noteBox: { backgroundColor: palette.muted, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  chipsWrap: { flexWrap: 'wrap', gap: 8 },
+  chip: { minHeight: 44, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  dangerTextBtn: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  callBackdrop: { flex: 1, paddingHorizontal: 20, paddingTop: 72, paddingBottom: 36 },
+  callInner: { flex: 1, alignItems: 'center', gap: 12 },
+  callSkyBox: { alignItems: 'flex-start', gap: 10, borderRadius: 12, padding: 14, width: '100%', marginTop: 8 },
+  callPrimaryBtn: { alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 56, paddingHorizontal: 28, borderRadius: 999 },
+  callCloseBtn: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
+  callMsgBtn: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, marginTop: 8 },
+}));

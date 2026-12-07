@@ -602,9 +602,9 @@ export function AccountScreen() {
       <ThemeRow captain={user.role === 'driver'} />
       {pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
     </ListGroup>
-    {profile?.mode !== 'shop' && user.role !== 'admin' && <ListGroup bare>
+    {profile?.mode !== 'shop' && user.role === 'customer' && <ListGroup bare>
       <PlanCard disclosure />
-      {user.role === 'customer' && <InviteRow />}
+      <InviteRow />
     </ListGroup>}
     <ListGroup bare>
       {user.role === 'customer'
