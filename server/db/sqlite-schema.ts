@@ -484,9 +484,12 @@ if (!String((db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND 
   } finally { db.exec('PRAGMA foreign_keys = ON'); }
 }
 if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database foreign-key check failed');
-// Parcel cash payer (7 Dec 2026): additive nullable column; user_version stays 3 for older builds.
-if (!(db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === 'cash_payer'))
+// Parcel cash payer & pickup code (7 Dec 2026): additive nullable columns; user_version stays 3 for older builds.
+const orderCols = (db.prepare('PRAGMA table_info(orders)').all() as Row[]).map(r => r.name);
+if (!orderCols.includes('cash_payer'))
   db.exec("ALTER TABLE orders ADD COLUMN cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
+if (!orderCols.includes('pickup_code'))
+  db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
 initializeSqliteAccountProfiles(db);
 
 }

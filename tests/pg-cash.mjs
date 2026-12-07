@@ -602,6 +602,23 @@ try {
     await assert.rejects(persistence.run(`UPDATE orders SET ${column} = ? WHERE id = ?`, value, promoted.id), /door cash is write-once/, column);
   await persistence.run('UPDATE orders SET updated_at = updated_at WHERE id = ?', promoted.id); // other columns stay writable
 
+  // SHIP-04 & 7 Dec cashPayer parity on PostgreSQL: pickup code + sender-paid pickup cash + write-once survival.
+  const senderParcel = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender' } });
+  assert.match(senderParcel.pickupCode, /^\d{4}$/);
+  assert.notEqual(senderParcel.pickupCode, senderParcel.handoverCode);
+  const senderAccepted = await call(`/jobs/${senderParcel.id}/accept`, { token: other.token, body: {} });
+  assert.equal('pickupCode' in senderAccepted, false);
+  assert.equal(senderAccepted.pickupCodeRequired, true);
+  await advance(other.token, senderAccepted);
+  assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: '0000' === senderParcel.pickupCode ? '0001' : '0000', collectedCents: dueCents }, expect: 400 })).error, 'wrong_code');
+  const senderInTransit = await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: senderParcel.pickupCode, collectedCents: dueCents } });
+  assert.equal(senderInTransit.status, 'in_transit');
+  assert.deepEqual(senderInTransit.collected, { cents: dueCents, reason: null });
+  assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: senderParcel.handoverCode, collectedCents: dueCents }, expect: 400 })).error, 'invalid_input');
+  const senderDone = await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: senderParcel.handoverCode } });
+  assert.equal(senderDone.status, 'completed');
+  assert.deepEqual((await adminView(senderParcel.id)).collected, { cents: dueCents, reason: null });
+
   console.log('cash: ok');
 } finally {
   await shutdown();

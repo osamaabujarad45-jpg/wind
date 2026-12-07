@@ -241,7 +241,7 @@ export type Order = {
   recipientName?: string; recipientPhone?: string | null; // parcels and loads (SPEC-parcel-recipient.md)
   option: string; loadingHelp: boolean; price: number; commission: number | null;
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;
-  status: OrderStatus; handoverCode: string | null; rating: number | null;
+  status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; rating: number | null;
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only
   returnCode: string | null; exceptionReason: ExceptionReason | typeof pickupRefusal | null; exceptionDetail: PickupRefusalDetail | null; dispute: Dispute | null; sharing: boolean; scheduledFor: number | null; discount: number;
   reattemptAllowed?: boolean; // SHIP-08, admin view of a held parcel or freight order
@@ -538,6 +538,19 @@ export function offerCustomerCash(offerPrice: number, discount = 0): number {
 export function captainEarningsBreakdown(price: number, commissionRate: number) {
   const fee = commissionOn(price, commissionRate);
   return { price, fee, earn: Math.round((price - fee) * 100) / 100 };
+}
+/** Captain cash-collection breakdown (D-Collect, 7 Dec 2026): agreed fare, Wind promo, payer cash due, Wind commission, captain net. */
+export function collectCashSummary(order: Pick<Order, 'price' | 'discount' | 'commission' | 'service' | 'shop'>, commissionRate: number) {
+  const shop = order.service === 'shop' && order.shop ? order.shop : null;
+  const agreed = shop ? Math.round(shop.deliveryFeeAgorot) / 100 : order.price;
+  const goods = shop ? Math.round(shop.goodsAgorot) / 100 : 0;
+  const serviceFee = shop ? Math.round(shop.serviceFeeAgorot) / 100 : 0;
+  const promo = shop ? 0 : Math.max(0, Math.min(order.price, order.discount));
+  const collect = shop ? Math.round(shop.cashAgorot) / 100 : Math.max(0, Math.round((order.price - order.discount) * 100) / 100);
+  const fee = order.commission ?? commissionOn(agreed, commissionRate);
+  const earn = Math.round((agreed - fee) * 100) / 100;
+  const pct = agreed > 0 ? Math.round((fee / agreed) * 100) : Math.round(commissionRate * 100);
+  return { agreed, goods, serviceFee, promo, collect, fee, earn, pct };
 }
 /** Whole-shekel offer band (80%–125%, rounded inward). Shared rides round per seat, then multiply by seats. */
 export function offerRange(recommended: number, seats = 1): readonly [number, number] {

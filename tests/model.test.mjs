@@ -66,6 +66,18 @@ assert.deepEqual(vehicleServices.truck, ['freight'], 'no shop delivery by truck 
 assert.ok(Number.isNaN(tariffNumber('4,500')), 'a grouped amount must not silently become 4.5');
 assert.equal(tariffNumber('0.9'), 0.9);
 assert.equal(tariffNumber('٠٫٩'), 0.9);
+// Group 3 (D-Collect / D-TripCode): captain cash collection breakdown matches 7 Dec handoff numbers.
+{
+  const { collectCashSummary } = await import('../src/model.ts');
+  assert.deepEqual(collectCashSummary({ price: 18, discount: 2, commission: null, service: 'parcel' }, 0.15),
+    { agreed: 18, goods: 0, serviceFee: 0, promo: 2, collect: 16, fee: 2.7, earn: 15.3, pct: 15 });
+  assert.deepEqual(collectCashSummary({ price: 31, discount: 0, commission: 4.65, service: 'ride' }, 0.15),
+    { agreed: 31, goods: 0, serviceFee: 0, promo: 0, collect: 31, fee: 4.65, earn: 26.35, pct: 15 });
+  assert.deepEqual(collectCashSummary({
+    price: 8, discount: 0, commission: null, service: 'shop',
+    shop: { goodsAgorot: 4000, deliveryFeeAgorot: 800, serviceFeeAgorot: 0, cashAgorot: 4800 },
+  }, 0.15), { agreed: 8, goods: 40, serviceFee: 0, promo: 0, collect: 48, fee: 1.2, earn: 6.8, pct: 15 });
+}
 console.log('Model checks passed');
 
 // Delivery exceptions: a held order waits for an admin; a return ends in `returned`; no state is both active and finished.

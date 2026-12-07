@@ -221,6 +221,10 @@ export async function initializePostgres(database: Persistence, schema: string) 
       await database.run("ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
       await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(50,?)', Date.now());
     }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 51'))) {
+      await database.run("ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(51,?)', Date.now());
+    }
   });
 }
 

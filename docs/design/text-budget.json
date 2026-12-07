@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15791,
+    "copyWords": 16022,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -248,6 +248,11 @@
     "src/captain-next-stop.tsx": {
       "explanations": 0,
       "words": 0,
+      "reasons": 0
+    },
+    "src/cash-code-views.tsx": {
+      "explanations": 10,
+      "words": 231,
       "reasons": 0
     },
     "src/custody.tsx": {

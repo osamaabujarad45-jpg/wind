@@ -182,7 +182,7 @@ assert.match(help, /linkFailed \? c\.err_link_open_failed/);
 // 14. A disabled Button's reason is also its accessibility hint; a spoken-only hint covers a reason shown elsewhere.
 assert.match(ui, /accessibilityHint=\{off \? reason \|\| hint : undefined\}/);
 
-assert.ok(order.includes("{isAdmin && (order.status === 'returning' || order.status === 'in_transit') && <Card>"), 'the owner can reset a locked ride code from the order the Dashboard links to');
+assert.ok(order.includes("{isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')) && <Card>"), 'the owner can reset a locked ride or parcel code from the order the Dashboard links to');
 assert.ok(scene.includes("...(night && { theme: 'night' as const })"), 'scene maps keep the Night theme');
 assert.ok(!scene.split('\n').some(line => line.includes('//') && line.indexOf('//') < line.indexOf('...(night')), 'the Night spread is code, not inside a comment');
 // 15. The captain board's Accept, Offer and Decline are single-flight; only the open job speaks its countdown.
