@@ -299,4 +299,10 @@ assert.ok(shopPricingViewsSource.includes('export function ShopCartLowerNote') &
 assert.ok(cartSource.includes('<ShopCartLowerNote') && cartSource.includes('palette.olive') && cartSource.includes('trailing={money((goods + fees) / 100)}'), 'shop/cart.tsx wires P-CartPrice SafetyRow, olive ₪0 service fee, and total-labeled Place order CTA');
 assert.ok(driverIndexSource.includes('<CaptainShopFeePanel') && driverIndexSource.includes('deliveryFee: chosenFee'), 'driver/index.tsx wires D-ShopFee downward-only fee chips and accept payload');
 assert.ok(shopUiSource.includes('<ShopDriverLoweredCard') && shopUiSource.includes('originalDeliveryFeeAgorot'), 'shop-ui.tsx wires P-DriverLowered informational notice and strikethrough lowered fee');
+// Cash pricing Group 6: D-Problem, D-NoShow, O-Cancel, D-Chat, D-Call, D-Earnings and month-plan removal.
+const flowViewsSource = fs.readFileSync(path.join(srcDir, 'flow-views.tsx'), 'utf8');
+const earningsSource = fs.readFileSync(path.join(srcDir, 'app/driver/earnings.tsx'), 'utf8');
+assert.ok(flowViewsSource.includes('export function ProblemSheetCard') && flowViewsSource.includes('export function NoShowDecisionCard') && flowViewsSource.includes('export function CancelOrderCard') && flowViewsSource.includes('export function TripCallModal'), 'flow-views exports D-Problem, D-NoShow, O-Cancel, and D-Call components');
+assert.ok(orderScreenSource.includes('<ProblemSheetCard') && orderScreenSource.includes('<NoShowDecisionCard') && orderScreenSource.includes('<CancelOrderCard') && orderScreenSource.includes('<TripCallModal') && orderScreenSource.includes('c.chatPrivacyNote') && orderScreenSource.includes('c.chatMessagesOnlySub') && orderScreenSource.includes('c.chatQuickReplies'), 'order/[id].tsx wires D-Problem, D-NoShow, O-Cancel, D-Call, and D-Chat upgrades');
+assert.ok(!earningsSource.includes('PlanCard') && earningsSource.includes('c.earningsAfterCut') && earningsSource.includes('c.earningsHandInOffice') && earningsSource.includes('c.earningsTipsNote'), 'driver/earnings.tsx wires D-Earnings and drops month-plan PlanCard');
 console.log('design rtl and motion ok');

@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16298,
+    "copyWords": 16680,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -126,8 +126,8 @@
       "reasons": 0
     },
     "src/app/driver/earnings.tsx": {
-      "explanations": 5,
-      "words": 106,
+      "explanations": 6,
+      "words": 123,
       "reasons": 0
     },
     "src/app/driver/index.tsx": {
@@ -289,6 +289,11 @@
       "explanations": 0,
       "words": 0,
       "reasons": 0
+    },
+    "src/flow-views.tsx": {
+      "explanations": 16,
+      "words": 345,
+      "reasons": 1
     },
     "src/freight-details.tsx": {
       "explanations": 10,

@@ -553,9 +553,11 @@ assert.match(copy.en.err_storage_unavailable, /nothing was sent/);
   const admin = readFileSync(new URL('../src/app/admin/_layout.tsx', import.meta.url), 'utf8');
   assert.match(admin, /name="merchants".*href: shop \? onRail : null/, 'Shops is hidden while the shop line is off, and sits under More on a phone');
   // Design system: five admin tabs on a phone. Eight split Arabic labels mid-word once the app moved to Readex.
-  for (const name of ['users', 'cash', 'subscriptions', 'settings']) assert.match(admin, new RegExp(`name="${name}".*href: onRail`), `${name} is on the rail, under More on a phone`);
+  for (const name of ['users', 'cash', 'settings']) assert.match(admin, new RegExp(`name="${name}".*href: onRail`), `${name} is on the rail, under More on a phone`);
+  assert.match(admin, /name="subscriptions".*href: null/, 'subscriptions tab stays hidden in Wind 4 cash pricing');
   const more = readFileSync(new URL('../src/app/admin/more.tsx', import.meta.url), 'utf8');
-  for (const path of ['users', 'cash', 'merchants', 'subscriptions', 'settings']) assert.ok(more.includes(`router.navigate('/admin/${path}')`), `More leads to ${path}`);
+  for (const path of ['users', 'cash', 'merchants', 'settings']) assert.ok(more.includes(`router.navigate('/admin/${path}')`), `More leads to ${path}`);
+  assert.ok(!more.includes("router.navigate('/admin/subscriptions')"), 'More omits dropped month-plan subscriptions screen');
   // An Arabic name leading an English line flipped it ("Van · سائق" on the receipt): names in mixed lines are isolated.
   for (const [file, name] of [['../src/app/receipt/[id].tsx', 'order.driverName'], ['../src/app/track/[token].tsx', 'data.driver.firstName'],
     ['../src/admin-assign.tsx', 'd.name'], ['../src/app/admin/cash.tsx', 'entry.userName'], ['../src/app/admin/users.tsx', 'user.name'],

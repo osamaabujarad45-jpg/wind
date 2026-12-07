@@ -37,7 +37,7 @@ export default function Receipt() {
   if (order.status !== 'completed') return <Redirect href={`/order/${order.id}`} />;
 
   const role = me.user.role;
-  const rate = me.plan === 'pro' ? me.settings.proCommission : me.settings.commission;
+  const rate = me.settings.commission;
   const commission = order.commission ?? commissionOn(order.price, rate);
   const from = city(order.pickupCity)[language], to = city(order.dropoffCity)[language];
   const cash = receiptTotal(order); // promo discounts are paid by Wind; a shop order carries goods plus fees
