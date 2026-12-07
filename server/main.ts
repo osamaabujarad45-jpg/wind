@@ -453,8 +453,20 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
       return cap != null && cap > Number(r.discount) ? { promoAmount: cap } : {};
     })()),
     ...(personal && r.status === 'searching' && r.recommended_price != null && await (async () => {
-      const rel = await one('SELECT u.name FROM order_releases x JOIN users u ON u.id = x.driver_id WHERE x.order_id = ? ORDER BY x.released_at DESC LIMIT 1', r.id);
-      return rel ? { reassignedFrom: { driverName: String(rel.name), agreedPrice: Number(r.price) } } : {};
+      const rel = await one('SELECT u.name, x.released_at AS at FROM order_releases x JOIN users u ON u.id = x.driver_id WHERE x.order_id = ? ORDER BY x.released_at DESC LIMIT 1', r.id);
+      const blk = await one("SELECT detail, created_at AS at FROM security_events WHERE order_id = ? AND action = 'COURIER_BLOCKED' ORDER BY created_at DESC, id DESC LIMIT 1", r.id);
+      let blkName: string | null = null;
+      if (blk && (!rel || Number(blk.at) >= Number(rel.at))) {
+        try {
+          const d = JSON.parse(String(blk.detail)) as { driverId?: number; custody?: boolean };
+          if (!d.custody && typeof d.driverId === 'number' && Number.isInteger(d.driverId)) {
+            const u = await one('SELECT name FROM users WHERE id = ?', d.driverId);
+            if (u) blkName = String(u.name);
+          }
+        } catch { /* ignore malformed audit detail */ }
+      }
+      const driverName = blkName ?? (rel ? String(rel.name) : null);
+      return driverName ? { reassignedFrom: { driverName, agreedPrice: Number(r.price) } } : {};
     })()),
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
@@ -4914,7 +4926,6 @@ const editUser: Handler = async ({ user, params, body }) => {
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
         (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
           job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, backPrice, backDiscount, now, now, o.id));
-        (await run('INSERT OR IGNORE INTO order_releases (order_id, driver_id, released_at) VALUES (?, ?, ?)', o.id, target.id, now));
         await rideLifecycle.clearAssignment(Number(o.id));
       }
       else if (o.service === 'ride') {
