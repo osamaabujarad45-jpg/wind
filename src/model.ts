@@ -144,18 +144,26 @@ export function optionsFor(service: Service): string[] {
 }
 
 export const IN_CITY_DELIVERY_FARE = 10;
+export const RIDE_MIN_FARE = 10;
+export const SHARED_SEAT_MIN_FARE = 5;
+/** Round half up once at each published whole-shekel price step (Wind cash pricing, 7 Dec 2026). */
+export const roundHalfUp = (n: number) => Math.floor(n + 0.5);
+/** Shared seats launch on Tulkarm ↔ Nablus only (owner decision, 7 Dec 2026). */
+export const SHARED_RIDE_CORRIDORS: readonly (readonly [CityId, CityId])[] = [['tulkarm', 'nablus']];
+export const sharedRideAllowed = (from: CityId, to: CityId) =>
+  SHARED_RIDE_CORRIDORS.some(([a, b]) => (from === a && to === b) || (from === b && to === a));
 
 // Admin-editable; stored server-side. Discounts and commissions are fractions.
 export const defaultSettings = {
-  parcelPrice: 20, parcelLarge: 10, // intercity parcels (SPEC-parcel-standard.md)
-  rideBase: 10, ridePerKm: 0.9,
+  parcelPrice: 20, parcelLarge: 10, // intercity parcels (SPEC-parcel-standard.md): ₪10 same town, ₪20 between towns, +₪10 large
+  rideBase: 8, ridePerKm: 1.1, // private ride: ₪8 + ₪1.10/km, min ₪10, rounded half up (7 Dec 2026)
   freightBase: 70, freightPerKm: 2.5, freightLarge: 50, loadingHelp: 30,
   pickupPayPerKm: 1, // DRV-18: pre-pickup shipping pay per km, capped at the booked fare
-  // RIDE-13: shared seats use the same distance-based tariff at a discount per seat.
+  // RIDE-13: shared seats are 30% of the private ride price, min ₪5 per seat.
   sharedDiscount: 0.7, plusDiscount: 0.15,
   commission: 0.15, proCommission: 0.05,
   plusPrice: 29, proPrice: 99,
-  perMinute: 0.25, nightExtra: 0.2, // smart price (SPEC-driver-offers.md): extra minutes, night share
+  perMinute: 0, nightExtra: 0, // no time, night, delay or checkpoint extras in the cash pilot (7 Dec 2026)
   // Most a driver may owe Wind in cash commission, counting jobs in hand; past it, no new job until a handover.
   // ₪150 is about 50 standard parcels, a busy week. Sources checked 15 Nov 2026: docs/REA/2026-11-15-competitor-apps-vs-wind.md.
   driverCashCap: 150,
@@ -189,11 +197,12 @@ export const settingCeilings: Record<keyof Settings, number> = {
 /** DRV-18: pickup pay for a distance at the recorded rate (₪/km), capped at the booked fare. The server pays it and the
  *  review card shows it before the grant (Sol R8-L1), so both use this one formula. */
 export const pickupPayCents = (fareCents: number, km: number, rate: number) => Math.min(fareCents, Math.round(km * rate * 100));
-// A zero pickup pay rate disables DRV-18 pay. All other settings require a positive value.
+// Zero disables DRV-18 pickup pay, time surcharges, or night surcharges in the cash pilot. Other settings require a positive value.
+const zeroAllowedSettings = new Set<keyof Settings>(['pickupPayPerKm', 'perMinute', 'nightExtra']);
 export function invalidSetting(values: Record<string, number>): keyof Settings | null {
   for (const [key, value] of Object.entries(values)) {
     const ceiling = settingCeilings[key as keyof Settings];
-    if (ceiling === undefined || !Number.isFinite(value) || value < 0 || (value === 0 && key !== 'pickupPayPerKm') || value > ceiling) return key as keyof Settings;
+    if (ceiling === undefined || !Number.isFinite(value) || value < 0 || (value === 0 && !zeroAllowedSettings.has(key as keyof Settings)) || value > ceiling) return key as keyof Settings;
   }
   return null;
 }
@@ -358,10 +367,11 @@ export function isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoi
     && servedCity(pickupPoint) === pickupCity && servedCity(dropoffPoint) === dropoffCity;
 }
 
-/** Same-city parcels have one fare. The intercity tariff keeps its large-size extra. */
+/** Same-town parcels start at ₪10, inter-town at ₪20; a large parcel adds parcelLarge (₪10) on either tier (7 Dec 2026). */
 export function parcelFare(s: Settings, o: ParcelStops & { option: string; plus?: boolean }): number {
-  const fare = isLocalParcel(o) ? IN_CITY_DELIVERY_FARE : s.parcelPrice + (o.option === 'large' ? s.parcelLarge : 0);
-  return Math.max(1, Math.round(fare * (o.plus ? 1 - s.plusDiscount : 1)));
+  const base = isLocalParcel(o) ? IN_CITY_DELIVERY_FARE : s.parcelPrice;
+  const fare = base + (o.option === 'large' ? s.parcelLarge : 0);
+  return Math.max(1, roundHalfUp(fare * (o.plus ? 1 - s.plusDiscount : 1)));
 }
 
 /** Parcels a driver may carry at once; private rides, freight and shop orders are exclusive. */
@@ -417,15 +427,20 @@ export function quote(s: Settings, o: {
   if (o.service === 'parcel') return parcelFare(s, o);
   const km = distanceKm(city(o.pickupCity), city(o.dropoffCity));
   const large = o.option === 'large';
-  let total = o.service === 'ride' ? s.rideBase + s.ridePerKm * km
-    : s.freightBase + s.freightPerKm * km + (large ? s.freightLarge : 0) + (o.loadingHelp ? s.loadingHelp : 0);
-  if (o.shared) total *= (1 - s.sharedDiscount) * (o.service === 'ride' ? Number(o.option) || 1 : 1); // shared rides are per seat
+  if (o.service === 'ride') {
+    const privateFare = Math.max(RIDE_MIN_FARE, roundHalfUp(s.rideBase + s.ridePerKm * km));
+    let total = o.shared ? Math.max(SHARED_SEAT_MIN_FARE, roundHalfUp(privateFare * (1 - s.sharedDiscount))) * seatsOf(o) : privateFare;
+    if (o.plus) total = Math.max(1, roundHalfUp(total * (1 - s.plusDiscount)));
+    return total;
+  }
+  let total = s.freightBase + s.freightPerKm * km + (large ? s.freightLarge : 0) + (o.loadingHelp ? s.loadingHelp : 0);
+  if (o.shared) total *= 1 - s.sharedDiscount;
   if (o.plus) total *= 1 - s.plusDiscount;
-  return Math.max(1, Math.round(total));
+  return Math.max(1, roundHalfUp(total));
 }
 
-// Smart recommended price (SPEC-driver-offers.md): road km, minutes beyond 50 km/h (town traffic and checkpoint delays),
-// night, Plus. Drivers may accept it or offer their own price within OFFER_BAND of it.
+// Smart recommended price (SPEC-driver-offers.md + cash pricing 7 Dec 2026): private ride ₪8 + ₪1.10/km (min ₪10),
+// shared seat 30% of private (min ₪5), no time/night/checkpoint extras in the pilot. Drivers may accept or offer within OFFER_BAND.
 export const SLOW_MINUTES = 15, CLOSED_MINUTES = 30; // ponytail: per slow / crossed-closed checkpoint; tune with driver reports
 const hebronHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Hebron', hour: '2-digit', hourCycle: 'h23' });
 /** 22:00–05:59 Palestine time. */
@@ -435,13 +450,20 @@ export function smartPrice(s: Settings, o: {
 } & ParcelStops): number {
   if (o.service === 'parcel') return parcelFare(s, o);
   const large = o.option === 'large';
-  let total = o.service === 'ride' ? s.rideBase + s.ridePerKm * o.km
-    : s.freightBase + s.freightPerKm * o.km + (large ? s.freightLarge : 0) + (o.loadingHelp ? s.loadingHelp : 0);
-  total += s.perMinute * (Math.max(0, o.minutes - o.km * 1.2) + o.delayMinutes); // 1.2 min/km = 50 km/h, measured intercity
-  if (o.service === 'ride' && o.shared) total *= (1 - s.sharedDiscount) * seatsOf(o); // RIDE-13: a shared ride is priced per seat
-  if (isNight(o.at)) total *= 1 + s.nightExtra;
+  const extraMinutes = Math.max(0, o.minutes - o.km * 1.2) + o.delayMinutes;
+  if (o.service === 'ride') {
+    let raw = s.rideBase + s.ridePerKm * o.km + s.perMinute * extraMinutes;
+    if (isNight(o.at) && s.nightExtra > 0) raw *= 1 + s.nightExtra;
+    const privateFare = Math.max(RIDE_MIN_FARE, roundHalfUp(raw));
+    let total = o.shared ? Math.max(SHARED_SEAT_MIN_FARE, roundHalfUp(privateFare * (1 - s.sharedDiscount))) * seatsOf(o) : privateFare;
+    if (o.plus) total = Math.max(1, roundHalfUp(total * (1 - s.plusDiscount)));
+    return total;
+  }
+  let total = s.freightBase + s.freightPerKm * o.km + (large ? s.freightLarge : 0) + (o.loadingHelp ? s.loadingHelp : 0);
+  total += s.perMinute * extraMinutes; // 1.2 min/km = 50 km/h, measured intercity
+  if (isNight(o.at) && s.nightExtra > 0) total *= 1 + s.nightExtra;
   if (o.plus) total *= 1 - s.plusDiscount;
-  return Math.max(1, Math.round(total));
+  return Math.max(1, roundHalfUp(total));
 }
 /** FLOWS S12 (wind-design §2): the breakdown of smartPrice, step by step in the same order and arithmetic, so the lines
  *  explain the recommended price before confirm. Additive parts first, then each multiplier as the amount it adds or takes.
@@ -461,12 +483,19 @@ export function smartPriceParts(s: Settings, o: {
   total += s.perMinute * extra;
   if (s.perMinute * extra > 0) parts.push({ key: 'time', amount: s.perMinute * extra, minutes: Math.round(extra) });
   const scale = (key: PricePart['key'], next: number, extraFields: Partial<PricePart> = {}) => { if (next !== total) parts.push({ key, amount: next - total, ...extraFields }); total = next; };
-  if (ride && o.shared) scale('shared', total * (1 - s.sharedDiscount) * seatsOf(o), { seats: seatsOf(o) });
-  if (o.night) scale('night', total * (1 + s.nightExtra));
-  if (o.plus) scale('plus', total * (1 - s.plusDiscount));
+  if (ride) {
+    if (o.night && s.nightExtra > 0) scale('night', total * (1 + s.nightExtra));
+    const privateFare = Math.max(RIDE_MIN_FARE, roundHalfUp(total));
+    total = privateFare;
+    if (o.shared) scale('shared', Math.max(SHARED_SEAT_MIN_FARE, roundHalfUp(privateFare * (1 - s.sharedDiscount))) * seatsOf(o), { seats: seatsOf(o) });
+    if (o.plus) scale('plus', Math.max(1, roundHalfUp(total * (1 - s.plusDiscount))));
+  } else {
+    if (o.night && s.nightExtra > 0) scale('night', total * (1 + s.nightExtra));
+    if (o.plus) scale('plus', total * (1 - s.plusDiscount));
+  }
   // Whole-shekel lines that add up to the price shown. Round cumulative totals so positive distance/time additions
   // stay non-negative instead of pushing a rounding remainder onto a zero-distance line.
-  const whole = Math.max(1, Math.round(total));
+  const whole = ride ? total : Math.max(1, roundHalfUp(total));
   let actualTotal = 0, roundedTotal = 0;
   const shown = parts.map(part => {
     actualTotal += part.amount;
@@ -475,8 +504,7 @@ export function smartPriceParts(s: Settings, o: {
     roundedTotal = next;
     return { ...part, amount };
   });
-  // The fare floor can raise a sub-shekel total to one shekel. Keep that adjustment on the base line,
-  // where it cannot turn a distance line negative.
+  // Any fare floor adjustment sits on the base line, where it cannot turn a distance line negative.
   shown[0]!.amount += whole - roundedTotal;
   return { parts: shown, total: whole };
 }
@@ -492,7 +520,7 @@ export function cashMeter(exposureCents: number | undefined, capCents: number | 
   const percent = full ? 100 : Math.min(99, Math.round(used * 100));
   return { used, warn: used >= 0.75, fillPercent: percent, usedPercent: percent };
 }
-export const OFFER_BAND = [0.5, 2] as const; // ponytail: against typos, not a fare policy
+export const OFFER_BAND = [0.8, 1.25] as const; // cash pilot: 80%–125% of the price, rounded inward (7 Dec 2026)
 export const offerRange = (recommended: number) =>
   [Math.max(1, Math.ceil(recommended * OFFER_BAND[0])), Math.max(1, Math.floor(recommended * OFFER_BAND[1]))] as const;
 

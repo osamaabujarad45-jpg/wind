@@ -288,12 +288,14 @@ try {
   assert.equal((await persistence.one('SELECT consumed_at FROM quotes WHERE id = ?', unpinnedParcelQuote.quoteId)).consumed_at, null);
 
   const localQuote = await call('/price', { token: customer2.token, body: { ...localParcel, ...localPins } });
-  assert.equal(localQuote.priceMinor, 1000);
+  assert.equal(localQuote.priceMinor, 2000, 'same-town large parcel is ₪10 base + ₪10 large extra');
+  const localSmallQuote = await call('/price', { token: customer2.token, body: { ...localParcel, option: 'small', ...localPins } });
+  assert.equal(localSmallQuote.priceMinor, 1000, 'same-town small parcel is ₪10');
   const readTariff = id => persistence.one('SELECT tariff_snapshot::text AS snapshot, tariff_version AS version FROM quotes WHERE id = ?', id);
   const stored = await readTariff(localQuote.quoteId);
   const snapshot = JSON.parse(stored.snapshot);
   const { localParcel: localRule, ...oldSettings } = snapshot;
-  assert.deepEqual(localRule, { fareILS: 10, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: 20 });
+  assert.deepEqual(localRule, { fareILS: 10, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: 20, largeExtraILS: 10 });
   assert.equal(stored.version, localQuote.tariffVersion);
   assert.equal(stored.version, tariffVersionFor(snapshot));
   const oldVersion = tariffVersionFor(oldSettings);

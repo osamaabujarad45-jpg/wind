@@ -9,13 +9,14 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey } from '../customer-location';
 import { HERE_PICKUP_MS, pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, CLOSED_MINUTES, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
+import { city, CLOSED_MINUTES, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, SLOW_MINUTES, smartPrice, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
 import { OptionRow } from '../wind-kit';
+import { ParcelPinNeededCard, ParcelPriceSection, RouteClosedNotice, RouteUnavailableCard } from '../parcel-pricing-views';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
 import { TripSearch, type TripField, type TripPlace } from '../trip-search';
@@ -748,8 +749,14 @@ function BookForm() {
       : !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
       : !isValidPhone(contact) ? { section: 'contact', label: c.contact, reason: err('invalid_phone') }
       : null;
-  const requestTitle = askCaptainOffline ? c.bookAndGoOffline : scheduledFor !== null ? c.scheduleRequest : c.request;
+  const routeUnavailable = quoteFailed && ['invalid_city', 'route_prohibited', 'outside_area'].includes(errorCode(quoted?.error) ?? '');
+  const parcelLocal = service === 'parcel' && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint });
+  const parcelNeedsPin = service === 'parcel' && routeChosen && pickupCity === dropoffCity && (!pickupPoint || !dropoffPoint);
   const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !quoting && !quoteFailed && !!smart;
+  const requestTitle = askCaptainOffline ? c.bookAndGoOffline
+    : scheduledFor !== null ? c.scheduleRequest
+    : service === 'parcel' && hasQuote ? fill(c.parcelRequestCash, { p: money(pay) })
+    : c.request;
   const reviewing = hasQuote && !missingField && !missingStop;
   const showFare = hasQuote && (!sheetOpen || reviewing) && !keyboardInset;
   const showCash = !!pending || (reviewing && !keyboardInset);
@@ -847,6 +854,9 @@ function BookForm() {
               <Button title={pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
                 // The skeleton in the floating top pill is the visible reason; focusing the dimmed button says it too.
                 hint={locating ? c.locating : !mapReady ? c.pin_wait : pinMoving ? undefined : !pinServed ? c.pinOutsideArea : undefined} />
+              {service === 'parcel' && !pinServed && mapReady && !locating && !pinMoving && <Button title={c.pinNeededAskWind} variant="ghost" size="sm"
+                onPress={() => router.push({ pathname: '/place-suggest', params: { city: pinFor === 'pickup' ? pickupCity : dropoffCity, name: (pinNote || pinLabel?.name || '').trim(),
+                  ...(pinPoint && { latitude: String(pinPoint.latitude), longitude: String(pinPoint.longitude) }) } } as never)} />}
             </View>}
         </View>
       </SafeAreaView>
@@ -919,6 +929,7 @@ function BookForm() {
         {pending ? <Button title={c.retry} onPress={submit} loading={busy} disabled={submitBlocked} />
           : !ready && error ? <Button title={c.retry} onPress={retryStorage} />
           : !available ? <Button title={c.retry} onPress={retryAvailability} loading={refreshingAvailability} />
+          : routeUnavailable ? null
           : quoteFailed ? <Button title={c.retry} onPress={requote} />
           : missingStop && !locked ? <Button title={freightPinsMissing ? word(missingStop === 'pickup' ? 'pickupOnMap' : 'dropoffOnMap') : missingStop === 'pickup' ? c.whereFrom : c.whereTo}
             onPress={() => freightPinsMissing ? openPin(missingStop) : edit_(missingStop)} />
@@ -930,9 +941,21 @@ function BookForm() {
       </>}>
       <RouteCheckpoints avoids={preview?.avoids ?? []} through={preview?.through ?? []} />
       {!!locationError && <Txt variant="caption" style={{ marginBottom: 8 }}>{locationError}</Txt>}
+      {routeUnavailable && !pending && <RouteUnavailableCard parcelPrice={settings.parcelPrice}
+        onChangeDestination={() => edit_('dropoff')} onTellMe={() => router.push('/support')} />}
+      {!routeUnavailable && !pending && service === 'parcel' && routeChosen && <ParcelPriceSection
+        local={parcelLocal} option={option} parcelPrice={settings.parcelPrice} parcelLarge={settings.parcelLarge}
+        currentPrice={price} disabled={locked} onSelectOption={next => { haptic.tap(); setOption(next); }} />}
+      {!routeUnavailable && !pending && parcelNeedsPin && <ParcelPinNeededCard
+        cityName={city(pickupCity)[language]} parcelPrice={settings.parcelPrice} disabled={locked}
+        onSetPin={() => openPin(!pickupPoint ? 'pickup' : 'dropoff')}
+        onAskWind={() => router.push({ pathname: '/place-suggest', params: { city: pickupCity, name: (!pickupPoint ? pickupNote : dropoffNote).trim() } } as never)} />}
       {routeChosen && alerts.length > 0 && <View accessibilityLiveRegion="polite"><Card tone="warn">
         <Row gap={8} style={{ marginBottom: 6 }}><Ionicons name="warning-outline" size={18} color={palette.warn} /><Txt variant="title" style={{ flex: 1 }}>{c.roadAlert}</Txt></Row>
         {alerts.map(r => <Txt key={r.id} variant="caption">{`${rtl ? '\u200f' : '\u200e'}${isolate(r.name)}: ${c[`road_${r.status!}`]}${r.note ? ` · ${isolate(r.note)}` : ''}`}</Txt>)}
+        {alerts.some(r => r.status === 'closed') && <View style={{ marginTop: 6 }}>
+          <RouteClosedNotice roadName={isolate(alerts.find(r => r.status === 'closed')!.name)} />
+        </View>}
         <Button title={c.roads} variant="ghost" size="sm" icon="trail-sign-outline" onPress={() => router.push('/roads')} />
       </Card></View>}
 
@@ -1025,7 +1048,7 @@ function BookForm() {
 
       <View style={styles.section}>
         {hasQuote && <View style={styles.tariff}>
-          {smart.standard ? pickupCity === dropoffCity && (!pickupPoint || !dropoffPoint) && <Txt variant="caption">{c.standardParcelHint}</Txt> : !!reasons && <Txt variant="caption">{reasons}</Txt>}
+          {!smart.standard && !!reasons && <Txt variant="caption">{reasons}</Txt>}
           {preview && <Txt variant="caption">{`${preview.km} ${c.km}`}</Txt>}
           {plus && <Txt variant="caption">{c.plusApplied}</Txt>}
           {shownBreakdown && <ListRow icon="calculator-outline" label={c.priceHow} expanded={priceOpen} onPress={() => setPriceOpen(open => !open)} />}

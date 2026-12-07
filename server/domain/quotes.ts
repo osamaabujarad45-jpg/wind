@@ -23,6 +23,7 @@ function canonical(value: any): any {
 export function tariffSnapshotFor(settings: Record<string, unknown>, service: string) {
   return service === 'parcel' ? { ...settings, localParcel: {
     fareILS: IN_CITY_DELIVERY_FARE, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: SERVICE_KM,
+    largeExtraILS: Number(settings.parcelLarge ?? 10),
   } } : settings;
 }
 
