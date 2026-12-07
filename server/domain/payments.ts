@@ -43,6 +43,19 @@ export async function codGoodsMinor(db: Persistence, orderId: number) {
   if (!(await paymentsAvailable(db))) return 0;
   return Number((await db.one("SELECT goods_minor FROM merchant_cod WHERE order_id=? AND status <> 'returned'", orderId))?.goods_minor ?? 0);
 }
+export async function codGoodsMinorBatch(db: Persistence, orderIds: number[]) {
+  const out = new Map<number, number>();
+  if (!orderIds.length || !(await paymentsAvailable(db))) return out;
+  const rows = await db.all(
+    `SELECT order_id, goods_minor FROM merchant_cod WHERE status <> 'returned' AND order_id IN (${orderIds.map(() => '?').join(',')})`,
+    ...orderIds,
+  );
+  for (const row of rows) {
+    const minor = Number(row.goods_minor ?? 0);
+    if (minor > 0) out.set(Number(row.order_id), minor);
+  }
+  return out;
+}
 type Verifier = (event: Row, signature: string | undefined) => boolean | Promise<boolean>;
 export class Payments {
   private db: Persistence;

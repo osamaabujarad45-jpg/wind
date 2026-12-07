@@ -179,8 +179,8 @@ test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in J
   const earnings = read('../src/app/driver/earnings.tsx');
   assert.match(jobs, /decision: \{ backgroundColor: palette\.card, borderRadius: 16, borderWidth: 1, borderColor: palette\.line, padding: 16/,
     'selected job decision card uses elevated Night/Day card surface with border');
-  assert.match(jobs, /disabled=\{busy !== null \|\| blocked\(selected\) \|\| !work\.known \|\| offline\}/,
-    'Offer your price button respects offline guard');
+  assert.match(jobs, /disabled=\{busy !== null \|\| blocked\(selected\) \|\| !work\.known \|\| offline \|\| counterBlocked\}/,
+    'Offer your price button respects offline and cash-ceiling guards');
   assert.doesNotMatch(jobs.split('header={<View style={styles.summary}>')[1].split('</View>}>')[0], /c\.noChangeDriver/,
     'c.noChangeDriver moved out of sticky sheet header into decision card');
   assert.match(earnings, /hero: \{ backgroundColor: palette\.card, borderRadius: 16, borderWidth: 1, borderColor: palette\.line, padding: 16/,

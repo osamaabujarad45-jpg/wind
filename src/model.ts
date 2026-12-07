@@ -252,8 +252,8 @@ export type Order = {
   sharedRun?: boolean; // the driver carries other orders right now: no straight-to-you ETA (SPEC-courier-run-eta.md)
   driverLocation?: (Point & { updatedAt: number; ageSeconds: number; heading?: number | null; accuracy?: number | null }) | null;
   // Driver offers (SPEC-driver-offers.md): null for fixed-price orders (Souq, apps before 1.0.8).
-  recommendedPrice?: number | null; priceRating?: number | null;
-  routeKm?: number | null; // road km the recommended price used
+  recommendedPrice?: number | null; priceRating?: number | null; routeKm?: number | null; // road km the recommended price used
+  codGoodsMinor?: number; // open goods COD (agorot) on a searching order, counted toward orderCashCeiling (ADM-12)
   pickupArea?: string; dropoffArea?: string; pickupKm?: number | null; // job cards: the neighbourhoods, and how far the pickup is from the driver
   myOffer?: { price: number; createdAt: number } | null; // the viewing driver's pending offer
   offers?: Offer[]; // the customer's open offers, cheapest first
@@ -495,6 +495,30 @@ export function cashMeter(exposureCents: number | undefined, capCents: number | 
 export const OFFER_BAND = [0.5, 2] as const; // ponytail: against typos, not a fare policy
 export const offerRange = (recommended: number) =>
   [Math.max(1, Math.ceil(recommended * OFFER_BAND[0])), Math.max(1, Math.floor(recommended * OFFER_BAND[1]))] as const;
+
+/** Whole-shekel counter-offer range inside offerRange(recommended) and the order's remaining cash ceiling after goods COD. */
+export function counterOfferBounds(recommended: number, cashCeiling?: number | null, codGoodsMinor = 0): readonly [number, number] {
+  if (!Number.isFinite(recommended) || recommended <= 0) return [1, 0];
+  const [lo, rangeHi] = offerRange(recommended);
+  if (cashCeiling == null || !Number.isFinite(cashCeiling)) return [lo, rangeHi];
+  const cod = Number.isFinite(codGoodsMinor) && codGoodsMinor > 0 ? codGoodsMinor / 100 : 0;
+  const ceiling = { orderCashCeiling: cashCeiling };
+  let hi = Math.min(rangeHi, Math.floor(cashCeiling - cod));
+  while (hi < rangeHi && !overCashCeiling(ceiling, hi + 1 + cod)) hi += 1;
+  while (hi >= lo && overCashCeiling(ceiling, hi + cod)) hi -= 1;
+  return [lo, hi];
+}
+
+/** Quick counter-price chips around a recommended fare, strictly whole shekels inside offerRange(recommended) and any cash ceiling. */
+export function counterPresets(recommended: number, ceiling?: number | null, codGoodsMinor = 0): number[] {
+  if (!Number.isFinite(recommended) || recommended <= 0) return [];
+  const [lo, hi] = counterOfferBounds(recommended, ceiling, codGoodsMinor);
+  if (hi < lo) return [];
+  const base = Math.max(1, Math.round(recommended));
+  const step = base >= 40 ? 5 : 2;
+  const raw = [base - step, base, base + step, base + step * 2];
+  return [...new Set(raw.filter(n => n >= lo && n <= hi))];
+}
 
 export function commissionOn(price: number, rate: number): number {
   return Math.round(price * rate * 100) / 100;

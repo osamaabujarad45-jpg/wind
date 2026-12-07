@@ -375,10 +375,12 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
+  const { fontScale } = useWindowDimensions();
+  const stackTrailing = !!trailing && fontScale > wrapAbove;
   const tone = {
     // `soft` (the second choice) is an outline: its pale fill read as disabled, and several together looked equal.
     // `secondary` (COMPONENTS.md §3): the soft action-soft fill (7:1) for a clear second choice.
-    primary: { bg: palette.forest, fg: palette.onFill }, secondary: { bg: palette.olivePale, fg: colors.onActionSoft },
+    primary: { bg: palette.forest, fg: palette.onFill }, secondary: { bg: colors.actionSoft, fg: colors.onActionSoft },
     soft: { bg: palette.card, fg: palette.ink },
     danger: { bg: palette.card, fg: palette.error }, ghost: { bg: 'transparent', fg: palette.secondary }, // danger is an error outline: a pale fill vanished on pale cards
     outline: { bg: palette.card, fg: palette.ink },
@@ -393,14 +395,14 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   // The reason is also the hint, so focusing the dimmed button says why it waits. The line under it stays readable: VoiceOver and
   // TalkBack users can turn hints off, and it has no live region, so it is heard again only by swiping on to it.
   const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} accessibilityHint={off ? reason || hint : undefined} onPress={onPress} disabled={disabled || loading} dim={false}
-    accessibilityState={{ busy: !!loading }} style={[styles.button, small && styles.buttonSmall, large && styles.buttonLarge, { backgroundColor: look.bg, flexDirection: row }, off ? styles.buttonOff : variant === 'outline' || variant === 'soft' ? styles.outline : variant === 'danger' && styles.dangerEdge,
-      trailing ? { justifyContent: 'space-between' } : null]}>
-    <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1 }}>
+    accessibilityState={{ busy: !!loading }} style={[styles.button, small && styles.buttonSmall, large && styles.buttonLarge, { backgroundColor: look.bg, flexDirection: stackTrailing ? 'column' : row }, stackTrailing && { paddingVertical: 8, gap: 2 }, off ? styles.buttonOff : variant === 'outline' || variant === 'soft' ? styles.outline : variant === 'danger' && styles.dangerEdge,
+      trailing && !stackTrailing ? { justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 2, columnGap: 10, paddingVertical: 8 } : null]}>
+    <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1, maxWidth: '100%' }}>
       {loading ? <ActivityIndicator size="small" color={look.fg} /> : icon && <Ionicons name={icon} size={small ? 16 : 18} color={look.fg}
         style={row === 'row-reverse' && /^(arrow-(forward|back)|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined} /* point the way Arabic reads */ />}
       <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && styles.buttonTextSmall, large && styles.buttonTextLarge, { color: look.fg, flexShrink: 1 }]}>{tailRoom(title, inkFit)}</Text>
     </View>
-    {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, large && styles.buttonTextLarge, { color: variant === 'primary' && !off ? palette.lime : look.fg }]}>{trailing}</Text>}
+    {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, large && styles.buttonTextLarge, { color: variant === 'primary' && !off ? palette.lime : look.fg, fontVariant: ['tabular-nums'], flexShrink: 0 }]}>{trailing}</Text>}
   </Press>;
   // The gap under the reason ties it to this button, not to a control stacked below (phone-code screens).
   return off && reason ? <View style={{ marginBottom: 6 }}>{press}<Reason>{reason}</Reason></View> : press;

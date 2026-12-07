@@ -182,3 +182,39 @@ assert.equal(isolate('\u061c'), '');
 assert.equal(ltr(''), '');
 assert.equal(ltr('\u061c'), '');
 assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');
+
+// Wind 4 quick counter-price presets and bounds stay finite, integer, unique, inside offerRange(), and below any cash ceiling minus open goods COD.
+{
+  const { counterOfferBounds, counterPresets, offerRange, overCashCeiling } = await import('../src/model.ts');
+  assert.deepEqual(counterOfferBounds(499, 500, 0), [250, 500]);
+  assert.deepEqual(counterOfferBounds(400, 500, 40_000), [200, 100], '₪400 goods COD under ₪500 ceiling leaves hi < lo');
+  assert.deepEqual(counterOfferBounds(400, 500, 20_000), [200, 300], '₪200 goods COD under ₪500 ceiling caps counter offers at ₪300');
+  assert.deepEqual(counterOfferBounds(500, 500, 1), [250, 499], '1 agora COD lowers whole-shekel ceiling by ₪1');
+  assert.deepEqual(counterOfferBounds(400, 499.999, 30_000), [200, 199], 'fractional ceiling 499.999 + ₪300 COD rejects ₪200 just like guardCashCeiling');
+  assert.deepEqual(counterOfferBounds(400, 500.009, 20_001), [200, 299], 'fractional ceiling 500.009 + ₪200.01 COD rejects ₪300 just like guardCashCeiling');
+  assert.deepEqual(counterOfferBounds(40, 50.29, 29), [20, 50], 'IEEE-754 subtraction drift (50.29 - 0.29) still allows ₪50 when 50 + 0.29 <= 50.29');
+  assert.deepEqual(counterOfferBounds(499, 200, 0), [250, 200], 'lowered ceiling below offerRange floor produces hi < lo');
+  for (const [rec, ceiling, codMinor] of [[400, 499.999, 30_000], [400, 500.009, 20_001], [40, 50.29, 29], [40, 50.14, 14], [100, 100.3, 30], [500, 500, 1]]) {
+    const [lo, hi] = counterOfferBounds(rec, ceiling, codMinor);
+    const cod = codMinor / 100;
+    if (hi >= lo) assert.equal(overCashCeiling({ orderCashCeiling: ceiling }, hi + cod), false, `hi=${hi} accepted by server for ${ceiling}/${cod}`);
+    assert.equal(overCashCeiling({ orderCashCeiling: ceiling }, hi + 1 + cod), true, `hi+1=${hi + 1} rejected by server for ${ceiling}/${cod}`);
+  }
+  assert.deepEqual(counterPresets(34), [32, 34, 36, 38]);
+  assert.deepEqual(counterPresets(60), [55, 60, 65, 70]);
+  assert.deepEqual(counterPresets(499, 500), [494, 499]);
+  assert.deepEqual(counterPresets(400, 500, 40_000), [], 'goods COD past ceiling room returns no presets');
+  assert.deepEqual(counterPresets(33.6), [32, 34, 36, 38]);
+  for (const bad of [Infinity, -Infinity, NaN, 0, -10]) {
+    assert.deepEqual(counterPresets(bad), [], `reject ${bad}`);
+    assert.ok(counterOfferBounds(bad)[1] < counterOfferBounds(bad)[0], `bounds reject ${bad}`);
+  }
+  assert.deepEqual(counterPresets(600, 200), [], 'ceiling below offerRange floor returns empty');
+  for (const r of [1, 2, 5, 15, 34, 40, 120]) {
+    const [lo, hi] = offerRange(r);
+    const presets = counterPresets(r);
+    assert.ok(presets.length >= 1 && presets.length <= 4, `presets count for ${r}`);
+    assert.ok(presets.every(p => Number.isInteger(p) && p >= lo && p <= hi), `presets in range for ${r}: ${presets}`);
+    assert.equal(new Set(presets).size, presets.length, `presets unique for ${r}`);
+  }
+}
