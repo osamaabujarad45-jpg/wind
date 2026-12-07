@@ -291,9 +291,9 @@
       "reasons": 0
     },
     "src/flow-views.tsx": {
-      "explanations": 15,
-      "words": 332,
-      "reasons": 0
+      "explanations": 16,
+      "words": 345,
+      "reasons": 1
     },
     "src/freight-details.tsx": {
       "explanations": 10,

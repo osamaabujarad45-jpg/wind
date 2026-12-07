@@ -3092,7 +3092,10 @@ route('GET', '/api/orders/:id/live', async ({ user, params, query, req }) => {
   }, query, req, true));
 });
 
-route('POST', '/api/orders/:id/cancel', async ({ user, params }) => {
+const customerCancelReasons = new Set(['plans', 'far', 'other', 'mistake']);
+route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
+  const cancelReason = body?.reason;
+  if (cancelReason !== undefined && (typeof cancelReason !== 'string' || !customerCancelReasons.has(cancelReason))) fail(400, 'invalid_input');
   const order = (await getOrder(Number(params[0]), user));
   if (order.service === 'shop') {
     if (user.id !== order.customerId) fail(409, user.role === 'admin' ? 'use_shop_cancel' : 'cannot_cancel');
@@ -3105,6 +3108,7 @@ route('POST', '/api/orders/:id/cancel', async ({ user, params }) => {
   try {
     await cancelBeforePickup(order.id, user.role === 'admin' ? 'support_cancelled' : 'customer_cancelled', user.id);
     if (user.role === 'admin') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', '{}', ?)`, user.id, order.id, Date.now()));
+    else if (typeof cancelReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify({ reason: cancelReason }), Date.now()));
     const cancelled = (await getOrder(order.id, user));
     if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);
     if (user.role === 'admin') await queuePush([order.customerId ?? null], 'cancelled', order.id); // support cancelled it for the sender
@@ -3772,8 +3776,11 @@ const shop = registerShop(route, { db: persistence, need, needActive, fail, text
 /** One pass of the shop timers; the server runs it each minute and tests call it with a chosen time. */
 export const shopSweep = (now = Date.now()) => shop.sweep(now);
 
-route('POST', '/api/orders/:id/release', async ({ user, params }) => {
+const captainReleaseReasons = new Set(['car_breakdown', 'traffic', 'emergency', 'too_far', 'other']);
+route('POST', '/api/orders/:id/release', async ({ user, params, body }) => {
   need(user, 'driver'); needActive(user);
+  const releaseReason = body?.reason;
+  if (releaseReason !== undefined && (typeof releaseReason !== 'string' || !captainReleaseReasons.has(releaseReason))) fail(400, 'invalid_input');
   const order = await (async () => {
     (await persistence.exec('BEGIN IMMEDIATE'));
     try {
@@ -3793,6 +3800,7 @@ route('POST', '/api/orders/:id/release', async ({ user, params }) => {
       (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
         job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, restoredPrice, discount, now, now, current.id)); // back to the recommendation
       (await run('INSERT OR IGNORE INTO order_releases (order_id, driver_id, released_at) VALUES (?, ?, ?)', current.id, user.id, now));
+      if (typeof releaseReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_RELEASED_BY_DRIVER', ?, ?)`, user.id, current.id, JSON.stringify({ reason: releaseReason }), now));
       (await run('DELETE FROM proof_attempts WHERE order_id = ?', current.id));
       await rideLifecycle.clearAssignment(current.id);
       if (accountModes) await closeCaptainIfSettled(user.id);

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { copy } from '../src/copy.ts';
+import { apiCaller } from './support/api.mjs';
 
-// Pure helper unit tests without needing React Native runtime
+// 1. Pure helper unit tests
 const flowSource = readFileSync(new URL('../src/flow-views.tsx', import.meta.url), 'utf8');
 const formatMatch = flowSource.match(/export function formatMmSs\(seconds: number\): string \{([\s\S]*?)\n\}/);
 assert.ok(formatMatch, 'formatMmSs helper exists in src/flow-views.tsx');
@@ -16,18 +19,20 @@ assert.equal(formatMmSs(0), '0:00');
 assert.equal(formatMmSs(-15), '0:00');
 assert.equal(formatMmSs(Number.NaN), '0:00');
 
-// Copy parity across Arabic and English for all Group 6 keys
+// 2. Copy parity across Arabic and English for all Group 6 keys
 const group6Keys = [
   'problemButton', 'problemTitle', 'problemCantFind', 'problemCantFindSub',
   'problemNotHere', 'problemNotHereLocked', 'problemNotHereReady',
   'problemRoadClosed', 'problemRoadClosedSub', 'problemCarBroke', 'problemCarBrokeSub',
-  'problemCancelJob', 'problemCancelJobSub', 'problemPriceSafe', 'problemBack',
-  'noShowOver', 'noShowTitle', 'noShowBody', 'noShowPays', 'noShowCashRule', 'noShowLeave', 'noShowWaitMore',
+  'problemCancelJob', 'problemCancelJobSub',
+  'releaseWhyTitle', 'releaseReason_traffic', 'releaseReason_emergency', 'releaseReason_too_far', 'releaseReason_other',
+  'problemPriceSafe', 'problemBack',
+  'noShowOver', 'noShowTitle', 'noShowBody', 'noShowCallsTried', 'noShowMessagesSent', 'noShowPays', 'noShowExtraWaiting', 'noShowCashRule', 'noShowLeave', 'noShowWaitMore',
   'cancelRideTitle', 'cancelOrderTitle', 'cancelFreeBody', 'cancelFreeOrderBody',
   'cancelCaptainOnWay', 'cancelCaptainKm', 'cancelWhyTitle',
   'cancelReason_plans', 'cancelReason_far', 'cancelReason_other', 'cancelReason_mistake',
   'cancelPolicyNote', 'keepMyRide', 'keepMyOrder', 'cancelRideFree', 'cancelOrderFree',
-  'chatPrivacyNote', 'chatQuickReplies', 'qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner',
+  'chatPrivacyNote', 'chatMessagesOnly', 'chatMessagesOnlySub', 'chatQuickReplies', 'qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner',
   'callThroughWind', 'callPrivacyNote', 'callNow', 'callNoAnswerMsg',
   'earningsAfterCut', 'earningsTripsAgreed', 'earningsHandInOffice', 'earningsTipsNote',
 ];
@@ -39,8 +44,9 @@ for (const key of group6Keys) {
 assert.doesNotMatch(copy.en.callPrivacyNote, /sees the other's number/i);
 assert.doesNotMatch(copy.ar.callPrivacyNote, /بشوف رقم الثاني/);
 
-// Month-plan rows dropped from D-Earnings, D-Account (driver), D-Receipt, and A-Subscriptions navigation
+// 3. Month-plan removal, truthful earnings commission %, and Approvals badge parity
 const earningsSource = readFileSync(new URL('../src/app/driver/earnings.tsx', import.meta.url), 'utf8');
+const orderSource = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
 const partsSource = readFileSync(new URL('../src/parts.tsx', import.meta.url), 'utf8');
 const receiptSource = readFileSync(new URL('../src/app/receipt/[id].tsx', import.meta.url), 'utf8');
 const adminLayout = readFileSync(new URL('../src/app/admin/_layout.tsx', import.meta.url), 'utf8');
@@ -48,9 +54,57 @@ const adminMore = readFileSync(new URL('../src/app/admin/more.tsx', import.meta.
 
 assert.ok(!earningsSource.includes('PlanCard') && !earningsSource.includes('c.proTitle'), 'D-Earnings drops month-plan disclosure');
 assert.ok(earningsSource.includes('c.earningsAfterCut') && earningsSource.includes('c.earningsHandInOffice') && earningsSource.includes('c.earningsTipsNote'), 'D-Earnings renders Wind 15% hero, Hand in at Wind office, and tips note');
+assert.ok(earningsSource.includes('bucket.commission > 0 ? Math.round((bucket.commission / bucket.gross) * 100) : null'), 'D-Earnings never claims 15% when gross > 0 and commission <= 0');
 assert.ok(partsSource.includes("profile?.mode !== 'shop' && user.role === 'customer'"), 'D-Account hides month-plan card for drivers');
-assert.ok(!receiptSource.includes('proCommission'), 'D-Receipt uses flat cash commission');
+assert.ok(!receiptSource.includes('proCommission') && !orderSource.includes('proCommission'), 'D-Receipt and order screen use flat cash commission');
 assert.match(adminLayout, /name="subscriptions".*href: null/, 'A-Subscriptions tab hidden in admin layout');
+assert.ok(adminLayout.includes('(data?.pendingSubscriptions ?? 0)'), 'Approvals badge still counts legacy pending subscriptions while Approvals screen lists them');
 assert.ok(!adminMore.includes('/admin/subscriptions'), 'A-Subscriptions link dropped from admin More');
 
-console.log('flow views group 6: ok');
+// 4. End-to-end API test: release reason & customer cancel reason validation and audit persistence
+const dir = mkdtempSync(join(tmpdir(), 'wind-flow-views-'));
+process.env.DB_PATH = join(dir, 'test.db');
+process.env.WIND_ENABLED_SERVICES = 'ride,parcel';
+delete process.env.OSRM_URL;
+const { db, shutdown, server, promote } = await import('../server/main.ts');
+await new Promise(resolve => server.listen(0, resolve));
+const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
+try {
+  const admin = await call('/auth/register', { body: { phone: '0599660000', name: 'Admin', password: 'password1234' } });
+  await promote('0599660000');
+  admin.token = (await call('/auth/login', { body: { phone: '0599660000', password: 'password1234' } })).token;
+  const customer = await call('/auth/register', { body: { name: 'Nour', phone: '0599660001', password: 'password1234', consent: true } });
+  const captain = await call('/auth/register', { body: { name: 'Ahmad', phone: '0599660002', password: 'password1234', consent: true, role: 'driver', vehicle: 'car', plate: '9-4410-91' } });
+  await call(`/admin/users/${captain.user.id}/approve`, { token: admin.token, body: {} });
+
+  const order = await call('/orders', {
+    token: customer.token,
+    body: { service: 'parcel', pickupCity: 'tulkarm', dropoffCity: 'nablus', option: 'small', shared: false, pickupNote: 'Gate', dropoffNote: 'University', contact: '0599660001', detail: 'Box', quotedPrice: 20 },
+  });
+  await call(`/jobs/${order.id}/accept`, { token: captain.token, body: {} });
+
+  // Invalid release reason is rejected with 400
+  const badRel = await call(`/orders/${order.id}/release`, { token: captain.token, body: { reason: 'bogus_reason' }, expect: 400 });
+  assert.equal(badRel.error, 'invalid_input');
+
+  // Valid breakdown release reason succeeds and persists audit event
+  const released = await call(`/orders/${order.id}/release`, { token: captain.token, body: { reason: 'car_breakdown' } });
+  assert.equal(released.ok, true);
+  const relAudit = db.prepare("SELECT detail FROM security_events WHERE order_id = ? AND action = 'ORDER_RELEASED_BY_DRIVER'").get(order.id);
+  assert.deepEqual(JSON.parse(relAudit.detail), { reason: 'car_breakdown' });
+
+  // Invalid customer cancel reason is rejected with 400
+  const badCancel = await call(`/orders/${order.id}/cancel`, { token: customer.token, body: { reason: 'not_valid' }, expect: 400 });
+  assert.equal(badCancel.error, 'invalid_input');
+
+  // Valid customer cancel reason succeeds and persists audit event
+  const cancelled = await call(`/orders/${order.id}/cancel`, { token: customer.token, body: { reason: 'far' } });
+  assert.equal(cancelled.status, 'cancelled');
+  const cancelAudit = db.prepare("SELECT detail FROM security_events WHERE order_id = ? AND action = 'ORDER_CANCELLED_BY_CUSTOMER'").get(order.id);
+  assert.deepEqual(JSON.parse(cancelAudit.detail), { reason: 'far' });
+
+  console.log('flow views group 6: ok');
+} finally {
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+}

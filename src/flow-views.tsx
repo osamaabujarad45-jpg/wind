@@ -13,6 +13,9 @@ import { MoneyLine, SafetyRow } from './wind-kit';
 export const CANCEL_REASONS = ['plans', 'far', 'other', 'mistake'] as const;
 export type CancelReasonKey = (typeof CANCEL_REASONS)[number];
 
+export const CAPTAIN_RELEASE_REASONS = ['traffic', 'emergency', 'too_far', 'other'] as const;
+export type CaptainReleaseReasonKey = 'car_breakdown' | (typeof CAPTAIN_RELEASE_REASONS)[number];
+
 /** Format a whole-second countdown as m:ss (tabular LTR), clamping negatives to 0:00. */
 export function formatMmSs(seconds: number): string {
   const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
@@ -22,7 +25,7 @@ export function formatMmSs(seconds: number): string {
 }
 
 /** D-Problem: captain's structured problem menu on the way to pickup or while waiting. */
-export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock, canNoShow, canRelease, busy, onCantFind, onNoShow, onRoadClosed, onBreakdown, onCancelJob, onBack }: {
+export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock, canNoShow, canRelease, busy, onCantFind, onNoShow, onRoadClosed, onRelease, onBack }: {
   order: Order;
   dueCents: number;
   waitingLeft: number;
@@ -33,13 +36,14 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
   onCantFind: () => void;
   onNoShow: () => void;
   onRoadClosed: () => void;
-  onBreakdown: () => void;
-  onCancelJob: () => void;
+  onRelease: (reason: CaptainReleaseReasonKey) => void;
   onBack: () => void;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, money, row, rtl } = useCopy();
+  const [pickingCancel, setPickingCancel] = useState(false);
+  const [cancelReason, setCancelReason] = useState<(typeof CAPTAIN_RELEASE_REASONS)[number] | null>(null);
   const party = order.customerName ? isolate(order.customerName) : c.customer;
   const chevron = rtl ? 'chevron-back' : 'chevron-forward';
   const priceText = money(dueCents / 100);
@@ -83,7 +87,7 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
 
       {canRelease && <>
         <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemCarBroke)}
-          disabled={busy} onPress={onBreakdown} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
+          disabled={busy} onPress={() => onRelease('car_breakdown')} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
           <View style={styles.menuGrow}>
             <Txt variant="title">{c.problemCarBroke}</Txt>
             <Txt variant="caption">{fill(c.problemCarBrokeSub, { name: party, p: priceText })}</Txt>
@@ -92,13 +96,33 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
         </Press>
 
         <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemCancelJob)}
-          disabled={busy} onPress={onCancelJob} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
+          accessibilityState={{ expanded: pickingCancel }}
+          disabled={busy} onPress={() => setPickingCancel(open => !open)} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
           <View style={styles.menuGrow}>
             <Txt variant="title" style={{ color: palette.error }}>{c.problemCancelJob}</Txt>
             <Txt variant="caption">{c.problemCancelJobSub}</Txt>
           </View>
-          <Ionicons name={chevron} size={20} color={palette.secondary} />
+          <Ionicons name={pickingCancel ? 'chevron-up' : chevron} size={20} color={palette.secondary} />
         </Press>
+
+        {pickingCancel && <View style={styles.reasonPanel}>
+          <Txt variant="label">{c.releaseWhyTitle}</Txt>
+          <View accessibilityRole="radiogroup" accessibilityLabel={aloud(c.releaseWhyTitle)} style={[styles.chipsWrap, { flexDirection: row }]}>
+            {CAPTAIN_RELEASE_REASONS.map(key => {
+              const label = c[`releaseReason_${key}`];
+              const on = cancelReason === key;
+              return <Press key={key} accessibilityRole="radio" accessibilityLabel={aloud(label)}
+                accessibilityState={{ checked: on }} disabled={busy}
+                onPress={() => setCancelReason(key)}
+                style={[styles.chip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}>
+                <Txt variant="label" style={on ? { color: palette.card } : undefined}>{label}</Txt>
+              </Press>;
+            })}
+          </View>
+          <Button title={c.problemCancelJob} variant="danger" size="sm" loading={busy}
+            disabled={busy || !cancelReason} reason={busy ? c.wait_busy : c.releaseWhyTitle}
+            onPress={() => { if (cancelReason) onRelease(cancelReason); }} />
+        </View>}
       </>}
     </View>
     <SafetyRow icon="shield-outline">
@@ -109,8 +133,10 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
 }
 
 /** D-NoShow: captain leaves without penalty once the 5 free waiting minutes finish. */
-export function NoShowDecisionCard({ riderName, busy, onLeave, onWaitMore }: {
+export function NoShowDecisionCard({ riderName, callsTried, messagesSent, busy, onLeave, onWaitMore }: {
   riderName?: string | null;
+  callsTried: number;
+  messagesSent: number;
   busy: boolean;
   onLeave: () => void;
   onWaitMore: () => void;
@@ -129,7 +155,9 @@ export function NoShowDecisionCard({ riderName, busy, onLeave, onWaitMore }: {
     <Txt variant="h1" header>{fill(c.noShowTitle, { name: party })}</Txt>
     <Txt variant="body">{c.noShowBody}</Txt>
     <View style={styles.summaryBox}>
-      <MoneyLine label={fill(c.noShowPays, { name: party })} value={money(0)} strong />
+      <MoneyLine label={c.noShowCallsTried} value={String(callsTried)} />
+      <MoneyLine label={c.noShowMessagesSent} value={String(messagesSent)} />
+      <MoneyLine label={fill(c.noShowPays, { name: party })} value={money(0)} strong divider />
     </View>
     <View style={styles.noteBox}>
       <Txt variant="caption" style={{ color: palette.ink }}>{fill(c.noShowCashRule, { name: party })}</Txt>
@@ -191,8 +219,8 @@ export function CancelOrderCard({ order, busy, onKeep, onConfirmCancel }: {
   </Card>;
 }
 
-/** D-Call (Night surface): privacy-first call modal through Wind, with direct dialer and quick fallback to in-trip chat. */
-export function MaskedCallModal({ visible, name, phone, onDial, onMessage, onClose }: {
+/** D-Call (Night surface): truthful trip-call sheet over native dialer with quick fallback to in-trip chat. */
+export function TripCallModal({ visible, name, phone, onDial, onMessage, onClose }: {
   visible: boolean;
   name: string;
   phone: string;
@@ -245,6 +273,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   menuDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
   menuGrow: { flex: 1, minWidth: 0, gap: 2 },
   rowLocked: { opacity: 0.6 },
+  reasonPanel: { paddingVertical: 10, gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
   dot: { width: 8, height: 8, borderRadius: 4 },
   heroClock: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
   summaryBox: { backgroundColor: palette.muted, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },

@@ -17,7 +17,7 @@ import { shareableCode, shareMessage, sendToRecipient } from '../../share-messag
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
 import { CaptainCollectCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
-import { CancelOrderCard, MaskedCallModal, NoShowDecisionCard, ProblemSheetCard } from '../../flow-views';
+import { CancelOrderCard, formatMmSs, NoShowDecisionCard, ProblemSheetCard, TripCallModal } from '../../flow-views';
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
@@ -133,6 +133,10 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [problemSheet, setProblemSheet] = useState<{ id: string; mode: 'problem' | 'no_show' } | null>(null);
   const [cancelSheet, setCancelSheet] = useState<{ id: string; open: boolean }>({ id, open: false });
   const [callTarget, setCallTarget] = useState<{ id: string; name: string; phone: string } | null>(null);
+  const [callAttempts, setCallAttempts] = useState<{ id: string; count: number }>({ id, count: 0 });
+  const [captainMessages, setCaptainMessages] = useState<{ id: string; count: number }>({ id, count: 0 });
+  const [extraWait, setExtraWait] = useState<{ id: string; until: number } | null>(null);
+  const [messagesOnly, setMessagesOnly] = useState<{ id: string; on: boolean }>({ id, on: false });
   const [chatOpen, setChatOpen] = useState<{ id: string; open: boolean }>({ id, open: false });
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
   const [now, setNow] = useState(Date.now);
@@ -168,12 +172,14 @@ function OrderDetail({ me }: { me: Me | null }) {
     else if (next === 'at_pickup') localAlert(order!.service === 'ride' ? c.alertArrivedRide : c.alertArrivedTitle, c.alertArrivedBody, `/order/${order!.id}`);
   });
 
+  const extraWaitLeft = extraWait?.id === id ? Math.max(0, Math.ceil((extraWait.until - now) / 1000)) : 0;
   const hasLiveCountdown = (
     !!customerView && (
       (order?.status === 'searching' && !order.dispatch && !!order.offers?.length)
       || (order?.service === 'parcel' && order?.status === 'at_pickup' && !order.safetyHold && (order.journey?.waiting?.waitingEndsAt ?? order.ride?.graceUntil) != null)
     )
-  ) || (problemSheet?.id === id && (order?.journey?.waiting?.waitingEndsAt ?? order?.ride?.graceUntil) != null);
+  ) || (problemSheet?.id === id && (order?.journey?.waiting?.waitingEndsAt ?? order?.ride?.graceUntil) != null)
+    || extraWaitLeft > 0;
   useEffect(() => {
     if (!hasLiveCountdown) return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
@@ -203,7 +209,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     : mine && order.status === 'returning' && order.service === 'shop' ? c.driver_next_returning_shop
     : (c as Record<string, string | undefined>)[`${mine ? 'driver_' : ''}${order.service === 'ride' ? 'ride_' : ''}next_${order.status}`];
   const live = order.status === 'searching' || activeStatuses.includes(order.status);
-  const rate = me.plan === 'pro' ? me.settings.proCommission : me.settings.commission;
+  const rate = me.settings.commission;
   const captainShare = order.price - (order.commission ?? commissionOn(order.price, rate));
   const resetReason = proofReset.id === id ? proofReset.reason : '';
   const decisionReason = decision.id === id ? decision.reason : '';
@@ -380,6 +386,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
   } : undefined;
+  const hearingMode = messagesOnly.id === id && messagesOnly.on;
   const openCall = (name: string, phone: string) => {
     setCallTarget({ id, name, phone });
   };
@@ -489,28 +496,36 @@ function OrderDetail({ me }: { me: Me | null }) {
     {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
       open={safety?.id === id && safety.open} onClose={() => setSafety({ id, open: false })} />}
     {mine && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && problemSheet.mode === 'problem' &&
-      <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={waitingLeft} hasWaitingClock={isWaiting}
+      <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={extraWaitLeft > 0 ? extraWaitLeft : waitingLeft}
+        hasWaitingClock={isWaiting || extraWaitLeft > 0}
         canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
         onCantFind={() => {
           setProblemSheet(null);
           if (openChat) openChat();
-          else if (order.contact) openCall(order.customerName ?? c.customer, order.contact);
+          else if (!hearingMode && order.contact) openCall(order.customerName ?? c.customer, order.contact);
         }}
         onNoShow={() => setProblemSheet({ id, mode: 'no_show' })}
         onRoadClosed={() => { setProblemSheet(null); router.push('/roads'); }}
-        onBreakdown={() => confirm(c.releaseConfirm, () => { setProblemSheet(null); void act('release', `/orders/${order.id}/release`, {}, () => router.back()); }, c.release, c.no)}
-        onCancelJob={() => confirm(c.releaseConfirm, () => { setProblemSheet(null); void act('release', `/orders/${order.id}/release`, {}, () => router.back()); }, c.release, c.no)}
+        onRelease={reason => confirm(c.releaseConfirm, () => { setProblemSheet(null); void act('release', `/orders/${order.id}/release`, { reason }, () => router.back()); }, c.release, c.no)}
         onBack={() => setProblemSheet(null)} />}
     {rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
-      <NoShowDecisionCard riderName={order.customerName} busy={busy === 'no-show'}
-        onLeave={() => { void act('no-show', `/orders/${order.id}/ride/no-show`, { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { setProblemSheet(null); void work.reload(); }); }}
-        onWaitMore={() => setProblemSheet(null)} />}
+      <NoShowDecisionCard riderName={order.customerName}
+        callsTried={callAttempts.id === id ? callAttempts.count : 0}
+        messagesSent={captainMessages.id === id ? captainMessages.count : 0}
+        busy={busy === 'no-show'}
+        onLeave={() => { void act('no-show', `/orders/${order.id}/ride/no-show`, { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { setProblemSheet(null); setExtraWait(null); void work.reload(); }); }}
+        onWaitMore={() => { setExtraWait({ id, until: Date.now() + 5 * 60_000 }); setProblemSheet(null); }} />}
     {isCustomer && ['searching', 'assigned', 'at_pickup'].includes(order.status) && order.service !== 'shop' && cancelSheet.id === id && cancelSheet.open &&
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
         onKeep={() => setCancelSheet({ id, open: false })}
-        onConfirmCancel={() => { void act('cancel', `/orders/${order.id}/cancel`, {}, () => setCancelSheet({ id, open: false })); }} />}
-    {callTarget?.id === id && <MaskedCallModal visible name={callTarget.name} phone={callTarget.phone}
-      onDial={() => { const p = callTarget.phone; setCallTarget(null); openLink(`tel:${p}`); }}
+        onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => setCancelSheet({ id, open: false })); }} />}
+    {callTarget?.id === id && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
+      onDial={() => {
+        const p = callTarget.phone;
+        setCallAttempts(prev => ({ id, count: (prev.id === id ? prev.count : 0) + 1 }));
+        setCallTarget(null);
+        openLink(`tel:${p}`);
+      }}
       onMessage={canChat ? () => { setCallTarget(null); openChat?.(); } : undefined}
       onClose={() => setCallTarget(null)} />}
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
@@ -629,7 +644,9 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* Codes sit above the chat: they are what the customer needs at the door. */}
     {(isAdmin || ((isCustomer || mine) && (activeStatuses.includes(order.status) || (order.driverId && now - order.updatedAt <= 86_400_000)))) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
-        open={chatOpen.id === id && chatOpen.open} onOpenChange={open => setChatOpen({ id, open })} />}
+        open={chatOpen.id === id && chatOpen.open} onOpenChange={open => setChatOpen({ id, open })}
+        messagesOnly={hearingMode} onToggleMessagesOnly={() => setMessagesOnly({ id, on: !hearingMode })}
+        onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })} />}
 
     <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
       setData(next); if (isDriver) work.update(next);
@@ -915,17 +932,18 @@ function OrderDetail({ me }: { me: Me | null }) {
           </>}
           {isWaiting && <View style={{ gap: 4 }}>
             <GraceClock left={waitingLeft} extended={!!order.ride?.graceExtended} />
+            {mine && extraWaitLeft > 0 && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.noShowExtraWaiting, { t: ltr(formatMmSs(extraWaitLeft)) })}</Txt>}
             {isCustomer && order.ride?.graceExtended && waitingLeft > 0 && <Txt variant="caption">{c.rideGraceExtended}</Txt>}
             {canExtend && <Button title={c.rideGraceExtend} icon="time-outline" variant="outline"
               disabled={!!busy} loading={busy === 'grace'} onPress={() => act('grace', `/orders/${order.id}/ride/grace-extension`, { expectedAssignmentEpoch: order.recovery!.assignmentEpoch })} />}
           </View>}
           {showParcelPickupCard && <SenderPickupCodeCard order={order} dueCents={dueCents}
             waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat}
-            onCall={order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
-          {isCustomer && order.driverName && !showParcelPickupCard && <Person name={order.driverName} phone={order.driverPhone}
+            onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
+          {isCustomer && order.driverName && !showParcelPickupCard && <Person name={order.driverName} phone={hearingMode ? undefined : order.driverPhone}
           sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
           plate={order.driverPlate ?? undefined} approved onChat={openChat}
-          onCall={order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
+          onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
           {/* A driver's next stop leads the closed sheet, as in ride-hail driver apps: Open in Maps goes there, so the sheet names it (UI compare, 22 Nov). */}
           {/* Not on hold: the item is kept safe while support decides, so there is no stop to head for yet. */}
           {mine && order.status !== 'on_hold' && !goodsWithSupport && !order.safetyHold && (() => {
@@ -937,8 +955,8 @@ function OrderDetail({ me }: { me: Me | null }) {
           })()}
           {mine && !goodsWithSupport && (order.status === 'on_hold' || order.safetyHold) && <ListRow label={c.navigate} icon="navigate-outline" onPress={navigate} />}
           {mine && !goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
-          {mine && !!order.contact && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} onChat={openChat}
-            onCall={() => openCall(order.customerName || c.customer, order.contact!)} />}
+          {mine && !!order.contact && <Person title={c.customer} name={order.customerName ?? ''} phone={hearingMode ? undefined : order.contact} onChat={openChat}
+            onCall={!hearingMode ? () => openCall(order.customerName || c.customer, order.contact!) : undefined} />}
         </>}
       </View>}
       footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: 8 }}>
@@ -1063,7 +1081,10 @@ type Message = { id: number; mine: boolean; role: 'customer' | 'driver'; body: s
 const quickReplies = ['qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner'] as const;
 
 // In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
-function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
+  orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void;
+  messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void;
+}) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, err, row, rtl } = useCopy();
@@ -1072,6 +1093,9 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
   // Announce only new messages from the other side; a live region around the list would re-read it every poll.
   const seen = useRef<number | null>(null);
   const revision = apiSessionRevision();
+  useEffect(() => {
+    if (data && onMyMessageCount) onMyMessageCount(data.filter(m => m.mine).length);
+  }, [data, onMyMessageCount]);
   useEffect(() => {
     const last = data?.at(-1);
     if (!last) return;
@@ -1129,7 +1153,14 @@ function Chat({ orderId, canWrite, live, open, onOpenChange }: { orderId: number
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows
   if (!canWrite && !recent.length && !error && !mineUnsent.length) return null;
   return <OrderSection label={c.messages} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange}>
-    <Txt variant="micro" center style={{ marginBottom: 8 }}>{c.chatPrivacyNote}</Txt>
+    <Txt variant="micro" center style={{ marginBottom: 6 }}>{c.chatPrivacyNote}</Txt>
+    {canWrite && onToggleMessagesOnly && <Row gap={8} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+      <Txt variant="caption" style={{ flex: 1 }}>{messagesOnly ? c.chatMessagesOnlySub : c.chatMessagesOnly}</Txt>
+      <Press accessibilityRole="checkbox" accessibilityLabel={aloud(c.chatMessagesOnly)} accessibilityState={{ checked: !!messagesOnly }}
+        onPress={onToggleMessagesOnly} style={[styles.quick, messagesOnly && { backgroundColor: palette.ink }]}>
+        <Txt variant="label" style={{ color: messagesOnly ? palette.card : palette.olive }}>{c.chatMessagesOnly}</Txt>
+      </Press>
+    </Row>}
     {error && !data ? <ErrorText>{err(error)}</ErrorText> : recent.length === 0
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>

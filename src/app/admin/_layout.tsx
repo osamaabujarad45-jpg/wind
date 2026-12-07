@@ -12,7 +12,7 @@ export default function AdminTabs() {
   const shop = !!me?.capabilities?.enabledServices?.includes('shop');
   const { data } = useApi<{ pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null }>('/admin/stats', 10_000);
   // Approvals gathers every decision waiting on staff; its badge counts them all.
-  const waiting = (data?.pendingDrivers ?? 0) + (shop ? data?.pendingShops ?? 0 : 0) + (data?.pendingPlaceSuggestions ?? 0);
+  const waiting = (data?.pendingDrivers ?? 0) + (data?.pendingSubscriptions ?? 0) + (shop ? data?.pendingShops ?? 0 : 0) + (data?.pendingPlaceSuggestions ?? 0);
   // A phone shows five tabs (design system): the others sit under More. The desktop rail has room for every page.
   const onRail = wide ? undefined : null;
   return <WideContext.Provider value={wide}><Tabs backBehavior="history" tabBar={props => wide ? <SideRail {...props} title={`${c.brand} · ${c.admin}`} /> : <TabBar {...props} />}

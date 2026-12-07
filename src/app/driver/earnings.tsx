@@ -78,7 +78,14 @@ export default function Earnings() {
       ];
       const bucket = data[period];
       const periodLabel = periods.find(p => p.key === period)?.label ?? c.today;
-      const pct = bucket.gross > 0 && bucket.commission > 0 ? Math.round((bucket.commission / bucket.gross) * 100) : 15;
+      const pct = bucket.gross === 0 ? 15 : bucket.commission > 0 ? Math.round((bucket.commission / bucket.gross) * 100) : null;
+      const heroLabel = pct !== null ? fill(c.earningsAfterCut, { period: periodLabel, pct }) : `${periodLabel} · ${c.earnedPay}`;
+      const ledgerRows: [string, number][] = [
+        [c.gross, bucket.gross],
+        ...(bucket.commission > 0 ? [[c.commission, -bucket.commission] as [string, number]]
+          : bucket.commission < 0 ? [[c.cashAdjustments, -bucket.commission] as [string, number]] : []),
+        ...((bucket.tripPayCents ?? 0) !== 0 ? [[c.tripPay, (bucket.tripPayCents ?? 0) / 100] as [string, number]] : []),
+      ];
       return <>
         <View accessibilityRole="radiogroup" accessibilityLabel={c.earnings}>
           <Row gap={6} style={styles.periodBar}>
@@ -93,15 +100,13 @@ export default function Earnings() {
           </Row>
         </View>
         <View style={styles.hero}>
-          <Txt variant="label">{fill(c.earningsAfterCut, { period: periodLabel, pct })}</Txt>
+          <Txt variant="label">{heroLabel}</Txt>
           <Txt variant="display" header style={[styles.amount, { color: palette.olive }]}>{money(bucket.earnedNet ?? bucket.net)}</Txt>
           <Txt variant="caption" style={styles.amount}>{fill(c.earningsTripsAgreed, { n: bucket.jobs, p: money(bucket.gross) })}</Txt>
         </View>
         <Txt variant="caption" style={styles.note}>{c.earningsNote}</Txt>
         <View>
-          {([[c.gross, bucket.gross], [c.commission, -bucket.commission], [c.tripPay, (bucket.tripPayCents ?? 0) / 100]] as const)
-            .filter(([label, value]) => value !== 0 || label === c.gross)
-            .map(([label, value]) => <LedgerLine key={label} label={label} amount={money(value)} />)}
+          {ledgerRows.map(([label, value]) => <LedgerLine key={label} label={label} amount={money(value)} />)}
         </View>
       </>;
     })()}
