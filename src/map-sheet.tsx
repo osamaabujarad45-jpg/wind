@@ -7,20 +7,20 @@ import { useIsFocused } from 'expo-router';
 import { useReducedMotion } from './motion';
 import { useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
-import { sheetDepth, sizes, space } from './theme';
+import { motion, sheet, sheetDepth, sizes, space } from './theme';
 import { aloud } from './model';
 
-const GRIP = 48;
+const GRIP = sheet.grip.area;
 const HEADER_MIN = 120;
 const nativeDriver = Platform.OS !== 'web';
 /** A sideways phone has no height to spare: the sheet stands beside the map instead of over it. */
-export const SIDE_SHEET = 340;
+export const SIDE_SHEET = sheet.side;
 export function useSideSheet() {
   const { width, height } = useWindowDimensions();
   return width > height && height < 520;
 }
 
-export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = 0.92, onRefresh, scrollHeader = false, expandable = true }: {
+export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = sheet.full, onRefresh, scrollHeader = false, expandable = true }: {
   header: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode;
   open: boolean; onOpenChange: (open: boolean) => void;
   /** The closed height: the map keeps its camera and pin clear of it. */
@@ -64,7 +64,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const settle = (next: boolean, animate = !still) => {
     const to = next ? 0 : latest.current.travel;
     at.current = to;
-    if (animate) Animated.spring(y, { toValue: to, useNativeDriver: nativeDriver, damping: 26, stiffness: 240, mass: 0.9 }).start();
+    if (animate) Animated.spring(y, { toValue: to, useNativeDriver: nativeDriver, ...motion.sheetSpring }).start();
     else y.setValue(to);
   };
   const settleRef = useRef(settle);
@@ -152,7 +152,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
 
 const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.create({
   // The rim: a 1 px highlight on the top edge lifts the sheet off the map by day; at night it is the line colour.
-  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: 24, borderTopRightRadius: 24,
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: sheet.radius, borderTopRightRadius: sheet.radius,
     borderTopWidth: 1, borderTopColor: sheetDepth.rim[name], ...sheetShadow },
   dim: { backgroundColor: sheetDepth.dim },
   side: { left: 'auto', right: 0, width: SIDE_SHEET, alignSelf: 'auto' },
@@ -161,7 +161,7 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   scrollableHandleArea: { cursor: 'auto', touchAction: 'auto' } as object,
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: GRIP, alignItems: 'center', justifyContent: 'center' },
-  grip: { width: 36, height: 4, borderRadius: 2, backgroundColor: palette.field },
+  grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 2, backgroundColor: palette.field },
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], paddingTop: space[3], backgroundColor: palette.paper,
     borderTopWidth: 1, borderTopColor: palette.hair },
 }));

@@ -338,7 +338,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.ok(roadSource.includes('roadPath(steered.fix, target, 5'), 'a navigating driver gets a route from their own fix, not a 110 m grid cell, refreshed on movement');
   assert.ok(!readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8').includes('enabled={open}'), 'a closed sheet can hold a field, such as the handover code: the keyboard must lift it too');
   { const sheet = readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8');
-    assert.ok(sheet.includes('!footer && !open &&') && sheet.includes('16 + (footer ? 0 : padBottom)'), 'open, the navigation-bar inset ends the content instead of leaving a band mid-sheet (A53)'); }
+    assert.ok(sheet.includes('!footer && !open &&') && /(?:16|space\[4\]) \+ \(footer \? 0 : padBottom\)/.test(sheet), 'open, the navigation-bar inset ends the content instead of leaving a band mid-sheet (A53)'); }
   { // A refused cancel changed nothing on screen: the error sat in the body of a closed sheet (A53).
     const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
     const header = screen.slice(screen.indexOf('<MapSheet open={sheetShown}'), screen.indexOf('footer={accept && dockAccept ?'));
