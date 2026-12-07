@@ -79,7 +79,11 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(49, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'parcel cash payer migration 50 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(50, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 50 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'parcel pickup code migration 51 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(51, 0)');
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'place withdrawals migration 52 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(52, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 52 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });
