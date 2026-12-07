@@ -12,7 +12,7 @@ for (const item of fixture.parcelCases) {
   assert.equal(quote(settings, { pickupCity: 'hebron', dropoffCity: 'jenin', ...item.input, service: 'parcel', shared: false }), item.ils, `${item.id}: booking quote`);
   assert.equal(item.ils * 100, item.minor, item.id);
 }
-for (const item of fixture.smartCases) assert.equal(smartPrice(defaultSettings, { ...item.input, at: Date.parse(item.input.at) }), item.ils, item.id);
+for (const item of fixture.smartCases) assert.equal(smartPrice({ ...defaultSettings, ...item.settings }, { ...item.input, at: Date.parse(item.input.at) }), item.ils, item.id);
 for (const item of fixture.commissionCases) {
   assert.equal(commissionOn(item.price, item.rate), item.ils);
   assert.equal(Math.round(commissionOn(item.price, item.rate) * 100), item.minor);

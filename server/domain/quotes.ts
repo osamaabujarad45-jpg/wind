@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { evaluateRoutingEvidence, type EvidenceQuality, type RevisionMetadata, type DirectedCrossing } from './routing-policy.ts';
 import type { DeclaredScopeInput } from './resource-scope.ts';
-import { IN_CITY_DELIVERY_FARE, SERVICE_KM, type ParcelPriority } from '../../src/model.ts';
+import { IN_CITY_DELIVERY_FARE, RIDE_MIN_FARE, SERVICE_KM, SHARED_SEAT_MIN_FARE, type ParcelPriority } from '../../src/model.ts';
 
 const QUOTE_TTL_MS = 120_000;
 
@@ -21,10 +21,18 @@ function canonical(value: any): any {
 }
 
 export function tariffSnapshotFor(settings: Record<string, unknown>, service: string) {
-  return service === 'parcel' ? { ...settings, localParcel: {
-    fareILS: IN_CITY_DELIVERY_FARE, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: SERVICE_KM,
-    largeExtraILS: Number(settings.parcelLarge ?? 10),
-  } } : settings;
+  if (service === 'parcel') {
+    return { ...settings, localParcel: {
+      fareILS: IN_CITY_DELIVERY_FARE, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: SERVICE_KM,
+      largeExtraILS: Number(settings.parcelLarge ?? 10),
+    } };
+  }
+  if (service === 'ride') {
+    return { ...settings, rideFormula: {
+      version: 2, minPrivateILS: RIDE_MIN_FARE, minSharedSeatILS: SHARED_SEAT_MIN_FARE, rounding: 'half_up_private_then_seat',
+    } };
+  }
+  return settings;
 }
 
 export function tariffVersionFor(settings: Record<string, unknown>): string {

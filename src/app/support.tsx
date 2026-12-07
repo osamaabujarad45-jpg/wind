@@ -22,10 +22,10 @@ export default function SupportScreen() {
   const styles = useStyles();
   const { c, err, rtl } = useCopy();
   const { stamp } = useFormat();
-  const params = useLocalSearchParams<{ order?: string }>();
+  const params = useLocalSearchParams<{ order?: string; draft?: string }>();
   const orderId = params.order && /^\d+$/.test(params.order) ? Number(params.order) : undefined;
   const { data, error, reload, setData } = useApi<Thread>('/support/thread', 15_000);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => typeof params.draft === 'string' ? params.draft.slice(0, 500) : '');
   const [attach, setAttach] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');

@@ -3,7 +3,7 @@ import { Linking, Platform, StyleSheet, View, type ScrollView } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { api, ApiError, apiSessionRevision, SUPPORT_URL, useApi } from '../../api';
-import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, poolable, type CityId, type Order, type Point } from '../../model';
+import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, poolable, seatsOf, type CityId, type Order, type Point } from '../../model';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { DriverMap } from '../../driver-map';
 import { pickupLocation } from '../../pickup-location';
@@ -285,11 +285,12 @@ export default function Jobs() {
   const waiting = selected && acceptReason(selected);
   const cashCeiling = me?.settings?.orderCashCeiling;
   const counterEligible = !!selected && !selected.dispatch && selected.recommendedPrice != null;
-  const [lo, hi] = counterEligible ? counterOfferBounds(selected.recommendedPrice!, cashCeiling, selected.codGoodsMinor) : [0, 0];
+  const counterSeats = selected && selected.service === 'ride' && selected.shared ? seatsOf(selected) : 1;
+  const [lo, hi] = counterEligible ? counterOfferBounds(selected.recommendedPrice!, cashCeiling, selected.codGoodsMinor, counterSeats) : [0, 0];
   const counterBlocked = counterEligible && hi < lo;
   const priceForm = counterEligible && offering?.id === selected.id
     ? { order: selected, text: offering.text, blurred: !!offering.blurred, recommended: selected.recommendedPrice! } : null;
-  const presets = priceForm && !counterBlocked ? counterPresets(priceForm.recommended, cashCeiling, priceForm.order.codGoodsMinor) : [];
+  const presets = priceForm && !counterBlocked ? counterPresets(priceForm.recommended, cashCeiling, priceForm.order.codGoodsMinor, counterSeats) : [];
   const proposed = Number(priceForm?.text);
   const priceOK = !!priceForm && !counterBlocked && Number.isInteger(proposed) && proposed >= lo && proposed <= hi && priceForm.text !== '';
   const activeLabel = carrying.length > 1 ? fill(c.carryingParcels, { n: carrying.length }) : c.activeOrder;

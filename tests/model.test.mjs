@@ -157,6 +157,8 @@ assert.ok(PARCEL_LOAD >= 100);
 assert.deepEqual(offerRange(31), [25, 38], 'Tulkarm → An-Najah ₪31 offers 80–125% inward');
 assert.deepEqual(offerRange(20), [16, 25], 'inter-town parcel ₪20 offers 80–125% inward');
 assert.deepEqual(offerRange(9), [8, 11], 'shared seat ₪9 offers 80–125% inward');
+assert.deepEqual(offerRange(18, 2), [16, 22], '2-seat shared booking rounds per-seat ₪8–11 then multiplies by 2 (rejects ₪15)');
+assert.equal(smartPrice({ ...s, rideBase: 8, ridePerKm: 1.14 }, { service: 'ride', option: '1', km: 75, minutes: 80, delayMinutes: 0, at: Date.parse('2026-10-06T09:00:00Z') }), 94, 'decimal tie 8 + 1.14 * 75 = 93.50 rounds half up to 94 despite float drift');
 assert.deepEqual(offerRange(55), [44, 68]);
 assert.deepEqual(offerRange(1), [1, 1]);
 // Run sheet (SPEC-run-sheet.md): stage first, then the biggest city group, ids ascending; finished orders left out.
@@ -202,6 +204,7 @@ assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');
   assert.equal(sharedRideAllowed('tulkarm', 'nablus'), true);
   assert.equal(sharedRideAllowed('nablus', 'tulkarm'), true);
   assert.equal(sharedRideAllowed('ramallah', 'nablus'), false);
+  assert.deepEqual(counterOfferBounds(18, 500, 0, 2), [16, 22], '2-seat shared ride counter bounds use per-seat band');
   assert.deepEqual(counterOfferBounds(499, 500, 0), [400, 500]);
   assert.deepEqual(counterOfferBounds(400, 500, 40_000), [320, 100], '₪400 goods COD under ₪500 ceiling leaves hi < lo');
   assert.deepEqual(counterOfferBounds(400, 500, 10_000), [320, 400], '₪100 goods COD under ₪500 ceiling caps counter offers at ₪400');

@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15566,
+    "copyWords": 15626,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -381,8 +381,8 @@
       "reasons": 3
     },
     "src/parcel-pricing-views.tsx": {
-      "explanations": 6,
-      "words": 164,
+      "explanations": 9,
+      "words": 206,
       "reasons": 0
     },
     "src/pin-sheet.tsx": {

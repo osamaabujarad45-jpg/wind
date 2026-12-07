@@ -137,6 +137,17 @@ try {
   await call(`/orders/${other.id}/cancel`, { token: otherRider.token, body: {} });
   await call(`/orders/${order.id}/cancel`, { token: customer.token, body: {} });
 
+  // ---- 2-seat shared ride offer band rounds per seat (₪9/seat -> ₪8–11/seat -> ₪16–22, never ₪15) ----
+  const sharedInput = { ...input, option: '2', shared: true, pickupCity: 'tulkarm', dropoffCity: 'nablus', pickupPoint: null, dropoffPoint: null };
+  const sharedRec = await call('/price', { token: customer.token, body: sharedInput });
+  const sharedOrder = await call('/orders', { token: customer.token, body: { ...sharedInput, quotedPrice: sharedRec.price, requestId: randomUUID() } });
+  const perSeatLo = Math.max(1, Math.ceil((sharedRec.price / 2) * 0.8));
+  const perSeatHi = Math.max(1, Math.floor((sharedRec.price / 2) * 1.25));
+  await call(`/jobs/${sharedOrder.id}/offer`, { token: rami.token, body: { price: perSeatLo * 2 - 1 }, expect: 400 });
+  await call(`/jobs/${sharedOrder.id}/offer`, { token: rami.token, body: { price: perSeatHi * 2 + 1 }, expect: 400 });
+  await call(`/jobs/${sharedOrder.id}/offer`, { token: rami.token, body: { price: perSeatLo * 2 } });
+  await call(`/orders/${sharedOrder.id}/cancel`, { token: customer.token, body: {} });
+
   // ---- a promo discount never exceeds a cheaper accepted price minus ₪1 ----
   await call('/admin/promos', { token: admin.token, body: { code: 'OFFER50', amount: 50, maxUses: 5, days: 30 } });
   const near = { ...input, dropoffCity: 'bireh', dropoffPoint: { latitude: 31.9106, longitude: 35.2167 } };

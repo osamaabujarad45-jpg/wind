@@ -62,23 +62,33 @@ try {
   assert.equal((await call('/partner/quotes', { partnerKey, body: { ...local, option: 'large' } })).price, 20);
   for (const missing of [{ pickupPoint: null }, { dropoffPoint: null }, { pickupPoint: null, dropoffPoint: null }]) {
     const unconfirmed = { ...local, ...missing, option: 'large' };
-    assert.equal((await call('/price', { token: customer.token, body: unconfirmed })).price, 30);
+    // B-PinNeeded (7 Dec 2026): customer same-town parcels require both door pins before quoting or booking.
+    assert.equal((await call('/price', { token: customer.token, body: unconfirmed, expect: 400 })).error, 'parcel_pin_required');
+    assert.equal((await call('/orders', { token: customer.token, body: { ...unconfirmed, quotedPrice: 30, requestId: randomUUID() }, expect: 400 })).error, 'parcel_pin_required');
     assert.equal((await call('/partner/quotes', { partnerKey, body: unconfirmed })).price, 30);
   }
   const book = (input, quotedPrice, pricing) => call('/orders', { token: customer.token, body: { ...input, pricing, quotedPrice, requestId: randomUUID() } });
   const intercityPins = { ...local, option: 'large', pickupPoint: city('tulkarm'), dropoffPoint: city('qalqilya') };
   assert.equal((await call('/price', { token: customer.token, body: intercityPins })).price, 30);
   assert.equal((await call('/partner/quotes', { partnerKey, body: intercityPins })).price, 30);
+  for (const pricing of ['smart', undefined]) {
+    const refused = await call('/orders', { token: customer.token, body: { ...intercityPins, pricing, quotedPrice: 10, requestId: randomUUID() }, expect: 409 });
+    assert.equal(refused.error, 'price_changed');
+  }
   for (const input of [intercityPins, { ...local, option: 'large', pickupPoint: null, dropoffPoint: null }]) {
-    for (const pricing of ['smart', undefined]) {
-      const refused = await call('/orders', { token: customer.token, body: { ...input, pricing, quotedPrice: 10, requestId: randomUUID() }, expect: 409 });
-      assert.equal(refused.error, 'price_changed');
-    }
     const refused = await call('/partner/orders', { partnerKey, body: { ...input, externalRef: randomUUID(), quotedPrice: 10 }, expect: 409 });
     assert.equal(refused.error, 'price_changed');
   }
-  const orders = [await book(far, 20, 'smart'), await book(local, 10, 'smart'), await book({ ...local, option: 'large' }, 20)];
+  const orders = [
+    await book({ ...far, cashPayer: 'recipient' }, 20, 'smart'),
+    await book({ ...local, cashPayer: 'sender' }, 10, 'smart'),
+    await book({ ...local, option: 'large' }, 20),
+  ];
   assert.deepEqual(orders.map(order => order.price), [20, 10, 20]);
+  assert.equal(orders[0].cashPayer, 'recipient');
+  assert.equal(orders[1].cashPayer, 'sender');
+  assert.equal('cashPayer' in orders[2], false, 'omitted cashPayer keeps WP01 wire shape');
+  assert.equal((await call('/orders', { token: customer.token, body: { ...far, cashPayer: 'nobody', quotedPrice: 20, requestId: randomUUID() }, expect: 400 })).error, 'invalid_input');
   for (const o of orders) assert.equal(o.recommendedPrice, null);
   await call(`/jobs/${orders[0].id}/offer`, { token: courier.token, body: { price: 25 }, expect: 409 }); // fixed price: Accept only
 

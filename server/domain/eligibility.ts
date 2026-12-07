@@ -1,7 +1,7 @@
 import { needStaff, staffActor } from './ops.ts';
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
-import { offerRange, rideSeatDemand, seatsFor, vehicleServices, type Vehicle } from '../../src/model.ts';
+import { offerRange, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Vehicle } from '../../src/model.ts';
 import { declaredScopeRow } from './resource-scope.ts';
 import { returnCustody } from './office.ts';
 
@@ -321,7 +321,8 @@ export class Eligibility {
     if (requested===1 && kind!=='offer_accept' && expectedRequirementsRevision===undefined) this.fail(409,'requirements_revision_required');
     if (kind==='offer') {
       if (order.recommended_price==null) this.fail(409,'fixed_price');
-      const [min,max]=offerRange(order.recommended_price);
+      const seats=order.service==='ride' && !!Number(order.shared??0) ? seatsOf({ service: 'ride', option: order.option == null ? null : String(order.option) }) : 1;
+      const [min,max]=offerRange(order.recommended_price, seats);
       if (!Number.isInteger(offeredPrice) || (offeredPrice as number)<min || (offeredPrice as number)>max) this.fail(400,'invalid_offer');
     }
     if (kind==='offer_accept') {

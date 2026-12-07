@@ -73,7 +73,7 @@ test('sign-up and catalogue saves follow their form disclosures and fields', () 
 test('booking pin confirmation follows the address and profile switching names its destination', () => {
   const booking = read('src/app/book.tsx');
   const pinSection = booking.split("{step === 'pin' && <>")[1].split("{step === 'trip' && <MapSheet")[0];
-  assert.match(pinSection, /styles\.pinAddress[\s\S]*?title=\{pinFor === 'pickup' \? c\.confirmPickupSpot/);
+  assert.match(pinSection, /styles\.pinAddress[\s\S]*?c\.confirmPickupSpot[\s\S]*?onPress=\{confirmPinSpot\}/);
   const profiles = read('src/app/profiles.tsx');
   assert.match(profiles, /const switchWarning = confirm[\s\S]*?c.profileSwitchTo[\s\S]*?c.profileShopSwitch[\s\S]*?\{switchWarning\}\{submitSwitch\}/);
 });

@@ -146,8 +146,9 @@ export function optionsFor(service: Service): string[] {
 export const IN_CITY_DELIVERY_FARE = 10;
 export const RIDE_MIN_FARE = 10;
 export const SHARED_SEAT_MIN_FARE = 5;
-/** Round half up once at each published whole-shekel price step (Wind cash pricing, 7 Dec 2026). */
-export const roundHalfUp = (n: number) => Math.floor(n + 0.5);
+/** Round half up once at each published whole-shekel price step (Wind cash pricing, 7 Dec 2026).
+ *  Snap binary-float noise (e.g. 8 + 1.14 * 75 = 93.49999999999999) before floor(x + 0.5). */
+export const roundHalfUp = (n: number) => Math.floor(Math.round(n * 1e9) / 1e9 + 0.5);
 /** Shared seats launch on Tulkarm ↔ Nablus only (owner decision, 7 Dec 2026). */
 export const SHARED_RIDE_CORRIDORS: readonly (readonly [CityId, CityId])[] = [['tulkarm', 'nablus']];
 export const sharedRideAllowed = (from: CityId, to: CityId) =>
@@ -227,11 +228,13 @@ export function normalizeEmail(input: unknown): string | null {
 
 export type Subscription = { id: number; userId: number; plan: Plan; status: 'pending' | 'active' | 'expired' | 'rejected'; price: number; endsAt: number | null; createdAt: number; userName?: string; userPhone?: string };
 
+export type CashPayer = 'sender' | 'recipient';
 export type Order = {
   journey?: import('./journey-contracts.ts').Journey;
   recovery?: { schemaVersion: 1; version: number | null; assignmentEpoch: number | null };
   id: number; customerId: number | null; driverId: number | null; service: Service; shared: boolean;
   priority?: ParcelPriority; // parcels only; orders from before A12 read as standard
+  cashPayer?: CashPayer; // parcels only: sender pays at pickup vs recipient pays at delivery (7 Dec 2026)
   shop?: ShopView; // shop orders only, for the customer, the merchant, the assigned captain and support
   pickupCity: CityId; dropoffCity: CityId; pickupPoint: Point | null; dropoffPoint?: Point | null;
   pickupNote: string; dropoffNote: string; contact: string | null; pickupContact: string | null; detail: string;
@@ -521,13 +524,20 @@ export function cashMeter(exposureCents: number | undefined, capCents: number | 
   return { used, warn: used >= 0.75, fillPercent: percent, usedPercent: percent };
 }
 export const OFFER_BAND = [0.8, 1.25] as const; // cash pilot: 80%–125% of the price, rounded inward (7 Dec 2026)
-export const offerRange = (recommended: number) =>
-  [Math.max(1, Math.ceil(recommended * OFFER_BAND[0])), Math.max(1, Math.floor(recommended * OFFER_BAND[1]))] as const;
+/** Whole-shekel offer band (80%–125%, rounded inward). Shared rides round per seat, then multiply by seats. */
+export function offerRange(recommended: number, seats = 1): readonly [number, number] {
+  const count = Number.isInteger(seats) && seats > 1 ? seats : 1;
+  if (count === 1) return [Math.max(1, Math.ceil(recommended * OFFER_BAND[0])), Math.max(1, Math.floor(recommended * OFFER_BAND[1]))] as const;
+  const perSeat = recommended / count;
+  const lo = Math.max(1, Math.ceil(perSeat * OFFER_BAND[0]));
+  const hi = Math.max(1, Math.floor(perSeat * OFFER_BAND[1]));
+  return [lo * count, hi * count] as const;
+}
 
-/** Whole-shekel counter-offer range inside offerRange(recommended) and the order's remaining cash ceiling after goods COD. */
-export function counterOfferBounds(recommended: number, cashCeiling?: number | null, codGoodsMinor = 0): readonly [number, number] {
+/** Whole-shekel counter-offer range inside offerRange(recommended, seats) and the order's remaining cash ceiling after goods COD. */
+export function counterOfferBounds(recommended: number, cashCeiling?: number | null, codGoodsMinor = 0, seats = 1): readonly [number, number] {
   if (!Number.isFinite(recommended) || recommended <= 0) return [1, 0];
-  const [lo, rangeHi] = offerRange(recommended);
+  const [lo, rangeHi] = offerRange(recommended, seats);
   if (cashCeiling == null || !Number.isFinite(cashCeiling)) return [lo, rangeHi];
   const cod = Number.isFinite(codGoodsMinor) && codGoodsMinor > 0 ? codGoodsMinor / 100 : 0;
   const ceiling = { orderCashCeiling: cashCeiling };
@@ -537,10 +547,10 @@ export function counterOfferBounds(recommended: number, cashCeiling?: number | n
   return [lo, hi];
 }
 
-/** Quick counter-price chips around a recommended fare, strictly whole shekels inside offerRange(recommended) and any cash ceiling. */
-export function counterPresets(recommended: number, ceiling?: number | null, codGoodsMinor = 0): number[] {
+/** Quick counter-price chips around a recommended fare, strictly whole shekels inside offerRange(recommended, seats) and any cash ceiling. */
+export function counterPresets(recommended: number, ceiling?: number | null, codGoodsMinor = 0, seats = 1): number[] {
   if (!Number.isFinite(recommended) || recommended <= 0) return [];
-  const [lo, hi] = counterOfferBounds(recommended, ceiling, codGoodsMinor);
+  const [lo, hi] = counterOfferBounds(recommended, ceiling, codGoodsMinor, seats);
   if (hi < lo) return [];
   const base = Math.max(1, Math.round(recommended));
   const step = base >= 40 ? 5 : 2;
