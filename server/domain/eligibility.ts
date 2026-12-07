@@ -136,10 +136,13 @@ export class Eligibility {
     if (until<=from) this.fail(400,'invalid_validity'); return {from,until};
   }
   async unknown(vehicleId: number) {
-    return !!await this.db.one(`SELECT o.id FROM orders o JOIN driver_vehicles dv ON dv.driver_id=o.driver_id
-      JOIN driver_eligibility selected ON selected.driver_id=dv.driver_id AND selected.vehicle_id=dv.vehicle_id
-      LEFT JOIN capacity_reservations r ON r.order_id=o.id AND r.vehicle_id=dv.vehicle_id AND r.driver_id=o.driver_id
-      WHERE dv.vehicle_id=? AND o.status IN ${active} AND r.order_id IS NULL LIMIT 1`,vehicleId);
+    return !!await this.db.one(`SELECT o.id FROM orders o
+      WHERE o.status IN ${active}
+      AND NOT EXISTS(SELECT 1 FROM capacity_reservations r WHERE r.order_id=o.id AND r.driver_id=o.driver_id)
+      AND (
+        EXISTS(SELECT 1 FROM driver_eligibility selected WHERE selected.driver_id=o.driver_id AND selected.vehicle_id=?)
+        OR EXISTS(SELECT 1 FROM driver_vehicles dv WHERE dv.driver_id=o.driver_id AND dv.vehicle_id=?)
+      ) LIMIT 1`,vehicleId,vehicleId);
   }
   async markInspection(vehicleId: number, actorId: number) {
     const changed=await this.db.run('UPDATE vehicles SET inspection_required=1 WHERE id=? AND inspection_required=0',vehicleId);
@@ -273,11 +276,21 @@ export class Eligibility {
       if (cohort) {
         await this.lockResources(cohort.vehicle_id);
         await this.lockPolicy();
-        const busy=await this.db.one(`SELECT o.id FROM orders o JOIN driver_vehicles dv ON dv.driver_id=o.driver_id
-          JOIN driver_eligibility selected ON selected.driver_id=dv.driver_id AND selected.vehicle_id=dv.vehicle_id
-          WHERE dv.vehicle_id=? AND o.id<>? AND o.status IN ${active}
+        const busy=await this.db.one(`SELECT o.id FROM orders o
+          WHERE o.id<>? AND o.status IN ${active}
+          AND (
+            o.driver_id=?
+            OR EXISTS(SELECT 1 FROM capacity_reservations cr WHERE cr.order_id=o.id AND cr.driver_id=o.driver_id AND cr.vehicle_id=?)
+            OR (
+              NOT EXISTS(SELECT 1 FROM capacity_reservations cr WHERE cr.order_id=o.id AND cr.driver_id=o.driver_id)
+              AND (
+                EXISTS(SELECT 1 FROM driver_eligibility sel WHERE sel.driver_id=o.driver_id AND sel.vehicle_id=?)
+                OR EXISTS(SELECT 1 FROM driver_vehicles dv WHERE dv.driver_id=o.driver_id AND dv.vehicle_id=?)
+              )
+            )
+          )
           AND (o.service<>'parcel' OR (SELECT service FROM orders WHERE id=?)<>'parcel'
-            OR EXISTS(SELECT 1 FROM capacity_reservations r WHERE r.order_id=o.id)) LIMIT 1`,cohort.vehicle_id,orderId,orderId);
+            OR EXISTS(SELECT 1 FROM capacity_reservations r WHERE r.order_id=o.id AND r.driver_id=o.driver_id)) LIMIT 1`,orderId,driverId,cohort.vehicle_id,cohort.vehicle_id,cohort.vehicle_id,orderId);
         if (busy) this.fail(409,'shared_vehicle_busy');
       }
       return;
@@ -341,11 +354,17 @@ export class Eligibility {
       : `SELECT r.*,o.service,o.shared,o.option,q.items reserved_items FROM capacity_reservations r JOIN orders o ON o.id=r.order_id
       LEFT JOIN order_requirements q ON q.order_id=r.order_id
       WHERE r.vehicle_id=? AND o.status IN ${active} AND o.driver_id=r.driver_id AND o.id<>?`,v.id,orderId);
+    if (await this.db.one(`SELECT 1 FROM orders o WHERE o.driver_id=? AND o.status IN ${active} AND o.id<>?
+      AND NOT EXISTS(SELECT 1 FROM capacity_reservations r WHERE r.order_id=o.id AND r.driver_id=o.driver_id AND r.vehicle_id=?) LIMIT 1`,driverId,orderId,v.id)) {
+      this.fail(409,'shared_vehicle_busy');
+    }
     const now=Date.now();
     if (loads.some(x=>x.planned_end<=now)) this.fail(409,'prior_run_overdue');
+    const hasRide=order.service==='ride' || loads.some(load=>load.service==='ride');
+    const differentDriver=loads.some(load=>Number(load.driver_id)!==driverId);
     const incomingPoolable=poolableOrder({service:String(order.service),shared:order.shared});
     const hasNonPoolableLoad=loads.some(load=>!poolableOrder({service:String(load.service),shared:load.shared}));
-    if (loads.some(x=>Number(x.driver_id)!==driverId) || (loads.length>0 && (!incomingPoolable || hasNonPoolableLoad))) this.fail(409,'shared_vehicle_busy');
+    if ((hasRide && differentDriver) || (loads.length>0 && (!incomingPoolable || hasNonPoolableLoad))) this.fail(409,'shared_vehicle_busy');
     if (loads.length>=200 || loads.reduce((s,x)=>s+x.pieces,eff.pieces)>Math.min(200,v.max_pieces)) this.fail(409,'piece_capacity_exceeded');
     if (loads.reduce((s,x)=>s+x.grams,eff.grams)>v.usable_grams || loads.reduce((s,x)=>s+x.cm3,eff.cm3)>v.usable_cm3) this.fail(409,'measured_capacity_exceeded');
     const usedSeats=loads.reduce((sum,x)=>sum+(x.service==='ride' ? rideSeatDemand(x.option,Number(x.seats??0)) : Number(x.seats??0)),0);

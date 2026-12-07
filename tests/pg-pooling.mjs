@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Eligibility } from '../server/domain/eligibility.ts';
+import { DurableWorker } from '../server/worker.ts';
 import { acceptOffer, addDriver, bookRide, dispatchFixture, myOffer } from './dispatch-support.mjs';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -20,7 +21,7 @@ const assessFor = async (fixture, order, vehicle, seats) => {
 
 // Two shared rides use the reservation seat demand, and a third ride is rejected by both
 // the measured guard and WP10's shortlist before an offer can be issued.
-const f = await dispatchFixture('pgpooling');
+const f = await dispatchFixture('pool1');
 try {
   await f.setupCoverage();
   const driver = await addDriver(f, { latitude: 31.9005, longitude: 35.195 });
@@ -47,12 +48,13 @@ try {
 } finally { await f.close(); }
 
 // A measured parcel may share with a shared ride, and a private ride remains exclusive.
-const g = await dispatchFixture('pgpoolingmodes');
+const g = await dispatchFixture('poolmodes');
 try {
   await g.setupCoverage();
   const driver = await addDriver(g, { latitude: 31.9005, longitude: 35.195 });
+  const smallParcel = { items: [{ count: 1, gramsEach: 3000, lengthMm: 100, widthMm: 100, heightMm: 100 }] };
   const activeParcel = await g.book();
-  await g.assess(activeParcel, {});
+  await g.assess(activeParcel, smallParcel);
   await g.approach(activeParcel, { vehicleId: driver.vehicle.id });
   await measuredGuard(g, driver.driver, activeParcel, null);
   await g.db.run("UPDATE orders SET driver_id=?,status='assigned' WHERE id=?", driver.driver.user.id, activeParcel.id);
@@ -62,7 +64,7 @@ try {
   await acceptOffer(g, shared.id, driver.driver, await myOffer(g, shared.id, driver.driver));
 
   const parcel = await g.book();
-  await g.assess(parcel, {});
+  await g.assess(parcel, smallParcel);
   await g.approach(parcel, { vehicleId: driver.vehicle.id });
   await measuredGuard(g, driver.driver, parcel, null);
   assert.equal(Number((await g.db.one('SELECT seats FROM capacity_reservations WHERE order_id=?', parcel.id)).seats), 0);
@@ -74,7 +76,7 @@ try {
 } finally { await g.close(); }
 
 // A private ride also keeps the vehicle exclusive against an incoming shared ride.
-const p = await dispatchFixture('pgpoolingprivate');
+const p = await dispatchFixture('poolpriv');
 try {
   await p.setupCoverage();
   const driver = await addDriver(p, { latitude: 31.9005, longitude: 35.195 });
@@ -89,7 +91,7 @@ try {
 } finally { await p.close(); }
 
 // A physical vehicle cannot be driven by two different enrolled drivers concurrently.
-const h = await dispatchFixture('pgpoolingvehicle');
+const h = await dispatchFixture('poolveh');
 try {
   await h.setupCoverage();
   const firstDriver = await addDriver(h, { latitude: 31.9005, longitude: 35.195 });
@@ -111,4 +113,101 @@ try {
   await measuredGuard(h, secondDriver, second, 'shared_vehicle_busy');
 } finally { await h.close(); }
 
-console.log('PostgreSQL pooling parity: shared seats, parcel pooling, exclusive rides, and one-driver-per-vehicle passed');
+// Physical-vehicle exclusivity holds even when the first driver's driver_eligibility row
+// switches to a second vehicle while an active measured reservation or an unmeasured legacy
+// order remains linked to the original physical vehicle.
+const s = await dispatchFixture('poolsw');
+try {
+  await s.setupCoverage();
+  const firstDriver = await addDriver(s, { latitude: 31.9005, longitude: 35.195 });
+  const otherVehicle = await s.post('/vehicles', { ...s.vehicleBody, class: 'car', seats: 4, plate: `SYN-ALT-${firstDriver.driver.user.id}` });
+  const secondDriver = await s.account('driver');
+  await s.verify(secondDriver, firstDriver.vehicle.id);
+  const deviceId = randomUUID();
+  const online = await s.call('/driver/presence/online', { token: secondDriver.token, body: { commandId: randomUUID(), deviceId, consentVersion: 1 } });
+  await s.call('/driver/presence/location', { token: secondDriver.token, body: { deviceId, sessionId: online.sessionId, seq: 1, ageMs: 0, latitude: 31.91, longitude: 35.2, accuracy: 20 } });
+
+  const first = await bookRide(s, { shared: true, option: '1' });
+  await assessFor(s, first, firstDriver.vehicle, 1);
+  await s.call(`/orders/${first.id}/dispatch/retry`, { token: s.customer.token, body: {} });
+  await acceptOffer(s, first.id, firstDriver.driver, await myOffer(s, first.id, firstDriver.driver));
+  await s.call('/driver/presence/offline', { token: firstDriver.driver.token, body: { commandId: randomUUID(), deviceId: firstDriver.deviceId, sessionId: firstDriver.sessionId } });
+  // Simulate a switched current vehicle link while the active measured reservation remains on vehicle 1.
+  await s.db.run('UPDATE driver_eligibility SET vehicle_id=?,revision=revision+1 WHERE driver_id=?', otherVehicle.id, firstDriver.driver.user.id);
+
+  const rider = await s.account();
+  const second = await bookRide(s, { shared: true, option: '1' }, rider);
+  await assessFor(s, second, firstDriver.vehicle, 1);
+  const blocked = await s.call(`/orders/${second.id}/dispatch/retry`, { token: rider.token, body: {} });
+  assert.equal(blocked.dispatch.offersIssued, 0);
+  await measuredGuard(s, secondDriver, second, 'shared_vehicle_busy');
+  // DB assignment guard also rejects direct co-driver ride assignment on the shared physical vehicle.
+  await assert.rejects(
+    () => s.db.run("UPDATE orders SET driver_id=?,status='assigned' WHERE id=?", secondDriver.user.id, second.id),
+    error => /shared vehicle incompatible commitment/i.test(String(error?.message ?? error)),
+  );
+} finally { await s.close(); }
+
+// An active unmeasured legacy order (no capacity_reservations row) on a driver historically
+// linked to a physical vehicle via driver_vehicles still fails closed on that vehicle.
+const l = await dispatchFixture('poolleg');
+try {
+  await l.setupCoverage();
+  const firstDriver = await addDriver(l, { latitude: 31.9005, longitude: 35.195 });
+  const otherVehicle = await l.post('/vehicles', { ...l.vehicleBody, class: 'car', seats: 4, plate: `SYN-LEG-${firstDriver.driver.user.id}` });
+  const secondDriver = await l.account('driver');
+  await l.verify(secondDriver, firstDriver.vehicle.id);
+  const deviceId = randomUUID();
+  const online = await l.call('/driver/presence/online', { token: secondDriver.token, body: { commandId: randomUUID(), deviceId, consentVersion: 1 } });
+  await l.call('/driver/presence/location', { token: secondDriver.token, body: { deviceId, sessionId: online.sessionId, seq: 1, ageMs: 0, latitude: 31.91, longitude: 35.2, accuracy: 20 } });
+
+  // Switch firstDriver to otherVehicle (retaining driver_vehicles history for vehicle 1)
+  // and place an active unmeasured legacy order on firstDriver with no capacity_reservations row.
+  await l.call('/driver/presence/offline', { token: firstDriver.driver.token, body: { commandId: randomUUID(), deviceId: firstDriver.deviceId, sessionId: firstDriver.sessionId } });
+  await l.db.run('UPDATE driver_eligibility SET vehicle_id=?,enrolled=0,revision=revision+1 WHERE driver_id=?', otherVehicle.id, firstDriver.driver.user.id);
+  const legacyParcel = await l.book();
+  await l.db.run("UPDATE orders SET driver_id=?,status='assigned' WHERE id=?", firstDriver.driver.user.id, legacyParcel.id);
+
+  const rider = await l.account();
+  const shared = await bookRide(l, { shared: true, option: '1' }, rider);
+  await assessFor(l, shared, firstDriver.vehicle, 1);
+  const blocked = await l.call(`/orders/${shared.id}/dispatch/retry`, { token: rider.token, body: {} });
+  assert.equal(blocked.dispatch.offersIssued, 0);
+  await measuredGuard(l, secondDriver, shared, 'legacy_load_inspection_required');
+} finally { await l.close(); }
+
+// A stale open offer whose driver subsequently loses seat capacity is hidden from summary,
+// revoked by the dispatch expiry worker, and immediately advanced to the next eligible driver.
+const r = await dispatchFixture('poolstale');
+try {
+  await r.setupCoverage();
+  const near = await addDriver(r, { latitude: 31.9005, longitude: 35.195 });
+  const far = await addDriver(r, { latitude: 31.92, longitude: 35.21 });
+
+  const firstRide = await bookRide(r, { shared: true, option: '2' });
+  await assessFor(r, firstRide, near.vehicle, 2);
+  await r.approach(firstRide, { vehicleId: far.vehicle.id });
+  const started = await r.call(`/orders/${firstRide.id}/dispatch/retry`, { token: r.customer.token, body: {} });
+  assert.equal(started.dispatch.offersIssued, 1);
+  const nearOffer = await myOffer(r, firstRide.id, near.driver);
+  assert.ok(nearOffer, 'nearest driver receives the initial shared ride offer');
+  assert.equal(await myOffer(r, firstRide.id, far.driver), null);
+
+  // Before near responds, near commits 3 seats on another shared ride (leaving only 1 free seat).
+  const otherRider = await r.account();
+  const blockingRide = await bookRide(r, { shared: true, option: '3' }, otherRider);
+  await assessFor(r, blockingRide, near.vehicle, 3);
+  await measuredGuard(r, near.driver, blockingRide, null);
+  await r.db.run("UPDATE orders SET driver_id=?,status='assigned' WHERE id=?", near.driver.user.id, blockingRide.id);
+
+  // Summary immediately hides the now-incompatible offer; worker revokes it and advances to far.
+  assert.equal(await myOffer(r, firstRide.id, near.driver), null, 'incompatible open offer is hidden from summary');
+  assert.equal(await new DurableWorker(r.db).processDispatchExpiries(), 1, 'expiry worker revokes incompatible offer and advances round');
+  const revoked = await r.db.one('SELECT state FROM dispatch_offers WHERE id=?::uuid', nearOffer.id);
+  assert.equal(revoked.state, 'revoked');
+  const farOffer = await myOffer(r, firstRide.id, far.driver);
+  assert.ok(farOffer && farOffer.id !== nearOffer.id, 'round advances immediately to the next eligible driver');
+  await acceptOffer(r, firstRide.id, far.driver, farOffer);
+} finally { await r.close(); }
+
+console.log('PostgreSQL pooling parity: shared seats, parcel pooling, exclusive rides, switched-vehicle/legacy guards, and stale-offer advancement passed');
