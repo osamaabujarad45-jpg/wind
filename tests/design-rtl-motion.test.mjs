@@ -271,4 +271,10 @@ assert.ok(kitSource.includes('export function SafetyRow(') && kitSource.includes
 const parcelViewsSource = fs.readFileSync(path.join(srcDir, 'parcel-pricing-views.tsx'), 'utf8');
 assert.ok(parcelViewsSource.includes('export function ParcelPriceSection') && parcelViewsSource.includes('export function ParcelPinNeededCard') && parcelViewsSource.includes('export function ParcelPinOverlay') && parcelViewsSource.includes('export function RouteUnavailableCard'), 'parcel-pricing-views exports B-ParcelPrice, B-PinNeeded, pin overlay and B-Unavailable');
 assert.ok(bookSource.includes('<ParcelPriceSection') && bookSource.includes('<ParcelPinNeededCard') && bookSource.includes('<RouteUnavailableCard'), 'book.tsx wires all three parcel cash-pricing views');
+// Cash pricing Group 2: O-Offers, D-OfferRange, O-PriceChanged wired in order/[id].tsx and driver/index.tsx.
+const offerViewsSource = fs.readFileSync(path.join(srcDir, 'offer-pricing-views.tsx'), 'utf8');
+const orderScreenSource = fs.readFileSync(path.join(srcDir, 'app/order/[id].tsx'), 'utf8');
+assert.ok(offerViewsSource.includes('export function CustomerOffersPanel') && offerViewsSource.includes('export function ReassignedHigherOfferCard') && offerViewsSource.includes('export function CaptainOfferBreakdown'), 'offer-pricing-views exports O-Offers, O-PriceChanged, and D-OfferRange breakdown');
+assert.ok(orderScreenSource.includes('<CustomerOffersPanel') && orderScreenSource.includes('<ReassignedHigherOfferCard') && orderScreenSource.includes('expectedPrice: offer.price'), 'order/[id].tsx wires O-Offers, O-PriceChanged, and exact-amount offer consent');
+assert.ok(driverIndexSource.includes('<CaptainOfferBreakdown') && driverIndexSource.includes('offerRangeChips(lo, hi, priceForm.recommended)'), 'driver/index.tsx wires D-OfferRange chips, live breakdown, and withdraw');
 console.log('design rtl and motion ok');

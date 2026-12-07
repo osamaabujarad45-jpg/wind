@@ -15,6 +15,7 @@ import { acceptPosition, useDriverWork } from '../../driver-work';
 import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
+import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
@@ -160,6 +161,13 @@ function OrderDetail({ me }: { me: Me | null }) {
     if (next === 'assigned') localAlert(c.alertAssignedTitle, order!.driverName ? fill(c.alertAssignedBody, { name: order!.driverName }) : c.alertAssignedTitle, `/order/${order!.id}`);
     else if (next === 'at_pickup') localAlert(order!.service === 'ride' ? c.alertArrivedRide : c.alertArrivedTitle, c.alertArrivedBody, `/order/${order!.id}`);
   });
+
+  const hasCustomerOffers = !!customerView && order?.status === 'searching' && !order.dispatch && !!order.offers?.length;
+  useEffect(() => {
+    if (!hasCustomerOffers) return;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [hasCustomerOffers]);
 
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!order || !me) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen></View>;
@@ -415,23 +423,24 @@ function OrderDetail({ me }: { me: Me | null }) {
     onPress={() => act('accept', `/jobs/${order.id}/accept`)} />
   </View> : null;
   const dockAccept = !shortUpright;
-  // P-Searching (G2): offers sit at peek, cheapest first, and the first Accept is the primary; the sheet no longer opens itself.
+  // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
   const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
-  const offerList = isCustomer && order.status === 'searching' && !order.dispatch && order.offers?.map((offer, i) => <Row key={offer.driverId} gap={10} style={styles.divider}>
-    <Avatar name={offer.name} />
-    <View style={{ flex: 1 }}>
-      <Txt variant="title">{isolate(offer.name)}</Txt>
-      <Txt variant="caption">{[offer.vehicle && c[offer.vehicle], offer.rating == null ? c.newDriver : `★ ${offer.rating}`,
-        offer.priceRating != null && fill(c.priceStars, { r: offer.priceRating }), !!offer.trips && fill(c.tripsCount, { n: offer.trips })].filter(Boolean).join(' · ')}</Txt>
-    </View>
-    <View style={{ alignItems: 'center', gap: 4 }}>
-      <Txt variant="h2">{money(offer.price)}</Txt>
-      <Button title={c.acceptOffer} size="sm" variant={i === 0 ? 'primary' : 'outline'} loading={busy === `offer${offer.driverId}`} disabled={!!busy} reason={c.wait_busy}
-        onPress={() => act(`offer${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/accept`, {})} />
-    </View>
-  </Row>);
+  const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
+    ? sortOffersByCash(order.offers, order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
+    : null;
+  const acceptCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
+    act(`offer${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/accept`, { expectedPrice: offer.price });
+  const declineCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
+    act(`decline${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/decline`, {});
+  const offerList = isCustomer && order.status === 'searching' && !order.dispatch && order.offers?.length
+    ? reassignedHigherOffer
+      ? <ReassignedHigherOfferCard order={order} offer={reassignedHigherOffer} now={now} busy={busy}
+        onAccept={acceptCustomerOffer} onKeepLooking={declineCustomerOffer}
+        onCancel={() => confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />
+      : <CustomerOffersPanel order={order} now={now} busy={busy} onAccept={acceptCustomerOffer} />
+    : null;
   const offerRows = offersAtPeek && <View>
-    <Txt variant="title" header>{c.driverOffers}</Txt>
+    {!reassignedHigherOffer && <Txt variant="title" header>{c.driverOffers}</Txt>}
     {offerList}
   </View>;
   const active = activeStatuses.includes(order.status);
@@ -888,8 +897,8 @@ function OrderDetail({ me }: { me: Me | null }) {
           onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`)
             : parcelFarKm !== null ? confirm(farFill(c.parcelPickupFarConfirm, c.parcelPickupFarCityConfirm), () => act('advance', `/orders/${order.id}/advance`, { code }), c.continue, c.no)
             : act('advance', `/orders/${order.id}/advance`, { code })} />}
-      </View></BoundedFooter> : isCustomer && finding && order.service !== 'shop' ? <BoundedFooter>
-        <Button title={c.cancelOrder} variant="outline" icon="close-circle-outline" loading={busy === 'cancel'}
+      </View></BoundedFooter> : isCustomer && finding && order.service !== 'shop' && !reassignedHigherOffer ? <BoundedFooter>
+        <Button title={offersAtPeek ? c.offerCancelFree : c.cancelOrder} variant={offersAtPeek ? 'ghost' : 'outline'} icon="close-circle-outline" loading={busy === 'cancel'}
           onPress={() => confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />
       </BoundedFooter> : undefined}>
       {body}

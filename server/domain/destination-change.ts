@@ -181,7 +181,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
         await db.run(`UPDATE orders SET dropoff_city = ?, dropoff_lat = ?, dropoff_lng = ?, dropoff_note = ?, price = ?, discount = ?,
           commission = ?, recommended_price = ?, route_km = ?, updated_at = ? WHERE id = ?`,
         p.dropoff_city, p.dropoff_lat, p.dropoff_lng, p.dropoff_note, p.price, p.discount, p.commission,
-        r.service === 'parcel' ? null : p.price, p.route_km, now, id); // a parcel fare is flat: no suggestion, so no driver offers on release
+        r.recommended_price != null ? p.price : null, p.route_km, now, id); // preserve offer-enabled vs fixed-price orders
         const updated = await db.one('SELECT * FROM orders WHERE id=?', id);
         // r is the row before the update. A malformed legacy fare (discount above price) gets no typed fare record,
         // but the accept still applies; a decline never reads fare amounts at all.

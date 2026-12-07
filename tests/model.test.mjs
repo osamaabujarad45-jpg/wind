@@ -200,7 +200,12 @@ assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');
 
 // Wind 4 quick counter-price presets and bounds stay finite, integer, unique, inside offerRange() (80–125%), and below any cash ceiling minus open goods COD.
 {
-  const { counterOfferBounds, counterPresets, offerRange, overCashCeiling, sharedRideAllowed } = await import('../src/model.ts');
+  const { captainEarningsBreakdown, counterOfferBounds, counterPresets, offerCustomerCash, offerRange, offerRangeChips, overCashCeiling, sharedRideAllowed } = await import('../src/model.ts');
+  assert.equal(offerCustomerCash(18, 2), 16, 'O-Offers: ₪18 offer with ₪2 promo -> ₪16 cash');
+  assert.equal(offerCustomerCash(10, 50), 1, 'O-Offers: promo never drops cash below ₪1');
+  assert.deepEqual(captainEarningsBreakdown(18, 0.15), { price: 18, fee: 2.7, earn: 15.3 }, 'D-OfferRange: ₪18 at 15% -> ₪2.70 fee, ₪15.30 earn');
+  assert.deepEqual(offerRangeChips(16, 25, 20), [16, 18, 20, 22, 25], 'D-OfferRange: ₪20 parcel chips match 16/18/20/22/25');
+  assert.deepEqual(offerRangeChips(8, 11, 9), [8, 9, 10, 11], 'D-OfferRange: narrow range lists every whole shekel');
   assert.equal(sharedRideAllowed('tulkarm', 'nablus'), true);
   assert.equal(sharedRideAllowed('nablus', 'tulkarm'), true);
   assert.equal(sharedRideAllowed('ramallah', 'nablus'), false);

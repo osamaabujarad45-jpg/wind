@@ -38,14 +38,21 @@ try {
   assert.equal(order.discount, Math.min(55, rec.price - 1));
   const cheap = offerRange(rec.price)[0]; // the cheapest offer the band allows: its fare-1 cap bites
   await call(`/jobs/${order.id}/offer`, { token: driver.token, body: { price: cheap } });
-  order = await call(`/orders/${order.id}/offers/${driver.user.id}/accept`, { token: customer.token, body: {} });
+  order = await call(`/orders/${order.id}/offers/${driver.user.id}/accept`, { token: customer.token, body: { expectedPrice: cheap } });
   assert.equal(order.price, cheap);
   assert.equal(order.discount, cheap - 1, 'the cheaper fare caps the discount');
   await call(`/orders/${order.id}/release`, { token: driver.token, body: {} });
   order = await call(`/orders/${order.id}`, { token: customer.token });
   assert.equal(order.status, 'searching');
-  assert.equal(order.price, rec.price, 'release restores the recommended fare');
-  assert.equal(order.discount, Math.min(55, rec.price - 1), 'release restores the discount the restored fare carries');
+  assert.equal(order.price, cheap, 'release never silently raises the agreed fare above what the customer accepted');
+  assert.equal(order.discount, cheap - 1, 'discount stays bounded by the kept agreed fare');
+  // When a second captain offers the recommended price and the customer explicitly agrees, full promo room returns.
+  const driver2 = await call('/auth/register', { body: { phone: '0599300004', name: 'Rami', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call(`/admin/users/${driver2.user.id}/approve`, { token: admin.token, body: {} });
+  await call(`/jobs/${order.id}/offer`, { token: driver2.token, body: { price: rec.price } });
+  order = await call(`/orders/${order.id}/offers/${driver2.user.id}/accept`, { token: customer.token, body: { expectedPrice: rec.price } });
+  assert.equal(order.price, rec.price);
+  assert.equal(order.discount, Math.min(55, rec.price - 1), 'explicitly accepting a higher offer restores full promo discount room');
 
   // Phones are visible to the parties during the trip and gone 24h after it ends.
   const parcel = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
