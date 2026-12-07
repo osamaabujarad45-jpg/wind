@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { optionsFor, rideSeatDemand, rideVehiclesFor } from '../../src/model.ts';
+import { optionsFor, poolable, rideSeatDemand, rideVehiclesFor, seatsFor, type Service } from '../../src/model.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { Eligibility, approachMaxAgeMs, dispatchEnabled, eligibilityDefaults } from './eligibility.ts';
 import { enqueuePush } from './events.ts';
@@ -25,6 +25,22 @@ const rideClassesByParty = JSON.stringify(Object.fromEntries(rideOptions.map(opt
 const bookedSeatsByOption = JSON.stringify(Object.fromEntries(rideOptions.map(option => [option, rideSeatDemand(option)])));
 const sameOrderSnapshot = (order: Row, offer: Row) => Number(order.version) === Number(offer.order_revision)
   && Number(order.assignment_epoch) === Number(offer.assignment_epoch);
+type ActiveVehicleLoad = { driver_id: number; service: string; shared?: boolean | number | null; option?: string | null; reserved_seats?: number | null; reserved_vehicle_id?: number | null };
+const isPoolableLoad = (load: ActiveVehicleLoad) => poolable({ service: load.service as Service, shared: load.shared });
+const loadSeatDemand = (load: ActiveVehicleLoad) => load.service === 'ride'
+  ? rideSeatDemand(load.option, Number(load.reserved_seats ?? 0))
+  : Number(load.reserved_seats ?? 0);
+const activeVehicleScope = (driverExpr: string, vehicleExpr: string) => `(
+  o.driver_id=${driverExpr}
+  OR EXISTS(SELECT 1 FROM capacity_reservations cr WHERE cr.order_id=o.id AND cr.driver_id=o.driver_id AND cr.vehicle_id=${vehicleExpr})
+  OR (
+    NOT EXISTS(SELECT 1 FROM capacity_reservations cr WHERE cr.order_id=o.id AND cr.driver_id=o.driver_id)
+    AND (
+      EXISTS(SELECT 1 FROM driver_eligibility sel WHERE sel.driver_id=o.driver_id AND sel.vehicle_id=${vehicleExpr})
+      OR EXISTS(SELECT 1 FROM driver_vehicles dv WHERE dv.driver_id=o.driver_id AND dv.vehicle_id=${vehicleExpr})
+    )
+  )
+)`;
 
 /** Pure rank: rating is never an input (WP10 binding formula). */
 export const idleCreditSeconds = (idleSeconds: number) => Math.min(eligibilityDefaults.rankIdleCreditMaxSeconds, Math.floor(Math.max(0, idleSeconds) / eligibilityDefaults.rankIdleDivisor));
@@ -96,15 +112,22 @@ export class Dispatch {
       offersIssued: Number(round.offers_issued), deadlineAt: Number(round.deadline_at), startedAt: Number(round.started_at) };
     if (viewerDriverId) {
       const offer = await this.db.one(`SELECT o.*, s.auth_session_hash, u.vehicle AS driver_vehicle, v.class AS vehicle_class, v.seats AS approved_seats,
-        d.vehicle_id AS selected_vehicle_id, ride.option AS ride_option, q.seats AS assessed_seats FROM dispatch_offers o
+        d.vehicle_id AS selected_vehicle_id, ride.option AS ride_option, ride.shared AS ride_shared, q.seats AS assessed_seats FROM dispatch_offers o
         JOIN orders ride ON ride.id=o.order_id JOIN users u ON u.id=o.driver_id JOIN vehicles v ON v.id=o.vehicle_id
         LEFT JOIN driver_eligibility d ON d.driver_id=o.driver_id
         LEFT JOIN order_requirements q ON q.order_id=o.order_id
         LEFT JOIN driver_presence_sessions s ON s.id=o.presence_session_id AND s.driver_id=o.driver_id
         WHERE o.order_id=? AND o.driver_id=? AND o.state='open' AND o.order_revision=ride.version AND o.assignment_epoch=ride.assignment_epoch
         ORDER BY o.issued_at DESC LIMIT 1`, orderId, viewerDriverId);
-      result.myOffer = offer && offer.selected_vehicle_id === offer.vehicle_id
-        && rideFits(offer.driver_vehicle, offer.vehicle_class, offer.approved_seats, offer.ride_option, offer.assessed_seats) ? { id: offer.id, offerId: offer.id, expiresAt: Number(offer.expires_at), issuedAt: Number(offer.issued_at),
+      const compatible = !!offer && offer.selected_vehicle_id === offer.vehicle_id
+        && rideFits(offer.driver_vehicle, offer.vehicle_class, offer.approved_seats, offer.ride_option, offer.assessed_seats)
+        && await this.offerVehicleCompatible(
+          { id: offer.vehicle_id, class: offer.vehicle_class, seats: offer.approved_seats },
+          viewerDriverId,
+          { id: orderId, service: 'ride', shared: offer.ride_shared, option: offer.ride_option },
+          { seats: offer.assessed_seats },
+        );
+      result.myOffer = compatible ? { id: offer.id, offerId: offer.id, expiresAt: Number(offer.expires_at), issuedAt: Number(offer.issued_at),
         leaseNonce: offer.auth_session_hash ? leaseNonceFor(offer.id, offer.auth_session_hash) : null,
         pickupEtaSeconds: Number(offer.pickup_eta_seconds), idleSeconds: Number(offer.idle_seconds),
         idleCreditSeconds: Number(offer.idle_credit_seconds), rankScore: Number(offer.rank_score), etaEstimated: !!offer.eta_estimated } : null;
@@ -129,12 +152,45 @@ export class Dispatch {
     return this.startRoundLocked(order, now);
   }
 
+  private async verifyVehiclePooling(vehicle: Row, driverId: number, order: Row, req: Row | undefined) {
+    const loads = await this.db.all(`SELECT o.driver_id,o.service,o.shared,o.option,r.seats reserved_seats,r.vehicle_id reserved_vehicle_id
+      FROM orders o
+      LEFT JOIN capacity_reservations r ON r.order_id=o.id AND r.driver_id=o.driver_id
+      WHERE o.status IN ${activeStatuses} AND o.id<>? AND ${activeVehicleScope('?', '?')}`,
+      order.id, driverId, vehicle.id, vehicle.id, vehicle.id) as ActiveVehicleLoad[];
+    if (order.service !== 'ride' || !Number(order.shared)) {
+      if (loads.some(load => Number(load.driver_id) === driverId)) this.fail(409, 'vehicle_busy');
+      if (loads.length) this.fail(409, 'shared_vehicle_busy');
+      return;
+    }
+    if (loads.some(load => Number(load.driver_id) !== driverId)) this.fail(409, 'shared_vehicle_busy');
+    if (loads.some(load => !isPoolableLoad(load) || Number(load.reserved_vehicle_id) !== Number(vehicle.id))) this.fail(409, 'vehicle_busy');
+    const incomingSeats = rideSeatDemand(order.option, Number(req?.seats ?? 0));
+    const usedSeats = loads.reduce((sum, load) => sum + loadSeatDemand(load), 0);
+    if (usedSeats + incomingSeats > Math.min(Number(vehicle.seats), seatsFor(vehicle.class))) this.fail(409, 'seats_unavailable');
+  }
+
+  private async offerVehicleCompatible(vehicle: Row, driverId: number, order: Row | undefined, req: Row | undefined): Promise<boolean> {
+    if (!order || !vehicle) return false;
+    try {
+      await this.verifyVehiclePooling(vehicle, driverId, order, req);
+      return true;
+    } catch (error) {
+      if (this.isConflict(error)) return false;
+      throw error;
+    }
+  }
+
   private async candidates(order: Row, req: Row, roundId: string, now: number): Promise<Row[]> {
     if (order.pickup_lng == null || order.pickup_lat == null) return [];
     const fresh = now - eligibilityDefaults.matchingFixMaxAgeSeconds * 1000;
     const seats = rideSeatDemand(order.option, Number(req.seats));
     const classes = rideVehiclesFor(order.option, seats);
     if (!classes.length) return [];
+    const poolingConflict = Number(order.shared)
+      ? `(o.driver_id<>u.id OR o.service NOT IN ('parcel','ride') OR (o.service='ride' AND COALESCE(o.shared,0)=0)
+          OR NOT EXISTS(SELECT 1 FROM capacity_reservations cr WHERE cr.order_id=o.id AND cr.driver_id=o.driver_id AND cr.vehicle_id=v.id))`
+      : 'TRUE';
     const equipment = typeof req.equipment === 'string' ? req.equipment : JSON.stringify(req.equipment ?? []);
     const check = (kind: string, vehicle: boolean) => `COALESCE((SELECT c.outcome='approved' AND c.valid_from<=${now} AND c.expires_at>${now}${vehicle ? ' AND c.vehicle_revision=v.revision' : ''}
       FROM verification_checks c WHERE ${vehicle ? 'c.vehicle_id=v.id' : 'c.driver_id=u.id'} AND c.kind='${kind}' AND c.permit_key='' ORDER BY c.id DESC LIMIT 1),false)`;
@@ -151,16 +207,18 @@ export class Dispatch {
       WHERE s.state='online' AND s.lease_until>?
         AND ${check('driver_license', false)} AND ${check('vehicle_registration', true)} AND ${check('vehicle_inspection', true)}
         AND u.vehicle IN (${classes.map(() => '?').join(',')}) AND ? <= v.seats AND v.equipment @> ?::jsonb
-        AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id=u.id AND o.status IN ${activeStatuses})
-        AND NOT EXISTS(SELECT 1 FROM orders o JOIN driver_vehicles dv ON dv.driver_id=o.driver_id
-          JOIN driver_eligibility selected ON selected.driver_id=dv.driver_id AND selected.vehicle_id=dv.vehicle_id
-          WHERE dv.vehicle_id=v.id AND o.status IN ${activeStatuses})
+        AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.id<>? AND o.status IN ${activeStatuses} AND ${activeVehicleScope('u.id', 'v.id')} AND ${poolingConflict})
+        AND COALESCE((SELECT SUM(CASE WHEN o.service='ride'
+          THEN GREATEST(COALESCE(r.seats,0),COALESCE((?::jsonb ->> o.option)::int,1)) ELSE COALESCE(r.seats,0) END)
+          FROM orders o
+          LEFT JOIN capacity_reservations r ON r.order_id=o.id AND r.vehicle_id=v.id AND r.driver_id=o.driver_id
+          WHERE o.driver_id=u.id AND o.id<>? AND o.status IN ${activeStatuses}),0)+? <= LEAST(v.seats,CASE u.vehicle WHEN 'car' THEN 4 WHEN 'motorcycle' THEN 1 ELSE 0 END)
         AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id=? AND r.driver_id=u.id)
         AND NOT EXISTS(SELECT 1 FROM dispatch_offers prior WHERE prior.round_id=?::uuid AND prior.driver_id=u.id)
         AND NOT EXISTS(SELECT 1 FROM dispatch_offers other_open WHERE other_open.driver_id=u.id AND other_open.state='open')
       ORDER BY l.position <-> ST_SetSRID(ST_MakePoint(?,?),4326), u.id
       LIMIT ${DISPATCH_SHORTLIST_LIMIT}`,
-      now, now, fresh, now, ...classes, seats, equipment, order.id, roundId, order.pickup_lng, order.pickup_lat);
+      now, now, fresh, now, ...classes, seats, equipment, order.id, bookedSeatsByOption, order.id, seats, order.id, roundId, order.pickup_lng, order.pickup_lat);
   }
 
   private async deferIfBusy<T>(work: () => Promise<T>): Promise<T | undefined> {
@@ -217,18 +275,29 @@ export class Dispatch {
         const session = await this.db.one('SELECT * FROM driver_presence_sessions WHERE driver_id=? FOR UPDATE NOWAIT', candidate.driverId);
         if (!session || session.id !== candidate.session_id || session.state !== 'online' || Number(session.lease_until) <= Date.now()
           || session.driver_revision !== d.revision || session.vehicle_revision !== v.revision || session.policy_revision !== policy.revision) continue;
-        if (await this.db.one(`SELECT 1 FROM orders WHERE driver_id=? AND status IN ${activeStatuses} LIMIT 1`, candidate.driverId)) continue;
+        try { await this.verifyVehiclePooling(v, candidate.driverId, order, req); }
+        catch (error) { if (this.isConflict(error)) continue; throw error; }
         if (await this.db.one("SELECT 1 FROM dispatch_offers WHERE driver_id=? AND state='open'", candidate.driverId)) continue;
         const leg = await this.db.one('SELECT * FROM order_approaches WHERE order_id=? AND vehicle_id=? ORDER BY id DESC LIMIT 1', order.id, v.id);
         if (!leg || leg.vehicle_revision !== v.revision || leg.requirements_revision !== req.revision || leg.run_revision !== run.revision
            || Number(leg.to_lng) !== Number(order.pickup_lng) || Number(leg.to_lat) !== Number(order.pickup_lat)) continue;
-        const through = Math.max(now, Date.now()) + candidate.pickupEtaSeconds * 1000 + (Number(req.route_seconds) + 2 * Number(req.service_seconds)) * 1000;
+        const activeLoads = await this.db.all(`SELECT r.* FROM capacity_reservations r JOIN orders o ON o.id=r.order_id
+          WHERE r.vehicle_id=? AND o.status IN ${activeStatuses} AND o.driver_id=r.driver_id AND o.id<>?`, v.id, order.id) as Row[];
+        const issuedCheck = Math.max(now, Date.now());
+        if (activeLoads.some(load => Number(load.planned_end) <= issuedCheck)) continue;
+        const lastLoad = [...activeLoads].sort((a, b) => Number(b.planned_end) - Number(a.planned_end) || Number(b.order_id) - Number(a.order_id))[0];
+        if (lastLoad) {
+          const end = await this.db.one('SELECT dropoff_lng,dropoff_lat FROM orders WHERE id=?', lastLoad.order_id);
+          if (!end || Number(leg.from_lng) !== Number(end.dropoff_lng) || Number(leg.from_lat) !== Number(end.dropoff_lat)) continue;
+        }
+        const startAt = Math.max(issuedCheck, ...activeLoads.map(load => Number(load.planned_end)));
+        const through = startAt + Math.max(candidate.pickupEtaSeconds, Number(leg.seconds)) * 1000 + (Number(req.route_seconds) + 2 * Number(req.service_seconds)) * 1000;
         await this.eligibility.coverage(order, req, v, candidate.driverId, through);
         const issued = Math.max(now, Date.now());
         // Validate the sampled fix that supplied the ETA, even if a newer fix arrived during routing.
         if (Number(session.lease_until) <= issued || Number(candidate.fix_effective_at) < issued - eligibilityDefaults.matchingFixMaxAgeSeconds * 1000
           || Number(leg.observed_at) > issued || Number(leg.observed_at) < issued - approachMaxAgeMs
-          || Number(leg.valid_until) <= issued || Number(leg.valid_until) < issued + Number(leg.seconds) * 1000) continue;
+          || Number(leg.valid_until) <= issued || Number(leg.valid_until) < Math.max(issued, startAt) + Number(leg.seconds) * 1000) continue;
         const expires = issued + Number(candidate.ride_offer_seconds) * 1000;
         if (expires > deadline) { blockedByDeadline = true; continue; }
         const offerId = randomUUID();
@@ -284,7 +353,13 @@ export class Dispatch {
         LEFT JOIN driver_eligibility d ON d.driver_id=o.driver_id LEFT JOIN order_requirements q ON q.order_id=o.order_id
         WHERE o.round_id=?::uuid AND o.state='open' LIMIT 1`, open.id);
       if (offer && sameOrderSnapshot(order, offer) && offer.selected_vehicle_id === offer.vehicle_id
-        && rideFits(offer.driver_vehicle, offer.vehicle_class, offer.approved_seats, order.option, offer.assessed_seats)) return { round: open, offer };
+        && rideFits(offer.driver_vehicle, offer.vehicle_class, offer.approved_seats, order.option, offer.assessed_seats)
+        && await this.offerVehicleCompatible(
+          { id: offer.vehicle_id, class: offer.vehicle_class, seats: offer.approved_seats },
+          Number(offer.driver_id),
+          order,
+          { seats: offer.assessed_seats },
+        )) return { round: open, offer };
       if (!offer) await this.issueNext(open.id, now);
       else if (!await this.retireOffer(offer.id, now)) return { round: open, offer };
       return { round: await this.db.one('SELECT * FROM dispatch_rounds WHERE id=?::uuid', open.id),
@@ -358,10 +433,7 @@ export class Dispatch {
       || Number(presence.driver_revision) !== Number(d.revision) || Number(presence.vehicle_revision) !== Number(v.revision)
       || Number(presence.policy_revision) !== Number(policy.revision)) this.fail(409, 'eligibility_changed');
     if (!rideFits(driver.vehicle, v.class, v.seats, order.option, req.seats)) this.fail(409, 'wrong_vehicle');
-    if (await this.db.one(`SELECT 1 FROM orders WHERE driver_id=? AND status IN ${activeStatuses} LIMIT 1`, input.driverId)) this.fail(409, 'vehicle_busy');
-    if (await this.db.one(`SELECT 1 FROM orders o JOIN driver_vehicles dv ON dv.driver_id=o.driver_id
-        JOIN driver_eligibility selected ON selected.driver_id=dv.driver_id AND selected.vehicle_id=dv.vehicle_id
-        WHERE dv.vehicle_id=? AND o.status IN ${activeStatuses} LIMIT 1`, offer!.vehicle_id)) this.fail(409, 'shared_vehicle_busy');
+    await this.verifyVehiclePooling(v, input.driverId, order, req);
     if (await this.db.one('SELECT 1 FROM order_releases WHERE order_id=? AND driver_id=?', input.orderId, input.driverId)) this.fail(404, 'not_found');
     await guardRider(input.orderId);
     await this.eligibility.guard(input.driverId, input.orderId, 'accept', input.capacityProtocol, undefined, input.expectedRequirementsRevision);
@@ -400,10 +472,11 @@ export class Dispatch {
       const policy = await this.eligibility.lockPolicy('share', { nowait: true });
       const driver = await this.db.one('SELECT vehicle FROM users WHERE id=? FOR UPDATE NOWAIT', offerPeek.driver_id);
       const selected = await this.db.one('SELECT vehicle_id FROM driver_eligibility WHERE driver_id=? FOR UPDATE NOWAIT', offerPeek.driver_id);
-      const vehicle = await this.db.one('SELECT class, seats FROM vehicles WHERE id=? FOR UPDATE NOWAIT', offerPeek.vehicle_id);
+      const vehicle = await this.db.one('SELECT id, class, seats FROM vehicles WHERE id=? FOR UPDATE NOWAIT', offerPeek.vehicle_id);
       const req = await this.db.one('SELECT seats FROM order_requirements WHERE order_id=?', peek.order_id);
       const incompatible = selected?.vehicle_id !== offerPeek.vehicle_id
-        || (!!order && !rideFits(driver?.vehicle, vehicle?.class, vehicle?.seats, order.option, req?.seats));
+        || (!!order && !rideFits(driver?.vehicle, vehicle?.class, vehicle?.seats, order.option, req?.seats))
+        || (!!order && !!vehicle && !(await this.offerVehicleCompatible(vehicle, Number(offerPeek.driver_id), order, req)));
       const stale = !order || order.status !== 'searching' || !sameOrderSnapshot(order, offerPeek);
       if (!incompatible && !stale && Number(offerPeek.expires_at) > now) return false;
       await this.db.one('SELECT vehicle_id FROM vehicle_runs WHERE vehicle_id=? FOR UPDATE NOWAIT', offerPeek.vehicle_id);
@@ -428,8 +501,32 @@ export class Dispatch {
       CROSS JOIN LATERAL (SELECT GREATEST(COALESCE((?::jsonb ->> ride.option)::int,1), COALESCE(q.seats,0)) AS seats) demand
       WHERE o.state='open' AND (o.expires_at<=? OR d.vehicle_id IS DISTINCT FROM o.vehicle_id OR v.seats<demand.seats OR u.vehicle IS DISTINCT FROM v.class
         OR NOT jsonb_exists(COALESCE(?::jsonb -> demand.seats::text, '[]'::jsonb), v.class)
-        OR o.order_revision<>ride.version OR o.assignment_epoch<>ride.assignment_epoch)
-      ORDER BY o.expires_at,o.id LIMIT ?`, bookedSeatsByOption, now, rideClassesByParty, limit);
+        OR o.order_revision<>ride.version OR o.assignment_epoch<>ride.assignment_epoch
+        OR EXISTS(SELECT 1 FROM orders active_o WHERE active_o.id<>ride.id AND active_o.status IN ${activeStatuses}
+          AND (
+            active_o.driver_id=o.driver_id
+            OR EXISTS(SELECT 1 FROM capacity_reservations cr WHERE cr.order_id=active_o.id AND cr.driver_id=active_o.driver_id AND cr.vehicle_id=v.id)
+            OR (
+              NOT EXISTS(SELECT 1 FROM capacity_reservations cr WHERE cr.order_id=active_o.id AND cr.driver_id=active_o.driver_id)
+              AND (
+                EXISTS(SELECT 1 FROM driver_eligibility sel WHERE sel.driver_id=active_o.driver_id AND sel.vehicle_id=v.id)
+                OR EXISTS(SELECT 1 FROM driver_vehicles dv WHERE dv.driver_id=active_o.driver_id AND dv.vehicle_id=v.id)
+              )
+            )
+          )
+          AND (
+            COALESCE(ride.shared,0)=0
+            OR active_o.driver_id<>o.driver_id
+            OR active_o.service NOT IN ('parcel','ride')
+            OR (active_o.service='ride' AND COALESCE(active_o.shared,0)=0)
+            OR NOT EXISTS(SELECT 1 FROM capacity_reservations cr WHERE cr.order_id=active_o.id AND cr.driver_id=active_o.driver_id AND cr.vehicle_id=v.id)
+          ))
+        OR COALESCE((SELECT SUM(CASE WHEN active_o.service='ride'
+          THEN GREATEST(COALESCE(r.seats,0),COALESCE((?::jsonb ->> active_o.option)::int,1)) ELSE COALESCE(r.seats,0) END)
+          FROM orders active_o
+          LEFT JOIN capacity_reservations r ON r.order_id=active_o.id AND r.vehicle_id=v.id AND r.driver_id=active_o.driver_id
+          WHERE active_o.driver_id=o.driver_id AND active_o.id<>ride.id AND active_o.status IN ${activeStatuses}),0)+demand.seats > LEAST(v.seats,CASE v.class WHEN 'car' THEN 4 WHEN 'motorcycle' THEN 1 ELSE 0 END))
+      ORDER BY o.expires_at,o.id LIMIT ?`, bookedSeatsByOption, now, rideClassesByParty, bookedSeatsByOption, limit);
     for (const offer of offers) {
       const changed = await this.db.atomic({ purpose: 'dispatch_offer_expiry' }, () => this.retireOffer(offer.id, now));
       if (changed) processed++;
