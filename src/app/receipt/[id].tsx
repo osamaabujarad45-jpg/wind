@@ -2,14 +2,15 @@
 import { useState } from 'react';
 import { Platform, Share, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
-import { useApi } from '../../api';
+import { api, useApi } from '../../api';
 import { city, commissionOn, isolate, ltr, orderCode, type Order } from '../../model';
 import { statusText, useFormat } from '../../parts';
 import { fareLines, paymentLine, receiptTotal } from '../../receipt-payment';
 import { receiptActions } from '../../receipt-actions';
+import { ReceiptCashHeader, ReceiptRatingCard, ReceiptTipNote } from '../../ride-pricing-views';
 import { qtyLabel, reorderShop } from '../../shop-ui';
 import { useSession } from '../../session';
-import { Appear, Badge, Button, ErrorText, fill, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
+import { Appear, Badge, Button, ErrorText, fill, haptic, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 
 export default function Receipt() {
@@ -24,6 +25,8 @@ export default function Receipt() {
   const { data: order, error, reload } = useApi<Order>(`/orders/${id}`);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [ratingBusy, setRatingBusy] = useState(false);
+  const [ratingError, setRatingError] = useState('');
 
   if (!order || !me) return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen>;
 
@@ -52,12 +55,30 @@ export default function Receipt() {
       [c.shopGoods, money(order.shop.goodsAgorot / 100)] as [string, string],
       [c.shopDeliveryFeeLine, money(order.shop.deliveryFeeAgorot / 100)] as [string, string],
       ...(order.shop.serviceFeeAgorot > 0 ? [[c.shopServiceFee, money(order.shop.serviceFeeAgorot / 100)] as [string, string]] : []),
-    ] : fareLines(c, order, money)),
+    ] : [
+      ...fareLines(c, order, money),
+      ...(order.discount <= 0 ? [[c.receiptPromo, '—'] as [string, string]] : []),
+    ]),
     [c.payWith, paymentLine(c, role, order.collected, money, fill)],
     [c.proof, order.service === 'ride' ? c.proofRide : c.proofCode],
   ];
 
   const next = receiptActions(order, role);
+  const cashSubtitle = role === 'customer' && order.driverName
+    ? fill(c.receiptPaidCashTo, { name: isolate(order.driverName) })
+    : paymentLine(c, role, order.collected, money, fill);
+  async function submitRating(stars: number) {
+    if (ratingBusy || order?.rating) return;
+    setRatingBusy(true); setRatingError('');
+    try {
+      await api(`/orders/${order!.id}/rate`, { rating: stars });
+      haptic.success();
+      await reload();
+    } catch (e) {
+      haptic.error();
+      setRatingError(err(e));
+    } finally { setRatingBusy(false); }
+  }
   async function orderShopAgain() {
     if (busy) return;
     setBusy(true); setActionError('');
@@ -75,10 +96,11 @@ export default function Receipt() {
     <Header title={c.receipt} back />
     <Appear>
       <View style={styles.paper}>
-        <View style={{ alignItems: 'center', gap: 8, paddingBottom: 16 }}>
+        <View style={{ alignItems: 'center', gap: 8, paddingBottom: 12 }}>
           <Logo size={44} />
           <Txt variant="h2" center>{c.brand}</Txt>
           <View style={{ flexDirection: 'row' /* ltr: one centred badge, direction unused */ }}><Badge label={statusText(c, order)} status={order.status} /></View>
+          <ReceiptCashHeader amount={money(cash)} subtitle={cashSubtitle} />
         </View>
         <View style={styles.tear} />
         {lines.map(([label, value], i) => <Row key={i} gap={stacked ? 2 : 8} style={[styles.line, stacked && styles.lineStacked]}>{/* two items can share a name (Sol R3-L2); the list is static */}
@@ -87,7 +109,7 @@ export default function Receipt() {
         </Row>)}
         <View style={styles.tear} />
         <Row style={{ justifyContent: 'space-between', paddingTop: 14 }}>
-          <Txt variant="title">{c.total}</Txt>
+          <Txt variant="title">{order.service === 'ride' ? c.receiptCashPaid : c.total}</Txt>
           <Txt variant="h1" style={{ color: palette.olive }}>{money(cash)}</Txt>
         </Row>
         {role === 'driver' && <Row style={styles.sub}>
@@ -103,6 +125,8 @@ export default function Receipt() {
           <Txt>{c.commission}</Txt><Txt variant="title">{money(order.commission)}</Txt>
         </Row>}
       </View>
+      <ReceiptTipNote />
+      {role === 'customer' && <ReceiptRatingCard driverName={order.driverName} rating={order.rating} busy={ratingBusy} error={ratingError} onSubmit={stars => void submitRating(stars)} />}
     </Appear>
     {/* Web has no reliable share sheet; the page itself can be printed or screenshotted. */}
     {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" loading={busy} disabled={busy}
