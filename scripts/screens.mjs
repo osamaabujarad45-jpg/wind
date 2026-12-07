@@ -968,18 +968,37 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
         assert.equal(acceptCheck.clippedH, false, `offer ${language} ${width}px ${scale}x: Accept height clipped (${JSON.stringify(acceptCheck)})`);
         assert.ok(acceptCheck.right <= width + 1, `offer ${language} ${width}px ${scale}x: Accept fits inside ${width}px (${JSON.stringify(acceptCheck)})`);
         assert.equal(acceptCheck.titleLines, 1, `offer ${language} ${width}px ${scale}x: Accept title must not break mid-word (${JSON.stringify(acceptCheck)})`);
+        await page.screenshot({ path: join(narrowDir, `driver-offer-accept-${language}-${width}-${Math.round(scale * 100)}.png`) });
         await decision.getByRole('button', { name: t.offerPrice, exact: true }).click();
         await scaleText(page, scale);
+        const priceInput = decision.getByLabel(`${t.offerPrice} (₪)`);
+        const sendPrefix = t.sendOffer.split('{p}')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const sendBtn = decision.getByRole('button', { name: new RegExp(`^${sendPrefix}`) });
+        await priceInput.fill('');
+        assert.equal(await sendBtn.isDisabled(), true, `counter form ${language} ${width}px ${scale}x: empty input disables Send`);
         const chips = decision.getByRole('radio');
-        assert.ok(await chips.count() >= 1, `offer ${language} ${width}px ${scale}x: quick counter presets shown`);
-        await chips.first().scrollIntoViewIfNeeded();
-        await chips.first().click();
-        await scaleText(page, scale);
+        const chipCount = await chips.count();
+        assert.ok(chipCount >= 2, `offer ${language} ${width}px ${scale}x: multiple quick counter presets shown (${chipCount})`);
+        for (const chip of [chips.first(), chips.last()]) {
+          const digits = (await chip.textContent() ?? '').replace(/\D/g, '');
+          assert.ok(digits.length > 0, `offer ${language} ${width}px ${scale}x: preset carries digits`);
+          await chip.scrollIntoViewIfNeeded();
+          await chip.click();
+          await scaleText(page, scale);
+          assert.equal(await priceInput.inputValue(), digits, `counter form ${language} ${width}px ${scale}x: preset ${digits} updates price field`);
+          assert.equal(await sendBtn.isDisabled(), false, `counter form ${language} ${width}px ${scale}x: preset ${digits} enables Send`);
+          assert.ok((await sendBtn.textContent() ?? '').includes(digits), `counter form ${language} ${width}px ${scale}x: Send label reflects ${digits}`);
+        }
         const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         assert.ok(overflow2 <= 0, `counter form ${language} ${width}px ${scale}x: horizontal overflow ${overflow2}px`);
-        const sendBtn = decision.getByRole('button', { name: new RegExp(`^${t.sendOffer.split('{p}')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) });
         await sendBtn.scrollIntoViewIfNeeded();
-        assert.equal(await sendBtn.isDisabled(), false, `counter form ${language} ${width}px ${scale}x: preset enables Send`);
+        const sendCheck = await sendBtn.evaluate(el => {
+          const rect = el.getBoundingClientRect();
+          return { clippedW: el.scrollWidth > el.clientWidth + 1, clippedH: el.scrollHeight > el.clientHeight + 1, right: rect.right, text: el.textContent.trim() };
+        });
+        assert.equal(sendCheck.clippedW, false, `counter form ${language} ${width}px ${scale}x: Send width clipped (${JSON.stringify(sendCheck)})`);
+        assert.equal(sendCheck.clippedH, false, `counter form ${language} ${width}px ${scale}x: Send height clipped (${JSON.stringify(sendCheck)})`);
+        assert.ok(sendCheck.right <= width + 1, `counter form ${language} ${width}px ${scale}x: Send fits inside ${width}px (${JSON.stringify(sendCheck)})`);
         await sendBtn.click({ trial: true });
         await page.screenshot({ path: join(narrowDir, `driver-offer-${language}-${width}-${Math.round(scale * 100)}.png`) });
         await context.close();

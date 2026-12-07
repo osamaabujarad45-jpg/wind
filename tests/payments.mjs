@@ -274,8 +274,11 @@ try {
   assert.equal(Number((await f.db.one('SELECT price FROM orders WHERE id=?', relOrder.id)).price), 90, 'no room: the booked fare stays');
   await f.db.run("DELETE FROM settings WHERE key = 'orderCashCeiling'");
   await pay.resolveCod(admin, relOrder.id, { decision: 'returned', reason: 'Merchant took the goods back before re-dispatch' });
-  const d2JobsAfterReturn = (await f.call('/jobs?page=1', { token: f.d2.token })).jobs;
-  assert.equal(d2JobsAfterReturn.find(j => j.id === relOrder.id)?.codGoodsMinor, undefined, 'returned goods COD is omitted from paged jobs');
+  const d3 = await f.account('driver');
+  const d3JobsAfterReturn = (await f.call('/jobs?page=1', { token: d3.token })).jobs;
+  const returnedJob = d3JobsAfterReturn.find(j => j.id === relOrder.id);
+  assert.ok(returnedJob, 'an eligible captain who did not release the order still sees it in paged jobs');
+  assert.equal(returnedJob.codGoodsMinor, undefined, 'returned goods COD is omitted from paged jobs');
   const shopOrder = await f.book();
   await f.db.run("UPDATE orders SET service='shop',driver_id=?,status='assigned' WHERE id=?", f.d1.user.id, shopOrder.id);
   await assert.rejects(pay.createCod(admin, shopOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor: 100, remittanceDueAt: Date.now() + 86_400_000 }), e => e.status === 409 && e.message === 'cod_unavailable');
