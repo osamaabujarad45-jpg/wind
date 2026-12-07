@@ -369,6 +369,8 @@ function createSessionHarness({
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
     './chat-outbox': { outboxKey: id => `outbox.${id}` },
     './shop-cart': { clearShopCartForSignOut: noop, setShopCartUser: noop },
+    './home-places-cache': { clearHomePlacesCache: noop },
+    './personal-services': { clearHomeDestination() {} },
     './deadline-wake': { deadlineWake: { clear: noop, subscribe: () => ({ remove() {} }) } },
     './deadline-recovery': { createDeadlineReconciler: () => noop },
     './copy': { copy },
