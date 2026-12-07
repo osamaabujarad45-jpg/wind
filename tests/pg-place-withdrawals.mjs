@@ -1,6 +1,6 @@
 // PostgreSQL proof for runtime place withdrawals: real atomic transaction rollback on audit failure + zero-cache live propagation.
 import { connect, freshPostgres, selectRuntime } from './pg-support.mjs';
-const pg = await freshPostgres('place_withdrawals');
+const pg = await freshPostgres('places');
 await pg.database.close();
 selectRuntime(pg.schema);
 
@@ -40,17 +40,15 @@ try {
   assert.ok(target, 'found an OSM place with phone and placeKey in Ramallah on PG');
 
   // 1. Atomic PostgreSQL rollback when place_withdrawal_audit insert fails inside the same transaction.
-  await inspect.exec(`
-    CREATE OR REPLACE FUNCTION fail_withdrawal_audit_test() RETURNS trigger LANGUAGE plpgsql AS $$
+  await inspect.run(`CREATE OR REPLACE FUNCTION fail_withdrawal_audit_test() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
       IF NEW.action = 'withdraw' THEN RAISE EXCEPTION 'simulated audit write failure'; END IF;
       RETURN NEW;
     END;
-    $$;
-    CREATE TRIGGER trg_fail_withdrawal_audit_test
-      BEFORE INSERT ON place_withdrawal_audit
-      FOR EACH ROW EXECUTE FUNCTION fail_withdrawal_audit_test();
-  `);
+    $$`);
+  await inspect.run(`CREATE TRIGGER trg_fail_withdrawal_audit_test
+    BEFORE INSERT ON place_withdrawal_audit
+    FOR EACH ROW EXECUTE FUNCTION fail_withdrawal_audit_test()`);
   await call('/admin/place-withdrawals', {
     token: admin,
     body: { targetKey: 'osm:n777777', name: 'Rollback Pharmacy', latitude: ramallah.latitude, longitude: ramallah.longitude, scope: 'phone', reason: 'Verify PG transaction rollback' },
@@ -58,7 +56,8 @@ try {
   });
   const orphaned = await inspect.one("SELECT COUNT(*)::int AS n FROM place_withdrawals WHERE target_key = 'osm:n777777'");
   assert.equal(orphaned.n, 0, 'failed PostgreSQL audit insert rolls back the place_withdrawals row atomically');
-  await inspect.exec('DROP TRIGGER trg_fail_withdrawal_audit_test ON place_withdrawal_audit; DROP FUNCTION fail_withdrawal_audit_test();');
+  await inspect.run('DROP TRIGGER trg_fail_withdrawal_audit_test ON place_withdrawal_audit');
+  await inspect.run('DROP FUNCTION fail_withdrawal_audit_test()');
 
   // 2. Live multi-connection propagation (no process-local TTL cache): an out-of-band PG insert/update takes effect immediately.
   const now = Date.now();
