@@ -158,19 +158,20 @@ export function JourneyRail({ step, label }: { step: 0 | 1 | 2 | 3 | 4; label: s
 
 /** A running deadline. The outcome sentence is required text (SRS A11Y-08): what happens when it ends, and how to extend it. */
 /** `total` is the share of the window still left, 0 to 1. */
-export function Countdown({ label, left, total, outcome, tone = 'attention' }: { label: string; left: string; total: number; outcome: string; tone?: 'attention' | 'live' }) {
+export function Countdown({ label, left, total, outcome, tone = 'attention' }: { label: string; left: string; total: number; outcome: string; tone?: 'attention' | 'live' | 'problem' }) {
   const { palette, stateLook } = useTheme();
   const { row } = useCopy();
-  const color = tone === 'attention' ? stateLook.attention.mark : palette.forest;
+  const color = tone === 'problem' ? palette.error : tone === 'attention' ? stateLook.attention.mark : palette.forest;
   return <View>
-    <View style={{ flexDirection: row, justifyContent: 'space-between', alignItems: 'center' }}>
-      <Txt variant="label" style={{ color }}>{label}</Txt>
-      <Txt variant="title" style={{ color, fontVariant: ['tabular-nums'] }}>{left}</Txt>
+    <View style={{ flexDirection: row, justifyContent: 'space-between', alignItems: 'center', gap: space[2] }}>
+      <Txt variant="label" style={{ color, flexShrink: 1 }}>{label}</Txt>
+      <Txt variant="title" style={{ color, fontVariant: ['tabular-nums'], flexShrink: 0 }}>{left}</Txt>
     </View>
-    <View style={{ height: 6, borderRadius: 3, backgroundColor: palette.muted, marginTop: space[2], overflow: 'hidden' }}>
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ height: 6, borderRadius: 3, backgroundColor: palette.muted, marginTop: space[2], overflow: 'hidden' }}>
       <View style={{ width: `${Math.round(Math.max(0, Math.min(1, total)) * 100)}%` as `${number}%`, height: 6, borderRadius: 3, backgroundColor: color }} />
     </View>
-    <Txt variant="caption" style={{ marginTop: space[2] }}>{outcome}</Txt>
+    {!!outcome && <Txt variant="caption" style={{ marginTop: space[2] }}>{outcome}</Txt>}
   </View>;
 }
 
