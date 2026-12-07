@@ -11,6 +11,7 @@ import { useFormat } from '../../parts';
 import {
   Badge, Button, Empty, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy, WideContext,
 } from '../../ui';
+import { radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const TAGS = ['checkpoints', 'eta', 'pricing', 'captain', 'app_bug', 'payment', 'safety', 'other'] as const;
@@ -56,7 +57,7 @@ export default function AdminSupport() {
   const inbox = <View>
     <AdminTabs label={c.supportInbox} value={status} onChange={value => { setStatus(value); setTag(null); setSelected(null); }}
       items={[{ key: 'open', label: c.supportOpen }, { key: 'closed', label: c.supportClosed }]} />
-    {(tag != null || !!themes.data?.some(t => t.count > 0)) && <View style={{ gap: 6, marginBottom: 10 }}>
+    {(tag != null || !!themes.data?.some(t => t.count > 0)) && <View style={{ gap: space[2], marginBottom: space[3] }}>
       <AdminDisclosure label={tag == null ? c.supportTopics : `${c.supportTopics} · ${c[`tag_${tag}`]}`} open={showThemes} onPress={() => setShowThemes(open => !open)} />
       {showThemes && <>
         {status === 'closed' && <Txt variant="caption">{c.supportLast30Days}</Txt>}
@@ -91,8 +92,8 @@ export default function AdminSupport() {
     <Header title={c.supportInbox} />
     <View style={[styles.split, { flexDirection: row }]}>
       <View style={styles.listPane}>{inbox}</View>
-      <View style={[styles.threadPane, rtl ? { borderRightWidth: StyleSheet.hairlineWidth, paddingRight: 24 }
-        : { borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: 24 }]}>
+      <View style={[styles.threadPane, rtl ? { borderRightWidth: StyleSheet.hairlineWidth, paddingRight: space[6] }
+        : { borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: space[6] }]}>
         {conversation || (!!rows?.length && <Txt variant="caption">{c.supportPick}</Txt>)}
       </View>
     </View>
@@ -160,7 +161,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
       setOlder({ messages: [...page.messages, ...(older?.messages ?? [])], more: page.more });
     } catch (e) { setFailure(err(e)); }
   }
-  return <View style={{ gap: 12 }}>
+  return <View style={{ gap: space[3] }}>
     <View>
       {columns ? <Txt variant="title" header>{isolate(data.person.name)}</Txt>
         : <Header title={isolate(data.person.name)} right={onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />} />}
@@ -178,7 +179,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
     </AdminLine>}
     <View>
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
-      <View style={{ gap: 8 }}>{shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
+      <View style={{ gap: space[2] }}>{shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
         alignSelf: m.fromStaff === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.fromStaff ? palette.olivePale : palette.muted }]}>
         {m.fromStaff && <Txt variant="micro" style={{ color: palette.olive }}>{c.supportFromWind}</Txt>}
         {m.orderId != null && m.orderId !== data.orderId && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
@@ -208,12 +209,12 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  split: { gap: 24, alignItems: 'flex-start' },
+  split: { gap: space[6], alignItems: 'flex-start' },
   listPane: { width: '36%', maxWidth: 340 },
   threadPane: { flex: 1, minWidth: 0, alignSelf: 'stretch', borderColor: palette.line },
-  row: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.line, paddingVertical: 12, paddingHorizontal: 8, gap: 2, minHeight: 44 },
+  row: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.line, paddingVertical: space[3], paddingHorizontal: space[2], gap: 2, minHeight: sizes.touchMin },
   rowOn: { backgroundColor: palette.olivePale },
-  bubble: { maxWidth: '85%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
-  tag: { minHeight: 44, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, justifyContent: 'center' },
+  bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },
+  tag: { minHeight: sizes.touchMin, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, justifyContent: 'center' },
   tagOn: { backgroundColor: palette.forest, borderColor: palette.forest },
 }));

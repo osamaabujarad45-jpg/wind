@@ -7,6 +7,7 @@ import { PasswordCard, useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { Button, Choices, confirm, ErrorText, Field, fill, haptic, Header, IconButton, ListGroup, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 import { router } from 'expo-router';
+import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
 
 const groups: { title: 'pricing' | 'discounts' | 'plans' | 'cashLimits' | 'shopTimers'; keys: (keyof Settings)[] }[] = [
@@ -157,19 +158,19 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     <Header title={c.settings} right={<IconButton icon="trail-sign-outline" label={c.roads} tone="muted" onPress={() => router.push('/roads')} />} />
     {groups.filter(group => group.title !== 'shopTimers' || me?.capabilities?.enabledServices?.includes('shop')).map(group => <AdminLine key={group.title}>
       <Txt variant="h2" header>{c[group.title]}</Txt>
-      {group.title === 'discounts' && <Txt variant="caption" style={{ marginBottom: 10 }}>{c.percentNote}</Txt>}
+      {group.title === 'discounts' && <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.percentNote}</Txt>}
       <AdminFields>{group.keys.filter(key => (key !== 'pickupPayPerKm' || payrollAvailable) && (key !== 'sharedDiscount' || !!me?.capabilities?.pooling)).map(key => <Field key={key} keyboardType="decimal-pad" disabled={busy}
         label={`${c[`set_${key}`]}${fractionSettings.includes(key) ? ` (${Math.round(tariffNumber(values[key]) * 100) || 0}%)` : unitless(key) ? '' : ' ₪'}`}
         error={bad === key ? fill(c.set_invalid, { field: c[`set_${key}`] }) : undefined}
         value={values[key]} onChangeText={text => { setValues(v => ({ ...v, [key]: text })); touchedRef.current = { ...touchedRef.current, [key]: true }; setTouched(touchedRef.current); setMessage(''); if (bad === key) setBad(''); }} />)}</AdminFields>
     </AdminLine>)}
-    <View style={{ gap: 8, marginBottom: 16 }}>
+    <View style={{ gap: space[2], marginBottom: space[4] }}>
       <ErrorText>{error}</ErrorText>
       {!!message && <View accessibilityLiveRegion="polite"><Txt variant="label">{message}</Txt></View>}
       <Button title={c.save} icon="save-outline" onPress={save} loading={busy} />
     </View>
     <Promos />
-    <View style={{ gap: 8, marginTop: 16 }}>
+    <View style={{ gap: space[2], marginTop: space[4] }}>
       <Button title={c.language} icon="language-outline" variant="soft" onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
       <ListGroup><PasswordCard /></ListGroup>
       <ErrorText>{logoutError}</ErrorText>
@@ -207,29 +208,29 @@ function Promos() {
     .catch(e => setStopError({ id: p.id, message: err(e) })); }, c.promoDeactivate, c.no);
   return <AdminLine>
     <Txt variant="h2" header>{c.promos}</Txt>
-    <Txt variant="caption" style={{ marginBottom: 10 }}>{c.promosHint}</Txt>
+    <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.promosHint}</Txt>
     {!!loadError && <ErrorText>{err(loadError)}</ErrorText>}
-    {data?.length === 0 && <Txt variant="caption" style={{ marginBottom: 10 }}>{c.noPromos}</Txt>}
-    {data?.map(p => <Row key={p.id} gap={8} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: palette.hair }}>
+    {data?.length === 0 && <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.noPromos}</Txt>}
+    {data?.map(p => <Row key={p.id} gap={space[2]} style={{ paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: palette.hair }}>
       <View style={{ flex: 1 }}>
-        <Row gap={8}><Txt variant="title">{`${p.code} · ${money(p.amount)}`}</Txt>
+        <Row gap={space[2]}><Txt variant="title">{`${p.code} · ${money(p.amount)}`}</Txt>
           <AdminStatus tone={p.live ? 'good' : 'quiet'}>{p.live ? c.promoActive : p.active ? c.promoExpired : c.promoEnded}</AdminStatus></Row>
         <Txt variant="micro">{fill(c.promoUses, { n: p.uses, max: p.maxUses, t: date(p.expiresAt) })}{p.firstOrderOnly ? ` · ${c.promoFirstOnly}` : ''}</Txt>
         {stopError?.id === p.id && <ErrorText>{stopError.message}</ErrorText>}
       </View>
       {p.live && <IconButton icon="pause-circle-outline" tone="muted" label={`${c.promoDeactivate} ${p.code}`} onPress={() => stop(p)} />}
     </Row>)}
-    <View style={{ marginTop: 12 }}>
+    <View style={{ marginTop: space[3] }}>
       <AdminFields>
         <Field label={c.promoCode} icon="pricetag-outline" value={form.code} onChangeText={set('code')} placeholder="WELCOME10" maxLength={16} />
         <Field label={c.promoAmount} keyboardType="number-pad" value={form.amount} onChangeText={set('amount')} maxLength={3} />
         <Field label={c.promoMaxUses} keyboardType="number-pad" value={form.maxUses} onChangeText={set('maxUses')} maxLength={5} />
         <Field label={c.promoDays} keyboardType="number-pad" value={form.days} onChangeText={set('days')} maxLength={2} />
       </AdminFields>
-      <Txt variant="label" style={{ marginBottom: 6 }}>{c.promoFirstOnly}</Txt>
+      <Txt variant="label" style={{ marginBottom: space[2] }}>{c.promoFirstOnly}</Txt>
       <Choices label={c.promoFirstOnly} items={[{ key: 'no', label: c.no }, { key: 'yes', label: c.yes }]} value={form.firstOrderOnly ? 'yes' : 'no'} onChange={k => setForm(f => ({ ...f, firstOrderOnly: k === 'yes' }))} />
       <ErrorText>{error}</ErrorText>
-      {!!message && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 8 }}>{message}</Txt></View>}
+      {!!message && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: space[2] }}>{message}</Txt></View>}
       <AdminActions><Button title={c.promoCreate} icon="add-circle-outline" variant="outline" loading={busy} disabled={!form.code.trim()} reason={c.promo_need_code} onPress={create} /></AdminActions>
     </View>
   </AdminLine>;

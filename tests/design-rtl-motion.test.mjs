@@ -310,4 +310,13 @@ const captainSignupViewsSource = fs.readFileSync(path.join(srcDir, 'captain-sign
 const captainApplySource = fs.readFileSync(path.join(srcDir, 'app/captain-apply.tsx'), 'utf8');
 assert.ok(captainSignupViewsSource.includes('export function CaptainCarStep') && captainSignupViewsSource.includes('export function CaptainPapersStep') && captainSignupViewsSource.includes('export function DocCameraModal') && captainSignupViewsSource.includes('c.captainInsuranceNotNeeded'), 'captain-signup-views exports Q-CaptainCar, Q-CaptainPapers (with insurance deferred), and Q-DocCamera');
 assert.ok(captainApplySource.includes('<CaptainCarStep') && captainApplySource.includes('<CaptainPapersStep') && captainApplySource.includes('<DocCameraModal'), 'captain-apply.tsx wires all Group 7 captain sign-up steps');
+
+// R2.1: Skeleton shimmer respects useReducedMotion and cleans up on unmount; kit, MapSheet, and admin/support avoid off-scale drift.
+const adminSupportSource = fs.readFileSync(path.join(srcDir, 'app/admin/support.tsx'), 'utf8');
+const skeletonSection = kitSource.slice(kitSource.indexOf('export function Skeleton'), kitSource.indexOf('export function CodeCells'));
+assert.ok(skeletonSection.includes('useReducedMotion()') && skeletonSection.includes('opacity.setValue(1)') && skeletonSection.includes('motion.livePulse') && skeletonSection.includes('return () => anim.stop()') && skeletonSection.includes('borderRadius: radius.sm'), 'Skeleton shimmer honours useReducedMotion, uses motion.livePulse + radius.sm, and stops on unmount');
+for (const [name, source] of [['wind-kit.tsx', kitSource], ['admin/support.tsx', adminSupportSource], ['map-sheet.tsx', mapSheetSource]]) {
+  assert.doesNotMatch(source, /borderRadius:\s*14\b|paddingHorizontal:\s*14\b|paddingVertical:\s*10\b/, `${name} avoids off-scale 14/10 radius and padding drift`);
+}
+
 console.log('design rtl and motion ok');

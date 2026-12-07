@@ -1,6 +1,7 @@
 import { Children, useContext, useState, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, useWindowDimensions, View, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
+import { sizes, space } from './theme';
 import { useTheme } from './theme-context';
 import { focusRing, isKeyboardFocus, Press, Rail, Row, Txt, webNoOutline, WideContext } from './ui';
 import { aloud } from './model';
@@ -18,7 +19,7 @@ export function AdminLine({ children, style }: { children: ReactNode; style?: St
 }
 
 export function AdminActions({ children }: { children: ReactNode }) {
-  return <Row gap={8} style={styles.actions}>
+  return <Row gap={space[2]} style={styles.actions}>
     {Children.map(children, action => action && <View style={styles.action}>{action}</View>)}
   </Row>;
 }
@@ -26,7 +27,7 @@ export function AdminActions({ children }: { children: ReactNode }) {
 export function AdminFields({ children, pairs = false }: { children: ReactNode; pairs?: boolean }) {
   const columns = useAdminColumns();
   if (!columns) return <>{children}</>;
-  return <Row gap={16} style={styles.fields}>
+  return <Row gap={space[4]} style={styles.fields}>
     {Children.map(children, field => field && <View style={{ flexBasis: pairs ? '46%' : '30%' }}>{field}</View>)}
   </Row>;
 }
@@ -34,7 +35,7 @@ export function AdminFields({ children, pairs = false }: { children: ReactNode; 
 export function AdminStatus({ children, tone = 'quiet' }: { children: ReactNode; tone?: 'quiet' | 'good' | 'wait' | 'error' }) {
   const { palette } = useTheme();
   const color = { quiet: palette.secondary, good: palette.olive, wait: palette.warn, error: palette.error }[tone];
-  return <Row gap={6} style={{ flexShrink: 1 }}>
+  return <Row gap={space[2]} style={{ flexShrink: 1 }}>
     <View style={[styles.dot, { backgroundColor: color }]} />
     <Txt variant="micro" style={{ color, flexShrink: 1 }}>{children}</Txt>
   </Row>;
@@ -45,7 +46,7 @@ export function AdminDisclosure({ label, open, onPress, accessibilityLabel = lab
 }) {
   const { palette } = useTheme();
   return <Press accessibilityLabel={accessibilityLabel} accessibilityState={{ expanded: open }} onPress={onPress} style={styles.disclosure}>
-    <Row gap={6}>
+    <Row gap={space[2]}>
       <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={palette.olive} />
       <Txt variant="label" style={{ color: palette.olive, flexShrink: 1 }}>{label}</Txt>
     </Row>
@@ -59,8 +60,8 @@ export function AdminTabs<K extends string>({ items, value, onChange, label }: {
   const [box, setBox] = useState<{ key: K; layout: LayoutRectangle }>();
   const [focused, setFocused] = useState<K | null>(null);
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}
-    style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.hair, marginBottom: 8 }}>
-    <Rail gap={16} reveal={box?.key === value ? box.layout : undefined}>
+    style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.hair, marginBottom: space[2] }}>
+    <Rail gap={space[4]} reveal={box?.key === value ? box.layout : undefined}>
       {items.map(item => {
         const selected = item.key === value;
         return <Pressable key={item.key} onPress={() => onChange(item.key)} accessibilityRole="radio" accessibilityState={{ checked: selected }}
@@ -77,11 +78,11 @@ export function AdminTabs<K extends string>({ items, value, onChange, label }: {
 }
 
 const styles = StyleSheet.create({
-  line: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 12, gap: 8 },
+  line: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: space[3], gap: space[2] },
   actions: { flexWrap: 'wrap', alignItems: 'flex-start' },
   action: { maxWidth: '100%' },
   fields: { flexWrap: 'wrap', alignItems: 'flex-start' },
   dot: { width: 6, height: 6, borderRadius: 3 },
-  disclosure: { minHeight: 44, justifyContent: 'center' },
-  tab: { minHeight: 44, paddingHorizontal: 6, justifyContent: 'center', borderBottomWidth: 2 },
+  disclosure: { minHeight: sizes.touchMin, justifyContent: 'center' },
+  tab: { minHeight: sizes.touchMin, paddingHorizontal: space[2], justifyContent: 'center', borderBottomWidth: 2 },
 });

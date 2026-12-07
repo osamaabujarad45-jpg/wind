@@ -7,7 +7,7 @@ import { useIsFocused } from 'expo-router';
 import { useReducedMotion } from './motion';
 import { useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
-import { sheetDepth } from './theme';
+import { sheetDepth, sizes, space } from './theme';
 import { aloud } from './model';
 
 const GRIP = 48;
@@ -20,7 +20,7 @@ export function useSideSheet() {
   return width > height && height < 520;
 }
 
-export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = 0.86, onRefresh, scrollHeader = false, expandable = true }: {
+export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = 0.92, onRefresh, scrollHeader = false, expandable = true }: {
   header: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode;
   open: boolean; onOpenChange: (open: boolean) => void;
   /** The closed height: the map keeps its camera and pin clear of it. */
@@ -89,7 +89,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   useEffect(() => { onPeekRef.current = onPeek; });
   const reported = useRef<{ side: boolean; peek: number } | null>(null); // the last report; null before the first
   // DOT-R5 sheet framing policy: report the collapsed footprint while closed (or 0 in side mode).
-  // Expanding a portrait sheet covers ~86% of the screen (and with scrollHeader shrinks headerLimit 0.65 -> 0.36),
+  // Expanding a portrait sheet covers ~92% of the screen (and with scrollHeader shrinks headerLimit 0.65 -> 0.36),
   // so intentionally hold the collapsed peek while open instead of emitting a bogus smaller inset or squeezing
   // markers into a thin top slit; collapsing restores the exact collapsed peek without moving a panned camera.
   // While open, only a larger footprint is reported: a smaller one is that bogus inset, while a larger one is real
@@ -135,7 +135,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
         </View>
-        {expandable && <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16 + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
+        {expandable && <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
           refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}
           showsVerticalScrollIndicator={false} aria-hidden={!open} accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
           {...webBody}>
@@ -144,7 +144,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
         {/* React Native Web also applies the scroll style to its refresh wrapper. Reserve the footer height only once. */}
         {footer && <View style={{ height: footerHeight, flexShrink: 0 }} />}
       </Animated.View>
-      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: 10 + (keyboardUp ? 0 : padBottom) }]} onLayout={e => setFooterHeight(Math.ceil(e.nativeEvent.layout.height))}>{footer}</View>}
+      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: space[3] + (keyboardUp ? 0 : padBottom) }]} onLayout={e => setFooterHeight(Math.ceil(e.nativeEvent.layout.height))}>{footer}</View>}
     </View>
   </KeyboardAvoidingView>
   </>;
@@ -152,16 +152,16 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
 
 const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.create({
   // The rim: a 1 px highlight on the top edge lifts the sheet off the map by day; at night it is the line colour.
-  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: 640, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: 20, borderTopRightRadius: 20,
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: 24, borderTopRightRadius: 24,
     borderTopWidth: 1, borderTopColor: sheetDepth.rim[name], ...sheetShadow },
   dim: { backgroundColor: sheetDepth.dim },
   side: { left: 'auto', right: 0, width: SIDE_SHEET, alignSelf: 'auto' },
   sideLeft: { left: 0, right: 'auto', width: SIDE_SHEET, alignSelf: 'auto' },
-  handleArea: { paddingHorizontal: 16, cursor: 'grab', touchAction: 'none' } as object,
+  handleArea: { paddingHorizontal: space[4], cursor: 'grab', touchAction: 'none' } as object,
   scrollableHandleArea: { cursor: 'auto', touchAction: 'auto' } as object,
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: GRIP, alignItems: 'center', justifyContent: 'center' },
-  grip: { width: 40, height: 4, borderRadius: 2, backgroundColor: palette.field },
-  footer: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 10, backgroundColor: palette.paper,
+  grip: { width: 36, height: 4, borderRadius: 2, backgroundColor: palette.field },
+  footer: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], paddingTop: space[3], backgroundColor: palette.paper,
     borderTopWidth: 1, borderTopColor: palette.hair },
 }));
