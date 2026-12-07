@@ -43,8 +43,9 @@ function pendingCommand() {
 function harness(overrides = {}) {
   const state = {
     ready: true, available: true, pending: null, busy: false, locating: false, quoting: false, quoteFailed: false,
+    parcelNeedsPin: false, routeClosedNow: false,
     checking: false, resolving: false, scopeInvalid: false, freightPinsMissing: false, routeChosen: true, pickupChosen: true, scheduledFor: null,
-    service: 'parcel', priority: 'standard', sameDayOpen: true, pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: POINT_A, dropoffPoint: POINT_B,
+    service: 'parcel', priority: 'standard', cashPayer: 'sender', sameDayOpen: true, pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: POINT_A, dropoffPoint: POINT_B,
     pickupNote: 'Gate 3', dropoffNote: 'Door B', detail: 'Fragile box', contact: '0599123456', recipientPhone: '', recipientName: '', goodsOk: true,
     option: 'small', loadingHelp: false, sharedSeats: false, declaredScope: undefined, price: 48, applied: null, smart: null, error: '',
     ...overrides,
@@ -96,6 +97,8 @@ const noWrites = h => {
 // Keyboard bypass: the go-key path must not write or POST while the button would be disabled.
 await check('submit while a fresh quote is calculating: zero storage writes, zero POSTs', async () => { const h = harness({ quoting: true }); await h.submit(); noWrites(h); });
 await check('submit after a failed quote: zero storage writes, zero POSTs', async () => { const h = harness({ quoteFailed: true }); await h.submit(); noWrites(h); });
+await check('submit while same-town parcel needs pins: zero storage writes, zero POSTs', async () => { const h = harness({ parcelNeedsPin: true }); await h.submit(); noWrites(h); });
+await check('submit while parcel route is closed now: zero storage writes, zero POSTs', async () => { const h = harness({ routeClosedNow: true }); await h.submit(); noWrites(h); });
 await check('submit while a promo check runs: zero storage writes, zero POSTs', async () => { const h = harness({ checking: true }); await h.submit(); noWrites(h); });
 await check('submit while locating: zero storage writes, zero POSTs', async () => { const h = harness({ locating: true }); await h.submit(); noWrites(h); });
 await check('SHIP-16: a parcel without the prohibited-goods confirmation: zero storage writes, zero POSTs', async () => { const h = harness({ goodsOk: false }); await h.submit(); noWrites(h); });
@@ -129,6 +132,7 @@ await check('valid submission: command stored, POST /orders with its exact wire 
   assert.equal(h.calls.writes[0].secure, true);
   const stored = readBooking(h.calls.writes[0].value);
   assert.equal(stored.payload.service, 'parcel');
+  assert.equal(stored.payload.cashPayer, 'sender');
   assert.equal(stored.payload.quotedPrice, 48);
   assert.equal(stored.payload.contact, '0599123456');
   assert.deepEqual(h.calls.posts, [{ path: '/orders', body: orderRequest(stored) }]);

@@ -569,7 +569,8 @@ function BookForm() {
   const applied = pending ? (pending.payload.promoCode ? { code: pending.payload.promoCode, discount: pending.payload.expectedDiscount ?? 0 } : null)
     : promo && promo.price === price ? promo : null;
   const pay = price - (applied?.discount ?? 0);
-  const submitBlocked = !ready || locating || (!!pending && resolving) || (!pending && (quoting || quoteFailed || checking || !available));
+  const routeClosedNow = service === 'parcel' && !pending && routeChosen && !parcelNeedsPin && !quoting && !quoteFailed && !!smart && smart.closed.length > 0 && scheduledFor === null;
+  const submitBlocked = !ready || locating || (!!pending && resolving) || (!pending && (quoting || quoteFailed || parcelNeedsPin || routeClosedNow || checking || !available));
   const promoBlocked = locked || !routeChosen || scopeIncomplete || quoting || quoteFailed;
   async function applyPromo(code: string) {
     const revision = apiSessionRevision();
@@ -754,7 +755,6 @@ function BookForm() {
       : !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
       : !isValidPhone(contact) ? { section: 'contact', label: c.contact, reason: err('invalid_phone') }
       : null;
-  const routeClosedNow = service === 'parcel' && !pending && routeChosen && !parcelNeedsPin && !quoting && !quoteFailed && !!smart && smart.closed.length > 0 && scheduledFor === null;
   const quoteErrCode = quoteFailed ? errorCode(quoted?.error) : undefined;
   const routeUnavailableMode: RouteUnavailableMode | null = routeClosedNow ? 'closed'
     : quoteErrCode === 'invalid_city' ? 'not_open'
