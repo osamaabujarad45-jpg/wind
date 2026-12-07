@@ -3617,9 +3617,8 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   if (!Number.isInteger(body.price) || body.price < min || body.price > max) fail(400, 'invalid_offer');
   await guardCashCeiling(body.price, order.id); // a driver's own price may not take the order past the ceiling either
   await guardCashCap(user.id, body.price, await driverRate(user.id));
-  // Push on a brand-new offer or whenever the captain changes the offered price (customer accepts one exact amount, 7 Dec 2026).
-  const priorOffer = await one('SELECT price FROM order_offers WHERE order_id = ? AND driver_id = ? AND created_at > ?', order.id, user.id, Date.now() - OFFER_TTL);
-  if (!priorOffer || Number(priorOffer.price) !== body.price)
+  // A driver changing their own live offer does not ring the customer again (SPEC-offer-alerts.md); exact-amount expectedPrice still guards acceptance.
+  if (!(await one('SELECT 1 FROM order_offers WHERE order_id = ? AND driver_id = ? AND created_at > ?', order.id, user.id, Date.now() - OFFER_TTL)))
     await queuePush([(await one('SELECT customer_id FROM orders WHERE id = ?', order.id))!.customer_id as number], 'offer', order.id);
   (await run(`INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(order_id, driver_id) DO UPDATE SET price = excluded.price, created_at = excluded.created_at`, order.id, user.id, body.price, Date.now()));
