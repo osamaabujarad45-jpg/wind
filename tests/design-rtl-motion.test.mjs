@@ -356,4 +356,14 @@ assert.ok(shopSource.includes('<SkeletonCard />') && shopSource.includes('<Skele
 assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('{!!hours && <Txt variant="caption"'), 'shop/[id].tsx displays today hours for open shops as well as closed ones');
 assert.ok(shopSource.includes('c.shopPrepTime') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 4, 'shop/[id].tsx shows shopPrepTime and uses tabular-nums on summary fees and item prices');
 
+// R4.2: Corridor road alerts urgency + town deep-link, PlaceSheet semantic open/closed & ODbL attribution, Receipt shimmer & tabular-nums, Support shimmer, and Shop Cart Note.
+const placeSheetSource = fs.readFileSync(path.join(srcDir, 'place-sheet.tsx'), 'utf8');
+assert.ok(bookSource.includes('sortRoadsByUrgency(roadAlerts(') && bookSource.includes('roadCityIds(alerts)') && bookSource.includes('hasClosedAlert ? palette.error : palette.warn') && bookSource.includes("pathname: '/roads', params: { city: alertCities[0] }"), 'book.tsx sorts corridor road alerts by urgency, highlights closed alerts in error red, and deep-links single-city alerts to /roads');
+assert.ok(roadsSource.includes('useLocalSearchParams') && roadsSource.includes('isServiceCity(initialCity) ? initialCity : \'all\''), 'roads.tsx initializes cityFilter from useLocalSearchParams with graceful fallback');
+assert.ok(placeSheetSource.includes('placeOpenState(facts.hours, now)') && placeSheetSource.includes('placeOpenLabel(facts.hours, language, now)') && placeSheetSource.includes('openState.open ? palette.olive : palette.error') && placeSheetSource.includes("facts.source === 'osm'") && placeSheetSource.includes('c.mapCredit') && placeSheetSource.includes('space[1]') && placeSheetSource.includes('space[2]'), 'place-sheet.tsx applies semantic open/closed color from one shared clock, shows ODbL c.mapCredit for OSM facts, and uses space tokens');
+assert.ok(receiptSource.includes('<SkeletonCard />') && receiptSource.includes('<SkeletonList rows={3} decorative />') && (receiptSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 3, 'receipt/[id].tsx renders SkeletonCard + decorative SkeletonList and tabular-nums on totals and line values');
+assert.doesNotMatch(receiptSource, /borderRadius:\s*22\b|paddingVertical:\s*9\b/, 'receipt/[id].tsx avoids off-scale 22/9 drift');
+assert.ok(supportSource.includes('<SkeletonList rows={3} />'), 'support.tsx renders SkeletonList while loading');
+assert.ok(cartSource.includes('<Note icon="information-circle-outline" tone="attention">'), 'shop/cart.tsx uses kit Note for reorder changes');
+
 console.log('design rtl and motion ok');

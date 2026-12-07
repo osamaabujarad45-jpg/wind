@@ -1,10 +1,10 @@
 // Road status: crowd-reported checkpoint conditions (SPEC-road-status.md). Everyone signed in reads it;
 // active drivers and administrators report; administrators choose which checkpoints are listed.
 import { useCallback, useRef, useState } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { api, useApi } from '../api';
-import { cities, city, isolate, type CityId, type Point, type Road, aloud } from '../model';
+import { cities, city, isServiceCity, isolate, type CityId, type Point, type Road, aloud } from '../model';
 import PinSheet from '../pin-sheet';
 import { canPin } from '../route-map';
 import { useSession } from '../session';
@@ -29,7 +29,10 @@ export default function Roads() {
   // Pin sheet: an existing checkpoint (its id) or the new one being added ('draft').
   const [pinFor, setPinFor] = useState<{ id: number | 'draft'; start: Point } | null>(null);
   const [pinRetry, setPinRetry] = useState<Record<number, Point>>({});
-  const [cityFilter, setCityFilter] = useState<CityId | 'all'>('all');
+  const { city: initialCity } = useLocalSearchParams<{ city?: string }>();
+  const defaultCity: CityId | 'all' = isServiceCity(initialCity) ? initialCity : 'all';
+  const [cityChoice, setCityChoice] = useState<{ param?: string; city: CityId | 'all' } | null>(null);
+  const cityFilter = cityChoice && cityChoice.param === initialCity ? cityChoice.city : defaultCity;
   const [now, setNow] = useState(Date.now);
   useFocusEffect(useCallback(() => { // report ages stay current while the screen is open
     setNow(Date.now());
@@ -59,7 +62,7 @@ export default function Roads() {
     {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0 ? <Empty icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} />
       : <>
         {activeCities.length > 1 && <View style={{ marginBottom: space[3] }}>
-          <FilterChips label={c.roadCities} value={activeCity} onChange={setCityFilter}
+          <FilterChips label={c.roadCities} value={activeCity} onChange={city => setCityChoice({ param: initialCity, city })}
             items={[{ key: 'all' as const, label: c.all }, ...activeCities.map(id => ({ key: id, label: city(id)[language] }))]} />
         </View>}
         {visibleRoads.map(road => <Card key={road.id}>
