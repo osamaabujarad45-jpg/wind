@@ -9,6 +9,7 @@ import { useTheme } from '../../theme-context';
 import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus, type SafetyKind } from '../../model';
 import { MoreOrders, ServiceIcon, tripTitle, useFormat, useOrders } from '../../parts';
 import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, Txt, useCopy, confirm } from '../../ui';
+import { SkeletonList } from '../../wind-kit';
 
 type Filter = 'all' | 'disputes' | 'safety' | OrderStatus;
 const filters: Filter[] = ['all', 'safety', 'on_hold', 'disputes', 'searching', 'assigned', 'at_pickup', 'in_transit', 'returning', 'completed', 'returned', 'cancelled'];
@@ -27,7 +28,7 @@ export default function AdminOrders() {
     <AdminTabs label={c.allOrders} items={filters.map(key => ({ key, label: key === 'all' ? c.all : key === 'safety' ? c.safety : c[key] }))} value={status} onChange={filter => router.setParams({ filter })} />
     {status === 'safety' ? <Incidents list={list} /> : status === 'disputes' ? <Disputes list={list} /> : <>
       <ErrorText>{error && err(error)}</ErrorText>
-      {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0
+      {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0
         ? <Empty icon="receipt-outline" title={c.noOrdersFilter} />
         : <>{data.map(order => <DispatchRow key={order.id} order={order} columns={columns} />)}<MoreOrders more={more} /></>}
     </>}
@@ -97,7 +98,7 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
   const call = (phone: string) => () => { Linking.openURL(`tel:${phone}`).catch(() => fail(c.callUnavailable)); };
   return <>
     <ErrorText>{failure || (error && err(error))}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : rows.length === 0 ? <Empty icon="shield-checkmark-outline" title={c.noIncidents} /> : rows.map(d => <AdminLine key={d.id}>
+    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : rows.length === 0 ? <Empty icon="shield-checkmark-outline" title={c.noIncidents} /> : rows.map(d => <AdminLine key={d.id}>
       <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
         <Txt variant="title" style={{ flexShrink: 1 }}>{`${c[`safety_${d.kind}`]} · ${time(d.createdAt)}`}</Txt>
         {d.status === 'resolved' && <AdminStatus>{c.safetyResolved}</AdminStatus>}
@@ -161,7 +162,7 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
   });
   return <>
     <ErrorText>{failure || (error && err(error))}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : rows.length === 0 ? <Empty icon="flag-outline" title={c.noDisputes} /> : rows.map(d => <AdminLine key={d.id}>
+    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : rows.length === 0 ? <Empty icon="flag-outline" title={c.noDisputes} /> : rows.map(d => <AdminLine key={d.id}>
       <AdminActions>
         <Button title={`${ltr(orderCode(d.orderId))} · ${isolate(d.customerName)}`} variant="ghost" size="sm" icon="receipt-outline"
           onPress={() => router.push(`/order/${d.orderId}`)} />

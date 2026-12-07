@@ -9,6 +9,7 @@ import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { Button, Card, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Reason, Row, Screen, Txt, useCopy } from '../../ui';
+import { SkeletonList } from '../../wind-kit';
 
 type Balance = { driverId: number; name: string; phone: string; owedCents: number; pendingCents: number; lastRemittanceAt: number | null };
 // A-01: the form is saved in the admin's own secure slot before it is sent (it outlives a forced sign-out, like a pending
@@ -306,7 +307,7 @@ export default function AdminCash() {
     </Row>
     {showBreakdown && <Txt variant="caption">{c.cashOwedHint}</Txt>}
     {blocked && !storageFailed && <Txt variant="caption">{blockedReason}</Txt>}
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="cash-outline" title={c.cashNoDrivers} />
+    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0 ? <Empty icon="cash-outline" title={c.cashNoDrivers} />
       : data.map(row => <AdminLine key={row.driverId}>
         <Row style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
           <View style={{ flex: 1, minWidth: 118 }}>

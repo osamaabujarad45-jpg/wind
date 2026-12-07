@@ -12,6 +12,7 @@ import { useFormat } from '../../../parts';
 import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, useCountdown } from '../../../shop-ui';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
 import { useTheme } from '../../../theme-context';
+import { SkeletonCard, SkeletonList } from '../../../wind-kit';
 
 export default function MerchantOrder() {
   const { palette } = useTheme();
@@ -39,7 +40,7 @@ export default function MerchantOrder() {
   const once = useOnce();
   const acceptDeadline = shopAcceptDeadline(order);
   const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout, order?.shop?.shopAcceptUntil);
-  if (!order?.shop) return <Screen><Header title={c.merchantMode} back /><Loading failed={!!error} onRetry={reload} /></Screen>;
+  if (!order?.shop) return <Screen><Header title={c.merchantMode} back />{error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
   const liveIds = new Set(live.map(l => l.id));

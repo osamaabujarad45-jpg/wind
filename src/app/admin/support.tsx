@@ -13,6 +13,7 @@ import {
 } from '../../ui';
 import { radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
+import { SkeletonList } from '../../wind-kit';
 
 const TAGS = ['checkpoints', 'eta', 'pricing', 'captain', 'app_bug', 'payment', 'safety', 'other'] as const;
 type Tag = typeof TAGS[number];
@@ -68,7 +69,7 @@ export default function AdminSupport() {
         </Press>)}</Row>
       </>}
     </View>}
-    {!rows ? <Loading failed={!!list.error} onRetry={list.reload} error={list.error} />
+    {!rows ? (list.error ? <Loading failed={!!list.error} onRetry={list.reload} error={list.error} /> : <SkeletonList rows={4} />)
       : rows.length === 0 ? <Empty icon="chatbubbles-outline" title={c.supportNone} />
       : <View>{list.error && !list.data && <ErrorText>{err(list.error)}</ErrorText>}{rows.map(t => <Press key={t.id} onPress={() => setSelected(t.id)} accessibilityRole="button"
         accessibilityLabel={[t.person.name, t.waiting ? c.supportWaiting : null, t.id === selected ? c.supportSelected : null, t.last?.body].filter(Boolean).join('. ')}
@@ -149,7 +150,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
 
   if (!data) return <View>
     {onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />}
-    <Loading failed={!!error} onRetry={reload} error={error} />
+    {error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={3} />}
   </View>;
   const latest = data.messages;
   const shown = older ? [...older.messages.filter(m => !latest.some(l => l.id === m.id)), ...latest] : latest;

@@ -14,6 +14,7 @@ import { Badge, Empty, ErrorText, Header, IconButton, Loading, Press, Row, Scree
 import { fill } from '../../copy';
 import { face } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
+import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
@@ -41,7 +42,7 @@ export default function Dashboard() {
   return <Screen onRefresh={reload}>
     <Header title={c.dashboard} />
     <ErrorText>{error && err(error)}</ErrorText>
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : <>
+    {!data ? (error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>) : <>
       {data.backupStale && <View accessibilityLiveRegion="polite"><AdminLine>
         <Txt variant="title">{c.backupStaleTitle}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{c.backupStaleBody}</Txt>

@@ -9,7 +9,9 @@ import { filterCatalogueItems, resolveItemNames, sectionSuggestions, type StockF
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
 import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { sizes, space } from '../../theme';
 import { useTheme } from '../../theme-context';
+import { SkeletonList } from '../../wind-kit';
 
 export default function MerchantCatalogue() {
   const { palette } = useTheme();
@@ -30,7 +32,7 @@ export default function MerchantCatalogue() {
   const filtered = useMemo(() => filterCatalogueItems(allItems ?? [], query, stockFilter), [allItems, query, stockFilter]);
   const inStockCount = useMemo(() => (allItems ?? []).filter(i => i.available).length, [allItems]);
   const outOfStockCount = (allItems?.length ?? 0) - inStockCount;
-  if (!data) return <Screen><Header title={c.merchantCatalogue} back={back} /><Loading failed={!!error} onRetry={reload} /></Screen>;
+  if (!data) return <Screen><Header title={c.merchantCatalogue} back={back} />{error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />}</Screen>;
   function toggle(item: MerchantItem) {
     return once(async () => {
       setBusy(item.id);
@@ -52,7 +54,7 @@ export default function MerchantCatalogue() {
     <Header title={c.merchantCatalogue} back={back} />
     {!data.items.length && <Empty icon="pricetags-outline" title={c.merchantNoItems} body={c.merchantNoItemsBody} />}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-    {data.items.length >= 4 && <View style={{ marginBottom: 12 }}>
+    {data.items.length >= 4 && <View style={{ marginBottom: space[3] }}>
       <Field label={c.merchantSearchItems} value={query} onChangeText={setQuery} maxLength={60} />
       <FilterChips label={c.merchantCatalogue} value={stockFilter} onChange={setStockFilter} items={[
         { key: 'all', label: `${c.all} ${data.items.length}` },
@@ -61,9 +63,9 @@ export default function MerchantCatalogue() {
       ]} />
     </View>}
     {data.items.length > 0 && !filtered.length && <Empty icon="search-outline" title={c.merchantNoItems} />}
-    {sections.map(section => <View key={section} style={{ marginBottom: 20 }}>
+    {sections.map(section => <View key={section} style={{ marginBottom: space[5] }}>
       <Section title={isolate(section)} />
-      {filtered.filter(i => i.section === section).map(i => <View key={i.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 8 }}>
+      {filtered.filter(i => i.section === section).map(i => <View key={i.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: space[2] }}>
         <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <View style={{ flexGrow: 1, flexBasis: 132, minWidth: 0 }}>
             <Txt variant="title">{isolate(language === 'ar' ? i.nameAr : i.nameEn)}</Txt>
@@ -72,7 +74,7 @@ export default function MerchantCatalogue() {
           <Button size="sm" variant="ghost" title={c.edit} label={`${c.edit} ${language === 'ar' ? i.nameAr : i.nameEn}`} onPress={() => setEditing({ item: i })} />
         </Row>
         {/* The state, as a switch: a button labelled "Out of stock" on an item in stock read as the item's state (design review 17 Nov). */}
-        <Row gap={8} style={{ minHeight: 44 }}>
+        <Row gap={space[2]} style={{ minHeight: sizes.touchMin }}>
           <Switch value={i.available} onValueChange={() => { void toggle(i); }} disabled={busy !== null} hitSlop={8}
             accessibilityLabel={aloud(fill(c.merchantStockOf, { item: language === 'ar' ? i.nameAr : i.nameEn }))} accessibilityState={{ busy: busy === i.id, disabled: busy !== null }}
             trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}

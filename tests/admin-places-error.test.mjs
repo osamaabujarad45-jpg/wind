@@ -45,6 +45,7 @@ function renderScreen(relPath, apiMap) {
     '../../use-once': { useOnce: () => work => work() },
     '../../parts': { useFormat: () => ({ date: () => '2026-12-02' }) },
     '../../session': { useSession: () => ({ me: { capabilities: { enabledServices: ['parcel'] } } }) },
+    '../../wind-kit': { SkeletonList: 'SkeletonList' },
     '../../ui': {
       Button: 'Button', Card: 'Card', Choices: 'Choices', Empty: 'Empty', ErrorText: 'ErrorText', Header: 'Header',
       Loading: 'Loading', Row: 'Row', Screen: 'Screen', Section: 'Section', Txt: 'Txt',

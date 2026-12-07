@@ -9,6 +9,7 @@ import { Button, Choices, confirm, ErrorText, Field, fill, haptic, Header, IconB
 import { router } from 'expo-router';
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
+import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
 const groups: { title: 'pricing' | 'discounts' | 'plans' | 'cashLimits' | 'shopTimers'; keys: (keyof Settings)[] }[] = [
   { title: 'pricing', keys: ['parcelPrice', 'parcelLarge', 'pickupPayPerKm', 'rideBase', 'ridePerKm', 'freightBase', 'freightPerKm', 'freightLarge', 'loadingHelp', 'perMinute', 'nightExtra'] },
@@ -40,7 +41,7 @@ export default function AdminSettings() {
   const { data, error, reload } = useApi<SettingsResponse>('/me?payroll=1');
   // The form opens at once from the session's settings. Payroll arrives as a separate field older builds never see;
   // it fills untouched inputs in place, so a slow response cannot wipe what the admin already typed (R3-12).
-  if (!data && !me?.settings) return <Screen><Header title={c.settings} /><Loading failed={!!error} onRetry={reload} error={error} /></Screen>;
+  if (!data && !me?.settings) return <Screen><Header title={c.settings} />{error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
   return <AdminSettingsForm initial={{ ...defaultSettings, ...(me?.settings ?? {}) }} payroll={data ?? null} />;
 }
 
