@@ -155,6 +155,7 @@ const suites = [
   "place-search.test.mjs",
   "place-index.test.mjs",
   "place-contributions.test.mjs",
+  "place-withdrawals.test.mjs",
   "place-detail.test.mjs",
   "admin-places-error.test.mjs",
   "nav-steps.test.mjs",

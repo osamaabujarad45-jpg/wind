@@ -345,9 +345,11 @@ export function isServiceStop(id: CityId, point?: Point | null): boolean {
 const PLACE_DIACRITICS = /[ً-ٰٟـ​-‏‪-‮⁦-⁩]/g;
 const PLACE_APOSTROPHES = /['’‘ʻʼ`]/g;
 /** Arabic keyboards vary hamza, alef and ta-marbuta; digits may be Arabic-Indic; apostrophes join transliterated syllables. */
-export const foldPlace = (text: string) => text.toLowerCase().replace(PLACE_DIACRITICS, '').replace(PLACE_APOSTROPHES, '')
-  .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
-  .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+export const foldPlace = (text: string) => text.normalize('NFKC').toLowerCase().replace(PLACE_DIACRITICS, '').replace(PLACE_APOSTROPHES, '')
+  .replace(/[أإآٱ]/g, 'ا').replace(/[ىی]/g, 'ي').replace(/ک/g, 'ك').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+  .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))
+  .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06f0))
+  .replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 
 /** Straight-line km (haversine). */
 export function crowKm(a: Point, b: Point): number {

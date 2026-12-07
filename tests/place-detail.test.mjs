@@ -94,6 +94,8 @@ assert.equal(placePhone({ ...hit, phone: '101' }), '101');
 assert.equal(placePhone({ ...hit, phone: '09 267 1234' }), '092671234');
 assert.equal(placePhone({ ...hit, phone: '+' }), '');
 assert.equal(placePhone({ ...hit, phone: undefined }), '');
+assert.equal(placePhone({ ...hit, contactStatus: 'source_only' }), '', 'unverified OSM source_only phones never render a clickable tel: dial action');
+assert.equal(placePhone({ ...hit, contactStatus: 'verified_public' }), '092671234', 'verified_public phones remain dialable');
 
 // The suggestion form's rules (the server's own, src/place-rules.ts): each broken field is named.
 assert.equal(visibleText(' مخبز\u200B\u202E  الأمل \n'), 'مخبز الأمل');

@@ -1,7 +1,12 @@
 import type { MapHit } from './place-search';
 import { placePhoneDigits } from './place-rules.ts';
 
-export type EnrichedMapHit = MapHit & { phone?: string; website?: string; hours?: string; category?: string };
+export type PlaceSource = 'osm' | 'curated' | 'wind_verified';
+export type PlaceContactStatus = 'source_only' | 'verified_public';
+export type EnrichedMapHit = MapHit & {
+  phone?: string; website?: string; hours?: string; category?: string;
+  placeKey?: string; source?: PlaceSource; contactStatus?: PlaceContactStatus; dataBuilt?: string;
+};
 
 const CATEGORY = {
   ar: {
@@ -361,6 +366,8 @@ export function placeDetail(hit: EnrichedMapHit, language: 'ar' | 'en') {
 }
 
 export function placePhone(hit: EnrichedMapHit) {
+  // Unverified OSM source-only strings must never render a clickable tel: call action (West Bank map completeness rule).
+  if (hit.contactStatus === 'source_only') return '';
   const first = hit.phone ? placePhoneDigits(hit.phone.split(/[·/;]/)[0] ?? '') : '';
   for (const raw of first.split(/(?=\+)/)) {
     const trimmed = raw.trim();

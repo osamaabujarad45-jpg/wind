@@ -17,7 +17,8 @@ const fold = (text: string) => text.normalize('NFKD').replace(/[ً-ٰٟ̀-ͯ]/g,
 export function placeFacts(tap: MapPlaceTap, hit: EnrichedMapHit | null): EnrichedMapHit {
   const same = !!hit && fold(hit.name) === fold(tap.name) && distanceKm(tap, hit) <= 0.06;
   return { name: tap.name, latitude: tap.latitude, longitude: tap.longitude, detail: hit?.detail ?? '',
-    ...(same ? { category: hit.category, hours: hit.hours, phone: hit.phone, website: hit.website } : { category: tap.class }) };
+    ...(same ? { category: hit.category, hours: hit.hours, phone: hit.phone, website: hit.website,
+      placeKey: hit.placeKey, source: hit.source, contactStatus: hit.contactStatus, dataBuilt: hit.dataBuilt } : { category: tap.class }) };
 }
 
 /** "350 m away" under a kilometre, "4.2 km away" past it. */

@@ -210,11 +210,11 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
       // Shop delivery tables (migration 33) are absent from a snapshot taken before the shop line; present rows import normally.
       const optionalLegacy = new Set(['order_command_rejections', 'merchants', 'merchant_hours', 'merchant_items', 'shop_orders', 'shop_lines', 'shop_snapshots',
         'shop_changes', 'shop_handover_checks', 'shop_seals', 'shop_faults', 'shop_ledger', 'courier_block_reviews', 'support_threads', 'support_messages', 'recovery_email_proofs',
-        'captain_profiles', 'place_suggestions', 'place_suggestion_audit']);
+        'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit']);
       for (const name of new Set(legacyTables)) if (!optionalLegacy.has(name) && !snapshot.tables.some(t => t.name === name)) errors.push({ table: name, reason: 'required legacy table missing from snapshot' });
       if (errors.length) throw new Error('Snapshot preflight failed');
       // Users satisfy assignment guards, and reviews reference the already imported orders.
-      const importRank = (name: string) => name === 'users' ? -1 : name === 'place_suggestions' ? 1 : name === 'place_suggestion_audit' ? 2 : name === 'courier_block_reviews' ? 3 : 0;
+      const importRank = (name: string) => name === 'users' ? -1 : (name === 'place_suggestions' || name === 'place_withdrawals') ? 1 : (name === 'place_suggestion_audit' || name === 'place_withdrawal_audit') ? 2 : name === 'courier_block_reviews' ? 3 : 0;
       for (const table of [...snapshot.tables].sort((a,b) => importRank(a.name) - importRank(b.name))) for (const row of snapshot.rows[table.name]) {
         if (NON_LEGACY_TABLES.has(table.name)) continue; // policy seed installed by migration 11; quotes/restrictions are PG-only (see preflight)
         const key = keyOf(table, row);

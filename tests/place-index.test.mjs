@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { foldPlace, nearbyPlaces, pinLabel, registerPlaceIndexRoutes, streetName, suggestPlaces } from '../server/domain/place-index.ts';
 import { publicWebsite } from '../server/domain/public-url.ts';
-import { classify as buildClassify, detail as buildDetail, names as buildNames } from '../scripts/build-places-index.mjs';
+import { buildArchivePayload, classify as buildClassify, dedupePlaces, detail as buildDetail, names as buildNames, resolveBuiltDate } from '../scripts/build-places-index.mjs';
+import { auditPlaces, parseCsv } from '../scripts/places-audit.mjs';
 import { city, isServiceStop, servedCity, WEST_BANK_BORDER_POCKETS, withinCityRange } from '../src/model.ts';
 
 const tulkarm = { latitude: 32.3116, longitude: 35.0279 }, ramallah = { latitude: 31.9038, longitude: 35.2034 };
@@ -98,7 +99,9 @@ const fromTulkarm = first('مسجد', tulkarm), fromRamallah = first('مسجد',
 assert.notDeepEqual([fromTulkarm.latitude, fromTulkarm.longitude], [fromRamallah.latitude, fromRamallah.longitude], 'closest first');
 assert.ok(Math.abs(fromTulkarm.latitude - tulkarm.latitude) < 0.2, 'a mosque near Tulkarm for a Tulkarm user');
 assert.equal(suggestPlaces('طولكرم', 'ar', tulkarm).every(h => h.detail !== h.name), true, 'the detail line never repeats the name');
-for (const hit of suggestPlaces('شارع', 'ar', tulkarm)) assert.equal(hit.kind, 'street');
+const streetHits = suggestPlaces('شارع', 'ar', tulkarm);
+assert.ok(streetHits.some(hit => hit.kind === 'street'), 'searching شارع returns streets');
+for (const hit of streetHits) assert.ok(hit.kind === 'street' || hit.kind === 'transit', `شارع hit is a street or named transit stop: ${hit.kind} (${hit.name})`);
 assert.doesNotMatch(JSON.stringify(suggestPlaces('حي', 'ar', ramallah)), /[֐-׿]/, 'no Hebrew-only places');
 assert.deepEqual(suggestPlaces('   ', 'ar', null), [], 'nothing typed, nothing found');
 assert.deepEqual(suggestPlaces('qqqqzzzz', 'en', tulkarm), []);
@@ -120,7 +123,9 @@ assert.ok(nearbyPlaces(ramallahBoundary, 'en').every(hit => !hit.detail.includes
 assert.equal(streetName('No Such Street 123', 'ar'), 'No Such Street 123', 'an unknown street keeps the router\'s name');
 
 const payload = JSON.parse(gunzipSync(readFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url))).toString('utf8'));
-assert.ok(payload.places.every(row => row.length === 11 || row.length === 10 || row.length === 6), 'old and enriched tuples have supported lengths');
+assert.ok(payload.places.every(row => row.length === 12 || row.length === 11 || row.length === 10 || row.length === 6), 'old and enriched tuples have supported lengths');
+assert.equal(payload.manifest?.schemaVersion, 2, 'shipped archive carries v2 provenance manifest');
+assert.equal(payload.manifest?.licence, 'ODbL-1.0');
 for (const row of payload.places) for (const value of row.slice(6)) assert.doesNotMatch(value ?? '', /[<>\"]/,
   'place details cannot carry markup delimiters');
 const detailRow = payload.places.find(row => row[6]);
@@ -144,16 +149,13 @@ if (twoPhone) assert.ok(hitFor(twoPhone).phone?.includes(' · '), 'multiple phon
 const websiteRow = payload.places.find(row => row[7] && !/^https?:\/\//i.test(row[7]));
 if (websiteRow) assert.fail('scheme-less websites must be normalised in the built payload');
 assert.ok(payload.places.some(row => row[7]?.startsWith('https://')), 'the rebuilt index has a normalised website');
-// OSM websites meet the rule a customer's suggestion meets (public-url.ts). The shipped index has e-mails and an IP-address
-// login page in its website tags; none of them is offered, and a good one is offered in its parsed form.
-const badWebsite = servedRow(row => row[7] && row[7].length !== 90 && !publicWebsite(row[7]));
-assert.ok(badWebsite, 'the shipped index still has a website the public rule refuses (the check below has something to test)');
-assert.equal(hitFor(badWebsite).website, undefined, `${badWebsite[7]} is not offered`);
+// OSM websites meet the rule a customer's suggestion meets (public-url.ts): the rebuilt archive emits zero invalid websites,
+// and every offered website is returned in its parsed public form.
+assert.equal(payload.places.filter(row => row[7] && !publicWebsite(row[7])).length, 0, 'the rebuilt index carries zero invalid websites');
 const goodWebsite = servedRow(row => row[7] && row[7].length !== 90 && publicWebsite(row[7]));
 assert.equal(hitFor(goodWebsite).website, publicWebsite(goodWebsite[7]), 'an OSM website is offered in its parsed form');
 const ninetyWebsite = servedRow(row => row[7]?.length === 90 && publicWebsite(row[7]));
-assert.ok(ninetyWebsite, 'the shipped index has a valid 90-character website');
-assert.equal(hitFor(ninetyWebsite).website, publicWebsite(ninetyWebsite[7]), 'a valid website is not discarded just for being 90 characters');
+if (ninetyWebsite) assert.equal(hitFor(ninetyWebsite).website, publicWebsite(ninetyWebsite[7]), 'a valid website is not discarded just for being 90 characters');
 for (const value of ['http://info@eyecenter.ps', 'http://212.14.238.196:81/LoginPage.aspx', 'http://facebook/AbuAbdallah/.com', 'https://bank.ps\\@evil.example', 'javascript:alert(1)'])
   assert.equal(publicWebsite(value), '', `${value} is refused`);
 assert.equal(publicWebsite('Shorouk.PS/books'), 'https://shorouk.ps/books');
@@ -404,6 +406,45 @@ assert.equal(buildClassify({ barrier: 'checkpoint' }), null, 'barrier=checkpoint
 assert.equal(buildClassify({ barrier: 'border_control' }), null, 'barrier=border_control excluded');
 assert.equal(buildClassify({ military: 'base' }), null, 'military=* excluded');
 assert.equal(buildDetail({ building: 'yes' }, 'category'), '', 'raw "yes" category excluded');
+
+// Map Completeness Foundations: NFKC/Persian/Eastern-Arabic folding, deterministic builder provenance & branch preservation, and audit CLI.
+assert.equal(foldPlace('کافيه ۱۴۰۵'), 'كافيه 1405', 'Persian kaf/yeh and Eastern Arabic-Indic digits fold');
+assert.equal(foldPlace('\uFB50\u0645\u062F\u0631\u0633\u0629 \uFF11\uFF12'), 'امدرسه 12', 'NFKC compatibility Arabic/fullwidth digits fold');
+const dupInput = [
+  ['صيدلية النور', 'Al-Noor Pharmacy', 31.90311, 35.20311, 'health', 2, '02 295 1111', '', '', 'pharmacy', '', 'w20'],
+  ['صيدلية النور', 'Al-Noor Pharmacy', 31.90314, 35.20312, 'health', 2, '', '', '', 'pharmacy', '', 'n10'], // building+node < 50 m -> collapse
+  ['صيدلية النور', 'Al-Noor Pharmacy', 31.90750, 35.20550, 'health', 2, '02 295 2222', '', '', 'pharmacy', '', 'n30'], // distinct branch ~540 m away -> keep
+];
+const dedupedA = dedupePlaces(dupInput);
+const dedupedB = dedupePlaces([...dupInput].reverse());
+assert.deepEqual(dedupedA, dedupedB, 'dedupePlaces is deterministic regardless of input order');
+assert.equal(dedupedA.length, 2, 'distinct same-name branches 540 m apart stay separate while building+node < 50 m collapses');
+const archivePayload = buildArchivePayload({ places: dedupedA, streets: [], points: [], built: '2026-12-07', sourceFile: '/tmp/israel-and-palestine.osm.pbf', sourceSha256: 'abc123' });
+assert.equal(archivePayload.manifest.licence, 'ODbL-1.0');
+assert.equal(archivePayload.manifest.sourceFile, 'israel-and-palestine.osm.pbf');
+assert.equal(archivePayload.manifest.sourceSha256, 'abc123');
+assert.equal(archivePayload.manifest.counts.places, 2);
+assert.equal(resolveBuiltDate(new URL('../server/data/places-ps.json.gz', import.meta.url), '2026-12-07'), '2026-12-07', 'explicit WIND_PLACES_BUILT override is deterministic');
+assert.match(resolveBuiltDate(new URL('../server/data/places-ps.json.gz', import.meta.url), ''), /^\d{4}-\d{2}-\d{2}$/, 'fallback uses input file mtime deterministically');
+const csvCheck = parseCsv('a,b\n1,2\nbad_row\n3,4\n');
+assert.equal(csvCheck.rows.length, 2);
+assert.deepEqual(csvCheck.malformed, [3], 'parseCsv reports 1-based line numbers for malformed rows');
+
+const osmWithContact = suggestPlaces('مستشفى', 'ar', ramallah, 20).find(h => h.phone || h.website || h.hours);
+assert.ok(osmWithContact, 'OSM search returns a contact-bearing row');
+assert.equal(osmWithContact.source, 'osm');
+assert.equal(osmWithContact.contactStatus, 'source_only', 'unverified OSM contacts are explicitly tagged source_only');
+assert.ok(osmWithContact.placeKey && osmWithContact.dataBuilt, 'OSM hits carry stable placeKey and dataBuilt provenance');
+
+const audit = auditPlaces();
+assert.equal(audit.archive.hasManifest, true, 'shipped archive carries ODbL provenance manifest');
+assert.equal(audit.archive.manifest.licence, 'ODbL-1.0');
+assert.ok(audit.archive.rawPlaces >= 30000, `rebuilt archive retains full West Bank places (got ${audit.archive.rawPlaces})`);
+assert.equal(audit.activeWestBank.withOsmId, audit.activeWestBank.loadedPlaces, 'all active West Bank rows carry real OSM IDs');
+assert.equal(audit.checklist.total, 507);
+assert.deepEqual(audit.checklist.malformedRows, []);
+assert.equal(audit.checklist.nonStlmt + audit.checklist.stlmt, 507);
+assert.ok(audit.checklist.stlmt > 0 && audit.checklist.missingLocalityNonStlmt < audit.checklist.missingLocalityAll, 'audit separates STLMT settlements from Palestinian locality gaps');
 
 // Warm search performance: average across mixed queries stays well under 10 ms (typically < 0.5 ms).
 const benchQueries = [

@@ -149,6 +149,24 @@ CREATE TABLE IF NOT EXISTS place_suggestion_audit (
   actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL, action TEXT NOT NULL CHECK (action IN ('submitted','approve','hide')),
   reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS place_suggestion_audit_suggestion ON place_suggestion_audit(suggestion_id, id);
+CREATE TABLE IF NOT EXISTS place_withdrawals (
+  id INTEGER PRIMARY KEY,
+  target_key TEXT NOT NULL CHECK (length(target_key) BETWEEN 3 AND 240),
+  folded_name TEXT NOT NULL DEFAULT '' CHECK (length(folded_name) <= 120),
+  lat REAL, lng REAL,
+  scope TEXT NOT NULL CHECK (scope IN ('record','phone','website','hours','contacts')),
+  status TEXT NOT NULL CHECK (status IN ('active','restored')),
+  reason TEXT NOT NULL CHECK (length(reason) BETWEEN 5 AND 240),
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  restored_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL, restored_at INTEGER, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS place_withdrawals_status ON place_withdrawals(status, id);
+CREATE UNIQUE INDEX IF NOT EXISTS place_withdrawals_active_target ON place_withdrawals(target_key, scope) WHERE status = 'active';
+CREATE TABLE IF NOT EXISTS place_withdrawal_audit (
+  id INTEGER PRIMARY KEY, withdrawal_id INTEGER NOT NULL REFERENCES place_withdrawals(id) ON DELETE CASCADE,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL, action TEXT NOT NULL CHECK (action IN ('withdraw','restore')),
+  reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS place_withdrawal_audit_withdrawal ON place_withdrawal_audit(withdrawal_id, id);
 -- Driver offers (SPEC-driver-offers.md): one pending price per driver per order; accepted or expired offers are deleted.
 -- One-time email codes (verify the address, reset a password, support identity check); the hash binds the address.
 CREATE TABLE IF NOT EXISTS firebase_resets (

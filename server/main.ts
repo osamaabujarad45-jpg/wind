@@ -47,6 +47,7 @@ import { forgetDriver, registerNearbyRoutes, sawDriver } from './domain/nearby.t
 import { areaName, registerPlaceIndexRoutes, streetName } from './domain/place-index.ts';
 import { registerPlaceLinkRoutes } from './domain/place-link.ts';
 import { registerPlaceContributionRoutes } from './domain/place-contributions.ts';
+import { activePlaceWithdrawals, registerPlaceWithdrawalRoutes } from './domain/place-withdrawals.ts';
 import { registerOfferRoutes } from './domain/offers.ts';
 import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerSupportRoutes } from './domain/support.ts';
@@ -1669,6 +1670,9 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), user.id));
     (await run("UPDATE place_suggestions SET author_id = NULL WHERE author_id = ?", user.id));
     (await run("UPDATE place_suggestion_audit SET actor_id = NULL WHERE actor_id = ?", user.id));
+    (await run("UPDATE place_withdrawals SET created_by = NULL WHERE created_by = ?", user.id));
+    (await run("UPDATE place_withdrawals SET restored_by = NULL WHERE restored_by = ?", user.id));
+    (await run("UPDATE place_withdrawal_audit SET actor_id = NULL WHERE actor_id = ?", user.id));
     (await run('DELETE FROM email_codes WHERE user_id = ?', user.id));
     await clearFirebaseReset(user.id);
     await run('DELETE FROM recovery_email_proofs WHERE user_id = ?', user.id);
@@ -4403,12 +4407,17 @@ registerNearbyRoutes(route, { fail, need, needActive, limit, limitKey: id => ide
     // A car shows while it could take one more rider (idle, or a shared run with a seat free) or one more parcel.
     return canTake(await activeLoad(driverId), service, service === 'ride' ? { shared: true, option: '1' } : undefined, vehicle);
   } });
-registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('place-suggest', id), all });
+registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('place-suggest', id), all,
+  withdrawals: () => activePlaceWithdrawals({ all }) });
 registerPlaceLinkRoutes(route, { fail, limit, limitKey: id => identityKey('place-link', id) });
 registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id),
   contactAllowed: async id => { const row = await one('SELECT * FROM users WHERE id = ?', id); return !!row && Boolean(await contactAllowed(row)); },
   transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
   defer: effect => persistence.defer(effect) });
+registerPlaceWithdrawalRoutes(route, { all, one, run, fail, need,
+  transaction: work => persistence.backend === 'postgres'
+    ? persistence.atomic({ purpose: 'place_withdrawal' }, work)
+    : persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work() });
 
 // T07/T08 Google display-route proxy: budgets, validation and the HTTP boundary live in the domain
 // module; fares, feasibility and checkpoint policy keep reading the OSRM route, so it never sets money.
