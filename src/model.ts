@@ -241,7 +241,7 @@ export type Order = {
   recipientName?: string; recipientPhone?: string | null; // parcels and loads (SPEC-parcel-recipient.md)
   option: string; loadingHelp: boolean; price: number; commission: number | null;
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;
-  status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; rating: number | null;
+  status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; rating: number | null;
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only
   returnCode: string | null; exceptionReason: ExceptionReason | typeof pickupRefusal | null; exceptionDetail: PickupRefusalDetail | null; dispute: Dispute | null; sharing: boolean; scheduledFor: number | null; discount: number;
   reattemptAllowed?: boolean; // SHIP-08, admin view of a held parcel or freight order

@@ -116,6 +116,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
         driverId, deps.commissionOn(Number(order.price), rate), now, now, orderId, order.status, order.driver_id ?? 0, orderId, driverId)).changes;
         if (!changed) fail(409, 'order_changed');
         await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, orderId); // both backends bind the rate snapshot
+        await run('DELETE FROM proof_attempts WHERE order_id = ?', orderId); // fresh pickup-code attempts for the new captain
         await deps.ensureAssignment(orderId, driverId, 'legacy');
         // A driver who can still share their vehicle keeps their other offers; taking exclusive work ends them (RIDE-13).
         await run(`DELETE FROM order_offers WHERE order_id = ?${order.service === 'parcel' || (order.service === 'ride' && Number(order.shared ?? 0)) ? '' : ' OR driver_id = ?'}`, orderId,

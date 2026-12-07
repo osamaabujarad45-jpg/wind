@@ -127,7 +127,7 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
     </Row>}
     {(onMessage || onCall) && <Row gap={8} style={styles.actions}>
       {onMessage && <View style={styles.actionBtn}><Button title={c.pickupMessage} variant="outline" onPress={onMessage} /></View>}
-      {onCall && <View style={styles.actionBtn}><Button title={c.pickupCallThroughWind} variant="outline" onPress={onCall} /></View>}
+      {onCall && <View style={styles.actionBtn}><Button title={c.call} variant="outline" onPress={onCall} /></View>}
     </Row>}
   </View>;
 }
@@ -135,7 +135,7 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
 const useStyles = themedStyles(palette => StyleSheet.create({
   stack: { gap: 12, paddingVertical: 6 },
   hero: { alignItems: 'center', gap: 2, paddingVertical: 6 },
-  heroAmount: { fontSize: 40, lineHeight: 54 },
+  heroAmount: { fontSize: 40, lineHeight: 68 },
   card: { gap: 2, borderWidth: 1, borderColor: palette.hair },
   heading: { gap: 4 },
   supportRow: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 10 },

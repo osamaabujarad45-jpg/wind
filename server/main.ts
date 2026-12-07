@@ -394,6 +394,9 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
     ...(destinationChange && { destinationChange }),
     handoverCode: owner ? r.handover_code ?? null : null, // the customer gives it to the driver at delivery
+    // SHIP-04: parcel pickup code is shown only to the sender; the assigned captain learns only that pickup requires one.
+    ...(personal && r.service === 'parcel' && r.pickup_code ? { pickupCode: r.pickup_code as string } : {}),
+    ...(assigned && r.service === 'parcel' && r.pickup_code ? { pickupCodeRequired: true as const } : {}),
     rating: r.rating ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
     // Stage times for the status timeline: known only where the state was reached.
     assignedAt: r.assigned_at ?? null, pickedUpAt: r.picked_up_at ?? null, completedAt: r.completed_at ?? null,
@@ -1653,7 +1656,7 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     await run('DELETE FROM captain_profiles WHERE user_id = ?', user.id);
     await run('UPDATE users SET captain_state = NULL WHERE id = ?', user.id);
     await phoneIdentity.forget(user.id, current?.phone, actorId);
-    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
+    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
       WHERE customer_id = ?`, user.id));
     // T33: the privacy scrub follows the capability on both backends (destination_changes hosts proposals).
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
@@ -2684,18 +2687,23 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const cashPayer: CashPayer | null = body.cashPayer == null ? null
       : service === 'parcel' && (body.cashPayer === 'sender' || body.cashPayer === 'recipient') ? body.cashPayer
       : fail(400, 'invalid_input');
+    const handoverCode = String(randomInt(1000, 10000));
+    let pickupCode: string | null = null;
+    if (service === 'parcel' && cashPayer != null) {
+      do { pickupCode = String(randomInt(1000, 10000)); } while (pickupCode === handoverCode);
+    }
     checkPriorityCutoff(priority, fail); // re-judged at the write: a route wait may have crossed noon
     if (authorize) user = await authorize();
     const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
-    pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
+    pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
     recipient_name, recipient_phone, quote_id, priority, cash_payer)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::uuid, ?, ?)`,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::uuid, ?, ?)`,
     user.id, service, Number(quoted.shared), quoted.pickup_city, quoted.dropoff_city,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     effPickupNote, effDropoffNote, contact,
     pickupContact ?? contact,
     effDetail,
-    quoted.option as string, Number(quoted.loading_help), price, String(randomInt(1000, 10000)), nowTs, nowTs, scheduledFor, promo?.discount ?? null,
+    quoted.option as string, Number(quoted.loading_help), price, handoverCode, pickupCode, nowTs, nowTs, scheduledFor, promo?.discount ?? null,
     price, null, recipientName, recipientPhone, quoteId, priority, cashPayer)).lastInsertRowid);
     if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, nowTs));
     else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
@@ -2768,17 +2776,22 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
       await setCaptainOffline(persistence, user.id, 'ride_due');
     }
   }
+  const handoverCode = String(randomInt(1000, 10000));
+  let pickupCode: string | null = null;
+  if (service === 'parcel' && cashPayer != null) {
+    do { pickupCode = String(randomInt(1000, 10000)); } while (pickupCode === handoverCode);
+  }
   const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
-    pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
+    pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
     recipient_name, recipient_phone, priority, cash_payer)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     user.id, service, shared ? 1 : 0, body.pickupCity, body.dropoffCity,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     text(body.pickupNote, 200), text(body.dropoffNote, 200), contact,
     body.pickupContact == null ? contact : normalizePhone(String(body.pickupContact)) ?? fail(400, 'invalid_phone'),
     text(body.detail, 500, service !== 'ride'),
     // Every order gets its code; a ride's ends the trip once the rider has paid (owner, 23 Nov 2026, D-7).
-    option, loadingHelp ? 1 : 0, price, String(randomInt(1000, 10000)), now, now, scheduledFor, promo?.discount ?? null,
+    option, loadingHelp ? 1 : 0, price, handoverCode, pickupCode, now, now, scheduledFor, promo?.discount ?? null,
     recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority, cashPayer)).lastInsertRowid); // the km the price used, shown on the driver's job card
   if (body.declaredScope !== undefined && body.declaredScope !== null) {
     if (!(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
@@ -3747,6 +3760,7 @@ route('POST', '/api/orders/:id/release', async ({ user, params }) => {
       (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
         job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, restoredPrice, discount, now, now, current.id)); // back to the recommendation
       (await run('INSERT OR IGNORE INTO order_releases (order_id, driver_id, released_at) VALUES (?, ?, ?)', current.id, user.id, now));
+      (await run('DELETE FROM proof_attempts WHERE order_id = ?', current.id));
       await rideLifecycle.clearAssignment(current.id);
       if (accountModes) await closeCaptainIfSettled(user.id);
       (await persistence.exec('COMMIT'));
@@ -3771,7 +3785,10 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
   const noCode = body.noCode === true && r.service === 'ride' && next === 'completed';
   if (body.noCode !== undefined && !noCode) fail(400, 'invalid_input');
   if (r.service === 'ride' && next === 'completed' && r.handover_code && oldCaptainApp) fail(426, 'client_update_required'); // D-7: it cannot ask for the code
-  if ((next !== 'completed' || (r.service !== 'parcel' && r.service !== 'shop')) && (body.collectedCents !== undefined || body.varianceReason !== undefined)) fail(400, 'invalid_input'); // A11: the parcel fee, or a shop order's goods and fees
+  // A11 + 7 Dec cash payer: sender-paid parcels collect cash at pickup (at_pickup -> in_transit); recipient-paid/legacy parcels and shop orders collect at delivery (in_transit -> completed).
+  const doorAtPickup = r.service === 'parcel' && r.cash_payer === 'sender' && next === 'in_transit';
+  const doorAtDelivery = next === 'completed' && (r.service === 'shop' || (r.service === 'parcel' && r.cash_payer !== 'sender'));
+  if (!doorAtPickup && !doorAtDelivery && (body.collectedCents !== undefined || body.varianceReason !== undefined)) fail(400, 'invalid_input');
   await shop.beforeAdvance(r, next, body, user.id);
   await safetyFree(r.id, body);
   const now = Date.now();
@@ -3797,15 +3814,19 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
       fail(400, 'wrong_code');
     }
     const rate = await driverRate(user.id);
-    const door = next === 'completed' ? (r.service === 'shop' ? await shop.doorCash(r, body) : doorCash(r.price, r.discount, body, fail)) : null;
+    const door = doorAtDelivery ? (r.service === 'shop' ? await shop.doorCash(r, body) : doorCash(r.price, r.discount, body, fail)) : null;
     await persistence.savepoint(async () => {
-      // A11: the five door columns are one immutable fact, written here and nowhere else (write-once triggers in both schemas).
-      // The status guard makes a concurrent advance that committed first win: PostgreSQL re-checks it after waiting on the row lock.
-      if (!(await run(`UPDATE orders SET status = ?, commission = ?, completed_at = ?, updated_at = ?, collected_cents = ?, variance_reason = ?,
-        door_expected_cents = ?, door_collected_by = ?, door_request_id = ? WHERE id = ? AND status = ?`,
-        next, next === 'returned' ? 0 : r.commission ?? commissionOn(r.price, rate), // DRV-17: a return earns no commission
-        now, now, door?.collectedCents ?? null, door?.varianceReason ?? null,
-        door?.expectedCents ?? null, door ? user.id : null, door ? requestId : null, r.id, r.status)).changes) fail(409, 'order_changed');
+      // A11: the five door columns are one immutable fact (write-once triggers in both schemas).
+      // When door cash was already recorded at pickup (sender-paid parcel) or is absent (ride/return), leave the five columns untouched.
+      const commission = next === 'returned' ? 0 : r.commission ?? commissionOn(r.price, rate); // DRV-17: a return earns no commission
+      const updated = door
+        ? await run(`UPDATE orders SET status = ?, commission = ?, completed_at = ?, updated_at = ?, collected_cents = ?, variance_reason = ?,
+            door_expected_cents = ?, door_collected_by = ?, door_request_id = ? WHERE id = ? AND status = ?`,
+            next, commission, now, now, door.collectedCents, door.varianceReason,
+            door.expectedCents, user.id, requestId, r.id, r.status)
+        : await run(`UPDATE orders SET status = ?, commission = ?, completed_at = ?, updated_at = ? WHERE id = ? AND status = ?`,
+            next, commission, now, now, r.id, r.status);
+      if (!updated.changes) fail(409, 'order_changed');
       if (next === 'returned') { (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'RETURN_COMPLETED', ?)`, user.id, r.id, now)); await markNoFare(user.id, r.id); }
       else if (!noCode) (await rewardReferral(r.id, now)); // a ride ended on the driver's word proves no trip: no referral credit
       // Written once the ride has really ended, so a refused completion leaves no record and pages nobody (Haiku PR #117).
@@ -3814,7 +3835,32 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
       await shippingTripPay(r, next, user.id);
       await postOrderJournals(r.id); // T29: balanced commission/discount journals in the same transaction
     });
-  } else (await run('UPDATE orders SET status = ?, updated_at = ?, picked_up_at = COALESCE(picked_up_at, ?) WHERE id = ?', next, now, next === 'in_transit' ? now : null, r.id));
+  } else {
+    // SHIP-04: parcel pickup code verification (5-strike lockout, cleared on pickup so delivery gets its own 5 attempts).
+    if (next === 'in_transit' && r.service === 'parcel' && r.pickup_code) {
+      if (((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures ?? 0) >= 5) fail(409, 'proof_locked');
+      if (latinDigits(String(body.code ?? '').trim()) !== r.pickup_code) {
+        (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
+        (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
+        if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders');
+        fail(400, 'wrong_code');
+      }
+    }
+    const pickupDoor = doorAtPickup ? doorCash(r.price, r.discount, body, fail) : null;
+    await persistence.savepoint(async () => {
+      const updated = pickupDoor
+        ? await run(`UPDATE orders SET status = ?, updated_at = ?, picked_up_at = COALESCE(picked_up_at, ?),
+            collected_cents = ?, variance_reason = ?, door_expected_cents = ?, door_collected_by = ?, door_request_id = ?
+            WHERE id = ? AND status = ?`,
+            next, now, now, pickupDoor.collectedCents, pickupDoor.varianceReason,
+            pickupDoor.expectedCents, user.id, requestId, r.id, r.status)
+        : await run('UPDATE orders SET status = ?, updated_at = ?, picked_up_at = COALESCE(picked_up_at, ?) WHERE id = ? AND status = ?',
+            next, now, next === 'in_transit' ? now : null, r.id, r.status);
+      if (!updated.changes) fail(409, 'order_changed');
+      if (next === 'in_transit' && r.service === 'parcel' && r.pickup_code)
+        (await run('DELETE FROM proof_attempts WHERE order_id = ?', r.id));
+    });
+  }
   await rideLifecycle.markVerified(r, next);
   if (noCode) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders'); // support phones the rider (D-7)
   if (next === 'at_pickup' || next === 'in_transit' || next === 'completed' || next === 'returned') await queuePush([r.customer_id], next, r.id);
@@ -4718,7 +4764,7 @@ route('POST', '/api/admin/orders/:id/proof-reset', async ({ user, params, body }
   const reason = text(body.reason, 500);
   if (reason.length < 5) fail(400, 'invalid_input');
   const order = (await getOrder(Number(params[0]), user));
-  if (!['in_transit', 'returning'].includes(order.status)) fail(409, 'cannot_advance');
+  if (!['in_transit', 'returning'].includes(order.status) && !(order.service === 'parcel' && order.status === 'at_pickup')) fail(409, 'cannot_advance');
   await emailTransaction(async () => {
     needStaff(await staffActor(persistence, user, true), fail, 'support');
     (await run('DELETE FROM proof_attempts WHERE order_id = ?', order.id));
@@ -4926,6 +4972,7 @@ const editUser: Handler = async ({ user, params, body }) => {
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
         (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
           job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, backPrice, backDiscount, now, now, o.id));
+        (await run('DELETE FROM proof_attempts WHERE order_id = ?', o.id));
         await rideLifecycle.clearAssignment(Number(o.id));
       }
       else if (o.service === 'ride') {

@@ -496,6 +496,59 @@ try {
     assert.throws(() => db.prepare(`UPDATE orders SET ${column} = ? WHERE id = ?`).run(value, promoted.id), /door cash is write-once/, column);
   db.prepare('UPDATE orders SET updated_at = updated_at WHERE id = ?').run(promoted.id); // other columns stay writable
 
+  // ---- SHIP-04 & 7 Dec cashPayer: parcel pickup code + sender-paid cash at pickup + recipient-paid cash at delivery ----
+  const senderParcel = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender' } });
+  assert.match(senderParcel.pickupCode, /^\d{4}$/, 'sender sees the 4-digit parcel pickup code');
+  assert.notEqual(senderParcel.pickupCode, senderParcel.handoverCode, 'pickup code is distinct from delivery handover code');
+  assert.equal('pickupCode' in await adminView(senderParcel.id), false, 'admin never sees the sender pickup code');
+  const senderAccepted = await call(`/jobs/${senderParcel.id}/accept`, { token: other.token, body: {} });
+  assert.equal('pickupCode' in senderAccepted, false, 'driver never sees the sender pickup code');
+  assert.equal(senderAccepted.pickupCodeRequired, true, 'assigned captain knows a pickup code is required');
+  const shareSender = await call(`/orders/${senderParcel.id}/share`, { token: customer.token, body: {} });
+  const trackedSender = await call(shareSender.path);
+  assert.equal('pickupCode' in trackedSender, false, 'public tracking never leaks pickup code');
+  await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'assigned', requestId: randomUUID(), collectedCents: dueCents }, expect: 400 });
+  const senderAtPickup = await advance(other.token, senderAccepted);
+  assert.equal(senderAtPickup.status, 'at_pickup');
+  const wrongPickup = senderParcel.pickupCode === '0000' ? '0001' : '0000';
+  for (let i = 0; i < 5; i++)
+    assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: i === 0 ? senderParcel.handoverCode : wrongPickup, collectedCents: dueCents }, expect: 400 })).error, 'wrong_code');
+  assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: senderParcel.pickupCode, collectedCents: dueCents }, expect: 409 })).error, 'proof_locked', '5 wrong pickup codes lock the order');
+  await call(`/admin/orders/${senderParcel.id}/proof-reset`, { token: admin.token, body: { reason: 'Sender confirmed pickup code with support' } });
+  const pickupReqId = randomUUID();
+  const senderInTransit = await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: pickupReqId, code: senderParcel.pickupCode.replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]), collectedCents: dueCents } });
+  assert.equal(senderInTransit.status, 'in_transit');
+  assert.deepEqual(senderInTransit.collected, { cents: dueCents, reason: null }, 'sender-paid parcel records door cash at pickup');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM proof_attempts WHERE order_id = ?').get(senderParcel.id).n, 0, 'pickup clears proof_attempts before delivery');
+  // Replay of pickup advance stays idempotent; delivery rejects duplicate door cash and preserves pickup cash under write-once trigger.
+  assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: pickupReqId, code: senderParcel.pickupCode.replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]), collectedCents: dueCents } })).status, 'in_transit');
+  assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: senderParcel.handoverCode, collectedCents: dueCents }, expect: 400 })).error, 'invalid_input', 'sender-paid parcel rejects cash fields at delivery');
+  const senderCompleted = await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: senderParcel.handoverCode } });
+  assert.equal(senderCompleted.status, 'completed');
+  assert.deepEqual((await adminView(senderParcel.id)).collected, { cents: dueCents, reason: null }, 'pickup door cash survives completion untouched');
+
+  // Sender-paid parcel that later returns also preserves its write-once pickup door cash without tripping the trigger.
+  const senderRet = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender' } });
+  const senderRetAtPickup = await advance(other.token, await call(`/jobs/${senderRet.id}/accept`, { token: other.token, body: {} }));
+  await call(`/orders/${senderRet.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: senderRet.pickupCode, collectedCents: dueCents } });
+  await call(`/orders/${senderRet.id}/exception`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', note: 'No answer' } });
+  await call(`/admin/orders/${senderRet.id}/resolve`, { token: admin.token, body: { action: 'return', reason: 'Return to sender' } });
+  const senderRetCode = (await call(`/orders/${senderRet.id}`, { token: customer.token })).returnCode;
+  const senderReturned = await call(`/orders/${senderRet.id}/advance`, { token: other.token, body: { expectedStatus: 'returning', requestId: randomUUID(), code: senderRetCode } });
+  assert.equal(senderReturned.status, 'returned');
+  assert.deepEqual((await adminView(senderRet.id)).collected, { cents: dueCents, reason: null }, 'pickup door cash survives return untouched');
+
+  // Recipient-paid parcel requires pickup code at pickup, refuses cash at pickup, and collects door cash at delivery.
+  const recipParcel = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'recipient' } });
+  assert.match(recipParcel.pickupCode, /^\d{4}$/);
+  const recipAtPickup = await advance(other.token, await call(`/jobs/${recipParcel.id}/accept`, { token: other.token, body: {} }));
+  assert.equal((await call(`/orders/${recipParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: recipParcel.pickupCode, collectedCents: dueCents }, expect: 400 })).error, 'invalid_input', 'recipient-paid parcel rejects cash at pickup');
+  const recipInTransit = await call(`/orders/${recipParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: recipParcel.pickupCode } });
+  assert.equal(recipInTransit.status, 'in_transit');
+  const recipDone = await call(`/orders/${recipParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: recipParcel.handoverCode, collectedCents: dueCents } });
+  assert.equal(recipDone.status, 'completed');
+  assert.deepEqual((await adminView(recipParcel.id)).collected, { cents: dueCents, reason: null });
+
   // An adjustment has no reference; its receipt still names the entry for the admin who recorded it.
   const fresh = await call('/auth/register', { body: { phone: '0599300019', name: 'Nour', password: 'secret1', role: 'driver', vehicle: 'car' } });
   await call(`/admin/users/${fresh.user.id}/approve`, { token: admin.token, body: {} });

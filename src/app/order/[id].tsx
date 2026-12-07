@@ -209,7 +209,11 @@ function OrderDetail({ me }: { me: Me | null }) {
   const parcelFarKm = mine ? parcelPickupFarKm(order, now) : null;
   const farFill = (pinned: string, cityLevel: string) => parcelFarKm === null ? '' // no pin: the distance is to the city centre
     : order.pickupPoint ? fill(pinned, { km: kmLabel(parcelFarKm) }) : fill(cityLevel, { km: kmLabel(parcelFarKm), city: from[language] });
-  const doorStep = !!mine && !order.safetyHold && order.status === 'in_transit' && (order.service === 'parcel' || order.service === 'shop');
+  const parcelSenderPays = order.service === 'parcel' && order.cashPayer === 'sender';
+  const doorStep = !!mine && !order.safetyHold && (
+    parcelSenderPays ? order.status === 'at_pickup'
+    : order.status === 'in_transit' && (order.service === 'parcel' || order.service === 'shop')
+  );
   // A shop door collects the goods and both fees (DLV-15); a parcel door the fare less its discount.
   const dueCents = order.service === 'shop' && order.shop ? order.shop.cashAgorot : Math.round((order.price - order.discount) * 100);
   const shopProof = order.service === 'shop' && order.status === 'in_transit' ? { seals: sealsBody(order, seals) } : {};
@@ -223,16 +227,20 @@ function OrderDetail({ me }: { me: Me | null }) {
   const doorEditOpen = (doorEdit.context === proofContext && doorEdit.open) || doorDiffers;
   const showRideTripCode = !!mine && !order.safetyHold && order.service === 'ride' && order.status === 'in_transit';
   const showParcelPickupCard = isCustomer && !order.safetyHold && order.service === 'parcel' && order.status === 'at_pickup';
-  const collectPayerName = order.service === 'parcel' && order.cashPayer === 'recipient' && order.recipientName
-    ? order.recipientName : order.customerName || c.customer;
+  const collectPayerName = order.service === 'parcel' && order.cashPayer === 'recipient'
+    ? (order.recipientName || c.recipient)
+    : order.service === 'parcel' && !order.cashPayer && order.recipientName
+      ? order.recipientName
+      : (order.customerName || c.customer);
   const doorProof = doorStep && doorReady ? { collectedCents, ...(doorDiffers && doorOwn.reason ? { varianceReason: doorOwn.reason } : {}) } : {};
+  const needsParcelPickupCode = !order.safetyHold && order.service === 'parcel' && order.status === 'at_pickup' && !!order.pickupCodeRequired;
   // A ride ends with the rider's trip code too, given once they have paid (owner, 23 Nov 2026), like a parcel's delivery code.
   // The server refuses every advance during a safety pause, so no code or PIN is asked for then.
-  const needsCode = !order.safetyHold && (rideAction === 'boarding' || order.status === 'in_transit' || (order.status === 'returning' && !order.supportHasGoods));
-  const codeLabel = rideAction === 'boarding' ? c.rideEnterCode : order.status === 'returning' ? (order.service === 'shop' ? c.codeFromShop : c.codeFromSender) : order.service === 'ride' ? c.codeFromRider : codeFromRecipient ? c.codeFromRecipient : c.codeFromCustomer;
+  const needsCode = !order.safetyHold && (rideAction === 'boarding' || needsParcelPickupCode || order.status === 'in_transit' || (order.status === 'returning' && !order.supportHasGoods));
+  const codeLabel = rideAction === 'boarding' ? c.rideEnterCode : needsParcelPickupCode ? c.codeFromSender : order.status === 'returning' ? (order.service === 'shop' ? c.codeFromShop : c.codeFromSender) : order.service === 'ride' ? c.codeFromRider : codeFromRecipient ? c.codeFromRecipient : c.codeFromCustomer;
   // A part-typed code must never start a command: the recovery path refuses it unsent and the field stayed locked. An empty
-  // one is still sent, as before: the server completes an older ride saved without a code. Boarding needs all four.
-  const codeShort = needsCode && !/^\d{4}$/.test(code) && (code !== '' || rideAction === 'boarding');
+  // one is still sent, as before: the server completes an older ride saved without a code. Boarding and parcel pickup need all four.
+  const codeShort = needsCode && !/^\d{4}$/.test(code) && (code !== '' || rideAction === 'boarding' || needsParcelPickupCode);
   // The advance button's state, in one place: what is announced is exactly what the button shows.
   const advanceShown = order.status !== 'on_hold' && !order.safetyHold && !(order.service === 'shop' && order.status === 'at_pickup') && !(order.status === 'returning' && order.supportHasGoods);
   const advanceDisabled = !!busy || rideAction === 'locked' || codeShort || doorStep && !doorReady || order.service === 'shop' && order.status === 'in_transit' && !sealsReady(order, seals);
@@ -377,9 +385,10 @@ function OrderDetail({ me }: { me: Me | null }) {
   const maneuver = navigating && !goodsWithSupport && navSteps && navLine && order.driverLocation && !location?.stale ? nextManeuver(navSteps, order.driverLocation, navLine, order.driverLocation.heading) : null;
   const codeAtDoor = live && ['in_transit', 'on_hold', 'returning'].includes(order.status);
   const showBoarding = isCustomer && !!boardingPin && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status);
+  const hideParcelDeliveryCode = order.service === 'parcel' && (order.status === 'at_pickup' || (!!order.pickupCode && ['searching', 'assigned'].includes(order.status)));
   const codes = <>
-    {/* P-Searching (G2): no code before a captain is assigned; it appears from P-Matched. */}
-    {isCustomer && order.handoverCode && !order.safetyHold && activeStatuses.includes(order.status) && order.status !== 'returning' && order.status !== 'on_hold' &&
+    {/* P-Searching (G2): no code before a captain is assigned; parcel delivery code stays hidden until pickup completes (SHIP-04 / O-PickupCode). */}
+    {isCustomer && order.handoverCode && !hideParcelDeliveryCode && !order.safetyHold && activeStatuses.includes(order.status) && order.status !== 'returning' && order.status !== 'on_hold' &&
       <OrderCode digits={order.handoverCode} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
         hint={order.service === 'ride' ? fill(c.tripCodePay, { p: money(dueCents / 100) }) : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
     {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
@@ -393,8 +402,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const canExtend = isWaiting && isCustomer && order.ride?.graceExtended === false && order.recovery?.assignmentEpoch != null && waitingLeft > 0;
   const repeat = canOrderAgain(order, role) ? <Button title={c.orderAgain} icon="refresh-outline"
     onPress={() => router.push({ pathname: '/book', params: { again: String(order.id) } })} /> : undefined;
-  // The handover code goes only into a message the customer sends on purpose, while the order is live; /track never shows it.
-  const codeToShare = isCustomer && live && !order.safetyHold && !['returning', 'on_hold'].includes(order.status) ? shareableCode(order.service, order.handoverCode) : null;
+  // The handover code goes only into a message the customer sends on purpose, while the order is live and past parcel pickup; /track never shows it.
+  const codeToShare = isCustomer && live && !order.safetyHold && !hideParcelDeliveryCode && !['returning', 'on_hold'].includes(order.status) ? shareableCode(order.service, order.handoverCode) : null;
   const shareOrder = async (key: 'share' | 'share-wa' | 'share-code', withCode: boolean, phone: string | null) => {
     if (acting.current) return; // a second tap before the re-render would mint and share twice
     acting.current = true; setBusy(key); setActionError('');
@@ -492,7 +501,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         else setDoorEdit({ context: proofContext, open: true });
       }} />}
     {showRideTripCode && <CaptainTripCodePanel riderName={order.customerName || c.customer} dueCents={dueCents}
-      onSupport={() => router.push({ pathname: '/support', params: { order: orderCode(order.id) } })} />}
+      onSupport={() => router.push({ pathname: '/support', params: { order: String(order.id) } })} />}
     {/* Driver offers (SPEC-driver-offers.md): cheapest first, with what the customer needs to choose a driver. */}
     <FreightDetails order={order} />
     {isCustomer && order.status === 'searching' && !order.dispatch && order.offers && !offersAtPeek && <View style={styles.section}>
@@ -686,8 +695,8 @@ function OrderDetail({ me }: { me: Me | null }) {
       </View>
     </Card>}
 
-    {/* Rides too: the trip code locks after five wrong tries, and "the rider has no code" respects the lock (D-7). */}
-    {isAdmin && (order.status === 'returning' || order.status === 'in_transit') && <Card>
+    {/* Rides and parcel pickup/delivery codes lock after five wrong tries; "the rider has no code" respects the lock (SHIP-04/05, D-7). */}
+    {isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')) && <Card>
       <Txt variant="title">{c.proofResetTitle}</Txt>
       <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{c.proofResetHint}</Txt>
       <Field label={c.proofResetReason} value={resetReason} maxLength={500} disabled={!!busy}
@@ -899,7 +908,7 @@ function OrderDetail({ me }: { me: Me | null }) {
               disabled={!!busy || advanceLocked === proofContext} onChange={reason => setDoor({ context: proofContext, text: doorOwn.text, reason })} />
           </>}
         </>}
-        {needsCode && (showRideTripCode
+        {needsCode && (showRideTripCode || needsParcelPickupCode
           ? <CodeField label={codeLabel} length={4} value={code} onChangeText={setCode} disabled={!!busy || advanceLocked === proofContext} />
           : <Field label={codeLabel} icon="key-outline" value={code} onChangeText={setCode} keyboardType="number-pad" autoComplete="one-time-code" maxLength={4} placeholder="0000"
             disabled={!!busy || advanceLocked === proofContext} />)}
