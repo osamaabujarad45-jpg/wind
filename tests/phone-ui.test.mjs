@@ -82,7 +82,8 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   for (const axis of ['width', 'height']) assert.ok(dimension(style('stepperKey'), axis) >= 48, `Stepper ${axis} reaches 48dp`);
   assert.doesNotMatch(stepper, /hitSlop/, 'Stepper targets do not overlap');
   const sheet = readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8');
-  assert.ok(Number(sheet.match(/const GRIP = (\d+)/)?.[1]) >= 48, 'the grip has a real 48dp target');
+  const gripArea = Number(readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8').match(/export const sheet = \{[^}]*grip:\s*\{[^}]*\barea:\s*(\d+)/)?.[1]);
+  assert.ok((sheet.includes('const GRIP = sheet.grip.area') ? gripArea : Number(sheet.match(/const GRIP = (\d+)/)?.[1])) >= 48, 'the grip has a real 48dp target');
   assert.match(sheet, /gripArea: \{ height: GRIP/);
   assert.match(sheet, /accessibilityState=\{\{ expanded: open \}\} aria-expanded=\{open\} style=\{styles\.gripArea\}/);
   const admin = readFileSync(new URL('../src/app/admin/index.tsx', import.meta.url), 'utf8');

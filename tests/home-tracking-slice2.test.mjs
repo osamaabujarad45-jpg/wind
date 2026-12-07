@@ -17,7 +17,7 @@ assert.match(home, /\{ bottom: \(side \? 0 : peek\) \+ \(rtl \? 12 : 44\) \}/,
   'Home locate button lifts above OSM (i) attribution in LTR portrait and landscape');
 // The pill is the kit's SearchPill (design system 3); the breathing room lives in its style.
 assert.match(home, /<SearchPill label=\{destination\}/, 'Home asks its question with the kit SearchPill');
-assert.match(read('../src/wind-kit.tsx'), /search: \{[^}]*paddingVertical: 10/,
+assert.match(read('../src/wind-kit.tsx'), /search: \{[^}]*paddingVertical: space\[3\]/,
   'Home "Where to?" pill gives Arabic descenders/hamzas vertical breathing room');
 assert.match(home, /const strips = active\.slice\(0, stripCount\);/,
   'Home leads the peek with up to two live strips, most urgent first (P-HomeActive)');

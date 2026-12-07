@@ -1,12 +1,13 @@
 // Wind design system 3: the components the redesigned screens are built from (docs/design/system-2026-12/COMPONENTS.md).
 // Each one matches a part of the "Components" board on the design canvas. Older primitives (Txt, Button, IconButton, Press,
 // ListRow, Badge, Pulse, Radar, Empty, CodeField, Choices, FilterChips, Stepper, TabBar) stay in ./ui and are used as they are.
-import { useState } from 'react';
-import { Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { OrderStatus, Service } from './model';
-import { journeyState, lineOf, type Line } from './theme';
+import { journeyState, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
+import { useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
 import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate } from './model';
@@ -108,7 +109,7 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
   const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={[title, subtitle, price].filter(Boolean).join(', ')}
-    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : 56, borderColor: selected ? palette.forest : palette.field, borderWidth: edge,
+    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row, borderColor: selected ? palette.forest : palette.field, borderWidth: edge,
       paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
     {(line || icon) && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
       <Ionicons name={icon ?? lineIcon[line as Line]} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
@@ -162,10 +163,10 @@ export function Countdown({ label, left, total, outcome, tone = 'attention' }: {
       <Txt variant="label" style={{ color }}>{label}</Txt>
       <Txt variant="title" style={{ color, fontVariant: ['tabular-nums'] }}>{left}</Txt>
     </View>
-    <View style={{ height: 6, borderRadius: 3, backgroundColor: palette.muted, marginTop: 6, overflow: 'hidden' }}>
+    <View style={{ height: 6, borderRadius: 3, backgroundColor: palette.muted, marginTop: space[2], overflow: 'hidden' }}>
       <View style={{ width: `${Math.round(Math.max(0, Math.min(1, total)) * 100)}%` as `${number}%`, height: 6, borderRadius: 3, backgroundColor: color }} />
     </View>
-    <Txt variant="caption" style={{ marginTop: 6 }}>{outcome}</Txt>
+    <Txt variant="caption" style={{ marginTop: space[2] }}>{outcome}</Txt>
   </View>;
 }
 
@@ -187,7 +188,7 @@ export function Note({ icon, children, tone }: { icon: IconName; children: strin
   const { palette, stateLook } = useTheme();
   const { row } = useCopy();
   const color = tone === 'attention' ? stateLook.attention.mark : tone === 'problem' ? palette.error : palette.secondary;
-  return <View style={{ flexDirection: row, gap: 10, alignItems: 'flex-start' }}>
+  return <View style={{ flexDirection: row, gap: space[3], alignItems: 'flex-start' }}>
     <Ionicons name={icon} size={iconSize.md} color={color} style={{ marginTop: 3 }} />
     <Txt variant="label" style={{ flex: 1, color }}>{children}</Txt>
   </View>;
@@ -218,7 +219,7 @@ export function MoneyLine({ label, value, strikeValue, strong, divider, tone = '
   const { row } = useCopy();
   const color = tone === 'olive' ? palette.olive : tone === 'warn' ? palette.warn : palette.ink;
   return <View accessible accessibilityLabel={aloud(`${label}: ${value}`)}
-    style={[styles.moneyLine, { flexDirection: row }, divider && { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: 10, marginTop: 2 }]}>
+    style={[styles.moneyLine, { flexDirection: row }, divider && { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[3], marginTop: 2 }]}>
     <Txt variant={strong ? 'label' : 'body'} style={{ flexShrink: 1, color: strong ? palette.ink : palette.secondary }}>{label}</Txt>
     <View style={{ flexDirection: row, alignItems: 'center', gap: 6, flexShrink: 0 }}>
       {!!strikeValue && <Txt variant="body" style={{ color: palette.secondary, textDecorationLine: 'line-through', fontVariant: ['tabular-nums'] }}>{strikeValue}</Txt>}
@@ -230,7 +231,22 @@ export function MoneyLine({ label, value, strikeValue, strong, divider, tone = '
 /** Reserves the exact height of the text it stands for, so nothing moves when the text arrives. */
 export function Skeleton({ width, height, style }: { width: `${number}%` | number; height: number; style?: StyleProp<ViewStyle> }) {
   const { palette } = useTheme();
-  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ width, height, borderRadius: 6, backgroundColor: palette.muted }, style]} />;
+  const reduced = useReducedMotion();
+  const [opacity] = useState(() => new Animated.Value(reduced ? 1 : 0.45));
+  useEffect(() => {
+    if (reduced) {
+      opacity.setValue(1);
+      return;
+    }
+    const anim = Animated.loop(Animated.sequence([
+      Animated.timing(opacity, { toValue: 1, duration: motion.livePulse, useNativeDriver: Platform.OS !== 'web' }),
+      Animated.timing(opacity, { toValue: 0.45, duration: motion.livePulse, useNativeDriver: Platform.OS !== 'web' }),
+    ]));
+    anim.start();
+    return () => anim.stop();
+  }, [opacity, reduced]);
+  return <Animated.View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={[{ width, height, borderRadius: radius.sm, backgroundColor: palette.muted, opacity }, style]} />;
 }
 
 /** A handover, trip, pickup or return code to show (not type): one digit per cell, always left to right. */
@@ -238,8 +254,8 @@ export function CodeCells({ code, label, size = 'md', tone = 'muted' }: { code: 
   const { palette } = useTheme();
   const big = size === 'lg';
   const bg = tone === 'clay' ? palette.clayPale : palette.muted;
-  return <View accessible accessibilityLabel={aloud(`${label}: ${code.split('').join(' ')}`)} style={{ flexDirection: 'row', gap: 8, direction: 'ltr' }}>{/* ltr: a code is read digit by digit, left to right, in both languages */}
-    {code.split('').map((digit, i) => <View key={i} style={{ minWidth: big ? 56 : 40, minHeight: big ? 64 : 48, paddingHorizontal: 4, borderRadius: 12, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+  return <View accessible accessibilityLabel={aloud(`${label}: ${code.split('').join(' ')}`)} style={{ flexDirection: 'row', gap: space[2], direction: 'ltr' }}>{/* ltr: a code is read digit by digit, left to right, in both languages */}
+    {code.split('').map((digit, i) => <View key={i} style={{ minWidth: big ? 56 : 40, minHeight: big ? 64 : 48, paddingHorizontal: space[1], borderRadius: radius.md, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
       <Txt variant="display" style={{ fontSize: big ? 28 : 22, lineHeight: big ? 48 : 38 }}>{digit}</Txt>
     </View>)}
   </View>;
@@ -263,23 +279,23 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  chip: { minHeight: 44, borderRadius: 22, backgroundColor: palette.card, alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 4 },
+  chip: { minHeight: sizes.touchMin, borderRadius: radius.pill, backgroundColor: palette.card, alignItems: 'center', gap: space[2], paddingHorizontal: space[3], paddingVertical: space[1] },
   tabs: { borderBottomWidth: 1, borderBottomColor: palette.hair },
   // Equal thirds, or (large text) each tab as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
-  tab: { minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 6, paddingVertical: 6 },
+  tab: { minHeight: sizes.control, alignItems: 'center', justifyContent: 'center', gap: space[2], paddingHorizontal: space[2], paddingVertical: space[2] },
   tabEqual: { flex: 1 },
   tabLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
-  search: { minHeight: 52, borderRadius: 26, backgroundColor: palette.muted, alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 10 }, // room for Arabic descenders and hamzas
-  strip: { minHeight: 64, borderRadius: 16, backgroundColor: palette.card, alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  option: { borderRadius: 12, alignItems: 'center', gap: 14 }, // height, edge and padding are set per row (OptionRow)
-  tile: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  person: { minHeight: 64, alignItems: 'center', gap: 12 },
+  search: { minHeight: 52, borderRadius: radius.pill, backgroundColor: palette.muted, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] }, // room for Arabic descenders and hamzas
+  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
+  option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)
+  tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  person: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },
   dot: { position: 'absolute', top: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
-  plate: { minHeight: 28, borderRadius: 6, borderWidth: 1, paddingHorizontal: 8, justifyContent: 'center' },
-  round: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  banner: { minHeight: 48, borderRadius: 12, alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  bannerAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  safetyRow: { borderRadius: 12, alignItems: 'flex-start', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
-  moneyLine: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingVertical: 4 },
+  plate: { minHeight: 28, borderRadius: radius.sm, borderWidth: 1, paddingHorizontal: space[2], justifyContent: 'center' },
+  round: { width: sizes.touchMin, height: sizes.touchMin, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  banner: { minHeight: sizes.control, borderRadius: radius.md, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
+  bannerAction: { minHeight: sizes.touchMin, justifyContent: 'center', paddingHorizontal: space[1] },
+  safetyRow: { borderRadius: radius.md, alignItems: 'flex-start', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
+  moneyLine: { alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: space[2], paddingVertical: space[1] },
 }));

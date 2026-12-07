@@ -9,7 +9,7 @@ import { api, useApi } from '../api';
 import { newRequestId } from '../command-id';
 import { isolate } from '../model';
 import { useFormat } from '../parts';
-import { radius } from '../theme';
+import { radius, sizes, space } from '../theme';
 import { Button, Card, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
 
@@ -102,8 +102,8 @@ export default function SupportScreen() {
 
   return <Screen onRefresh={reload} footer={composer}>
     <Header title={c.supportInbox} back />
-    <Txt style={{ marginBottom: 12 }}>{c.supportIntro}</Txt>
-    {linked != null && <Txt variant="caption" style={{ marginBottom: 8 }}>{fill(c.supportAboutOrder, { order: code(linked) })}</Txt>}
+    <Txt style={{ marginBottom: space[3] }}>{c.supportIntro}</Txt>
+    {linked != null && <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.supportAboutOrder, { order: code(linked) })}</Txt>}
     {!data ? (error ? <><ErrorText>{err(error)}</ErrorText><Loading failed onRetry={reload} /></> : <Loading />) : <Card>
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
       {shown.length === 0 ? <Txt variant="caption">{c.supportEmpty}</Txt> : <View style={{ gap: 8 }}>
@@ -115,15 +115,15 @@ export default function SupportScreen() {
           <Txt variant="micro">{stamp(m.createdAt)}</Txt>
         </View>)}
       </View>}
-      {thread?.status === 'closed' && <Txt variant="caption" style={{ marginTop: 10 }}>{c.supportClosedNote}</Txt>}
+      {thread?.status === 'closed' && <Txt variant="caption" style={{ marginTop: space[3] }}>{c.supportClosedNote}</Txt>}
     </Card>}
     <Button title={c.supportOtherWays} variant="ghost" icon="call-outline" onPress={() => router.push('/help')} />
   </Screen>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
-  attach: { minHeight: 44, justifyContent: 'center' },
-  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: palette.field, alignItems: 'center', justifyContent: 'center' },
+  bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },
+  attach: { minHeight: sizes.touchMin, justifyContent: 'center' },
+  box: { width: 22, height: 22, borderRadius: radius.sm, borderWidth: 1.5, borderColor: palette.field, alignItems: 'center', justifyContent: 'center' },
   boxOn: { backgroundColor: palette.forest, borderColor: palette.forest },
 }));

@@ -175,10 +175,9 @@ export const type = {
   caption: { size: 13, line: 23, face: 'regular' }, micro: { size: 12, line: 22, face: 'medium' },
 } as const;
 
-/** Map sheet detents and chrome as src/map-sheet.tsx draws them today (tests/design-tokens.test.mjs keeps them equal).
- *  `full` is a share of the window height. The map-contract slice (docs/design/system-2026-12/MAP.md §4) moves these
- *  to peekMax .45, full .92, radius 24, grip 36 and a 26/240 spring; change code and token together. */
-export const sheet = { full: 0.86, radius: 20, grip: { width: 40, height: 4, area: 48 }, side: 340 } as const;
+/** Map sheet detents and chrome as src/map-sheet.tsx draws them (tests/design-tokens.test.mjs keeps them equal).
+ *  `full` is a share of the window height. */
+export const sheet = { full: 0.92, radius: 24, grip: { width: 36, height: 4, area: 48 }, side: 340 } as const;
 
 /** Motion: a change of state is explained, never performed. Durations in ms; every use respects reduced motion. */
 export const motion = {

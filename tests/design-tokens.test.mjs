@@ -27,12 +27,13 @@ expectMatch(ui, `transitionProperty: \\['backgroundColor', 'borderColor'\\], tra
 expectMatch(ui, `EASE_OUT = cubicBezier\\(${motion.ease.map(esc).join(', ')}\\)`, 'motion.ease differs from EASE_OUT in ui.tsx');
 
 const ms = fs.readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8');
-expectMatch(ms, `expandedRatio = ${esc(sheet.full)}(?![\\d.])`, 'sheet.full differs from map-sheet.tsx');
-expectMatch(ms, `borderTopLeftRadius: ${sheet.radius}(?![\\d.])`, 'sheet.radius differs from map-sheet.tsx');
-expectMatch(ms, `SIDE_SHEET = ${sheet.side}(?![\\d.])`, 'sheet.side differs from map-sheet.tsx');
-expectMatch(ms, `GRIP = ${sheet.grip.area}(?![\\d.])`, 'sheet.grip.area differs from map-sheet.tsx');
-expectMatch(ms, `grip: \\{ width: ${sheet.grip.width}, height: ${sheet.grip.height}, borderRadius: 2, backgroundColor: palette\\.field\\b`, 'sheet grip size or its field colour differs from map-sheet.tsx');
-expectMatch(ms, `damping: ${esc(motion.sheetSpring.damping)}, stiffness: ${esc(motion.sheetSpring.stiffness)}, mass: ${esc(motion.sheetSpring.mass)}(?![\\d.])`, 'sheet spring differs from map-sheet.tsx');
+expectMatch(ms, `expandedRatio = (?:sheet\\.full|${esc(sheet.full)}(?![\\d.]))`, 'sheet.full differs from map-sheet.tsx');
+expectMatch(ms, `borderTopLeftRadius: (?:sheet\\.radius|${sheet.radius}(?![\\d.]))`, 'sheet.radius differs from map-sheet.tsx');
+expectMatch(ms, `borderTopRightRadius: (?:sheet\\.radius|${sheet.radius}(?![\\d.]))`, 'sheet.radius (right) differs from map-sheet.tsx');
+expectMatch(ms, `SIDE_SHEET = (?:sheet\\.side|${sheet.side}(?![\\d.]))`, 'sheet.side differs from map-sheet.tsx');
+expectMatch(ms, `GRIP = (?:sheet\\.grip\\.area|${sheet.grip.area}(?![\\d.]))`, 'sheet.grip.area differs from map-sheet.tsx');
+expectMatch(ms, `grip: \\{ width: (?:sheet\\.grip\\.width|${sheet.grip.width}), height: (?:sheet\\.grip\\.height|${sheet.grip.height}), borderRadius: 2, backgroundColor: palette\\.field\\b`, 'sheet grip size or its field colour differs from map-sheet.tsx');
+expectMatch(ms, `(?:\\.\\.\\.motion\\.sheetSpring|damping: ${esc(motion.sheetSpring.damping)}, stiffness: ${esc(motion.sheetSpring.stiffness)}, mass: ${esc(motion.sheetSpring.mass)}(?![\\d.]))`, 'sheet spring differs from map-sheet.tsx');
 
 console.log('design tokens ok');
 
