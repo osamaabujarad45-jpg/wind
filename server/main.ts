@@ -1575,9 +1575,9 @@ function parseCaptainMetadata(body: Row): Record<string, unknown> | undefined {
         if (typeof r.dataUrl !== 'string' || r.dataUrl.length > 600_000) fail(400, 'invalid_input');
         const match = dataImageRe.exec(r.dataUrl);
         if (!match || !match[1]) return fail(400, 'invalid_input');
-        const bytes = Buffer.from(match[1], 'base64').length;
-        if (bytes === 0) fail(400, 'invalid_input');
-        docs[k] = { kind: 'file', label, sha256: sha(r.dataUrl), bytes };
+        const buf = Buffer.from(match[1], 'base64');
+        if (buf.length === 0) fail(400, 'invalid_input');
+        docs[k] = { kind: 'file', label, sha256: createHash('sha256').update(buf).digest('hex'), bytes: buf.length };
       } else {
         docs[k] = { kind: 'reference', label };
       }

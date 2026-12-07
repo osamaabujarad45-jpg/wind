@@ -1,5 +1,6 @@
 // Wind 4 Cash Pricing Group 7 (Captain sign-up): Q-CaptainCar, Q-CaptainPapers, Q-DocCamera.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -109,7 +110,10 @@ const call = async (path, { token, body, revision, expect = 200 } = {}) => {
   assert.equal(res.status, expect, `${path}: ${text}`);
   return text ? JSON.parse(text) : null;
 };
-const sampleDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+const sampleBase64 = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+const sampleDataUrl = `data:image/jpeg;base64,${sampleBase64}`;
+const sampleBytes = Buffer.from(sampleBase64, 'base64');
+const sampleSha256 = createHash('sha256').update(sampleBytes).digest('hex');
 try {
   const applicant = await call('/auth/register', { body: { name: 'Sami', phone: '0599770001', password: 'password1234', consent: true } });
   const rev = applicant.accountProfile.revision;
@@ -140,7 +144,8 @@ try {
   const parsed = JSON.parse(audit.detail);
   assert.equal(parsed.carDetails.make, 'Hyundai Accent');
   assert.equal(parsed.documents.licence.kind, 'file');
-  assert.ok(parsed.documents.licence.sha256 && parsed.documents.licence.bytes > 0, 'file document stores verified sha256 and byte length');
+  assert.equal(parsed.documents.licence.sha256, sampleSha256, 'file document hashes decoded image bytes');
+  assert.equal(parsed.documents.licence.bytes, sampleBytes.length, 'file document records decoded byte length');
   assert.equal(parsed.documents.selfie.label, 'ID-9941');
 
   // Legacy vehicle+plate-only caller also writes CAPTAIN_APPLICATION_SUBMITTED audit event
