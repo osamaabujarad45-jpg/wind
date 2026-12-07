@@ -339,4 +339,13 @@ assert.ok(orderPersonSection.includes('<PersonRow') && !orderPersonSection.inclu
 assert.ok(driverIndexSource.includes('<MapChip label={') && driverIndexSource.includes('<Banner icon="location-outline"') && driverIndexSource.includes('<SkeletonList rows={3}'), 'driver/index.tsx adopts MapChip, Banner, and SkeletonList');
 assert.doesNotMatch(driverIndexSource, /paddingHorizontal:\s*10\b|paddingVertical:\s*10\b/, 'driver/index.tsx avoids off-scale 10px padding drift');
 
+// R3.1: Captain dispatch countdown delegates to kit Countdown (tabular-nums, 5s problem urgency, outcome sentence per A11Y-08, hidden meter track, announcements preserved).
+const offerClockSource = fs.readFileSync(path.join(srcDir, 'driver-offer-clock.tsx'), 'utf8');
+const kitCountdownSection = kitSource.slice(kitSource.indexOf('export function Countdown'), kitSource.indexOf('export function Banner'));
+assert.ok(kitCountdownSection.includes("'problem'") && kitCountdownSection.includes('palette.error') && kitCountdownSection.includes('accessibilityElementsHidden') && kitCountdownSection.includes('importantForAccessibility="no-hide-descendants"'), 'Countdown supports problem urgency tone and hides decorative meter track from assistive tech');
+assert.ok(offerClockSource.includes('total = 15') && offerClockSource.includes('total?: number'), 'OfferClock accepts optional total defaulting to 15');
+assert.ok(offerClockSource.includes('<Countdown') && offerClockSource.includes("tone={seconds <= 5 ? 'problem' : 'attention'}") && offerClockSource.includes('outcome={seconds === 0 ? c.dispatchExpired : c.err_dispatch_offer_closed}'), 'OfferClock delegates to kit Countdown with <=5s problem urgency and end-outcome text');
+assert.ok(offerClockSource.includes('AccessibilityInfo.announceForAccessibility(aloud(announcement))') && offerClockSource.includes('accessibilityLiveRegion="polite"'), 'OfferClock preserves native and web accessibility announcements');
+assert.ok(driverIndexSource.includes('offerWindowSeconds(order.dispatch.myOffer)') && driverIndexSource.includes('Number.isFinite(span) && span > 0'), 'driver/index.tsx guards computed offer window before passing total to OfferClock');
+
 console.log('design rtl and motion ok');

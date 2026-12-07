@@ -75,4 +75,58 @@ assert.match(book, /<OptionRow key=\{line\} service=\{s\}[^>]*selected=\{on\} di
   'Book draws each service option with the kit OptionRow, locked while a request is on its way');
 assert.doesNotMatch(book, /serviceOn/, 'the local service row style is gone');
 
+// 6. R3.1: Home active-order live car on shared SceneMap in browse mode without camera hijack.
+assert.match(home, /const primaryDriver = strips\[0\] && !strips\[0\]\.driverTrackingEnded && strips\[0\]\.driverLocation \? strips\[0\]\.driverLocation : null;/,
+  'Home derives primaryDriver from strips[0] only while tracking is active and a fix exists');
+assert.match(home, /<SceneMap[^>]*mode="browse"[^>]*driver=\{primaryDriver\}/,
+  'Home passes driver={primaryDriver} to shared SceneMap in browse mode');
+const mapHtml = read('../public/map.html');
+assert.match(mapHtml, /function drawDriver\(\) \{\s*const driver = state\.mode !== 'pin' \? state\.driver : null;/,
+  'map.html draws state.driver in browse and route modes while hiding it in pin mode');
+assert.match(mapHtml, /if \(!moved && !free\(\)\) \{/,
+  'map.html restricts driver camera follow/auto-fit to route mode so browse mode never hijacks Home camera');
+
+{ // Execute the real drawDriver() from public/map.html in browse, pin, and route modes.
+  const { runInNewContext } = await import('node:vm');
+  const drawDriverSrc = mapHtml.slice(mapHtml.indexOf('function drawDriver()'), mapHtml.indexOf('</script>'));
+  const cameraCalls = [], markers = [], haloSets = [];
+  const makeCtx = () => {
+    const ctx = {
+      state: { mode: 'browse', driver: { latitude: 31.91, longitude: 35.21, heading: 90, accuracy: 12 }, insets: { top: 0, bottom: 0 }, follow: false, focus: null },
+      free: () => ctx.state.mode !== 'route',
+      validLine: () => null, validPoint: p => !!p, onRoad: p => p,
+      labelTop: () => 0, mapEl: { clientWidth: 390, clientHeight: 844 },
+      empty: { type: 'FeatureCollection', features: [] },
+      FOLLOW_ZOOM: 15, followOffset: () => [0, 0], fitBounds: pts => pts, fitPadding: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+      overviewFrame: prev => prev, bearing: () => 0, farJump: () => false, halo: () => 10, still: () => true,
+      glideMs: () => 0, ease: (_a, b) => b, turn: (_a, b) => b,
+      driverIcon: () => ({}),
+      ml: { Marker: class { constructor() { markers.push(this); } setLngLat() { return this; } addTo() { return this; } setRotation() {} remove() { this.removed = true; } } },
+      map: {
+        getSource: () => ({ setData: data => haloSets.push(data) }),
+        setPaintProperty() {}, cameraForBounds: () => true,
+        fitBounds: (...a) => cameraCalls.push(['fitBounds', ...a]),
+        easeTo: (...a) => cameraCalls.push(['easeTo', ...a]),
+      },
+      performance: { now: () => 1000 },
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+    };
+    return ctx;
+  };
+  const ctx = makeCtx();
+  runInNewContext(`let drawnDriver = '', marker, shown, at, turned, frame, arrow, previousOverview = null, moved = false, lineAt = 0, haloAt = 0; ${drawDriverSrc} globalThis.runDrawDriver = drawDriver; globalThis.getMarker = () => marker;`, ctx);
+  ctx.runDrawDriver();
+  assert.equal(markers.length, 1, 'browse mode places the live driver marker');
+  assert.equal(cameraCalls.length, 0, 'browse mode never moves the Home camera');
+  ctx.state.mode = 'pin';
+  ctx.runDrawDriver();
+  assert.equal(markers[0].removed, true, 'pin mode removes the driver marker');
+  assert.equal(ctx.getMarker(), undefined);
+  ctx.state.mode = 'route';
+  ctx.runDrawDriver();
+  assert.equal(markers.length, 2, 'route mode places the driver marker');
+  assert.equal(cameraCalls[0][0], 'easeTo', 'route mode follows the driver when !moved');
+}
+
 console.log('Slice 2 Home + LiveTracking + DOT-R5 regressions passed');
