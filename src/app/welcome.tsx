@@ -1,8 +1,71 @@
-// First launch, signed out: the welcome tour. Skip or Get started finishes onboarding and opens sign-in.
+// Wind 4 first run: one screen, no carousel. The brand at dusk over the hills, one sentence of what Wind does, the three
+// lines, one button. Permissions are asked later, at the moment each is needed (location when a pickup is set, notifications
+// after the first booking), so nothing here asks for anything.
+import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../session';
-import { WelcomeCarousel } from '../welcome-carousel';
+import { InstallLink } from '../install-link';
+import { Button, iconSize, Logo, Press, Row, Txt, useCopy, type IconName } from '../ui';
+import { themedStyles, useTheme } from '../theme-context';
+import { colors } from '../theme';
+
+const HERO = require('../../assets/welcome-hills.jpg');
+const HERO_RATIO = 460 / 390; // the illustration's artboard; the image is sized explicitly (on web an absoluteFill image kept its 1170 px pixel size)
+const NIGHT_INK = colors.day.inverse, STONE = colors.day.onInverse; // the hero is the same in Day and Night: the brand at dusk
 
 export default function Welcome() {
-  const { finishOnboarding } = useSession();
-  return <WelcomeCarousel mode="onboarding" onDone={finishOnboarding} />;
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { width } = useWindowDimensions();
+  const { finishOnboarding, language, setLanguage } = useSession();
+  const { c } = useCopy();
+  const column = Math.min(width, 640);
+  const hero = Math.round(column * HERO_RATIO);
+  const lines: { icon: IconName; label: string }[] = [
+    { icon: 'car-outline', label: c.ride }, { icon: 'cube-outline', label: c.send }, { icon: 'bag-handle-outline', label: c.shop },
+  ];
+
+  return <View style={styles.root}>
+    <ScrollView bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
+      <View style={{ height: hero, width: column, alignSelf: 'center' }}>
+        <Image source={HERO} style={{ position: 'absolute', top: 0, left: 0, width: column, height: hero }} resizeMode="cover" accessibilityIgnoresInvertColors
+          accessible={false} importantForAccessibility="no" />
+        <SafeAreaView edges={['top']}>
+          <Row gap={10} style={styles.top}>
+            <Logo size={36} decorative />
+            <Txt variant="title" style={{ flex: 1, color: STONE }}>{c.brand}</Txt>
+            {/* Written and spoken in the language it switches to, so a reader of that language finds it. */}
+            <Press accessibilityLabel={c.languageSwitch} accessibilityLanguage={language === 'ar' ? 'en' : 'ar'}
+              onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} style={styles.language}>
+              <Txt variant="label" style={{ color: STONE }}>{c.language}</Txt>
+            </Press>
+          </Row>
+        </SafeAreaView>
+      </View>
+      <SafeAreaView edges={['bottom']} style={[styles.sheet, { width: column }]}>
+        <Txt variant="h1" header>{c.welcomeTitle}</Txt>
+        <Txt style={{ color: palette.secondary }}>{c.welcomeBody}</Txt>
+        <Row gap={8} style={{ flexWrap: 'wrap' }}>
+          {lines.map(line => <Row key={line.icon} gap={6} style={styles.line}>
+            <Ionicons name={line.icon} size={iconSize.md} color={palette.clayInk} />
+            <Txt variant="label">{line.label}</Txt>
+          </Row>)}
+        </Row>
+        <View style={{ gap: 8, marginTop: 4 }}>
+          <Button title={c.welcomeStart} onPress={finishOnboarding} />
+          <InstallLink />
+        </View>
+      </SafeAreaView>
+    </ScrollView>
+  </View>;
 }
+
+const useStyles = themedStyles(palette => StyleSheet.create({
+  root: { flex: 1, backgroundColor: NIGHT_INK },
+  top: { paddingVertical: 10, paddingHorizontal: 20 },
+  language: { paddingHorizontal: 14, minHeight: 44, minWidth: 44, borderRadius: 22, justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(245,239,229,0.45)' },
+  sheet: { flexGrow: 1, alignSelf: 'center', marginTop: -36, backgroundColor: palette.paper, borderTopLeftRadius: 28, borderTopRightRadius: 28,
+    paddingHorizontal: 24, paddingTop: 28, paddingBottom: 20, gap: 14 },
+  line: { alignItems: 'center', minHeight: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
+}));

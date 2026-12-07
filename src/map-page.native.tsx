@@ -10,9 +10,9 @@ import { palettes } from './theme';
 const PAGE = `${API_URL}/map/v1/map.html`;
 // The brand colours map.html draws its Day markers with; it draws Night from config.theme itself.
 const day = palettes.day, colors = { forest: day.forest, olive: day.olive, clay: day.clay, blue: day.blue };
-export const MAP_GROUND = '#EEECE3'; // equal to map.html's Day land (tests/map-ground-parity.test.mjs)
+export const MAP_GROUND = '#F1EADD'; // equal to map.html's Day land (tests/map-ground-parity.test.mjs)
 /** The Night map's land (public/map.html), shown before its tiles draw so a Night screen never flashes light. */
-export const MAP_GROUND_NIGHT = '#0F1B17';
+export const MAP_GROUND_NIGHT = '#15120E';
 export type MapPageProps = MapEvents & { config: { mode?: string } & Record<string, unknown>; height?: number; fill?: boolean; update?: object };
 
 /** Calls onFail if the page fails or never says it is ready (offline, blocked, server without the page). */

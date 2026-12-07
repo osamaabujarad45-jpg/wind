@@ -116,7 +116,7 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
         pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
         foregroundService: { notificationTitle: 'Wind',
           notificationBody: 'مشاركة الموقع أثناء التوصيل · Sharing location during delivery',
-          notificationColor: '#12342A', killServiceOnDestroy: false },
+          notificationColor: '#1A1612', killServiceOnDestroy: false },
       });
     } catch (error) { trackingEnabled = false; await SecureStore.deleteItemAsync(CONTEXT); throw error; }
   });
