@@ -16,6 +16,7 @@ import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionO
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
+import { CaptainCollectCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
@@ -39,7 +40,7 @@ import { useSession, type Me } from '../../session';
 import { announce, useAnnouncement } from '../../announcements';
 import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../order-announcements';
 import {
-  Appear, Avatar, Badge, BoundedFooter, Button, Card, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
+  Appear, Avatar, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
 import { themedStyles, useTheme } from '../../theme-context';
 import { CodeCells } from '../../wind-kit';
@@ -73,7 +74,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const work = useDriverWork();
-  const { c, language, money, err, row, rtl } = useCopy();
+  const { c, language, money, err, row, rtl, openLink } = useCopy();
   // A reason this build has no words for (a newer build's, or support's own holds) shows the title alone, never "undefined".
   const reasonLine = (title: string, key: string) => {
     const label = (c as Record<string, string | undefined>)[key];
@@ -111,6 +112,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // WP-01: the cash taken at the door, typed by the driver; prefilled with what is due, so an exact payment is one tap.
   // A difference needs a reason the driver picks for this amount: never a default, and a new amount clears it.
   const [door, setDoor] = useState<{ context: string; text: string | null; reason: VarianceReason | null }>({ context: proofContext, text: null, reason: null });
+  const [doorEdit, setDoorEdit] = useState<{ context: string; open: boolean }>({ context: proofContext, open: false });
   const [advanceLocked, setAdvanceLocked] = useState<string | null>(null);
   const advanceAttempt = useRef<{ orderId: number; body: AdvanceRequest } | null>(null);
   const [proofReset, setProofReset] = useState({ id, reason: '', done: false });
@@ -162,12 +164,15 @@ function OrderDetail({ me }: { me: Me | null }) {
     else if (next === 'at_pickup') localAlert(order!.service === 'ride' ? c.alertArrivedRide : c.alertArrivedTitle, c.alertArrivedBody, `/order/${order!.id}`);
   });
 
-  const hasCustomerOffers = !!customerView && order?.status === 'searching' && !order.dispatch && !!order.offers?.length;
+  const hasLiveCountdown = !!customerView && (
+    (order?.status === 'searching' && !order.dispatch && !!order.offers?.length)
+    || (order?.service === 'parcel' && order?.status === 'at_pickup' && !order.safetyHold && (order.journey?.waiting?.waitingEndsAt ?? order.ride?.graceUntil) != null)
+  );
   useEffect(() => {
-    if (!hasCustomerOffers) return;
+    if (!hasLiveCountdown) return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
-  }, [hasCustomerOffers]);
+  }, [hasLiveCountdown]);
 
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!order || !me) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen></View>;
@@ -215,6 +220,11 @@ function OrderDetail({ me }: { me: Me | null }) {
   const doorDiffers = doorValid && collectedCents !== dueCents;
   const doorReasons = doorDiffers ? allowedReasons(collectedCents, dueCents) : [];
   const doorReady = doorValid && varianceAllowed(collectedCents, dueCents, doorDiffers ? doorOwn.reason : null);
+  const doorEditOpen = (doorEdit.context === proofContext && doorEdit.open) || doorDiffers;
+  const showRideTripCode = !!mine && !order.safetyHold && order.service === 'ride' && order.status === 'in_transit';
+  const showParcelPickupCard = isCustomer && !order.safetyHold && order.service === 'parcel' && order.status === 'at_pickup';
+  const collectPayerName = order.service === 'parcel' && order.cashPayer === 'recipient' && order.recipientName
+    ? order.recipientName : order.customerName || c.customer;
   const doorProof = doorStep && doorReady ? { collectedCents, ...(doorDiffers && doorOwn.reason ? { varianceReason: doorOwn.reason } : {}) } : {};
   // A ride ends with the rider's trip code too, given once they have paid (owner, 23 Nov 2026), like a parcel's delivery code.
   // The server refuses every advance during a safety pause, so no code or PIN is asked for then.
@@ -444,7 +454,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {offerList}
   </View>;
   const active = activeStatuses.includes(order.status);
-  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && atPickup && !!order.shop && !order.safetyHold);
+  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || showRideTripCode);
   const body = <>
     {!dockAccept && accept}
     {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
@@ -476,6 +486,13 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onChange={setData} />}
     {order.shop && mine && atPickup && !order.safetyHold &&
       <ShopHandover key={`${order.id}:${order.shop.readySnapshotId ?? ''}:${order.proofVersion ?? ''}`} order={order} onChange={setData} onReload={reload} />}
+    {doorStep && <CaptainCollectCard order={order} commissionRate={rate} payerName={collectPayerName}
+      differentAmountOpen={doorEditOpen} onToggleDifferentAmount={() => {
+        if (doorEditOpen) { setDoorEdit({ context: proofContext, open: false }); setDoor({ context: proofContext, text: null, reason: null }); }
+        else setDoorEdit({ context: proofContext, open: true });
+      }} />}
+    {showRideTripCode && <CaptainTripCodePanel riderName={order.customerName || c.customer} dueCents={dueCents}
+      onSupport={() => router.push({ pathname: '/support', params: { order: orderCode(order.id) } })} />}
     {/* Driver offers (SPEC-driver-offers.md): cheapest first, with what the customer needs to choose a driver. */}
     <FreightDetails order={order} />
     {isCustomer && order.status === 'searching' && !order.dispatch && order.offers && !offersAtPeek && <View style={styles.section}>
@@ -849,7 +866,10 @@ function OrderDetail({ me }: { me: Me | null }) {
             {canExtend && <Button title={c.rideGraceExtend} icon="time-outline" variant="outline"
               disabled={!!busy} loading={busy === 'grace'} onPress={() => act('grace', `/orders/${order.id}/ride/grace-extension`, { expectedAssignmentEpoch: order.recovery!.assignmentEpoch })} />}
           </View>}
-          {isCustomer && order.driverName && <Person name={order.driverName} phone={order.driverPhone}
+          {showParcelPickupCard && <SenderPickupCodeCard order={order} dueCents={dueCents}
+            waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat}
+            onCall={order.driverPhone ? () => openLink(`tel:${order.driverPhone}`) : undefined} />}
+          {isCustomer && order.driverName && !showParcelPickupCard && <Person name={order.driverName} phone={order.driverPhone}
           sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
           plate={order.driverPlate ?? undefined} approved onChat={openChat} />}
           {/* A driver's next stop leads the closed sheet, as in ride-hail driver apps: Open in Maps goes there, so the sheet names it (UI compare, 22 Nov). */}
@@ -869,7 +889,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: 8 }}>
         <Txt variant="caption">{orderCode(order.id)}</Txt>
         {order.shop && order.status === 'in_transit' && !order.safetyHold && <SealToggles order={order} value={seals} onChange={setSeals} />}
-        {doorStep && <>
+        {doorStep && doorEditOpen && <>
           <Field label={fill(c.doorCollected, { p: money(dueCents / 100) })} icon="cash-outline" value={doorText} keyboardType="decimal-pad" maxLength={10}
             onChangeText={text => setDoor({ context: proofContext, text, reason: null })} disabled={!!busy || advanceLocked === proofContext}
             error={doorText.trim() && !doorValid ? c.doorInvalid : undefined} />
@@ -879,9 +899,10 @@ function OrderDetail({ me }: { me: Me | null }) {
               disabled={!!busy || advanceLocked === proofContext} onChange={reason => setDoor({ context: proofContext, text: doorOwn.text, reason })} />
           </>}
         </>}
-        {needsCode &&
-          <Field label={codeLabel} icon="key-outline" value={code} onChangeText={setCode} keyboardType="number-pad" autoComplete="one-time-code" maxLength={4} placeholder="0000"
-            disabled={!!busy || advanceLocked === proofContext} />}
+        {needsCode && (showRideTripCode
+          ? <CodeField label={codeLabel} length={4} value={code} onChangeText={setCode} disabled={!!busy || advanceLocked === proofContext} />
+          : <Field label={codeLabel} icon="key-outline" value={code} onChangeText={setCode} keyboardType="number-pad" autoComplete="one-time-code" maxLength={4} placeholder="0000"
+            disabled={!!busy || advanceLocked === proofContext} />)}
         {needsCode && !busy && advanceLocked === proofContext && <Txt variant="caption">{c.codeHeldForRetry}</Txt>}
         {/* The button's reason changes while focus stays in the code field: said when it becomes the reason shown. */}
         <SayWhenShown text={advanceShown && advanceDisabled && !advanceLoading && advanceReason === c.codeFourDigits ? c.codeFourDigits : ''} />
@@ -890,8 +911,11 @@ function OrderDetail({ me }: { me: Me | null }) {
         {rideAction === 'arrive' && !order.safetyHold && <Txt variant="caption">{c.rideArrivalHint}</Txt>}
         {parcelFarKm !== null && !order.safetyHold && <Txt variant="caption">{farFill(c.parcelPickupFar, c.parcelPickupFarCity)}</Txt>}
         {rideAction === 'locked' && <ErrorText>{c.rideBoardingLocked}</ErrorText>}{/* announced when it appears; the locked button repeats nothing */}
-        {advanceShown && <Button title={rideAction === 'arrive' ? c.rideArrive : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
-          : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
+        {advanceShown && <Button title={rideAction === 'arrive' ? c.rideArrive
+          : showRideTripCode ? fill(c.tripCodeEndCollect, { p: money(dueCents / 100) })
+          : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
+          : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
+            : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
           icon="arrow-forward-circle-outline" variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
           reason={advanceReason}
           onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`)

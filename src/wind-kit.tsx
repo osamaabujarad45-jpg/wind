@@ -233,13 +233,14 @@ export function Skeleton({ width, height, style }: { width: `${number}%` | numbe
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ width, height, borderRadius: 6, backgroundColor: palette.muted }, style]} />;
 }
 
-/** A handover, trip or return code to show (not type): one digit per cell, always left to right. */
-export function CodeCells({ code, label, size = 'md' }: { code: string; label: string; size?: 'md' | 'lg' }) {
+/** A handover, trip, pickup or return code to show (not type): one digit per cell, always left to right. */
+export function CodeCells({ code, label, size = 'md', tone = 'muted' }: { code: string; label: string; size?: 'md' | 'lg'; tone?: 'muted' | 'clay' }) {
   const { palette } = useTheme();
   const big = size === 'lg';
+  const bg = tone === 'clay' ? palette.clayPale : palette.muted;
   return <View accessible accessibilityLabel={aloud(`${label}: ${code.split('').join(' ')}`)} style={{ flexDirection: 'row', gap: 8, direction: 'ltr' }}>{/* ltr: a code is read digit by digit, left to right, in both languages */}
-    {code.split('').map((digit, i) => <View key={i} style={{ minWidth: big ? 52 : 40, minHeight: big ? 60 : 48, paddingHorizontal: 4, borderRadius: 12, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' }}>
-      <Txt variant="display" style={{ fontSize: big ? 26 : 22, lineHeight: big ? 45 : 38 }}>{digit}</Txt>
+    {code.split('').map((digit, i) => <View key={i} style={{ minWidth: big ? 56 : 40, minHeight: big ? 64 : 48, paddingHorizontal: 4, borderRadius: 12, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+      <Txt variant="display" style={{ fontSize: big ? 28 : 22, lineHeight: big ? 48 : 38 }}>{digit}</Txt>
     </View>)}
   </View>;
 }
