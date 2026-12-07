@@ -64,6 +64,7 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
         ? element('Press', { accessibilityLabel: accessibilityLabel ?? label, onPress, children: element('Txt', { children: label }) })
         : element('View', { accessible: !!accessibilityLabel, accessibilityLabel, children: [leading, element('Txt', { children: label })] }),
       ProfileChip: ({ label, name, onPress }) => element('Press', { accessibilityLabel: label, onPress, children: element('Txt', { children: name }) }),
+      SkeletonList: 'SkeletonList',
     }),
   };
   function load(path) {
@@ -242,7 +243,7 @@ test('Welcome (Wind 4) is one screen: the line, one sentence, the three lines, a
 test('Nearby places explains its loading, empty and failed states', () => {
   const source = readFileSync(new URL('../src/app/(customer)/index.tsx', import.meta.url), 'utf8');
   assert.match(source, /nearbyPlaces\.error && err\(nearbyPlaces\.error\)/);
-  assert.match(source, /!nearbyPlaces\.data && <Loading/);
+  assert.match(source, /!nearbyPlaces\.data && \(nearbyPlaces\.error \? <Loading failed onRetry=\{nearbyPlaces\.reload\} \/> : <SkeletonList/);
   assert.match(source, /nearbyPlaces\.data\?\.hits\.length === 0/);
   assert.match(source, /Promise\.all\(\[reload\(\), reloadPlaces\(\), nearbyPlaces\.reload\(\)\]\)/);
   assert.match(source, /placePhone\(hit\)/);

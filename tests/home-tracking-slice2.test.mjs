@@ -47,8 +47,10 @@ assert.match(order, /<View pointerEvents="box-none" style=\{\[styles\.topRow, \{
   'Live order top bar floats over the map with box-none pass-through');
 assert.match(order, /<Badge label=\{statusText\(c, order, mine, now\)\} status=\{order\.status\} \/>/,
   'Live order sheet header uses Wind semantic filled Badge');
-assert.match(order, /<View style=\{styles\.liveHead\}>[\s\S]*?accessibilityRole="progressbar"/,
-  'Live order sheet header shows the journey progress rail without expanding Details');
+assert.match(order, /<View style=\{styles\.liveHead\}>[\s\S]*?<JourneyRail step=\{railStep\} label=\{c\.tripProgress\}/,
+  'Live order sheet header shows the kit JourneyRail without expanding Details');
+assert.match(read('../src/wind-kit.tsx'), /export function JourneyRail[\s\S]*?accessibilityRole="progressbar"/,
+  'JourneyRail exposes progressbar accessibility semantics');
 assert.match(order, /<EtaLine eta=\{eta\} km=\{km\} now=\{now\} slow=\{alerts\.length > 0\} toPickup=\{toPickup\} hero \/>/,
   'Live order sheet uses hero EtaLine typography');
 assert.match(order, /plate: \{[^}]*borderWidth: 1\.5[^}]*borderColor: palette\.ink/,

@@ -21,7 +21,8 @@ import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
-import { LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs } from '../../wind-kit';
+import { LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs, SkeletonList } from '../../wind-kit';
+import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
@@ -200,8 +201,8 @@ export default function Home() {
       </View>}>
       <VerifyEmailNudge />
       <ErrorText>{error && c.updatesPaused}</ErrorText>
-      {!data && <Loading failed={!!error} onRetry={reload} />}
-      {cars && <Row gap={6} style={{ marginBottom: 8 }}>
+      {!data && (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={2} />)}
+      {cars && <Row gap={space[2]} style={{ marginBottom: space[2] }}>
         <Ionicons name="car-outline" size={iconSize.sm} color={palette.olive} />
         <Txt variant="caption" style={{ flex: 1 }}>{nearbyLabel}</Txt>
       </Row>}
@@ -212,11 +213,11 @@ export default function Home() {
       {open && service && service !== 'shop' && placeAt && <>
         <Section title={c.personalNearbyPlaces} />
         <ErrorText>{nearbyPlaces.error && err(nearbyPlaces.error)}</ErrorText>
-        {!nearbyPlaces.data && <Loading failed={!!nearbyPlaces.error} onRetry={nearbyPlaces.reload} />}
+        {!nearbyPlaces.data && (nearbyPlaces.error ? <Loading failed onRetry={nearbyPlaces.reload} /> : <SkeletonList rows={3} />)}
         {nearbyPlaces.data?.hits.length === 0 && <Txt variant="caption">{c.personalNoNearbyPlaces}</Txt>}
         {nearbyPlaces.data?.hits?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
           <Press containerStyle={{ flex: 1 }} accessibilityLabel={`${hit.name}, ${spoken(placeDetail(hit, language))}`}
-            onPress={() => bookNearby(service, hit)} style={{ flexDirection: row, alignItems: 'center', gap: 10 }}>
+            onPress={() => bookNearby(service, hit)} style={{ flexDirection: row, alignItems: 'center', gap: space[3] }}>
             <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
             <View style={{ flex: 1 }}>
               <Txt variant="label" numberOfLines={1}>{isolate(hit.name)}</Txt>
@@ -248,13 +249,13 @@ function LiveOrderStrip({ order }: { order: Order }) {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, zIndex: 2 },
-  topRow: { alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: 2 },
+  topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
   identity: { flexShrink: 1 },
   locate: { position: 'absolute', maxWidth: '85%' },
-  note: { position: 'absolute', left: 12, right: 12, backgroundColor: palette.card, borderRadius: 12, padding: 10 },
-  services: { marginBottom: 8 },
-  place: { minHeight: 48, alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: palette.hair },
-  strips: { gap: 8, marginBottom: 4 },
+  note: { position: 'absolute', left: space[3], right: space[3], backgroundColor: palette.card, borderRadius: radius.md, padding: space[3] },
+  services: { marginBottom: space[2] },
+  place: { minHeight: 48, alignItems: 'center', gap: space[3], paddingVertical: space[2], borderTopWidth: 1, borderTopColor: palette.hair },
+  strips: { gap: space[2], marginBottom: space[1] },
   more: { minHeight: 44, justifyContent: 'center' },
 }));

@@ -6,8 +6,10 @@ import { isOpen, type Service } from '../../model';
 import { bookingService, personalServices, type PersonalService } from '../../personal-services';
 import { MoreOrders, OrderRow, useOrders } from '../../parts';
 import { useSession } from '../../session';
+import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { Button, Choices, ErrorText, FilterChips, Header, Loading, Screen, Txt, useCopy } from '../../ui';
+import { SkeletonList } from '../../wind-kit';
 
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
 
@@ -26,8 +28,7 @@ export default function Orders() {
   const service = selectedService !== 'all' && lines.includes(selectedService) ? selectedService : 'all';
   const visible = service === 'all' ? periodOrders : periodOrders?.filter(order => orderLine(order.service) === service);
   const empty = visible?.length === 0;
-  const footer = !visible && error ? <Button title={c.retry} onPress={reload} />
-    : empty && period === 'current' && service === 'all' ? <Button title={c.home} onPress={() => router.navigate('/')} /> : undefined;
+  const footer = empty && period === 'current' && service === 'all' ? <Button title={c.home} onPress={() => router.navigate('/')} /> : undefined;
   return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.orders} />
     <Choices tabs="underline" label={c.orders} items={[{ key: 'current', label: c.personalCurrent }, { key: 'past', label: c.personalPast }]}
@@ -35,8 +36,8 @@ export default function Orders() {
     {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
       value={service} onChange={setService} />}
     <ErrorText>{error && err(error)}</ErrorText>
-    {!visible ? !error && <Loading /> : <>
-      {empty ? <View style={{ gap: 8, alignItems: 'center', paddingVertical: 40 }}>
+    {!visible ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <>
+      {empty ? <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>
         <Ionicons name="receipt-outline" size={28} color={palette.olive} />
         <Txt variant="h2" center header>{service !== 'all' ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
       </View> : visible.map(order => <View key={order.id} style={{ borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>

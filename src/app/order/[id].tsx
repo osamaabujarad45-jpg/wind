@@ -43,11 +43,11 @@ import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../
 import {
   Appear, Avatar, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
+import { space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { CodeCells } from '../../wind-kit';
+import { CodeCells, JourneyRail, Note, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 const DONE = ZoomIn.duration(300);
-const steps = statusFlow.slice(1); // assigned → completed
 
 // Exact pins open turn-by-turn directions; without one, a search for the landmark is the best we can do.
 function openMaps(point: Point | null, place: string, landmark: string, region: string) {
@@ -187,7 +187,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   }, [hasLiveCountdown]);
 
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
-  if (!order || !me) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText><Loading failed={!!error} onRetry={reload} /></Screen></View>;
+  if (!order || !me) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText>{error ? <Loading failed onRetry={reload} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={2} decorative /></View>}</Screen></View>;
 
   const role = me.user.role;
   const isCustomer = role === 'customer', isDriver = role === 'driver', isAdmin = role === 'admin';
@@ -200,7 +200,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const from = city(order.pickupCity), to = city(order.dropoffCity);
   const pickup = order.pickupPoint ?? from, dropoff = order.dropoffPoint ?? to;
   // A held or returning item is still past pickup; the bar does not move backwards.
-  const step = steps.indexOf(['on_hold', 'returning'].includes(order.status) ? 'in_transit' : order.status);
+  const railStep = Math.max(0, Math.min(4, statusFlow.indexOf(['on_hold', 'returning'].includes(order.status) ? 'in_transit' : order.status))) as 0 | 1 | 2 | 3 | 4;
   // a ride under way needs no step, for rider or driver: the bar shows it, and help sits at the foot.
   // Steps speak to the customer or the assigned driver; an admin is neither.
   // The delivery code is the recipient's only on a parcel or load that names one; the caption and the field agree.
@@ -655,10 +655,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
       <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
       {activeStatuses.includes(order.status) && (!live || order.assignedAt || order.pickedUpAt) && <View style={styles.divider}>
-        {!live && <View style={[styles.progress, { flexDirection: row }]} accessibilityRole="progressbar" accessibilityLabel={c.tripProgress}
-          accessibilityValue={{ min: 0, max: steps.length, now: step + 1 }}>
-          {steps.map((s, i) => <View key={s} style={[styles.segment, i <= step && { backgroundColor: palette.olive }]} />)}
-        </View>}
+        {!live && <JourneyRail step={railStep} label={c.tripProgress} />}
         {(order.assignedAt || order.pickedUpAt) && <Txt variant="caption" style={!live && { marginTop: 8 }}>
           {[`${c.requested} ${time(order.createdAt)}`, order.assignedAt && `${c.driverAssigned} ${time(order.assignedAt)}`,
             order.pickedUpAt && `${c.in_transit} ${time(order.pickedUpAt)}`].filter(Boolean).join(' · ')}
@@ -889,10 +886,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     <ErrorText>{(rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <ErrorText>{c.updatesPaused}</ErrorText>}
     {showSafety && order.safetyReport?.status === 'open' && !(safety?.id === id && safety.open) && <Txt variant="label">{c.safetyReported}</Txt>}
-    {order.safetyHold && <Row gap={6} style={{ marginBottom: 6 }}>
-        <Ionicons name="shield-outline" size={16} color={palette.warn} />
-        <Txt variant="caption" style={{ flex: 1, color: palette.warn }}>{c.safetyPaused}</Txt>
-    </Row>}
+    {order.safetyHold && <View style={{ marginBottom: space[2] }}><Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note></View>}
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
     {!!booked && <Row gap={8} style={{ marginBottom: 4 }}>
       <Ionicons name="calendar-outline" size={18} color={palette.olive} />
@@ -917,10 +911,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             <Row gap={8} style={{ flexWrap: 'wrap' }}>
               <Badge label={statusText(c, order, mine, now)} status={order.status} />
             </Row>
-            <View style={[styles.progress, { flexDirection: row }]} accessibilityRole="progressbar" accessibilityLabel={c.tripProgress}
-              accessibilityValue={{ min: 0, max: steps.length, now: step + 1 }}>
-              {steps.map((s, i) => <View key={s} style={[styles.segment, i <= step && { backgroundColor: palette.olive }]} />)}
-            </View>
+            <JourneyRail step={railStep} label={c.tripProgress} />
           </View>
           {etaLeads && eta &&
             <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero />}
@@ -1343,8 +1334,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   plate: { marginTop: 4, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, borderWidth: 1.5, borderColor: palette.ink, backgroundColor: palette.card },
   plateText: { letterSpacing: 1.2, fontVariant: ['tabular-nums'], color: palette.ink },
   map: { borderRadius: 16, overflow: 'hidden', backgroundColor: palette.card, marginBottom: 12 },
-  progress: { gap: 4 },
-  segment: { flex: 1, height: 5, borderRadius: 3, backgroundColor: palette.muted },
   divider: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },
   section: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 10 },
   person: { paddingVertical: 8 },
