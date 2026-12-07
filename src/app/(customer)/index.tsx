@@ -1,5 +1,5 @@
 // Personal home keeps the current trip and the next booking over the map.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,6 +10,7 @@ import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { activeStatuses, city, currentRank, isolate, isOpen, isServiceStop, ltr, orderCode, servedCity, type Order, type Places, type Point, type Service } from '../../model';
 import { openProfiles, profilesLabel, useProfileUpdates } from '../../profile-switch';
 import { bookingService, lastShopAddress, personalServices, rememberHomeDestination, type PersonalService } from '../../personal-services';
+import { buildHomePlacesCache, loadHomePlacesCache, saveHomePlacesCache, type HomePlacesSnapshot } from '../../home-places-cache';
 import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-location';
 import { SceneMap } from '../../scene-map';
 import { mapHostActive } from '../../map-host-state';
@@ -21,7 +22,7 @@ import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
-import { LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs, SkeletonList } from '../../wind-kit';
+import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs, SkeletonList } from '../../wind-kit';
 import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
@@ -70,30 +71,77 @@ export default function Home() {
   const choice = remembered && lines.includes(remembered) ? remembered : lines[0];
   const service = choice ? bookingService(choice, enabled) : undefined;
   const { data: places, reload: reloadPlaces } = useApi<Places>(service === 'shop' ? '/me/places?shopDelivery=1' : service ? '/me/places' : null);
+  const accountId = me?.user.id ?? null;
+  const [cacheState, setCacheState] = useState<{ accountId: number | null; snapshot: HomePlacesSnapshot | null }>({ accountId: null, snapshot: null });
+  const cachedPlaces = accountId !== null && cacheState.accountId === accountId ? cacheState.snapshot : null;
+  useEffect(() => {
+    if (accountId === null) return;
+    let active = true;
+    void loadHomePlacesCache(accountId).then(snapshot => {
+      if (active) setCacheState({ accountId, snapshot });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [accountId]);
+  const lastSavedRef = useRef<{ accountId: number; json: string } | null>(null);
+  useEffect(() => {
+    if (accountId === null || (places === undefined && data === undefined)) return;
+    if (cacheState.accountId !== accountId && (places === undefined || data === undefined)) return;
+    const savedForCache = places !== undefined ? places.saved : (cachedPlaces?.saved ?? []);
+    const shopDeliveryForCache = places?.shopDelivery !== undefined
+      ? places.shopDelivery
+      : lastShopAddress(data ?? []) ?? cachedPlaces?.shopDelivery;
+    const mergedPlaces: Places = { saved: savedForCache, recent: places?.recent ?? [], shopDelivery: shopDeliveryForCache };
+    const built = buildHomePlacesCache(accountId, mergedPlaces, data ?? []);
+    const snapshot: HomePlacesSnapshot = data === undefined && cachedPlaces
+      ? {
+          ...built,
+          recent: cachedPlaces.recent.filter(item =>
+            !built.saved.some(s => JSON.stringify([s.city, s.note]) === JSON.stringify([item.city, item.note]))
+          ),
+        }
+      : built;
+    const json = JSON.stringify({ saved: snapshot.saved, recent: snapshot.recent, shopDelivery: snapshot.shopDelivery });
+    if (lastSavedRef.current?.accountId === accountId && lastSavedRef.current.json === json) return;
+    lastSavedRef.current = { accountId, json };
+    void saveHomePlacesCache(accountId, snapshot);
+  }, [accountId, cacheState.accountId, cachedPlaces, places, data]);
+
   const latestShopAddress = places?.shopDelivery;
-  const shopAddress = choice !== 'shop' ? null : latestShopAddress === undefined ? lastShopAddress(orders)
+  const cachedShopAddress = cachedPlaces?.shopDelivery && servedCity(cachedPlaces.shopDelivery.point) === cachedPlaces.shopDelivery.city
+    ? cachedPlaces.shopDelivery : null;
+  const shopAddress = choice !== 'shop' ? null : latestShopAddress === undefined ? (lastShopAddress(orders) ?? cachedShopAddress)
     : latestShopAddress && servedCity(latestShopAddress.point) === latestShopAddress.city ? latestShopAddress : null;
   const destination = choice === 'ride' ? c.whereTo : choice === 'send' ? c.personalSendWhere
     : shopAddress ? fill(c.personalShopWhere, { address: isolate(shopAddress.note) }) : c.personalShopNoAddress;
   const spokenDestination = shopAddress ? fill(c.personalShopWhere, { address: shopAddress.note }) : destination;
 
   // Keep landmark and pin together. Recent destinations reuse an order ID rather than putting the address in the URL.
-  const saved = places?.saved.filter(place => isServiceStop(place.city, place.point)) ?? [];
+  const saved = (places !== undefined ? places.saved : (cachedPlaces?.saved ?? [])).filter(place => isServiceStop(place.city, place.point));
   const seen = new Set(saved.map(place => JSON.stringify([place.city, place.note])));
+  const recentPlaces = data !== undefined
+    ? orders.flatMap(order => {
+        if (isOpen(order) || order.status === 'cancelled' || !order.dropoffNote || !isServiceStop(order.dropoffCity, order.dropoffPoint)) return [];
+        const key = JSON.stringify([order.dropoffCity, order.dropoffNote]);
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{ key: `${order.id}:dropoff`, note: order.dropoffNote, city: order.dropoffCity, point: order.dropoffPoint ?? null,
+          title: order.dropoffNote, icon: 'time-outline' as const, params: { again: String(order.id), keep: 'dropoff' as const } }];
+      }).slice(0, 3)
+    : (cachedPlaces?.recent ?? []).flatMap(item => {
+        if (!item.note || !isServiceStop(item.city, item.point)) return [];
+        const key = JSON.stringify([item.city, item.note]);
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{ key: `${item.orderId}:dropoff`, note: item.note, city: item.city, point: item.point,
+          title: item.note, icon: 'time-outline' as const, params: { again: String(item.orderId), keep: 'dropoff' as const } }];
+      }).slice(0, 3);
   const quickPlaces = [
     ...saved.map(place => ({
       key: `saved:${place.id}`, note: place.note, city: place.city, point: place.point ?? null, title: c[`place_${place.label}`],
       icon: place.label === 'home' ? 'home-outline' as const : place.label === 'work' ? 'briefcase-outline' as const : 'bookmark-outline' as const,
       params: { saved: String(place.id) },
     })),
-    ...orders.flatMap(order => {
-      if (isOpen(order) || order.status === 'cancelled' || !order.dropoffNote || !isServiceStop(order.dropoffCity, order.dropoffPoint)) return [];
-      const key = JSON.stringify([order.dropoffCity, order.dropoffNote]);
-      if (seen.has(key)) return [];
-      seen.add(key);
-      return [{ key: `${order.id}:dropoff`, note: order.dropoffNote, city: order.dropoffCity, point: order.dropoffPoint ?? null,
-        title: order.dropoffNote, icon: 'time-outline' as const, params: { again: String(order.id), keep: 'dropoff' as const } }];
-    }).slice(0, 3),
+    ...recentPlaces,
   ];
   const peekPlaces = primary || fontScale > wrapAbove || height < 740 ? 0 : 1;
   const renderPlaces = (start: number, end?: number) => {
@@ -195,9 +243,7 @@ export default function Home() {
         {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
           <Txt variant="label" style={{ color: palette.olive }}>{moreLabel}</Txt>
         </Press>}
-        {!!error && !open && <View accessibilityLiveRegion="polite"><Press accessibilityRole="button" onPress={() => { void reload(); }} style={styles.more}>
-          <Row gap={8}><Ionicons name="refresh-outline" size={iconSize.sm} color={palette.warn} /><Txt variant="caption" style={{ flex: 1, color: palette.warn }}>{c.updatesPaused}</Txt></Row>
-        </Press></View>}
+        {!!error && !open && <View accessibilityLiveRegion="polite" style={styles.banner}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
         {!open && renderPlaces(0, peekPlaces)}
       </View>}>
       <VerifyEmailNudge />
@@ -258,5 +304,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   services: { marginBottom: space[2] },
   place: { minHeight: 48, alignItems: 'center', gap: space[3], paddingVertical: space[2], borderTopWidth: 1, borderTopColor: palette.hair },
   strips: { gap: space[2], marginBottom: space[1] },
+  banner: { marginBottom: space[2] },
   more: { minHeight: 44, justifyContent: 'center' },
 }));

@@ -14,6 +14,10 @@ export function readHomeDestination(accountId: number, key: string) {
   return selected?.accountId === accountId && selected.key === key ? selected.place : null;
 }
 
+export function clearHomeDestination() {
+  selected = undefined;
+}
+
 export function bookingService(line: PersonalService, enabled: readonly string[]): Service | undefined {
   if (line === 'send') return enabled.includes('parcel') ? 'parcel' : enabled.includes('freight') ? 'freight' : undefined;
   return enabled.includes(line) ? line : undefined;

@@ -7,7 +7,7 @@ import { shopAddressForOrder } from '../src/personal-services.ts';
 
 // Render the real route functions with deterministic hooks and inspect their controls. Navigation,
 // storage and the order feed are boundaries; selecting a control runs the route's own event handler.
-function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}, orders = [], profiles = false, updates = 0 } = {}) {
+function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}, orders = [], places = undefined, error = undefined, reload = () => {}, userId = 1, profiles = false, updates = 0 } = {}) {
   const modules = new Map(), effects = [], pushes = [], saved = new Map(Object.entries(initial));
   let state = [], cursor = 0, continued = 0;
   const languages = [];
@@ -40,8 +40,8 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
       useCopy: () => ({ c: load('src/copy.ts').copy.en, row: 'row', language: 'en', rtl: false }) },
     'src/theme-context.tsx': { useTheme: () => ({ palette: {} }), themedStyles: make => () => make({}, {}) },
     'src/parts.tsx': { OrderRow: 'OrderRow', ServiceIcon: 'ServiceIcon', useOrders: () => ({ data: orders }), tripTitle: () => 'Route' },
-    'src/api.ts': { useApi: path => ({ data: path === '/orders' ? orders : undefined }) },
-    'src/session.tsx': { useSession: () => ({ me: { user: { id: 1, name: 'Layla Haddad' }, settings: {}, capabilities: { enabledServices: enabled }, ...(profiles && { accountProfile: 'personal' }) }, language: 'en', finishOnboarding: () => { continued++; },
+    'src/api.ts': { useApi: path => path === '/orders' ? { data: orders, error, reload } : path?.startsWith('/me/places') ? { data: places, reload: () => {} } : { data: undefined } },
+    'src/session.tsx': { useSession: () => ({ me: { user: { id: userId, name: 'Layla Haddad' }, settings: {}, capabilities: { enabledServices: enabled }, ...(profiles && { accountProfile: 'personal' }) }, language: 'en', finishOnboarding: () => { continued++; },
       setLanguage: language => languages.push(language) }) },
     'src/install-link.tsx': { InstallLink: 'InstallLink' },
     'src/storage.ts': { storage: {
@@ -56,6 +56,7 @@ function harness({ enabled = ['ride', 'parcel', 'freight', 'shop'], initial = {}
     'src/motion.tsx': { default: { View: 'Animated' }, useReducedMotion: () => true },
     // The kit drawn one level deep with the semantics wind-kit.tsx gives it (checked against the source at the end of this file).
     'src/wind-kit.tsx': kit({
+      Banner: ({ text, action, onAction }) => element('Banner', { text, action, onAction }),
       LiveStrip: 'LiveStrip',
       ServiceTabs: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
         children: items.map(item => element('Pressable', { accessibilityRole: 'radio', accessibilityLabel: item.label, accessibilityState: { checked: item.line === value }, 'aria-checked': item.line === value, onPress: () => onChange(item.line) })) }),
@@ -295,4 +296,53 @@ test('Home names the profile chip and Roads without bidi marks, and both open th
   const identity = nodes(plain).find(n => n.type === 'View' && n.props.accessible === false && n.props.children?.[1]?.props?.children === '⁨Layla⁩');
   assert.ok(identity, 'without profiles the name is a plain chip: isolated on screen, not a control');
   assert.equal(identity.props.onPress, undefined);
+});
+
+test('Home hydrates cached saved/shop shortcuts immediately when offline and shows Wind 4 Banner on updates paused', async () => {
+  const ramallah = { latitude: 31.9038, longitude: 35.2034 };
+  const snapshot = {
+    schemaVersion: 1,
+    accountId: 1,
+    savedAt: Date.now(),
+    saved: [{ id: 11, label: 'home', city: 'ramallah', note: 'Al-Manara', point: ramallah }],
+    recent: [{ orderId: 22, city: 'nablus', note: 'Clock Tower', point: null }],
+    shopDelivery: { id: 33, city: 'ramallah', note: 'Blue Gate', point: ramallah },
+  };
+  let reloads = 0;
+  const h = harness({
+    userId: 1,
+    orders: undefined,
+    places: undefined,
+    error: 'network',
+    reload: () => { reloads++; },
+    initial: { 'wind.homePlaces.v1.1': JSON.stringify(snapshot) },
+  });
+  await h.render(home);
+  const tree = await h.render(home);
+  const banner = nodes(tree).find(n => n.type === 'Banner');
+  assert.ok(banner, 'collapsed Home peek shows Wind 4 Banner when updates fail');
+  assert.equal(banner.props.action, 'Try again');
+  banner.props.onAction();
+  assert.equal(reloads, 1);
+
+  const homeShortcut = nodes(tree).find(n => n.props.accessibilityLabel === 'Home, Al-Manara, Ramallah');
+  assert.ok(homeShortcut, 'cached Home shortcut renders immediately offline');
+  homeShortcut.props.onPress();
+  assert.equal(h.pushes.at(-1).pathname, '/book');
+  assert.equal(h.pushes.at(-1).params.saved, '11');
+
+  radios(tree).find(p => p.accessibilityLabel === 'Shop').onPress();
+  const shopTree = await h.render(home);
+  assert.ok(labels(shopTree).some(l => l?.includes('Blue Gate')), 'cached Shop delivery address renders in SearchPill immediately');
+
+  // Another account cannot see user 1's cached shortcuts.
+  const other = harness({
+    userId: 2,
+    orders: undefined,
+    places: undefined,
+    initial: { 'wind.homePlaces.v1.1': JSON.stringify(snapshot) },
+  });
+  await other.render(home);
+  const otherTree = await other.render(home);
+  assert.ok(!labels(otherTree).some(l => l?.includes('Al-Manara')), 'per-account isolation prevents cross-account home shortcut leakage');
 });

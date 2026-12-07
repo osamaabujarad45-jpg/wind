@@ -57,7 +57,8 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
     useMemo(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
     useEffect(fn, deps) { const i = cursor++, old = slots[i]; if (!same(old?.deps, deps)) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); },
   };
-  const clearedCartUsers = [], cartScopes = [];
+  const clearedCartUsers = [], cartScopes = [], clearedHomePlacesUsers = [];
+  let clearedHomeDestinations = 0;
   const modules = {
     react: { ...react, __esModule: true, default: react }, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
     'react-native': { Platform: { OS: platform }, AppState: { addEventListener: () => ({ remove() {} }) } },
@@ -80,6 +81,12 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
     './shop-cart': {
       clearShopCartForSignOut: async id => { clearedCartUsers.push(id ?? null); },
       setShopCartUser: id => { cartScopes.push(id); },
+    },
+    './home-places-cache': {
+      clearHomePlacesCache: async id => { clearedHomePlacesUsers.push(id ?? null); },
+    },
+    './personal-services': {
+      clearHomeDestination: () => { clearedHomeDestinations++; },
     },
     // A14 wake handling has its own suite (deadline-recovery); here no native wake is ever pending.
     './deadline-wake': { deadlineWake: { clear: async () => {}, subscribe: () => ({ remove() {} }) } },
@@ -109,7 +116,7 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
     render() { cursor = 0; effects = []; const tree = context.exports.SessionProvider({ children: null }); effects.forEach(fn => fn()); return tree.props.value; },
     expire(ms) { for (const [id, timer] of [...timers]) if (timer.delay <= ms) { timers.delete(id); timer.fn(); } },
     credential: () => credential, stored: key => values.get(key) ?? null, setStored: (key, value) => values.set(key, value), localPushDrops: () => localPushDrops, calls, pushBindings, retiredPush,
-    clearedCartUsers, cartScopes,
+    clearedCartUsers, cartScopes, clearedHomePlacesUsers, clearedHomeDestinations: () => clearedHomeDestinations,
     recoveryRecords: () => [...values.keys()].filter(key => key.startsWith('wind.recovery.v1.') && !key.endsWith('.index')),
     failRead(key) { failedRead = key; },
     failWrite(key) { failedWrite = key; },
@@ -482,6 +489,7 @@ for (const platform of ['android', 'web']) {
   assert.equal(h.render().me.user.id, next.user.id);
   assert.equal((await h.read('command')).order, 'replacement', 'a delayed old cache deletion cannot delete the replacement cache');
   assert.deepEqual(h.clearedCartUsers, [], 'cross-tab replacement during signOut never clears the replacement account shop cart');
+  assert.deepEqual(h.clearedHomePlacesUsers, [], 'cross-tab replacement during signOut never clears the replacement account home places cache');
   assert.equal(h.cartScopes.at(-1), next.user.id, 'cross-tab replacement keeps the replacement account shop cart scope');
   assert.equal(h.stored(chatOutbox.outboxKey(next.user.id)), 'keep-next-outbox', 'cross-tab replacement never deletes the replacement account chat outbox');
   assert.equal(h.calls.some(call => call.path === '/auth/logout'), false);
@@ -716,6 +724,8 @@ console.log('Session recovery: failed removal keeps the recovery record, 401 alw
   assert.equal(state.me?.user.id, 77);
   await state.signOut();
   assert.deepEqual(h.clearedCartUsers, [77], 'explicit signOut clears persisted shop cart for the signed-out userId');
+  assert.deepEqual(h.clearedHomePlacesUsers, [77], 'explicit signOut clears persisted home places cache for the signed-out userId');
+  assert.ok(h.clearedHomeDestinations() >= 1, 'explicit signOut clears in-memory home destination');
   assert.equal(h.cartScopes.at(-1), null, 'signOut resets in-memory shop cart scope to null');
   h.close();
 }
@@ -726,10 +736,12 @@ console.log('Session recovery: failed removal keeps the recovery record, 401 alw
   h.expireSession();
   for (let i = 0; i < 6; i++) await flush();
   assert.deepEqual(h.clearedCartUsers, [], 'forced 401 session expiry keeps persisted shop cart (matching outbox semantics)');
+  assert.deepEqual(h.clearedHomePlacesUsers, [88], 'forced 401 expiry clears persisted home places cache for the expired account');
   assert.equal(h.cartScopes.at(-1), null, 'forced 401 expiry clears in-memory shop cart scope');
   // Calling explicit signOut after a forced 401 must NOT bleed stale signedInUser=88 to delete User 88's cart.
   await h.render().signOut();
   assert.deepEqual(h.clearedCartUsers, [], 'endLocally cleared signedInUser so a subsequent signOut never deletes the prior account cart');
+  assert.deepEqual(h.clearedHomePlacesUsers, [88], 'endLocally cleared signedInUser so a subsequent signOut never deletes another account home places cache');
   h.close();
 }
 {

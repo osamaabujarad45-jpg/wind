@@ -30,6 +30,7 @@ import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freig
 import { FreightScopeForm } from '../freight-details';
 import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
+import { loadHomePlacesCache } from '../home-places-cache';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { themedStyles, useTheme } from '../theme-context';
 
@@ -446,9 +447,11 @@ function BookForm() {
       } else if (params.saved && copied.current !== `saved:${params.saved}`) {
         const places = await placesRequest.current?.catch(() => null);
         if (!mounted) return;
-        const place = places?.saved.find(item => String(item.id) === params.saved);
+        const cached = !places ? await loadHomePlacesCache(accountId).catch(() => null) : null;
+        if (!mounted) return;
+        const place = (places ?? cached)?.saved.find(item => String(item.id) === params.saved);
         copied.current = `saved:${params.saved}`;
-        if (place) applyHomeDestination({ ...place, point: place.point ?? null });
+        if (place && isServiceStop(place.city, place.point ?? null)) applyHomeDestination({ ...place, point: place.point ?? null });
         else setError(c.placeUnavailable);
       } else if (!params.saved && params.again && copied.current !== `${params.again}:${params.keep}`) {
         // Order again (SPEC-order-again.md): an in-flight pending booking above always wins over the old order.
