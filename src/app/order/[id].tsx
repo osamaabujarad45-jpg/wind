@@ -27,6 +27,7 @@ import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFar
 import { arrivingNow, kmLabel } from '../../map-math';
 import { advanceRequest, type AdvanceRequest } from '../../driver-command';
 import { recoverDriverAction } from '../../driver-recovery';
+import { orderRecoveryBanner } from '../../order-recovery-banner';
 import { useDriverRecovery } from '../../use-driver-recovery';
 import { effectiveRuntime } from '../../runtime-config';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
@@ -45,7 +46,7 @@ import {
 } from '../../ui';
 import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 const DONE = ZoomIn.duration(300);
 
@@ -122,8 +123,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const seals = sealProof.context === proofContext ? sealProof.checks : {};
   const setSeals = (checks: Record<number, boolean>) => setSealProof({ context: proofContext, checks });
   const problemAttempt = useRef<{ orderId: number; status: string; proofVersion?: number; requestId: string } | null>(null);
-  useDriverRecovery(polled, me?.user.id, !error && me?.user.role === 'driver' && !busy,
-    reload, next => { setData(next); work.update(next); }, () => { setAdvanceLocked(null); advanceAttempt.current = null; problemAttempt.current = null; });
+  const driverRecovery = useDriverRecovery(polled, me?.user.id, !error && me?.user.role === 'driver' && !busy,
+    reload, next => { setData(next); work.update(next); }, () => { setAdvanceLocked(null); setActionError(''); advanceAttempt.current = null; problemAttempt.current = null; });
   const [decision, setDecision] = useState({ id, reason: '' });
   const [dispute, setDispute] = useState({ id, reason: '' });
   const [report, setReport] = useState({ id, open: false }); // keyed like the dispute draft: another order starts closed
@@ -490,6 +491,15 @@ function OrderDetail({ me }: { me: Me | null }) {
     {offerList}
   </View>;
   const active = activeStatuses.includes(order.status);
+  const recoveryBanner = orderRecoveryBanner({
+    mine,
+    hasRecovery: !!order.recovery,
+    recoveryState: driverRecovery.state,
+    recoveryOrderId: driverRecovery.orderId,
+    actionError,
+    pendingMessage: c.err_driver_command_pending,
+    otherOrderMessage: c.err_driver_command_other_order,
+  });
   const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || showRideTripCode);
   const body = <>
     {!dockAccept && accept}
@@ -883,8 +893,11 @@ function OrderDetail({ me }: { me: Me | null }) {
       scrollHeader={(active || finding) && (shortUpright || fontScale > 1.35) || offersAtPeek}
       header={<View style={{ paddingBottom: 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
-    <ErrorText>{(rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
-    {error && <ErrorText>{c.updatesPaused}</ErrorText>}
+    <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
+    {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
+    {recoveryBanner?.kind === 'checking' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="sync-outline" text={c.loadingState} tone="neutral" /></View>}
+    {recoveryBanner?.kind === 'pending' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="cloud-upload-outline" text={c.err_driver_command_pending} tone="attention" action={c.retry} onAction={() => { setActionError(''); void (error ? reload() : driverRecovery.retry()); }} /></View>}
+    {recoveryBanner?.kind === 'other_order' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="alert-circle-outline" text={c.err_driver_command_other_order} tone="attention" action={orderCode(recoveryBanner.orderId)} onAction={() => router.push(`/order/${recoveryBanner.orderId}`)} /></View>}
     {showSafety && order.safetyReport?.status === 'open' && !(safety?.id === id && safety.open) && <Txt variant="label">{c.safetyReported}</Txt>}
     {order.safetyHold && <View style={{ marginBottom: space[2] }}><Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note></View>}
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
@@ -998,7 +1011,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.status === 'completed' || finding || activeStatuses.includes(order.status) ? null
       : <Row style={{ marginTop: -6, marginBottom: 10 }}><Badge label={statusText(c, order, mine, now)} status={order.status} /></Row>}
     {/* completed: the banner below already says it, with the time; a second badge one line above only echoes */}
-    {error && <ErrorText>{c.updatesPaused}</ErrorText>}
+    {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
     {body}
   </Screen></View>;
 }

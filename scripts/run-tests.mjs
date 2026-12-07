@@ -214,7 +214,8 @@ const suites = [
   "ride-pricing.test.mjs",
   "shop-pricing.test.mjs",
   "flow-views.test.mjs",
-  "captain-signup.test.mjs"
+  "captain-signup.test.mjs",
+  "order-recovery-banner.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new tests/*.test.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.
