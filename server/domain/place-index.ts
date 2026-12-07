@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { city, crowKm, foldPlace, nearestCity, servedCity, serviceCities, withinCityRange, type CityId, type Point } from '../../src/model.ts';
 import { approvedPlaceSuggestions, contributionDetail } from './place-contributions.ts';
+import { applyPlaceWithdrawals, placeWithdrawalKey, withdrawalMatches, type PlaceWithdrawal } from './place-withdrawals.ts';
 import { publicWebsite } from './public-url.ts';
 
 // The app dedupes wider search results with the same rule (src/trip-search.tsx), so it lives in src/model.ts.
@@ -17,21 +18,33 @@ type Guards = {
   limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
   limitKey: (userId: number) => string;
   all?: (sql: string, ...params: any[]) => Promise<Record<string, any>[]>;
+  withdrawals?: () => Promise<PlaceWithdrawal[]>;
 };
 export type PlaceKind = 'town' | 'area' | 'health' | 'education' | 'worship' | 'food' | 'bank' | 'fuel' | 'transit' | 'shop' | 'junction' | 'poi' | 'street';
-export type SuggestHit = { name: string; detail: string; latitude: number; longitude: number; kind: PlaceKind; phone?: string; website?: string; hours?: string; category?: string };
-export type PinLabel = { name: string; detail: string; phone?: string; website?: string; hours?: string; category?: string };
+export type PlaceSource = 'osm' | 'curated' | 'wind_verified';
+export type PlaceContactStatus = 'source_only' | 'verified_public';
+export type SuggestHit = {
+  name: string; detail: string; latitude: number; longitude: number; kind: PlaceKind;
+  phone?: string; website?: string; hours?: string; category?: string;
+  placeKey?: string; source?: PlaceSource; contactStatus?: PlaceContactStatus; dataBuilt?: string;
+};
+export type PinLabel = {
+  name: string; detail: string;
+  phone?: string; website?: string; hours?: string; category?: string;
+  placeKey?: string; source?: PlaceSource; contactStatus?: PlaceContactStatus; dataBuilt?: string;
+};
 type Lang = 'ar' | 'en';
 // A place, or a street at the sample closest to the query's `near`.
 // Literal tokens occupy indices [0, literalCount) of `tokens`; expanded transliteration/synonym/compound tokens follow.
 type Row = {
   ar: string; en: string; aliases: string[]; latitude: number; longitude: number; kind: PlaceKind; rank: number;
   phone: string; website: string; hours: string; category: string; served: CityId;
+  osmId?: string; source: 'osm' | 'curated'; dataBuilt?: string;
   tokens: string[]; literalCount: number; areaTokens: string[];
   keys: string[]; latinKeys: string[]; squashed: string[]; latinSquashed: string[];
   samples?: number[];
 };
-type PlaceTuple = [string, string, number, number, PlaceKind, number, string?, string?, string?, string?, string?];
+type PlaceTuple = [string, string, number, number, PlaceKind, number, string?, string?, string?, string?, string?, string?];
 type CuratedPlace = { ar: string; en: string; aliases?: string[]; lat: number; lng: number; kind: PlaceKind; rank: number; category?: string; phone?: string; website?: string; hours?: string };
 
 // "ال" is optional when people type: مستشفى finds المستشفى and the reverse.
@@ -196,7 +209,7 @@ for (const c of serviceCities) {
 const BUCKET = 0.01; // about a kilometre
 const bucketKey = (lat: number, lng: number) => Math.floor(lat / BUCKET) * 100_000 + Math.floor(lng / BUCKET);
 type StreetSample = Point & { row: Row };
-type Index = { rows: Row[]; pois: Map<number, Row[]>; areas: Map<number, Row[]>; streets: Map<number, StreetSample[]>; byPrefix: Map<string, Row[]> };
+type Index = { built: string; rows: Row[]; pois: Map<number, Row[]>; areas: Map<number, Row[]>; streets: Map<number, StreetSample[]>; byPrefix: Map<string, Row[]> };
 let loaded: Index | null = null;
 
 function index(): Index {
@@ -204,7 +217,8 @@ function index(): Index {
   latinFoldCache = new Map();
   try {
   const raw = JSON.parse(gunzipSync(readFileSync(new URL('../data/places-ps.json.gz', import.meta.url))).toString('utf8')) as
-    { places: PlaceTuple[]; streets: [string, string][]; points: number[] };
+    { built?: string; manifest?: { built?: string }; places: PlaceTuple[]; streets: [string, string][]; points: number[] };
+  const built = raw.manifest?.built ?? raw.built ?? '';
   const curated = JSON.parse(readFileSync(new URL('../data/places-wb-curated.json', import.meta.url), 'utf8')) as CuratedPlace[];
   const pois = new Map<number, Row[]>(), areas = new Map<number, Row[]>(), streets = new Map<number, StreetSample[]>();
   const putNum = <T,>(map: Map<number, T[]>, key: number, value: T) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
@@ -212,7 +226,7 @@ function index(): Index {
 
   const rows: Row[] = [];
   for (let i = 0; i < raw.places.length; i++) {
-    const [rawAr, rawEn, latitude, longitude, kind, rank, phone = '', website = '', hours = '', rawCategory = '', rawAliases = ''] = raw.places[i]!;
+    const [rawAr, rawEn, latitude, longitude, kind, rank, phone = '', website = '', hours = '', rawCategory = '', rawAliases = '', osmId = ''] = raw.places[i]!;
     const served = servedCity({ latitude, longitude });
     if (!served) continue; // skip inactive Gaza rows and out-of-area entries from the active West Bank scan index
     const category = rawCategory === 'yes' ? '' : rawCategory;
@@ -237,6 +251,7 @@ function index(): Index {
     // a valid link is never discarded just because the old 90-character build happened to end there.
     const row: Row = {
       ar, en, aliases, latitude, longitude, kind, rank, phone, website: website ? publicWebsite(website) : '', hours, category, served,
+      ...(osmId ? { osmId } : {}), source: 'osm', ...(built ? { dataBuilt: built } : {}),
       areaTokens: CITY_TOKENS.get(served) ?? [],
       ...describeFolded(foldedList),
     };
@@ -324,6 +339,7 @@ function index(): Index {
       const row: Row = {
         ar: cur.ar, en: cur.en, aliases, latitude: cur.lat, longitude: cur.lng, kind: cur.kind, rank: cur.rank,
         phone: cur.phone ?? '', website: cur.website ? publicWebsite(cur.website) : '', hours: cur.hours ?? '', category: cur.category ?? '', served,
+        source: 'curated',
         areaTokens: CITY_TOKENS.get(served) ?? [],
         ...allDesc,
       };
@@ -345,6 +361,7 @@ function index(): Index {
     return {
       ar, en, aliases: [], latitude: 0, longitude: 0, kind: 'street' as const, rank: 3,
       phone: '', website: '', hours: '', category: '', served: 'ramallah' as CityId,
+      source: 'osm' as const, ...(built ? { dataBuilt: built } : {}),
       areaTokens: [], samples: [], ...describeFolded(foldedList),
     };
   });
@@ -397,7 +414,7 @@ function index(): Index {
     if (row.squashed.length) addPrefixes(row, i, row.squashed);
   }
 
-  return loaded = { rows, pois, areas, streets, byPrefix };
+  return loaded = { built, rows, pois, areas, streets, byPrefix };
   } finally {
     latinFoldCache = null;
   }
@@ -416,6 +433,36 @@ const closest = <T extends Point>(list: T[], point: Point) => list.reduce<{ item
   return !best || km < best.km ? { item, km } : best;
 }, null);
 const label = (row: Pick<Row, 'ar' | 'en'>, lang: Lang) => (lang === 'ar' ? row.ar || row.en : row.en || row.ar);
+
+function rowMeta(row: Row, point: Point): Pick<SuggestHit, 'placeKey' | 'source' | 'contactStatus' | 'dataBuilt'> {
+  const hasContact = !!(row.phone || row.website || row.hours);
+  return {
+    placeKey: placeWithdrawalKey({ osmId: row.osmId, kind: row.kind, ar: row.ar, en: row.en, latitude: point.latitude, longitude: point.longitude }),
+    source: row.source,
+    ...(hasContact ? { contactStatus: 'source_only' as const } : {}),
+    ...(row.dataBuilt ? { dataBuilt: row.dataBuilt } : {}),
+  };
+}
+
+function rowRecordWithdrawn(row: Row, point: Point, withdrawals: readonly PlaceWithdrawal[]): boolean {
+  if (!withdrawals.length) return false;
+  const placeKey = placeWithdrawalKey({ osmId: row.osmId, kind: row.kind, ar: row.ar, en: row.en, latitude: point.latitude, longitude: point.longitude });
+  return withdrawals.some(w => w.scope === 'record' && withdrawalMatches(w, {
+    placeKey, name: row.ar || row.en, altNames: [row.ar, row.en, ...row.aliases].filter(Boolean),
+    latitude: point.latitude, longitude: point.longitude,
+  }));
+}
+
+function suggestionMatchesQuery(row: { nameAr: string; nameEn: string; city: CityId }, query: string): boolean {
+  const whole = foldPlace(query);
+  const terms = whole.split(' ').filter(Boolean).map(stripAl);
+  const words = terms.filter(t => !ARTICLES.has(t));
+  const required = words.length ? words : terms;
+  if (!required.length) return false;
+  const cityLabel = city(row.city);
+  const desc = describeFolded([row.nameAr, row.nameEn, cityLabel.ar, cityLabel.en].map(foldPlace).filter(Boolean));
+  return required.every(term => desc.tokens.some(tok => tok.startsWith(term)) || desc.squashed.some(sq => sq.startsWith(term)));
+}
 
 /** The neighbourhood or village around a point and the served town, for the second line of a result. */
 function areaLine(point: Point, lang: Lang, except: string) {
@@ -438,7 +485,7 @@ const streetPoint = (row: Row, near: Point | null): Point => {
 
 const prefixOf = (s: string) => s.length >= 3 ? s.slice(0, 3) : s.slice(0, 2);
 
-export function suggestPlaces(query: string, lang: Lang, near: Point | null, limit = 8): SuggestHit[] {
+export function suggestPlaces(query: string, lang: Lang, near: Point | null, limit = 8, withdrawals: readonly PlaceWithdrawal[] = []): SuggestHit[] {
   const whole = foldPlace(query), terms = whole.split(' ').filter(Boolean).map(stripAl), wholeKey = nameKey(whole), typed = whole.replace(/ /g, '');
   if (!terms.length) return [];
   // A lone article is optional ("el bireh" finds "Albireh"), unless it is all that was typed.
@@ -578,43 +625,57 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
   const hits: SuggestHit[] = [];
   for (const { row, point } of scored) {
     if (!servedCity(point)) continue;
-    // Dedupe cleanly by folded nameKey + proximity so "Albireh" + "al Bireh" and "يعبد [town]" + "[street]" never duplicate,
-    // while two branches of a shop/bank or roundabouts in different towns stay separate.
+    // Dedupe cleanly by folded nameKey + proximity: 3.5 km for towns/areas (so "Albireh" + "al Bireh" and town+street collapse),
+    // and 150 m for POIs (collapsing node+building duplicates while keeping distinct same-name branches in the same town visible).
     const name = label(row, lang);
     const fk = nameKey(foldPlace(name));
     const lk = foldLatinVariants(fk)[0] ?? fk;
     const duplicate = emitted.some(e => {
       if (e.key !== fk && e.latinKey !== lk) return false;
-      const limitKm = (row.kind === 'town' || row.kind === 'area' || e.kind === 'town' || e.kind === 'area') ? 3.5 : 1.5;
+      const limitKm = (row.kind === 'town' || row.kind === 'area' || e.kind === 'town' || e.kind === 'area') ? 3.5 : 0.15;
       return crowKm(e.point, point) < limitKm;
     });
     if (duplicate) continue;
-    emitted.push({ key: fk, latinKey: lk, kind: row.kind, point });
-    hits.push({ name, detail: areaLine(point, lang, name), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
+    const altNames = [row.ar, row.en, ...row.aliases].filter(Boolean);
+    const rawHit: SuggestHit = { name, detail: areaLine(point, lang, name), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
       ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
-      ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}) });
+      ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}),
+      ...rowMeta(row, point) };
+    const hit = withdrawals.length ? applyPlaceWithdrawals(rawHit, withdrawals, altNames) : rawHit;
+    if (!hit) continue;
+    emitted.push({ key: fk, latinKey: lk, kind: row.kind, point });
+    hits.push(hit);
     if (hits.length >= limit) break;
   }
   return hits;
 }
 
 /** What to call a pin: the place under it, else the street, else the neighbourhood, always ending in the served town. */
-export function pinLabel(point: Point, lang: Lang): PinLabel {
+export function pinLabel(point: Point, lang: Lang, withdrawals: readonly PlaceWithdrawal[] = []): PinLabel {
   const served = servedCity(point);
   if (!served) return { name: '', detail: '' };
   const data = index();
   // Overlapping town bounds do not make a neighbouring town's POI, street or contacts the label for this pin.
-  const poi = closest(nearby(data.pois, point, 1).filter(row => servedCity(row) === served), point);
-  const street = closest(nearby(data.streets, point, 1).filter(row => servedCity(row) === served), point);
-  const area = closest(nearby(data.areas, point, 3).filter(row => servedCity(row) === served), point);
+  const poi = closest(nearby(data.pois, point, 1).filter(row => servedCity(row) === served && !rowRecordWithdrawn(row, row, withdrawals)), point);
+  const street = closest(nearby(data.streets, point, 1).filter(row => servedCity(row) === served && !rowRecordWithdrawn(row.row, row, withdrawals)), point);
+  const area = closest(nearby(data.areas, point, 3).filter(row => servedCity(row) === served && !rowRecordWithdrawn(row, row, withdrawals)), point);
   const selected = poi && poi.km < 0.04 ? poi.item
     : street && street.km < 0.12 ? street.item.row
     : poi && poi.km < 0.1 ? poi.item
     : area && area.km < 2.5 ? area.item : null;
+  const selectedPoint = selected ? (selected.samples ? point : selected) : point;
   const name = selected ? label(selected, lang) : city(served)[lang];
-  return { name, detail: areaLine(point, lang, name),
+  const rawHit: PinLabel & Point = {
+    name, detail: areaLine(point, lang, name), latitude: selectedPoint.latitude, longitude: selectedPoint.longitude,
     ...(selected?.phone ? { phone: selected.phone } : {}), ...(selected?.website ? { website: selected.website } : {}),
-    ...(selected?.hours ? { hours: selected.hours } : {}), ...(selected?.category ? { category: selected.category } : {}) };
+    ...(selected?.hours ? { hours: selected.hours } : {}), ...(selected?.category ? { category: selected.category } : {}),
+    ...(selected ? rowMeta(selected, selectedPoint) : {}),
+  };
+  const altNames = selected ? [selected.ar, selected.en, ...selected.aliases].filter(Boolean) : undefined;
+  const filtered = selected && withdrawals.length ? applyPlaceWithdrawals(rawHit, withdrawals, altNames) : rawHit;
+  if (!filtered) return { name: city(served)[lang], detail: areaLine(point, lang, city(served)[lang]) };
+  const { latitude: _lat, longitude: _lng, ...pin } = filtered;
+  return pin;
 }
 
 /** A street name from the router, in the app's language when OSM has both: the driver's banner speaks one language. */
@@ -633,7 +694,7 @@ export function areaName(point: Point, lang: Lang) {
 }
 
 /** Small, local-only discovery list for the home map. It never calls a geocoder and never changes a booking pin. */
-export function nearbyPlaces(point: Point, lang: Lang, limit = 6): SuggestHit[] {
+export function nearbyPlaces(point: Point, lang: Lang, limit = 6, withdrawals: readonly PlaceWithdrawal[] = []): SuggestHit[] {
   const served = servedCity(point);
   if (!served) return [];
   const candidates = nearby(index().pois, point, 3)
@@ -645,13 +706,17 @@ export function nearbyPlaces(point: Point, lang: Lang, limit = 6): SuggestHit[] 
   for (const { row } of candidates) {
     const name = label(row, lang), key = `${foldPlace(name)}:${row.latitude.toFixed(3)}:${row.longitude.toFixed(3)}`;
     if (!name || seen.has(key)) continue;
+    const rawHit: SuggestHit = { name, detail: areaLine(row, lang, name), latitude: row.latitude, longitude: row.longitude, kind: row.kind,
+      ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
+      ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}),
+      ...rowMeta(row, row) };
+    const hit = withdrawals.length ? applyPlaceWithdrawals(rawHit, withdrawals, [row.ar, row.en, ...row.aliases].filter(Boolean)) : rawHit;
+    if (!hit) continue;
     // Keep the first few rows useful by avoiding a wall of identical shop or fuel results.
     if (row.category && categories.has(row.category) && categories.size < 3) continue;
     seen.add(key);
     if (row.category) categories.add(row.category);
-    hits.push({ name, detail: areaLine(row, lang, name), latitude: row.latitude, longitude: row.longitude, kind: row.kind,
-      ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
-      ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}) });
+    hits.push(hit);
     if (hits.length >= limit) break;
   }
   return hits;
@@ -664,23 +729,37 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
       ? { latitude: latitude!, longitude: longitude! } : null;
   };
   const language = (query: URLSearchParams): Lang => query.get('lang') === 'en' ? 'en' : 'ar';
+  const loadWithdrawals = async () => guards.withdrawals ? await guards.withdrawals() : [];
+  const decorateContribution = (row: Awaited<ReturnType<typeof approvedPlaceSuggestions>>[number], lang: Lang): SuggestHit => {
+    const base = contributionDetail(row, lang);
+    const hasContact = !!(base.phone || base.website || base.hours);
+    return {
+      ...base,
+      kind: 'poi' as const,
+      placeKey: placeWithdrawalKey({ kind: 'poi', ar: row.nameAr, en: row.nameEn, latitude: row.latitude, longitude: row.longitude }),
+      source: 'wind_verified',
+      ...(hasContact ? { contactStatus: 'verified_public' as const } : {}),
+    };
+  };
   route('GET', '/api/places/suggest', async ({ user, query }) => {
     const q = (query.get('q') ?? '').trim();
     if (!q || q.length > 100) return guards.fail(400, 'invalid_input');
     if (foldPlace(q).length < 2) return { hits: [] }; // one letter matches nearly everything and helps nobody
     await guards.limit(`${guards.limitKey(user.id)}:suggest`, 600, 10 * 60_000);
     const near = point(query.get('near'));
-    // Collect enough canonical candidates to merge the approved runtime overlay before the public eight-result cap.
-    const hits = suggestPlaces(q, language(query), near, 64);
+    const lang = language(query);
+    const activeW = await loadWithdrawals();
+    // Collect enough canonical candidates to merge the approved runtime overlay and apply withdrawals before the public eight-result cap.
+    const hits = suggestPlaces(q, lang, near, 64, activeW);
     if (guards.all) {
       const added = (await approvedPlaceSuggestions({ all: guards.all })).filter(row => {
         if (!servedCity({ latitude: row.latitude, longitude: row.longitude })) return false;
-        const text = foldPlace(`${row.nameAr} ${row.nameEn}`);
-        return text.includes(foldPlace(q));
-      }).map(row => ({ ...contributionDetail(row, language(query)), kind: 'poi' as const }));
+        return suggestionMatchesQuery(row, q);
+      }).map(row => applyPlaceWithdrawals(decorateContribution(row, lang), activeW, [row.nameAr, row.nameEn]))
+        .filter((hit): hit is SuggestHit => hit !== null);
       // The same place already mapped in OSM (same name, a few hundred metres) is not shown twice; a namesake in another town is.
       const seen = hits.map(hit => ({ name: foldPlace(hit.name), point: hit }));
-      const fresh: typeof added = [];
+      const fresh: SuggestHit[] = [];
       for (const hit of added.sort((a, b) => near ? crowKm(near, a) - crowKm(near, b) : a.name.localeCompare(b.name))) {
         const name = foldPlace(hit.name);
         if (!seen.some(item => item.name === name && crowKm(item.point, hit) < 0.3)) { seen.push({ name, point: hit }); fresh.push(hit); }
@@ -693,13 +772,17 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
   route('GET', '/api/places/nearby', async ({ user, query }) => {
     const at = point(query.get('near')) ?? guards.fail(400, 'invalid_location');
     await guards.limit(`${guards.limitKey(user.id)}:nearby`, 120, 10 * 60_000);
-    const lang = language(query), hits = nearbyPlaces(at, lang), served = servedCity(at);
-    if (!served || !guards.all) return { hits };
+    const lang = language(query), served = servedCity(at);
+    if (!served) return { hits: [] };
+    const activeW = await loadWithdrawals();
+    const hits = nearbyPlaces(at, lang, 6, activeW);
+    if (!guards.all) return { hits };
     const approved = (await approvedPlaceSuggestions({ all: guards.all }, served))
       .filter(row => crowKm(at, row) <= 3)
       .sort((a, b) => crowKm(at, a) - crowKm(at, b))
-      .map(row => ({ ...contributionDetail(row, lang), kind: 'poi' as const }));
-    const fresh: typeof approved = [];
+      .map(row => applyPlaceWithdrawals(decorateContribution(row, lang), activeW, [row.nameAr, row.nameEn]))
+      .filter((hit): hit is SuggestHit => hit !== null);
+    const fresh: SuggestHit[] = [];
     for (const hit of approved) {
       if (!hits.some(item => foldPlace(item.name) === foldPlace(hit.name) && crowKm(item, hit) < 0.3)
         && !fresh.some(item => foldPlace(item.name) === foldPlace(hit.name) && crowKm(item, hit) < 0.3)) fresh.push(hit);
@@ -710,17 +793,23 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
   route('GET', '/api/places/reverse', async ({ user, query }) => {
     const at = point(query.get('at')) ?? guards.fail(400, 'invalid_location');
     await guards.limit(`${guards.limitKey(user.id)}:reverse`, 300, 10 * 60_000);
-    const base = pinLabel(at, language(query));
+    const lang = language(query);
+    const activeW = await loadWithdrawals();
+    const base = pinLabel(at, lang, activeW);
     if (guards.all) {
       // Only a place the pin is practically on (40 m) names it, and then without the OSM neighbour's category or contacts;
       // the booked point stays where the pin is, never moved to the suggestion's coordinates.
-      const nearest = (await approvedPlaceSuggestions({ all: guards.all })).filter(row => servedCity(row) === servedCity(at)).map(row => ({ row, km: crowKm(at, row) }))
-        .filter(item => item.km < 0.04).sort((a, b) => a.km - b.km)[0];
+      const nearest = (await approvedPlaceSuggestions({ all: guards.all }))
+        .filter(row => servedCity(row) === servedCity(at))
+        .map(row => ({ row, hit: applyPlaceWithdrawals(decorateContribution(row, lang), activeW, [row.nameAr, row.nameEn]), km: crowKm(at, row) }))
+        .filter((item): item is { row: typeof item.row; hit: SuggestHit; km: number } => item.hit !== null && item.km < 0.04)
+        .sort((a, b) => a.km - b.km)[0];
       // A mapped OSM place nearer to the pin keeps its name: the suggestion wins only when it is at least as close.
-      const osm = closest(nearby(index().pois, at, 1).filter(row => servedCity(row) === servedCity(at)), at);
+      const osm = closest(nearby(index().pois, at, 1).filter(row => servedCity(row) === servedCity(at) && !rowRecordWithdrawn(row, row, activeW)), at);
       if (nearest && (!osm || nearest.km <= osm.km)) {
-        const { category: _category, phone: _phone, website: _website, hours: _hours, ...plain } = base;
-        return { ...plain, ...contributionDetail(nearest.row, language(query)), latitude: at.latitude, longitude: at.longitude };
+        const { category: _category, phone: _phone, website: _website, hours: _hours, contactStatus: _cs, dataBuilt: _db, ...plain } = base;
+        const { kind: _kind, ...hitRest } = nearest.hit;
+        return { ...plain, ...hitRest, latitude: at.latitude, longitude: at.longitude };
       }
     }
     return { ...base, latitude: at.latitude, longitude: at.longitude };

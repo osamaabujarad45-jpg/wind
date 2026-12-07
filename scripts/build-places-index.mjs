@@ -4,11 +4,12 @@
 //   npm i --no-save osm-pbf-parser && node scripts/build-places-index.mjs ip.pbf
 // Keeps what is inside the outlines below and has an Arabic or Latin name; Hebrew-only names are dropped, while
 // multilingual rows (such as East Jerusalem) retain their clean name:ar / name:en / alt_name tags.
+import { createHash } from 'node:crypto';
 import { createReadStream, writeFileSync } from 'node:fs';
 import { Writable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publicWebsite } from '../server/domain/public-url.ts'; // the rule a customer's suggested website meets (Node 24 runs .ts)
 
@@ -116,6 +117,52 @@ export function classify(tags) {
   return null;
 }
 
+const strCmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Deterministic sort + tight dedupe: preserves distinct same-name branches (> ~110 m apart) and exact OSM IDs. */
+export function dedupePlaces(pois) {
+  const sorted = [...pois].sort((a, b) =>
+    (a[5] - b[5])
+    || strCmp(a[0] || '', b[0] || '')
+    || strCmp(a[1] || '', b[1] || '')
+    || (a[2] - b[2])
+    || (a[3] - b[3])
+    || strCmp(a[11] || '', b[11] || ''));
+  const seen = new Set();
+  const seenOsm = new Set();
+  return sorted.filter(p => {
+    const osmId = p[11] || '';
+    if (osmId) {
+      if (seenOsm.has(osmId)) return false;
+      seenOsm.add(osmId);
+    }
+    const precision = p[4] === 'town' || p[4] === 'area' ? 2 : 3; // ~1.1 km for towns/areas, ~110 m for building+node POI duplicates
+    const key = `${p[4] === 'town' || p[4] === 'area' ? 'area' : 'poi'}:${(p[0] || p[1]).toLowerCase()}:${p[2].toFixed(precision)},${p[3].toFixed(precision)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Deterministic archive payload with ODbL provenance manifest (backward-compatible with 10/11-field readers). */
+export function buildArchivePayload({ places, streets, points, built, sourceFile = '', sourceSha256 = '' }) {
+  return {
+    built,
+    manifest: {
+      schemaVersion: 2,
+      built,
+      sourceFile: sourceFile ? basename(sourceFile) : '',
+      sourceSha256,
+      licence: 'ODbL-1.0',
+      attribution: '© OpenStreetMap contributors',
+      counts: { places: places.length, streets: streets.length, streetSamples: Math.floor(points.length / 3) },
+    },
+    places,
+    streets,
+    points,
+  };
+}
+
 const self = fileURLToPath(import.meta.url);
 if (process.argv[1] && resolve(process.argv[1]) === self) {
   const require = createRequire(import.meta.url);
@@ -123,14 +170,20 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
   const file = process.argv[2];
   if (!file) throw new Error('usage: build-places-index.mjs <extract.osm.pbf>');
 
+  const sourceSha256 = await new Promise((resolveHash, reject) => {
+    const hash = createHash('sha256');
+    createReadStream(file).on('data', chunk => hash.update(chunk)).on('end', () => resolveHash(hash.digest('hex'))).on('error', reject);
+  });
+
   const coords = new Map(); // node id -> [lat, lng], only inside the served area
   const pois = [], roads = [];
-  const add = (tags, lat, lng) => {
+  const add = (tags, lat, lng, osmId = '') => {
     const n = names(tags), c = n && classify(tags);
     if (n && c) {
       const tuple = [n.ar, n.en, +lat.toFixed(5), +lng.toFixed(5), c.kind, c.rank,
         detail(tags, 'phone'), detail(tags, 'website'), detail(tags, 'hours'), detail(tags, 'category')];
-      if (n.aliases) tuple.push(n.aliases);
+      if (n.aliases || osmId) tuple.push(n.aliases || '');
+      if (osmId) tuple.push(osmId);
       pois.push(tuple);
     }
   };
@@ -141,14 +194,14 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
         if (item.type === 'node') {
           if (!inside(item.lat, item.lon)) continue;
           coords.set(item.id, [item.lat, item.lon]);
-          if (Object.keys(item.tags).length) add(item.tags, item.lat, item.lon);
+          if (Object.keys(item.tags).length) add(item.tags, item.lat, item.lon, `n${item.id}`);
         } else if (item.type === 'way') {
           const line = item.refs.map(id => coords.get(id)).filter(Boolean);
           if (!line.length) continue;
           const [lat, lng] = line[line.length >> 1];
           // Named roundabouts and public_transport stations on highway ways are landmarks/POIs, not street lines.
           if (item.tags.junction === 'roundabout' || item.tags.public_transport === 'station') {
-            add(item.tags, lat, lng);
+            add(item.tags, lat, lng, `w${item.id}`);
           } else if (item.tags.highway) {
             if (item.tags.military || EXCLUDED_BARRIERS.has(item.tags.barrier)) continue;
             const n = names(item.tags);
@@ -157,21 +210,15 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
             let last = null;
             for (const [a, b] of line) if (!last || Math.abs(a - last[0]) + Math.abs(b - last[1]) >= STEP) { samples.push(+a.toFixed(5), +b.toFixed(5)); last = [a, b]; }
             roads.push({ ar: n.ar, en: n.en, samples });
-          } else add(item.tags, lat, lng);
+          } else add(item.tags, lat, lng, `w${item.id}`);
         }
       }
       next();
     } })).on('finish', resolveDone).on('error', reject);
   });
 
-  // One row per place: the same name mapped twice close together (a building and its node) is one result.
-  const seen = new Set();
-  const places = pois.sort((a, b) => a[5] - b[5]).filter(p => {
-    const key = `${p[0] || p[1]}:${p[2].toFixed(2)},${p[3].toFixed(2)}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const places = dedupePlaces(pois);
+  roads.sort((a, b) => strCmp(a.ar || a.en, b.ar || b.en) || (a.samples[0] - b.samples[0]) || (a.samples[1] - b.samples[1]));
   const streetIndex = new Map(), streets = [], points = [];
   for (const road of roads) {
     const key = road.ar || road.en;
@@ -179,7 +226,9 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
     if (i === undefined) { i = streets.length; streetIndex.set(key, i); streets.push([road.ar, road.en]); }
     for (let k = 0; k < road.samples.length; k += 2) points.push(i, road.samples[k], road.samples[k + 1]);
   }
-  const out = gzipSync(JSON.stringify({ built: new Date().toISOString().slice(0, 10), places, streets, points }), { level: 9 });
+  const built = process.env.WIND_PLACES_BUILT || new Date().toISOString().slice(0, 10);
+  const payload = buildArchivePayload({ places, streets, points, built, sourceFile: file, sourceSha256 });
+  const out = gzipSync(JSON.stringify(payload), { level: 9 });
   writeFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url), out);
-  console.log(`${places.length} places, ${streets.length} streets, ${points.length / 3} street samples, ${(out.length / 1e6).toFixed(2)} MB`);
+  console.log(`${places.length} places, ${streets.length} streets, ${points.length / 3} street samples, ${(out.length / 1e6).toFixed(2)} MB (sha256=${sourceSha256.slice(0, 12)})`);
 }

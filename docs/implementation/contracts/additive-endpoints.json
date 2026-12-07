@@ -807,6 +807,16 @@
         { "method": "DELETE", "path": "/api/jobs/:id/offer", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/orders/:id/offers/:driver/decline", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "WP20-place-withdrawals",
+      "source": "server/domain/place-withdrawals.ts",
+      "registrar": "registerPlaceWithdrawalRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/place-withdrawals", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/place-withdrawals", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/place-withdrawals/:id/restore", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

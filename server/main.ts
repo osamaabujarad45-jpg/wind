@@ -47,6 +47,7 @@ import { forgetDriver, registerNearbyRoutes, sawDriver } from './domain/nearby.t
 import { areaName, registerPlaceIndexRoutes, streetName } from './domain/place-index.ts';
 import { registerPlaceLinkRoutes } from './domain/place-link.ts';
 import { registerPlaceContributionRoutes } from './domain/place-contributions.ts';
+import { activePlaceWithdrawals, registerPlaceWithdrawalRoutes } from './domain/place-withdrawals.ts';
 import { registerOfferRoutes } from './domain/offers.ts';
 import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerSupportRoutes } from './domain/support.ts';
@@ -4403,10 +4404,14 @@ registerNearbyRoutes(route, { fail, need, needActive, limit, limitKey: id => ide
     // A car shows while it could take one more rider (idle, or a shared run with a seat free) or one more parcel.
     return canTake(await activeLoad(driverId), service, service === 'ride' ? { shared: true, option: '1' } : undefined, vehicle);
   } });
-registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('place-suggest', id), all });
+registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('place-suggest', id), all,
+  withdrawals: () => activePlaceWithdrawals({ all }) });
 registerPlaceLinkRoutes(route, { fail, limit, limitKey: id => identityKey('place-link', id) });
 registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id),
   contactAllowed: async id => { const row = await one('SELECT * FROM users WHERE id = ?', id); return !!row && Boolean(await contactAllowed(row)); },
+  transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
+  defer: effect => persistence.defer(effect) });
+registerPlaceWithdrawalRoutes(route, { all, one, run, fail, need,
   transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
   defer: effect => persistence.defer(effect) });
 

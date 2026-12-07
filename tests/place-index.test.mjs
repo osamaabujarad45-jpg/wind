@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { foldPlace, nearbyPlaces, pinLabel, registerPlaceIndexRoutes, streetName, suggestPlaces } from '../server/domain/place-index.ts';
 import { publicWebsite } from '../server/domain/public-url.ts';
-import { classify as buildClassify, detail as buildDetail, names as buildNames } from '../scripts/build-places-index.mjs';
+import { buildArchivePayload, classify as buildClassify, dedupePlaces, detail as buildDetail, names as buildNames } from '../scripts/build-places-index.mjs';
+import { auditPlaces } from '../scripts/places-audit.mjs';
 import { city, isServiceStop, servedCity, WEST_BANK_BORDER_POCKETS, withinCityRange } from '../src/model.ts';
 
 const tulkarm = { latitude: 32.3116, longitude: 35.0279 }, ramallah = { latitude: 31.9038, longitude: 35.2034 };
@@ -404,6 +405,36 @@ assert.equal(buildClassify({ barrier: 'checkpoint' }), null, 'barrier=checkpoint
 assert.equal(buildClassify({ barrier: 'border_control' }), null, 'barrier=border_control excluded');
 assert.equal(buildClassify({ military: 'base' }), null, 'military=* excluded');
 assert.equal(buildDetail({ building: 'yes' }, 'category'), '', 'raw "yes" category excluded');
+
+// Map Completeness Foundations: NFKC/Persian/Eastern-Arabic folding, deterministic builder provenance & branch preservation, and audit CLI.
+assert.equal(foldPlace('کافيه ۱۴۰۵'), 'كافيه 1405', 'Persian kaf/yeh and Eastern Arabic-Indic digits fold');
+assert.equal(foldPlace('\uFB50\u0645\u062F\u0631\u0633\u0629 \uFF11\uFF12'), 'امدرسه 12', 'NFKC compatibility Arabic/fullwidth digits fold');
+const dupInput = [
+  ['صيدلية النور', 'Al-Noor Pharmacy', 31.90311, 35.20311, 'health', 2, '02 295 1111', '', '', 'pharmacy', '', 'w20'],
+  ['صيدلية النور', 'Al-Noor Pharmacy', 31.90314, 35.20312, 'health', 2, '', '', '', 'pharmacy', '', 'n10'], // building+node < 50 m -> collapse
+  ['صيدلية النور', 'Al-Noor Pharmacy', 31.90750, 35.20550, 'health', 2, '02 295 2222', '', '', 'pharmacy', '', 'n30'], // distinct branch ~540 m away -> keep
+];
+const dedupedA = dedupePlaces(dupInput);
+const dedupedB = dedupePlaces([...dupInput].reverse());
+assert.deepEqual(dedupedA, dedupedB, 'dedupePlaces is deterministic regardless of input order');
+assert.equal(dedupedA.length, 2, 'distinct same-name branches 540 m apart stay separate while building+node < 50 m collapses');
+const archivePayload = buildArchivePayload({ places: dedupedA, streets: [], points: [], built: '2026-12-07', sourceFile: '/tmp/israel-and-palestine.osm.pbf', sourceSha256: 'abc123' });
+assert.equal(archivePayload.manifest.licence, 'ODbL-1.0');
+assert.equal(archivePayload.manifest.sourceFile, 'israel-and-palestine.osm.pbf');
+assert.equal(archivePayload.manifest.sourceSha256, 'abc123');
+assert.equal(archivePayload.manifest.counts.places, 2);
+
+const osmWithContact = suggestPlaces('مستشفى', 'ar', ramallah, 20).find(h => h.phone || h.website || h.hours);
+assert.ok(osmWithContact, 'OSM search returns a contact-bearing row');
+assert.equal(osmWithContact.source, 'osm');
+assert.equal(osmWithContact.contactStatus, 'source_only', 'unverified OSM contacts are explicitly tagged source_only');
+assert.ok(osmWithContact.placeKey && osmWithContact.dataBuilt, 'OSM hits carry stable placeKey and dataBuilt provenance');
+
+const audit = auditPlaces();
+assert.equal(audit.archive.rawPlaces, 24172);
+assert.equal(audit.checklist.total, 507);
+assert.equal(audit.checklist.nonStlmt + audit.checklist.stlmt, 507);
+assert.ok(audit.checklist.stlmt > 0 && audit.checklist.missingLocalityNonStlmt < audit.checklist.missingLocalityAll, 'audit separates STLMT settlements from Palestinian locality gaps');
 
 // Warm search performance: average across mixed queries stays well under 10 ms (typically < 0.5 ms).
 const benchQueries = [
