@@ -263,6 +263,6 @@ assert.ok(kitSource.includes('{isolate(name)}') && !countdownSection.includes('a
 
 // Wind 4 Slice 2: Captain offers show price-labeled Accept, outline Counter, quick counter-price pills, and secondary buttons use colors.actionSoft.
 const driverIndexSource = fs.readFileSync(path.join(srcDir, 'app/driver/index.tsx'), 'utf8');
-assert.ok(driverIndexSource.includes('trailing={earn(selected)}') && driverIndexSource.includes('counterPresets(priceForm.recommended)'), 'Captain offers carry trailing earn figure on Accept and quick counter-price presets');
-assert.ok(uiSource.includes('secondary: { bg: colors.actionSoft, fg: colors.onActionSoft }'), 'Button secondary uses Wind 4 colors.actionSoft/onActionSoft pair');
+assert.ok(driverIndexSource.includes('trailing={earn(selected)}') && driverIndexSource.includes('counterPresets(priceForm.recommended, hi)') && driverIndexSource.includes('me?.settings?.orderCashCeiling'), 'Captain offers carry trailing earn figure on Accept and ceiling-clamped quick counter-price presets');
+assert.ok(uiSource.includes('secondary: { bg: colors.actionSoft, fg: colors.onActionSoft }') && uiSource.includes('const stackTrailing = !!trailing && fontScale > wrapAbove;'), 'Button secondary uses Wind 4 colors.actionSoft/onActionSoft and stacks trailing figure at large text');
 console.log('design rtl and motion ok');

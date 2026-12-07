@@ -183,11 +183,15 @@ assert.equal(ltr(''), '');
 assert.equal(ltr('\u061c'), '');
 assert.equal(ltr('W-00001'), '\u2066W-00001\u2069');
 
-// Wind 4 quick counter-price presets stay integer, unique, and inside offerRange().
+// Wind 4 quick counter-price presets stay finite, integer, unique, inside offerRange(), and below any cash ceiling.
 {
   const { counterPresets, offerRange } = await import('../src/model.ts');
   assert.deepEqual(counterPresets(34), [32, 34, 36, 38]);
   assert.deepEqual(counterPresets(60), [55, 60, 65, 70]);
+  assert.deepEqual(counterPresets(499, 500), [494, 499]);
+  assert.deepEqual(counterPresets(33.6), [32, 34, 36, 38]);
+  for (const bad of [Infinity, -Infinity, NaN, 0, -10]) assert.deepEqual(counterPresets(bad), [], `reject ${bad}`);
+  assert.deepEqual(counterPresets(600, 200), [], 'ceiling below offerRange floor returns empty');
   for (const r of [1, 2, 5, 15, 34, 40, 120]) {
     const [lo, hi] = offerRange(r);
     const presets = counterPresets(r);

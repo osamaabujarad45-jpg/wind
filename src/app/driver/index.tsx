@@ -285,7 +285,10 @@ export default function Jobs() {
   const waiting = selected && acceptReason(selected);
   const priceForm = selected && offering?.id === selected.id && !selected.dispatch && selected.recommendedPrice != null
     ? { order: selected, text: offering.text, blurred: !!offering.blurred, recommended: selected.recommendedPrice } : null;
-  const [lo, hi] = priceForm ? offerRange(priceForm.recommended) : [0, 0];
+  const cashCeiling = me?.settings?.orderCashCeiling;
+  const [lo, rawHi] = priceForm ? offerRange(priceForm.recommended) : [0, 0];
+  const hi = priceForm && cashCeiling != null && Number.isFinite(cashCeiling) ? Math.min(rawHi, Math.floor(cashCeiling)) : rawHi;
+  const presets = priceForm ? counterPresets(priceForm.recommended, hi) : [];
   const proposed = Number(priceForm?.text);
   const priceOK = !!priceForm && Number.isInteger(proposed) && proposed >= lo && proposed <= hi && priceForm.text !== '';
   const activeLabel = carrying.length > 1 ? fill(c.carryingParcels, { n: carrying.length }) : c.activeOrder;
@@ -483,9 +486,9 @@ export default function Jobs() {
             && <Button title={c.dispatchOfferSettings} variant="ghost" onPress={() => router.push('/profile')} />}
           {priceForm ? <View style={styles.section}>
             <Txt variant="caption">{fill(c.recommendedIs, { p: money(priceForm.recommended) })}</Txt>
-            <FilterChips label={c.offerPrice} value={priceForm.text}
-              items={counterPresets(priceForm.recommended).map(n => ({ key: String(n), label: money(n) }))}
-              onChange={key => setOffering({ id: priceForm.order.id, text: key, blurred: false })} />
+            {presets.length > 0 && <FilterChips label={c.offerPrice} value={priceForm.text}
+              items={presets.map(n => ({ key: String(n), label: money(n) }))}
+              onChange={key => setOffering({ id: priceForm.order.id, text: key, blurred: false })} />}
             <Field label={`${c.offerPrice} (₪)`} keyboardType="number-pad" value={priceForm.text} maxLength={4}
               onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, ''), blurred: false })}
               onBlur={() => setOffering(cur => cur ? { ...cur, blurred: true } : cur)}
