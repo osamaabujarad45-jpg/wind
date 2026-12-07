@@ -1539,19 +1539,22 @@ async function createCaptainApplication(userId: number, vehicle: Vehicle, plate:
   const inserted = await run(`INSERT INTO captain_profiles(user_id, state, vehicle, plate, legacy_role, legacy_status, application_id)
     VALUES (?, 'under_review', ?, ?, 'customer', 'active', ?) ON CONFLICT (user_id) DO NOTHING`, userId, vehicle, plate, randomBytes(16).toString('hex'));
   if (inserted.changes) {
-    if (metadata) await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'CAPTAIN_APPLICATION_SUBMITTED', ?, ?)`,
-      userId, JSON.stringify(metadata), Date.now());
+    await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'CAPTAIN_APPLICATION_SUBMITTED', ?, ?)`,
+      userId, JSON.stringify(metadata ?? {}), Date.now());
     await queuePush(await adminIds(), 'attention', 0, '/admin');
   }
 }
 
 const allowedCaptainPapers = new Set(['licence', 'registration', 'selfie']);
+const dataImageRe = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
 function parseCaptainMetadata(body: Row): Record<string, unknown> | undefined {
   if (body.carDetails === undefined && body.documents === undefined) return undefined;
   const out: Record<string, unknown> = {};
   if (body.carDetails !== undefined) {
     if (!body.carDetails || typeof body.carDetails !== 'object' || Array.isArray(body.carDetails)) fail(400, 'invalid_input');
     const d = body.carDetails as Row;
+    if (d.make !== undefined && typeof d.make !== 'string') fail(400, 'invalid_input');
+    if (d.colour !== undefined && typeof d.colour !== 'string') fail(400, 'invalid_input');
     const make = d.make === undefined ? undefined : text(d.make, 40, false);
     const colour = d.colour === undefined ? undefined : text(d.colour, 30, false);
     const year = d.year === undefined ? undefined : (Number.isInteger(d.year) && (d.year as number) >= 1980 && (d.year as number) <= new Date().getFullYear() + 1 ? d.year : fail(400, 'invalid_input'));
@@ -1561,13 +1564,23 @@ function parseCaptainMetadata(body: Row): Record<string, unknown> | undefined {
   }
   if (body.documents !== undefined) {
     if (!body.documents || typeof body.documents !== 'object' || Array.isArray(body.documents)) fail(400, 'invalid_input');
-    const docs: Record<string, { kind: string; label: string }> = {};
+    const docs: Record<string, { kind: string; label: string; sha256?: string; bytes?: number }> = {};
     for (const [k, raw] of Object.entries(body.documents as Record<string, unknown>)) {
       if (!allowedCaptainPapers.has(k) || !raw || typeof raw !== 'object' || Array.isArray(raw)) fail(400, 'invalid_input');
       const r = raw as Row;
       if (r.kind !== 'file' && r.kind !== 'reference') fail(400, 'invalid_input');
+      if (typeof r.label !== 'string') fail(400, 'invalid_input');
       const label = text(r.label, 80, true);
-      docs[k] = { kind: r.kind, label };
+      if (r.kind === 'file') {
+        if (typeof r.dataUrl !== 'string' || r.dataUrl.length > 600_000) fail(400, 'invalid_input');
+        const match = dataImageRe.exec(r.dataUrl);
+        if (!match || !match[1]) return fail(400, 'invalid_input');
+        const bytes = Buffer.from(match[1], 'base64').length;
+        if (bytes === 0) fail(400, 'invalid_input');
+        docs[k] = { kind: 'file', label, sha256: sha(r.dataUrl), bytes };
+      } else {
+        docs[k] = { kind: 'reference', label };
+      }
     }
     out.documents = docs;
   }

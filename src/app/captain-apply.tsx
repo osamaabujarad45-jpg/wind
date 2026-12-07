@@ -52,9 +52,9 @@ export default function CaptainApply() {
       setBusy(true);
       setError('');
       try {
-        const documents: Record<string, { kind: 'file' | 'reference'; label: string }> = {};
+        const documents: Record<string, { kind: 'file' | 'reference'; label: string; dataUrl?: string }> = {};
         for (const [key, item] of Object.entries(papers)) {
-          if (item) documents[key] = { kind: item.kind, label: item.label };
+          if (item) documents[key] = { kind: item.kind, label: item.label, ...(item.dataUrl ? { dataUrl: item.dataUrl } : {}) };
         }
         const yearNum = /^\d{4}$/.test(car.year.trim()) ? Number(car.year.trim()) : undefined;
         await api('/captain/application', {

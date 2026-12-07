@@ -7,6 +7,7 @@ export type CaptainPaperKey = (typeof REQUIRED_CAPTAIN_PAPERS)[number];
 export type CaptainPaperCapture = {
   kind: 'file' | 'reference';
   label: string;
+  dataUrl?: string;
   byteSize?: number;
   width?: number;
   height?: number;
@@ -23,7 +24,8 @@ export type CarStepInput = {
   sharedRides: boolean;
 };
 
-export const CAPTAIN_VEHICLE_ORDER: readonly Vehicle[] = ['car', 'van', 'truck', 'motorcycle', 'bicycle'];
+// Q-CaptainCar (7 Dec 2026 handoff): Car, Van, Small truck.
+export const CAPTAIN_VEHICLE_ORDER: readonly Vehicle[] = ['car', 'van', 'truck'];
 
 /** Passenger seat bounds by vehicle type; non-ride vehicles carry 0 passenger seats. */
 export function seatBounds(vehicle: Vehicle): readonly [number, number] {
@@ -68,11 +70,14 @@ export function missingCaptainPapers(added: Partial<Record<CaptainPaperKey, Capt
   return REQUIRED_CAPTAIN_PAPERS.filter(key => !added[key]);
 }
 
-/** Truthful client-side image quality check for web file/camera captures in Q-DocCamera. */
-export function validatePaperUpload(meta: { byteSize?: number; width?: number; height?: number }): { ok: boolean; lowRes: boolean } {
+/** Truthful image checks for Q-DocCamera: size bounds, resolution framing check, and measured brightness luma. */
+export function evaluatePaperImage(meta: { byteSize?: number; width?: number; height?: number; avgLuma?: number }): {
+  ok: boolean; cornersOk: boolean; tooDark: boolean;
+} {
   const sizeOk = typeof meta.byteSize === 'number' && meta.byteSize > 0 && meta.byteSize <= 15 * 1024 * 1024;
-  if (!sizeOk) return { ok: false, lowRes: false };
+  if (!sizeOk) return { ok: false, cornersOk: false, tooDark: false };
   const hasDims = typeof meta.width === 'number' && typeof meta.height === 'number' && meta.width > 0 && meta.height > 0;
-  const lowRes = hasDims && (Math.min(meta.width!, meta.height!) < 300 || Math.max(meta.width!, meta.height!) < 400);
-  return { ok: true, lowRes };
+  const cornersOk = !hasDims || (Math.min(meta.width!, meta.height!) >= 300 && Math.max(meta.width!, meta.height!) >= 400);
+  const tooDark = typeof meta.avgLuma === 'number' && Number.isFinite(meta.avgLuma) && meta.avgLuma < 75;
+  return { ok: true, cornersOk, tooDark };
 }

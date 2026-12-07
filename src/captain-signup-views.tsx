@@ -1,24 +1,24 @@
 // Wind 4 Captain sign-up views (Group 7): Q-CaptainCar, Q-CaptainPapers, and Q-DocCamera.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
-import { useRef, useState } from 'react';
-import { Modal, Platform, StyleSheet, Switch, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Modal, Platform, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { aloud, ltr, type Vehicle } from './model';
 import {
   CAPTAIN_VEHICLE_ORDER,
   carStepReady,
   clampSeats,
+  evaluatePaperImage,
   missingCaptainPapers,
   seatBounds,
   supportsSharedRides,
-  validatePaperUpload,
   type CaptainPaperCapture,
   type CaptainPaperKey,
   type CarStepInput,
 } from './captain-signup';
-import { palettes } from './theme';
+import { face, palettes } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import { Button, Card, ErrorText, Field, fill, Press, Row, Txt, useCopy } from './ui';
+import { Button, Card, ErrorText, Field, fill, maxScale, Press, Row, Txt, useCopy } from './ui';
 import { SafetyRow } from './wind-kit';
 
 /** 4-step sign-up progress bar: You -> Car -> Papers -> Review. */
@@ -38,7 +38,7 @@ export function CaptainSignupSteps({ active }: { active: 2 | 3 | 4 }) {
   </Row>;
 }
 
-/** Q-CaptainCar (Step 2 of 4): vehicle type, make/colour/year/plate, seats stepper, shared-rides toggle. */
+/** Q-CaptainCar (Step 2 of 4): Car, Van, Small truck; make/colour/year/plate; seats stepper; shared-rides toggle. */
 export function CaptainCarStep({ value, onChange, onNext, busy }: {
   value: CarStepInput;
   onChange: (next: CarStepInput) => void;
@@ -49,7 +49,6 @@ export function CaptainCarStep({ value, onChange, onNext, busy }: {
   const styles = useStyles();
   const { c, money, row } = useCopy();
   const [minSeats, maxSeats] = seatBounds(value.vehicle);
-  const needsCarFields = value.vehicle !== 'bicycle' && value.vehicle !== 'motorcycle';
   const canShare = supportsSharedRides(value.vehicle);
   const ready = carStepReady(value);
 
@@ -64,34 +63,33 @@ export function CaptainCarStep({ value, onChange, onNext, busy }: {
     <View accessibilityRole="radiogroup" accessibilityLabel={aloud(c.vehicle)} style={[styles.chipsWrap, { flexDirection: row }]}>
       {CAPTAIN_VEHICLE_ORDER.map(v => {
         const on = value.vehicle === v;
-        return <Press key={v} accessibilityRole="radio" accessibilityLabel={aloud(c[v])}
+        const label = v === 'truck' ? c.captainSmallTruck : c[v];
+        return <Press key={v} accessibilityRole="radio" accessibilityLabel={aloud(label)}
           accessibilityState={{ checked: on }} disabled={busy}
           onPress={() => pickVehicle(v)}
           style={[styles.chip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}>
-          <Txt variant="label" style={on ? { color: palette.card } : undefined}>{c[v]}</Txt>
+          <Txt variant="label" style={on ? { color: palette.card } : undefined}>{label}</Txt>
         </Press>;
       })}
     </View>
 
-    {needsCarFields && <>
-      <Field label={c.captainMakeModel} value={value.make} onChangeText={make => onChange({ ...value, make })}
-        placeholder={c.captainMakeHint} maxLength={40} disabled={busy} />
-      <Row gap={8} style={{ alignItems: 'flex-start' }}>
-        <View style={{ flex: 1 }}>
-          <Field label={c.captainColour} value={value.colour} onChangeText={colour => onChange({ ...value, colour })}
-            placeholder={c.captainColourHint} maxLength={30} disabled={busy} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Field label={c.captainYear} value={value.year}
-            onChangeText={year => onChange({ ...value, year: year.replace(/\D/g, '').slice(0, 4) })}
-            placeholder="2016" keyboardType="number-pad" maxLength={4} disabled={busy} />
-        </View>
-      </Row>
-    </>}
+    <Field label={c.captainMakeModel} value={value.make} onChangeText={make => onChange({ ...value, make })}
+      placeholder={c.captainMakeHint} maxLength={40} disabled={busy} />
+    <Row gap={8} style={{ alignItems: 'flex-start' }}>
+      <View style={{ flex: 1 }}>
+        <Field label={c.captainColour} value={value.colour} onChangeText={colour => onChange({ ...value, colour })}
+          placeholder={c.captainColourHint} maxLength={30} disabled={busy} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Field label={c.captainYear} value={value.year}
+          onChangeText={year => onChange({ ...value, year: year.replace(/\D/g, '').slice(0, 4) })}
+          placeholder="2016" keyboardType="number-pad" maxLength={4} disabled={busy} />
+      </View>
+    </Row>
 
-    {value.vehicle !== 'bicycle' && <Field label={c.plate} value={value.plate}
+    <Field label={c.plate} value={value.plate}
       onChangeText={plate => onChange({ ...value, plate })}
-      placeholder={c.plateHint} maxLength={12} disabled={busy} />}
+      placeholder={c.plateHint} maxLength={12} disabled={busy} />
 
     {maxSeats > 0 && <Row gap={12} style={styles.splitRow}>
       <Txt variant="title" style={{ flex: 1 }}>{c.captainSeatsLabel}</Txt>
@@ -153,7 +151,7 @@ export function CaptainPapersStep({ papers, busy, error, onOpenCamera, onSubmit 
 
   return <View style={styles.stack}>
     <Txt variant="h1" header>{c.captainPapersTitle}</Txt>
-    <Txt variant="body">{c.captainPapersBody}</Txt>
+    <Txt variant="body">{Platform.OS === 'web' ? c.captainPapersBody : c.captainPapersBodyNative}</Txt>
     <Card style={styles.papersCard}>
       {requiredRows.map((item, idx) => {
         const added = papers[item.key];
@@ -194,7 +192,48 @@ export function CaptainPapersStep({ papers, busy, error, onOpenCamera, onSubmit 
   </View>;
 }
 
-/** Q-DocCamera (Night/dark capture surface): real web camera/file capture with quality checks, or truthful doc-reference entry on native builds without a camera module. */
+type WebDraft = {
+  label: string;
+  dataUrl: string;
+  byteSize: number;
+  width?: number;
+  height?: number;
+  cornersOk: boolean;
+  tooDark: boolean;
+};
+
+/** Measure real average luma and export a bounded JPEG data URL on web canvas. */
+function analyzeAndCompressWebImage(img: HTMLImageElement): { dataUrl: string; avgLuma?: number } {
+  const maxSide = 1024;
+  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+  const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { dataUrl: '' };
+  ctx.drawImage(img, 0, 0, w, h);
+  let avgLuma: number | undefined;
+  try {
+    const sample = document.createElement('canvas');
+    sample.width = 32;
+    sample.height = 32;
+    const sctx = sample.getContext('2d');
+    if (sctx) {
+      sctx.drawImage(img, 0, 0, 32, 32);
+      const data = sctx.getImageData(0, 0, 32, 32).data;
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 4) sum += 0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!;
+      avgLuma = sum / (data.length / 4);
+    }
+  } catch { /* canvas readback unavailable */ }
+  let dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+  if (dataUrl.length > 580_000) dataUrl = canvas.toDataURL('image/jpeg', 0.5);
+  return { dataUrl, avgLuma };
+}
+
+/** Q-DocCamera (Night/dark capture surface): real web camera/file capture with framing + brightness checks, or truthful doc-reference entry on native builds without a camera module. */
 export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose }: {
   visible: boolean;
   docKey: CaptainPaperKey | null;
@@ -203,13 +242,38 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
   onClose: () => void;
 }) {
   const styles = useStyles();
-  const { c, row } = useCopy();
+  const { c, row, rtl } = useCopy();
   const night = palettes.night;
-  const [webDraft, setWebDraft] = useState<{ label: string; byteSize: number; width?: number; height?: number; lowRes: boolean } | null>(null);
+  const [webDraft, setWebDraft] = useState<WebDraft | null>(null);
   const [refText, setRefText] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const captureGen = useRef(0);
+  const pendingUrl = useRef<string | null>(null);
+
+  const revokePending = () => {
+    if (pendingUrl.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(pendingUrl.current);
+      pendingUrl.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const genRef = captureGen;
+    const urlRef = pendingUrl;
+    const clear = () => {
+      genRef.current++;
+      if (urlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(urlRef.current);
+        urlRef.current = null;
+      }
+    };
+    clear();
+    return clear;
+  }, [docKey, visible]);
 
   const resetAndClose = () => {
+    captureGen.current++;
+    revokePending();
     setWebDraft(null);
     setRefText('');
     onClose();
@@ -217,31 +281,45 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
 
   const triggerWebPicker = () => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const gen = ++captureGen.current;
+    revokePending();
     const input = fileInputRef.current ?? document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
     input.setAttribute('capture', docKey === 'selfie' ? 'user' : 'environment');
     input.onchange = () => {
+      if (captureGen.current !== gen) return;
       const file = input.files?.[0];
       if (!file) return;
-      const baseCheck = validatePaperUpload({ byteSize: file.size });
+      const baseCheck = evaluatePaperImage({ byteSize: file.size });
       if (!baseCheck.ok) return;
-      const readerUrl = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
-      if (readerUrl && typeof Image !== 'undefined') {
-        const img = new Image();
-        img.onload = () => {
-          const check = validatePaperUpload({ byteSize: file.size, width: img.naturalWidth, height: img.naturalHeight });
-          URL.revokeObjectURL(readerUrl);
-          setWebDraft({ label: file.name, byteSize: file.size, width: img.naturalWidth, height: img.naturalHeight, lowRes: check.lowRes });
-        };
-        img.onerror = () => {
-          URL.revokeObjectURL(readerUrl);
-          setWebDraft({ label: file.name, byteSize: file.size, lowRes: false });
-        };
-        img.src = readerUrl;
-      } else {
-        setWebDraft({ label: file.name, byteSize: file.size, lowRes: false });
-      }
+      if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof Image === 'undefined') return;
+      const objectUrl = URL.createObjectURL(file);
+      pendingUrl.current = objectUrl;
+      const img = new Image();
+      img.onload = () => {
+        if (pendingUrl.current === objectUrl) {
+          URL.revokeObjectURL(objectUrl);
+          pendingUrl.current = null;
+        }
+        if (captureGen.current !== gen) return;
+        const { dataUrl, avgLuma } = analyzeAndCompressWebImage(img);
+        if (!dataUrl || dataUrl.length > 600_000) return;
+        const check = evaluatePaperImage({ byteSize: file.size, width: img.naturalWidth, height: img.naturalHeight, avgLuma });
+        if (!check.ok) return;
+        setWebDraft({
+          label: file.name, dataUrl, byteSize: file.size,
+          width: img.naturalWidth, height: img.naturalHeight,
+          cornersOk: check.cornersOk, tooDark: check.tooDark,
+        });
+      };
+      img.onerror = () => {
+        if (pendingUrl.current === objectUrl) {
+          URL.revokeObjectURL(objectUrl);
+          pendingUrl.current = null;
+        }
+      };
+      img.src = objectUrl;
     };
     fileInputRef.current = input;
     input.value = '';
@@ -250,6 +328,7 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
 
   if (!docKey) return null;
   const isWeb = Platform.OS === 'web';
+  const refReady = refText.trim().length >= 3;
 
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={resetAndClose}>
     <View style={[styles.camBackdrop, { backgroundColor: night.paper }]}>
@@ -272,25 +351,37 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
       <View style={{ alignItems: 'center', gap: 10 }}>
         <Txt variant="title" center style={{ color: night.ink }}>{c.docCameraFrameHint}</Txt>
         {webDraft && <View style={[styles.camStatusRow, { flexDirection: row }]}>
-          <View style={[styles.camChip, { backgroundColor: webDraft.lowRes ? night.warnPale : night.olivePale }]}>
-            <Txt variant="label" style={{ color: webDraft.lowRes ? night.warn : night.olive }}>
-              {webDraft.lowRes ? c.docCameraLowResTag : c.docCameraReadyTag}
+          <View style={[styles.camChip, { backgroundColor: webDraft.cornersOk ? night.olivePale : night.warnPale }]}>
+            <Txt variant="label" style={{ color: webDraft.cornersOk ? night.olive : night.warn }}>
+              {webDraft.cornersOk ? `✓ ${c.docCameraReadyTag}` : `! ${c.docCameraLowResTag}`}
             </Txt>
           </View>
+          {webDraft.tooDark && <View style={[styles.camChip, { backgroundColor: night.warnPale }]}>
+            <Txt variant="label" style={{ color: night.warn }}>{`! ${c.docCameraTooDarkTag}`}</Txt>
+          </View>}
         </View>}
         <Txt variant="caption" center style={{ color: night.secondary }}>{c.docCameraNoFlashHint}</Txt>
       </View>
 
       {isWeb ? <View style={styles.camFooter}>
         {webDraft ? <View style={{ width: '100%', gap: 10 }}>
-          <Button title={c.docCameraConfirm} onPress={() => {
-            onCaptured(docKey, {
-              kind: 'file', label: webDraft.label, byteSize: webDraft.byteSize,
-              width: webDraft.width, height: webDraft.height, capturedAt: Date.now(),
-            });
-            resetAndClose();
-          }} />
-          <Button title={c.docCameraRetake} variant="outline" onPress={triggerWebPicker} />
+          <Press accessibilityRole="button" accessibilityLabel={aloud(c.docCameraConfirm)}
+            onPress={() => {
+              onCaptured(docKey, {
+                kind: 'file', label: webDraft.label, dataUrl: webDraft.dataUrl,
+                byteSize: webDraft.byteSize, width: webDraft.width, height: webDraft.height,
+                capturedAt: Date.now(),
+              });
+              resetAndClose();
+            }}
+            style={[styles.nightPrimaryBtn, { backgroundColor: night.forest }]}>
+            <Txt variant="title" style={{ color: night.onFill }}>{c.docCameraConfirm}</Txt>
+          </Press>
+          <Press accessibilityRole="button" accessibilityLabel={aloud(c.docCameraRetake)}
+            onPress={triggerWebPicker}
+            style={[styles.nightOutlineBtn, { borderColor: night.field, backgroundColor: night.card }]}>
+            <Txt variant="label" style={{ color: night.ink }}>{c.docCameraRetake}</Txt>
+          </Press>
         </View> : <Press accessibilityRole="button" accessibilityLabel={aloud(c.docCameraTakePhoto)}
           onPress={triggerWebPicker}
           style={[styles.shutterOuter, { borderColor: night.ink }]}>
@@ -298,13 +389,26 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
         </Press>}
       </View> : <View style={styles.camNativeBox}>
         <Txt variant="caption" style={{ color: night.secondary }}>{c.docCameraNativeNote}</Txt>
-        <Field label={c.docCameraRefLabel} value={refText} onChangeText={setRefText}
-          placeholder={c.docCameraRefHint} maxLength={40} />
-        <Button title={c.docCameraConfirmRef} disabled={refText.trim().length < 3}
+        <Txt variant="label" style={{ color: night.ink }}>{c.docCameraRefLabel}</Txt>
+        <TextInput
+          maxFontSizeMultiplier={maxScale}
+          accessibilityLabel={aloud(c.docCameraRefLabel)}
+          value={refText}
+          onChangeText={setRefText}
+          placeholder={c.docCameraRefHint}
+          placeholderTextColor={night.secondary}
+          maxLength={40}
+          style={[styles.nightInput, { backgroundColor: night.card, borderColor: night.field, color: night.ink, textAlign: rtl ? 'right' : 'left' }]}
+        />
+        <Press accessibilityRole="button" accessibilityLabel={aloud(c.docCameraConfirmRef)}
+          disabled={!refReady}
           onPress={() => {
             onCaptured(docKey, { kind: 'reference', label: ltr(refText.trim()), capturedAt: Date.now() });
             resetAndClose();
-          }} />
+          }}
+          style={[styles.nightPrimaryBtn, { backgroundColor: refReady ? night.forest : night.muted }]}>
+          <Txt variant="title" style={{ color: refReady ? night.onFill : night.secondary }}>{c.docCameraConfirmRef}</Txt>
+        </Press>
       </View>}
     </View>
   </Modal>;
@@ -337,4 +441,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   shutterOuter: { width: 76, height: 76, borderRadius: 38, borderWidth: 4, alignItems: 'center', justifyContent: 'center' },
   shutterInner: { width: 62, height: 62, borderRadius: 31 },
   camNativeBox: { gap: 10 },
+  nightPrimaryBtn: { minHeight: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
+  nightOutlineBtn: { minHeight: 48, borderRadius: 999, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
+  nightInput: { minHeight: 48, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, fontFamily: face.regular, fontSize: 15, lineHeight: 26 },
 }));

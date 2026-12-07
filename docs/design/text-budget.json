@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16862,
+    "copyWords": 16888,
     "pushWords": 566,
     "workerWords": 406
   },
@@ -256,8 +256,8 @@
       "reasons": 0
     },
     "src/captain-signup-views.tsx": {
-      "explanations": 8,
-      "words": 163,
+      "explanations": 9,
+      "words": 189,
       "reasons": 1
     },
     "src/cash-code-views.tsx": {
