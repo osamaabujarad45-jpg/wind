@@ -26,7 +26,7 @@ import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
-// Attention before live before waiting (P-HomeActive); among equals a live ride leads. (The Home map does not follow that car yet: DELTA G3.)
+// Attention before live before waiting (P-HomeActive); among equals a live ride leads.
 const urgency = (order: Order) => order.shop?.state === 'awaiting_approval' ? 3 : currentRank(order);
 const liveRide = (order: Order) => order.service === 'ride' && activeStatuses.includes(order.status) ? 1 : 0;
 const book = (service: Service, place?: { saved: string } | { again: string; keep: 'dropoff' }) =>
@@ -153,6 +153,7 @@ export default function Home() {
   // P-HomeActive (G3): up to two live strips at the top of the peek, most urgent first, then a link to the rest in Orders.
   const stripCount = height < 660 || fontScale > wrapAbove ? 1 : 2;
   const strips = active.slice(0, stripCount);
+  const primaryDriver = strips[0] && !strips[0].driverTrackingEnded && strips[0].driverLocation ? strips[0].driverLocation : null;
   const more = active.length - strips.length;
   const moreLabel = fill(c.personalMoreActive, { n: more });
   // P-Home: ServiceTabs (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
@@ -168,7 +169,7 @@ export default function Home() {
     }} />
     : <Txt variant="label">{c.serviceUnavailable}</Txt>;
   return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
-    {focused && <SceneMap fill shared tilt onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
+    {focused && <SceneMap fill shared tilt onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">

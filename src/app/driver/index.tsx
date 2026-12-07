@@ -367,6 +367,7 @@ export default function Jobs() {
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
   const offerClock = (order: Order, spoken = true) => order.dispatch?.myOffer && clock.current && <OfferClock key={order.dispatch.myOffer.offerId} focused={focused} spoken={spoken}
+    total={Number.isFinite(order.dispatch.myOffer.issuedAt) ? Math.max(1, Math.round((order.dispatch.myOffer.expiresAt - order.dispatch.myOffer.issuedAt) / 1000)) : 15}
     seconds={secondsUntil(order.dispatch.myOffer.expiresAt, now, order.journey)} />;
   // Active-trip captains lead with their current stop and primary action over the map instead of auto-expanding blocked offers;
   // idle captains still open immediately on dispatched/available offers, and compatible parcel/shared offers stay 1-tap reachable.

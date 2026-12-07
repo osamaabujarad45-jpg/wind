@@ -339,4 +339,14 @@ assert.ok(orderPersonSection.includes('<PersonRow') && !orderPersonSection.inclu
 assert.ok(driverIndexSource.includes('<MapChip label={') && driverIndexSource.includes('<Banner icon="location-outline"') && driverIndexSource.includes('<SkeletonList rows={3}'), 'driver/index.tsx adopts MapChip, Banner, and SkeletonList');
 assert.doesNotMatch(driverIndexSource, /paddingHorizontal:\s*10\b|paddingVertical:\s*10\b/, 'driver/index.tsx avoids off-scale 10px padding drift');
 
+// R3.1: Captain dispatch countdown urgency meter in OfferClock (tabular-nums, 5s error threshold, 6px shrinking track hidden from TalkBack, announcements preserved).
+const offerClockSource = fs.readFileSync(path.join(srcDir, 'driver-offer-clock.tsx'), 'utf8');
+assert.ok(offerClockSource.includes('total = 15') && offerClockSource.includes('total?: number'), 'OfferClock accepts optional total defaulting to 15');
+assert.ok(offerClockSource.includes('useTheme()') && offerClockSource.includes('stateLook') && offerClockSource.includes('space'), 'OfferClock reads theme tokens and space scale');
+assert.ok(offerClockSource.includes('seconds <= 5 ? palette.error : stateLook.attention.mark'), 'OfferClock switches to error urgency color at <= 5 seconds');
+assert.ok(offerClockSource.includes("fontVariant: ['tabular-nums']"), 'OfferClock renders countdown label with tabular-nums');
+assert.ok(offerClockSource.includes('height: 6') && offerClockSource.includes('borderRadius: 3') && offerClockSource.includes('backgroundColor: palette.muted') && offerClockSource.includes("overflow: 'hidden'"), 'OfferClock renders a 6px shrinking meter track');
+assert.ok(offerClockSource.includes('accessibilityElementsHidden') && offerClockSource.includes('importantForAccessibility="no-hide-descendants"'), 'OfferClock hides decorative meter track from assistive tech');
+assert.ok(offerClockSource.includes('AccessibilityInfo.announceForAccessibility(aloud(announcement))') && offerClockSource.includes('accessibilityLiveRegion="polite"'), 'OfferClock preserves native and web accessibility announcements');
+
 console.log('design rtl and motion ok');
