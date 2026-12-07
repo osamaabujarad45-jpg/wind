@@ -498,11 +498,15 @@ export const offerRange = (recommended: number) =>
 
 /** Whole-shekel counter-offer range inside offerRange(recommended) and the order's remaining cash ceiling after goods COD. */
 export function counterOfferBounds(recommended: number, cashCeiling?: number | null, codGoodsMinor = 0): readonly [number, number] {
+  if (!Number.isFinite(recommended) || recommended <= 0) return [1, 0];
   const [lo, rangeHi] = offerRange(recommended);
   if (cashCeiling == null || !Number.isFinite(cashCeiling)) return [lo, rangeHi];
-  const cod = Number.isFinite(codGoodsMinor) && codGoodsMinor > 0 ? codGoodsMinor : 0;
-  const maxByCeiling = Math.floor((Math.round(cashCeiling * 100) - cod) / 100);
-  return [lo, Math.min(rangeHi, maxByCeiling)];
+  const cod = Number.isFinite(codGoodsMinor) && codGoodsMinor > 0 ? codGoodsMinor / 100 : 0;
+  const ceiling = { orderCashCeiling: cashCeiling };
+  let hi = Math.min(rangeHi, Math.floor(cashCeiling - cod));
+  while (hi < rangeHi && !overCashCeiling(ceiling, hi + 1 + cod)) hi += 1;
+  while (hi >= lo && overCashCeiling(ceiling, hi + cod)) hi -= 1;
+  return [lo, hi];
 }
 
 /** Quick counter-price chips around a recommended fare, strictly whole shekels inside offerRange(recommended) and any cash ceiling. */

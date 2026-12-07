@@ -259,8 +259,9 @@ try {
   await pay.createCod(admin, relOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor: 40_000, remittanceDueAt: Date.now() + 86_400_000 });
   await f.call(`/orders/${relOrder.id}/release`, { token: f.d1.token, body: {} });
   assert.equal(Number((await f.db.one('SELECT price FROM orders WHERE id=?', relOrder.id)).price), 100, 'release restores min(recommended, ceiling - COD goods), not the recommendation');
-  const d2Jobs = (await f.call('/jobs', { token: f.d2.token })).jobs;
-  assert.equal(d2Jobs.find(j => j.id === relOrder.id)?.codGoodsMinor, 40_000, 'open job exposes open goods COD so the counter form matches the server cash ceiling');
+  const d2Jobs = (await f.call('/jobs?page=1', { token: f.d2.token })).jobs;
+  assert.equal(d2Jobs.find(j => j.id === relOrder.id)?.codGoodsMinor, 40_000, 'paged jobs exposes open goods COD so the counter form matches the server cash ceiling');
+  assert.equal((await f.call(`/orders/${relOrder.id}`, { token: f.customer.token })).codGoodsMinor, undefined, 'customer order view omits codGoodsMinor');
   // A driver offer, and the customer's accept of one, count the goods COD too (₪200 + ₪400 > ₪500).
   assert.equal((await f.call(`/jobs/${relOrder.id}/offer`, { token: f.d2.token, body: { price: 200 }, expect: 409 })).error, 'over_cash_ceiling');
   await f.db.run('INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)', relOrder.id, f.d2.user.id, 200, Date.now());
@@ -272,6 +273,9 @@ try {
   await f.call(`/orders/${relOrder.id}/release`, { token: f.d2.token, body: {} });
   assert.equal(Number((await f.db.one('SELECT price FROM orders WHERE id=?', relOrder.id)).price), 90, 'no room: the booked fare stays');
   await f.db.run("DELETE FROM settings WHERE key = 'orderCashCeiling'");
+  await pay.resolveCod(admin, relOrder.id, { decision: 'returned', reason: 'Merchant took the goods back before re-dispatch' });
+  const d2JobsAfterReturn = (await f.call('/jobs?page=1', { token: f.d2.token })).jobs;
+  assert.equal(d2JobsAfterReturn.find(j => j.id === relOrder.id)?.codGoodsMinor, undefined, 'returned goods COD is omitted from paged jobs');
   const shopOrder = await f.book();
   await f.db.run("UPDATE orders SET service='shop',driver_id=?,status='assigned' WHERE id=?", f.d1.user.id, shopOrder.id);
   await assert.rejects(pay.createCod(admin, shopOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor: 100, remittanceDueAt: Date.now() + 86_400_000 }), e => e.status === 409 && e.message === 'cod_unavailable');

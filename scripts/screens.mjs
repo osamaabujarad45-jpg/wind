@@ -904,6 +904,89 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
       },
     }); } finally { delete process.env.WIND_DRIVER_PRESENCE; }
   }
+  // Wind 4 Slice 2: verify Accept trailing-price wrap and counter presets at 320 px / 200% web text and 390 px in AR and EN.
+  if (offerRange) {
+    const narrowDir = join(root, '.screens', 'narrow');
+    mkdirSync(narrowDir, { recursive: true });
+    process.env.WIND_DRIVER_PRESENCE = 'off';
+    const scaleText = async (page, factor) => {
+      if (factor === 1) return;
+      await page.evaluate(f => {
+        for (const element of document.querySelectorAll('body *')) {
+          if (element.dataset.windScaled === String(f)) continue;
+          if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent.trim())) continue;
+          const computed = getComputedStyle(element);
+          element.style.fontSize = `${parseFloat(computed.fontSize) * f}px`;
+          if (computed.lineHeight !== 'normal') element.style.lineHeight = `${parseFloat(computed.lineHeight) * f}px`;
+          element.dataset.windScaled = String(f);
+        }
+      }, factor);
+      await page.waitForTimeout(300);
+    };
+    try {
+      for (const language of ['ar', 'en']) for (const [width, scale] of [[320, 2], [390, 1]]) {
+        const t = copy[language];
+        const context = await browser.newContext({ viewport: { width, height: 780 }, deviceScaleFactor: 2,
+          locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
+        await context.addInitScript(({ token, language }) => {
+          if (sessionStorage.getItem('seeded')) return;
+          sessionStorage.setItem('seeded', '1');
+          localStorage.clear();
+          localStorage.setItem('language', language);
+          localStorage.setItem('theme', 'day');
+          localStorage.setItem('onboarded', '1');
+          localStorage.setItem('token', token);
+        }, { token: fresh.token, language });
+        const page = await context.newPage();
+        await page.goto(`${base}/driver`, { waitUntil: 'load' });
+        await page.waitForTimeout(2000);
+        const decision = page.getByTestId(`captain-job-decision-${rangedJob.id}`);
+        const choice = page.getByTestId(`captain-job-choice-${rangedJob.id}`).getByRole('button');
+        await decision.or(choice).waitFor({ timeout: 15000 });
+        if (await choice.count()) await choice.click();
+        await decision.waitFor({ timeout: 15000 });
+        await scaleText(page, scale);
+        const overflow1 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        assert.ok(overflow1 <= 0, `offer ${language} ${width}px ${scale}x: horizontal overflow ${overflow1}px`);
+        const acceptBtn = decision.getByRole('button', { name: new RegExp(`^${t.accept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} `) });
+        await acceptBtn.scrollIntoViewIfNeeded();
+        await acceptBtn.click({ trial: true });
+        const acceptCheck = await acceptBtn.evaluate((el, label) => {
+          const rect = el.getBoundingClientRect();
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let titleLines = 0;
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            if (n.textContent.trim() === label) {
+              const r = document.createRange();
+              r.selectNodeContents(n);
+              titleLines = r.getClientRects().length;
+            }
+          }
+          return { clippedW: el.scrollWidth > el.clientWidth + 1, clippedH: el.scrollHeight > el.clientHeight + 1, right: rect.right, titleLines, text: el.textContent.trim() };
+        }, t.accept);
+        assert.equal(acceptCheck.clippedW, false, `offer ${language} ${width}px ${scale}x: Accept width clipped (${JSON.stringify(acceptCheck)})`);
+        assert.equal(acceptCheck.clippedH, false, `offer ${language} ${width}px ${scale}x: Accept height clipped (${JSON.stringify(acceptCheck)})`);
+        assert.ok(acceptCheck.right <= width + 1, `offer ${language} ${width}px ${scale}x: Accept fits inside ${width}px (${JSON.stringify(acceptCheck)})`);
+        assert.equal(acceptCheck.titleLines, 1, `offer ${language} ${width}px ${scale}x: Accept title must not break mid-word (${JSON.stringify(acceptCheck)})`);
+        await decision.getByRole('button', { name: t.offerPrice, exact: true }).click();
+        await scaleText(page, scale);
+        const chips = decision.getByRole('radio');
+        assert.ok(await chips.count() >= 1, `offer ${language} ${width}px ${scale}x: quick counter presets shown`);
+        await chips.first().scrollIntoViewIfNeeded();
+        await chips.first().click();
+        await scaleText(page, scale);
+        const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        assert.ok(overflow2 <= 0, `counter form ${language} ${width}px ${scale}x: horizontal overflow ${overflow2}px`);
+        const sendBtn = decision.getByRole('button', { name: new RegExp(`^${t.sendOffer.split('{p}')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) });
+        await sendBtn.scrollIntoViewIfNeeded();
+        assert.equal(await sendBtn.isDisabled(), false, `counter form ${language} ${width}px ${scale}x: preset enables Send`);
+        await sendBtn.click({ trial: true });
+        await page.screenshot({ path: join(narrowDir, `driver-offer-${language}-${width}-${Math.round(scale * 100)}.png`) });
+        await context.close();
+      }
+      console.log('Driver offer and counter presets at 320px/200% and 390px/100% (AR + EN): Accept intact, presets reachable, no overflow');
+    } finally { delete process.env.WIND_DRIVER_PRESENCE; }
+  }
 }
 // ---------- 4c. phone verification and recovery (WP06): synthetic capability replies, no provider, no SMS ----------
 // The phone routes run only on PostgreSQL; this block answers them in the browser, so the enabled states are shown without a provider.
