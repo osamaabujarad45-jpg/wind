@@ -4,10 +4,20 @@ import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+const execFileAsync = promisify(execFile);
+async function runCli(args) {
+  try {
+    const { stdout, stderr } = await execFileAsync(process.execPath, args, { encoding: 'utf8' });
+    return { status: 0, stdout, stderr };
+  } catch (error) {
+    return { status: typeof error.code === 'number' ? error.code : 1, stdout: error.stdout ?? '', stderr: error.stderr ?? '' };
+  }
+}
 import { SLOW_MINUTES } from '../src/model.ts';
-import { rankCandidates, straightLineEta } from '../server/domain/dispatch.ts';
+import { Dispatch, rankCandidates, straightLineEta } from '../server/domain/dispatch.ts';
 import { auditRouteCorpus, MIN_CALIBRATION_SAMPLES, routeDeviationRatio, summarizeEtaCalibration, WEST_BANK_GOVERNORATES } from '../server/domain/eta-calibration.ts';
 
 // 1. West Bank 11-governorate route corpus integrity & CLI check
@@ -31,9 +41,95 @@ const badCoordAudit = auditRouteCorpus({
 assert.deepEqual(badCoordAudit.invalidCoordinates, ['BAD']);
 assert.deepEqual(badCoordAudit.serviceMismatches, [], 'invalid coordinates report once without spurious service mismatch');
 
-const cli = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/route-corpus-audit.mjs', import.meta.url)), '--json'], { encoding: 'utf8' });
+// Duplicate IDs, service mismatches, unknown/spoofed governorates are all caught.
+const ramallah = { latitude: 31.9038, longitude: 35.2034 };
+const spoofedAudit = auditRouteCorpus({
+  evidenceTier: 'synthetic specification; not field validation',
+  cases: [
+    ...WEST_BANK_GOVERNORATES.map((governorate, idx) => ({
+      id: `S${idx}`, kind: 'same-city', from: ramallah, to: ramallah, governorate, serviceExpected: 'inside',
+    })),
+    { id: 'S0', kind: 'same-city', from: ramallah, to: ramallah, governorate: 'atlantis', serviceExpected: 'outside' },
+  ],
+});
+assert.equal(spoofedAudit.ok, false);
+assert.deepEqual(spoofedAudit.duplicateIds, ['S0']);
+assert.deepEqual(spoofedAudit.invalidGovernorates, ['S0']);
+assert.equal(spoofedAudit.serviceMismatches.length, 1);
+assert.equal(spoofedAudit.missingGovernorates.length, 10, 'spoofed governorate labels on Ramallah coordinates cannot satisfy 11-governorate coverage');
+
+const cliPath = fileURLToPath(new URL('../scripts/route-corpus-audit.mjs', import.meta.url));
+const cli = await runCli([cliPath, '--json']);
 assert.equal(cli.status, 0, cli.stderr);
 assert.equal(JSON.parse(cli.stdout).ok, true);
+
+const missingOsrmCli = await runCli([cliPath, '--osrm']);
+assert.notEqual(missingOsrmCli.status, 0, '--osrm without URL must fail');
+const badTimeoutCli = await runCli([cliPath, '--timeout-ms', '0']);
+assert.notEqual(badTimeoutCli.status, 0, 'non-positive --timeout-ms must fail');
+
+// Test --osrm failure exit code, timeout handling, and passing OSRM run against local mock servers.
+const failingOsrm = createServer((_req, res) => { res.statusCode = 500; res.end('{}'); });
+await new Promise(resolve => failingOsrm.listen(0, '127.0.0.1', resolve));
+const failingCli = await runCli([cliPath, '--json', '--osrm', `http://127.0.0.1:${failingOsrm.address().port}`]);
+await new Promise(resolve => failingOsrm.close(resolve));
+assert.notEqual(failingCli.status, 0, '--osrm must exit non-zero when OSRM fails');
+assert.equal(JSON.parse(failingCli.stdout).osrm.ok, false);
+
+const okOsrm = createServer((_req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify({ code: 'Ok', routes: [{ distance: 1200, duration: 120 }] }));
+});
+await new Promise(resolve => okOsrm.listen(0, '127.0.0.1', resolve));
+const okCli = await runCli([cliPath, '--json', '--osrm', `http://127.0.0.1:${okOsrm.address().port}`]);
+await new Promise(resolve => okOsrm.close(resolve));
+assert.equal(okCli.status, 0, okCli.stderr);
+assert.equal(JSON.parse(okCli.stdout).osrm.ok, true);
+
+const hangingOsrm = createServer((_req, _res) => { /* intentionally never responds */ });
+await new Promise(resolve => hangingOsrm.listen(0, '127.0.0.1', resolve));
+const timedOutCli = await runCli([cliPath, '--json', '--timeout-ms', '20', '--osrm', `http://127.0.0.1:${hangingOsrm.address().port}`]);
+hangingOsrm.closeAllConnections?.();
+await new Promise(resolve => hangingOsrm.close(resolve));
+assert.notEqual(timedOutCli.status, 0, '--osrm must fail non-zero on timeout');
+const timedOutReport = JSON.parse(timedOutCli.stdout);
+assert.equal(timedOutReport.osrm.ok, false);
+assert.ok(timedOutReport.osrm.timedOut > 0, 'timeout counter records aborted hanging requests');
+
+// Dispatch etaBatch partial / invalid / throwing fallback test (keeps WP10 ranking and falls back per candidate).
+for (const batchImpl of [
+  async () => { throw new Error('batch_down'); },
+  async () => [{ seconds: 120, estimated: false }], // short array: second candidate must fall back
+  async () => [{ seconds: -5, estimated: false }, { seconds: 180, estimated: 'nope' }], // invalid values
+]) {
+  const seen = [];
+  const mockDb = {
+    backend: 'postgres',
+    one: async sql => {
+      if (sql.includes('SELECT order_id FROM dispatch_rounds')) return { order_id: 1 };
+      if (sql.includes('SELECT * FROM orders')) return { id: 1, service: 'ride', status: 'searching', pickup_lat: 31.9, pickup_lng: 35.2, version: 1, assignment_epoch: 1 };
+      if (sql.includes('pg_advisory_xact_lock')) return {};
+      if (sql.includes('SELECT * FROM dispatch_rounds')) return { id: 'r1', state: 'open', deadline_at: Date.now() + 60_000, offers_issued: 0 };
+      if (sql.includes('SELECT * FROM order_requirements')) return { order_id: 1, seats: 1, equipment: '[]', revision: 1 };
+      if (sql.includes('SELECT offers_issued FROM dispatch_rounds')) return { offers_issued: 0 };
+      return null;
+    },
+    all: async () => [
+      { driver_id: 10, lat: 31.905, lng: 35.205, started_at: Date.now() - 10_000, driver_revision: 1, vehicle_revision: 1, run_revision: 1 },
+      { driver_id: 20, lat: 31.95, lng: 35.25, started_at: Date.now() - 10_000, driver_revision: 1, vehicle_revision: 1, run_revision: 1 },
+    ],
+    run: async () => {},
+    memo: async (_k, fn) => fn(),
+  };
+  const mockEligibility = {
+    lockPolicy: async () => ({ revision: 1 }),
+    base: async driverId => { seen.push(driverId); throw Object.assign(new Error('skip'), { status: 409 }); },
+  };
+  const d = new Dispatch(mockDb, mockEligibility, (s, m) => { throw Object.assign(new Error(m), { status: s }); }, straightLineEta, batchImpl);
+  await d.issueNextLocked('r1', Date.now());
+  assert.equal(seen.length, 2, 'all shortlisted candidates are ranked even when etaBatch throws or returns partial/invalid rows');
+  assert.equal(seen[0], 10, 'nearer candidate ranks first via valid or straight-line fallback ETA');
+}
 
 // 2. Pure ETA calibration math & honesty floors
 const samples = [

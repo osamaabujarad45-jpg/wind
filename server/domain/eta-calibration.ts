@@ -103,6 +103,7 @@ export type RouteCorpusAudit = {
   total: number;
   duplicateIds: string[];
   invalidCoordinates: string[];
+  invalidGovernorates: string[];
   invalidEvidenceTier: boolean;
   missingGovernorates: WestBankGovernorate[];
   serviceMismatches: { id: string; expected: string; actual: string | null }[];
@@ -110,6 +111,8 @@ export type RouteCorpusAudit = {
   byKind: Record<string, number>;
   byGovernorate: Record<string, number>;
 };
+
+const VALID_GOVERNORATES = new Set<string>(WEST_BANK_GOVERNORATES);
 
 const cityGovernorate: Record<string, WestBankGovernorate> = {
   ramallah: 'ramallah', bireh: 'ramallah', nablus: 'nablus', hebron: 'hebron', bethlehem: 'bethlehem', jenin: 'jenin',
@@ -129,11 +132,12 @@ const validPoint = (point: unknown): point is Point => {
 export function auditRouteCorpus(input: RouteCorpus): RouteCorpusAudit {
   const record = Array.isArray(input) ? undefined : input as Exclude<RouteCorpus, readonly RouteCorpusCase[]>;
   const cases = Array.isArray(input) ? input : record?.cases ?? [];
-  const duplicateIds: string[] = [], seen = new Set<string>(), invalidCoordinates: string[] = [];
+  const duplicateIds: string[] = [], seen = new Set<string>(), invalidCoordinates: string[] = [], invalidGovernorates: string[] = [];
   const serviceMismatches: RouteCorpusAudit['serviceMismatches'] = [], byKind: Record<string, number> = {}, byGovernorate: Record<string, number> = {};
   for (const item of cases) {
     if (seen.has(item.id)) duplicateIds.push(item.id);
     seen.add(item.id);
+    if (item.governorate !== undefined && !VALID_GOVERNORATES.has(item.governorate)) invalidGovernorates.push(item.id);
     const validPoints = validPoint(item.from) && validPoint(item.to);
     if (!validPoints) invalidCoordinates.push(item.id);
     else {
@@ -141,8 +145,13 @@ export function auditRouteCorpus(input: RouteCorpus): RouteCorpusAudit {
       if (actual !== item.serviceExpected) serviceMismatches.push({ id: item.id, expected: item.serviceExpected, actual });
     }
     byKind[item.kind] = (byKind[item.kind] ?? 0) + 1;
-    const governorate = item.governorate ?? (validPoints ? governorateForPoint(item.from) ?? governorateForPoint(item.to) : undefined);
-    if (governorate) byGovernorate[governorate] = (byGovernorate[governorate] ?? 0) + 1;
+    // Derive governorate coverage strictly from valid coordinates so spoofed metadata cannot satisfy coverage.
+    if (validPoints) {
+      const fromGov = governorateForPoint(item.from);
+      const toGov = governorateForPoint(item.to);
+      if (fromGov) byGovernorate[fromGov] = (byGovernorate[fromGov] ?? 0) + 1;
+      if (toGov && toGov !== fromGov) byGovernorate[toGov] = (byGovernorate[toGov] ?? 0) + 1;
+    }
   }
   const evidence = record?.evidenceTier;
   const caseEvidenceInvalid = cases.some(item => typeof item.evidenceTier === 'string'
@@ -153,11 +162,12 @@ export function auditRouteCorpus(input: RouteCorpus): RouteCorpusAudit {
   const mismatches = [
     ...duplicateIds.map(id => `duplicate id ${id}`),
     ...invalidCoordinates.map(id => `invalid coordinates ${id}`),
+    ...invalidGovernorates.map(id => `invalid governorate ${id}`),
     ...(invalidEvidenceTier ? ['evidenceTier must honestly identify non-field data'] : []),
     ...missingGovernorates.map(governorate => `missing governorate ${governorate}`),
     ...serviceMismatches.map(item => `service mismatch ${item.id}: expected ${item.expected}, got ${item.actual ?? 'outside'}`),
   ];
-  return { ok: mismatches.length === 0, total: cases.length, duplicateIds, invalidCoordinates, invalidEvidenceTier,
+  return { ok: mismatches.length === 0, total: cases.length, duplicateIds, invalidCoordinates, invalidGovernorates, invalidEvidenceTier,
     missingGovernorates, serviceMismatches, mismatches, byKind, byGovernorate };
 }
 

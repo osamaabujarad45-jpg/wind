@@ -728,8 +728,12 @@ export async function dispatchPickupEtas(origins: readonly Point[], to: Point) {
   if (!origins.length) return [];
   if (!osrmUrl) return Promise.all(origins.map(from => straightLineEta(from, to)));
   let checkpoints: CheckpointState;
-  try { checkpoints = checkpointsFor(await roads()); }
-  catch { return Promise.all(origins.map(from => straightLineEta(from, to))); }
+  try {
+    const roadRows = persistence.backend === 'postgres' && persistence.inTransaction
+      ? await persistence.savepoint(() => roads())
+      : await roads();
+    checkpoints = checkpointsFor(roadRows);
+  } catch { return Promise.all(origins.map(from => straightLineEta(from, to))); }
   return Promise.all(origins.map(async from => {
     try {
       const route = await roadRoute(from, to, null, checkpoints);
