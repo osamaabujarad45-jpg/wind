@@ -68,17 +68,24 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const [answer, setAnswer] = useState<{ term: string; field: TripField; hits: Hit[]; failed?: boolean } | null>(null);
   const [wider, setWider] = useState<{ term: string; hits: Hit[] | null; failed?: string } | null>(null);
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
+  const suggestSeq = useRef(0);
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
   const nearText = near ? `&near=${near.latitude.toFixed(4)},${near.longitude.toFixed(4)}` : '';
   useEffect(() => {
+    const seq = ++suggestSeq.current;
     if (!term) return;
     let live = true;
+    const asking = new AbortController();
     const timer = setTimeout(() => {
-      api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
-        .then(r => { if (live) setAnswer({ term, field, hits: r.hits.filter(hit => servedCity(hit)) }); })
-        .catch(() => { if (live) setAnswer({ term, field, hits: [], failed: true }); });
+      api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(term)}&lang=${language}${nearText}`, undefined, 'GET', asking.signal)
+        .then(r => { if (live && suggestSeq.current === seq) setAnswer({ term, field, hits: r.hits.filter(hit => servedCity(hit)) }); })
+        .catch(() => { if (live && suggestSeq.current === seq && !asking.signal.aborted) setAnswer({ term, field, hits: [], failed: true }); });
     }, 120);
-    return () => { live = false; clearTimeout(timer); };
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      try { asking.abort(); } catch { /* ignore runtime abort errors; seq + live still drop stale answers */ }
+    };
   }, [term, field, language, nearText]);
   const shown = answer?.term === term && answer.field === field ? answer : null;
   // GEO-03: a coordinate pair, map link or Plus Code read here; a short link is read by the server, once the typing pauses.
@@ -107,7 +114,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   // Towns from the app's own list only when the server cannot answer, so search never comes up empty offline.
   const offlineTowns = term && shown?.failed ? searchPlaces(term).choices.filter(p => !p.saved) : [];
   // Dismiss before the step changes: once this field unmounts there is nothing left to blur, and the keyboard stays over the map pin's confirm button.
-  const pick = (place: TripPlace) => { Keyboard.dismiss(); haptic.tap(); setQuery(q => ({ ...q, [field]: '' })); onPick(field, place); };
+  const pick = (place: TripPlace) => { suggestSeq.current++; setAnswer(null); Keyboard.dismiss(); haptic.tap(); setQuery(q => ({ ...q, [field]: '' })); onPick(field, place); };
   const pickHit = (hit: Hit) => {
     const point = { latitude: hit.latitude, longitude: hit.longitude }, near_ = servedCity(point);
     if (near_) pick({ city: near_, point, note: hit.name });

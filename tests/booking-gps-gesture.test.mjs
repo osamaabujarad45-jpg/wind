@@ -73,6 +73,7 @@ const mapRow = search.match(/<Button title=\{c\.setOnMap\} icon="pin-outline" on
 assert.ok(pick && mapRow, 'the two ways out of the search step must be present');
 const order = [];
 const leaving = {
+  suggestSeq: { current: 0 }, setAnswer() {},
   Keyboard: { dismiss() { order.push('dismiss'); } }, haptic: { tap() {} }, field: 'pickup', setQuery() {},
   onPick() { order.push('leave'); }, onMap() { order.push('leave'); },
 };

@@ -185,6 +185,15 @@ const POI_MERGE_ALLOWED_CATEGORIES: Partial<Record<PlaceKind, ReadonlySet<string
 const UPGRADEABLE_AR = new Set(['مستشفي', 'وسط البلد', 'المقاصد', 'محطه باصات', 'موقف باصات', 'موقف تكسيات', 'الحدود الفلسطينيه']);
 const UPGRADEABLE_EN = new Set(['clock tower', 'albireh', 'ar ram', 'al eizariya', 'bedia', 'shuweikha', 'beit sahur', 'deheisheh refugee camp', 'government jenin hospital', 'dr darwish government hospital', 'service station']);
 
+// Reviewed bilingual aliases keyed strictly by canonical OSM place identity (`osm:${osmId}`).
+// Attaches search variants onto existing rows without moving coordinates, changing kind, or adding unverified localities.
+const REVIEWED_PLACE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  'osm:n333123598': ['إسكاكة'],           // إسكاكا / Iskaka (town, Salfit)
+  'osm:n2269185342': ['Bidya', 'Biddya'], // بديا / Bidya (town, Salfit)
+  'osm:n257449054': ['مردا'],             // مردة / Marda (town, Salfit)
+  'osm:n332789626': ['بروقين'],           // إبروقين / Bruqin (town, Salfit)
+};
+
 const pushUnique = (arr: string[], val: string) => { if (val && !arr.includes(val)) arr.push(val); };
 
 function describeFolded(foldedList: string[]) {
@@ -294,6 +303,14 @@ function index(): Index {
         const trimmed = part.trim();
         const fp = trimmed ? foldPlace(trimmed) : '';
         if (validFolded(fp)) { aliases.push(trimmed); foldedList.push(fp); }
+      }
+    }
+    const reviewedAliases = osmId ? REVIEWED_PLACE_ALIASES[`osm:${osmId}`] : undefined;
+    if (reviewedAliases) {
+      for (const alias of reviewedAliases) {
+        const trimmed = alias.trim();
+        const fp = trimmed ? foldPlace(trimmed) : '';
+        if (validFolded(fp) && !aliases.includes(trimmed)) { aliases.push(trimmed); foldedList.push(fp); }
       }
     }
     // OpenStreetMap websites meet the rule a customer's suggestion meets (public-url.ts): an e-mail, a user name or an IP address
