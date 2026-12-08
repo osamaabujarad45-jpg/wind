@@ -53,41 +53,91 @@ const stripAl = (token: string) => token.length > 3 && token.startsWith('ال') 
 // Five letters at least after the article, so "alpha", "almond" and "aleppo" do not grow fake words ("pha", "mond").
 const ASCII_ALPHA = /^[a-z]+$/;
 const stripLatinAl = (token: string) => token.length >= 7 && (token.startsWith('al') || token.startsWith('el')) && ASCII_ALPHA.test(token) ? token.slice(2) : token;
+// Definite article in Arabic (`al`/`el`/`ال`) plus sun-letter assimilated Latin articles (`ar`/`as`/`ash`/`at`/`ad`/`adh`/`an`/`az`),
+// which are only treated as articles when the immediately following word begins with that sun letter (so "as is" or "at clinic" stay intact).
 const ARTICLES = new Set(['al', 'el', 'ال']);
+const SUN_ARTICLES: Record<string, string> = {
+  ar: 'r', as: 's', ash: 'sh', at: 't', ath: 'th', ad: 'd', adh: 'dh', an: 'n', az: 'z',
+};
+const isAssimilatedArticle = (term: string, next: string | undefined): boolean => {
+  const sun = SUN_ARTICLES[term];
+  return !!sun && !!next && next.length >= 2 && next.startsWith(sun);
+};
+const stripOptionalArticles = (terms: readonly string[]): string[] => {
+  const kept = terms.filter((term, idx) => !ARTICLES.has(term) && !isAssimilatedArticle(term, terms[idx + 1]));
+  return kept.length ? kept : [...terms];
+};
 const ROUNDABOUT_SYNS = ['دوار', 'ميدان', 'ساحه'] as const;
 const ROUNDABOUT_SET = new Set<string>(ROUNDABOUT_SYNS);
-const ASCII_WORD_4 = /^[a-z]{4,}$/;
-const LATIN_FOLD_RE = /ou|oo|ee|ie|ei|ai|ay|uw|eh|ah|dh|th|ph|q|e|(?<=[a-z])y/g;
-const LATIN_FOLD_MAP: Record<string, string> = {
-  ou: 'u', oo: 'u', ee: 'i', ie: 'i', ei: 'i', ai: 'i', ay: 'i', uw: 'w',
-  eh: 'a', ah: 'a', dh: 'd', th: 't', ph: 'f', q: 'k', e: 'i', y: 'i',
+// Short or irregular Palestinian Latin toponym prefixes/spellings that vary across GeoNames, OCHA, and OSM.
+const LATIN_TOPONYM_CANON: Record<string, string> = {
+  khirbat: 'khirbat', khirbet: 'khirbat', khirbit: 'khirbat', kh: 'khirbat',
+  kafr: 'kafr', kufr: 'kafr', kfar: 'kafr', kfr: 'kafr',
+  bayt: 'beit', beit: 'beit', bet: 'beit',
+  dayr: 'deir', deir: 'deir', der: 'deir',
+  ayn: 'ein', ein: 'ein', ain: 'ein',
+  umm: 'umm', um: 'umm',
+  abu: 'abu', abo: 'abu',
+  wadi: 'wadi', wad: 'wadi',
+  tall: 'tal', tel: 'tal', tal: 'tal',
+  janin: 'jenin', jenin: 'jenin',
+  jabal: 'jabal', jebel: 'jabal',
 };
-const DOUBLE_ALPHA = /([a-z])\1+/g;
+const ASCII_WORD_4 = /^[a-z]{4,}$/;
+const LATIN_FOLD_RE = /ou|oo|au|aw|ee|ie|ei|ai|ay|uw|eh|ah|e$|dh|th|ph|q|o|e|(?<=[a-z])y/g;
+const LATIN_FOLD_MAP: Record<string, string> = {
+  ou: 'u', oo: 'u', au: 'u', aw: 'u', ee: 'i', ie: 'i', ei: 'i', ai: 'i', ay: 'i', uw: 'w',
+  eh: 'a', ah: 'a', dh: 'd', th: 't', ph: 'f', q: 'k', o: 'u', e: 'i', y: 'i',
+};
+const DOUBLE_ALPHA = /([a-z])\1+|shsh/g;
 const EPENTHETIC_RM = /([a-z]{4,}r)[ia]m$/;
+const CONSTRUCT_AT = /([a-z]{3,})[ai]t$/;
 
-/** Levantine Latin transliteration equivalence: ou/oo↔u, ee/ie/ei/ai↔i, eh/ah↔a, q↔k, kh↔h/k, collapsed doubles. */
+/** Levantine Latin transliteration equivalence: ou/oo/au/aw/o↔u, ee/ie/ei/ai/ay↔i, eh/ah/-e↔a, -at/-et/-it construct endings, q↔k, kh↔h/k, dh↔d/z, collapsed doubles. */
 let latinFoldCache: Map<string, string[]> | null = null;
 function foldLatinVariants(word: string): string[] {
-  if (word.length < 4 || word.charCodeAt(0) > 122 || !ASCII_WORD_4.test(word)) return [];
+  if (word.length < 2 || word.charCodeAt(0) > 122) return [];
+  const canon = LATIN_TOPONYM_CANON[word];
+  if (word.length < 4 || !ASCII_WORD_4.test(word)) return canon && canon !== word ? [canon] : [];
   const cached = latinFoldCache?.get(word);
   if (cached) return cached;
-  const base = word.replace(LATIN_FOLD_RE, m => LATIN_FOLD_MAP[m]!).replace(DOUBLE_ALPHA, '$1');
+  const collapse = (s: string) => s.replace(DOUBLE_ALPHA, m => m === 'shsh' ? 'sh' : m[0]!);
+  const foldWith = (w: string) => collapse(w.replace(LATIN_FOLD_RE, (m, off, str) =>
+    m === 'e' && off === str.length - 1 ? 'a' : LATIN_FOLD_MAP[m]!));
+  const base = foldWith(word);
   const hasKh = base.includes('kh');
-  const hForm = hasKh ? base.replace(/kh/g, 'h').replace(DOUBLE_ALPHA, '$1') : base;
+  const hForm = hasKh ? collapse(base.replace(/kh/g, 'h')) : base;
   const out: string[] = [];
-  if (hForm !== word && hForm.length >= 2) out.push(hForm);
-  if (hasKh) {
-    const kForm = base.replace(/kh/g, 'k').replace(DOUBLE_ALPHA, '$1');
-    if (kForm !== hForm && kForm !== word && kForm.length >= 2) out.push(kForm);
-  }
-  const noEpenthetic = hForm.replace(EPENTHETIC_RM, '$1m');
-  if (noEpenthetic !== hForm && noEpenthetic !== word && noEpenthetic.length >= 2) out.push(noEpenthetic);
+  const add = (v: string) => { if (v && v !== word && v.length >= 2 && !out.includes(v)) out.push(v); };
+  if (canon) add(canon);
+  add(hForm);
+  if (hasKh) add(collapse(base.replace(/kh/g, 'k')));
+  // Arabic ظ / ذ is transliterated as either `dh` or `z` across OSM and GeoNames (e.g. Deir Nidham ↔ Dayr Nizam, Dhahr ↔ Zahr).
+  if (word.includes('dh')) add(foldWith(word.replace(/dh/g, 'z')));
+  add(hForm.replace(EPENTHETIC_RM, '$1m'));
+  const construct = hForm.replace(CONSTRUCT_AT, '$1it');
+  if (construct !== hForm) add(construct);
   latinFoldCache?.set(word, out);
   return out;
 }
 
-/** One spelling for a whole name: "al bireh", "Al-Bireh", "Albireh" and "bireh" are the same place name. */
-const nameKey = (name: string) => stripLatinAl(stripAl(name.replace(/ /g, '')));
+/** One spelling for a whole name: "al bireh", "Al-Bireh", "Albireh", "Az Zawiyah" and "bireh" fold consistently. */
+const nameKey = (name: string) => {
+  const parts = name.split(' ').filter(Boolean);
+  const withoutLeading = parts.length > 1 && (ARTICLES.has(parts[0]!) || isAssimilatedArticle(parts[0]!, parts[1]))
+    ? parts.slice(1) : parts;
+  return stripLatinAl(stripAl(withoutLeading.join('')));
+};
+
+/** Canonical folded name key plus Levantine transliteration variants for deterministic locality crosswalk matching. */
+export function placeNameKeys(text: string): string[] {
+  const folded = foldPlace(text);
+  if (!folded) return [];
+  const key = nameKey(folded);
+  const out = [key];
+  for (const v of foldLatinVariants(key)) if (!out.includes(v)) out.push(v);
+  return out;
+}
 
 // Military/barrier checkpoints are managed by the Roads screen, never offered as destinations.
 // Lawful civilian international crossing (Al-Karama / King Hussein Bridge) stays searchable.
@@ -155,10 +205,10 @@ function describeFolded(foldedList: string[]) {
       const bare = stripLatinAl(stripAl(token));
       if (bare !== token) pushUnique(tokens, bare);
       if (ROUNDABOUT_SET.has(bare)) for (let s = 0; s < ROUNDABOUT_SYNS.length; s++) pushUnique(extra, ROUNDABOUT_SYNS[s]!);
-      if (token.length >= 4 && token.charCodeAt(0) <= 122) {
+      if (token.length >= 2 && token.charCodeAt(0) <= 122) {
         const vs = foldLatinVariants(token);
         for (let k = 0; k < vs.length; k++) pushUnique(extra, vs[k]!);
-        if (bare !== token && bare.length >= 4) {
+        if (bare !== token && bare.length >= 2) {
           const bvs = foldLatinVariants(bare);
           for (let k = 0; k < bvs.length; k++) pushUnique(extra, bvs[k]!);
         }
@@ -488,8 +538,8 @@ const prefixOf = (s: string) => s.length >= 3 ? s.slice(0, 3) : s.slice(0, 2);
 export function suggestPlaces(query: string, lang: Lang, near: Point | null, limit = 8, withdrawals: readonly PlaceWithdrawal[] = []): SuggestHit[] {
   const whole = foldPlace(query), terms = whole.split(' ').filter(Boolean).map(stripAl), wholeKey = nameKey(whole), typed = whole.replace(/ /g, '');
   if (!terms.length) return [];
-  // A lone article is optional ("el bireh" finds "Albireh"), unless it is all that was typed.
-  const words = terms.filter(term => !ARTICLES.has(term)), required = words.length ? words : terms;
+  // A lone article is optional ("el bireh" finds "Albireh", "az zawiyah" finds "Zawiyah"), unless it is all that was typed.
+  const required = stripOptionalArticles(terms);
   const data = index();
 
   const termInfo = required.map(term => {
@@ -596,8 +646,8 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
       // Space-insensitive compound match: "Bir Zeit" finds "Birzeit" and "Al Bireh" finds "Albireh".
       if (required.length > 1 && typed.length >= 3) {
         compoundMatch = row.squashed.some(s => s.startsWith(typed)) || row.keys.some(k => k.startsWith(wholeKey))
-          || (typedLatin.length > 0 && row.latinSquashed.some(s => typedLatin.some(v => s.startsWith(v))))
-          || (wholeKeyLatin.length > 0 && row.latinKeys.some(k => wholeKeyLatin.some(v => k.startsWith(v))));
+          || (typedLatin.length > 0 && (row.squashed.some(s => typedLatin.some(v => s.startsWith(v))) || row.latinSquashed.some(s => typedLatin.some(v => s.startsWith(v)))))
+          || (wholeKeyLatin.length > 0 && (row.keys.some(k => wholeKeyLatin.some(v => k.startsWith(v))) || row.latinKeys.some(k => wholeKeyLatin.some(v => k.startsWith(v)))));
       }
       if (!compoundMatch) continue;
     }
@@ -609,11 +659,11 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
     // Whole name: the same place name in any spelling (60 literal / 52 Latin-folded). Name so far: what was typed, as typed,
     // starts the name with or without its article (30 literal / 24 Latin-folded), so "alb" and "البي" keep the city while typing.
     const exactWhole = row.keys.includes(wholeKey);
-    const exactLatinWhole = !exactWhole && wholeKeyLatin.length > 0 && row.latinKeys.some(k => wholeKeyLatin.includes(k));
+    const exactLatinWhole = !exactWhole && wholeKeyLatin.length > 0 && (row.keys.some(k => wholeKeyLatin.includes(k)) || row.latinKeys.some(k => wholeKeyLatin.includes(k)));
     const literalPrefix = !exactWhole && (row.squashed.some(name => name.startsWith(typed)) || row.keys.some(key => key.startsWith(typed)));
     const latinPrefix = !exactWhole && !exactLatinWhole && !literalPrefix && (
-      (typedLatin.length > 0 && row.latinSquashed.some(name => typedLatin.some(v => name.startsWith(v))))
-      || (wholeKeyLatin.length > 0 && row.latinKeys.some(key => wholeKeyLatin.some(v => key.startsWith(v))))
+      (typedLatin.length > 0 && (row.squashed.some(name => typedLatin.some(v => name.startsWith(v))) || row.latinSquashed.some(name => typedLatin.some(v => name.startsWith(v)))))
+      || (wholeKeyLatin.length > 0 && (row.keys.some(key => wholeKeyLatin.some(v => key.startsWith(v))) || row.latinKeys.some(key => wholeKeyLatin.some(v => key.startsWith(v)))))
     );
     const wholeBonus = exactWhole ? 60 : exactLatinWhole ? 52 : literalPrefix ? 30 : latinPrefix ? 24 : 0;
     const score = wholeBonus + exactLiteral * 7 + exactFolded * 4 + primaryMatched * 2 + areaMatched * 1.5 + exactArea * 2 - row.rank * 5 - distance;
@@ -621,21 +671,34 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
   }
   scored.sort((a, b) => b.score - a.score);
 
+  const isLoc = (k: PlaceKind) => k === 'town' || k === 'area';
+  const sameLocalityStreet = (e: { key: string; latinKey: string; kind: PlaceKind; point: Point }, fk: string, lk: string, point: Point) =>
+    e.kind === 'street' && (e.key === fk || e.latinKey === lk) && crowKm(e.point, point) < 3.5;
   const emitted: { key: string; latinKey: string; kind: PlaceKind; point: Point }[] = [];
   const hits: SuggestHit[] = [];
+  let emittedStreets = 0;
   for (const { row, point } of scored) {
+    if (hits.length >= limit) {
+      if (!emittedStreets) break;
+      if (!isLoc(row.kind)) continue;
+    }
     if (!servedCity(point)) continue;
-    // Dedupe cleanly by folded nameKey + proximity: 3.5 km for towns/areas (so "Albireh" + "al Bireh" and town+street collapse),
+    // Dedupe cleanly by folded nameKey + proximity: 3.5 km for town/area pairs and town/area-vs-street (so "Albireh" + "al Bireh"
+    // and town+street collapse, with the town/area replacing an earlier same-name street instead of being swallowed or duplicated),
     // and 150 m for POIs (collapsing node+building duplicates while keeping distinct same-name branches in the same town visible).
     const name = label(row, lang);
     const fk = nameKey(foldPlace(name));
     const lk = foldLatinVariants(fk)[0] ?? fk;
     const duplicate = emitted.some(e => {
       if (e.key !== fk && e.latinKey !== lk) return false;
-      const limitKm = (row.kind === 'town' || row.kind === 'area' || e.kind === 'town' || e.kind === 'area') ? 3.5 : 0.15;
+      if (isLoc(row.kind) && !isLoc(e.kind)) return false; // a POI or street emitted first must never swallow the town/area itself
+      if (!isLoc(row.kind) && isLoc(e.kind) && row.kind !== 'street') return false; // keep distinct POIs alongside the town
+      const limitKm = (isLoc(row.kind) || isLoc(e.kind)) ? 3.5 : 0.15;
       return crowKm(e.point, point) < limitKm;
     });
     if (duplicate) continue;
+    const supersedesStreet = isLoc(row.kind) && emittedStreets > 0 && emitted.some(e => sameLocalityStreet(e, fk, lk, point));
+    if (hits.length >= limit && !supersedesStreet) continue;
     const altNames = [row.ar, row.en, ...row.aliases].filter(Boolean);
     const rawHit: SuggestHit = { name, detail: areaLine(point, lang, name), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
       ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
@@ -643,9 +706,28 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
       ...rowMeta(row, point) };
     const hit = withdrawals.length ? applyPlaceWithdrawals(rawHit, withdrawals, altNames) : rawHit;
     if (!hit) continue;
+    if (supersedesStreet) {
+      let replaced = false;
+      for (let i = 0; i < emitted.length; i++) {
+        if (!sameLocalityStreet(emitted[i]!, fk, lk, point)) continue;
+        if (!replaced) {
+          emitted[i] = { key: fk, latinKey: lk, kind: row.kind, point };
+          hits[i] = hit;
+          replaced = true;
+        } else {
+          emitted.splice(i, 1);
+          hits.splice(i, 1);
+          i--;
+        }
+        emittedStreets--;
+      }
+      if (hits.length >= limit && !emittedStreets) break;
+      continue;
+    }
     emitted.push({ key: fk, latinKey: lk, kind: row.kind, point });
     hits.push(hit);
-    if (hits.length >= limit) break;
+    if (row.kind === 'street') emittedStreets++;
+    if (hits.length >= limit && !emittedStreets) break;
   }
   return hits;
 }

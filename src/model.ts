@@ -344,9 +344,11 @@ export function isServiceStop(id: CityId, point?: Point | null): boolean {
 }
 
 const PLACE_DIACRITICS = /[ً-ٰٟـ​-‏‪-‮⁦-⁩]/g;
-const PLACE_APOSTROPHES = /['’‘ʻʼ`]/g;
-/** Arabic keyboards vary hamza, alef and ta-marbuta; digits may be Arabic-Indic; apostrophes join transliterated syllables. */
-export const foldPlace = (text: string) => text.normalize('NFKC').toLowerCase().replace(PLACE_DIACRITICS, '').replace(PLACE_APOSTROPHES, '')
+const LATIN_COMBINING_MARKS = /[\u0300-\u036f]/g;
+const PLACE_APOSTROPHES = /['’‘ʻʼʿʾ`]/g;
+/** Arabic keyboards vary hamza, alef and ta-marbuta; Latin diacritics and Arabic-Indic digits fold; apostrophes join transliterated syllables. */
+export const foldPlace = (text: string) => text.normalize('NFKC').normalize('NFD').replace(LATIN_COMBINING_MARKS, '').normalize('NFC')
+  .toLowerCase().replace(PLACE_DIACRITICS, '').replace(PLACE_APOSTROPHES, '')
   .replace(/[أإآٱ]/g, 'ا').replace(/[ىی]/g, 'ي').replace(/ک/g, 'ك').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
   .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))
   .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06f0))

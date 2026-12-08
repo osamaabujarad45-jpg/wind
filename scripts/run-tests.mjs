@@ -157,6 +157,7 @@ const suites = [
   "customer-location.test.mjs",
   "place-search.test.mjs",
   "place-index.test.mjs",
+  "place-recall.test.mjs",
   "place-contributions.test.mjs",
   "place-withdrawals.test.mjs",
   "place-detail.test.mjs",

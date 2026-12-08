@@ -68,15 +68,29 @@ export async function activePlaceWithdrawals(guards: Pick<Guards, 'all'>): Promi
   return (await guards.all(`SELECT * FROM place_withdrawals WHERE status = 'active' ORDER BY id`)).map(toPublic);
 }
 
+/** Re-folds the label segment of a stored `coord:<kind>:<label>:<lat>,<lng>` targetKey so legacy records remain matched after foldPlace updates. */
+function normalizeWithdrawalTargetKey(key: string): string {
+  if (!key.startsWith('coord:')) return key;
+  const firstColon = key.indexOf(':');
+  const secondColon = key.indexOf(':', firstColon + 1);
+  const lastColon = key.lastIndexOf(':');
+  if (secondColon < 0 || lastColon <= secondColon) return key;
+  const kind = key.slice(firstColon + 1, secondColon);
+  const label = foldPlace(key.slice(secondColon + 1, lastColon)).slice(0, 80);
+  const coords = key.slice(lastColon + 1);
+  return `coord:${kind}:${label}:${coords}`;
+}
+
 export function withdrawalMatches(w: Pick<PlaceWithdrawal, 'targetKey' | 'foldedName' | 'latitude' | 'longitude'>,
   hit: { placeKey?: string; name: string; altNames?: string[]; latitude: number; longitude: number }): boolean {
-  if (hit.placeKey && w.targetKey === hit.placeKey) return true;
+  if (hit.placeKey && (w.targetKey === hit.placeKey || normalizeWithdrawalTargetKey(w.targetKey) === normalizeWithdrawalTargetKey(hit.placeKey))) return true;
   // Two distinct OSM element IDs are provably different entities/branches and must never suppress each other by proximity.
   if (w.targetKey.startsWith('osm:') && hit.placeKey?.startsWith('osm:') && w.targetKey !== hit.placeKey) return false;
   // Cross-source / coordinate fallback (e.g. an osm:* withdrawal blocking a same-site approved suggestion) requires exact folded name within 30 m.
-  if (w.foldedName && w.latitude != null && w.longitude != null) {
+  const targetFolded = w.foldedName ? foldPlace(w.foldedName) : '';
+  if (targetFolded && w.latitude != null && w.longitude != null) {
     const names = [hit.name, ...(hit.altNames ?? [])].map(foldPlace).filter(Boolean);
-    if (names.includes(w.foldedName) && crowKm(hit, { latitude: w.latitude, longitude: w.longitude }) <= 0.03) return true;
+    if (names.includes(targetFolded) && crowKm(hit, { latitude: w.latitude, longitude: w.longitude }) <= 0.03) return true;
   }
   return false;
 }
