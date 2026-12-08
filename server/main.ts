@@ -77,6 +77,7 @@ import {
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
 import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
+import { isLiveWatchableStatus, orderLiveStateTag, trackLiveStateTag } from '../src/order-live-state.ts';
 import { createOpencode, registerOpencodeRoutes } from './domain/opencode.ts';
 import { backtracks, nearLine } from '../src/map-math.ts';
 import { b64url, encrypt, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
@@ -940,6 +941,7 @@ registerPickupPayRoutes(route, async ({ user, params, body }) => {
     await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'PICKUP_PAY_DECIDED', ?, ?)`,
       user.id, id, JSON.stringify(decision), decision.decidedAt);
     if (accountModes) await closeCaptainIfSettled(order.driver_id);
+    wakeOrderLive(id);
     await persistence.exec('COMMIT');
     return decision;
   } catch (error) { await persistence.exec('ROLLBACK'); throw error; }
@@ -1999,6 +2001,7 @@ async function pushKeys() {
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
   const ids = userIds.filter((id): id is number => id != null);
   if (!ids.length) return;
+  if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
   if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
   // Capture the shop's step inside the event's transaction, before any delivery can queue behind other pushes.
   const shopStep = accountModes && order && path?.startsWith('/merchant')
@@ -3137,7 +3140,7 @@ route('GET', '/api/orders/:id/live', async ({ user, params, query, req }) => {
     // Counted after the lookup: a stranger polling must not write to the database.
     if (!limited) { (await limit(identityKey('order-live', user.id), 2400, 10 * 60_000)); limited = true; }
     return { orderId: o.id, driverId: o.driverId, driverKey: o.driverId == null || o.driverTrackingEnded ? null : String(o.driverId),
-      assignmentEpoch: o.assignmentEpoch, fix: o.driverLocation ?? null };
+      assignmentEpoch: o.assignmentEpoch, fix: o.driverLocation ?? null, stateTag: orderLiveStateTag(o), holdOpen: isLiveWatchableStatus(o.status) };
   }, query, req, true));
 });
 
@@ -3161,6 +3164,7 @@ route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
     const cancelled = (await getOrder(order.id, user));
     if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);
     if (user.role === 'admin') await queuePush([order.customerId ?? null], 'cancelled', order.id); // support cancelled it for the sender
+    wakeOrderLive(order.id);
     (await persistence.exec('COMMIT'));
     return cancelled;
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
@@ -3177,6 +3181,7 @@ route('POST', '/api/orders/:id/schedule', async ({ user, params, body }) => {
     fail(409, 'cannot_reschedule');
   if (!(Number.isInteger(at) && at >= now + RELEASE_BEFORE && at <= now + 7 * DAY)) fail(400, 'invalid_schedule');
   if (!(await run("UPDATE orders SET scheduled_for = ?, updated_at = ? WHERE id = ? AND status = 'searching' AND scheduled_for > ?", at, now, order.id, now + RELEASE_BEFORE)).changes) fail(409, 'cannot_reschedule');
+  wakeOrderLive(order.id);
   return (await getOrder(order.id, user));
 });
 
@@ -3234,6 +3239,7 @@ route('POST', '/api/orders/:id/share/revoke', async ({ user, params }) => {
   if (user.accountMode) need(user, 'customer');
   if (!(await run('UPDATE orders SET share_token_hash = NULL, share_created_at = NULL WHERE id = ? AND customer_id = ?', Number(params[0]), user.id)).changes)
     fail(404, 'not_found');
+  wakeOrderLive(Number(params[0]));
   return { ok: true };
 });
 const shareRefKey = randomBytes(32); // in memory only: public driver refs must not be invertible from the link itself
@@ -3249,7 +3255,8 @@ route('GET', '/api/track/([a-f0-9]{64})/live', async ({ params, query, req }) =>
     const t = (await trackView(params[0]!)); // 404 for a made-up token: it leaves no row behind
     // Counted after the lookup, so an unauthenticated flood cannot write to the database.
     if (!limited) { (await limit(identityKey('track-live', sha(params[0]!)), 3600, 10 * 60_000)); limited = true; }
-    return { orderId: t.orderId, driverId: t.driverId, driverKey: t.view.driver?.ref ?? null, fix: t.view.driverLocation };
+    return { orderId: t.orderId, driverId: t.driverId, driverKey: t.view.driver?.ref ?? null, fix: t.view.driverLocation,
+      stateTag: trackLiveStateTag(t.view), holdOpen: isLiveWatchableStatus(t.view.status) };
   }, query, req));
 }, true);
 async function trackView(token: string) {
@@ -3292,7 +3299,10 @@ route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
   const inserted = (await run('INSERT INTO order_disputes (order_id, customer_id, reason, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(order_id) DO NOTHING',
     r.id, user.id, reason, Date.now())).changes;
   if (!inserted) await resent(); // a concurrent tap won the insert: replay it or refuse a different reason
-  else await queuePush((await adminIds()), 'attention', r.id, '/admin/orders');
+  else {
+    wakeOrderLive(r.id);
+    await queuePush((await adminIds()), 'attention', r.id, '/admin/orders');
+  }
   return (await getOrder(r.id, user));
 });
 
@@ -3365,6 +3375,7 @@ route('POST', '/api/orders/:id/sos', async ({ user, params, body }) => {
       await invalidateSafetyProof(r);
       await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'SAFETY_REPORTED', ?, ?)`,
         user.id, r.id, JSON.stringify({ incident: id, kind: body.kind }), Date.now());
+      wakeOrderLive(r.id);
       await queuePush(await adminIds(), 'safety', r.id, '/admin/orders');
     }
     await persistence.exec('COMMIT');
@@ -3737,6 +3748,7 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
     await queuePush([(await one('SELECT customer_id FROM orders WHERE id = ?', order.id))!.customer_id as number], 'offer', order.id);
   (await run(`INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(order_id, driver_id) DO UPDATE SET price = excluded.price, created_at = excluded.created_at`, order.id, user.id, body.price, Date.now()));
+  wakeOrderLive(order.id);
   return (await getOrder(order.id, user));
 });
 route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, body }) => {
@@ -3796,9 +3808,9 @@ async function restoredDiscount(orderId: number, price: number, current: number 
   return cap == null ? current : Math.min(cap, price - 1);
 }
 
-registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder });
+registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrderLive });
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
-  db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, getOrder,
+  db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, wakeOrderLive, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
@@ -3818,7 +3830,7 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
   return orders;
 };
 const shop = registerShop(route, { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
-  enabled: () => enabledServices.includes('shop'), queuePush, getOrder, getOrders: getShopOrdersBatch, adminIds,
+  enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
   dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0, flushPush, journal: postShopJournal,
   driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes });
@@ -4297,20 +4309,50 @@ const fixWaiters = new Map<number, Set<() => void>>(); // keyed by order id: a r
 let liveTotal = 0;
 // In-process observation for deterministic lifecycle tests; it exposes no coordinates or API route.
 export const liveWatcherCount = (orderId: number) => fixWaiters.get(orderId)?.size ?? 0;
-type LiveRead = { orderId: number; driverId: number | null; driverKey: string | null; assignmentEpoch?: number; fix: { updatedAt: number } | null };
+function wakeOrderLive(orderId: number) {
+  if (!Number.isSafeInteger(orderId) || orderId <= 0) return;
+  persistence.defer(() => { fixWaiters.get(orderId)?.forEach(wake => wake()); });
+}
+type LiveRead = { orderId: number; driverId: number | null; driverKey: string | null; assignmentEpoch?: number; fix: { updatedAt: number } | null;
+  stateTag?: string; holdOpen?: boolean };
 async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, req: IncomingMessage, authenticated = false) {
   const since = Number(query.get('since')) || 0;
   const want = query.get('driver'); // the driver the client already shows: a fix from another car is never returned
   const assignment = authenticated ? query.get('assignment') : null;
+  const wantState = query.get('state');
   const changed = (snapshot: LiveRead) => (want != null && want !== snapshot.driverKey)
     || (assignment != null && assignment !== String(snapshot.assignmentEpoch));
+  const stateChanged = (snapshot: LiveRead) => snapshot.stateTag != null && wantState !== snapshot.stateTag;
   const now = (await read());
-  if (changed(now)) return { driverLocation: null, driverKey: now.driverKey, driverChanged: true };
+  if (changed(now)) return { driverLocation: null, driverKey: now.driverKey, driverChanged: true,
+    ...(wantState != null && stateChanged(now) ? { orderChanged: true } : {}) };
+  if (wantState == null) {
+    // Keep the pre-state parameter contract byte-for-byte stable for installed clients.
+    if (!now.driverId || !now.driverKey) return { driverLocation: null, driverKey: null };
+    if (now.fix && now.fix.updatedAt > since) return { driverLocation: now.fix, driverKey: now.driverKey };
+    const watchers = fixWaiters.get(now.orderId);
+    if ((watchers?.size ?? 0) >= LIVE_WATCHERS || liveTotal >= LIVE_TOTAL) return { driverLocation: now.fix, driverKey: now.driverKey };
+    await holdLive(now, req);
+    const after = (await read());
+    if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true };
+    return { driverLocation: after.fix, driverKey: after.driverKey };
+  }
+  if (stateChanged(now)) return { driverLocation: now.fix, driverKey: now.driverKey, orderChanged: true };
   // No live source (no driver, or a finished trip): answer at once instead of holding a socket for nothing.
-  if (!now.driverId || !now.driverKey) return { driverLocation: null, driverKey: null };
+  if (!now.holdOpen && (!now.driverId || !now.driverKey)) return { driverLocation: null, driverKey: null };
+  if (!now.holdOpen) return { driverLocation: now.fix, driverKey: now.driverKey };
   if (now.fix && now.fix.updatedAt > since) return { driverLocation: now.fix, driverKey: now.driverKey };
   const watchers = fixWaiters.get(now.orderId);
   if ((watchers?.size ?? 0) >= LIVE_WATCHERS || liveTotal >= LIVE_TOTAL) return { driverLocation: now.fix, driverKey: now.driverKey };
+  await holdLive(now, req);
+  const after = (await read());
+  if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true,
+    ...(stateChanged(after) ? { orderChanged: true } : {}) };
+  if (stateChanged(after)) return { driverLocation: after.fix, driverKey: after.driverKey, orderChanged: true };
+  return { driverLocation: after.fix, driverKey: after.driverKey };
+}
+
+async function holdLive(now: LiveRead, req: IncomingMessage) {
   await new Promise<void>(done => {
     const set = fixWaiters.get(now.orderId) ?? new Set();
     fixWaiters.set(now.orderId, set);
@@ -4328,11 +4370,6 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
     req.socket.once('close', finish); // a watcher that left frees its slot at once
     req.once('close', finish); // so does a client that abandons the request but keeps the connection
   });
-  // Re-read: access, status, freshness and the assigned driver are checked again before any coordinate goes out.
-  const after = (await read());
-  // The driver may have changed while the request was held: its position is not the one this client asked for.
-  if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true };
-  return { driverLocation: after.fix, driverKey: after.driverKey };
 }
 
 // Road routing (SPEC-routing-eta.md): self-hosted OSRM on the private network. Without it clients draw no route line.

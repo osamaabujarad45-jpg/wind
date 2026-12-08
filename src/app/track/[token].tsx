@@ -9,6 +9,7 @@ import { deadlineSeconds } from '../../api-clock';
 import type { JourneyEta } from '../../journey-contracts';
 import { etaRange, fromDriver } from '../../map-math';
 import { city, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
+import { isLiveWatchableStatus, trackLiveStateTag } from '../../order-live-state';
 import { EtaLine, RouteLine, statusText } from '../../parts';
 import { shopStepOpen, trackShopKey, type TrackShopState } from '../../track-shop';
 import RouteMap from '../../route-map';
@@ -31,7 +32,10 @@ export default function TrackScreen() {
   const [linkFailed, setLinkFailed] = useState(false); // Maps or support would not open: say so instead of a dead tap
   const { data: polled, error, reload } = useApi<Tracking>(valid ? `/track/${token}` : null, 10_000);
   // Driver position over the live push; the 10 s poll carries status and revocation.
-  const live = useLiveFix<NonNullable<Tracking['driverLocation']>>(valid && polled?.driver ? `/track/${token}/live?driver=${polled.driver.ref}` : null);
+  const livePath = valid && polled && isLiveWatchableStatus(polled.status)
+    ? polled.driver ? `/track/${token}/live?driver=${polled.driver.ref}` : `/track/${token}/live`
+    : null;
+  const live = useLiveFix<NonNullable<Tracking['driverLocation']>>(livePath, polled ? trackLiveStateTag(polled) : undefined);
   const fresh = polled && live.value !== undefined ? newerFix(live.value, polled.driverLocation) : polled?.driverLocation;
   // The server stops sending a fix after 120 s: keep the last one seen for this driver, faded as "last known",
   // instead of dropping the car (a reload or a new link starts without it).
@@ -54,7 +58,7 @@ export default function TrackScreen() {
   // useApi keeps the last answer when a refresh fails: show no estimate (or approach line) rather than an old one.
   // The estimate starts from the driver's position: past 30 s it describes a place the driver has left.
   useEffect(() => { const timer = setInterval(() => setNow({ wall: Date.now(), monotonic: performance.now() }), 10_000); return () => clearInterval(timer); }, []);
-  useEffect(() => { if (live.driverChanged) void reload(); }, [live.driverChanged, reload]);
+  useEffect(() => { if (live.driverChanged || live.orderChangeSeq > 0) void reload(); }, [live.driverChanged, live.orderChangeSeq, reload]);
   const etaData = etaApi.data, etaFresh = !etaApi.error && etaData?.fixUpdatedAt != null && (locationState({
     updatedAt: etaData.fixUpdatedAt,
     ageSeconds: candidate ? Math.floor(Math.max(0, fixAge + candidate.updatedAt - etaData.fixUpdatedAt) / 1000) : undefined,

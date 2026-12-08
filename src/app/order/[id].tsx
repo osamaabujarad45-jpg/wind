@@ -13,6 +13,7 @@ import { storage } from '../../storage';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
 import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
+import { isLiveWatchableStatus, orderLiveStateTag } from '../../order-live-state';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
@@ -85,7 +86,12 @@ function OrderDetail({ me }: { me: Me | null }) {
   const { time } = useFormat();
   const { data: polled, error, reload, setData } = useApi<Order>(orderDetailPath(id), effectiveRuntime().values.orderRefreshMs);
   // The driver's position comes over the live push as soon as it is stored; the 4 s poll carries everything else.
-  const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(polled?.driverId && !polled.driverTrackingEnded && activeStatuses.includes(polled.status) ? `/orders/${id}/live?driver=${polled.driverId}${polled.assignmentEpoch == null ? '' : `&assignment=${polled.assignmentEpoch}`}` : null); // A→B→A restarts the watch (Sol R3-M3)
+  const livePath = polled && isLiveWatchableStatus(polled.status)
+    ? polled.driverId && !polled.driverTrackingEnded && activeStatuses.includes(polled.status)
+      ? `/orders/${id}/live?driver=${polled.driverId}${polled.assignmentEpoch == null ? '' : `&assignment=${polled.assignmentEpoch}`}`
+      : `/orders/${id}/live`
+    : null;
+  const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(livePath, polled ? orderLiveStateTag(polled) : undefined); // A→B→A restarts the watch (Sol R3-M3)
   // The server stops sending a fix after 120 s; keep the last one seen for this order and assignment so the map shows
   // it faded as "last known" instead of dropping the car (a reload, another order or another driver starts without it).
   const fresh = polled && pushed.value !== undefined ? newerFix(pushed.value, polled.driverLocation) : polled?.driverLocation;
@@ -150,7 +156,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
   const { road, approach, eta, km, avoids, through, closed, steps: navSteps, navLine } = useRoad(order, navigating ? language : null);
-  useEffect(() => { if (pushed.driverChanged) void reload(); }, [pushed.driverChanged, reload]);
+  useEffect(() => { if (pushed.driverChanged || pushed.orderChangeSeq > 0) void reload(); }, [pushed.driverChanged, pushed.orderChangeSeq, reload]);
   // Live ETA ignores checkpoints; a recent slow/closed report on the route drops its upper bound (SPEC-road-aware-eta.md).
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
   const alerts = order ? roadAlerts(roads, order.pickupCity, order.dropoffCity) : [];

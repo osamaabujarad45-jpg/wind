@@ -25,6 +25,7 @@ export type DestinationDeps = {
   activePlan: (userId: number) => Promise<Plan | null>;
   safetyFree: (orderId: number) => Promise<unknown>;
   queuePush: (userIds: number[], kind: 'destination_request' | 'destination_accepted' | 'destination_declined', order: number) => Promise<unknown>;
+  wakeOrderLive?: (orderId: number) => void;
   getOrder: (id: number, viewer: User) => Promise<Order>;
   recommend: (user: User, body: Row, tariff?: Settings) => Promise<{ price: number; km: number; minutes: number;
     slow: string[]; closed: string[]; avoids: string[]; estimated: boolean }>;
@@ -79,7 +80,7 @@ async function destinationPaymentActive(db: Persistence, orderId: number) {
 }
 export function registerDestinationRoutes(route: Register, deps: DestinationDeps) {
   const { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid, db, settings, tariffVersionFor,
-    activePlan, safetyFree, queuePush, getOrder, recommend, restoredDiscount, commissionOn } = deps;
+    activePlan, safetyFree, queuePush, wakeOrderLive, getOrder, recommend, restoredDiscount, commissionOn } = deps;
   const available = async () => { if (!(await destinationAvailable(db))) fail(409, 'destination_unavailable'); };
   const checkStoredStop = (p: Row) => {
     if (!isServiceCity(p.dropoff_city)) fail(400, 'invalid_city');
@@ -131,6 +132,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       changeId, id, user.id, current.driver_id, destinationOriginal(current), body.city, point?.latitude ?? null, point?.longitude ?? null,
       note, proposal.price, discount, commissionOn(proposal.price, current.commission_rate), proposal.km, JSON.stringify(road), tariff, plan, now, now + 120_000);
       const saved = (await db.one('SELECT * FROM destination_changes WHERE id = ?', changeId))!;
+      wakeOrderLive?.(id);
       return destinationView(saved, current);
     });
   });
@@ -152,6 +154,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       await safetyFree(id);
       // Uber parity: the polled in-app pending card is the authoritative channel; push only nudges, so it never gates a proposal.
       await db.run("UPDATE destination_changes SET state = 'pending', expires_at = ? WHERE id = ? AND state = 'quote'", Date.now() + 10 * 60_000, p.id);
+      wakeOrderLive?.(id);
       await queuePush([r.driver_id], 'destination_request', id);
       return getOrder(id, user);
     });
@@ -193,6 +196,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
         user.id, id, desired === 'accepted' ? 'DESTINATION_ACCEPTED' : 'DESTINATION_DECLINED',
         JSON.stringify({ proposalId: p.id, oldPrice: r.price, newPrice: p.price, oldDiscount: r.discount ?? 0, newDiscount: p.discount ?? 0, driverId: user.id, assignedAt: r.assigned_at, ...(fareChange ? { fareChange } : {}) }), now);
       await queuePush([r.customer_id], desired === 'accepted' ? 'destination_accepted' : 'destination_declined', id);
+      wakeOrderLive?.(id);
       return getOrder(id, user);
     });
   });
@@ -208,6 +212,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       const r = await db.one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', id, user.id) ?? fail(404, 'not_found');
       if (!destinationEligible(r) || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
       await db.run("UPDATE destination_changes SET state = 'withdrawn', decided_at = ? WHERE id = ?", Date.now(), p.id);
+      wakeOrderLive?.(id);
       return getOrder(id, user);
     });
   });

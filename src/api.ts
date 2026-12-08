@@ -177,12 +177,27 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
 // is stored, so the map moves within network latency of the upload. undefined until the first answer. Put the driver
 // in the path (`?driver=`) so a reassignment starts clean instead of keeping the previous driver's fix.
 // ponytail: long-poll over fetch (auth header, no native module); SSE/WebSocket if one stream must carry more.
-export function useLiveFix<T extends { updatedAt: number }>(path: string | null) {
-  const [fix, setFix] = useState<{ path: string; value: T | null; driverChanged: boolean }>();
+export function useLiveFix<T extends { updatedAt: number }>(path: string | null, stateTag?: string) {
+  const [fix, setFix] = useState<{ path: string; value: T | null; driverChanged: boolean; orderChangeSeq: number }>();
+  const stateTagRef = useRef(stateTag);
+  const activePathRef = useRef<string | null>(null);
+  const pendingRef = useRef<AbortController | null>(null);
+  const repollRef = useRef<(() => void) | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (stateTagRef.current === stateTag) return;
+    stateTagRef.current = stateTag;
+    if (!path || activePathRef.current !== path) return;
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    pendingRef.current?.abort();
+    repollRef.current?.();
+  }, [path, stateTag]);
   useFocusEffect(useCallback(() => {
-    if (!path) return;
+    if (!path) { activePathRef.current = null; return; }
+    activePathRef.current = path;
     let stopped = false, since = 0, failures = 0;
     let lastFixRaw: string | null = null;
+    let orderChangeSeq = 0;
     let foreground = AppState.currentState == null || AppState.currentState === 'active';
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pending: AbortController | undefined;
@@ -193,26 +208,30 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null)
       pending = request;
       let pause = 2_000; // nothing new (hold expired, or no driver): ask again shortly, never in a tight loop
       try {
-        const answer = await api<{ driverLocation: T | null; driverChanged?: boolean; driverKey?: string | null }>(
-          `${path}${path.includes('?') ? '&' : '?'}since=${since}`, undefined, undefined, request.signal);
+        pendingRef.current = request;
+        const state = stateTagRef.current;
+        const suffix = `${path.includes('?') ? '&' : '?'}since=${since}${state == null ? '' : `&state=${encodeURIComponent(state)}`}`;
+        const answer = await api<{ driverLocation: T | null; driverChanged?: boolean; orderChanged?: boolean; driverKey?: string | null }>(
+          `${path}${suffix}`, undefined, undefined, request.signal);
         if (!request.signal.aborted) {
+          if (answer.orderChanged) orderChangeSeq++;
           // Keep asking about the snapshot's driver until the snapshot changes.
           // The screen must hide its old driver and reload before displaying a new fix.
           if (answer.driverChanged) {
             since = 0;
             failures = 0;
-            if (lastFixRaw !== 'changed') {
+            if (lastFixRaw !== 'changed' || answer.orderChanged) {
               lastFixRaw = 'changed';
-              setFix({ path, value: null, driverChanged: true });
+              setFix({ path, value: null, driverChanged: true, orderChangeSeq });
             }
           } else {
             const { driverLocation } = answer;
-            if (driverLocation && driverLocation.updatedAt > since) { since = driverLocation.updatedAt; pause = 0; }
+            if (driverLocation && driverLocation.updatedAt > since) { since = driverLocation.updatedAt; if (!answer.orderChanged) pause = 0; }
             failures = 0;
             const nextRaw = serializedPayload(driverLocation);
-            if (lastFixRaw !== nextRaw) {
+            if (lastFixRaw !== nextRaw || answer.orderChanged) {
               lastFixRaw = nextRaw;
-              setFix({ path, value: driverLocation, driverChanged: false });
+              setFix({ path, value: driverLocation, driverChanged: false, orderChangeSeq });
             }
           }
         }
@@ -225,11 +244,15 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null)
           const expDelay = Math.min(5_000 * Math.pow(2, Math.min(failures - 1, 4)), MAX_POLL_BACKOFF_MS);
           pause = retryAfterMs !== undefined ? Math.min(Math.max(expDelay, retryAfterMs), MAX_POLL_BACKOFF_MS) : expDelay;
         }
-      } finally { pending = undefined; }
-      if (!stopped && foreground) timer = setTimeout(() => { void poll(); }, request.signal.aborted ? 0 : pause);
+      } finally { pending = undefined; if (pendingRef.current === request) pendingRef.current = null; }
+      if (!stopped && foreground) {
+        timer = setTimeout(() => { void poll(); }, request.signal.aborted ? 0 : pause);
+        timerRef.current = timer;
+      }
     };
     const pausePolling = () => {
       clearTimeout(timer);
+      timerRef.current = null;
       pending?.abort(); // release the server's held socket and watcher slot
     };
     const subscription = AppState.addEventListener('change', state => {
@@ -239,14 +262,17 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null)
       if (active) { failures = 0; void poll(); }
       else pausePolling();
     });
+    repollRef.current = () => { clearTimeout(timer); timer = undefined; timerRef.current = null; void poll(); };
     void poll();
     return () => {
       stopped = true;
+      if (activePathRef.current === path) activePathRef.current = null;
       pausePolling();
+      repollRef.current = null;
       subscription.remove();
     };
   }, [path]));
-  return fix?.path === path ? { value: fix.value, driverChanged: fix.driverChanged } : { value: undefined, driverChanged: false };
+  return fix?.path === path ? { value: fix.value, driverChanged: fix.driverChanged, orderChangeSeq: fix.orderChangeSeq } : { value: undefined, driverChanged: false, orderChangeSeq: 0 };
 }
 
 // A refusal that polling cannot fix: the session is gone, the link was revoked, the order was deleted.
