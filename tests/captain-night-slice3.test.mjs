@@ -58,7 +58,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../shop-pricing-views': { CaptainShopFeePanel: 'CaptainShopFeePanel' },
     '../../profile-switch': { ProfileButton: 'ProfileButton' },
     '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
-    '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', SkeletonList: 'SkeletonList' },
+    '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', MapControls: 'MapControls', SkeletonList: 'SkeletonList' },
     ...themeModules('../../'),
   };
   const sandbox = { exports: {}, require: name => { assert.ok(name in modules, `missing stub: ${name}`); return modules[name]; }, AbortController };

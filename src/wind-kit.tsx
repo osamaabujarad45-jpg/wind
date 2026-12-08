@@ -98,8 +98,8 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
 }
 
 /** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px forest edge. */
-export function OptionRow({ service, icon, title, subtitle, price, selected, onPress, disabled }: {
-  service?: Service; icon?: IconName; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean;
+export function OptionRow({ service, icon, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
+  service?: Service; icon?: IconName; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
 }) {
   const { palette, lines } = useTheme();
   const styles = useStyles();
@@ -109,7 +109,7 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   const edge = selected ? 2 : 1; // the padding gives back the thicker edge, so choosing a row does not move its content
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
   const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
-  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={[title, subtitle, price].filter(Boolean).join(', ')}
+  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
     style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row, borderColor: selected ? palette.forest : palette.field, borderWidth: edge,
       paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
     {(line || icon) && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>

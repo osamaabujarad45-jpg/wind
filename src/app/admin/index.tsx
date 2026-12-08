@@ -12,9 +12,9 @@ import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '../../model';
 import { Badge, Empty, ErrorText, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
-import { face } from '../../theme';
+import { face, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Banner, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
@@ -43,29 +43,27 @@ export default function Dashboard() {
     <Header title={c.dashboard} />
     <ErrorText>{error && err(error)}</ErrorText>
     {!data ? (error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>) : <>
-      {data.backupStale && <View accessibilityLiveRegion="polite"><AdminLine>
-        <Txt variant="title">{c.backupStaleTitle}</Txt>
-        <Txt variant="caption" style={{ marginTop: 4 }}>{c.backupStaleBody}</Txt>
-      </AdminLine></View>}
+      {data.backupStale && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
+        <Banner icon="cloud-offline-outline" tone="problem" text={`${c.backupStaleTitle} · ${c.backupStaleBody}`} />
+      </View>}
       {/* A locked delivery code strands a live order until the owner phones both people and resets it (SHIP-05). */}
       {!!data.proofLocked?.length && <View accessibilityLiveRegion="polite"><AdminLine>
-        <Txt variant="title">{fill(c.ownerProofLocked, { n: data.proofLockedCount ?? data.proofLocked.length })}</Txt>
-        <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerProofLockedBody}</Txt>
+        <Banner icon="lock-closed-outline" tone="problem" text={fill(c.ownerProofLocked, { n: data.proofLockedCount ?? data.proofLocked.length })} />
+        <Txt variant="caption">{c.ownerProofLockedBody}</Txt>
         {data.proofLocked.map(id => <ReviewLink key={id} href={`/order/${id}`} label={orderCode(id)}>{ltr(orderCode(id))}</ReviewLink>)}
       </AdminLine></View>}
       {/* D-7: a ride ended on the captain's word; the owner phones the rider to check they arrived. */}
       {!!data.ridesWithoutCode?.length && <View accessibilityLiveRegion="polite"><AdminLine>
-        <Txt variant="title">{fill(c.ownerNoCodeRides, { n: data.ridesWithoutCodeCount ?? data.ridesWithoutCode.length })}</Txt>
-        <Txt variant="caption" style={{ marginTop: 4 }}>{c.ownerNoCodeRidesBody}</Txt>
+        <Banner icon="alert-circle-outline" tone="attention" text={fill(c.ownerNoCodeRides, { n: data.ridesWithoutCodeCount ?? data.ridesWithoutCode.length })} />
+        <Txt variant="caption">{c.ownerNoCodeRidesBody}</Txt>
         {data.ridesWithoutCode.map(ride => <ReviewLink key={ride.orderId} href={`/order/${ride.orderId}`} label={orderCode(ride.orderId)}>{ltr(orderCode(ride.orderId))}</ReviewLink>)}
       </AdminLine></View>}
-      {!!data.blockReviewsOverdue && <View accessibilityLiveRegion="polite"><AdminLine>
-        <Txt variant="title">{fill(c.blockReviewsOverdue, { n: data.blockReviewsOverdue })}</Txt>
-        <Txt variant="caption" style={{ marginTop: 4 }}>{c.blockReviewsOverdueBody}</Txt>
-      </AdminLine></View>}
+      {!!data.blockReviewsOverdue && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
+        <Banner icon="time-outline" tone="attention" text={`${fill(c.blockReviewsOverdue, { n: data.blockReviewsOverdue })} · ${c.blockReviewsOverdueBody}`} />
+      </View>}
       {!!data.pickupPayReviewsOpen && <View accessibilityLiveRegion="polite"><AdminLine>
-        <Txt variant="title">{fill(c.pickupPayReviewsOpen, { n: data.pickupPayReviewsOpen })}</Txt>
-        <Txt variant="caption" style={{ marginTop: 4 }}>{c.pickupPayReviewsOpenBody}</Txt>
+        <Banner icon="cash-outline" tone="attention" text={fill(c.pickupPayReviewsOpen, { n: data.pickupPayReviewsOpen })} />
+        <Txt variant="caption">{c.pickupPayReviewsOpenBody}</Txt>
         {data.pickupPayReviews?.map(review => {
           const reason = c[`pickup_${review.reason}`];
           const suggestion = review.suggestedCents == null ? c.pickupPayNoSuggestion
@@ -88,10 +86,10 @@ export default function Dashboard() {
       </>}
       <OfficeShelf />
 
-      <View style={{ marginTop: 24, gap: 8 }}>
+      <View style={{ marginTop: space[6], gap: space[2] }}>
         <Txt variant="label">{c.profit}</Txt>
         <Txt variant="display">{money(data.profit)}</Txt>
-        <Row gap={16} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <Row gap={space[4]} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
           {([
             [c.commissionRevenue, money(data.commission)],
             [c.subscriptionRevenue, money(data.subscriptions), `${c.activeSubs}: ${data.activeSubscriptions}`],
@@ -109,18 +107,18 @@ export default function Dashboard() {
       <ProfitChart daily={data.daily} />
 
       <AdminLine>
-        <Row gap={16} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <Row gap={space[4]} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <View style={columns ? { flex: 2 } : { width: '100%' }}>
-            <Txt variant="title" header style={{ marginBottom: 8 }}>{c.allOrders}</Txt>
-            <Row gap={8} style={{ flexWrap: 'wrap' }}>
+            <Txt variant="title" header style={{ marginBottom: space[2] }}>{c.allOrders}</Txt>
+            <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>
               {(['searching', 'assigned', 'at_pickup', 'in_transit', 'on_hold', 'returning', 'completed', 'returned', 'cancelled'] as const).map(s =>
                 data.statuses[s] ? <Badge key={s} status={s} label={`${c[s]} · ${data.statuses[s]}`} /> : null)}
             </Row>
             {!Object.values(data.statuses).some(Boolean) && <Txt variant="caption">{c.noOrders}</Txt>}
           </View>
           <View style={columns ? { flex: 1 } : { width: '100%' }}>
-            <Txt variant="title" header style={{ marginBottom: 8 }}>{c.users}</Txt>
-            <Row gap={8} style={{ flexWrap: 'wrap' }}>
+            <Txt variant="title" header style={{ marginBottom: space[2] }}>{c.users}</Txt>
+            <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>
               {(['customer', 'driver', 'admin'] as const).map(r => <Txt key={r} variant="label">{`${c[r]} · ${data.users[r] ?? 0}`}</Txt>)}
             </Row>
           </View>
@@ -129,7 +127,7 @@ export default function Dashboard() {
     </>}
     {/* The push toggle waits for the stats, so a suppressed owner never sees a working "On" first; suppressed, the Dashboard is the alert surface. */}
     {data && <View style={{ marginTop: 16 }}>
-      {data.adminPushAvailable === false ? <Row gap={10} style={{ minHeight: 44, paddingHorizontal: 16 }}>
+      {data.adminPushAvailable === false ? <Row gap={space[2]} style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4] }}>
         <Ionicons name="notifications-off-outline" size={20} color={palette.faint} accessible={false} />
         <Txt variant="caption" style={{ flex: 1 }}>{c.adminPushDashboard}</Txt>
       </Row> : pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
@@ -155,8 +153,8 @@ function Shortcut({ label, count, onPress }: { label: string; count: number; onP
   const { rtl } = useCopy();
   return <Press accessibilityLabel={`${label}: ${count}`} onPress={onPress}>
     <AdminLine style={{ paddingVertical: 0 }}>
-      <Row style={{ minHeight: 48 }}>
-        <Txt variant="title" style={{ color: palette.warn, minWidth: 24, fontVariant: ['tabular-nums'] }}>{count}</Txt>
+      <Row style={{ minHeight: sizes.control }}>
+        <Txt variant="title" style={{ color: palette.warn, minWidth: space[6], fontVariant: ['tabular-nums'] }}>{count}</Txt>
         <Txt variant="label" style={{ flex: 1 }}>{label}</Txt>
         <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.warn} />
       </Row>
@@ -194,16 +192,16 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
   const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' });
   const pick = daily[safeSelected];
 
-  return <AdminLine style={{ marginTop: 16 }}>
+  return <AdminLine style={{ marginTop: space[4] }}>
     <Txt variant="title" header>{c.last14}</Txt>
-    <Row gap={14} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
-      <Row gap={14} style={{ flexWrap: 'wrap' }}>
+    <Row gap={space[3]} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
+      <Row gap={space[3]} style={{ flexWrap: 'wrap' }}>
         {([['commission', c.commissionRevenue], ['subscriptions', c.subscriptionRevenue]] as const).map(([key, label]) =>
-          <Row key={key} gap={6}><View style={[styles.swatch, { backgroundColor: SERIES[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
+          <Row key={key} gap={space[1]}><View style={[styles.swatch, { backgroundColor: SERIES[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
       </Row>
       <Txt variant="caption">{money(Math.round(max))} ↑</Txt>
     </Row>
-    <Row gap={8} style={{ alignItems: 'center', marginTop: 8 }}>
+    <Row gap={space[2]} style={{ alignItems: 'center', marginTop: space[2] }}>
       <IconButton icon={rtl ? 'chevron-forward' : 'chevron-back'} label={c.chartPrevDay} tone="muted"
         disabled={safeSelected <= 0} onPress={() => stepDay(-1)} />
       <View style={{ flex: 1 }} accessibilityLiveRegion="polite">
@@ -233,7 +231,7 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
             </Pressable>;
           })}
         </View>
-        <Row style={{ justifyContent: 'space-between', marginTop: 6 }}>
+        <Row style={{ justifyContent: 'space-between', marginTop: space[2] }}>
           <Txt variant="caption">{day(daily[0].date)}</Txt>
           <Txt variant="caption">{day(daily[daily.length - 1].date)}</Txt>
         </Row>
@@ -243,17 +241,17 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  reviewPress: { minHeight: 44, paddingVertical: 10, justifyContent: 'center' },
+  reviewPress: { minHeight: sizes.touchMin, paddingVertical: space[2], justifyContent: 'center' },
   reviewLink: { color: palette.warn, textDecorationLine: 'underline' },
-  reviewWebLink: { paddingVertical: 10, fontFamily: face.medium, fontSize: 14, lineHeight: 24 },
+  reviewWebLink: { paddingVertical: space[2], fontFamily: face.medium, fontSize: 14, lineHeight: 24 },
   swatch: { width: 10, height: 10, borderRadius: 3 },
-  chartWrap: { marginTop: 10 },
+  chartWrap: { marginTop: space[3] },
   grid: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: palette.muted },
   track: { flexGrow: 1 },
-  bars: { height: 150, alignItems: 'flex-end', gap: 4, borderBottomWidth: 1, borderBottomColor: palette.line },
-  hit: { flex: 1, minWidth: 44, height: '100%', justifyContent: 'flex-end', paddingHorizontal: 8, borderRadius: 8 },
+  bars: { height: 150, alignItems: 'flex-end', gap: space[1], borderBottomWidth: 1, borderBottomColor: palette.line },
+  hit: { flex: 1, minWidth: 44, height: '100%', justifyContent: 'flex-end', paddingHorizontal: space[2], borderRadius: radius.sm },
   hitSelected: { backgroundColor: palette.card, borderWidth: 1, borderColor: palette.forest },
   column: { gap: 2 },
   segment: { minHeight: 2 },
-  top: { borderTopLeftRadius: 4, borderTopRightRadius: 4 },
+  top: { borderTopLeftRadius: space[1], borderTopRightRadius: space[1] },
 }));
