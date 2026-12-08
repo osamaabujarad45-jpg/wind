@@ -73,10 +73,11 @@ export function SearchPill({ label, onPress, accessibilityLabel, clamp }: { labe
 export function StateMark({ status }: { status: OrderStatus }) {
   const { stateLook } = useTheme();
   const state = journeyState[status];
-  const look = stateLook[state];
+  if (!state) return null; // a status newer than this build renders safely with no misleading check mark
+  const look = stateLook[state] ?? stateLook.done;
   if (state === 'live') return <Pulse color={look.mark} size={10} />;
-  const icon: IconName = stateIcon[state] ?? 'checkmark';
-  return <Ionicons name={icon} size={iconSize.lg} color={look.mark} />;
+  const icon = stateIcon[state];
+  return icon ? <Ionicons name={icon} size={iconSize.lg} color={look.mark} /> : null;
 }
 
 /** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */
