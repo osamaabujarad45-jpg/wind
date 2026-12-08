@@ -2227,8 +2227,9 @@ const backupStale = () => !!backupMarker && isBackupStale(Date.now(), lastBackup
 function backupStatus() {
   const now = Date.now();
   const savedAt = lastBackupAt();
-  return { configured: !!backupMarker, markerFresh: backupMarker ? !isBackupStale(now, savedAt) : null,
-    lastBackupAt: savedAt, ageSeconds: savedAt != null ? Math.max(0, Math.floor((now - savedAt) / 1000)) : null,
+  const clockSkew = savedAt != null && savedAt > now + 60_000;
+  return { configured: !!backupMarker, markerFresh: backupMarker ? (!clockSkew && !isBackupStale(now, savedAt)) : null,
+    clockSkew, lastBackupAt: savedAt, ageSeconds: savedAt != null ? Math.floor((now - savedAt) / 1000) : null,
     maxAgeSeconds: Math.floor(backupAgeLimitMs / 1000) };
 }
 async function dispatchTelemetry() {
@@ -5555,8 +5556,16 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     try { return new URL(req.url ?? '/', 'http://localhost').pathname; }
     catch { return (req.url ?? '/').split('?')[0] ?? '/'; }
   })();
-  if (requestPath.startsWith('/api/'))
-    res.once('finish', () => telemetry.record({ pathname: requestPath, status: res.statusCode, durationMs: performance.now() - requestStartedAt }));
+  if (requestPath.startsWith('/api/')) {
+    let recorded = false;
+    const recordOutcome = () => {
+      if (recorded) return;
+      recorded = true;
+      telemetry.record({ pathname: requestPath, status: res.writableEnded ? res.statusCode : 499, durationMs: performance.now() - requestStartedAt });
+    };
+    res.once('finish', recordOutcome);
+    res.once('close', recordOutcome);
+  }
   if (production) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   res.setHeader('Access-Control-Allow-Origin', '*'); // Bearer [REDACTED], no cookies: open CORS is safe
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Wind-Client, X-Wind-Mode-Revision');

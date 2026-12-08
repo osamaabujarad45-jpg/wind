@@ -16,7 +16,7 @@ export const capabilityMigrations = {
 export type RuntimeCapability = keyof typeof capabilityMigrations;
 type Register = (method: string, path: string, handler: (ctx: { user: User; body: Record<string, unknown> }) => Promise<unknown>) => unknown;
 type RuntimeTelemetry = { snapshot: (now?: number) => TelemetrySnapshot };
-type BackupStatus = { configured: boolean; markerFresh: boolean | null; lastBackupAt: number | null; ageSeconds: number | null; maxAgeSeconds: number };
+type BackupStatus = { configured: boolean; markerFresh: boolean | null; clockSkew?: boolean; lastBackupAt: number | null; ageSeconds: number | null; maxAgeSeconds: number };
 type DispatchTelemetry = Record<string, unknown>;
 let diagnosticSamples = 0;
 

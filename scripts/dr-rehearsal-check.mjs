@@ -1,16 +1,34 @@
 import { existsSync } from 'node:fs';
 import { runSqliteDrRehearsal } from '../server/domain/dr-rehearsal.ts';
 
+const usage = 'Usage: node scripts/dr-rehearsal-check.mjs --db <path> [--max-ms <positive-ms>] [--json]';
 const args = process.argv.slice(2);
-const dbIndex = args.indexOf('--db');
-const dbPath = dbIndex >= 0 ? args[dbIndex + 1] : undefined;
-const maxIndex = args.indexOf('--max-ms');
-const maxText = maxIndex >= 0 ? args[maxIndex + 1] : undefined;
-const json = args.includes('--json');
-const known = new Set(['--db', '--max-ms', '--json']);
-const invalid = args.some((arg, index) => (arg === '--db' || arg === '--max-ms') && (!args[index + 1] || args[index + 1].startsWith('-')));
-if (!dbPath || invalid || args.some(arg => arg.startsWith('--') && !known.has(arg))) {
-  console.error('Usage: node scripts/dr-rehearsal-check.mjs --db <path> [--max-ms <positive-ms>] [--json]');
+let dbPath;
+let maxText;
+let json = false;
+let invalid = false;
+
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--json') {
+    if (json) { invalid = true; break; }
+    json = true;
+  } else if (arg === '--db') {
+    const next = args[++i];
+    if (dbPath !== undefined || !next || next.startsWith('-')) { invalid = true; break; }
+    dbPath = next;
+  } else if (arg === '--max-ms') {
+    const next = args[++i];
+    if (maxText !== undefined || !next || next.startsWith('-')) { invalid = true; break; }
+    maxText = next;
+  } else {
+    invalid = true;
+    break;
+  }
+}
+
+if (invalid || !dbPath) {
+  console.error(usage);
   process.exitCode = 2;
 } else if (!existsSync(dbPath)) {
   console.error(`Database does not exist: ${dbPath}`);
@@ -21,9 +39,9 @@ if (!dbPath || invalid || args.some(arg => arg.startsWith('--') && !known.has(ar
     console.error('--max-ms must be a positive number');
     process.exitCode = 2;
   } else {
-    const result = runSqliteDrRehearsal(dbPath, maxRecoveryMs === undefined ? {} : { maxRecoveryMs });
+    const result = await runSqliteDrRehearsal(dbPath, maxRecoveryMs === undefined ? {} : { maxRecoveryMs });
     if (json) console.log(JSON.stringify(result));
-    else console.log(`DR rehearsal ${result.stopGo}: ${result.elapsedMs}ms, recovery point ${result.recoveryPointAt ?? 'none'}${result.reasons.length ? ` (${result.reasons.join(', ')})` : ''}`);
+    else console.log(`DR rehearsal ${result.stopGo}: ${result.elapsedMs}ms, schema v${result.schemaVersion ?? '?'}, recovery point ${result.recoveryPointAt ?? 'none'}${result.reasons.length ? ` (${result.reasons.join(', ')})` : ''}`);
     process.exitCode = result.stopGo === 'GO' ? 0 : 1;
   }
 }

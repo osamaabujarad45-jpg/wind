@@ -1,4 +1,6 @@
 const API_PREFIX = '/api/';
+const NUMERIC_ID = /^\d+$/;
+const TRACK_TOKEN = /^[a-f0-9]{64}$/;
 const percentile = (values: readonly number[], fraction: number): number | null => {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -7,8 +9,6 @@ const percentile = (values: readonly number[], fraction: number): number | null 
 };
 
 const pathSegments = (pathname: string) => pathname.split('?')[0]!.replace(/\/+/g, '/').replace(/\/$/, '').split('/').filter(Boolean);
-// Any segment in a dynamic position is treated as an identifier. The explicit patterns document
-// common forms while the fallback prevents arbitrary phones, order references, or tokens entering keys.
 const dynamic = (segment: string | undefined) => !!segment;
 
 /** Maps an API path to a bounded, PII-free route key. */
@@ -20,13 +20,15 @@ export function normalizeRouteGroup(pathname: string): string {
   if (root === 'admin') return '/api/admin/*';
   if (root === 'orders' || root === 'jobs' || root === 'offers') {
     if (!dynamic(segments[2])) return `/api/${root}`;
-    const suffix = segments[3] === 'live' && root === 'orders' ? '/live' : '';
-    return `/api/${root}/:id${suffix}`;
+    if (root === 'orders' && segments.length === 4 && NUMERIC_ID.test(segments[2]!) && segments[3] === 'live') return '/api/orders/:id/live';
+    return `/api/${root}/:id`;
   }
   if (root === 'track') {
     if (!dynamic(segments[2])) return '/api/track';
-    const suffix = segments[3] === 'live' ? '/live' : segments[3] === 'eta' ? '/eta' : '';
-    return `/api/track/:token${suffix}`;
+    if (segments.length === 4 && TRACK_TOKEN.test(segments[2]!) && (segments[3] === 'live' || segments[3] === 'eta')) {
+      return `/api/track/:token/${segments[3]}`;
+    }
+    return '/api/track/:token';
   }
   if (root === 'places' && segments[2] === 'suggest') return '/api/places/suggest';
   const staticRoutes = new Set(['health', 'ready', 'route', 'price', 'runtime', 'auth', 'me', 'config', 'settings', 'stats']);
@@ -34,11 +36,13 @@ export function normalizeRouteGroup(pathname: string): string {
   return '/api/other';
 }
 
-/** Long-poll endpoints are counted but excluded from ordinary latency quantiles. */
+/** Exact valid long-poll endpoints only: invalid/404 paths never poison long-poll counts or escape latency quantiles. */
 export function isLongPollRoute(pathname: string): boolean {
   const segments = pathSegments(pathname);
-  return segments[0] === 'api' && ((segments[1] === 'orders' && dynamic(segments[2]) && segments[3] === 'live')
-    || (segments[1] === 'track' && dynamic(segments[2]) && segments[3] === 'live'));
+  if (segments.length !== 4 || segments[0] !== 'api' || segments[3] !== 'live') return false;
+  if (segments[1] === 'orders') return NUMERIC_ID.test(segments[2]!);
+  if (segments[1] === 'track') return TRACK_TOKEN.test(segments[2]!);
+  return false;
 }
 
 type Sample = { pathname: string; status: number; durationMs: number };
@@ -89,7 +93,7 @@ export class OperationalTelemetry {
     let bucket = this.routes.get(route);
     if (!bucket) {
       if (this.routes.size >= this.maxRoutes) {
-        route = 'other';
+        route = '/api/other';
         bucket = this.routes.get(route);
         if (!bucket) {
           const first = this.routes.keys().next().value as string | undefined;
