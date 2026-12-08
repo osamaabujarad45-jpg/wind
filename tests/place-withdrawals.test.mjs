@@ -154,6 +154,20 @@ try {
   assert.equal(withdrawalMatches(osmRule, { placeKey: 'approved:6', name: 'صيدلية النور', latitude: 31.9036, longitude: 35.2031 }), false,
     'cross-source same-name branch ~55 m away (> 30 m) is not suppressed');
 
+  // 8. Legacy pre-diacritic-folding withdrawals (coord:* targetKey and foldedName) still match newly folded hits.
+  const legacyCoordRule = { targetKey: 'coord:food:café:31.9038,35.2034', foldedName: 'café', latitude: 31.9038, longitude: 35.2034 };
+  assert.equal(withdrawalMatches(legacyCoordRule, { placeKey: 'coord:food:cafe:31.9038,35.2034', name: 'Cafe', latitude: 31.9038, longitude: 35.2034 }), true,
+    'legacy coord:* targetKey with diacritics matches newly folded coord:* placeKey');
+  assert.equal(withdrawalMatches(legacyCoordRule, { placeKey: 'coord:food:cafe:31.9038,35.2034', name: 'Café', latitude: 31.9038, longitude: 35.2034 }), true,
+    'legacy coord:* targetKey matches hit with accented display name');
+  const legacyOsmRule = { targetKey: 'osm:n42', foldedName: 'café', latitude: 31.9038, longitude: 35.2034 };
+  assert.equal(withdrawalMatches(legacyOsmRule, { placeKey: 'approved:9', name: 'Cafe', latitude: 31.90385, longitude: 35.2034 }), true,
+    'legacy foldedName with diacritics matches cross-source hit within 30 m');
+  assert.equal(withdrawalMatches(legacyOsmRule, { placeKey: 'approved:10', name: 'Cafe', latitude: 31.9045, longitude: 35.2034 }), false,
+    'legacy foldedName still respects 30 m proximity boundary');
+  assert.equal(withdrawalMatches(legacyOsmRule, { placeKey: 'osm:n43', name: 'Cafe', latitude: 31.9038, longitude: 35.2034 }), false,
+    'distinct osm:* elements still never suppress each other even after diacritic folding');
+
   console.log('place withdrawals: ok');
 } finally {
   await shutdown();

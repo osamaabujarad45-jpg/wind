@@ -25,6 +25,8 @@ for (const [a, b] of [
   ['Ar-Ram', 'Al-Ram'],
   ['Ash-Shuyukh', 'Al-Shuyukh'],
   ['As-Samu', 'Al-Samu'],
+  ['Ad-Dhahiriya', 'Al-Dhahiriya'],
+  ['Adh-Dhahiriya', 'Al-Dhahiriya'],
   ['Dayr Niz̧ām', 'Deir Nidham'],
   ['Bayt ‘Ūr al Fawqā', 'Beit Ur al-Fauqa'],
   ['Abū Qashsh', 'Abu Qash'],
@@ -35,6 +37,16 @@ for (const [a, b] of [
   const kb = placeNameKeys(b);
   assert.ok(kb.some(k => ka.has(k)), `expected placeNameKeys overlap for ${a} vs ${b}`);
 }
+
+// Non-assimilated English prepositions/articles ("as is", "as/at/an qalqilya", "at clinic", "an bank") must NOT be stripped as Arabic sun-letter articles.
+const asIsHits = suggestPlaces('as is', 'en', null, 5);
+assert.ok(!asIsHits.some(h => foldPlace(h.name) === 'road is closed'), '"as is" must not drop "as" and match "road is closed"');
+assert.ok(!suggestPlaces('as qalqilya', 'en', null, 5).some(h => foldPlace(h.name) === 'qalqilya'), '"as qalqilya" must not drop "as" before non-s word');
+assert.ok(!suggestPlaces('at qalqilya', 'en', null, 5).some(h => foldPlace(h.name) === 'qalqilya'), '"at qalqilya" must not drop "at" before non-t word');
+assert.ok(!suggestPlaces('an qalqilya', 'en', null, 5).some(h => foldPlace(h.name) === 'qalqilya'), '"an qalqilya" must not drop "an" before non-n word');
+assert.ok(!placeNameKeys('as is').includes('is'), '"as is" must not fold to "is"');
+assert.ok(!placeNameKeys('at clinic').includes('clinic'), '"at clinic" must not drop "at"');
+assert.ok(!placeNameKeys('an bank').includes('bank'), '"an bank" must not drop "an"');
 
 // 3. Canonical-row exactLatinWhole scoring and non-swallowing town dedupe:
 //    a clinic/fuel/mosque/street with the same name must never swallow the town/area itself.
@@ -49,6 +61,11 @@ for (const [query, expectedTown] of [
   ['Quşrah', 'qusra'],
   ['Shūfah', 'shufa'],
   ['Rummanah', 'rumanah'],
+  ['Az Zāwiyah', 'zawiya'],
+  ['Ar Rām', 'ram'],
+  ['Aţ Ţayyibah', 'taybeh'],
+  ['Ash Shuyūkh', 'shuyukh'],
+  ['As Samū‘', 'samu'],
   ['Dayr Niz̧ām', 'deir nidham'],
   ['Abū Qashsh', 'abu qash'],
   ['Azun Atme', 'azun atma'],
@@ -64,10 +81,30 @@ const yabadHits = suggestPlaces('يعبد', 'ar', null, 8);
 assert.equal(yabadHits.filter(h => foldPlace(h.name) === 'يعبد').length, 1, 'town and same-name street collapse to one hit');
 assert.equal(yabadHits.find(h => foldPlace(h.name) === 'يعبد')?.kind, 'town', 'town wins over same-name street');
 
-// 4. CSV parser handles quotes, escaped quotes, and malformed rows with 1-based line numbers.
-const parsed = parseCsv('a,b\n"x,y","z""w"\nbad\n1,2\n');
+// 4. CSV parser handles quotes, escaped quotes, CRLF, and malformed rows (column mismatch, unterminated/stray quotes) with 1-based line numbers.
+const parsed = parseCsv('a,b\r\n"x,y","z""w"\r\nbad\r\n1,2\r\n');
 assert.deepEqual(parsed.rows, [{ a: 'x,y', b: 'z"w' }, { a: '1', b: '2' }]);
 assert.deepEqual(parsed.malformed, [3]);
+
+const unterminated = parseCsv('a\n"x');
+assert.deepEqual(unterminated.rows, []);
+assert.deepEqual(unterminated.malformed, [2]);
+
+const trailingAfterClose = parseCsv('a,b\n"x"oops,y\n1,2\n');
+assert.deepEqual(trailingAfterClose.rows, [{ a: '1', b: '2' }]);
+assert.deepEqual(trailingAfterClose.malformed, [2]);
+
+const strayMidFieldQuote = parseCsv('a,b\nx"y,z\n1,2\n');
+assert.deepEqual(strayMidFieldQuote.rows, [{ a: '1', b: '2' }]);
+assert.deepEqual(strayMidFieldQuote.malformed, [2]);
+
+const malformedHeader = parseCsv('"a,b\n1,2');
+assert.deepEqual(malformedHeader.rows, []);
+assert.deepEqual(malformedHeader.malformed, [1]);
+
+const emptyQuotedEof = parseCsv('a\n""');
+assert.deepEqual(emptyQuotedEof.rows, [{ a: '' }]);
+assert.deepEqual(emptyQuotedEof.malformed, []);
 
 // 5. 11-governorate West Bank locality crosswalk & recall@5 benchmark (Phase 2).
 const report = evaluateLocalityCrosswalk();

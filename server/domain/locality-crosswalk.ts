@@ -7,32 +7,47 @@ import { placeNameKeys, suggestPlaces, type SuggestHit } from './place-index.ts'
 
 export type CsvParseResult = { rows: Record<string, string>[]; malformed: number[] };
 
-/** Minimal RFC-4180 CSV parser for the quoted locality checklist; records 1-based malformed line numbers instead of dropping silently. */
+/** Strict RFC-4180 CSV parser for the quoted locality checklist; records 1-based malformed line numbers (column mismatch, unterminated or stray quotes) instead of dropping or accepting silently. */
 export function parseCsv(text: string): CsvParseResult {
-  const rawRows: { line: number; cells: string[] }[] = [];
+  const rawRows: { line: number; cells: string[]; bad: boolean }[] = [];
   let row: string[] = [];
   let cell = '';
   let inQuotes = false;
+  let justClosedQuote = false;
+  let fieldStart = true;
+  let rowBad = false;
   let rowStartLine = 1;
   let line = 1;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     if (inQuotes) {
       if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (ch === '"') inQuotes = false;
+      else if (ch === '"') { inQuotes = false; justClosedQuote = true; }
       else { if (ch === '\n') line++; cell += ch; }
-    } else if (ch === '"') inQuotes = true;
-    else if (ch === ',') { row.push(cell); cell = ''; }
-    else if (ch === '\n') { row.push(cell); rawRows.push({ line: rowStartLine, cells: row }); row = []; cell = ''; line++; rowStartLine = line; }
-    else if (ch !== '\r') cell += ch;
+    } else if (justClosedQuote) {
+      if (ch === ',') { row.push(cell); cell = ''; justClosedQuote = false; fieldStart = true; }
+      else if (ch === '\r' && text[i + 1] === '\n') { /* CRLF before newline */ }
+      else if (ch === '\n') { row.push(cell); rawRows.push({ line: rowStartLine, cells: row, bad: rowBad }); row = []; cell = ''; justClosedQuote = false; fieldStart = true; rowBad = false; line++; rowStartLine = line; }
+      else { rowBad = true; cell += ch; justClosedQuote = false; }
+    } else if (ch === '"') {
+      if (fieldStart) { inQuotes = true; fieldStart = false; }
+      else { rowBad = true; cell += ch; }
+    } else if (ch === ',') { row.push(cell); cell = ''; fieldStart = true; }
+    else if (ch === '\r' && text[i + 1] === '\n') { /* CRLF before newline */ }
+    else if (ch === '\r') { rowBad = true; }
+    else if (ch === '\n') { row.push(cell); rawRows.push({ line: rowStartLine, cells: row, bad: rowBad }); row = []; cell = ''; fieldStart = true; rowBad = false; line++; rowStartLine = line; }
+    else { cell += ch; fieldStart = false; }
   }
-  if (cell.length || row.length) { row.push(cell); rawRows.push({ line: rowStartLine, cells: row }); }
+  if (inQuotes) rowBad = true;
+  if (cell.length || row.length || rowBad || justClosedQuote) { row.push(cell); rawRows.push({ line: rowStartLine, cells: row, bad: rowBad }); }
   if (!rawRows.length) return { rows: [], malformed: [] };
-  const header = rawRows[0]!.cells;
+  const headerEntry = rawRows[0]!;
+  if (headerEntry.bad) return { rows: [], malformed: [headerEntry.line] };
+  const header = headerEntry.cells;
   const rows: Record<string, string>[] = [];
   const malformed: number[] = [];
   for (const entry of rawRows.slice(1)) {
-    if (entry.cells.length !== header.length) { malformed.push(entry.line); continue; }
+    if (entry.bad || entry.cells.length !== header.length) { malformed.push(entry.line); continue; }
     rows.push(Object.fromEntries(header.map((h, i) => [h, entry.cells[i] ?? ''])));
   }
   return { rows, malformed };

@@ -53,8 +53,20 @@ const stripAl = (token: string) => token.length > 3 && token.startsWith('ال') 
 // Five letters at least after the article, so "alpha", "almond" and "aleppo" do not grow fake words ("pha", "mond").
 const ASCII_ALPHA = /^[a-z]+$/;
 const stripLatinAl = (token: string) => token.length >= 7 && (token.startsWith('al') || token.startsWith('el')) && ASCII_ALPHA.test(token) ? token.slice(2) : token;
-// Definite article in Arabic and its Latin sun-letter assimilations (al/el/ar/as/ash/at/ad/an/az/adh).
-const ARTICLES = new Set(['al', 'el', 'ar', 'as', 'ash', 'at', 'ad', 'an', 'az', 'adh', 'ال']);
+// Definite article in Arabic (`al`/`el`/`ال`) plus sun-letter assimilated Latin articles (`ar`/`as`/`ash`/`at`/`ad`/`adh`/`an`/`az`),
+// which are only treated as articles when the immediately following word begins with that sun letter (so "as is" or "at clinic" stay intact).
+const ARTICLES = new Set(['al', 'el', 'ال']);
+const SUN_ARTICLES: Record<string, string> = {
+  ar: 'r', as: 's', ash: 'sh', at: 't', ath: 'th', ad: 'd', adh: 'dh', an: 'n', az: 'z',
+};
+const isAssimilatedArticle = (term: string, next: string | undefined): boolean => {
+  const sun = SUN_ARTICLES[term];
+  return !!sun && !!next && next.length >= 2 && next.startsWith(sun);
+};
+const stripOptionalArticles = (terms: readonly string[]): string[] => {
+  const kept = terms.filter((term, idx) => !ARTICLES.has(term) && !isAssimilatedArticle(term, terms[idx + 1]));
+  return kept.length ? kept : [...terms];
+};
 const ROUNDABOUT_SYNS = ['دوار', 'ميدان', 'ساحه'] as const;
 const ROUNDABOUT_SET = new Set<string>(ROUNDABOUT_SYNS);
 // Short or irregular Palestinian Latin toponym prefixes/spellings that vary across GeoNames, OCHA, and OSM.
@@ -112,7 +124,8 @@ function foldLatinVariants(word: string): string[] {
 /** One spelling for a whole name: "al bireh", "Al-Bireh", "Albireh", "Az Zawiyah" and "bireh" fold consistently. */
 const nameKey = (name: string) => {
   const parts = name.split(' ').filter(Boolean);
-  const withoutLeading = parts.length > 1 && ARTICLES.has(parts[0]!) ? parts.slice(1) : parts;
+  const withoutLeading = parts.length > 1 && (ARTICLES.has(parts[0]!) || isAssimilatedArticle(parts[0]!, parts[1]))
+    ? parts.slice(1) : parts;
   return stripLatinAl(stripAl(withoutLeading.join('')));
 };
 
@@ -525,8 +538,8 @@ const prefixOf = (s: string) => s.length >= 3 ? s.slice(0, 3) : s.slice(0, 2);
 export function suggestPlaces(query: string, lang: Lang, near: Point | null, limit = 8, withdrawals: readonly PlaceWithdrawal[] = []): SuggestHit[] {
   const whole = foldPlace(query), terms = whole.split(' ').filter(Boolean).map(stripAl), wholeKey = nameKey(whole), typed = whole.replace(/ /g, '');
   if (!terms.length) return [];
-  // A lone article is optional ("el bireh" finds "Albireh"), unless it is all that was typed.
-  const words = terms.filter(term => !ARTICLES.has(term)), required = words.length ? words : terms;
+  // A lone article is optional ("el bireh" finds "Albireh", "az zawiyah" finds "Zawiyah"), unless it is all that was typed.
+  const required = stripOptionalArticles(terms);
   const data = index();
 
   const termInfo = required.map(term => {
