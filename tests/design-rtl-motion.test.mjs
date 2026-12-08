@@ -418,4 +418,37 @@ for (const [name, source, needle] of [
 }
 assert.ok(adminSupportSource.includes('<SkeletonList rows={3} />'), 'admin/support.tsx detail view adopts SkeletonList rows={3}');
 
+// R2.4b: Wind 4 kit adoption finish across admin-assign (OptionRow + SkeletonList + tokens), admin/index (Banner alerts + tokens),
+// admin/support (PersonRow + FilterChips + tokens), and driver/index (MapControls).
+const adminAssignSource = fs.readFileSync(path.join(srcDir, 'admin-assign.tsx'), 'utf8');
+const adminIndexSource = fs.readFileSync(path.join(srcDir, 'app/admin/index.tsx'), 'utf8');
+assert.ok(
+  kitSource.includes('accessibilityLabel?: string;') &&
+  kitSource.includes('accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(\', \')}'),
+  'OptionRow accepts an optional accessibilityLabel override without breaking existing callers',
+);
+assert.ok(
+  adminAssignSource.includes('<OptionRow') &&
+  adminAssignSource.includes('<SkeletonList rows={3} />') &&
+  adminAssignSource.includes('<Loading failed onRetry={reload} error={error} />') &&
+  adminAssignSource.includes('<Reason>{blocked}</Reason>') &&
+  adminAssignSource.includes('space[2]'),
+  'admin-assign.tsx adopts OptionRow, SkeletonList, and space tokens while preserving error retry and blocked reasons',
+);
+assert.doesNotMatch(adminAssignSource, /minHeight:\s*44\b|marginBottom:\s*12\b/, 'admin-assign.tsx removes hardcoded 44/12 spacing literals');
+assert.equal((adminIndexSource.match(/<Banner\b/g)?.length ?? 0), 5, 'admin/index.tsx adopts Banner across all 5 ops alert surfaces');
+assert.doesNotMatch(adminIndexSource, /paddingVertical:\s*10\b|marginTop:\s*10\b|gap:\s*14\b/, 'admin/index.tsx removes off-scale 10/14 spacing literals');
+assert.ok(
+  adminSupportSource.includes('<FilterChips<\'all\' | Tag> label={c.supportTopics}') &&
+  adminSupportSource.includes('<PersonRow') &&
+  adminSupportSource.includes('openLink(`tel:${data.person.phone}`)') &&
+  adminSupportSource.includes('ltr(data.person.phone)') &&
+  adminSupportSource.includes('accessibilityRole="checkbox"'),
+  'admin/support.tsx adopts FilterChips for inbox topic filter and PersonRow for conversation identity while keeping multi-select conversation tag checkboxes',
+);
+assert.ok(
+  driverIndexSource.includes('<MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>'),
+  'driver/index.tsx adopts MapControls for floating map-corner controls clear of MapSheet peek and side sheet',
+);
+
 console.log('design rtl and motion ok');

@@ -9,11 +9,11 @@ import { newRequestId } from '../../command-id';
 import { city, isCity, isolate, ltr, orderCode } from '../../model';
 import { useFormat } from '../../parts';
 import {
-  Badge, Button, Empty, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy, WideContext,
+  Badge, Button, Empty, ErrorText, Field, FilterChips, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy, WideContext,
 } from '../../ui';
 import { radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { SkeletonList } from '../../wind-kit';
+import { PersonRow, SkeletonList } from '../../wind-kit';
 
 const TAGS = ['checkpoints', 'eta', 'pricing', 'captain', 'app_bug', 'payment', 'safety', 'other'] as const;
 type Tag = typeof TAGS[number];
@@ -27,7 +27,6 @@ type Detail = { id: number; status: 'open' | 'closed'; orderId: number | null; t
 const code = (id: number) => ltr(orderCode(id));
 
 export default function AdminSupport() {
-  const { palette } = useTheme();
   const styles = useStyles();
   const { c, err, row, rtl, language } = useCopy();
   const wide = useAdminColumns();
@@ -62,11 +61,9 @@ export default function AdminSupport() {
       <AdminDisclosure label={tag == null ? c.supportTopics : `${c.supportTopics} · ${c[`tag_${tag}`]}`} open={showThemes} onPress={() => setShowThemes(open => !open)} />
       {showThemes && <>
         {status === 'closed' && <Txt variant="caption">{c.supportLast30Days}</Txt>}
-        <Row gap={8} style={{ flexWrap: 'wrap' }}>{(themes.data ?? []).filter(t => t.count > 0 || t.tag === tag).map(t => <Press key={t.tag} accessibilityRole="checkbox"
-          accessibilityState={{ checked: tag === t.tag }} onPress={() => { setTag(tag === t.tag ? null : t.tag); setSelected(null); }}
-          style={[styles.tag, tag === t.tag && styles.tagOn]}>
-          <Txt variant="label" style={{ color: tag === t.tag ? palette.onFill : palette.ink }}>{`${c[`tag_${t.tag}`]} · ${t.count}`}</Txt>
-        </Press>)}</Row>
+        <FilterChips<'all' | Tag> label={c.supportTopics} value={tag ?? 'all'}
+          items={[{ key: 'all', label: c.all }, ...(themes.data ?? []).filter(t => t.count > 0 || t.tag === tag).map(t => ({ key: t.tag, label: `${c[`tag_${t.tag}`]} · ${t.count}` }))]}
+          onChange={next => { const picked = next === 'all' ? null : next; setTag(picked === tag ? null : picked); setSelected(null); }} />
       </>}
     </View>}
     {!rows ? (list.error ? <Loading failed={!!list.error} onRetry={list.reload} error={list.error} /> : <SkeletonList rows={4} />)
@@ -74,7 +71,7 @@ export default function AdminSupport() {
       : <View>{list.error && !list.data && <ErrorText>{err(list.error)}</ErrorText>}{rows.map(t => <Press key={t.id} onPress={() => setSelected(t.id)} accessibilityRole="button"
         accessibilityLabel={[t.person.name, t.waiting ? c.supportWaiting : null, t.id === selected ? c.supportSelected : null, t.last?.body].filter(Boolean).join('. ')}
         style={[styles.row, t.id === selected && styles.rowOn]}>
-        <Row gap={8} style={{ justifyContent: 'space-between' }}>
+        <Row gap={space[2]} style={{ justifyContent: 'space-between' }}>
           <Txt variant="label" numberOfLines={1} style={{ flex: 1 }}>{isolate(t.person.name)}</Txt>
           {t.waiting && <AdminStatus tone="wait">{c.supportWaiting}</AdminStatus>}
         </Row>
@@ -107,7 +104,7 @@ export default function AdminSupport() {
 function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => void; onChanged: () => unknown }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, err, rtl, language } = useCopy();
+  const { c, err, openLink, rtl, language } = useCopy();
   const columns = useContext(WideContext) && !onBack;
   const { stamp } = useFormat();
   const { data, error, setData, reload } = useApi<Detail>(`/admin/support/${id}`, 15_000);
@@ -163,16 +160,17 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
     } catch (e) { setFailure(err(e)); }
   }
   return <View style={{ gap: space[3] }}>
-    <View>
-      {columns ? <Txt variant="title" header>{isolate(data.person.name)}</Txt>
-        : <Header title={isolate(data.person.name)} right={onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />} />}
-      <Row gap={8} style={{ flexWrap: 'wrap' }}>
-        <Txt variant="caption">{c[data.person.role as 'customer'] ?? data.person.role} · {fill(c.supportOrders, { n: data.person.orders ?? 0 })}</Txt>
-        <Txt variant="caption" selectable>{ltr(data.person.phone)}</Txt>
-      </Row>
-    </View>
+    {!columns && <Header title={c.supportInbox} right={onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />} />}
+    <PersonRow
+      title={`${c[data.person.role as 'customer'] ?? data.person.role} · ${fill(c.supportOrders, { n: data.person.orders ?? 0 })}`}
+      name={data.person.name}
+      initial={data.person.name}
+      detail={data.person.phone ? ltr(data.person.phone) : undefined}
+      onCall={data.person.phone ? () => openLink(`tel:${data.person.phone}`) : undefined}
+      callLabel={`${c.call} ${data.person.name}`}
+    />
     {data.order && <AdminLine>
-      <Row gap={8} style={{ justifyContent: 'space-between' }}>
+      <Row gap={space[2]} style={{ justifyContent: 'space-between' }}>
         <Txt variant="label" style={{ flex: 1 }}>{`${code(data.order.id)} · ${fill(c.routeFromTo, { from: town(data.order.from), to: town(data.order.to) })}`}</Txt>
         <Badge label={c[data.order.status as 'completed'] ?? data.order.status} status={data.order.status as never} />
       </Row>
@@ -202,7 +200,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
     </AdminActions>
     <ErrorText>{failure}</ErrorText>
     <AdminDisclosure label={c.supportTags} open={showTags} onPress={() => setShowTags(open => !open)} />
-    {showTags && <Row gap={8} style={{ flexWrap: 'wrap' }}>{TAGS.map(tag => <Press key={tag} accessibilityRole="checkbox" accessibilityState={{ checked: data.tags.includes(tag) }}
+    {showTags && <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>{TAGS.map(tag => <Press key={tag} accessibilityRole="checkbox" accessibilityState={{ checked: data.tags.includes(tag) }}
       onPress={() => toggleTag(tag)} disabled={!!busy} style={[styles.tag, data.tags.includes(tag) && styles.tagOn]}>
       <Txt variant="label" style={{ color: data.tags.includes(tag) ? palette.onFill : palette.ink }}>{c[`tag_${tag}`]}</Txt>
     </Press>)}</Row>}

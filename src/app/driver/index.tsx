@@ -29,7 +29,7 @@ import { ProfileButton } from '../../profile-switch';
 import { BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, IconButton, iconSize, ListRow, Loading, Press, Reason, Row, Screen, Txt, useCopy } from '../../ui';
 import { layers, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, MapChip, SkeletonList } from '../../wind-kit';
+import { Banner, MapChip, MapControls, SkeletonList } from '../../wind-kit';
 
 type JobsPage = { version: 1; jobs: Order[]; nextCursor: string | null };
 
@@ -392,13 +392,13 @@ export default function Jobs() {
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]}>
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start' }} pointerEvents="box-none">
         <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />
-        <View style={{ gap: 8 }}>
-          <ProfileButton />
-          <IconButton icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
-          {!presenceOn && !assigned && !locateOn && !permission?.granted && <IconButton icon="locate" label={c.useLocation} onPress={locate} />}
-        </View>
+        <ProfileButton />
       </View>
     </SafeAreaView>
+    <MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>
+      <IconButton icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
+      {!presenceOn && !assigned && !locateOn && !permission?.granted && <IconButton icon="locate" label={c.useLocation} onPress={locate} />}
+    </MapControls>
 
     <MapSheet open={open} onOpenChange={value => {
       if (!value && consentOpen) setConsenting(false);
