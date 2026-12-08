@@ -200,7 +200,10 @@ function certifiedLoad(service: string, input: DeclaredScopeInput): CertifiedLoa
 export class ResourceScope {
   private db: Persistence;
   private fail: Fail;
-  constructor(db: Persistence, fail: Fail) { this.db = db; this.fail = fail; }
+  private wakeOrderLive?: (orderId: number) => void;
+  constructor(db: Persistence, fail: Fail, wakeOrderLive?: (orderId: number) => void) {
+    this.db = db; this.fail = fail; this.wakeOrderLive = wakeOrderLive;
+  }
   private async requireAvailable() { if (!(await scopeAvailable(this.db))) this.fail(409, 'scope_unavailable'); }
   async summary(orderId: number, viewer: Actor, order: Row): Promise<Row | null> {
     const row = await declaredScopeRow(this.db, orderId);
@@ -239,6 +242,7 @@ export class ResourceScope {
     await this.db.run("UPDATE orders SET status='at_pickup',exception_reason=NULL,updated_at=? WHERE id=?", now, order.id);
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'SCOPE_RESOLVED',?,?)",
       actor.id, order.id, JSON.stringify({ action }), now);
+    this.wakeOrderLive?.(Number(order.id));
     return { ok: true, orderId: Number(order.id), status: 'at_pickup', resolution: action };
   }
 
@@ -426,6 +430,7 @@ export class ResourceScope {
     await this.db.run("UPDATE orders SET status='on_hold',exception_reason='scope_mismatch',updated_at=? WHERE id=?", now, orderId);
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'PICKUP_SCOPE_MISMATCH',?,?)",
       actor.id, orderId, JSON.stringify({ scopeSource: effective!.source, actual }), now);
+    this.wakeOrderLive?.(orderId);
     return { ok: true, orderId, outcome: 'mismatch' as const, scopeSource: effective!.source, status: 'on_hold' };
   }
 

@@ -48,6 +48,7 @@ export type ShopDeps = {
   settings: () => Promise<Settings>;
   enabled: () => boolean;
   queuePush: (userIds: (number | null)[], kind: ShopPushKind, order: number, path?: string, changeId?: number) => Promise<unknown>;
+  wakeOrderLive?: (orderId: number) => void;
   getOrder: (id: number, viewer: User) => Promise<Order>;
   getOrders?: (ids: number[], viewer: User) => Promise<Order[]>;
   adminIds: () => Promise<number[]>;
@@ -121,7 +122,7 @@ export const goodsOf = (lines: Pick<ShopLine, 'removed' | 'finalAgorot' | 'estim
   lines.filter(l => !l.removed).reduce((sum, l) => sum + (l.finalAgorot ?? l.estimateAgorot), 0);
 
 export function registerShop(route: Register, deps: ShopDeps) {
-  const { db, need, needActive, fail, text, bookedPoint, normalizePhone, settings, queuePush: push, getOrder, adminIds } = deps;
+  const { db, need, needActive, fail, text, bookedPoint, normalizePhone, settings, queuePush: push, wakeOrderLive, getOrder, adminIds } = deps;
   const available = async () => { if (!deps.enabled() || !(await shopTables(db))) fail(409, 'service_unavailable'); };
   const inTx = async <T>(work: () => Promise<T>): Promise<T> => {
     if (db.inTransaction) return db.backend === 'sqlite' ? db.savepoint(work) : work();
@@ -560,6 +561,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     }
     if (body.lines === undefined && body.dropoffNote === undefined) fail(400, 'invalid_input');
     await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
+    wakeOrderLive?.(r.id);
     if (body.lines !== undefined) await push([(await db.one('SELECT owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
     return getOrder(r.id, user);
   }));
@@ -809,6 +811,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await snapshot(r.id, 'merchant_change');
     await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
     await audit(user.id, r.id, 'SHOP_LINE_CHANGED', { lineId: line.id, kind: p!.kind, goods: goodsAfter });
+    wakeOrderLive?.(r.id);
     return getOrder(r.id, user);
   }
   // MER-03: ready needs every weighed line's final price and the packing record (packages, sealed or open, items in open bags).
@@ -888,6 +891,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!(await db.run(`UPDATE orders SET status = 'searching', job_alerted_at = ?, updated_at = ? WHERE id = ? AND status = 'requested'
       AND EXISTS (SELECT 1 FROM shop_orders s WHERE s.order_id = orders.id AND s.merchant_state IN ('accepted','preparing','ready') AND s.paused_at IS NULL)`, now, now, orderId)).changes) return false;
     await db.run('UPDATE shop_orders SET dispatch_at = ? WHERE order_id = ?', now, orderId);
+    wakeOrderLive?.(orderId);
     await deps.dispatch(orderId, customerId);
     return true;
   }
