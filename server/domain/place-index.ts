@@ -672,12 +672,19 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
   scored.sort((a, b) => b.score - a.score);
 
   const isLoc = (k: PlaceKind) => k === 'town' || k === 'area';
+  const sameLocalityStreet = (e: { key: string; latinKey: string; kind: PlaceKind; point: Point }, fk: string, lk: string, point: Point) =>
+    e.kind === 'street' && (e.key === fk || e.latinKey === lk) && crowKm(e.point, point) < 3.5;
   const emitted: { key: string; latinKey: string; kind: PlaceKind; point: Point }[] = [];
   const hits: SuggestHit[] = [];
+  let emittedStreets = 0;
   for (const { row, point } of scored) {
+    if (hits.length >= limit) {
+      if (!emittedStreets) break;
+      if (!isLoc(row.kind)) continue;
+    }
     if (!servedCity(point)) continue;
     // Dedupe cleanly by folded nameKey + proximity: 3.5 km for town/area pairs and town/area-vs-street (so "Albireh" + "al Bireh"
-    // and town+street collapse, without letting a street or a same-name POI clinic/fuel station swallow the town itself),
+    // and town+street collapse, with the town/area replacing an earlier same-name street instead of being swallowed or duplicated),
     // and 150 m for POIs (collapsing node+building duplicates while keeping distinct same-name branches in the same town visible).
     const name = label(row, lang);
     const fk = nameKey(foldPlace(name));
@@ -690,6 +697,8 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
       return crowKm(e.point, point) < limitKm;
     });
     if (duplicate) continue;
+    const supersedesStreet = isLoc(row.kind) && emittedStreets > 0 && emitted.some(e => sameLocalityStreet(e, fk, lk, point));
+    if (hits.length >= limit && !supersedesStreet) continue;
     const altNames = [row.ar, row.en, ...row.aliases].filter(Boolean);
     const rawHit: SuggestHit = { name, detail: areaLine(point, lang, name), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
       ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
@@ -697,9 +706,28 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
       ...rowMeta(row, point) };
     const hit = withdrawals.length ? applyPlaceWithdrawals(rawHit, withdrawals, altNames) : rawHit;
     if (!hit) continue;
+    if (supersedesStreet) {
+      let replaced = false;
+      for (let i = 0; i < emitted.length; i++) {
+        if (!sameLocalityStreet(emitted[i]!, fk, lk, point)) continue;
+        if (!replaced) {
+          emitted[i] = { key: fk, latinKey: lk, kind: row.kind, point };
+          hits[i] = hit;
+          replaced = true;
+        } else {
+          emitted.splice(i, 1);
+          hits.splice(i, 1);
+          i--;
+        }
+        emittedStreets--;
+      }
+      if (hits.length >= limit && !emittedStreets) break;
+      continue;
+    }
     emitted.push({ key: fk, latinKey: lk, kind: row.kind, point });
     hits.push(hit);
-    if (hits.length >= limit) break;
+    if (row.kind === 'street') emittedStreets++;
+    if (hits.length >= limit && !emittedStreets) break;
   }
   return hits;
 }

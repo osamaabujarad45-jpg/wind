@@ -76,10 +76,19 @@ for (const [query, expectedTown] of [
   assert.ok(town, `expected town/area matching "${expectedTown}" in top-5 for "${query}", got: ${hits.map(h => `${h.name}[${h.kind}]`).join(', ')}`);
 }
 
-// Town + same-name street still dedupes (town wins; street does not duplicate the town).
+// Town + same-name street still dedupes (town wins; street does not duplicate the town),
+// even when the street sorts first due to proximity to `near` (and even with limit=1).
 const yabadHits = suggestPlaces('يعبد', 'ar', null, 8);
 assert.equal(yabadHits.filter(h => foldPlace(h.name) === 'يعبد').length, 1, 'town and same-name street collapse to one hit');
 assert.equal(yabadHits.find(h => foldPlace(h.name) === 'يعبد')?.kind, 'town', 'town wins over same-name street');
+
+const abuDaeefHits = suggestPlaces("Abu Da'eef", 'en', { latitude: 32.4509, longitude: 35.3669 }, 8);
+const abuDaeefMatches = abuDaeefHits.filter(h => foldPlace(h.name) === foldPlace("Abu Da'eef"));
+assert.equal(abuDaeefMatches.length, 1, 'locality replaces earlier same-name street without leaving a duplicate');
+assert.equal(abuDaeefMatches[0]?.kind, 'area', 'locality (area) replaces the earlier street');
+const abuDaeefTop1 = suggestPlaces("Abu Da'eef", 'en', { latitude: 32.4509, longitude: 35.3669 }, 1);
+assert.equal(abuDaeefTop1.length, 1);
+assert.equal(abuDaeefTop1[0]?.kind, 'area', 'locality supersedes earlier same-name street even when limit=1');
 
 // 4. CSV parser handles quotes, escaped quotes, CRLF, and malformed rows (column mismatch, unterminated/stray quotes) with 1-based line numbers.
 const parsed = parseCsv('a,b\r\n"x,y","z""w"\r\nbad\r\n1,2\r\n');
