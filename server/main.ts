@@ -4295,7 +4295,7 @@ route('POST', '/api/location', async ({ user, body, req }) => {
     const affected = await all(`SELECT id FROM orders WHERE driver_id = ? AND status IN (${activeSql})`, user.id) as { id: number }[];
     // PG wraps the handler in an outer transaction. Wake after COMMIT so another reader
     // sees the new fix, and discard the wake if this mutation rolls back.
-    persistence.defer(() => { for (const o of affected) fixWaiters.get(o.id)?.forEach(wake => wake()); });
+    persistence.defer(() => { for (const o of affected) fixWaiters.get(o.id)?.forEach(waiter => waiter.wake()); });
   }
   return { ok: true, accepted };
 });
@@ -4305,13 +4305,14 @@ route('POST', '/api/location', async ({ user, body, req }) => {
 // latency of the upload instead of up to a poll interval later. Held under the clients' 20 s request timeout.
 // ponytail: in-process waiters, one API process; several instances need shared pub/sub (e.g. Redis) here.
 const LIVE_HOLD = 12_000, LIVE_WATCHERS = 20, LIVE_TOTAL = 200; // per order, and in total: a link must not pin sockets
-const fixWaiters = new Map<number, Set<() => void>>(); // keyed by order id: a reassignment wakes the same watchers
+type LiveWaiter = { wake: () => void; stateAware: boolean };
+const fixWaiters = new Map<number, Set<LiveWaiter>>(); // keyed by order id: a reassignment wakes the same watchers
 let liveTotal = 0;
 // In-process observation for deterministic lifecycle tests; it exposes no coordinates or API route.
 export const liveWatcherCount = (orderId: number) => fixWaiters.get(orderId)?.size ?? 0;
 function wakeOrderLive(orderId: number) {
   if (!Number.isSafeInteger(orderId) || orderId <= 0) return;
-  persistence.defer(() => { fixWaiters.get(orderId)?.forEach(wake => wake()); });
+  persistence.defer(() => { fixWaiters.get(orderId)?.forEach(waiter => { if (waiter.stateAware) waiter.wake(); }); });
 }
 type LiveRead = { orderId: number; driverId: number | null; driverKey: string | null; assignmentEpoch?: number; fix: { updatedAt: number } | null;
   stateTag?: string; holdOpen?: boolean };
@@ -4332,7 +4333,7 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
     if (now.fix && now.fix.updatedAt > since) return { driverLocation: now.fix, driverKey: now.driverKey };
     const watchers = fixWaiters.get(now.orderId);
     if ((watchers?.size ?? 0) >= LIVE_WATCHERS || liveTotal >= LIVE_TOTAL) return { driverLocation: now.fix, driverKey: now.driverKey };
-    await holdLive(now, req);
+    await holdLive(now, req, false);
     const after = (await read());
     if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true };
     return { driverLocation: after.fix, driverKey: after.driverKey };
@@ -4344,7 +4345,7 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
   if (now.fix && now.fix.updatedAt > since) return { driverLocation: now.fix, driverKey: now.driverKey };
   const watchers = fixWaiters.get(now.orderId);
   if ((watchers?.size ?? 0) >= LIVE_WATCHERS || liveTotal >= LIVE_TOTAL) return { driverLocation: now.fix, driverKey: now.driverKey };
-  await holdLive(now, req);
+  await holdLive(now, req, true);
   const after = (await read());
   if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true,
     ...(stateChanged(after) ? { orderChanged: true } : {}) };
@@ -4352,7 +4353,7 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
   return { driverLocation: after.fix, driverKey: after.driverKey };
 }
 
-async function holdLive(now: LiveRead, req: IncomingMessage) {
+async function holdLive(now: LiveRead, req: IncomingMessage, stateAware: boolean) {
   await new Promise<void>(done => {
     const set = fixWaiters.get(now.orderId) ?? new Set();
     fixWaiters.set(now.orderId, set);
@@ -4361,12 +4362,13 @@ async function holdLive(now: LiveRead, req: IncomingMessage) {
     const finish = () => {
       if (finished) return; // the request and the socket can both close: the slot is freed once
       finished = true;
-      clearTimeout(timer); set.delete(finish); req.socket.off('close', finish); req.off('close', finish); liveTotal--;
+      clearTimeout(timer); set.delete(waiter); req.socket.off('close', finish); req.off('close', finish); liveTotal--;
       if (!set.size && fixWaiters.get(now.orderId) === set) fixWaiters.delete(now.orderId);
       done();
     };
+    const waiter: LiveWaiter = { wake: finish, stateAware };
     const timer = setTimeout(finish, LIVE_HOLD);
-    set.add(finish);
+    set.add(waiter);
     req.socket.once('close', finish); // a watcher that left frees its slot at once
     req.once('close', finish); // so does a client that abandons the request but keeps the connection
   });
@@ -5814,7 +5816,7 @@ export async function shutdown() {
   draining = true;
   if(presenceSweepTimer)clearInterval(presenceSweepTimer);
   if(firebaseSweepTimer)clearInterval(firebaseSweepTimer);
-  fixWaiters.forEach(set => set.forEach(wake => wake())); // live watchers answer now instead of holding the close
+  fixWaiters.forEach(set => set.forEach(waiter => waiter.wake())); // live watchers answer now instead of holding the close
   const force = setTimeout(() => server.closeAllConnections(), 10_000);
   force.unref();
   try { await new Promise<void>(resolve => server.close(() => resolve())); }
