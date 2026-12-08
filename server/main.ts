@@ -736,7 +736,7 @@ const dispatch = new Dispatch(persistence, eligibility, fail, async (from, to) =
 registerDispatchRoutes(route, dispatch);
 const rideLifecycle = new RideLifecycle(persistence, fail);
 registerRideLifecycleRoutes(route, rideLifecycle);
-const resourceScope = new ResourceScope(persistence, fail);
+const resourceScope = new ResourceScope(persistence, fail, wakeOrderLive);
 registerResourceScopeRoutes(route, resourceScope);
 const privateObjects = createPrivateObjects(persistence, fail);
 registerPrivateObjectRoutes(route, privateObjects);
@@ -1999,9 +1999,9 @@ async function pushKeys() {
 }
 // path opens a page that is not an order (order 0: cash, plans, admin queues); flushed only after the commit.
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
+  if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
   const ids = userIds.filter((id): id is number => id != null);
   if (!ids.length) return;
-  if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
   if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
   // Capture the shop's step inside the event's transaction, before any delivery can queue behind other pushes.
   const shopStep = accountModes && order && path?.startsWith('/merchant')
@@ -3087,6 +3087,7 @@ route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
       await cancelBeforePickup(order.id, 'partner_cancelled', (await partnerUser()).id);
       const cancelled = await partnerOrder(req, order.id);
       if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);
+      wakeOrderLive(order.id);
       await persistence.exec('COMMIT');
       return cancelled;
     } catch (error) { await persistence.exec('ROLLBACK'); throw error; }

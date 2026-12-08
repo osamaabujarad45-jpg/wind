@@ -10,14 +10,16 @@ import { orderLiveStateTag, trackLiveStateTag, isLiveWatchableStatus } from '../
 const dir = mkdtempSync(join(tmpdir(), 'wind-live-sync-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
+const PARTNER_KEY = 'live-sync-partner-key-0123456789abcdef';
+process.env.SOUQ_PARTNER_KEY = PARTNER_KEY;
 const { server, promote, shutdown, liveWatcherCount } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
-async function call(path, { token, body, expect = 200 } = {}) {
+async function call(path, { token, body, expect = 200, headers: extra } = {}) {
   const response = await fetch(base + path, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json();
@@ -149,6 +151,23 @@ try {
   await call(`/orders/${ride.id}/share/revoke`, { token: customer.token, body: {} });
   const revoked = await trackRevokeHeld;
   assert.equal(revoked.error, 'not_found');
+
+  // 4b. Partner cancellation of an unassigned searching order wakes held public /track watcher immediately
+  const partnerHeaders = { 'x-partner-key': PARTNER_KEY };
+  const partnerOrder = await call('/partner/orders', {
+    headers: partnerHeaders,
+    body: { ...parcelInput, quotedPrice: quote(defaultSettings, parcelInput), externalRef: 'live-sync-partner-1' },
+  });
+  const partnerShare = await call(`/partner/orders/${partnerOrder.id}/share`, { headers: partnerHeaders, body: {} });
+  const partnerTrack = await call(`/track/${partnerShare.token}`);
+  const partnerCancelHeld = call(
+    `/track/${partnerShare.token}/live?since=0&state=${encodeURIComponent(trackLiveStateTag(partnerTrack))}`,
+  );
+  await waitFor(() => liveWatcherCount(partnerOrder.id) === 1);
+  await call(`/partner/orders/${partnerOrder.id}/cancel`, { headers: partnerHeaders, body: {} });
+  const partnerCancelRes = await partnerCancelHeld;
+  assert.equal(partnerCancelRes.orderChanged, true);
+  assert.equal(liveWatcherCount(partnerOrder.id), 0);
 
   // 5. Client useLiveFix hook behavior (orderChangeSeq, 2s backoff, explicit null clear, stateTag repoll preserving since)
   {
