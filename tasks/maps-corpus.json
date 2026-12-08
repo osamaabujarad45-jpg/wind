@@ -1,7 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
   "evidenceTier": "synthetic specification; not field validation",
-  "coordinateSource": "city centres from src/model.ts plus synthetic offsets; no customer GPS",
+  "coordinateSource": "City centres from src/model.ts, West Bank locality coordinates from OpenStreetMap (openstreetmap.org/copyright, server/data/places-ps.json.gz) and server/data/places-wb-curated.json, and synthetic boundary offsets. Checkpoint names identify fixture scenarios. No customer GPS.",
   "cases": [
     {
       "id": "C01",
@@ -537,6 +537,1142 @@
       "serviceExpected": "inside",
       "providerFixture": "late-google-response",
       "roadExpected": "discard"
+    },
+    {
+      "id": "C36",
+      "kind": "same-city",
+      "name": "tubas same-city hub",
+      "from": {
+        "latitude": 32.3209,
+        "longitude": 35.3693
+      },
+      "to": {
+        "latitude": 32.3249,
+        "longitude": 35.3733
+      },
+      "governorate": "tubas",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C37",
+      "kind": "same-city",
+      "name": "jerusalem same-city hub",
+      "from": {
+        "latitude": 31.7892,
+        "longitude": 35.2377
+      },
+      "to": {
+        "latitude": 31.793200000000002,
+        "longitude": 35.241699999999994
+      },
+      "governorate": "jerusalem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C38",
+      "kind": "village-to-city",
+      "name": "Birzeit to ramallah",
+      "from": {
+        "latitude": 31.9703044,
+        "longitude": 35.1952744
+      },
+      "to": {
+        "latitude": 31.9038,
+        "longitude": 35.2034
+      },
+      "governorate": "ramallah",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C39",
+      "kind": "village-to-city",
+      "name": "Silwad to ramallah",
+      "from": {
+        "latitude": 31.9750753,
+        "longitude": 35.2624526
+      },
+      "to": {
+        "latitude": 31.9038,
+        "longitude": 35.2034
+      },
+      "governorate": "ramallah",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C40",
+      "kind": "village-to-city",
+      "name": "Beitunia to ramallah",
+      "from": {
+        "latitude": 31.8860239,
+        "longitude": 35.1704423
+      },
+      "to": {
+        "latitude": 31.9038,
+        "longitude": 35.2034
+      },
+      "governorate": "ramallah",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C41",
+      "kind": "village-to-city",
+      "name": "Huwwara to nablus",
+      "from": {
+        "latitude": 32.1521357,
+        "longitude": 35.2571332
+      },
+      "to": {
+        "latitude": 32.2211,
+        "longitude": 35.2544
+      },
+      "governorate": "nablus",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C42",
+      "kind": "village-to-city",
+      "name": "Beit Furik to nablus",
+      "from": {
+        "latitude": 32.1791437,
+        "longitude": 35.3349466
+      },
+      "to": {
+        "latitude": 32.2211,
+        "longitude": 35.2544
+      },
+      "governorate": "nablus",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C43",
+      "kind": "village-to-city",
+      "name": "Asira ash-Shamaliya to nablus",
+      "from": {
+        "latitude": 32.2515112,
+        "longitude": 35.2673868
+      },
+      "to": {
+        "latitude": 32.2211,
+        "longitude": 35.2544
+      },
+      "governorate": "nablus",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C44",
+      "kind": "village-to-city",
+      "name": "Sebastia to nablus",
+      "from": {
+        "latitude": 32.2758129,
+        "longitude": 35.1952115
+      },
+      "to": {
+        "latitude": 32.2211,
+        "longitude": 35.2544
+      },
+      "governorate": "nablus",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C45",
+      "kind": "village-to-city",
+      "name": "Halhul to hebron",
+      "from": {
+        "latitude": 31.5775471,
+        "longitude": 35.0993156
+      },
+      "to": {
+        "latitude": 31.5326,
+        "longitude": 35.0998
+      },
+      "governorate": "hebron",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C46",
+      "kind": "village-to-city",
+      "name": "Dura to hebron",
+      "from": {
+        "latitude": 31.5065977,
+        "longitude": 35.0263669
+      },
+      "to": {
+        "latitude": 31.5326,
+        "longitude": 35.0998
+      },
+      "governorate": "hebron",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C47",
+      "kind": "village-to-city",
+      "name": "Yatta to hebron",
+      "from": {
+        "latitude": 31.445255,
+        "longitude": 35.0900532
+      },
+      "to": {
+        "latitude": 31.5326,
+        "longitude": 35.0998
+      },
+      "governorate": "hebron",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C48",
+      "kind": "village-to-city",
+      "name": "Adh Dhahiriya to hebron",
+      "from": {
+        "latitude": 31.4130705,
+        "longitude": 34.9569198
+      },
+      "to": {
+        "latitude": 31.5326,
+        "longitude": 35.0998
+      },
+      "governorate": "hebron",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C49",
+      "kind": "village-to-city",
+      "name": "Tarqumiya to hebron",
+      "from": {
+        "latitude": 31.5688514,
+        "longitude": 35.0081702
+      },
+      "to": {
+        "latitude": 31.5326,
+        "longitude": 35.0998
+      },
+      "governorate": "hebron",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C50",
+      "kind": "village-to-city",
+      "name": "Bani Naim to hebron",
+      "from": {
+        "latitude": 31.5168713,
+        "longitude": 35.163048
+      },
+      "to": {
+        "latitude": 31.5326,
+        "longitude": 35.0998
+      },
+      "governorate": "hebron",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C51",
+      "kind": "village-to-city",
+      "name": "Qabatiya to jenin",
+      "from": {
+        "latitude": 32.4095293,
+        "longitude": 35.2800574
+      },
+      "to": {
+        "latitude": 32.4612,
+        "longitude": 35.3005
+      },
+      "governorate": "jenin",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C52",
+      "kind": "village-to-city",
+      "name": "Ya'bad to jenin",
+      "from": {
+        "latitude": 32.446341,
+        "longitude": 35.1693494
+      },
+      "to": {
+        "latitude": 32.4612,
+        "longitude": 35.3005
+      },
+      "governorate": "jenin",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C53",
+      "kind": "village-to-city",
+      "name": "Arraba to jenin",
+      "from": {
+        "latitude": 32.4047004,
+        "longitude": 35.2033539
+      },
+      "to": {
+        "latitude": 32.4612,
+        "longitude": 35.3005
+      },
+      "governorate": "jenin",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C54",
+      "kind": "village-to-city",
+      "name": "Zababdeh to jenin",
+      "from": {
+        "latitude": 32.3844933,
+        "longitude": 35.324383
+      },
+      "to": {
+        "latitude": 32.4612,
+        "longitude": 35.3005
+      },
+      "governorate": "jenin",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C55",
+      "kind": "village-to-city",
+      "name": "Anabta to tulkarm",
+      "from": {
+        "latitude": 32.3072839,
+        "longitude": 35.1160492
+      },
+      "to": {
+        "latitude": 32.3116,
+        "longitude": 35.0279
+      },
+      "governorate": "tulkarm",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C56",
+      "kind": "village-to-city",
+      "name": "Bala to tulkarm",
+      "from": {
+        "latitude": 32.3310891,
+        "longitude": 35.1116941
+      },
+      "to": {
+        "latitude": 32.3116,
+        "longitude": 35.0279
+      },
+      "governorate": "tulkarm",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C57",
+      "kind": "village-to-city",
+      "name": "Attil to tulkarm",
+      "from": {
+        "latitude": 32.3696753,
+        "longitude": 35.0718459
+      },
+      "to": {
+        "latitude": 32.3116,
+        "longitude": 35.0279
+      },
+      "governorate": "tulkarm",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C58",
+      "kind": "village-to-city",
+      "name": "Deir al Ghusun to tulkarm",
+      "from": {
+        "latitude": 32.3524202,
+        "longitude": 35.0768241
+      },
+      "to": {
+        "latitude": 32.3116,
+        "longitude": 35.0279
+      },
+      "governorate": "tulkarm",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C59",
+      "kind": "village-to-city",
+      "name": "Azzun to qalqilya",
+      "from": {
+        "latitude": 32.176063,
+        "longitude": 35.0587996
+      },
+      "to": {
+        "latitude": 32.196,
+        "longitude": 34.981
+      },
+      "governorate": "qalqilya",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C60",
+      "kind": "village-to-city",
+      "name": "Jayyus to qalqilya",
+      "from": {
+        "latitude": 32.1931964,
+        "longitude": 35.0471254
+      },
+      "to": {
+        "latitude": 32.196,
+        "longitude": 34.981
+      },
+      "governorate": "qalqilya",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C61",
+      "kind": "village-to-city",
+      "name": "Habla to qalqilya",
+      "from": {
+        "latitude": 32.1658206,
+        "longitude": 34.9772187
+      },
+      "to": {
+        "latitude": 32.196,
+        "longitude": 34.981
+      },
+      "governorate": "qalqilya",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C62",
+      "kind": "village-to-city",
+      "name": "Al Auja to jericho",
+      "from": {
+        "latitude": 31.9490405,
+        "longitude": 35.4654861
+      },
+      "to": {
+        "latitude": 31.8667,
+        "longitude": 35.45
+      },
+      "governorate": "jericho",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C63",
+      "kind": "village-to-city",
+      "name": "Kifl Haris to salfit",
+      "from": {
+        "latitude": 32.1181522,
+        "longitude": 35.1579905
+      },
+      "to": {
+        "latitude": 32.0837,
+        "longitude": 35.1808
+      },
+      "governorate": "salfit",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C64",
+      "kind": "village-to-city",
+      "name": "Bruqin to salfit",
+      "from": {
+        "latitude": 32.0719575,
+        "longitude": 35.0987837
+      },
+      "to": {
+        "latitude": 32.0837,
+        "longitude": 35.1808
+      },
+      "governorate": "salfit",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C65",
+      "kind": "village-to-city",
+      "name": "Kafr ad Dik to salfit",
+      "from": {
+        "latitude": 32.0662843,
+        "longitude": 35.0835058
+      },
+      "to": {
+        "latitude": 32.0837,
+        "longitude": 35.1808
+      },
+      "governorate": "salfit",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C66",
+      "kind": "village-to-city",
+      "name": "Tammun to tubas",
+      "from": {
+        "latitude": 32.28275,
+        "longitude": 35.384776
+      },
+      "to": {
+        "latitude": 32.3209,
+        "longitude": 35.3693
+      },
+      "governorate": "tubas",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C67",
+      "kind": "village-to-city",
+      "name": "Tayasir to tubas",
+      "from": {
+        "latitude": 32.3395009,
+        "longitude": 35.3964907
+      },
+      "to": {
+        "latitude": 32.3209,
+        "longitude": 35.3693
+      },
+      "governorate": "tubas",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C68",
+      "kind": "village-to-city",
+      "name": "Aqaba to tubas",
+      "from": {
+        "latitude": 32.35068,
+        "longitude": 35.3497657
+      },
+      "to": {
+        "latitude": 32.3209,
+        "longitude": 35.3693
+      },
+      "governorate": "tubas",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C69",
+      "kind": "village-to-city",
+      "name": "Al Eizariya to jerusalem",
+      "from": {
+        "latitude": 31.7731513,
+        "longitude": 35.259589
+      },
+      "to": {
+        "latitude": 31.7892,
+        "longitude": 35.2377
+      },
+      "governorate": "jerusalem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C70",
+      "kind": "village-to-city",
+      "name": "Abu Dis to jerusalem",
+      "from": {
+        "latitude": 31.7642353,
+        "longitude": 35.2584499
+      },
+      "to": {
+        "latitude": 31.7892,
+        "longitude": 35.2377
+      },
+      "governorate": "jerusalem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C71",
+      "kind": "village-to-city",
+      "name": "Ar Ram to jerusalem",
+      "from": {
+        "latitude": 31.8512254,
+        "longitude": 35.235854
+      },
+      "to": {
+        "latitude": 31.7892,
+        "longitude": 35.2377
+      },
+      "governorate": "jerusalem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C72",
+      "kind": "village-to-city",
+      "name": "Hizma to jerusalem",
+      "from": {
+        "latitude": 31.8338757,
+        "longitude": 35.2636443
+      },
+      "to": {
+        "latitude": 31.7892,
+        "longitude": 35.2377
+      },
+      "governorate": "jerusalem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C73",
+      "kind": "village-to-city",
+      "name": "Ni'lin to ramallah",
+      "from": {
+        "latitude": 31.945615,
+        "longitude": 35.0222186
+      },
+      "to": {
+        "latitude": 31.9038,
+        "longitude": 35.2034
+      },
+      "governorate": "ramallah",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C74",
+      "kind": "village-to-city",
+      "name": "Al Jiftlik to jericho",
+      "from": {
+        "latitude": 32.14386,
+        "longitude": 35.49706
+      },
+      "to": {
+        "latitude": 31.8667,
+        "longitude": 35.45
+      },
+      "governorate": "jericho",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C75",
+      "kind": "village-to-city",
+      "name": "Bidya to salfit",
+      "from": {
+        "latitude": 32.11472,
+        "longitude": 35.07559
+      },
+      "to": {
+        "latitude": 32.0837,
+        "longitude": 35.1808
+      },
+      "governorate": "salfit",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C76",
+      "kind": "village-to-city",
+      "name": "Beit Jala to bethlehem",
+      "from": {
+        "latitude": 31.71552,
+        "longitude": 35.18737
+      },
+      "to": {
+        "latitude": 31.7054,
+        "longitude": 35.2024
+      },
+      "governorate": "bethlehem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C77",
+      "kind": "village-to-city",
+      "name": "Beit Sahour to bethlehem",
+      "from": {
+        "latitude": 31.70209,
+        "longitude": 35.22974
+      },
+      "to": {
+        "latitude": 31.7054,
+        "longitude": 35.2024
+      },
+      "governorate": "bethlehem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C78",
+      "kind": "village-to-city",
+      "name": "Al-Khader to bethlehem",
+      "from": {
+        "latitude": 31.6947314,
+        "longitude": 35.1668486
+      },
+      "to": {
+        "latitude": 31.7054,
+        "longitude": 35.2024
+      },
+      "governorate": "bethlehem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C79",
+      "kind": "village-to-city",
+      "name": "Tuqu' to bethlehem",
+      "from": {
+        "latitude": 31.6380939,
+        "longitude": 35.2187556
+      },
+      "to": {
+        "latitude": 31.7054,
+        "longitude": 35.2024
+      },
+      "governorate": "bethlehem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C80",
+      "kind": "border-pocket",
+      "name": "Jordan Valley pocket synthetic offset",
+      "from": {
+        "latitude": 32.3209,
+        "longitude": 35.3693
+      },
+      "to": {
+        "latitude": 32.183,
+        "longitude": 35.538
+      },
+      "governorate": "tubas",
+      "serviceExpected": "inside",
+      "roadExpected": "independent"
+    },
+    {
+      "id": "C81",
+      "kind": "border-pocket",
+      "name": "West Ramallah pocket synthetic offset",
+      "from": {
+        "latitude": 31.9038,
+        "longitude": 35.2034
+      },
+      "to": {
+        "latitude": 31.968,
+        "longitude": 35.001
+      },
+      "governorate": "ramallah",
+      "serviceExpected": "inside",
+      "roadExpected": "independent"
+    },
+    {
+      "id": "C82",
+      "kind": "border-pocket",
+      "name": "South Hebron Hills pocket synthetic offset",
+      "from": {
+        "latitude": 31.5326,
+        "longitude": 35.0998
+      },
+      "to": {
+        "latitude": 31.384,
+        "longitude": 35.223
+      },
+      "governorate": "hebron",
+      "serviceExpected": "inside",
+      "roadExpected": "independent"
+    },
+    {
+      "id": "C83",
+      "kind": "boundary",
+      "name": "north service edge synthetic offset",
+      "from": {
+        "latitude": 32.4612,
+        "longitude": 35.3005
+      },
+      "to": {
+        "latitude": 32.65,
+        "longitude": 35.3
+      },
+      "governorate": "jenin",
+      "serviceExpected": "outside",
+      "roadExpected": "independent"
+    },
+    {
+      "id": "C84",
+      "kind": "boundary",
+      "name": "south service edge synthetic offset",
+      "from": {
+        "latitude": 31.5326,
+        "longitude": 35.0998
+      },
+      "to": {
+        "latitude": 31.32,
+        "longitude": 35.11
+      },
+      "governorate": "hebron",
+      "serviceExpected": "outside",
+      "roadExpected": "independent"
+    },
+    {
+      "id": "C85",
+      "kind": "boundary",
+      "name": "east service edge synthetic offset",
+      "from": {
+        "latitude": 31.8667,
+        "longitude": 35.45
+      },
+      "to": {
+        "latitude": 31.8667,
+        "longitude": 35.665
+      },
+      "governorate": "jericho",
+      "serviceExpected": "outside",
+      "roadExpected": "independent"
+    },
+    {
+      "id": "C86",
+      "kind": "boundary",
+      "name": "west service edge synthetic offset",
+      "from": {
+        "latitude": 32.196,
+        "longitude": 34.981
+      },
+      "to": {
+        "latitude": 32.196,
+        "longitude": 34.762
+      },
+      "governorate": "qalqilya",
+      "serviceExpected": "outside",
+      "roadExpected": "independent"
+    },
+    {
+      "id": "C87",
+      "kind": "rural-pair",
+      "name": "Birzeit to Silwad",
+      "from": {
+        "latitude": 31.9703044,
+        "longitude": 35.1952744
+      },
+      "to": {
+        "latitude": 31.9750753,
+        "longitude": 35.2624526
+      },
+      "governorate": "ramallah",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C88",
+      "kind": "rural-pair",
+      "name": "Sebastia to Asira ash-Shamaliya",
+      "from": {
+        "latitude": 32.2758129,
+        "longitude": 35.1952115
+      },
+      "to": {
+        "latitude": 32.2515112,
+        "longitude": 35.2673868
+      },
+      "governorate": "nablus",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C89",
+      "kind": "rural-pair",
+      "name": "Dura to Tarqumiya",
+      "from": {
+        "latitude": 31.5065977,
+        "longitude": 35.0263669
+      },
+      "to": {
+        "latitude": 31.5688514,
+        "longitude": 35.0081702
+      },
+      "governorate": "hebron",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C90",
+      "kind": "rural-pair",
+      "name": "Tuqu to Al-Khader",
+      "from": {
+        "latitude": 31.6380939,
+        "longitude": 35.2187556
+      },
+      "to": {
+        "latitude": 31.6947314,
+        "longitude": 35.1668486
+      },
+      "governorate": "bethlehem",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C91",
+      "kind": "rural-pair",
+      "name": "Arraba to Qabatiya",
+      "from": {
+        "latitude": 32.4047004,
+        "longitude": 35.2033539
+      },
+      "to": {
+        "latitude": 32.4095293,
+        "longitude": 35.2800574
+      },
+      "governorate": "jenin",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C92",
+      "kind": "rural-pair",
+      "name": "Jayyus to Azzun",
+      "from": {
+        "latitude": 32.1931964,
+        "longitude": 35.0471254
+      },
+      "to": {
+        "latitude": 32.176063,
+        "longitude": 35.0587996
+      },
+      "governorate": "qalqilya",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C93",
+      "kind": "rural-pair",
+      "name": "Tammun to Tayasir",
+      "from": {
+        "latitude": 32.28275,
+        "longitude": 35.384776
+      },
+      "to": {
+        "latitude": 32.3395009,
+        "longitude": 35.3964907
+      },
+      "governorate": "tubas",
+      "serviceExpected": "inside",
+      "roadExpected": "fixture-only"
+    },
+    {
+      "id": "C94",
+      "kind": "checkpoint-approach",
+      "name": "Qalandia approach",
+      "from": {
+        "latitude": 31.8512254,
+        "longitude": 35.235854
+      },
+      "to": {
+        "latitude": 31.9038,
+        "longitude": 35.2034
+      },
+      "governorate": "jerusalem",
+      "serviceExpected": "inside",
+      "roadExpected": "detour-or-through-warning",
+      "providerFixture": "closed"
+    },
+    {
+      "id": "C95",
+      "kind": "checkpoint-approach",
+      "name": "Huwwara approach",
+      "from": {
+        "latitude": 32.1521357,
+        "longitude": 35.2571332
+      },
+      "to": {
+        "latitude": 32.2211,
+        "longitude": 35.2544
+      },
+      "governorate": "nablus",
+      "serviceExpected": "inside",
+      "roadExpected": "server-delay",
+      "providerFixture": "slow"
+    },
+    {
+      "id": "C96",
+      "kind": "checkpoint-approach",
+      "name": "Container/Wadi Nar corridor",
+      "from": {
+        "latitude": 31.7731513,
+        "longitude": 35.259589
+      },
+      "to": {
+        "latitude": 31.70209,
+        "longitude": 35.22974
+      },
+      "governorate": "jerusalem",
+      "serviceExpected": "inside",
+      "roadExpected": "avoid",
+      "providerFixture": "closed-alternative"
+    },
+    {
+      "id": "C97",
+      "kind": "checkpoint-approach",
+      "name": "Za'tara corridor",
+      "from": {
+        "latitude": 32.0837,
+        "longitude": 35.1808
+      },
+      "to": {
+        "latitude": 32.1521357,
+        "longitude": 35.2571332
+      },
+      "governorate": "salfit",
+      "serviceExpected": "inside",
+      "roadExpected": "server-delay",
+      "providerFixture": "slow"
+    },
+    {
+      "id": "C98",
+      "kind": "checkpoint-approach",
+      "name": "Tayasir approach",
+      "from": {
+        "latitude": 32.3395009,
+        "longitude": 35.3964907
+      },
+      "to": {
+        "latitude": 32.3209,
+        "longitude": 35.3693
+      },
+      "governorate": "tubas",
+      "serviceExpected": "inside",
+      "roadExpected": "through-warning",
+      "providerFixture": "closed-no-alternative"
+    },
+    {
+      "id": "C99",
+      "kind": "checkpoint-approach",
+      "name": "Hamra corridor",
+      "from": {
+        "latitude": 32.14386,
+        "longitude": 35.49706
+      },
+      "to": {
+        "latitude": 32.28275,
+        "longitude": 35.384776
+      },
+      "governorate": "jericho",
+      "serviceExpected": "inside",
+      "roadExpected": "server-delay",
+      "providerFixture": "slow"
+    },
+    {
+      "id": "C100",
+      "kind": "checkpoint-approach",
+      "name": "Jab'a corridor",
+      "from": {
+        "latitude": 31.8338757,
+        "longitude": 35.2636443
+      },
+      "to": {
+        "latitude": 31.9107,
+        "longitude": 35.2164
+      },
+      "governorate": "jerusalem",
+      "serviceExpected": "inside",
+      "roadExpected": "avoid",
+      "providerFixture": "closed-alternative"
+    },
+    {
+      "id": "C101",
+      "kind": "checkpoint-approach",
+      "name": "Beit Furik approach",
+      "from": {
+        "latitude": 32.1791437,
+        "longitude": 35.3349466
+      },
+      "to": {
+        "latitude": 32.2211,
+        "longitude": 35.2544
+      },
+      "governorate": "nablus",
+      "serviceExpected": "inside",
+      "roadExpected": "through-warning",
+      "providerFixture": "closed-no-alternative"
+    },
+    {
+      "id": "C102",
+      "kind": "checkpoint-approach",
+      "name": "Multi-slow Ramallah to Nablus",
+      "from": {
+        "latitude": 31.9038,
+        "longitude": 35.2034
+      },
+      "to": {
+        "latitude": 32.2211,
+        "longitude": 35.2544
+      },
+      "governorate": "ramallah",
+      "serviceExpected": "inside",
+      "roadExpected": "server-delay",
+      "providerFixture": "multi-slow"
+    },
+    {
+      "id": "C103",
+      "kind": "checkpoint-approach",
+      "name": "Closed with detour Bethlehem to Jerusalem",
+      "from": {
+        "latitude": 31.7054,
+        "longitude": 35.2024
+      },
+      "to": {
+        "latitude": 31.7892,
+        "longitude": 35.2377
+      },
+      "governorate": "bethlehem",
+      "serviceExpected": "inside",
+      "roadExpected": "avoid",
+      "providerFixture": "closed-alternative"
+    },
+    {
+      "id": "C104",
+      "kind": "checkpoint-approach",
+      "name": "Trapped closed Tubas to Tayasir",
+      "from": {
+        "latitude": 32.3209,
+        "longitude": 35.3693
+      },
+      "to": {
+        "latitude": 32.3395009,
+        "longitude": 35.3964907
+      },
+      "governorate": "tubas",
+      "serviceExpected": "inside",
+      "roadExpected": "through-warning",
+      "providerFixture": "closed-no-alternative"
+    },
+    {
+      "id": "C105",
+      "kind": "dispatch-approach",
+      "name": "Near driver behind a slowdown versus farther driver on a clear approach",
+      "from": {
+        "latitude": 32.1521357,
+        "longitude": 35.2571332
+      },
+      "to": {
+        "latitude": 32.2211,
+        "longitude": 35.2544
+      },
+      "governorate": "nablus",
+      "serviceExpected": "inside",
+      "roadExpected": "clear-driver-ranks-first",
+      "alternativeOrigin": {
+        "latitude": 32.2758129,
+        "longitude": 35.1952115
+      },
+      "providerFixture": "dispatch-near-vs-clear"
     }
   ]
 }

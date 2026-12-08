@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { optionsFor, poolable, rideSeatDemand, rideVehiclesFor, seatsFor, type Service } from '../../src/model.ts';
+import { optionsFor, poolable, rideSeatDemand, rideVehiclesFor, seatsFor, type Point, type Service } from '../../src/model.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { Eligibility, approachMaxAgeMs, dispatchEnabled, eligibilityDefaults } from './eligibility.ts';
 import { enqueuePush } from './events.ts';
@@ -9,7 +9,8 @@ type Actor = { id: number; role: string; status: string };
 type Context = { user: Actor; body: Row; params: string[] };
 type Register = (method: string, path: string, handler: (ctx: Context) => Promise<unknown>, isPublic?: boolean) => unknown;
 export type EtaResult = { seconds: number; estimated: boolean };
-export type EtaProvider = (from: { latitude: number; longitude: number }, to: { latitude: number; longitude: number }) => Promise<EtaResult>;
+export type EtaProvider = (from: Point, to: Point) => Promise<EtaResult>;
+export type EtaBatchProvider = (origins: readonly Point[], to: Point) => Promise<EtaResult[]>;
 
 export const DISPATCH_SHORTLIST_LIMIT = 10;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -79,8 +80,9 @@ export class Dispatch {
   private eligibility: Eligibility;
   private fail: Fail;
   private eta: EtaProvider;
-  constructor(db: Persistence, eligibility: Eligibility, fail: Fail, eta: EtaProvider = straightLineEta) {
-    this.db = db; this.eligibility = eligibility; this.fail = fail; this.eta = eta;
+  private etaBatch?: EtaBatchProvider;
+  constructor(db: Persistence, eligibility: Eligibility, fail: Fail, eta: EtaProvider = straightLineEta, etaBatch?: EtaBatchProvider) {
+    this.db = db; this.eligibility = eligibility; this.fail = fail; this.eta = eta; this.etaBatch = etaBatch;
   }
   enabled() { return dispatchEnabled(); }
   async available() { return dispatchAvailable(this.db); }
@@ -252,11 +254,24 @@ export class Dispatch {
     if (!req) return exhaust('no_driver');
     const shortlist = await this.candidates(order, req, roundId, now);
     const pickup = { latitude: Number(order.pickup_lat), longitude: Number(order.pickup_lng) };
-    const ranked: Row[] = rankCandidates(await Promise.all(shortlist.map(async c => {
-      let eta: EtaResult;
-      try { eta = await this.eta({ latitude: Number(c.lat), longitude: Number(c.lng) }, pickup); }
-      catch { eta = await straightLineEta({ latitude: Number(c.lat), longitude: Number(c.lng) }, pickup); }
-      if (!Number.isFinite(eta.seconds) || eta.seconds < 0) eta = await straightLineEta({ latitude: Number(c.lat), longitude: Number(c.lng) }, pickup);
+    const origins = shortlist.map(c => ({ latitude: Number(c.lat), longitude: Number(c.lng) }));
+    let batch: EtaResult[] | undefined;
+    if (this.etaBatch && origins.length) {
+      try {
+        const result = await this.etaBatch(origins, pickup);
+        if (Array.isArray(result)) batch = result;
+      } catch { batch = undefined; }
+    }
+    const ranked: Row[] = rankCandidates(await Promise.all(shortlist.map(async (c, index) => {
+      const origin = origins[index]!;
+      let eta: EtaResult | undefined = batch?.[index];
+      if (!this.etaBatch) {
+        try { eta = await this.eta(origin, pickup); }
+        catch { eta = undefined; }
+      }
+      if (!eta || !Number.isFinite(eta.seconds) || eta.seconds < 0 || (this.etaBatch && typeof eta.estimated !== 'boolean')) {
+        eta = await straightLineEta(origin, pickup);
+      }
       return { ...c, driverId: Number(c.driver_id), pickupEtaSeconds: Math.round(eta.seconds), etaEstimated: !!eta.estimated,
         idleSeconds: Math.max(0, Math.floor((now - Number(c.started_at)) / 1000)) };
     })));
