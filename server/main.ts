@@ -2222,13 +2222,14 @@ const lastBackupAt = () => {
   try { return backupMarker ? Math.floor(statSync(backupMarker).mtimeMs) : null; } catch { return null; }
 };
 const backupAgeLimitMs = backupMaxAgeHours * 60 * 60_000;
-const isBackupStale = (now: number, savedAt: number | null) => savedAt === null || now - savedAt > backupAgeLimitMs;
+const isBackupFutureSkew = (now: number, savedAt: number | null) => savedAt !== null && savedAt > now + 60_000;
+const isBackupStale = (now: number, savedAt: number | null) => savedAt === null || isBackupFutureSkew(now, savedAt) || now - savedAt > backupAgeLimitMs;
 const backupStale = () => !!backupMarker && isBackupStale(Date.now(), lastBackupAt());
 function backupStatus() {
   const now = Date.now();
   const savedAt = lastBackupAt();
-  const clockSkew = savedAt != null && savedAt > now + 60_000;
-  return { configured: !!backupMarker, markerFresh: backupMarker ? (!clockSkew && !isBackupStale(now, savedAt)) : null,
+  const clockSkew = isBackupFutureSkew(now, savedAt);
+  return { configured: !!backupMarker, markerFresh: backupMarker ? !isBackupStale(now, savedAt) : null,
     clockSkew, lastBackupAt: savedAt, ageSeconds: savedAt != null ? Math.floor((now - savedAt) / 1000) : null,
     maxAgeSeconds: Math.floor(backupAgeLimitMs / 1000) };
 }

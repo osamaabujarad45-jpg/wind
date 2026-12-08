@@ -8,11 +8,17 @@ const percentile = (values: readonly number[], fraction: number): number | null 
   return Math.round(sorted[index]! * 100) / 100;
 };
 
-const pathSegments = (pathname: string) => pathname.split('?')[0]!.replace(/\/+/g, '/').replace(/\/$/, '').split('/').filter(Boolean);
+const LIVE_ORDER_PATH = /^\/api\/orders\/\d+\/live$/;
+const LIVE_TRACK_PATH = /^\/api\/track\/[a-f0-9]{64}\/live$/;
+const rawPath = (pathname: string) => pathname.split('?')[0]!;
+const pathSegments = (pathname: string) => rawPath(pathname).replace(/\/+/g, '/').replace(/\/$/, '').split('/').filter(Boolean);
 const dynamic = (segment: string | undefined) => !!segment;
 
 /** Maps an API path to a bounded, PII-free route key. */
 export function normalizeRouteGroup(pathname: string): string {
+  const exact = rawPath(pathname);
+  if (LIVE_ORDER_PATH.test(exact)) return '/api/orders/:id/live';
+  if (LIVE_TRACK_PATH.test(exact)) return '/api/track/:token/live';
   const segments = pathSegments(pathname);
   if (segments[0] !== 'api') return '/other';
   const root = segments[1];
@@ -20,14 +26,11 @@ export function normalizeRouteGroup(pathname: string): string {
   if (root === 'admin') return '/api/admin/*';
   if (root === 'orders' || root === 'jobs' || root === 'offers') {
     if (!dynamic(segments[2])) return `/api/${root}`;
-    if (root === 'orders' && segments.length === 4 && NUMERIC_ID.test(segments[2]!) && segments[3] === 'live') return '/api/orders/:id/live';
     return `/api/${root}/:id`;
   }
   if (root === 'track') {
     if (!dynamic(segments[2])) return '/api/track';
-    if (segments.length === 4 && TRACK_TOKEN.test(segments[2]!) && (segments[3] === 'live' || segments[3] === 'eta')) {
-      return `/api/track/:token/${segments[3]}`;
-    }
+    if (segments.length === 4 && TRACK_TOKEN.test(segments[2]!) && segments[3] === 'eta') return '/api/track/:token/eta';
     return '/api/track/:token';
   }
   if (root === 'places' && segments[2] === 'suggest') return '/api/places/suggest';
@@ -36,13 +39,10 @@ export function normalizeRouteGroup(pathname: string): string {
   return '/api/other';
 }
 
-/** Exact valid long-poll endpoints only: invalid/404 paths never poison long-poll counts or escape latency quantiles. */
+/** Exact valid long-poll endpoints only (matching server/main.ts anchored routes; no slash canonicalization). */
 export function isLongPollRoute(pathname: string): boolean {
-  const segments = pathSegments(pathname);
-  if (segments.length !== 4 || segments[0] !== 'api' || segments[3] !== 'live') return false;
-  if (segments[1] === 'orders') return NUMERIC_ID.test(segments[2]!);
-  if (segments[1] === 'track') return TRACK_TOKEN.test(segments[2]!);
-  return false;
+  const exact = rawPath(pathname);
+  return LIVE_ORDER_PATH.test(exact) || LIVE_TRACK_PATH.test(exact);
 }
 
 type Sample = { pathname: string; status: number; durationMs: number };

@@ -23,7 +23,12 @@ assert.equal(isLongPollRoute('/api/orders/123/live'), true);
 assert.equal(isLongPollRoute(`/api/track/${'a'.repeat(64)}/live`), true);
 assert.equal(isLongPollRoute('/api/orders/not-id/live'), false, 'non-numeric order ID cannot poison long-poll count');
 assert.equal(isLongPollRoute('/api/orders/123/live/extra'), false, 'trailing segments cannot poison long-poll count');
+assert.equal(isLongPollRoute('/api/orders/123/live/'), false, 'trailing slash 404 cannot poison long-poll count');
+assert.equal(isLongPollRoute('/api/orders//123/live'), false, 'repeated slash 404 cannot poison long-poll count');
 assert.equal(isLongPollRoute('/api/track/short/live'), false, 'non-64-hex token cannot poison long-poll count');
+assert.equal(isLongPollRoute(`/api/track/${'a'.repeat(64)}/live/`), false, 'trailing slash on track live cannot poison long-poll count');
+assert.equal(isLongPollRoute(`/api/track//${'a'.repeat(64)}/live`), false, 'repeated slash on track live cannot poison long-poll count');
+assert.equal(normalizeRouteGroup('/api/orders/123/live/'), '/api/orders/:id', 'trailing slash live 404 does not bucket under /live');
 
 const telemetry = new OperationalTelemetry({ maxSamples: 8, maxRoutes: 3 });
 for (let i = 1; i <= 10; i++) telemetry.record({ pathname: '/api/route', status: i === 10 ? 500 : i === 9 ? 404 : 200, durationMs: i });
@@ -99,13 +104,15 @@ try {
   assert.equal(stale.telemetry.backup.markerFresh, false);
   assert.ok(stale.telemetry.backup.ageSeconds > stale.telemetry.backup.maxAgeSeconds);
 
-  // Future backup marker (clock skew) is never falsely masked as fresh age 0.
+  // Future backup marker (clock skew) is treated as stale consistently across backupStatus() and /admin/stats backupStale.
   const futureAt = Date.now() + 10 * 60_000;
   utimesSync(marker, futureAt / 1000, futureAt / 1000);
   const skewed = await call('/admin/runtime', { token: signedIn.token });
   assert.equal(skewed.telemetry.backup.clockSkew, true);
   assert.equal(skewed.telemetry.backup.markerFresh, false);
   assert.ok(skewed.telemetry.backup.ageSeconds < 0);
+  const skewedStats = await call('/admin/stats', { token: signedIn.token });
+  assert.equal(skewedStats.backupStale, true, 'dashboard backupStale agrees with runtime future-marker clock skew');
 
   await api.stop();
   api = undefined;
