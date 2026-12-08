@@ -5,6 +5,7 @@ import type { Persistence } from '../db/persistence.ts';
 import { boardingEnabled } from './ride-lifecycle.ts';
 import { dispatchEnabled } from './eligibility.ts';
 import { readDiagnostics } from '../../src/client-diagnostics.ts';
+import type { TelemetrySnapshot } from './telemetry.ts';
 
 const migrations = [3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,25,26,27,28,29];
 export const capabilityMigrations = {
@@ -14,6 +15,9 @@ export const capabilityMigrations = {
 } as const;
 export type RuntimeCapability = keyof typeof capabilityMigrations;
 type Register = (method: string, path: string, handler: (ctx: { user: User; body: Record<string, unknown> }) => Promise<unknown>) => unknown;
+type RuntimeTelemetry = { snapshot: (now?: number) => TelemetrySnapshot };
+type BackupStatus = { configured: boolean; markerFresh: boolean | null; clockSkew?: boolean; lastBackupAt: number | null; ageSeconds: number | null; maxAgeSeconds: number };
+type DispatchTelemetry = Record<string, unknown>;
 let diagnosticSamples = 0;
 
 export function capabilityState(applied: readonly number[], env: NodeJS.ProcessEnv = process.env, postgres = true) {
@@ -71,7 +75,8 @@ export function cashClientFenced(sent: string | string[] | undefined, production
 
 /** Additive operator detail; bare legacy /ready remains a storage probe, not a feature activation claim. */
 export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; need: (user: User, role: 'admin') => void;
-  needActive: (user: User) => void; fail: (status: number, message: string) => never; limit: (key: string, count: number, window: number) => Promise<unknown> }) {
+  needActive: (user: User) => void; fail: (status: number, message: string) => never; limit: (key: string, count: number, window: number) => Promise<unknown>;
+  telemetry?: RuntimeTelemetry; backupStatus?: () => BackupStatus | Promise<BackupStatus>; dispatchTelemetry?: () => DispatchTelemetry | Promise<DispatchTelemetry> }) {
   const installed = async () => deps.db.backend === 'postgres'
     ? (await deps.db.all('SELECT version FROM schema_migrations')).map(row => Number(row.version)) : [];
   route('GET', '/api/runtime/configuration', async () => clientConfiguration());
@@ -93,8 +98,14 @@ export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; 
   });
   route('GET', '/api/admin/runtime', async ({ user }) => {
     deps.need(user, 'admin');
+    const operational = deps.telemetry || deps.backupStatus || deps.dispatchTelemetry;
     return { schemaVersion: 1, backend: deps.db.backend, configurationRevision: clientConfiguration().revision,
       diagnostics: { scope: 'process_lifetime', sampleCount: diagnosticSamples, duplicatePossible: true },
-      capabilities: capabilityState(await installed(), process.env, deps.db.backend === 'postgres') };
+      capabilities: capabilityState(await installed(), process.env, deps.db.backend === 'postgres'),
+      ...(operational ? { telemetry: {
+        http: deps.telemetry ? deps.telemetry.snapshot() : null,
+        backup: deps.backupStatus ? await deps.backupStatus() : null,
+        dispatch: deps.dispatchTelemetry ? await deps.dispatchTelemetry() : null,
+      } } : {}) };
   });
 }

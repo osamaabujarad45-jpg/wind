@@ -13,7 +13,7 @@ import { versionedCommand } from './domain/commands.ts';
 import { holdsPhoneNumber, PhoneIdentity, registerPhoneRoutes } from './domain/phone-identity.ts';
 import { Eligibility, measuredCapability, measuredScopes, registerEligibilityRoutes } from './domain/eligibility.ts';
 import { Presence, registerPresenceRoutes } from './domain/presence.ts';
-import { Dispatch, registerDispatchRoutes, straightLineEta } from './domain/dispatch.ts';
+import { Dispatch, dispatchAvailable, registerDispatchRoutes, straightLineEta } from './domain/dispatch.ts';
 import { etaProjection, journeyOrder, offerFailure } from './domain/journey.ts';
 import { RideLifecycle, registerRideLifecycleRoutes } from './domain/ride-lifecycle.ts';
 import { custodyBlockFrom, registerBlockReviewRoutes } from './domain/block-review.ts';
@@ -81,6 +81,8 @@ import { isLiveWatchableStatus, orderLiveStateTag, trackLiveStateTag } from '../
 import { createOpencode, registerOpencodeRoutes } from './domain/opencode.ts';
 import { backtracks, nearLine } from '../src/map-math.ts';
 import { b64url, encrypt, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
+import { performance } from 'node:perf_hooks';
+import { OperationalTelemetry } from './domain/telemetry.ts';
 
 const DAY = 86_400_000;
 const RELEASE_BEFORE = 30 * 60_000; // scheduled orders reach drivers this long before pickup
@@ -227,6 +229,7 @@ if (modeRollback && (process.argv[3] !== '--confirm' || accountModes || process.
 export const db = new DatabaseSync(process.env.WIND_DATABASE_URL ? ':memory:' : process.env.DB_PATH ?? 'wind.db');
 if (!modeRollback) initializeSqlite(db);
 export const persistence = runtimePersistence(db);
+const telemetry = new OperationalTelemetry();
 if (accountModes && persistence.backend !== 'sqlite') throw new Error('Profile switching requires the SQLite pilot runtime');
 if (accountModes && production && !(Number.isSafeInteger(Number(process.env.WIND_MIN_CLIENT_BUILD)) && Number(process.env.WIND_MIN_CLIENT_BUILD) >= 10107))
   throw new Error('Profile switching requires client build 10107 or later');
@@ -965,7 +968,7 @@ const opencodeService = createOpencode(persistence, fail);
 registerOpencodeRoutes(route, opencodeService);
 const ops = new Ops(persistence, fail);
 registerOpsRoutes(route, ops);
-registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit });
+registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry });
 registerDriverReceiptRoutes(route, { db: persistence, need, needActive, fail });
 registerCommandReceiptRoutes(route, { db: persistence, fail });
 registerCustodyRoutes(route, { db: persistence, fail });
@@ -2219,8 +2222,36 @@ const lastBackupAt = () => {
   try { return backupMarker ? Math.floor(statSync(backupMarker).mtimeMs) : null; } catch { return null; }
 };
 const backupAgeLimitMs = backupMaxAgeHours * 60 * 60_000;
-const isBackupStale = (now: number, savedAt: number | null) => savedAt === null || now - savedAt > backupAgeLimitMs;
+const isBackupFutureSkew = (now: number, savedAt: number | null) => savedAt !== null && savedAt > now + 60_000;
+const isBackupStale = (now: number, savedAt: number | null) => savedAt === null || isBackupFutureSkew(now, savedAt) || now - savedAt > backupAgeLimitMs;
 const backupStale = () => !!backupMarker && isBackupStale(Date.now(), lastBackupAt());
+function backupStatus() {
+  const now = Date.now();
+  const savedAt = lastBackupAt();
+  const clockSkew = isBackupFutureSkew(now, savedAt);
+  return { configured: !!backupMarker, markerFresh: backupMarker ? !isBackupStale(now, savedAt) : null,
+    clockSkew, lastBackupAt: savedAt, ageSeconds: savedAt != null ? Math.floor((now - savedAt) / 1000) : null,
+    maxAgeSeconds: Math.floor(backupAgeLimitMs / 1000) };
+}
+async function dispatchTelemetry() {
+  try {
+    if (!(await dispatchAvailable(persistence))) return { available: false };
+    const since = Date.now() - 24 * 60 * 60_000;
+    const row = await one(`SELECT COUNT(*) AS rounds_total,
+      COUNT(*) FILTER (WHERE state = 'matched') AS matched,
+      COUNT(*) FILTER (WHERE state = 'exhausted') AS exhausted,
+      COUNT(*) FILTER (WHERE state = 'cancelled') AS cancelled,
+      COUNT(*) FILTER (WHERE state = 'open') AS open,
+      AVG(offers_issued) AS avg_offers_issued
+      FROM dispatch_rounds WHERE started_at >= ?`, since);
+    const roundsTotal = Number(row?.rounds_total ?? 0), matched = Number(row?.matched ?? 0),
+      exhausted = Number(row?.exhausted ?? 0), cancelled = Number(row?.cancelled ?? 0), open = Number(row?.open ?? 0);
+    const closed = matched + exhausted + cancelled;
+    return { available: true, windowHours: 24, roundsTotal, matched, exhausted,
+      cancelled, open, fillRate: closed ? Math.round((matched / closed) * 10000) / 10000 : null,
+      avgOffersIssued: row?.avg_offers_issued == null ? null : Math.round(Number(row.avg_offers_issued) * 100) / 100 };
+  } catch { return { available: false }; }
+}
 /** One alert per outage, at most one a day. The dashboard keeps saying it until a backup succeeds, because a push can be missed. */
 export async function alertMissedBackup(now = Date.now()) {
   if (!backupMarker) return false;
@@ -5521,6 +5552,21 @@ let draining = false;
 // Per client address, per 10 minutes, before any password or email work.
 const publicAuthLimits: Record<string, number> = { '/api/auth/login': 50, '/api/auth/register': 20, '/api/auth/entra': 30, '/api/auth/reset/code': 10, '/api/auth/reset': 20, '/api/auth/reset/link/code': 10, '/api/auth/reset/link': 20 };
 export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) => {
+  const requestStartedAt = performance.now();
+  const requestPath = (() => {
+    try { return new URL(req.url ?? '/', 'http://localhost').pathname; }
+    catch { return (req.url ?? '/').split('?')[0] ?? '/'; }
+  })();
+  if (requestPath.startsWith('/api/')) {
+    let recorded = false;
+    const recordOutcome = () => {
+      if (recorded) return;
+      recorded = true;
+      telemetry.record({ pathname: requestPath, status: res.writableEnded ? res.statusCode : 499, durationMs: performance.now() - requestStartedAt });
+    };
+    res.once('finish', recordOutcome);
+    res.once('close', recordOutcome);
+  }
   if (production) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   res.setHeader('Access-Control-Allow-Origin', '*'); // Bearer [REDACTED], no cookies: open CORS is safe
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Wind-Client, X-Wind-Mode-Revision');
