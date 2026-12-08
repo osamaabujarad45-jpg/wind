@@ -61,7 +61,7 @@ import { registerDriverReceiptRoutes } from './domain/driver-receipts.ts';
 import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
 import { registerCustodyRoutes } from './domain/custody.ts';
 import { registerOfficeRoutes, remindOffice, returnCustody } from './domain/office.ts';
-import { bestRoute, checkpointDelaySeconds, expectedMinutes } from './domain/route-quality.ts';
+import { bestRoute, checkpointDelaySeconds, expectedMinutes, expectedSeconds } from './domain/route-quality.ts';
 import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -724,15 +724,27 @@ const presenceOffered = async () => process.env.WIND_DRIVER_PRESENCE !== 'off' &
     && !!await persistence.one('SELECT version FROM schema_migrations WHERE version=9'))
   : !production);
 registerPresenceRoutes(route, presence);
-const dispatch = new Dispatch(persistence, eligibility, fail, async (from, to) => {
-  if (process.env.OSRM_URL?.trim()) {
+export async function dispatchPickupEtas(origins: readonly Point[], to: Point) {
+  if (!origins.length) return [];
+  if (!osrmUrl) return Promise.all(origins.map(from => straightLineEta(from, to)));
+  let checkpoints: CheckpointState;
+  try {
+    const roadRows = persistence.backend === 'postgres' && persistence.inTransaction
+      ? await persistence.savepoint(() => roads())
+      : await roads();
+    checkpoints = checkpointsFor(roadRows);
+  } catch { return Promise.all(origins.map(from => straightLineEta(from, to))); }
+  return Promise.all(origins.map(async from => {
     try {
-      const routes = await osrmRoutes([from, to]);
-      if (routes[0]) return { seconds: routes[0].duration, estimated: false };
-    } catch { /* fall through to the marked estimate */ }
-  }
-  return straightLineEta(from, to);
-});
+      const route = await roadRoute(from, to, null, checkpoints);
+      return { seconds: route.seconds, estimated: route.through.length > 0 };
+    } catch { return straightLineEta(from, to); }
+  }));
+}
+export async function dispatchPickupEta(from: Point, to: Point) {
+  return (await dispatchPickupEtas([from], to))[0]!;
+}
+const dispatch = new Dispatch(persistence, eligibility, fail, dispatchPickupEta, dispatchPickupEtas);
 registerDispatchRoutes(route, dispatch);
 const rideLifecycle = new RideLifecycle(persistence, fail);
 registerRideLifecycleRoutes(route, rideLifecycle);
@@ -4383,7 +4395,7 @@ const routingTimeout = Math.min(10_000, Math.max(1000, Number(process.env.OSRM_T
 registerRoutingStatusRoutes(route, () => ({ provider: 'osrm', configured: !!osrmUrl, ...routingHealth,
   reason: osrmUrl ? routingHealth.reason : 'not_configured', timeoutMs: routingTimeout }), user => need(user, 'admin'));
 type NavStep = { type: string; modifier?: string; name?: string; exit?: number; latitude: number; longitude: number };
-type RoadRoute = { km: number; minutes: number; line: [number, number][]; avoids: string[]; through: string[]; closed: Point[]; provider: 'osrm'; calculatedAt: number; steps: NavStep[] };
+type RoadRoute = { km: number; minutes: number; seconds: number; line: [number, number][]; avoids: string[]; through: string[]; closed: Point[]; provider: 'osrm'; calculatedAt: number; steps: NavStep[] };
 type OsrmRoute = { distance: number; duration: number; line: [number, number][]; steps: NavStep[] };
 const roadCache = new Map<string, { promise: Promise<RoadRoute>; points: number; calculatedAt?: number }>(); // least recently used evicted
 let roadCachePoints = 0;
@@ -4489,7 +4501,7 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
         chosen = bestRoute(options, delay) ?? fastest;
       }
       const through = crossed(chosen), slowOn = slowCrossed(chosen);
-      return { calculatedAt: Date.now(), km: Math.round(chosen.distance / 100) / 10, minutes: expectedMinutes(chosen.duration, slowOn.length), line: chosen.line, steps: chosen.steps,
+      return { calculatedAt: Date.now(), km: Math.round(chosen.distance / 100) / 10, minutes: expectedMinutes(chosen.duration, slowOn.length), seconds: Math.round(expectedSeconds(chosen.duration, slowOn.length)), line: chosen.line, steps: chosen.steps,
         avoids: blocked.filter(c => !through.includes(c)).map(c => c.name), through: through.map(c => c.name), provider: 'osrm' as const,
         closed: [...new Set([...blocked, ...through])].map(c => c.point) }; // drawn as no-entry markers
     })().catch(error => { if (roadCache.get(key)?.promise === promise) roadCache.delete(key); throw error instanceof HttpError ? error : new HttpError(503, 'route_unavailable'); });
@@ -4518,7 +4530,7 @@ route('GET', '/api/route', async ({ user, query }) => {
   (await limit(identityKey('route', user.id), 120, 10 * 60_000));
   const heading = query.get('heading') == null ? null : Number(query.get('heading'));
   if (heading != null && !(heading >= 0 && heading < 360)) fail(400, 'invalid_heading');
-  const { calculatedAt, steps, ...line } = await roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
+  const { calculatedAt, steps, seconds: _seconds, ...line } = await roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
   const lang = query.get('lang') === 'en' ? 'en' : 'ar';
   const result = query.get('steps') === '1' ? { ...line, steps: steps.map(step => step.name ? { ...step, name: streetName(step.name, lang) } : step) } : line;
   return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + 30_000) } : result;
