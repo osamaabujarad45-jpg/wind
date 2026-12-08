@@ -446,6 +446,36 @@ assert.deepEqual(audit.checklist.malformedRows, []);
 assert.equal(audit.checklist.nonStlmt + audit.checklist.stlmt, 507);
 assert.ok(audit.checklist.stlmt > 0 && audit.checklist.missingLocalityNonStlmt < audit.checklist.missingLocalityAll, 'audit separates STLMT settlements from Palestinian locality gaps');
 
+// Reviewed canonical-identity bilingual aliases: exact top result name, kind='town', and untouched OSM coordinates.
+const rawByOsmId = new Map(payload.places.filter(row => row[11]).map(row => [`osm:${row[11]}`, row]));
+for (const expected of [
+  { query: 'إسكاكة', lang: 'ar', name: 'إسكاكا', kind: 'town', placeKey: 'osm:n333123598' },
+  { query: 'Bidya', lang: 'en', name: 'Bidya', kind: 'town', placeKey: 'osm:n2269185342' },
+  { query: 'مردا', lang: 'ar', name: 'مردة', kind: 'town', placeKey: 'osm:n257449054' },
+  { query: 'بروقين', lang: 'ar', name: 'إبروقين', kind: 'town', placeKey: 'osm:n332789626' },
+]) {
+  const top = suggestPlaces(expected.query, expected.lang, null, 5)[0];
+  const raw = rawByOsmId.get(expected.placeKey);
+  assert.ok(raw, `canonical OSM row ${expected.placeKey} exists in places-ps.json.gz`);
+  assert.ok(top, `"${expected.query}" returns a top hit`);
+  assert.equal(top.name, expected.name, `"${expected.query}" exact top result name`);
+  assert.equal(top.kind, expected.kind, `"${expected.query}" exact top result kind`);
+  assert.equal(top.placeKey, expected.placeKey, `"${expected.query}" matches canonical place identity`);
+  assert.equal(top.latitude, raw[2], `"${expected.query}" preserves canonical OSM latitude`);
+  assert.equal(top.longitude, raw[3], `"${expected.query}" preserves canonical OSM longitude`);
+}
+
+// Two distinct same-name branches inside one 0.01° rounded cell survive live suggestPlaces() dedupe.
+const ramallahArabBank = suggestPlaces('Arab Bank', 'en', ramallah, 10)
+  .filter(h => h.name === 'Arab Bank' && Math.round(h.latitude * 100) === 3191 && Math.round(h.longitude * 100) === 3521);
+assert.ok(ramallahArabBank.length >= 2, `two same-name Arab Bank branches in one 0.01° rounded cell survive (got ${ramallahArabBank.length})`);
+assert.ok(new Set(ramallahArabBank.map(h => h.placeKey)).size >= 2, 'surviving same-cell branches have distinct canonical place identities');
+
+// Unverified locality candidate Qira / قيرة (PCBS 251290) stays separate until viewport point & reuse rights are cleared.
+assert.notEqual(suggestPlaces('قيرة', 'ar', null, 5)[0]?.kind, 'town', 'قيرة is not published as an unverified town');
+assert.equal(suggestPlaces('Qira', 'en', null, 5).some(h => h.kind === 'town'), false, 'Qira is not published as an unverified town');
+assert.equal(suggestPlaces('Qirah', 'en', null, 5).some(h => h.kind === 'town'), false, 'Qirah is not published as an unverified town');
+
 // Warm search performance: average across mixed queries stays well under 10 ms (typically < 0.5 ms).
 const benchQueries = [
   ['مستشفى الزكاة', 'ar', tulkarm], ['مستشفى رام الله', 'ar', ramallah], ['Nablus hospital', 'en', null],
