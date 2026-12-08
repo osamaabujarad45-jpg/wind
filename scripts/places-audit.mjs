@@ -8,32 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { crowKm, foldPlace, servedCity } from '../src/model.ts';
 import { publicWebsite } from '../server/domain/public-url.ts';
+import { evaluateLocalityCrosswalk, parseCsv } from '../server/domain/locality-crosswalk.ts';
 
-/** Minimal RFC-4180 CSV parser for the quoted locality checklist; records malformed line numbers instead of dropping silently. */
-export function parseCsv(text) {
-  const rawRows = [];
-  let row = [], cell = '', inQuotes = false, rowStartLine = 1, line = 1;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (ch === '"') inQuotes = false;
-      else { if (ch === '\n') line++; cell += ch; }
-    } else if (ch === '"') inQuotes = true;
-    else if (ch === ',') { row.push(cell); cell = ''; }
-    else if (ch === '\n') { row.push(cell); rawRows.push({ line: rowStartLine, cells: row }); row = []; cell = ''; line++; rowStartLine = line; }
-    else if (ch !== '\r') cell += ch;
-  }
-  if (cell.length || row.length) { row.push(cell); rawRows.push({ line: rowStartLine, cells: row }); }
-  if (!rawRows.length) return { rows: [], malformed: [] };
-  const header = rawRows[0].cells;
-  const rows = [], malformed = [];
-  for (const entry of rawRows.slice(1)) {
-    if (entry.cells.length !== header.length) { malformed.push(entry.line); continue; }
-    rows.push(Object.fromEntries(header.map((h, i) => [h, entry.cells[i]])));
-  }
-  return { rows, malformed };
-}
+export { evaluateLocalityCrosswalk, parseCsv };
 
 export function auditPlaces({
   archivePath = new URL('../server/data/places-ps.json.gz', import.meta.url),
@@ -146,9 +123,11 @@ export function auditPlaces({
 
 const self = fileURLToPath(import.meta.url);
 if (process.argv[1] && resolve(process.argv[1]) === self) {
+  const withRecall = process.argv.includes('--recall');
   const report = auditPlaces();
+  const crosswalk = withRecall ? evaluateLocalityCrosswalk() : null;
   if (process.argv.includes('--json')) {
-    console.log(JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(crosswalk ? { ...report, crosswalk } : report, null, 2));
   } else {
     const { archive, activeWestBank: wb, checklist } = report;
     console.log(`Wind places audit (built=${archive.built}, sha256=${archive.sha256.slice(0, 12)}, manifest=${archive.hasManifest})`);
@@ -160,6 +139,13 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
       if (checklist.malformedRows.length) {
         console.error(`Malformed CSV rows at lines: ${checklist.malformedRows.join(', ')}`);
         process.exitCode = 1;
+      }
+    }
+    if (crosswalk) {
+      const m = crosswalk.nonStlmtMetrics;
+      console.log(`  crosswalk recall@5 (${crosswalk.denominator.nonStlmt} non-STLMT across ${crosswalk.denominator.governorateCount} governorates): exact=${m.matchedExact}, locality_cand=${m.matchedLocalityCandidate}, poi_only=${m.matchedPoiOnly}, unmatched=${m.unmatched} (locality=${(m.localityRecallAt5 * 100).toFixed(1)}%, any=${(m.anyHitRecallAt5 * 100).toFixed(1)}%, p50=${m.p50Ms}ms, p95=${m.p95Ms}ms)`);
+      for (const [pcode, g] of Object.entries(crosswalk.byGovernorate)) {
+        console.log(`    ${pcode} ${g.governorate}: ${g.matchedExact + g.matchedLocalityCandidate}/${g.nonStlmt} locality (${(g.localityRecallAt5 * 100).toFixed(1)}%), exact=${g.matchedExact}, unmatched=${g.unmatched}, stlmt=${g.stlmt}`);
       }
     }
   }
