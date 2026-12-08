@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { face, radius, sizes, space } from '../src/theme.ts';
+import { face, layers, motion as themeMotion, radius, sizes, space } from '../src/theme.ts';
 import { aloud } from '../src/model.ts';
 
 // Booking's shared controls: a real 48dp tap target on every control, a nameable choice group,
@@ -39,14 +39,16 @@ const theme = read('../src/theme.ts');
 const palette = runInNewContext(`(${literal(theme.slice(theme.indexOf('export const palettes')), 'day: {')})`);
 const size = runInNewContext(`(${literal(ui, 'export const size =')})`, { sizes, radius, space });
 const styles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const size = ${JSON.stringify(size)};
+  const sizes = ${JSON.stringify(sizes)}; const radius = ${JSON.stringify(radius)}; const space = ${JSON.stringify(space)};
   const shadow = {}; const headingFont = new Proxy({}, { get: (_, weight) => 'heading-' + String(weight) });
   return (${literal(ui, 'StyleSheet.create(')}); })()`, native);
 const motion = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const size = ${JSON.stringify(size)};
-  const cubicBezier = () => 'ease'; const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
+  const sizes = ${JSON.stringify(sizes)}; const radius = ${JSON.stringify(radius)}; const space = ${JSON.stringify(space)}; const themeMotion = ${JSON.stringify(themeMotion)};
+  const cubicBezier = () => 'ease'; const EASE_OUT = cubicBezier(...themeMotion.ease);
   return (${literal(ui, 'themedStyles(palette => css.create(')}); })()`);
 const partStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)};
   return (${literal(parts, 'StyleSheet.create(')}); })()`, native);
-const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const sheetShadow = {};
+const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const space = ${JSON.stringify(space)}; const sheetShadow = {};
   return (${literal(book, 'StyleSheet.create(')}); })()`, native);
 const searchStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const theme = { name: 'day', shadow: {} };
   return (${literal(search, 'StyleSheet.create(')}); })()`, native);

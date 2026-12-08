@@ -1,7 +1,8 @@
 // Web stand-in for the slice of Reanimated the app uses (SPEC-web-bundle.md part 2): browsers already run CSS
 // animations off the main thread, so this maps the same props onto CSS and keeps ~450 kB of Reanimated out of the
 // web bundle. Native keeps the real library through motion.native.ts.
-import { StyleSheet, View, type ViewProps } from 'react-native';
+import { StyleSheet, View, type ViewProps, type ViewStyle } from 'react-native';
+import { motion as themeMotion } from './theme';
 
 type Step = { opacity?: number; transform?: Record<string, number | string>[] };
 type Keyframes = Record<string, Step>;
@@ -50,7 +51,7 @@ class Preset {
   delay(ms: number) { return new Preset(this.frames, this.ms, ms); }
   get style() {
     return { animationName: keyframesName(this.frames), animationDuration: `${this.ms}ms`, animationDelay: `${this.wait}ms`,
-      animationTimingFunction: 'cubic-bezier(0.23, 1, 0.32, 1)', animationFillMode: 'both' };
+      animationTimingFunction: cubicBezier(...themeMotion.ease), animationFillMode: 'both' };
   }
 }
 export const FadeIn = new Preset({ from: { opacity: 0 }, to: { opacity: 1 } });
@@ -72,9 +73,10 @@ export const cubicBezier = (x1: number, y1: number, x2: number, y2: number) => `
 
 // CSS transitions: react-native-web wants CSS property names in transitionProperty.
 const kebab = (p: string) => p.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`);
+type CssStyle = ViewStyle & { transitionProperty?: string | string[]; transitionDuration?: string; transitionTimingFunction?: string };
 export const css = {
-  create: <T extends Record<string, object>>(styles: T): T => StyleSheet.create(Object.fromEntries(Object.entries(styles).map(([k, v]) => {
-    const p = (v as { transitionProperty?: string | string[] }).transitionProperty;
+  create: <T extends Record<string, CssStyle>>(styles: T): T => StyleSheet.create(Object.fromEntries(Object.entries(styles).map(([k, v]) => {
+    const p = v.transitionProperty;
     return [k, p ? { ...v, transitionProperty: (Array.isArray(p) ? p : [p]).map(kebab).join(', ') } : v];
   })) as T),
 };

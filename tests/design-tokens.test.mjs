@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { tokensFile, tokensText } from '../scripts/export-design-tokens.mjs';
-import { motion, sheet, type } from '../src/theme.ts';
+import { layers, motion, sheet, type } from '../src/theme.ts';
 
 const esc = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const expectMatch = (source, pattern, message) => assert.match(source, new RegExp(pattern), message);
@@ -20,13 +20,46 @@ for (const [role, t] of Object.entries(type)) {
   assert.ok(t.line >= Math.ceil(t.size * 1.7), `type role ${role}: line height is under 1.7x the size`);
 }
 // Each duration is anchored to the style that owns it, so swapping two of them cannot pass.
-expectMatch(ui, `pressable: \\{[^\\n]*transitionDuration: '${motion.press.ms}ms'`, 'press duration differs from ui.tsx');
-expectMatch(ui, `pressed: \\{ transform: \\[\\{ scale: ${esc(motion.press.scale)} \\}\\] \\}`, 'press scale differs from ui.tsx');
-expectMatch(ui, `tiltable: \\{[^\\n]*transitionDuration: '${motion.tilt.ms}ms'`, 'tilt duration differs from ui.tsx');
-expectMatch(ui, `transitionProperty: \\['backgroundColor', 'borderColor'\\], transitionDuration: '${motion.choice}ms'`, 'choice duration differs from ui.tsx');
-expectMatch(ui, `EASE_OUT = cubicBezier\\(${motion.ease.map(esc).join(', ')}\\)`, 'motion.ease differs from EASE_OUT in ui.tsx');
+expectMatch(ui, `pressable: \\{[^\\n]*transitionDuration: (?:\\\`\\$\\{themeMotion\\.press\\.ms\\}ms\\\`|'${motion.press.ms}ms')`, 'press duration differs from ui.tsx');
+expectMatch(ui, `pressed: \\{ transform: \\[\\{ scale: (?:themeMotion\\.press\\.scale|${esc(motion.press.scale)}) \\}\\] \\}`, 'press scale differs from ui.tsx');
+expectMatch(ui, `tiltable: \\{[^\\n]*transitionDuration: (?:\\\`\\$\\{themeMotion\\.tilt\\.ms\\}ms\\\`|'${motion.tilt.ms}ms')`, 'tilt duration differs from ui.tsx');
+expectMatch(ui, `tilted: \\{[^\\n]*rotateX: (?:\\\`\\$\\{themeMotion\\.tilt\\.deg\\}deg\\\`|'${motion.tilt.deg}deg')`, 'tilt angle differs from ui.tsx');
+expectMatch(ui, `transitionProperty: \\['backgroundColor', 'borderColor'\\], transitionDuration: (?:\\\`\\$\\{themeMotion\\.choice\\}ms\\\`|'${motion.choice}ms')`, 'choice duration differs from ui.tsx');
+expectMatch(ui, `EASE_OUT = cubicBezier\\((?:\\.\\.\\.themeMotion\\.ease|${motion.ease.map(esc).join(', ')})\\)`, 'motion.ease differs from EASE_OUT in ui.tsx');
+expectMatch(ui, `Appear[\\s\\S]*?FadeInDown\\.duration\\(themeMotion\\.appear\\.ms\\)\\.delay\\(Math\\.min\\(index, themeMotion\\.appear\\.max\\) \\* themeMotion\\.appear\\.stagger\\)`, 'Appear uses themeMotion.appear');
+expectMatch(ui, `ErrorText[\\s\\S]*?FadeInDown\\.duration\\(themeMotion\\.choice\\)`, 'ErrorText uses themeMotion.choice');
+expectMatch(ui, `Pulse[\\s\\S]*?animationDuration: \\\`\\$\\{themeMotion\\.livePulse\\}ms\\\``, 'Pulse uses themeMotion.livePulse');
+expectMatch(ui, `Radar[\\s\\S]*?animationDuration: \\\`\\$\\{themeMotion\\.searchRings\\}ms\\\``, 'Radar uses themeMotion.searchRings');
+expectMatch(ui, `\\[0, themeMotion\\.searchRings / 3, \\(themeMotion\\.searchRings \\* 2\\) / 3\\]`, 'Radar stagger uses themeMotion.searchRings / 3');
+
+const motionWeb = fs.readFileSync(new URL('../src/motion.tsx', import.meta.url), 'utf8');
+expectMatch(motionWeb, `animationTimingFunction: cubicBezier\\(\\.\\.\\.themeMotion\\.ease\\)`, 'motion.tsx Preset uses themeMotion.ease');
+
+const orderScreen = fs.readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
+expectMatch(orderScreen, `DONE = ZoomIn\\.duration\\(motion\\.appear\\.ms\\)`, 'order/[id].tsx DONE uses motion.appear.ms');
+expectMatch(orderScreen, `topBar: \\{[^\\n]*zIndex: layers\\.topBar`, 'order/[id].tsx topBar uses layers.topBar');
+
+assert.ok(
+  layers.map < layers.mapOverlay && layers.mapOverlay < layers.pin && layers.pin < layers.controls && layers.controls < layers.topBar && layers.topBar < layers.sheet,
+  'layers stacking order stays strictly map < mapOverlay < pin < controls < topBar < sheet',
+);
 
 const ms = fs.readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8');
+expectMatch(ms, `testID="map-sheet-dim"[\\s\\S]*?zIndex: layers\\.mapOverlay`, 'map-sheet.tsx dim uses layers.mapOverlay');
+expectMatch(ms, `<KeyboardAvoidingView pointerEvents="box-none" style=\\{\\[StyleSheet\\.absoluteFill, \\{ zIndex: layers\\.sheet \\}\\]\\}`, 'map-sheet.tsx sheet container uses layers.sheet');
+
+const kit = fs.readFileSync(new URL('../src/wind-kit.tsx', import.meta.url), 'utf8');
+expectMatch(kit, `MapControls[\\s\\S]*?zIndex: layers\\.controls`, 'wind-kit.tsx MapControls uses layers.controls');
+expectMatch(kit, `StateMark[\\s\\S]*?stateIcon\\[state\\]`, 'wind-kit.tsx StateMark reuses ui.tsx stateIcon');
+
+const customerHome = fs.readFileSync(new URL('../src/app/(customer)/index.tsx', import.meta.url), 'utf8');
+expectMatch(customerHome, `top: \\{[^\\n]*zIndex: layers\\.topBar`, '(customer)/index.tsx top uses layers.topBar');
+
+const driverHome = fs.readFileSync(new URL('../src/app/driver/index.tsx', import.meta.url), 'utf8');
+expectMatch(driverHome, `top: \\{[^\\n]*zIndex: layers\\.topBar`, 'driver/index.tsx top uses layers.topBar');
+
+const bookScreen = fs.readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
+expectMatch(bookScreen, `topBar: \\{[^\\n]*zIndex: layers\\.topBar`, 'book.tsx topBar uses layers.topBar');
 expectMatch(ms, `expandedRatio = (?:sheet\\.full|${esc(sheet.full)}(?![\\d.]))`, 'sheet.full differs from map-sheet.tsx');
 expectMatch(ms, `borderTopLeftRadius: (?:sheet\\.radius|${sheet.radius}(?![\\d.]))`, 'sheet.radius differs from map-sheet.tsx');
 expectMatch(ms, `borderTopRightRadius: (?:sheet\\.radius|${sheet.radius}(?![\\d.]))`, 'sheet.radius (right) differs from map-sheet.tsx');

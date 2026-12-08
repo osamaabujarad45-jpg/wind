@@ -32,6 +32,7 @@ import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
+import { layers, space } from '../theme';
 import { themedStyles, useTheme } from '../theme-context';
 
 // Full-screen map pin (Uber-style): no bottom sheet/slide covers the map. Only a single floating Confirm pill sits at the bottom
@@ -1187,7 +1188,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   quoteWindow: { minHeight: 48, flexGrow: 0 },
   quote: { justifyContent: 'center', flexGrow: 1 },
   cashTerms: { paddingBottom: 8 },
-  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8, zIndex: 2 },
+  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], paddingBottom: space[2], zIndex: layers.topBar },
   topCard: { alignItems: 'center', gap: 8, backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 },
   pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 10, paddingTop: 6 },
   pinTopRow: { alignItems: 'center', gap: 8 },

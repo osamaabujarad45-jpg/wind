@@ -44,11 +44,11 @@ import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../
 import {
   Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
-import { radius, space } from '../../theme';
+import { layers, motion, radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
 
-const DONE = ZoomIn.duration(300);
+const DONE = ZoomIn.duration(motion.appear.ms);
 
 // Exact pins open turn-by-turn directions; without one, a search for the landmark is the best we can do.
 function openMaps(point: Point | null, place: string, landmark: string, region: string) {
@@ -1319,7 +1319,7 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingVertical: space[2], zIndex: 2 },
+  topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingVertical: space[2], zIndex: layers.topBar },
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
   topPill: { flexShrink: 1, backgroundColor: palette.card, borderRadius: radius.pill, paddingHorizontal: space[4], paddingVertical: space[2] },
   topActions: { alignItems: 'center', gap: space[2] },
