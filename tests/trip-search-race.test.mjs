@@ -334,4 +334,75 @@ const deferred = () => {
   assert.ok(afterRejectTitles.includes('Bruqin'), 'Query D result stays intact after late Query C rejection');
 }
 
+// Scenario 3: Pick while TripSearch stays mounted (e.g. selecting pickup switches field to dropoff in book.tsx).
+// A late response for the picked field before effect cleanup must not restore answer, and returning to the same field+term starts fresh.
+{
+  const requests = new Map();
+  const harness = createTripSearchHarness({
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: path => {
+      const d = deferred();
+      requests.set(path, d);
+      return d.promise;
+    },
+  });
+  let activeField = 'pickup';
+  const makeProps = () => ({
+    service: 'ride', field: activeField, onField: f => { activeField = f; }, pickupText: '', dropoffText: '',
+    near: { latitude: 31.9038, longitude: 35.2034 }, places: { saved: [], recent: [] }, locating: false,
+    onPick: () => { activeField = 'dropoff'; }, // stays mounted, switches field like book.tsx
+    onMap: () => {}, onLocate: () => {}, onClose: () => {}, onForget: () => {},
+  });
+  let tree = harness.render(makeProps());
+  const pickupInput = t => collect(t).filter(n => n.type === 'TextInput')[0];
+  pickupInput(tree).props.onChangeText('Bidya');
+  tree = harness.render(makeProps());
+  harness.flushTimers();
+  const keyPick1 = [...requests.keys()].find(k => k.includes('q=Bidya'));
+  requests.get(keyPick1).resolve({
+    hits: [{ name: 'Bidya', detail: 'Salfit', latitude: 32.11472, longitude: 35.07559, kind: 'town' }],
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  tree = harness.render(makeProps());
+
+  // Start another pickup query (in-flight when user taps a saved/recent row or current hit before cleanup).
+  const bidyaRow = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Bidya');
+  assert.ok(bidyaRow);
+  bidyaRow.props.onPress();
+  // Re-render on dropoff (stays mounted), then return to pickup and type 'Bidya' again without resolving the new request yet.
+  tree = harness.render(makeProps());
+  activeField = 'pickup';
+  tree = harness.render(makeProps());
+  pickupInput(tree).props.onChangeText('Bidya');
+  tree = harness.render(makeProps());
+  const staleRows = collect(tree).filter(n => n.type === 'Row' || n.type?.name === 'Row').map(n => n.props?.title);
+  assert.equal(staleRows.includes('Bidya'), false, 'cleared answer after pick does not flash stale hits before fresh request resolves');
+
+  // Also verify an in-flight request that resolves after pick() BEFORE effect cleanup is dropped by suggestSeq.current++.
+  const makeSavedProps = () => ({
+    ...makeProps(),
+    places: { saved: [{ id: 1, label: 'home', city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 }, note: 'Home Base' }], recent: [] },
+  });
+  tree = harness.render(makeSavedProps());
+  pickupInput(tree).props.onChangeText('Home');
+  tree = harness.render(makeSavedProps());
+  harness.flushTimers();
+  const keyHome = [...requests.keys()].find(k => k.includes('q=Home'));
+  assert.ok(keyHome, 'in-flight Home suggest request dispatched');
+  const savedRow = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Home Base');
+  assert.ok(savedRow);
+  savedRow.props.onPress(); // calls pick() -> bumps suggestSeq BEFORE next render/cleanup
+  requests.get(keyHome).resolve({ hits: [{ name: 'Home Stale Hit', detail: 'Ramallah', latitude: 31.9038, longitude: 35.2034, kind: 'poi' }] });
+  await Promise.resolve();
+  await Promise.resolve();
+  tree = harness.render(makeSavedProps());
+  activeField = 'pickup';
+  tree = harness.render(makeSavedProps());
+  pickupInput(tree).props.onChangeText('Home');
+  tree = harness.render(makeSavedProps());
+  const postPickRows = collect(tree).filter(n => n.type === 'Row' || n.type?.name === 'Row').map(n => n.props?.title);
+  assert.equal(postPickRows.includes('Home Stale Hit'), false, 'late pre-cleanup resolution after pick() is dropped by suggestSeq');
+}
+
 console.log('trip-search-race: deterministic client regression fixture passed (not a device test)');

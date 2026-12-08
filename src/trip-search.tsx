@@ -114,7 +114,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   // Towns from the app's own list only when the server cannot answer, so search never comes up empty offline.
   const offlineTowns = term && shown?.failed ? searchPlaces(term).choices.filter(p => !p.saved) : [];
   // Dismiss before the step changes: once this field unmounts there is nothing left to blur, and the keyboard stays over the map pin's confirm button.
-  const pick = (place: TripPlace) => { Keyboard.dismiss(); haptic.tap(); setQuery(q => ({ ...q, [field]: '' })); onPick(field, place); };
+  const pick = (place: TripPlace) => { suggestSeq.current++; setAnswer(null); Keyboard.dismiss(); haptic.tap(); setQuery(q => ({ ...q, [field]: '' })); onPick(field, place); };
   const pickHit = (hit: Hit) => {
     const point = { latitude: hit.latitude, longitude: hit.longitude }, near_ = servedCity(point);
     if (near_) pick({ city: near_, point, note: hit.name });
