@@ -23,7 +23,7 @@ import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
 import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs, SkeletonList } from '../../wind-kit';
-import { radius, space } from '../../theme';
+import { layers, radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
@@ -295,7 +295,7 @@ function LiveOrderStrip({ order }: { order: Order }) {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: 2 },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
   identity: { flexShrink: 1 },
   locate: { position: 'absolute', maxWidth: '85%' },

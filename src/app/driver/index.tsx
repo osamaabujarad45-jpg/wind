@@ -27,7 +27,7 @@ import { CaptainOnlineGuide } from '../../guide-coach';
 import { OfferClock } from '../../driver-offer-clock';
 import { ProfileButton } from '../../profile-switch';
 import { BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, IconButton, iconSize, ListRow, Loading, Press, Reason, Row, Screen, Txt, useCopy } from '../../ui';
-import { radius, sizes, space } from '../../theme';
+import { layers, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, MapChip, SkeletonList } from '../../wind-kit';
 
@@ -601,7 +601,7 @@ export default function Jobs() {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: 2 },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   approval: { gap: space[3], paddingVertical: space[6] },
   summary: { paddingBottom: space[3], gap: space[2] },
   statusAction: { minHeight: sizes.touchMin, justifyContent: 'center' },

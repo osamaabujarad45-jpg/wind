@@ -5,11 +5,11 @@ import { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { OrderStatus, Service } from './model';
-import { journeyState, lineOf, motion, radius, sizes, space, type Line } from './theme';
+import { journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
-import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, Txt, useCopy, webNoOutline, type IconName } from './ui';
+import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
 
 const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
@@ -17,7 +17,7 @@ const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outl
 /** Floating controls over the map, stacked in the end corner, clear of the sheet's resting peek. */
 export function MapControls({ bottom, sideInset = 0, children }: { bottom: number; sideInset?: number; children: React.ReactNode }) {
   const { rtl } = useCopy();
-  return <View pointerEvents="box-none" style={[{ position: 'absolute', gap: 8, bottom: bottom + 16 }, rtl ? { left: 16 + sideInset } : { right: 16 + sideInset }]}>{children}</View>;
+  return <View pointerEvents="box-none" style={[{ position: 'absolute', zIndex: layers.controls, gap: space[2], bottom: bottom + space[4] }, rtl ? { left: space[4] + sideInset } : { right: space[4] + sideInset }]}>{children}</View>;
 }
 
 /** A labelled pill floating on the map (identity, Roads, a step title). 44 tall, the float shadow, never a status. */
@@ -73,10 +73,11 @@ export function SearchPill({ label, onPress, accessibilityLabel, clamp }: { labe
 export function StateMark({ status }: { status: OrderStatus }) {
   const { stateLook } = useTheme();
   const state = journeyState[status];
-  const look = stateLook[state];
+  if (!state) return null; // a status newer than this build renders safely with no misleading check mark
+  const look = stateLook[state] ?? stateLook.done;
   if (state === 'live') return <Pulse color={look.mark} size={10} />;
-  const icon: IconName = state === 'wait' ? 'hourglass-outline' : state === 'attention' ? 'alert-circle-outline' : state === 'problem' ? 'close-circle-outline' : 'checkmark';
-  return <Ionicons name={icon} size={iconSize.lg} color={look.mark} />;
+  const icon = stateIcon[state];
+  return icon ? <Ionicons name={icon} size={iconSize.lg} color={look.mark} /> : null;
 }
 
 /** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */

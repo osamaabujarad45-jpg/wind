@@ -7,7 +7,7 @@ import { useIsFocused } from 'expo-router';
 import { useReducedMotion } from './motion';
 import { useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
-import { motion, sheet, sheetDepth, sizes, space } from './theme';
+import { layers, motion, sheet, sheetDepth, sizes, space } from './theme';
 import { aloud } from './model';
 
 const GRIP = sheet.grip.area;
@@ -118,10 +118,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   return <>
     {/* Open, the map behind dims a little and a tap on it collapses the sheet (COMPONENTS §4). The grip already names that
         action for screen readers, so the dim stays out of the accessibility tree. A side sheet leaves the map undimmed.
-        zIndex 1 sits behind screen top bars (zIndex 2) and the sheet container (zIndex 3), so visible top controls stay tappable. */}
+        layers.mapOverlay (1) sits behind screen top bars (layers.topBar, 4) and the sheet container (layers.sheet, 5), so visible top controls stay tappable. */}
     {open && expandable && !side && <Pressable testID="map-sheet-dim" onPress={() => onOpenChange(false)} focusable={false} accessible={false}
-      importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={[StyleSheet.absoluteFill, styles.dim, { zIndex: 1 }]} />}
-    <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 3 }]} behavior="padding">
+      importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={[StyleSheet.absoluteFill, styles.dim, { zIndex: layers.mapOverlay }]} />}
+    <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior="padding">
     <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end' }} onLayout={e => setRoom(Math.floor(e.nativeEvent.layout.height))}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
         <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea]}>

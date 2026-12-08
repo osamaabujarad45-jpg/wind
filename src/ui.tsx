@@ -15,7 +15,7 @@ import { formatMoney } from './format-money';
 import { ApiError, errorCode } from './api';
 import { useSession } from './session';
 import { isolate, ltr, type OrderStatus, aloud } from './model';
-import { face, journeyState, palettes, radius, sizes, space, type JourneyState, type StateLook } from './theme';
+import { face, journeyState, motion as themeMotion, palettes, radius, sizes, space, type JourneyState, type StateLook } from './theme';
 import { themedStyles, themeKits, useTheme } from './theme-context';
 // Room for a final ر or ز (tailRoom) is an Android layout fix: web and iOS draw labels exactly as written.
 const inkFit = Platform.OS === 'android';
@@ -48,7 +48,7 @@ export const size = { control: sizes.control, large: sizes.controlLg, small: siz
 // Icon sizes: one scale, so glyphs keep the same rhythm across screens (odd 15/17/19 were snapped to it).
 export const iconSize = { xs: 14, sm: 16, md: 18, lg: 20, xl: 22 } as const;
 
-const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
+const EASE_OUT = cubicBezier(...themeMotion.ease);
 export type IconName = keyof typeof Ionicons.glyphMap;
 
 export function useCopy() {
@@ -312,7 +312,7 @@ export function Card({ children, style, tone = 'card' }: { children: React.React
 // home search row to the viewport on the A53 until a scroll (reproduced 29 Oct 2026). Entrance only.
 export function Appear({ index = 0, children, style }: { index?: number; children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   const reduced = useReducedMotion();
-  const entering = useMemo(() => FadeInDown.duration(240).delay(Math.min(index, 8) * 40), [index]);
+  const entering = useMemo(() => FadeInDown.duration(themeMotion.appear.ms).delay(Math.min(index, themeMotion.appear.max) * themeMotion.appear.stagger), [index]);
   return <Animated.View entering={reduced ? undefined : entering} style={style}>{children}</Animated.View>;
 }
 
@@ -618,7 +618,7 @@ export function ErrorText({ children }: { children?: string }) {
   const reduced = useReducedMotion();
   useEffect(() => { if (children && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(children)); }, [children]);
   if (!children) return null;
-  return <Animated.View entering={reduced ? undefined : FadeInDown.duration(200)}>
+  return <Animated.View entering={reduced ? undefined : FadeInDown.duration(themeMotion.choice)}>
     <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" accessibilityLabel={aloud(children)} style={styles.error}>{children}</Text>
   </Animated.View>;
 }
@@ -630,7 +630,7 @@ export function ErrorText({ children }: { children?: string }) {
 // Live is the brand pair (lime on forest); waiting is an outline; only a real problem is solid red.
 /** Day; components read useTheme().statusTone. */
 export const statusTone: Record<OrderStatus, StateLook> = themeKits.day.statusTone;
-const stateIcon: Record<JourneyState, IconName | undefined> = {
+export const stateIcon: Record<JourneyState, IconName | undefined> = {
   wait: 'hourglass-outline', live: undefined, attention: 'alert-circle-outline', problem: 'close-circle-outline', done: 'checkmark',
 };
 
@@ -699,7 +699,7 @@ export function Pulse({ color: given, size: s = 8 }: { color?: string; size?: nu
   return <Animated.View style={[{ width: s, height: s, borderRadius: s, backgroundColor: color },
     !reduced && {
       animationName: { from: { opacity: 1, transform: [{ scale: 1 }] }, to: { opacity: 0.35, transform: [{ scale: 0.7 }] } },
-      animationDuration: '900ms', animationIterationCount: 'infinite', animationDirection: 'alternate', animationTimingFunction: 'ease-in-out',
+      animationDuration: `${themeMotion.livePulse}ms`, animationIterationCount: 'infinite', animationDirection: 'alternate', animationTimingFunction: 'ease-in-out',
     }]} />;
 }
 
@@ -714,11 +714,11 @@ export function Radar({ color: given, size: s = 120, children }: { color?: strin
     reduced ? { opacity: 0.35, transform: [{ scale: 0.75 }] } : {
       opacity: 0,
       animationName: { from: { opacity: 0.8, transform: [{ scale: 0.35 }] }, to: { opacity: 0, transform: [{ scale: 1 }] } },
-      animationDuration: '2400ms', animationDelay: `${delay}ms`, animationIterationCount: 'infinite', animationTimingFunction: 'ease-out',
+      animationDuration: `${themeMotion.searchRings}ms`, animationDelay: `${delay}ms`, animationIterationCount: 'infinite', animationTimingFunction: 'ease-out',
     },
   ];
   return <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-    {(reduced ? [0] : [0, 800, 1600]).map(delay => <Animated.View key={delay} style={ring(delay)} />)}
+    {(reduced ? [0] : [0, themeMotion.searchRings / 3, (themeMotion.searchRings * 2) / 3]).map(delay => <Animated.View key={delay} style={ring(delay)} />)}
     {children}
   </View>;
 }
@@ -839,90 +839,90 @@ export const tabIcon =(name: IconName) => function TabIcon({ color, size: s, foc
 
 // Reanimated CSS transitions: run on the UI thread. Press feedback is the same in both themes; choice tiles take the theme's colours.
 const motion = css.create({
-  pressable: { transform: [{ scale: 1 }], transitionProperty: 'transform', transitionDuration: '120ms', transitionTimingFunction: EASE_OUT },
-  pressed: { transform: [{ scale: 0.97 }] },
+  pressable: { transform: [{ scale: 1 }], transitionProperty: 'transform', transitionDuration: `${themeMotion.press.ms}ms`, transitionTimingFunction: EASE_OUT },
+  pressed: { transform: [{ scale: themeMotion.press.scale }] },
   // Same transform list in both states, so the transition interpolates each part. Press uses these only without reduced motion.
-  tiltable: { transform: [{ perspective: 600 }, { rotateX: '0deg' }, { scale: 1 }], transitionProperty: 'transform', transitionDuration: '140ms', transitionTimingFunction: EASE_OUT },
-  tilted: { transform: [{ perspective: 600 }, { rotateX: '10deg' }, { scale: 0.96 }] },
+  tiltable: { transform: [{ perspective: 600 }, { rotateX: '0deg' }, { scale: 1 }], transitionProperty: 'transform', transitionDuration: `${themeMotion.tilt.ms}ms`, transitionTimingFunction: EASE_OUT },
+  tilted: { transform: [{ perspective: 600 }, { rotateX: `${themeMotion.tilt.deg}deg` }, { scale: 0.96 }] },
 });
 const useChoiceMotion = themedStyles(palette => css.create({
   choice: {
-    minHeight: 48, borderRadius: 12, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, paddingVertical: 6,
+    minHeight: sizes.control, borderRadius: radius.md, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2], paddingVertical: space[2],
     borderWidth: 1.5, borderColor: palette.field,
-    transitionProperty: ['backgroundColor', 'borderColor'], transitionDuration: '160ms', transitionTimingFunction: EASE_OUT,
+    transitionProperty: ['backgroundColor', 'borderColor'], transitionDuration: `${themeMotion.choice}ms`, transitionTimingFunction: EASE_OUT,
   },
   choiceOn: { backgroundColor: palette.forest, borderColor: palette.forest }, // selected is filled: a white tile with a hairline read as unselected
 }));
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  safe: { flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center', backgroundColor: palette.paper },
-  safeWide: { maxWidth: 1120, paddingHorizontal: 8 },
-  content: { paddingHorizontal: size.gutter, paddingTop: 8, paddingBottom: 28 },
-  footer: { paddingHorizontal: size.gutter, paddingTop: 10, paddingBottom: 8, backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.hair },
-  header: { alignItems: 'center', gap: 10, marginBottom: 14, minHeight: size.control },
+  safe: { flex: 1, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper },
+  safeWide: { maxWidth: 1120, paddingHorizontal: space[2] },
+  content: { paddingHorizontal: size.gutter, paddingTop: space[2], paddingBottom: space[8] },
+  footer: { paddingHorizontal: size.gutter, paddingTop: space[3], paddingBottom: space[2], backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.hair },
+  header: { alignItems: 'center', gap: space[3], marginBottom: space[4], minHeight: size.control },
   headerRight: { flexShrink: 1, maxWidth: '55%' },
   // Keep the Android 48dp target while tightening the surrounding chrome.
-  iconButton: { width: size.control, height: size.control, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  iconButtonCompactFace: { width: size.small, height: size.small, borderRadius: size.small / 2, alignItems: 'center', justifyContent: 'center' },
-  card: { backgroundColor: palette.card, borderRadius: size.radius, padding: 14, marginBottom: 12 },
-  button: { minHeight: size.control, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, gap: 8 },
-  buttonSmall: { minHeight: size.control, borderRadius: 20, paddingHorizontal: 10 },
-  buttonLarge: { minHeight: size.large, borderRadius: 28, paddingHorizontal: 18 },
+  iconButton: { width: size.control, height: size.control, borderRadius: radius.xl, alignItems: 'center', justifyContent: 'center' },
+  iconButtonCompactFace: { width: size.small, height: size.small, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  card: { backgroundColor: palette.card, borderRadius: size.radius, padding: space[4], marginBottom: space[3] },
+  button: { minHeight: size.control, borderRadius: radius.xl, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[4], gap: space[2] },
+  buttonSmall: { minHeight: size.control, borderRadius: radius.xl, paddingHorizontal: space[3] },
+  buttonLarge: { minHeight: size.large, borderRadius: radius.pill, paddingHorizontal: space[5] },
   outline: { borderWidth: 1, borderColor: palette.field },
   dangerEdge: { borderWidth: 1, borderColor: palette.error },
   buttonOff: { borderWidth: 1, borderColor: palette.line },
   buttonText: { fontSize: 15, lineHeight: 26, fontFamily: face.semibold },
   buttonTextSmall: { fontSize: 13, lineHeight: 26 }, // size and line together, so large text keeps this ratio too (theme-context)
   buttonTextLarge: { fontSize: 16, lineHeight: 28 },
-  choices: { gap: 8, marginBottom: 6 },
-  tabTrack: { backgroundColor: palette.muted, borderRadius: 14, padding: 4, gap: 4 }, // Choices tabs: the sunken track
-  tab: { borderWidth: 0, backgroundColor: 'transparent', minHeight: 44 },
+  choices: { gap: space[2], marginBottom: space[2] },
+  tabTrack: { backgroundColor: palette.muted, borderRadius: radius.lg, padding: space[1], gap: space[1] }, // Choices tabs: the sunken track
+  tab: { borderWidth: 0, backgroundColor: 'transparent', minHeight: sizes.touchMin },
   tabUnderline: { gap: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
-  underlineChoice: { minHeight: 48, flex: 1, justifyContent: 'center', paddingVertical: 6, paddingHorizontal: 8, borderBottomWidth: 3, borderBottomColor: 'transparent' },
+  underlineChoice: { minHeight: sizes.control, flex: 1, justifyContent: 'center', paddingVertical: space[2], paddingHorizontal: space[2], borderBottomWidth: 3, borderBottomColor: 'transparent' },
   choiceText: { color: palette.ink, fontSize: 14, lineHeight: 24, fontFamily: face.semibold, textAlign: 'center' },
-  stepper: { alignItems: 'center', gap: 4, backgroundColor: palette.muted, borderRadius: 12, padding: 3, alignSelf: 'flex-start' }, // hugs its keys instead of a full-width bar
-  stepperKey: { width: size.control, height: size.control, borderRadius: 12, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  stepper: { alignItems: 'center', gap: space[1], backgroundColor: palette.muted, borderRadius: radius.md, padding: space[1], alignSelf: 'flex-start' }, // hugs its keys instead of a full-width bar
+  stepperKey: { width: size.control, height: size.control, borderRadius: radius.md, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   stepperValue: { minWidth: 28, textAlign: 'center', fontSize: 15, fontFamily: face.semibold, color: palette.ink },
-  chip: { paddingHorizontal: 14, minHeight: size.control, borderRadius: size.control / 2, backgroundColor: palette.card, justifyContent: 'center', borderWidth: 1, borderColor: palette.field },
+  chip: { paddingHorizontal: space[4], minHeight: size.control, borderRadius: radius.pill, backgroundColor: palette.card, justifyContent: 'center', borderWidth: 1, borderColor: palette.field },
   chipOn: { backgroundColor: palette.forest, borderColor: palette.forest },
   chipText: { fontSize: 14, lineHeight: 24, fontFamily: face.semibold, color: palette.ink },
-  field: { marginBottom: 12 },
-  codeCell: { flex: 1, minHeight: 56, maxWidth: 56, borderRadius: 12, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  field: { marginBottom: space[3] },
+  codeCell: { flex: 1, minHeight: sizes.controlLg, maxWidth: sizes.controlLg, borderRadius: radius.md, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   codeCellActive: { borderColor: palette.forest, borderWidth: 2 },
   codeDigit: { fontSize: 24, fontFamily: headingFont.bold, color: palette.ink, fontVariant: ['tabular-nums'] },
   codeInput: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0.02, color: 'transparent' },
-  inputWrap: { alignItems: 'center', gap: 8, borderWidth: 1, borderColor: palette.field, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 1, backgroundColor: palette.card },
-  inputFocused: { borderColor: palette.forest, borderWidth: 2, paddingHorizontal: 11, paddingVertical: 0 }, // 2px focus ring; the padding keeps the text and the height still
+  inputWrap: { alignItems: 'center', gap: space[2], borderWidth: 1, borderColor: palette.field, borderRadius: radius.md, paddingHorizontal: space[3], paddingVertical: 1, backgroundColor: palette.card },
+  inputFocused: { borderColor: palette.forest, borderWidth: 2, paddingHorizontal: space[3] - 1, paddingVertical: 0 }, // 2px focus ring; the padding keeps the text and the height still
   inputError: { borderColor: palette.error, backgroundColor: palette.errorPale },
   inputDisabled: { borderColor: palette.dash, backgroundColor: palette.muted }, // a locked field must not look typeable (A53 walk, 18 Nov)
   fieldError: { flex: 1, color: palette.error, fontSize: 13, lineHeight: 23, fontFamily: face.semibold },
-  input: { fontFamily: face.regular, flex: 1, minHeight: size.control, paddingVertical: 10, color: palette.ink, fontSize: 16 },
-  error: { color: palette.error, backgroundColor: palette.errorPale, padding: 10, borderRadius: 12, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, marginBottom: 10, overflow: 'hidden', textAlign: 'center' },
-  badge: { alignItems: 'center', gap: 5, paddingVertical: 1, paddingHorizontal: 8, borderRadius: 99, alignSelf: 'flex-start', maxWidth: '100%' },
+  input: { fontFamily: face.regular, flex: 1, minHeight: size.control, paddingVertical: space[3], color: palette.ink, fontSize: 16 },
+  error: { color: palette.error, backgroundColor: palette.errorPale, padding: space[3], borderRadius: radius.md, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, marginBottom: space[3], overflow: 'hidden', textAlign: 'center' },
+  badge: { alignItems: 'center', gap: space[1], paddingVertical: 1, paddingHorizontal: space[2], borderRadius: radius.pill, alignSelf: 'flex-start', maxWidth: '100%' },
   badgeQuiet: { paddingHorizontal: 0 },
   badgeText: { fontSize: 12, lineHeight: 21, fontFamily: face.semibold, flexShrink: 1 }, // a long English status wraps inside its card instead of running past it
-  group: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden', marginBottom: 12 },
-  bareGroup: { borderTopWidth: 1, borderTopColor: palette.hair, marginBottom: 20 },
+  group: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden', marginBottom: space[3] },
+  bareGroup: { borderTopWidth: 1, borderTopColor: palette.hair, marginBottom: space[5] },
   groupDivider: { borderTopWidth: 1, borderTopColor: palette.hair },
-  listRow: { alignItems: 'center', gap: 12, minHeight: size.row, paddingHorizontal: 14, paddingVertical: 6 },
-  listIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  listRow: { alignItems: 'center', gap: space[3], minHeight: size.row, paddingHorizontal: space[4], paddingVertical: space[2] },
+  listIcon: { width: space[8], height: space[8], borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   listCopy: { flex: 1, minWidth: 0 },
   listLabel: { fontSize: 15, lineHeight: 26, fontFamily: face.medium, color: palette.ink },
   listValue: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary },
-  empty: { alignItems: 'center', gap: 8, paddingVertical: 32, paddingHorizontal: 10 },
-  emptyIcon: { width: 56, height: 56, borderRadius: 18, backgroundColor: palette.olivePale, justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
-  rail: { width: 248 /* admin-rail token (theme.ts sizes.adminRail) */, backgroundColor: palette.card, paddingHorizontal: 12, paddingVertical: 16 },
-  railBrand: { alignItems: 'center', gap: 10, paddingHorizontal: 8, paddingBottom: 18 },
+  empty: { alignItems: 'center', gap: space[2], paddingVertical: space[8], paddingHorizontal: space[3] },
+  emptyIcon: { width: sizes.controlLg, height: sizes.controlLg, borderRadius: radius.lg, backgroundColor: palette.olivePale, justifyContent: 'center', alignItems: 'center', marginBottom: space[1] },
+  rail: { width: sizes.adminRail, backgroundColor: palette.card, paddingHorizontal: space[3], paddingVertical: space[4] },
+  railBrand: { alignItems: 'center', gap: space[3], paddingHorizontal: space[2], paddingBottom: space[5] },
   railTitle: { fontSize: 16, lineHeight: 28, fontFamily: face.semibold, color: palette.ink, flexShrink: 1 },
-  railItem: { alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 10, borderRadius: 10 },
+  railItem: { alignItems: 'center', gap: space[3], minHeight: sizes.touchMin, paddingHorizontal: space[3], borderRadius: radius.sm },
   railText: { flex: 1, fontSize: 14, lineHeight: 24, fontFamily: face.medium },
-  railCount: { minWidth: 22, minHeight: 22, borderRadius: 11, backgroundColor: palette.ink, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  railCount: { minWidth: 22, minHeight: 22, borderRadius: radius.pill, backgroundColor: palette.ink, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2] },
   railCountText: { color: palette.onFill, fontSize: 12, fontFamily: face.semibold },
   bar: { backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.hair, width: '100%' },
-  barRow: { maxWidth: 640, width: '100%', alignSelf: 'center', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 4 },
-  barItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 50, gap: 3 },
-  barPill: { width: 54, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent' },
+  barRow: { maxWidth: sizes.contentMax, width: '100%', alignSelf: 'center', paddingHorizontal: space[2], paddingTop: space[2], paddingBottom: space[1] },
+  barItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 50, gap: space[1] },
+  barPill: { width: 54, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent' },
   barText: { fontSize: 12, lineHeight: 22, fontFamily: face.medium, textAlign: 'center' },
-  barBadge: { position: 'absolute', top: -3, minWidth: 16, minHeight: 16, borderRadius: 8, backgroundColor: palette.warn, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  barBadge: { position: 'absolute', top: -3, minWidth: space[4], minHeight: space[4], borderRadius: radius.sm, backgroundColor: palette.warn, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[1] },
   barBadgeText: { color: palette.onFill, fontSize: 12, fontFamily: face.semibold }, // 5.7:1 on clayInk; clay itself is too light for text
 }));

@@ -65,7 +65,7 @@ same(pal.warn, stateLook.day.attention.fg, 'attention'); same(pal.warnPale, stat
 same(pal.error, stateLook.day.problem.bg, 'problem'); same(pal.muted, stateLook.day.done.bg, 'done');
 same(pal.field, stateLook.day.wait.edge, 'wait edge'); same(pal.field, colors.day.lineStrong, 'control edge');
 same(pal.forest, colors.day.forest, 'forest'); same(pal.lime, colors.day.lime, 'lime'); same(pal.clay, colors.day.clay, 'clay');
-assert.match(ui, new RegExp(`rail: \\{ width: ${sizes.adminRail} `), 'the admin rail width is the admin-rail token');
+assert.match(ui, /rail: \{ width: sizes\.adminRail\b/, 'the admin rail width is the admin-rail token');
 same(pal.paper, colors.day.ground, 'ground'); same(pal.ink, colors.day.ink, 'ink'); same(pal.secondary, colors.day.inkSecondary, 'ink secondary');
 // Night keeps every key, and its roles are the Night tokens: the action is lime with forest on it, the lines are the Night lines
 assert.deepEqual(Object.keys(palettes.night), Object.keys(palettes.day));

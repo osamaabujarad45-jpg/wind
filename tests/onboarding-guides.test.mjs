@@ -9,7 +9,7 @@ import ts from 'typescript';
 import { copy } from '../src/copy.ts';
 import { aloud } from '../src/model.ts';
 import { isExplanation } from '../scripts/design-check.mjs';
-import { colors, lines, palettes, sheetDepth, shadows } from '../src/theme.ts';
+import { colors, layers, lines, palettes, sheetDepth, shadows } from '../src/theme.ts';
 import { themeContextMock, themeKit } from './theme-mock.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -390,12 +390,13 @@ test('the routes: Welcome finishes onboarding, /tour goes back, and Help links t
   assert.match(book, /<PinDragCoach moving=\{pinMoving\} \/>/);
   const driver = read('../src/app/driver/index.tsx');
   assert.match(driver, /\{profile\?\.captainOnline && !assigned && <CaptainOnlineGuide \/>\}/);
-  // MapSheet scrim (zIndex: 1) stays behind floating top bars (zIndex: 2) and below the sheet container (zIndex: 3).
+  // MapSheet scrim (layers.mapOverlay = 1) stays behind floating top bars (layers.topBar = 4) and below the sheet container (layers.sheet = 5).
+  assert.ok(layers.mapOverlay < layers.topBar && layers.topBar < layers.sheet, 'layers stacking order preserves scrim < topBar < sheet');
   const sheetSrc = read('../src/map-sheet.tsx');
-  assert.match(sheetSrc, /testID="map-sheet-dim"[\s\S]*?zIndex:\s*1/);
-  assert.match(sheetSrc, /<KeyboardAvoidingView pointerEvents="box-none" style=\{\[StyleSheet\.absoluteFill,\s*\{\s*zIndex:\s*3\s*\}\]/);
+  assert.match(sheetSrc, /testID="map-sheet-dim"[\s\S]*?zIndex:\s*layers\.mapOverlay\b/);
+  assert.match(sheetSrc, /<KeyboardAvoidingView pointerEvents="box-none" style=\{\[StyleSheet\.absoluteFill,\s*\{\s*zIndex:\s*layers\.sheet\s*\}\]/);
   for (const rel of ['../src/app/(customer)/index.tsx', '../src/app/book.tsx', '../src/app/driver/index.tsx', '../src/app/order/[id].tsx']) {
-    assert.match(read(rel), /(?:top|topBar):\s*\{[^}]*zIndex:\s*2/, `${rel} top bar floats above MapSheet scrim`);
+    assert.match(read(rel), /(?:top|topBar):\s*\{[^}]*zIndex:\s*layers\.topBar\b/, `${rel} top bar floats above MapSheet scrim`);
   }
   const coachSrc = read('../src/guide-coach.tsx');
   assert.doesNotMatch(coachSrc, /numberOfLines=\{2\}/, 'PinDragCoach does not clip at 320px/1.3x');
