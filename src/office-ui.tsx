@@ -57,8 +57,11 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
         const holdSpan = Math.max(1, office.until - office.receivedAt);
         const holdLeft = Math.max(0, Math.min(1, (office.until - now) / holdSpan));
         const overdue = now >= office.until;
+        // The big figure is time left (hours, or minutes in the last hour), never a bare percentage.
+        const msLeft = Math.max(0, office.until - now);
+        const left = overdue ? time(office.until) : msLeft >= 3_600_000 ? fill(c.agoHours, { n: Math.floor(msLeft / 3_600_000) }) : fill(c.agoMinutes, { n: Math.max(1, Math.ceil(msLeft / 60_000)) });
         return <View style={{ gap: space[2] }}>
-          <Countdown label={overdue ? c.officeOverdue : fill(c.officeUntil, { t: time(office.until) })} left={`${Math.round(holdLeft * 100)}%`} total={holdLeft}
+          <Countdown label={overdue ? c.officeOverdue : fill(c.officeUntil, { t: time(office.until) })} left={left} total={holdLeft}
             outcome={fill(c.officeKept, { from: time(office.receivedAt), t: time(office.until) })} tone={overdue ? 'problem' : 'attention'} />
           {office.perishable && <Note icon="snow-outline" tone="attention">{c.officePerishableKept}</Note>}
           {data.canManage !== false && <>
