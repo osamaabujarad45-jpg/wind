@@ -177,12 +177,12 @@ export function Countdown({ label, left, total, outcome, tone = 'attention' }: {
 }
 
 /** The blocker and its fix, in one line ("Location is off · Turn on"). Never a paragraph. */
-export function Banner({ icon, text, action, onAction, tone = 'attention' }: { icon: IconName; text: string; action?: string; onAction?: () => void; tone?: 'attention' | 'neutral' | 'problem' }) {
+export function Banner({ icon, text, action, onAction, tone = 'attention', role }: { icon: IconName; text: string; action?: string; onAction?: () => void; tone?: 'attention' | 'neutral' | 'problem'; role?: 'alert' }) {
   const { palette, stateLook } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
   const look = tone === 'attention' ? { bg: stateLook.attention.bg, fg: stateLook.attention.fg } : tone === 'problem' ? { bg: stateLook.problem.bg, fg: stateLook.problem.fg } : { bg: palette.muted, fg: palette.ink };
-  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: row }]} accessibilityLiveRegion="polite">
+  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: row }]} accessibilityRole={role} accessibilityLiveRegion="polite">
     <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
     <Txt variant="label" style={{ flex: 1, color: look.fg }}>{text}</Txt>
     {action && onAction && <Press onPress={onAction} accessibilityLabel={action} style={styles.bannerAction}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}

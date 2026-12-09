@@ -205,8 +205,10 @@ assert.match(ui, /\{!!error && <ErrorText>\{err\(error\)\}<\/ErrorText>\}<Button
 assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.reload\} error=\{list\.error\} \/>/, 'the support list pairs its error with Retry');
 // 18. Pulling to refresh the captain's earnings reloads the cash settlement too; reaching the cash limit is announced.
 const earnings = read('../src/app/driver/earnings.tsx');
+const kit = read('../src/wind-kit.tsx');
 assert.match(earnings, /onRefresh=\{\(\) => Promise\.all\(\[reload\(\), cash\.reload\(\)\]\)\}/, 'refresh reloads earnings and cash');
-assert.match(earnings, /styles\.capAlert\} accessibilityRole="alert" accessibilityLiveRegion="polite"/, 'the cash-limit alert is live');
+assert.match(earnings, /<Banner icon="alert-circle-outline" tone="problem" role="alert" text=\{c\.cashCapReached\} \/>/, 'the cash-limit alert uses Wind 4 Banner with alert role');
+assert.match(kit, /accessibilityRole=\{role\} accessibilityLiveRegion="polite"/, 'Banner forwards optional alert role and keeps polite live region');
 // 19. The kit's sizes come from the theme scale, not numbers of its own (A17).
 assert.match(ui, /export const size = \{ control: sizes\.control, large: sizes\.controlLg, small: sizes\.controlSm, row: sizes\.row, radius: radius\.lg, gutter: space\[4\] \};/, 'ui.tsx size reads theme.ts');
 // 20. A failed location send is not "starting" (K18): the diagnostics carry the receipt's failure and the captain's status says so.

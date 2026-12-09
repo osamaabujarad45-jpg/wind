@@ -256,7 +256,7 @@ assert.ok(routeNativeSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)')
 assert.ok(mapSheetSource.includes('!focused || !open || !expandable') && mapSheetSource.includes("BackHandler.addEventListener('hardwareBackPress'"), 'MapSheet collapses on Android hardware Back only while focused');
 assert.ok(shopSource.includes('disabled={!merchantOpen || !available}') && shopSource.includes('canIncrease={merchantOpen && available}') && shopSource.includes('c.shopNowUnavailable'), 'shop items respect item.available on Add and QtyControl increases while allowing decrease/removal');
 assert.ok(supportSource.includes("for (const m of fresh) announce(`${c.supportFromWind}: ${m.body}`, { once: `support:${m.id}` });") && !supportSource.includes('borderRadius: 14'), 'support queues every incoming staff reply in order and uses token radius');
-assert.ok(bookSource.includes('locate: { position: \'absolute\', gap: 8 }'), 'book map locate cluster keeps 8px target spacing');
+assert.ok(bookSource.includes("locate: { position: 'absolute', gap: space[2] }"), 'book map locate cluster keeps 8px target spacing');
 assert.ok(pinSheetSource.includes("<IconButton compact icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet uses compact locate IconButton to match book pin mode');
 const countdownSection = kitSource.slice(kitSource.indexOf('export function Countdown'), kitSource.indexOf('export function Banner'));
 assert.ok(kitSource.includes('{isolate(name)}') && !countdownSection.includes('accessibilityLiveRegion'), 'PersonRow isolates names and Countdown omits ticking live-region spam');
@@ -450,5 +450,40 @@ assert.ok(
   driverIndexSource.includes('<MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>'),
   'driver/index.tsx adopts MapControls for floating map-corner controls clear of MapSheet peek and side sheet',
 );
+
+// R2.4c: Wind 4 kit adoption & token sweep across wind-kit Banner, driver/earnings, office-ui, and book.tsx.
+const officeUiSource = fs.readFileSync(path.join(srcDir, 'office-ui.tsx'), 'utf8');
+assert.ok(
+  kitSource.includes("role?: 'alert'") &&
+  kitSource.includes('accessibilityRole={role} accessibilityLiveRegion="polite"'),
+  'Banner accepts optional role="alert" while keeping polite live region',
+);
+assert.ok(
+  earningsSource.includes('<Banner icon="alert-circle-outline" tone="problem" role="alert" text={c.cashCapReached} />') &&
+  earningsSource.includes('<SkeletonList rows={3} />') &&
+  earningsSource.includes('radius.pill') &&
+  earningsSource.includes('sizes.touchMin') &&
+  earningsSource.includes('sizes.control') &&
+  earningsSource.includes('space[4]'),
+  'driver/earnings.tsx adopts Banner alert, SkeletonList for cash settlement, and radius/sizes/space tokens',
+);
+assert.ok(
+  officeUiSource.includes('<Countdown') &&
+  officeUiSource.includes('tone={overdue ? \'problem\' : \'attention\'}') &&
+  officeUiSource.includes('<Note icon="snow-outline" tone="attention">{c.officePerishableKept}</Note>') &&
+  officeUiSource.includes('<SkeletonList rows={2} />') &&
+  officeUiSource.includes('space[2]') &&
+  officeUiSource.includes('space[4]') &&
+  officeUiSource.includes('sizes.touchMin'),
+  'office-ui.tsx adopts Countdown, Note, SkeletonList, and space/sizes tokens',
+);
+assert.ok(
+  bookSource.includes('<Skeleton width="62%"') &&
+  bookSource.includes('radius.xl') &&
+  bookSource.includes('sizes.control') &&
+  !bookSource.includes('styles.skeleton'),
+  'book.tsx adopts kit Skeleton on pin step and tokenizes useStyles',
+);
+assert.doesNotMatch(bookSource, /borderRadius:\s*(?:18|22)\b|padding:\s*14\b/, 'book.tsx avoids off-scale 18/22 radius and 14 padding drift');
 
 console.log('design rtl and motion ok');
