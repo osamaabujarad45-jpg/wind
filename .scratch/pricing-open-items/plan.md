@@ -11,7 +11,7 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 1. **Offer consent bound to a revision.** A customer accepts one exact offer write, not just an amount. A retry after a lost response returns the winning result.
 2. **Server quotes on SQLite.** Production runs SQLite (D-11). There, `quotesAvailable()` returns `false`, so live bookings never use the immutable quote path. The same-town/inter-town category check at create does not run in production.
 3. **Area classification.** Today `isLocalParcel` (a city ID plus a 20 km `servedCity` radius) decides the ₪10/₪20 tier. Replace it with a versioned classifier that can grow into reviewed areas and lanes.
-4. **The ₪70 Israel-side tier.** This stays owner-gated (red line definition, directional lanes, carrier). It is ticketed as blocked so it does not get lost.
+4. **The ₪70 Israel-side tier.** Its scope is decided: delivery to towns inside Israel, Arab and Israeli (11 Dec). It stays owner-gated on East Jerusalem, directions and carrier. It is ticketed as blocked so it does not get lost.
 
 ## What the code says today (checked 11 Dec)
 
@@ -46,7 +46,7 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 06 SQLite crossings ───┘                │
                                         ▼
 09 classifier v1 ──► 10 corpus ──► 11 quote/create use classifier
-12 first lanes sign-off (owner/ops) ──► 13 ₪70 tier (owner)
+12 Tulkarm zone dataset (approved 11 Dec) ──► 13 ₪70 tier (owner)
 ```
 
 ## Task list
@@ -83,7 +83,7 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 - [ ] `npm run screens` and the design checks are unchanged (this is server only, so the copy budget does not move)
 
 ### Phase D: owner-gated
-- [ ] 12 · First pricing lanes signed off (needs-info: operations or owner)
+- [ ] 12 · First pricing lanes: build the Tulkarm zone dataset (ready-for-agent; owner approved the zone 11 Dec)
 - [ ] 13 · ₪70 Israel-side tier (needs-info; blocked by 11 and 12)
 
 ## Parallelization
