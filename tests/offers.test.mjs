@@ -146,7 +146,7 @@ try {
   const oldOffer = (await call(`/orders/${order.id}`, { token: customer.token })).offers.find(o => o.driverId === omar.user.id);
   const stalePriceAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedPrice: rec.price + 1 }, expect: 409 });
   assert.equal(stalePriceAccept.error, 'offer_changed', 'accept refuses when offer changed from expectedPrice');
-  for (const expectedRevision of ['not-a-uuid', 42, randomUUID().toUpperCase()]) {
+  for (const expectedRevision of ['not-a-uuid', 42, 'ABCDEF01-2345-4678-9ABC-DEF012345678']) {
     const malformed = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedRevision, expectedPrice: offerPrice }, expect: 400 });
     assert.equal(malformed.error, 'invalid_input', `a malformed revision (${expectedRevision}) is refused as input`);
   }
@@ -203,6 +203,7 @@ try {
   assert.ok(cheapest - 1 < Math.min(50, nearRec.price - 1), 'the test needs an offer below the promo');
   await call(`/jobs/${promo.id}/offer`, { token: sami.token, body: { price: cheapest } });
   const samiOffer = (await call(`/orders/${promo.id}`, { token: customer.token })).offers.find(o => o.driverId === sami.user.id);
+  assert.ok(samiOffer, 'the promo order lists the offer');
   assert.match(samiOffer.revision, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'the accept below really carries a revision');
   promo = await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, { token: customer.token,
     body: { expectedPrice: cheapest, expectedRevision: samiOffer.revision } }); // the matching revision accepts
