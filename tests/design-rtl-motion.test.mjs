@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { radius, space } from '../src/theme.ts';
+import { radius, sizes, space } from '../src/theme.ts';
 
 const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
 const files = [];
@@ -460,30 +460,48 @@ assert.ok(
 );
 assert.ok(
   earningsSource.includes('<Banner icon="alert-circle-outline" tone="problem" role="alert" text={c.cashCapReached} />') &&
-  earningsSource.includes('<SkeletonList rows={3} />') &&
-  earningsSource.includes('radius.pill') &&
-  earningsSource.includes('sizes.touchMin') &&
-  earningsSource.includes('sizes.control') &&
-  earningsSource.includes('space[4]'),
-  'driver/earnings.tsx adopts Banner alert, SkeletonList for cash settlement, and radius/sizes/space tokens',
+  earningsSource.includes('cash.error ? <><ErrorText>{err(cash.error)}</ErrorText><Loading failed onRetry={cash.reload} /></> : <SkeletonList rows={3} />'),
+  'driver/earnings.tsx: Banner alert at the cash limit; SkeletonList only while loading, error + Retry on failure',
 );
+assert.match(earningsSource, /periodBar: \{ backgroundColor: palette\.muted, borderRadius: radius\.pill, padding: space\[1\], marginBottom: space\[3\] \}/, 'earnings period bar on tokens');
+assert.match(earningsSource, /periodTab: \{ flex: 1, minHeight: sizes\.touchMin, borderRadius: radius\.pill/, 'earnings period tab keeps the 44 touch floor via sizes.touchMin');
+assert.match(earningsSource, /capAlert: \{ marginVertical: space\[2\] \}/, 'cash-limit alert spacing on tokens (the Banner draws the surface)');
 assert.ok(
   officeUiSource.includes('<Countdown') &&
-  officeUiSource.includes('tone={overdue ? \'problem\' : \'attention\'}') &&
+  officeUiSource.includes('outcome={c.officeHoldOutcome}') &&
+  officeUiSource.includes("tone={overdue ? 'problem' : 'attention'}") &&
   officeUiSource.includes('<Note icon="snow-outline" tone="attention">{c.officePerishableKept}</Note>') &&
-  officeUiSource.includes('<SkeletonList rows={2} />') &&
-  officeUiSource.includes('space[2]') &&
-  officeUiSource.includes('space[4]') &&
-  officeUiSource.includes('sizes.touchMin'),
-  'office-ui.tsx adopts Countdown, Note, SkeletonList, and space/sizes tokens',
+  officeUiSource.includes('<Card><SkeletonList rows={2} /></Card>') &&
+  officeUiSource.includes('useState(serverNow)') && officeUiSource.includes('setNow(serverNow())') &&
+  !/Date\.now/.test(officeUiSource),
+  'office-ui.tsx: Countdown with a real outcome on the server clock, Note for perishables, SkeletonList inside the Card it resolves to',
 );
+assert.match(officeUiSource, /<View style=\{\{ marginTop: space\[4\] \}\}>/, 'office shelf spacing on tokens');
+assert.match(officeUiSource, /<Row gap=\{space\[3\]\} style=\{\{ minHeight: sizes\.touchMin/, 'office shelf rows keep the 44 touch floor');
 assert.ok(
-  bookSource.includes('<Skeleton width="62%"') &&
-  bookSource.includes('radius.xl') &&
-  bookSource.includes('sizes.control') &&
+  bookSource.includes('<Skeleton width="62%" height={16}') &&
+  bookSource.includes('<Skeleton width="38%" height={11}') &&
   !bookSource.includes('styles.skeleton'),
-  'book.tsx adopts kit Skeleton on pin step and tokenizes useStyles',
+  'book.tsx: both pin-step address lines use the kit Skeleton',
 );
+assert.match(bookSource, /pinTopCard: \{ flex: 1, alignItems: 'center', gap: space\[2\], backgroundColor: palette\.card, borderRadius: radius\.xl/, 'pin top card radius on tokens');
+assert.match(bookSource, /pinUnavailableCard: \{ gap: space\[3\], padding: space\[4\], borderRadius: radius\.lg/, 'pin unavailable card on tokens');
+assert.ok(bookSource.includes('rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat'), 'pin locate stack sits on the same 12 edge as the pin notice');
 assert.doesNotMatch(bookSource, /borderRadius:\s*(?:18|22)\b|padding:\s*14\b/, 'book.tsx avoids off-scale 18/22 radius and 14 padding drift');
+assert.ok(sizes.control >= 48 && sizes.touchMin >= 44, 'the token touch floors stay at 48 / 44');
+
+// The office hold clock (src/office-clock.ts): minutes up to 59, then hours rounded up; overdue has no figure; no NaN.
+const { holdClock } = await import('../src/office-clock.ts');
+const H = 3_600_000, M = 60_000;
+assert.deepEqual(holdClock(0, 24 * H, 25 * H), { overdue: true, total: 0, left: null }, 'past the deadline: overdue, empty meter');
+assert.deepEqual(holdClock(0, 24 * H, 24 * H), { overdue: true, total: 0, left: null }, 'exactly at the deadline counts as over');
+assert.deepEqual(holdClock(0, 24 * H, 24 * H - 59 * M).left, { unit: 'min', n: 59 }, '59 minutes left shows minutes');
+assert.deepEqual(holdClock(0, 24 * H, 24 * H - 59 * M - 1000).left, { unit: 'h', n: 1 }, '59 min 1 s left shows 1 h, never "60 min"');
+assert.deepEqual(holdClock(0, 24 * H, 24 * H - 1000).left, { unit: 'min', n: 1 }, 'seconds left still shows 1 min');
+assert.deepEqual(holdClock(0, 24 * H, 24 * H - H).left, { unit: 'h', n: 1 }, 'exactly 1 h left');
+assert.deepEqual(holdClock(0, 24 * H, 22 * H + M).left, { unit: 'h', n: 2 }, '1 h 59 min left rounds up to 2 h');
+assert.equal(holdClock(0, 24 * H, 6 * H).total, 0.75, 'the meter is the share of the hold still to run');
+const zero = holdClock(5 * H, 5 * H, 4 * H);
+assert.ok(zero.total === 1 && zero.left?.unit === 'h' && Number.isFinite(zero.left.n), 'receivedAt == until: no division by zero, no NaN');
 
 console.log('design rtl and motion ok');

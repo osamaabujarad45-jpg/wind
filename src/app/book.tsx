@@ -868,7 +868,7 @@ function BookForm() {
         </View>
       </SafeAreaView>
       <View pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-        style={[styles.locate, rtl ? { left: 10 } : { right: 10 }, { bottom: pinFloat + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
+        style={[styles.locate, rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
         {/* The mapped place's phone and site live in the end-corner stack so the address keeps full width even at 320dp. */}
         {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
         {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}

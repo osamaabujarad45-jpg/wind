@@ -4,6 +4,8 @@ import { View } from 'react-native';
 import { router } from 'expo-router';
 import { AdminActions, AdminLine, AdminStatus } from './admin-layout';
 import { api, useApi } from './api';
+import { serverNow } from './api-clock';
+import { holdClock } from './office-clock';
 import { useOnce } from './use-once';
 import { listSep, ltr, orderCode } from './model';
 import { useFormat } from './parts';
@@ -11,10 +13,10 @@ import { sizes, space } from './theme';
 import { Button, Card, Check, confirm, ErrorText, Field, fill, Loading, Press, Row, Section, Txt, useCopy } from './ui';
 import { Countdown, Note, SkeletonList } from './wind-kit';
 
-/** Minute clock for hold deadlines: read in an effect, never during render. */
+/** Minute clock for hold deadlines, on the server's clock (a skewed phone must not show the hold ended): read in an effect, never during render. */
 function useMinute() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(t); }, []);
+  const [now, setNow] = useState(serverNow);
+  useEffect(() => { const t = setInterval(() => setNow(serverNow()), 60_000); return () => clearInterval(t); }, []);
   return now;
 }
 
@@ -32,7 +34,7 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
   const [busy, setBusy] = useState('');
   const [failure, setFailure] = useState('');
   const now = useMinute();
-  if (!data) return error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={2} />;
+  if (!data) return error ? <Loading failed onRetry={reload} error={error} /> : <Card><SkeletonList rows={2} /></Card>;
   const office = data.office;
   if (!office && (data.canReceive === false || data.canManage === false)) return null;
   const act = (action: 'received' | 'collected' | 'donated' | 'destroyed') => once(async () => {
@@ -54,15 +56,13 @@ export function OfficePanel({ orderId, shop }: { orderId: number; shop: boolean 
         reason={c.officeNoteNeeded} onPress={() => act('received')} />
     </View> : office.closed ? <Txt>{fill(shop && office.closed.action === 'collected' ? c.officeShopCollectedAt : c[`officeClosed_${office.closed.action}`], { t: time(office.closed.at) })}</Txt>
       : (() => {
-        const holdSpan = Math.max(1, office.until - office.receivedAt);
-        const holdLeft = Math.max(0, Math.min(1, (office.until - now) / holdSpan));
-        const overdue = now >= office.until;
-        // The big figure is time left (hours, or minutes in the last hour), never a bare percentage.
-        const msLeft = Math.max(0, office.until - now);
-        const left = overdue ? time(office.until) : msLeft >= 3_600_000 ? fill(c.agoHours, { n: Math.floor(msLeft / 3_600_000) }) : fill(c.agoMinutes, { n: Math.max(1, Math.ceil(msLeft / 60_000)) });
+        // The big figure is time left (minutes, then hours), never a bare percentage; once over, the deadline itself.
+        const hold = holdClock(office.receivedAt, office.until, now);
+        const overdue = hold.overdue;
+        const left = !hold.left ? time(office.until) : fill(hold.left.unit === 'h' ? c.agoHours : c.agoMinutes, { n: hold.left.n });
         return <View style={{ gap: space[2] }}>
-          <Countdown label={overdue ? c.officeOverdue : fill(c.officeUntil, { t: time(office.until) })} left={left} total={holdLeft}
-            outcome={fill(c.officeKept, { from: time(office.receivedAt), t: time(office.until) })} tone={overdue ? 'problem' : 'attention'} />
+          <Countdown label={overdue ? c.officeOverdue : fill(c.officeUntil, { t: time(office.until) })} left={left} total={hold.total}
+            outcome={c.officeHoldOutcome} tone={overdue ? 'problem' : 'attention'} />
           {office.perishable && <Note icon="snow-outline" tone="attention">{c.officePerishableKept}</Note>}
           {data.canManage !== false && <>
             <Field label={c.officeNote} value={note} onChangeText={setNote} maxLength={300} disabled={!!busy} />

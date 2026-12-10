@@ -5,6 +5,7 @@
 // and long-text wrapping on Jobs and Earnings.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { sizes } from '../src/theme.ts';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -193,4 +194,5 @@ test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in J
     'Earnings LedgerLine wraps cleanly at large text without clipping amounts');
   assert.match(earnings, /choice: \{ minHeight: sizes\.control/,
     'Earnings handover radio choices meet the 48dp touch floor');
+  assert.ok(sizes.control >= 48, 'sizes.control is still at least 48dp');
 });
