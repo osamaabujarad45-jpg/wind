@@ -122,7 +122,7 @@ export default function Earnings() {
         {remaining !== undefined && (remaining > 0
           ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{meter && <CapMeter meter={meter} />}
             <Txt variant="caption" style={styles.note}>{c.cashCapRule}</Txt></>
-          : <View style={styles.capAlert}><Banner icon="alert-circle-outline" tone="problem" role="alert" text={c.cashCapReached} /></View>)}
+          : <View style={styles.capAlert}><Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} /></View>)}
         {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
         {pending.length > 1 || (!handover && pending.length > 0) ? <View accessibilityRole="radiogroup" accessibilityLabel={c.cashAwaitingYou}>
