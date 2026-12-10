@@ -93,7 +93,7 @@ try {
   let mine = await call(`/jobs/${order.id}/offer`, { token: sami.token, body: { price: rec.price + 5 } });
   assert.deepEqual(mine.myOffer.price, rec.price + 5);
   const firstRevision = (await call(`/orders/${order.id}`, { token: customer.token })).offers.find(o => o.driverId === sami.user.id).revision;
-  assert.match(firstRevision, /^[0-9a-f-]{36}$/);
+  assert.match(firstRevision, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   mine = await call(`/jobs/${order.id}/offer`, { token: sami.token, body: { price: rec.price + 3 } }); // replaces, not adds
   await call(`/jobs/${order.id}/offer`, { token: rami.token, body: { price: rec.price - 2 } });
   assert.equal((await call('/jobs', { token: rami.token })).find(j => j.id === order.id).myOffer.price, rec.price - 2);

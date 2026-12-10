@@ -192,11 +192,13 @@ CREATE INDEX IF NOT EXISTS destination_changes_order ON destination_changes(orde
 CREATE TRIGGER IF NOT EXISTS cash_entries_no_delete BEFORE DELETE ON cash_entries
   BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END;
 `);
-// Offer revisions are opaque consent tokens. Existing rows are backfilled once, while
-// the offer route generates a fresh token for every insert and update.
-if (!(db.prepare('PRAGMA table_info(order_offers)').all() as Row[]).some(r => r.name === 'revision')) {
+// Offer revisions are opaque consent tokens; the offer route generates a fresh one for every insert and update.
+// SQLite cannot give an added column a UUID default, so every start fills any row without one: rows from before
+// this column, and rows an older build wrote after a rollback. Only live offers sit in this table, so it is cheap.
+if (!(db.prepare('PRAGMA table_info(order_offers)').all() as Row[]).some(r => r.name === 'revision'))
   db.exec('ALTER TABLE order_offers ADD COLUMN revision TEXT');
-  const updateRevision = db.prepare('UPDATE order_offers SET revision = ? WHERE order_id = ? AND driver_id = ?');
+{
+  const updateRevision = db.prepare('UPDATE order_offers SET revision = ? WHERE order_id = ? AND driver_id = ? AND revision IS NULL');
   for (const row of db.prepare('SELECT order_id, driver_id FROM order_offers WHERE revision IS NULL').all() as Row[])
     updateRevision.run(randomUUID(), row.order_id, row.driver_id);
 }

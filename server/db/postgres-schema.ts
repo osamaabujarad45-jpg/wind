@@ -237,6 +237,8 @@ export async function initializePostgres(database: Persistence, schema: string) 
       await database.run(readFileSync(new URL('./postgres-offer-revision.sql', import.meta.url), 'utf8'));
       await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(54,?)', Date.now());
     }
+    // Any row an import or an older build left without a revision gets one (cheap: only live offers are stored).
+    await database.run('UPDATE order_offers SET revision = gen_random_uuid()::text WHERE revision IS NULL');
   });
 }
 
