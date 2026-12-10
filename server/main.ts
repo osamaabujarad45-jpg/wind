@@ -5659,12 +5659,13 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         if (legacyWork) await eligibility.guard(user!.id, Number(driverWork[1]), driverWork[2] as 'accept'|'offer', body.capacityProtocol, body.price, body.expectedRequirementsRevision);
       } else if (req.method === 'POST' && customerOffer) {
         need(user!, 'customer'); needActive(user!);
+        // Malformed consent is refused before any read or lock, as in the handler.
+        if (body?.expectedPrice !== undefined && !Number.isInteger(body.expectedPrice)) fail(400, 'invalid_input');
+        if (badOfferRevision(body?.expectedRevision)) fail(400, 'invalid_input');
         const order = await one('SELECT id,service FROM orders WHERE id=? AND customer_id=?', Number(customerOffer[1]), user!.id) ?? fail(404, 'not_found');
         if (!enabledServices.includes(order.service)) fail(409, 'service_unavailable');
         await guardRideAssignment(Number(order.id)); // same lock order and refuse-before-write as a driver accept
         const offer = await one('SELECT price, revision FROM order_offers WHERE order_id=? AND driver_id=?', Number(customerOffer[1]), Number(customerOffer[2]));
-        if (body?.expectedPrice !== undefined && !Number.isInteger(body.expectedPrice)) fail(400, 'invalid_input');
-        if (badOfferRevision(body?.expectedRevision)) fail(400, 'invalid_input');
         if (offer && body?.expectedPrice !== undefined && Number(offer.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
         if (offer && staleOfferRevision(offer.revision, body?.expectedRevision)) fail(409, 'offer_changed');
         if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2])), 'offer_expired');

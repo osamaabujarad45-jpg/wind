@@ -146,7 +146,10 @@ try {
   const oldOffer = (await call(`/orders/${order.id}`, { token: customer.token })).offers.find(o => o.driverId === omar.user.id);
   const stalePriceAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedPrice: rec.price + 1 }, expect: 409 });
   assert.equal(stalePriceAccept.error, 'offer_changed', 'accept refuses when offer changed from expectedPrice');
-  await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedRevision: 'not-a-uuid', expectedPrice: offerPrice }, expect: 400 });
+  for (const expectedRevision of ['not-a-uuid', 42, randomUUID().toUpperCase()]) {
+    const malformed = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedRevision, expectedPrice: offerPrice }, expect: 400 });
+    assert.equal(malformed.error, 'invalid_input', `a malformed revision (${expectedRevision}) is refused as input`);
+  }
   await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: offerPrice } }); // same amount, new revision
   const staleRevisionAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, {
     token: customer.token, body: { expectedPrice: offerPrice, expectedRevision: oldOffer.revision }, expect: 409 });
