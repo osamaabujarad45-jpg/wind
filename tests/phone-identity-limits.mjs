@@ -48,6 +48,8 @@ try {
   const racerIds=racers.map(user=>user.id);
   await f.waitFor(async()=>!(await db.one("SELECT 1 FROM phone_challenges WHERE user_id IN (?,?) AND delivery_state IN('prepared','requested') LIMIT 1",...racerIds)),'race winner send outcome');
   const released=Number((await db.one('SELECT count(*) n FROM phone_challenges WHERE user_id IN (?,?) AND budget_released=1',...racerIds)).n);
+  // Only a send that never reached the provider may give its unit back; an attempted (paid) send keeps it.
+  assert.equal(Number((await db.one("SELECT count(*) n FROM phone_challenges WHERE user_id IN (?,?) AND budget_released=1 AND (delivery_state NOT IN('failed','obsolete') OR provider_status IS NOT NULL)",...racerIds)).n),0,'a released unit belongs to an unattempted send');
   assert.ok(released<=1,'at most the one winning reservation can be released');
   const budget=await db.one('SELECT * FROM phone_provider_budget');assert.equal(budget.reserved_messages+released,1000);assert.equal(budget.reserved_minor+released*10,10000);
   const capped=await publicIssue('0598888998');assert.deepEqual(Object.keys(capped).sort(),Object.keys(missing).sort());assert.equal(capped.state,'request_recorded');
