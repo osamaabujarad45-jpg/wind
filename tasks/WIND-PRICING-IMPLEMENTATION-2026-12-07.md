@@ -81,6 +81,6 @@ Implement the owner's ₪10 same-town parcel, ₪20 inter-town West Bank parcel,
 
 ## Decisions for the pilot
 
-- Confirm which area and directions “red line” covers before activating ₪70. **11 Dec 2026:** the owner set the scope as delivery to towns inside Israel, Arab and Israeli alike. East Jerusalem, the directions and the carrier are still open (`.scratch/pricing-open-items/issues/13-israel-side-tier.md`). Obtain the approved boundaries, lanes and carrier eligibility.
+- Before activating ₪70, confirm how East Jerusalem is handled, the permitted directions and the carrier. The scope was set by the owner on 11 Dec 2026: delivery to towns inside Israel, Arab and Israeli alike. Ticket 13 tracks the open points (`.scratch/pricing-open-items/issues/13-israel-side-tier.md`). Obtain the approved boundaries, lanes and carrier eligibility.
 - Validate the proposed private and shared rider rates, offer limits, large-parcel extra, and a one-town ₪0 shop service fee with observed rider cost and driver economics. The owner-set standard anchors are ₪10, ₪20 and ₪70 for parcels and ₪10 for shop delivery.
 - Collect a small local price and driver-cost sample for Tulkarm first, then add approved inter-town corridors based on route access and driver coverage. Record the sample period and size before reporting results as representative.

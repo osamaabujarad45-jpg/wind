@@ -9,7 +9,7 @@ Add `classifyParcel(dataset, stops)`, which returns `{ category: 'same_town' | '
 **Acceptance criteria**
 - [ ] `src/pricing-areas.ts` (shared by the app and the server, like `src/model.ts`) holds the classifier and a versioned v1 dataset with provenance.
 - [ ] `parcelFare` and `isLocalParcel` call through it. Their outputs are identical for every existing caller.
-- [ ] The large same-town price stays at today's ₪20 (open owner question 1 in `plan.md`).
+- [ ] The large same-town price stays at today's ₪20 (owner decision, 11 December 2026; `plan.md` "Owner decisions").
 
 **Verification**
 - [ ] A new unit test shows parity with the old `isLocalParcel` over a grid of pins around each served city, including the boundary edge and a missing pin
