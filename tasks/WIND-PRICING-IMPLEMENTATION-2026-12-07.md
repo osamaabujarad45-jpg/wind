@@ -4,11 +4,13 @@ Proposed scope · 7 December 2026
 
 Implement the owner's ₪10 same-town parcel, ₪20 inter-town West Bank parcel, ₪70 approved Israel-side parcel, and ₪10 shop delivery prices. Pilot a lower ride recommendation, exact-price driver offers, and optional cash tips. Use the companion report for the tariff card, pilot assumptions, and worked cash examples. [Wind pricing for Palestine](../reports/Wind%20pricing%20for%20Palestine.md)
 
-## Starting point
+> **Status, 10 December 2026.** Wind 4 Cash Pricing Groups 1–7 (PRs #201–#203 and #205–#208) merged after this plan was written. Master's `parcelFare` (`src/model.ts`) now charges ₪10 same-town and ₪20 inter-town, with ₪10 for a large parcel. Exact-amount offer consent, the shop fee with the driver-lowered fee, and receipt cash also landed. Before starting a step below, compare it with current code; the table records the repository as it was on 7 December.
+
+## Starting point (as of 7 December 2026)
 
 | Area | Current repository behavior | Consequence for implementation |
 | --- | --- | --- |
-| Ride and parcel quotes | Server pricing calls the shared fare functions. Parcel pricing is flat regardless of endpoints. The PostgreSQL quote path assumes parcel pin changes leave the fare unchanged. | Replace that assumption together with the new geographic tariffs. Preserve order snapshots and enforce the new rule on both active persistence paths. |
+| Ride and parcel quotes | Server pricing calls the shared fare functions. Parcel pricing was flat regardless of endpoints (since replaced: same-town ₪10 / inter-town ₪20 via `isLocalParcel`). The PostgreSQL quote path assumes parcel pin changes leave the fare unchanged. | Replace that assumption together with the new geographic tariffs. Preserve order snapshots and enforce the new rule on both active persistence paths. |
 | Custom driver prices | Existing offers use `recommended_price` as an eligibility signal. Most parcel and partner orders carry null. A driver can update a pending offer in place, while the customer accepts by driver ID. | Put an explicit offer policy on the booking and bind consent to the offer revision and exact amount. Preserve the existing fixed-price contract for legacy and partner orders. |
 | Shop checkout | The merchant-configured delivery fee is saved on the order and on the shop row. Checkout and settlement use that fee alongside separate goods and service fees. | Quote the pilot fee server-side and apply a driver discount atomically to the effective delivery fee and associated snapshots. Preserve custody and the merchant goods calculations. |
 | Geography and cash | City IDs and a radius test currently cover booking. Route checks and eligibility are separate. The pilot is cash-first, with legacy shekel fields and PostgreSQL minor-unit fields. | Use reviewed service polygons and lanes for price classification, preserve route and scope checks, and keep new amounts integral in agorot. |
