@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { initializeSqliteAccountProfiles } from './account-profiles.ts';
 import { merchantsTable, sqliteShopSchema } from './sqlite-shop.ts';
@@ -191,6 +192,14 @@ CREATE INDEX IF NOT EXISTS destination_changes_order ON destination_changes(orde
 CREATE TRIGGER IF NOT EXISTS cash_entries_no_delete BEFORE DELETE ON cash_entries
   BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END;
 `);
+// Offer revisions are opaque consent tokens. Existing rows are backfilled once, while
+// the offer route generates a fresh token for every insert and update.
+if (!(db.prepare('PRAGMA table_info(order_offers)').all() as Row[]).some(r => r.name === 'revision')) {
+  db.exec('ALTER TABLE order_offers ADD COLUMN revision TEXT');
+  const updateRevision = db.prepare('UPDATE order_offers SET revision = ? WHERE order_id = ? AND driver_id = ?');
+  for (const row of db.prepare('SELECT order_id, driver_id FROM order_offers WHERE revision IS NULL').all() as Row[])
+    updateRevision.run(randomUUID(), row.order_id, row.driver_id);
+}
 // Additive columns only, without a user_version bump, so the previous build can still open this database.
 for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'], ['exception_reason', 'TEXT'], ['share_token_hash', 'TEXT'], ['share_created_at', 'INTEGER'], ['scheduled_for', 'INTEGER'], ['discount', 'REAL'], ['job_alerted_at', 'INTEGER'], ['dropoff_lat', 'REAL'], ['dropoff_lng', 'REAL'], ['recommended_price', 'REAL'], ['price_rating', 'INTEGER'], ['route_km', 'REAL'], ['customer_rating', 'INTEGER'], ['recipient_name', 'TEXT'], ['recipient_phone', 'TEXT'], ['assigned_at', 'INTEGER'], ['picked_up_at', 'INTEGER'], ['commission_rate', 'REAL'], ['collected_cents', 'INTEGER'], ['variance_reason', 'TEXT'], ['door_expected_cents', 'INTEGER'], ['door_collected_by', 'INTEGER REFERENCES users(id)'], ['door_request_id', 'TEXT'], ['exception_detail', 'TEXT']]) {
   if (!(db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === column)) {

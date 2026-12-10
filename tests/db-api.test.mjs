@@ -83,9 +83,11 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(51, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'place withdrawals migration 52 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(52, 0)');
-  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'shared-seat pooling guard migration 53 is required');
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'offer revision migration 54 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(53, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 53 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });
+  await setup.run('INSERT INTO schema_migrations VALUES(54, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 54 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });
