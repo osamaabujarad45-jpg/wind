@@ -104,9 +104,9 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 
 ## Open questions (owner)
 
-1. A large same-town parcel: is it ₪10 (`SPEC-parcel-standard.md`) or ₪20 (current code)? Ticket 09 keeps the current code until you decide.
-2. The ₪70 tier needs a definition of "red line", the handling of East Jerusalem, and the permitted directional lanes and carriers (ticket 13).
-3. Operations sign-off on the first same-town and inter-town lanes and their accepted pin accuracy (ticket 12).
+1. ~~A large same-town parcel: ₪10 or ₪20?~~ **Decided 11 Dec:** follow the other apps, so ₪20 (₪10 plus the ₪10 large line). See "Owner decisions" below.
+2. The ₪70 tier: **the scope was decided on 11 Dec** (deliveries into Israel, to Arab and Israeli towns). Still open: East Jerusalem, the directions, and who carries the parcel (ticket 13).
+3. ~~Sign-off on the first lanes~~ **Decided 11 Dec:** the Tulkarm zone is approved. The pin accuracy is set when the dataset is built (ticket 12).
 4. Approval to drop the leftover `wp0*` schemas in the cloud sandbox `sandbox-pg-host`. This blocks the full gates for 08 and for the 1.1.15 release.
 
 ## Who works each ticket (owner rule, 11 December 2026; see AGENTS.md)
@@ -133,3 +133,15 @@ Sources, all from the last month: the real-app studies `SHIPLY.md` (Shiply Pales
 | Offer consent (tickets 01–03) | Uber gives each offer step its own call (`offer/accept`, `ack`, `reject`, `expire`) and now types the offer payload. Souq stops and asks before any change beyond what the customer agreed (A9). Shiply has no driver bidding at all. | **Proceed as planned:** consent is bound to the exact offer revision, accepting at the recommended price stays the fastest path, and any higher amount needs a new consent. |
 | Changing the destination | Uber re-prices a changed destination and shows the new fare. Shiply locks the address type after creation (`cant-change-address_type`). Souq asks before any change. | **Keep today's flow:** before booking, a new destination means a new quote. After booking, it means a revised quote that both sides accept (`server/domain/destination-change.ts`). No silent re-pricing. |
 | Sandbox `wp0*` cleanup | (operations, not competitor) | **Approve.** The schemas are leftover test data, and the gate for 08 and for release 1.1.15 needs the space. |
+
+## Owner decisions (11 December 2026)
+
+The owner answered three of the open decisions above:
+
+| Decision | Owner's answer | What changes |
+| --- | --- | --- |
+| Large same-town parcel | "Use how the other apps do." None of the studied apps charges the same for every size: Shiply adds an "Additional Cost" line to the parcel price, HAAT shows each fee on its own line, and Uber prices by vehicle. | **₪20 = ₪10 same-town plus the ₪10 large line**, as `parcelFare` already does (`src/model.ts`). `SPEC-parcel-standard.md` criterion 1 is corrected. No code change. |
+| Tulkarm zone (ticket 12) | Approved. | Tulkarm city and its adjacent camps form one ₪10 same-town zone. Every other locality is its own zone, with ₪20 between zones. Ticket 12 is ready for the dataset work: authoritative locality or PCBS IDs, membership, pin accuracy and corpus cases. |
+| ₪70 tier (ticket 13) | "The ₪70 is for Israel delivery, in Arab towns and Israeli towns." | Scope: a parcel delivered to a town inside Israel costs ₪70. This applies to Arab towns (such as those in the Triangle and the Galilee) and to Israeli towns alike. The tier stays off until ticket 13 settles the open points: East Jerusalem, the permitted directions, and who carries the parcel. The recommendation above is a partner carrier with a handover point. |
+
+Still waiting for the owner: the sandbox `wp0*` cleanup (open question 4).

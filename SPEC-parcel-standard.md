@@ -38,8 +38,9 @@ On 28 Nov the owner set the same-city fare to ₪10, including Tulkarm.
 
 ## Acceptance criteria
 
-1. Same-city parcels pinned at both ends are ₪10 in every supported size. The intercity defaults are ₪20 small/medium
-   and ₪30 large. Plus is 15% off by default. Booking and Souq quotes agree. Adding both pins to an unpinned quote
+1. Same-city parcels pinned at both ends are ₪10 small/medium and ₪20 large. The intercity defaults are ₪20 small/medium
+   and ₪30 large. A large parcel adds ₪10 on either tier (`parcelLarge`), the way other apps add a separate cost line
+   (owner decision, 11 December 2026). Plus is 15% off by default. Booking and Souq quotes agree. Adding both pins to an unpinned quote
    requires a fresh quote if the fare category changes.
 2. A driver with 3 active parcels can accept a 4th; with an active ride can accept nothing; with active parcels cannot
    accept a ride; at 200 parcels cannot accept a 201st.
