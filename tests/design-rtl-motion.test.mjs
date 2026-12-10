@@ -275,7 +275,8 @@ assert.ok(bookSource.includes('<ParcelPriceSection') && bookSource.includes('<Pa
 const offerViewsSource = fs.readFileSync(path.join(srcDir, 'offer-pricing-views.tsx'), 'utf8');
 const orderScreenSource = fs.readFileSync(path.join(srcDir, 'app/order/[id].tsx'), 'utf8');
 assert.ok(offerViewsSource.includes('export function CustomerOffersPanel') && offerViewsSource.includes('export function ReassignedHigherOfferCard') && offerViewsSource.includes('export function CaptainOfferBreakdown'), 'offer-pricing-views exports O-Offers, O-PriceChanged, and D-OfferRange breakdown');
-assert.ok(orderScreenSource.includes('<CustomerOffersPanel') && orderScreenSource.includes('<ReassignedHigherOfferCard') && orderScreenSource.includes('expectedPrice: offer.price'), 'order/[id].tsx wires O-Offers, O-PriceChanged, and exact-amount offer consent');
+assert.ok(orderScreenSource.includes('<CustomerOffersPanel') && orderScreenSource.includes('<ReassignedHigherOfferCard')
+  && orderScreenSource.includes('expectedPrice: offer.price') && orderScreenSource.includes('expectedRevision: offer.revision'), 'order/[id].tsx wires O-Offers, O-PriceChanged, and exact offer revision consent');
 assert.ok(driverIndexSource.includes('<CaptainOfferBreakdown') && driverIndexSource.includes('offerRangeChips(lo, hi, priceForm.recommended)'), 'driver/index.tsx wires D-OfferRange chips, live breakdown, and withdraw');
 // Cash pricing Group 3: D-Collect, D-TripCode, O-PickupCode wired in order/[id].tsx and clay CodeCells in wind-kit.
 const cashCodeViewsSource = fs.readFileSync(path.join(srcDir, 'cash-code-views.tsx'), 'utf8');
