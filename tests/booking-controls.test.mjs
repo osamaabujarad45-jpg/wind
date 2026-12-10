@@ -48,7 +48,7 @@ const motion = runInNewContext(`(() => { const palette = ${JSON.stringify(palett
   return (${literal(ui, 'themedStyles(palette => css.create(')}); })()`);
 const partStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)};
   return (${literal(parts, 'StyleSheet.create(')}); })()`, native);
-const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const space = ${JSON.stringify(space)}; const sheetShadow = {};
+const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const radius = ${JSON.stringify(radius)}; const sizes = ${JSON.stringify(sizes)}; const space = ${JSON.stringify(space)}; const sheetShadow = {};
   return (${literal(book, 'StyleSheet.create(')}); })()`, native);
 const searchStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const theme = { name: 'day', shadow: {} };
   return (${literal(search, 'StyleSheet.create(')}); })()`, native);

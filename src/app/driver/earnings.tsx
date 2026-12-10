@@ -8,9 +8,9 @@ import { cashMeter, isolate, ltr } from '../../model';
 import { useOnce } from '../../use-once';
 import { useFormat } from '../../parts';
 import { BoundedFooter, Button, confirm, ErrorText, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
-import { space } from '../../theme';
+import { radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Banner, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Bucket = { jobs: number; gross: number; commission: number; net: number; earnedNet?: number; tripPayCents?: number };
 type PeriodKey = 'today' | 'week' | 'all';
@@ -116,13 +116,13 @@ export default function Earnings() {
     <View style={styles.section}>
       <Txt variant="h2" header style={styles.heading}>{c.cashSettlement}</Txt>
       {/* A failed first load says what went wrong under the heading: a lone Retry would not. */}
-      {!balance ? <><ErrorText>{cash.error && err(cash.error)}</ErrorText><Loading failed={!!cash.error} onRetry={cash.reload} /></> : <>
+      {!balance ? (cash.error ? <><ErrorText>{err(cash.error)}</ErrorText><Loading failed onRetry={cash.reload} /></> : <SkeletonList rows={3} />) : <>
         <LedgerLine label={balance.owedCents < 0 ? c.windOwesYou : c.earningsHandInOffice} amount={money(Math.abs(balance.owedCents) / 100)} />
         <Txt variant="caption" style={styles.note}>{c.earningsTipsNote}</Txt>
         {remaining !== undefined && (remaining > 0
           ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{meter && <CapMeter meter={meter} />}
             <Txt variant="caption" style={styles.note}>{c.cashCapRule}</Txt></>
-          : <View style={styles.capAlert} accessibilityRole="alert" accessibilityLiveRegion="polite"><Txt variant="label" style={{ color: tones.error.fg }}>{c.cashCapReached}</Txt></View>)}
+          : <View style={styles.capAlert}><Banner icon="alert-circle-outline" tone="problem" role="alert" text={c.cashCapReached} /></View>)}
         {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
         {pending.length > 1 || (!handover && pending.length > 0) ? <View accessibilityRole="radiogroup" accessibilityLabel={c.cashAwaitingYou}>
@@ -190,20 +190,20 @@ function LedgerLine({ label, amount, detail, status }: { label: string; amount: 
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  periodBar: { backgroundColor: palette.muted, borderRadius: 999, padding: 4, marginBottom: 10 },
-  periodTab: { flex: 1, minHeight: 44, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
-  hero: { backgroundColor: palette.card, borderRadius: 16, borderWidth: 1, borderColor: palette.line, padding: 16, marginTop: 4, marginBottom: 12 },
-  note: { marginBottom: 8 },
-  capAlert: { backgroundColor: palette.errorPale, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginVertical: 6 },
-  section: { marginTop: 16 },
-  heading: { marginBottom: 8 },
+  periodBar: { backgroundColor: palette.muted, borderRadius: radius.pill, padding: space[1], marginBottom: space[3] },
+  periodTab: { flex: 1, minHeight: sizes.touchMin, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[3] },
+  hero: { backgroundColor: palette.card, borderRadius: radius.lg, borderWidth: 1, borderColor: palette.line, padding: space[4], marginTop: space[1], marginBottom: space[3] },
+  note: { marginBottom: space[2] },
+  capAlert: { marginVertical: space[2] },
+  section: { marginTop: space[4] },
+  heading: { marginBottom: space[2] },
   rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
-  line: { paddingVertical: 8 },
-  choice: { minHeight: 48, justifyContent: 'center', paddingVertical: 8, paddingHorizontal: 8 },
-  choiceOn: { backgroundColor: palette.olivePale, borderRadius: 12 },
+  line: { paddingVertical: space[2] },
+  choice: { minHeight: sizes.control, justifyContent: 'center', paddingVertical: space[2], paddingHorizontal: space[2] },
+  choiceOn: { backgroundColor: palette.olivePale, borderRadius: radius.md },
   amount: { fontVariant: ['tabular-nums'], flexShrink: 0 },
   dot: { height: 6, width: 6, borderRadius: 3 },
-  meter: { height: 6, borderRadius: 3, backgroundColor: palette.muted, overflow: 'hidden', marginBottom: 8 },
+  meter: { height: 6, borderRadius: 3, backgroundColor: palette.muted, overflow: 'hidden', marginBottom: space[2] },
   meterFill: { height: 6, borderRadius: 3 },
-  actions: { gap: 8 },
+  actions: { gap: space[2] },
 }));

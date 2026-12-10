@@ -5,6 +5,7 @@
 // and long-text wrapping on Jobs and Earnings.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { sizes } from '../src/theme.ts';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -187,10 +188,11 @@ test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in J
     'Offer your price button respects offline and cash-ceiling guards');
   assert.doesNotMatch(jobs.split('header={<View style={styles.summary}>')[1].split('</View>}>')[0], /c\.noChangeDriver/,
     'c.noChangeDriver moved out of sticky sheet header into decision card');
-  assert.match(earnings, /hero: \{ backgroundColor: palette\.card, borderRadius: 16, borderWidth: 1, borderColor: palette\.line, padding: 16/,
+  assert.match(earnings, /hero: \{ backgroundColor: palette\.card, borderRadius: radius\.lg, borderWidth: 1, borderColor: palette\.line, padding: space\[4\]/,
     'Earnings hero uses elevated Night/Day card surface');
   assert.match(earnings, /flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start'/,
     'Earnings LedgerLine wraps cleanly at large text without clipping amounts');
-  assert.match(earnings, /choice: \{ minHeight: 48/,
+  assert.match(earnings, /choice: \{ minHeight: sizes\.control/,
     'Earnings handover radio choices meet the 48dp touch floor');
+  assert.ok(sizes.control >= 48, 'sizes.control is still at least 48dp');
 });

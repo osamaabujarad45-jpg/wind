@@ -15,7 +15,7 @@ import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
-import { OptionRow } from '../wind-kit';
+import { OptionRow, Skeleton } from '../wind-kit';
 import { parcelCashTerms, ParcelPinNeededCard, ParcelPinOverlay, ParcelPriceSection, pinSupportDraft, routeSupportDraft, RouteUnavailableCard, type RouteUnavailableMode } from '../parcel-pricing-views';
 import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
@@ -32,7 +32,7 @@ import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
-import { layers, space } from '../theme';
+import { layers, radius, sizes, space } from '../theme';
 import { themedStyles, useTheme } from '../theme-context';
 
 // Full-screen map pin (Uber-style): no bottom sheet/slide covers the map. Only a single floating Confirm pill sits at the bottom
@@ -853,8 +853,8 @@ function BookForm() {
                   : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. '))}>
                 {mapFailed ? <Txt variant="label" header numberOfLines={1}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
                   : locating || pinMoving || !mapReady ? <>
-                    <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
-                    <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: 8, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
+                    <Skeleton width="62%" height={16} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
+                    <Skeleton width="38%" height={11} style={{ marginTop: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                   </>
                   : !pinServed ? <Txt variant="label" numberOfLines={2}>{c.pinOutsideArea}</Txt>
                   : <>
@@ -868,7 +868,7 @@ function BookForm() {
         </View>
       </SafeAreaView>
       <View pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-        style={[styles.locate, rtl ? { left: 10 } : { right: 10 }, { bottom: pinFloat + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
+        style={[styles.locate, rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
         {/* The mapped place's phone and site live in the end-corner stack so the address keeps full width even at 320dp. */}
         {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
         {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
@@ -1177,32 +1177,31 @@ function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: City
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  services: { gap: 8, marginBottom: 8 },
-  textAction: { minHeight: 48, paddingHorizontal: 8 },
-  promo: { paddingVertical: 8 },
-  group: { paddingTop: 12, borderTopWidth: 1, borderTopColor: palette.hair },
+  services: { gap: space[2], marginBottom: space[2] },
+  textAction: { minHeight: sizes.control, paddingHorizontal: space[2] },
+  promo: { paddingVertical: space[2] },
+  group: { paddingTop: space[3], borderTopWidth: 1, borderTopColor: palette.hair },
   section: { borderTopWidth: 1, borderTopColor: palette.hair },
-  disclosure: { paddingBottom: 16 },
-  tariff: { paddingVertical: 8, gap: 4 },
-  breakdown: { gap: 4, paddingBottom: 4 },
-  quoteWindow: { minHeight: 48, flexGrow: 0 },
+  disclosure: { paddingBottom: space[4] },
+  tariff: { paddingVertical: space[2], gap: space[1] },
+  breakdown: { gap: space[1], paddingBottom: space[1] },
+  quoteWindow: { minHeight: sizes.control, flexGrow: 0 },
   quote: { justifyContent: 'center', flexGrow: 1 },
-  cashTerms: { paddingBottom: 8 },
+  cashTerms: { paddingBottom: space[2] },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], paddingBottom: space[2], zIndex: layers.topBar },
-  topCard: { alignItems: 'center', gap: 8, backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 },
-  pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 10, paddingTop: 6 },
-  pinTopRow: { alignItems: 'center', gap: 8 },
-  pinTopCard: { flex: 1, alignItems: 'center', gap: 8, backgroundColor: palette.card, borderRadius: 22, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: palette.line },
+  topCard: { alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
+  pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2] },
+  pinTopRow: { alignItems: 'center', gap: space[2] },
+  pinTopCard: { flex: 1, alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.xl, paddingHorizontal: space[3], paddingVertical: space[1], borderWidth: 1, borderColor: palette.line },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
-  locate: { position: 'absolute', gap: 8 },
+  locate: { position: 'absolute', gap: space[2] },
   pinAddress: { justifyContent: 'center' },
-  pinNotice: { position: 'absolute', left: 10, right: 10 },
+  pinNotice: { position: 'absolute', left: space[3], right: space[3] },
   pinCoach: { position: 'absolute', alignItems: 'center' },
-  pinNoticeCard: { alignItems: 'center', gap: 10, backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 6, minHeight: 48 },
-  skeleton: { borderRadius: 6, backgroundColor: palette.hair },
-  pinAction: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingBottom: 12, alignItems: 'center' },
+  pinNoticeCard: { alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], minHeight: sizes.control },
+  pinAction: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space[4], paddingBottom: space[3], alignItems: 'center' },
   pinActionInner: { width: '100%', maxWidth: 420 },
-  pinUnavailableCard: { gap: 10, padding: 14, borderRadius: 18, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
+  pinUnavailableCard: { gap: space[3], padding: space[4], borderRadius: radius.lg, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
   pinHidden: { opacity: 0 },
 }));
