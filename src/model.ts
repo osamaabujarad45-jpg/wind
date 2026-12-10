@@ -286,7 +286,7 @@ export type Order = {
     pickupPromisedBefore: number | null; dropoffPromisedBefore: number | null; sourceRef: string | null; createdAt: number; updatedAt: number } | null; // WP12 additive
 };
 export type DriverStats = { rating: number | null; priceRating: number | null; trips: number };
-export type Offer = DriverStats & { driverId: number; name: string; vehicle: Vehicle | null; price: number; createdAt: number };
+export type Offer = DriverStats & { driverId: number; name: string; vehicle: Vehicle | null; price: number; createdAt: number; revision: string };
 /** What booking shows next to the recommended price. */
 export type PriceQuote = { price: number; km: number; minutes: number; delayMinutes: number; night: boolean; slow: string[]; closed: string[]; avoids: string[]; estimated: boolean;
   priority?: ParcelPriority; // parcels only: the quote carries the attribute it commits

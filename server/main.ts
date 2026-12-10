@@ -540,7 +540,7 @@ const offersFor = async (orderId: number): Promise<Offer[]> => {
   const measured = order?.service === 'ride' && await measuredCapability(persistence);
   const rideVehicles = order?.service === 'ride' ? rideVehiclesFor(order.option) : [];
   if (order?.service === 'ride' && !rideVehicles.length) return [];
-  const rows = await all(`SELECT f.driver_id, f.price, f.created_at, u.name, u.vehicle FROM order_offers f JOIN users u ON u.id = f.driver_id
+  const rows = await all(`SELECT f.driver_id, f.revision, f.price, f.created_at, u.name, u.vehicle FROM order_offers f JOIN users u ON u.id = f.driver_id
     ${measured ? 'LEFT JOIN order_requirements q ON q.order_id=f.order_id' : ''}
     WHERE f.order_id = ? ${offerOpen} ${rideVehicles.length ? `AND u.vehicle IN (${rideVehicles.map(() => '?').join(',')})` : ''}
     ${measured ? `AND (q.order_id IS NULL OR EXISTS (SELECT 1 FROM eligibility_offers e JOIN driver_eligibility d ON d.driver_id=e.driver_id
@@ -556,7 +556,7 @@ const offersFor = async (orderId: number): Promise<Offer[]> => {
     { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, (f.vehicle ?? null) as Vehicle | null)
     && !await profileAssignmentRefusal({ id: orderId, service: order.service }, f.driver_id))));
   return Promise.all(rows.filter((_, i) => fits[i])
-    .map(async f => ({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at, ...(await driverStats(f.driver_id)) })));
+    .map(async f => ({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at, revision: f.revision as string, ...(await driverStats(f.driver_id)) })));
 };
 
 async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false): Promise<Order> {
@@ -3790,8 +3790,9 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   // A driver changing their own live offer does not ring the customer again (SPEC-offer-alerts.md); exact-amount expectedPrice still guards acceptance.
   if (!(await one('SELECT 1 FROM order_offers WHERE order_id = ? AND driver_id = ? AND created_at > ?', order.id, user.id, Date.now() - OFFER_TTL)))
     await queuePush([(await one('SELECT customer_id FROM orders WHERE id = ?', order.id))!.customer_id as number], 'offer', order.id);
-  (await run(`INSERT INTO order_offers (order_id, driver_id, price, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(order_id, driver_id) DO UPDATE SET price = excluded.price, created_at = excluded.created_at`, order.id, user.id, body.price, Date.now()));
+  (await run(`INSERT INTO order_offers (order_id, driver_id, price, created_at, revision) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(order_id, driver_id) DO UPDATE SET price = excluded.price, created_at = excluded.created_at, revision = excluded.revision`,
+    order.id, user.id, body.price, Date.now(), randomUUID()));
   wakeOrderLive(order.id);
   return (await getOrder(order.id, user));
 });

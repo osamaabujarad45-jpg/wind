@@ -462,7 +462,7 @@
       "type": "table",
       "name": "order_offers",
       "tableName": "order_offers",
-      "sql": "CREATE TABLE order_offers (\n  order_id INTEGER NOT NULL REFERENCES orders(id), driver_id INTEGER NOT NULL REFERENCES users(id), price INTEGER NOT NULL CHECK (price >= 1),\n  created_at INTEGER NOT NULL, PRIMARY KEY (order_id, driver_id))"
+      "sql": "CREATE TABLE order_offers (\n  order_id INTEGER NOT NULL REFERENCES orders(id), driver_id INTEGER NOT NULL REFERENCES users(id), price INTEGER NOT NULL CHECK (price >= 1),\n  created_at INTEGER NOT NULL, revision TEXT, PRIMARY KEY (order_id, driver_id))"
     },
     {
       "type": "table",
@@ -2742,6 +2742,14 @@
           "name": "created_at",
           "type": "INTEGER",
           "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "revision",
+          "type": "TEXT",
+          "notnull": 0,
           "dflt_value": null,
           "pk": 0
         }

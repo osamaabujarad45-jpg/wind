@@ -89,12 +89,27 @@ try {
   await call(`/jobs/${order.id}/offer`, { token: customer.token, body: { price: rec.price }, expect: 403 });
   let mine = await call(`/jobs/${order.id}/offer`, { token: sami.token, body: { price: rec.price + 5 } });
   assert.deepEqual(mine.myOffer.price, rec.price + 5);
+  const firstRevision = (await call(`/orders/${order.id}`, { token: customer.token })).offers.find(o => o.driverId === sami.user.id).revision;
+  assert.match(firstRevision, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   mine = await call(`/jobs/${order.id}/offer`, { token: sami.token, body: { price: rec.price + 3 } }); // replaces, not adds
   await call(`/jobs/${order.id}/offer`, { token: rami.token, body: { price: rec.price - 2 } });
   assert.equal((await call('/jobs', { token: rami.token })).find(j => j.id === order.id).myOffer.price, rec.price - 2);
   order = await call(`/orders/${order.id}`, { token: customer.token });
   assert.deepEqual(order.offers.map(o => [o.name, o.price]), [['Rami', rec.price - 2], ['Sami', rec.price + 3]]);
-  assert.deepEqual(Object.keys(order.offers[0]).sort(), ['createdAt', 'driverId', 'name', 'price', 'priceRating', 'rating', 'trips', 'vehicle']);
+  assert.deepEqual(Object.keys(order.offers[0]).sort(), ['createdAt', 'driverId', 'name', 'price', 'priceRating', 'rating', 'revision', 'trips', 'vehicle']);
+  const editedRevision = order.offers.find(o => o.driverId === sami.user.id).revision;
+  assert.notEqual(editedRevision, firstRevision, 'editing an offer issues a new revision');
+  db.prepare('DELETE FROM order_offers WHERE order_id = ? AND driver_id = ?').run(order.id, sami.user.id);
+  await call(`/jobs/${order.id}/offer`, { token: sami.token, body: { price: rec.price + 3 } });
+  const recreatedRevision = (await call(`/orders/${order.id}`, { token: customer.token })).offers.find(o => o.driverId === sami.user.id).revision;
+  assert.ok(![firstRevision, editedRevision].includes(recreatedRevision), 're-created offers never reuse a revision');
+  // An offer written without a revision (an older build after a rollback) gets one at the next start.
+  db.prepare('UPDATE order_offers SET revision = NULL WHERE order_id = ? AND driver_id = ?').run(order.id, sami.user.id);
+  const { initializeSqlite } = await import('../server/db/sqlite-schema.ts');
+  initializeSqlite(db);
+  const refilled = db.prepare('SELECT revision FROM order_offers WHERE order_id = ? AND driver_id = ?').get(order.id, sami.user.id).revision;
+  assert.match(refilled, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'a start fills a missing offer revision');
+  assert.ok(![firstRevision, editedRevision, recreatedRevision].includes(refilled));
   assert.equal(order.offers[0].trips, 0);
   assert.equal((await call(`/orders/${order.id}`, { token: sami.token })).offers, undefined); // offers are the customer's
 
