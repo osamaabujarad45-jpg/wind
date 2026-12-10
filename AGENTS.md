@@ -25,7 +25,7 @@ This rule replaces every route list below, and older ones. Only these four subag
 
 | Route | `delegate_task` target | Use it for |
 | --- | --- | --- |
-| Codex Hub | `codex_hub`, `gpt-6.2-sol` (or `gpt-6.2-astra`), `serviceTier: "priority"` | Risky implementation (authentication, money, persistence, deployment) and the first review of code another route wrote |
+| Codex Hub | `codex_hub`, `serviceTier: "priority"`: `gpt-6.2-sol` by default, `gpt-6.2-astra` for design, or another model from the approved GPT pool below (`gpt-6.1-sol`, `gpt-6-astra`, `gpt-6.1-terra`, `gpt-6-sol`) |  Risky implementation (authentication, money, persistence, deployment) and the first review of code another route wrote |
 | Kimi K3.1 Pro, NVIDIA pool | `opencode`, `nvidia-kimi/kimi-k3.1-pro`, `variant: "high"` or `"max"` | The independent second review, and long read-and-test audits. Verify each finding in code. |
 | SubQ Savant 1.4 pool | `opencode`, `subq-pool/subq-savant-1.4`, `variant: "max"` | Bounded slices, reviews and rechecks |
 | Ember 1.1 (OpenRouter) | `opencode`, `openrouter/meta/muse-ember-1.1:free`, `variant: "max"` | Documentation, fixtures and small mechanical edits |
@@ -60,7 +60,7 @@ Every agent MUST make subagent routing **availability-aware, task-matched, and t
 - **Failover stays inside the four allowed routes.**
   - *Single-seat 429 or transient 503:* The local `codex_hub` proxy handles seat rotation automatically across the 5 Business seats (`session-affinity-rebind-on: "any"`); no lead action is needed if the turn succeeds.
   - *Partial-seat exhaustion (1–4 Business seats out of 5h/7d quota):* CLIProxyAPI cools exhausted seats until `resets_at` and automatically rebinds onto remaining healthy seats. Lower parallel `codex_hub` concurrency to 1–2 and stay on `codex_hub` while at least 1 healthy seat can serve.
-  - *Timeout, stall, missed deadline, or model-wide 503 (`server_is_overloaded`) on a GPT model:* Do not sleep or retry indefinitely on the stuck model; **cancel** it cleanly (`task_cancel`), preserve partial findings/checkpoint, and move a fresh brief to the other `codex_hub` model (`gpt-6.2-sol` ↔ `gpt-6.2-astra`, `serviceTier: "priority"`) or to the next allowed route suited to the task type.
+  - *Timeout, stall, missed deadline, or model-wide 503 (`server_is_overloaded`) on a GPT model:* Do not sleep or retry indefinitely on the stuck model; **cancel** it cleanly (`task_cancel`), preserve partial findings/checkpoint, and move a fresh brief down the approved GPT pool inside `codex_hub` (`gpt-6.2-sol` → `gpt-6.1-sol` → `gpt-6.2-astra` → `gpt-6-astra` → `gpt-6.1-terra` → `gpt-6-sol`, `serviceTier: "priority"`) or to the next allowed route suited to the task type. **Design exception:** a design or UI task that fails on `gpt-6.2-astra` goes to Kimi K3.1 Pro (NVIDIA), never to Sol or another GPT model.
   - *`codex_hub` exhausted (`429 usage_limit_reached` / `auth_unavailable`):* skip it until `resets_at` and use the other allowed routes by task type: Kimi K3.1 Pro (NVIDIA) for reviews and audits, SubQ Savant 1.4 for bounded slices and rechecks, Ember 1.1 for documentation and mechanical edits. A reviewer is never the route that wrote the change.
   - If every allowed route fails, report the exact failures and reset times while continuing independent work. No other provider is a fallback.
   - Verify every non-GPT finding in code before acting on it. Never fabricate or self-approve a missing required review.
