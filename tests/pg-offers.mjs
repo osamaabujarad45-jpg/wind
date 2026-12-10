@@ -152,6 +152,9 @@ try {
   const nullRevisionAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, {
     token: customer.token, body: { expectedPrice: offerPrice, expectedRevision: currentOffer.revision }, expect: 409 });
   assert.equal(nullRevisionAccept.error, 'offer_changed', 'a missing revision fails closed');
+  const nullCardAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, {
+    token: customer.token, body: { expectedPrice: offerPrice, expectedRevision: null }, expect: 409 });
+  assert.equal(nullCardAccept.error, 'offer_changed', 'a card shown without a revision gets the refresh message, even against a NULL row');
   await persistence.run('UPDATE order_offers SET revision = ? WHERE order_id = ? AND driver_id = ?', currentOffer.revision, order.id, omar.user.id);
   const afterDecline = await call(`/orders/${order.id}/offers/${omar.user.id}/decline`, { token: customer.token, body: {} });
   assert.equal((afterDecline.offers ?? []).some(o => o.driverId === omar.user.id), false, 'Keep looking removes the declined higher offer');
@@ -182,6 +185,7 @@ try {
   assert.ok(cheapest - 1 < Math.min(50, nearRec.price - 1), 'the test needs an offer below the promo');
   await call(`/jobs/${promo.id}/offer`, { token: sami.token, body: { price: cheapest } });
   const samiOffer = (await call(`/orders/${promo.id}`, { token: customer.token })).offers.find(o => o.driverId === sami.user.id);
+  assert.match(samiOffer.revision, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'the accept below really carries a revision');
   promo = await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, { token: customer.token,
     body: { expectedPrice: cheapest, expectedRevision: samiOffer.revision } }); // the matching revision accepts
   assert.equal(promo.status, 'assigned', 'accept takes the matching offer revision');

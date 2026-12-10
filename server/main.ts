@@ -339,6 +339,10 @@ function toSubscription(r: Row): Subscription {
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const offerRevision = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** An accept's expectedRevision: absent, null (a card shown without one), or a canonical lowercase UUID. */
+const badOfferRevision = (expected: unknown) => expected !== undefined && expected !== null && (typeof expected !== 'string' || !offerRevision.test(expected));
+/** A revision-bound accept matches only the exact row revision; a missing one on either side never matches (fails closed). */
+const staleOfferRevision = (row: unknown, expected: unknown) => expected !== undefined && (expected === null || row == null || row !== expected);
 const inList = (statuses: string[]) => statuses.map(s => `'${s}'`).join(',');
 const activeSql = inList(activeStatuses), finishedSql = inList(finishedStatuses);
 /** What a driver is carrying right now (SPEC-parcel-standard.md: many parcels, or one ride / freight load). */
@@ -3801,7 +3805,7 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
   need(user, 'customer');
   needActive(user);
   if (body?.expectedPrice !== undefined && !Number.isInteger(body.expectedPrice)) fail(400, 'invalid_input');
-  if (body?.expectedRevision !== undefined && (typeof body.expectedRevision !== 'string' || !offerRevision.test(body.expectedRevision))) fail(400, 'invalid_input');
+  if (badOfferRevision(body?.expectedRevision)) fail(400, 'invalid_input');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     if (persistence.backend === 'postgres') {
@@ -3815,7 +3819,7 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
     const f = (await one(`SELECT f.price, f.revision, u.id, u.vehicle FROM order_offers f JOIN users u ON u.id = f.driver_id WHERE f.order_id = ? AND f.driver_id = ? ${offerOpen}`,
       r.id, Number(params[1]), Date.now() - OFFER_TTL)) ?? fail(409, 'offer_expired');
     if (body?.expectedPrice !== undefined && Number(f.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
-    if (body?.expectedRevision !== undefined && f.revision !== body.expectedRevision) fail(409, 'offer_changed');
+    if (staleOfferRevision(f.revision, body?.expectedRevision)) fail(409, 'offer_changed');
     if (!servesFor(f.vehicle).includes(r.service) || await profileAssignmentRefusal({ id: r.id, service: r.service }, Number(f.id))) fail(409, 'offer_expired');
     // Offers outlive a driver's next job while they can still pool (RIDE-13): one that no longer fits the vehicle has lapsed.
     const offerCarrying = await activeLoad(Number(f.id));
@@ -5660,9 +5664,9 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         await guardRideAssignment(Number(order.id)); // same lock order and refuse-before-write as a driver accept
         const offer = await one('SELECT price, revision FROM order_offers WHERE order_id=? AND driver_id=?', Number(customerOffer[1]), Number(customerOffer[2]));
         if (body?.expectedPrice !== undefined && !Number.isInteger(body.expectedPrice)) fail(400, 'invalid_input');
-        if (body?.expectedRevision !== undefined && (typeof body.expectedRevision !== 'string' || !offerRevision.test(body.expectedRevision))) fail(400, 'invalid_input');
+        if (badOfferRevision(body?.expectedRevision)) fail(400, 'invalid_input');
         if (offer && body?.expectedPrice !== undefined && Number(offer.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
-        if (offer && body?.expectedRevision !== undefined && offer.revision !== body.expectedRevision) fail(409, 'offer_changed');
+        if (offer && staleOfferRevision(offer.revision, body?.expectedRevision)) fail(409, 'offer_changed');
         if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2])), 'offer_expired');
         if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR UPDATE', Number(customerOffer[2])); // captain before policy (Sol R2-H1)
         await eligibility.guard(Number(customerOffer[2]), Number(customerOffer[1]), 'offer_accept', body.capacityProtocol, undefined, body.expectedRequirementsRevision);
