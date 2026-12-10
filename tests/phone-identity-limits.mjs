@@ -43,7 +43,13 @@ try {
   const responses=await Promise.all([f.a,f.b].map((server,i)=>fetch(server.base+'/me/phone/challenges',{method:'POST',headers:{Authorization:`Bearer ${racers[i].token}`,'Content-Type':'application/json'},
     body:JSON.stringify({commandId:randomUUID(),deviceId:racers[i].deviceId,phone:racers[i].phone,countryContext:'PS',purpose:'verify',expectedRevision:1})})));
   assert.deepEqual(responses.map(r=>r.status).sort(),[200,503]);
-  const budget=await db.one('SELECT * FROM phone_provider_budget');assert.equal(budget.reserved_messages,1000);assert.equal(budget.reserved_minor,10000);
+  // The winner's send then runs on its own; a send that never reaches the provider (attempted:false) rightly releases
+  // its unit. So wait for that outcome and count any release: exactly one unit was reserved under the lock, never two.
+  const racerIds=racers.map(user=>user.id);
+  await f.waitFor(async()=>!(await db.one("SELECT 1 FROM phone_challenges WHERE user_id IN (?,?) AND delivery_state IN('prepared','requested') LIMIT 1",...racerIds)),'race winner send outcome');
+  const released=Number((await db.one('SELECT count(*) n FROM phone_challenges WHERE user_id IN (?,?) AND budget_released=1',...racerIds)).n);
+  assert.ok(released<=1,'at most the one winning reservation can be released');
+  const budget=await db.one('SELECT * FROM phone_provider_budget');assert.equal(budget.reserved_messages+released,1000);assert.equal(budget.reserved_minor+released*10,10000);
   const capped=await publicIssue('0598888998');assert.deepEqual(Object.keys(capped).sort(),Object.keys(missing).sort());assert.equal(capped.state,'request_recorded');
   console.log('WP06 limits:45s cooldown, rolling phone/device3per15m and10/day, generic public existence/cooldown/budget states, IP review without NATblock, two-API final provider budget race passed');
 }finally{await f.close();}
