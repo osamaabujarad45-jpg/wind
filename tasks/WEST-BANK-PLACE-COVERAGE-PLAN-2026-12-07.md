@@ -2,6 +2,8 @@
 
 7 December 2026. Proposed work for a future implementation. The end state is a versioned directory with a searchable identity for each confirmed city, town, village and camp, useful local places and authoritative contacts where available, and explicitly checked operational actions. Start by reproducing the deployed baseline and preparing a clinic and council-office pilot. The evidence and source terms are in the companion report. [West Bank place coverage research](../reports/West%20Bank%20place%20coverage.md)
 
+> **Two different measures (10 December 2026).** This document measures proximity: how many of 507 GeoNames West Bank localities have an index town within 1 km (78 do not). `docs/CURRENT-WORK.md` reports search recall over the R4.3a crosswalk of 467 non-STLMT localities (locality@5 82.7%, 49 honest OSM gaps). The rosters and the questions differ, so 78 and 49 do not contradict each other. Both point at the same gap list, which needs local verification.
+
 ## Sequence and working base
 
 | Order | Slice | Depends on | Operational checkpoint |
