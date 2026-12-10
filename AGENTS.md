@@ -31,11 +31,14 @@ This rule replaces every route list below, and older ones. Only these four subag
 | Ember 1.1 (OpenRouter) | `opencode`, `openrouter/meta/muse-ember-1.1:free`, `variant: "max"` | Documentation, fixtures and small mechanical edits |
 
 - Never use the personal `codex` instance.
+- Design, UI and copy work goes to Codex Hub `gpt-6.2-astra` (the 8 December rule), with Kimi K3.1 Pro (max) as its fallback and reviewer.
 - Route each task by its type. A reviewer is never the route that wrote the change. Two required approvals come from two different routes.
 - Set the expected time before dispatch, and a timer at double it: documentation 12 min, bounded review 20 min, implementation 50 min. A child that overruns, errors or stalls is cancelled (`task_cancel`). Its checkpoint goes to the next route suited to the same task type. Record the route, the reason, the elapsed time and the verdict.
 - The review, verification and delivery gates above still apply in full.
 
 ## Subagent models and effort — owner rule, 6 December 2026
+
+> **Superseded for route choice by the 11 December rule above.** The Claude (`claudeAgent`), Antigravity, GitHub Copilot, personal `codex` and other routes named in this section and in "Agent recovery and provider failover" are no longer allowed. Keep only the parts that fit the four allowed routes: effort levels, `serviceTier: "priority"` on Codex Hub, pre-packed briefs, deadlines and checking non-GPT findings in code.
 
 Every agent MUST make subagent routing **availability-aware, task-matched, and transparent**. Call `orchestrator_capabilities` before the first dispatch in a thread (and after any provider error) so disabled, unauthenticated, or quota-exhausted routes are skipped immediately instead of burning turns.
 
@@ -170,6 +173,8 @@ The runner rsyncs the source tree (`.expo`/`.claude`/`.artifacts`/`.git`/`node_m
 - If the cloud sandbox itself expires/disappears, do not silently fall back: the owner re-creates/regenerates it, then the cert is re-pasted as above.
 
 ## Agent recovery and provider failover (owner rule, 10 Nov 2026)
+
+> Failover moves only between the four routes in "Allowed subagents — owner rule, 11 December 2026".
 
 - Monitor delegated work through the harness's Monitor tool where supported, or completion/failure/timeout notifications. Honor its `next` instruction; use supported waits and retry scheduling, not sleep/status-poll loops. Set the time limit and deadline timer described in "Subagent models and effort" before dispatch; a one-shot deadline timer is not a poll loop.
 - On a stall, an error, a rate limit or a missed deadline, preserve the task ID, exact error and useful checkpoint, then cancel and move the brief to the next model on the list at once. Skip a model or pool whose quota is exhausted until its reported reset window (`resets_at` / `Retry-After`) — never let a worker sleep silently inside a long `Retry-After` loop; fail fast and advance down the ladder. A wait returning early does not by itself prove the child is stuck.
