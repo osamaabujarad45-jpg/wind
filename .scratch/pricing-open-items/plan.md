@@ -1,0 +1,122 @@
+# Implementation plan: the pricing plan's open items
+
+Prepared 11 December 2026 against `origin/master` `3883ef9f` (release 1.1.15, client build 10115).
+Spec: [Wind pricing implementation plan](../../tasks/WIND-PRICING-IMPLEMENTATION-2026-12-07.md) and its [report](../../reports/Wind%20pricing%20for%20Palestine.md).
+Tickets: `issues/NN-*.md` in this folder (repo tracker, see `docs/agents/issue-tracker.md`). `tasks/plan.md` and `tasks/todo.md` still hold the 29 October plan. This plan does not replace them.
+
+## Overview
+
+The pricing plan's 10 December status line lists four open items. This plan covers each one:
+
+1. **Offer consent bound to a revision.** A customer accepts one exact offer write, not just an amount. A retry after a lost response returns the winning result.
+2. **Server quotes on SQLite.** Production runs SQLite (D-11). There, `quotesAvailable()` returns `false`, so live bookings never use the immutable quote path. The same-town/inter-town category check at create does not run in production.
+3. **Area classification.** Today `isLocalParcel` (a city ID plus a 20 km `servedCity` radius) decides the ₪10/₪20 tier. Replace it with a versioned classifier that can grow into reviewed areas and lanes.
+4. **The ₪70 Israel-side tier.** This stays owner-gated (red line definition, directional lanes, carrier). It is ticketed as blocked so it does not get lost.
+
+## What the code says today (checked 11 Dec)
+
+| Fact | Where |
+| --- | --- |
+| `quotesAvailable` returns `false` unless `db.backend === 'postgres'` | `server/domain/quotes.ts:9` |
+| Quote SQL uses `?::uuid` and `?::jsonb` casts, and `FOR UPDATE` at consume | `quotes.ts` `createQuoteRecord`/`fetchQuote`/`consumeQuote`; `server/main.ts` ~2681, ~2823 |
+| Restriction crossings use PostGIS (`ST_Intersects`, `ST_DWithin`, `ST_LineLocatePoint`). If the query fails, the crossing reads as `query_failed`, which makes the result uncertain | `quotes.ts` `buildCrossings` |
+| The SQLite `quotes` table exists, adds `priority` later and has no `declared_scope` column | `server/db/sqlite-schema.ts:273` |
+| Destination change requires `persistence.backend === 'postgres'` for a quote-bound change | `server/main.ts` ~2920 |
+| `order_offers` is `(order_id, driver_id, price, created_at)`. There is no revision, and accepted or expired rows are deleted | `sqlite-schema.ts`, `postgres-schema.sql:91` |
+| Accept checks `expectedPrice` only, and a second accept after success returns `409 order_changed` | `server/main.ts` `/api/orders/:id/offers/:driver/accept` |
+| The app already sends `quoteId` and re-quotes on `quote_expired`, `quote_consumed`, `itinerary_changed` and `quote_not_found` | `src/app/book.tsx:654`, `:692` |
+| `quotes.mjs`, `quotes-routing.mjs` and `pg-offers.mjs` run only in the PostgreSQL persistence suite. `offers.test.mjs` runs on SQLite | `scripts/check-persistence.mjs`, `scripts/run-tests.mjs` |
+
+## Architecture decisions
+
+- **An offer revision is an opaque server token that is never reused.** Offers are deleted on accept and on expiry, so a per-row counter would restart at 1 and could match stale consent. Use a fresh UUID (or a global sequence) on every insert or update.
+- **Old clients keep working.** `expectedPrice` alone is still accepted until `WIND_MIN_CLIENT_BUILD` is raised in a later release. A client that sends `expectedRevision` gets the strict check.
+- **SQLite quotes ship behind a flag** (`WIND_SQLITE_QUOTES=1`, default off). They become production behavior through the deploy runbook only after a database copy with quote rows passes the DR rehearsal and a rollback check.
+- **One SQL dialect seam, not a repository layer.** Branch the few PostgreSQL-only statements on `db.backend` inside `quotes.ts`. Restriction geometry on SQLite is a pure TypeScript module that is tested for parity against the PostGIS results.
+- **The classifier starts by reproducing today exactly.** Version 1 of the area dataset is the current city ID plus 20 km radius rule. Parity with `isLocalParcel` on the corpus is the gate. Reviewed polygons and lanes come later as version 2+ data, not as a code rewrite.
+- **Out of scope:** passenger pilot pricing (step 4), recorded tips (step 5, needs a PAY-08 amendment), the shop fee promotion rework (step 6, the ₪7 floor already exists), and the release of 1.1.15 itself (tracked in `docs/CURRENT-WORK.md`).
+
+## Dependency graph
+
+```
+01 offer revision ──► 02 accept by revision ──► 03 replay-safe accept
+04 requeue audit (research, independent)
+
+05 portable quote SQL ─┬─► 07 SQLite quotes (flag) ──► 08 production rollout
+06 SQLite crossings ───┘                │
+                                        ▼
+09 classifier v1 ──► 10 corpus ──► 11 quote/create use classifier
+12 first lanes sign-off (owner/ops) ──► 13 ₪70 tier (owner)
+```
+
+## Task list
+
+### Phase A: offer consent (money; two reviewers each)
+- [ ] 01 · Offer revision token on both backends (M)
+- [ ] 02 · Accept the exact revision and amount (S)
+- [ ] 03 · Replay-safe accept and the stored accepted revision (M)
+- [ ] 04 · Audit price ceilings on every requeue and reassignment path (research)
+
+### Checkpoint A
+- [ ] `offers.test.mjs` (SQLite) and `pg-offers.mjs` (PostgreSQL 18) pass in the cloud sandbox, along with lint and both typechecks
+- [ ] Two independent reviewers return `APPROVED` on the final diff
+- [ ] A53: a driver edits an offer while the customer's card is open, and accepting the old card shows `offer_changed` in Arabic and English
+
+### Phase B: server quotes on SQLite (money and persistence; two reviewers each)
+- [ ] 05 · Make quote SQL portable and add `declared_scope` on SQLite (M)
+- [ ] 06 · Restriction crossings without PostGIS (M) (highest unknown; start early)
+- [ ] 07 · Turn on quotes on SQLite behind `WIND_SQLITE_QUOTES` (M)
+
+### Checkpoint B
+- [ ] New SQLite quote suite plus `quotes.mjs` and `quotes-routing.mjs` (PostgreSQL) green, along with `check-contracts` and the persistence gate
+- [ ] DR rehearsal (`scripts/dr-rehearsal-check.mjs`) is `GO` on a database copy that holds quotes, and an older binary still boots on it
+- [ ] A53 booking walk with the flag on: quote, wait past 120 s, confirm, and see the re-quote; a parcel pin moved across towns gives `itinerary_changed`
+- [ ] 08 · Production rollout (blocked on the sandbox `wp0*` cleanup the owner must approve)
+
+### Phase C: area classification
+- [ ] 09 · Pure classifier, with dataset v1 equal to today's rule (S)
+- [ ] 10 · Arabic and English parcel location corpus (S)
+- [ ] 11 · Price, create and the category check use the classifier and record its version (M)
+
+### Checkpoint C
+- [ ] Corpus parity is 100% against `isLocalParcel`, and preview, create, job board and receipt agree on ₪10 and ₪20 for both backends
+- [ ] `npm run screens` and the design checks are unchanged (this is server only, so the copy budget does not move)
+
+### Phase D: owner-gated
+- [ ] 12 · First pricing lanes signed off (needs-info: operations or owner)
+- [ ] 13 · ₪70 Israel-side tier (needs-info; blocked by 11 and 12)
+
+## Parallelization
+
+- Phase A (offers) and Phase B (quotes) both edit `server/main.ts`. Keep one writer per file and run them one after the other.
+- 06 and 09 are new pure modules with their own tests. Either can be built alongside the current phase.
+- 04 is read-only research and can run at any time.
+
+## Risks and mitigations
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| The SQLite geometry check disagrees with PostGIS near the 200 m band | High: a wrong `route_prohibited` or a missed prohibition | 06 uses shared fixtures that run against PostGIS in `quotes-routing.mjs` and against TypeScript in a SQLite suite. Anything inside the band reads as uncertain, never prohibited. |
+| Quotes on SQLite add a 120 s expiry and new `route_prohibited` refusals in production | Medium: more re-quotes, possible booking friction | Ship behind a flag. The app already re-quotes. Watch telemetry (`/api/admin/runtime`) for 409 rates after enabling it. |
+| An additive `ALTER` on `order_offers` or `quotes` breaks an older binary during rollback | High | Only nullable columns with defaults are added. The DR rehearsal plus the old-binary boot check in checkpoint B covers it. |
+| Requeue paths reopen an order above the accepted fare | High (consent) | Ticket 04 proves each path with a test before any fix ticket is cut. |
+| The cloud sandbox disk is full (`wp0*` schemas) | Blocks the PostgreSQL gates | Owner sign-off is already requested in `CURRENT-WORK.md`. Until then, use `/tmp` tmpfs runs, as on 8 Dec. |
+
+## Open questions (owner)
+
+1. A large same-town parcel: is it ₪10 (`SPEC-parcel-standard.md`) or ₪20 (current code)? Ticket 09 keeps the current code until you decide.
+2. The ₪70 tier needs a definition of "red line", the handling of East Jerusalem, and the permitted directional lanes and carriers (ticket 13).
+3. Operations sign-off on the first same-town and inter-town lanes and their accepted pin accuracy (ticket 12).
+4. Approval to drop the leftover `wp0*` schemas in the cloud sandbox `sandbox-pg-host`. This blocks the full gates for 08 and for the 1.1.15 release.
+
+## Who works each ticket (owner rule, 11 December 2026; see AGENTS.md)
+
+| Ticket | Implements | Reviews | Expected time / cancel at |
+| --- | --- | --- | --- |
+| 01, 02, 03, 05, 07, 11 (money, persistence) | Codex Hub `gpt-6.2-sol` | Kimi K3.1 Pro (max) and SubQ Savant 1.4 (max) | 25 / 50 min; review 10 / 20 min |
+| 06 (geometry) | Codex Hub `gpt-6.2-astra` | Kimi, then SubQ | 25 / 50 min |
+| 04 (audit) | Kimi K3.1 Pro (max) | SubQ recheck | 25 / 50 min |
+| 09, 10 (bounded) | SubQ Savant 1.4 (max) | Codex Hub | 15 / 30 min |
+| Docs and CURRENT-WORK updates | Ember 1.1 | SubQ | 6 / 12 min |
+
+Fallback for implementation runs Codex Hub, then SubQ, then Kimi. For review it runs Kimi, SubQ, then Codex Hub, skipping whichever route wrote the change.

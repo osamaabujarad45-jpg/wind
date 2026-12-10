@@ -19,6 +19,22 @@ The owner authorizes automatic commits, normal pushes, pull requests, merges and
 6. **Stay within the approval.** Credentials/account access, new spending commitments or resources, a new production target, destructive data operations, a database-platform cutover and unrequested provider/feature activation still need the missing owner input or explicit authorization. Existing safety, compatibility, regional and feature gates remain binding. Continue independent work while a genuine input is missing; report the exact blocker instead of asking the owner to fix code, tests or tooling.
 7. **Report the result.** Record reviewer verdicts and scope, commit SHA/branch, checks and device/build identity, PR link when applicable, actual deployed revision or the reason deployment was not applicable/blocked, and the next concrete task from current project knowledge.
 
+## Allowed subagents — owner rule, 11 December 2026
+
+This rule replaces every route list below, and older ones. Only these four subagent routes are allowed:
+
+| Route | `delegate_task` target | Use it for |
+| --- | --- | --- |
+| Codex Hub | `codex_hub`, `gpt-6.2-sol` (or `gpt-6.2-astra`), `serviceTier: "priority"` | Risky implementation (authentication, money, persistence, deployment) and the first review of code another route wrote |
+| Kimi K3.1 Pro, NVIDIA pool | `opencode`, `nvidia-kimi/kimi-k3.1-pro`, `variant: "high"` or `"max"` | The independent second review, and long read-and-test audits. Verify each finding in code. |
+| SubQ Savant 1.4 pool | `opencode`, `subq-pool/subq-savant-1.4`, `variant: "max"` | Bounded slices, reviews and rechecks |
+| Ember 1.1 (OpenRouter) | `opencode`, `openrouter/meta/muse-ember-1.1:free`, `variant: "max"` | Documentation, fixtures and small mechanical edits |
+
+- Never use the personal `codex` instance.
+- Route each task by its type. A reviewer is never the route that wrote the change. Two required approvals come from two different routes.
+- Set the expected time before dispatch, and a timer at double it: documentation 12 min, bounded review 20 min, implementation 50 min. A child that overruns, errors or stalls is cancelled (`task_cancel`). Its checkpoint goes to the next route suited to the same task type. Record the route, the reason, the elapsed time and the verdict.
+- The review, verification and delivery gates above still apply in full.
+
 ## Subagent models and effort — owner rule, 6 December 2026
 
 Every agent MUST make subagent routing **availability-aware, task-matched, and transparent**. Call `orchestrator_capabilities` before the first dispatch in a thread (and after any provider error) so disabled, unauthenticated, or quota-exhausted routes are skipped immediately instead of burning turns.
