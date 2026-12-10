@@ -157,11 +157,6 @@ try {
     token: customer.token, body: { expectedPrice: offerPrice, expectedRevision: currentOffer.revision }, expect: 409 });
   assert.equal(nullRevisionAccept.error, 'offer_changed', 'a missing revision fails closed');
   db.prepare('UPDATE order_offers SET revision = ? WHERE order_id = ? AND driver_id = ?').run(currentOffer.revision, order.id, omar.user.id);
-  const acceptedRevision = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, {
-    token: customer.token, body: { expectedPrice: offerPrice, expectedRevision: currentOffer.revision } });
-  assert.equal(acceptedRevision.status, 'assigned', 'accept accepts the matching offer revision');
-  await call(`/orders/${order.id}/release`, { token: omar.token, body: {} });
-  await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: offerPrice } });
   const afterDecline = await call(`/orders/${order.id}/offers/${omar.user.id}/decline`, { token: customer.token, body: {} });
   assert.equal((afterDecline.offers ?? []).some(o => o.driverId === omar.user.id), false, 'Keep looking removes the declined higher offer');
   await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: rec.price + 1 } });
@@ -201,7 +196,10 @@ try {
   const cheapest = Math.ceil(nearRec.price * 0.8);
   assert.ok(cheapest - 1 < Math.min(50, nearRec.price - 1), 'the test needs an offer below the promo');
   await call(`/jobs/${promo.id}/offer`, { token: sami.token, body: { price: cheapest } });
-  promo = await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, { token: customer.token, body: { expectedPrice: cheapest } });
+  const samiOffer = (await call(`/orders/${promo.id}`, { token: customer.token })).offers.find(o => o.driverId === sami.user.id);
+  promo = await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, { token: customer.token,
+    body: { expectedPrice: cheapest, expectedRevision: samiOffer.revision } }); // the matching revision accepts
+  assert.equal(promo.status, 'assigned', 'accept takes the matching offer revision');
   assert.equal(promo.price, cheapest);
   assert.equal(promo.discount, cheapest - 1);
 
