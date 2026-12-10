@@ -33,8 +33,11 @@ const stable = (value: Row) => JSON.stringify(value, (_key, item) => item && typ
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 // Each engine advances its own recovery revision. Compare all order content except that derived counter;
 // identities and other tables (including financial versions) still compare every imported field.
+// Generated values are not imported content: the orders version is trigger-derived, and an offer revision is an
+// opaque server token that PostgreSQL issues for a row that arrives without one (a fresh token only asks for a new consent).
 const content = (table: Table, row: Row) => stable(Object.fromEntries(Object.entries(row)
-  .filter(([column]) => !(table.name === 'orders' && column === 'version') && !sqliteWebPushBinding(table, column))));
+  .filter(([column]) => !(table.name === 'orders' && column === 'version') && !(table.name === 'order_offers' && column === 'revision')
+    && !sqliteWebPushBinding(table, column))));
 const keyOf = (table: Table, row: Row) => hash(table.keyColumns.length
   ? stable(Object.fromEntries(table.keyColumns.map(column => [column,row[column]]))) : stable(row));
 export const minor = (amount: number | null) => {
