@@ -22,7 +22,7 @@ Implement the owner's ₪10 same-town parcel, ₪20 inter-town West Bank parcel,
 ### 1. Approve the first pricing areas
 
 - [ ] Use the existing Wind pilot footprint for the first same-town and inter-town test lanes. Ask operations to sign off on the stable IDs, polygon or vetted locality membership, accepted pin accuracy, endpoint combinations, direction-specific accessible routes, and eligible vehicle/courier scope. Keep a versioned area dataset with provenance and precedence. Record separately what makes a booking serviceable and how it is priced.
-- [ ] Write an Arabic and English location corpus for two supported pins in one town, two nearby villages, inter-town, a west-side route, a boundary edge, overlapping or uncertain membership, an unsupported endpoint, a closed checkpoint, and a route whose geometry exits and re-enters the approved region. Verify with local drivers who know the lanes. The ₪70 examples stay inactive until the owner confirms what “red line” means, how East Jerusalem is handled, and which routes, directions and carrier arrangements are permitted.
+- [ ] Write an Arabic and English location corpus for two supported pins in one town, two nearby villages, inter-town, a west-side route, a boundary edge, overlapping or uncertain membership, an unsupported endpoint, a closed checkpoint, and a route whose geometry exits and re-enters the approved region. Verify with local drivers who know the lanes. The ₪70 examples stay inactive until the owner confirms how East Jerusalem is handled and which directions and carrier arrangements are permitted. The scope, delivery to towns inside Israel, Arab and Israeli alike, was set on 11 Dec 2026.
 
 **Exit evidence** An approved West Bank lane list and a corpus with an expected tariff or a clear unavailable result for each case. Only approved operating areas can proceed to quoting. [Wind local operations](../docs/SYSTEM.md#7-local-operations-and-legal-validation) · [West Bank routing graph](../infra/osrm/build-west-bank.sh)
 
@@ -81,6 +81,6 @@ Implement the owner's ₪10 same-town parcel, ₪20 inter-town West Bank parcel,
 
 ## Decisions for the pilot
 
-- Confirm which area and directions “red line” covers before activating ₪70. Obtain the approved boundaries, lanes and carrier eligibility.
+- Before activating ₪70, confirm how East Jerusalem is handled, the permitted directions and the carrier. The scope was set by the owner on 11 Dec 2026: delivery to towns inside Israel, Arab and Israeli alike. Ticket 13 tracks the open points (`.scratch/pricing-open-items/issues/13-israel-side-tier.md`). Obtain the approved boundaries, lanes and carrier eligibility.
 - Validate the proposed private and shared rider rates, offer limits, large-parcel extra, and a one-town ₪0 shop service fee with observed rider cost and driver economics. The owner-set standard anchors are ₪10, ₪20 and ₪70 for parcels and ₪10 for shop delivery.
 - Collect a small local price and driver-cost sample for Tulkarm first, then add approved inter-town corridors based on route access and driver coverage. Record the sample period and size before reporting results as representative.

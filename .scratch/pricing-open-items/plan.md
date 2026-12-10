@@ -11,7 +11,7 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 1. **Offer consent bound to a revision.** A customer accepts one exact offer write, not just an amount. A retry after a lost response returns the winning result.
 2. **Server quotes on SQLite.** Production runs SQLite (D-11). There, `quotesAvailable()` returns `false`, so live bookings never use the immutable quote path. The same-town/inter-town category check at create does not run in production.
 3. **Area classification.** Today `isLocalParcel` (a city ID plus a 20 km `servedCity` radius) decides the ₪10/₪20 tier. Replace it with a versioned classifier that can grow into reviewed areas and lanes.
-4. **The ₪70 Israel-side tier.** This stays owner-gated (red line definition, directional lanes, carrier). It is ticketed as blocked so it does not get lost.
+4. **The ₪70 Israel-side tier.** Its scope is decided: delivery to towns inside Israel, Arab and Israeli (11 Dec). It stays owner-gated on East Jerusalem, directions and carrier. It is ticketed as blocked so it does not get lost.
 
 ## What the code says today (checked 11 Dec)
 
@@ -46,7 +46,7 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 06 SQLite crossings ───┘                │
                                         ▼
 09 classifier v1 ──► 10 corpus ──► 11 quote/create use classifier
-12 first lanes sign-off (owner/ops) ──► 13 ₪70 tier (owner)
+12 Tulkarm zone dataset (approved 11 Dec) ──► 13 ₪70 tier (owner)
 ```
 
 ## Task list
@@ -83,7 +83,7 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 - [ ] `npm run screens` and the design checks are unchanged (this is server only, so the copy budget does not move)
 
 ### Phase D: owner-gated
-- [ ] 12 · First pricing lanes signed off (needs-info: operations or owner)
+- [ ] 12 · First pricing lanes: build the Tulkarm zone dataset (ready-for-agent; owner approved the zone 11 Dec)
 - [ ] 13 · ₪70 Israel-side tier (needs-info; blocked by 11 and 12)
 
 ## Parallelization
@@ -104,9 +104,9 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 
 ## Open questions (owner)
 
-1. A large same-town parcel: is it ₪10 (`SPEC-parcel-standard.md`) or ₪20 (current code)? Ticket 09 keeps the current code until you decide.
-2. The ₪70 tier needs a definition of "red line", the handling of East Jerusalem, and the permitted directional lanes and carriers (ticket 13).
-3. Operations sign-off on the first same-town and inter-town lanes and their accepted pin accuracy (ticket 12).
+1. ~~A large same-town parcel: ₪10 or ₪20?~~ **Decided 11 Dec:** follow the other apps, so ₪20 (₪10 plus the ₪10 large line). See "Owner decisions" below.
+2. The ₪70 tier: **the scope was decided on 11 Dec** (deliveries into Israel, to Arab and Israeli towns). Still open: East Jerusalem, the directions, and who carries the parcel (ticket 13).
+3. ~~Sign-off on the first lanes~~ **Decided 11 Dec:** the Tulkarm zone is approved. The pin accuracy is set when the dataset is built (ticket 12).
 4. Approval to drop the leftover `wp0*` schemas in the cloud sandbox `sandbox-pg-host`. This blocks the full gates for 08 and for the 1.1.15 release.
 
 ## Who works each ticket (owner rule, 11 December 2026; see AGENTS.md)
@@ -127,9 +127,21 @@ Sources, all from the last month: the real-app studies `SHIPLY.md` (Shiply Pales
 
 | Decision | What the others do | Recommendation |
 | --- | --- | --- |
-| Large same-town parcel: ₪10 or ₪20 | Shiply's quote has "Parcel Price" plus a separate "Additional Cost" line (SHIPLY F-02 strings). HAAT shows each fee as its own labelled line. Uber prices by vehicle product, so a bigger item costs more. None of them prices every size the same. | **Keep ₪20 (₪10 plus a ₪10 "large" line),** as live code does. Correct `SPEC-parcel-standard.md` line 41 to match. This needs no code change, and a large item takes a car, so the driver's cost doesn't depend on the distance. |
+| Large same-town parcel: ₪10 or ₪20 | Shiply's quote has "Parcel Price" plus a separate "Additional Cost" line (SHIPLY F-02 strings). HAAT shows each fee as its own labelled line. Uber prices by vehicle product, so a bigger item costs more. None of them prices every size the same. | **Keep ₪20 (₪10 plus a ₪10 "large" line),** as live code does. Correct `SPEC-parcel-standard.md` line 41 to match (done 11 Dec). This needs no code change, and a large item takes a car, so the driver's cost doesn't depend on the distance. |
 | How "same town" is decided (tickets 09, 12) | Shiply's address is City / Village / Street (F-07). HAAT makes an **area a required address field** (HAAT §11.1). Souq Tulkarm attaches the **delivery fee and minimum to a zone** (index A1, A8). Uber uses H3 cells and geofenced service areas and says plainly "outside the delivery service area". | **Proposed (dataset work in ticket 12, not yet built):** priced zones keyed to locality IDs. Wind's `server/domain/locality-crosswalk.ts` is a GeoNames locality list used only to measure search recall. It has no prices and no camp membership, so the zone dataset needs authoritative locality or PCBS IDs and operations sign-off. A first proposal for Tulkarm: the city plus its adjacent camps as one ₪10 zone, and every other locality its own zone (₪20 between zones). The customer confirms the area when the pin is near an edge (the HAAT required-area step). An unknown area shows "outside the service area", never a guessed price. |
 | ₪70 Israel-side tier (ticket 13) | No studied app shows cross-line pricing, and HAAT's West Bank versus 1948 coverage is unknown. Shiply handles a different kind of carrier as **a partner service attached to the parcel** (JAYEEK: its own quality label, and the choice can't be undone once it's dated, F-06). | **Keep it off. If it is launched, run it as a partner-carrier service**, not with Wind captains. A licensed carrier that can drive on the Israel side takes over at an agreed handover point. The ₪70 is a fixed line on the quote, and booking is scheduled and operator-confirmed. How East Jerusalem is handled is the owner's decision. Until then the tier stays unavailable there. |
 | Offer consent (tickets 01–03) | Uber gives each offer step its own call (`offer/accept`, `ack`, `reject`, `expire`) and now types the offer payload. Souq stops and asks before any change beyond what the customer agreed (A9). Shiply has no driver bidding at all. | **Proceed as planned:** consent is bound to the exact offer revision, accepting at the recommended price stays the fastest path, and any higher amount needs a new consent. |
 | Changing the destination | Uber re-prices a changed destination and shows the new fare. Shiply locks the address type after creation (`cant-change-address_type`). Souq asks before any change. | **Keep today's flow:** before booking, a new destination means a new quote. After booking, it means a revised quote that both sides accept (`server/domain/destination-change.ts`). No silent re-pricing. |
 | Sandbox `wp0*` cleanup | (operations, not competitor) | **Approve.** The schemas are leftover test data, and the gate for 08 and for release 1.1.15 needs the space. |
+
+## Owner decisions (11 December 2026)
+
+The owner answered three of the open decisions above:
+
+| Decision | Owner's answer | What changes |
+| --- | --- | --- |
+| Large same-town parcel | "Use how the other apps do." None of the studied apps charges the same for every size: Shiply adds an "Additional Cost" line to the parcel price, HAAT shows each fee on its own line, and Uber prices by vehicle. | **₪20 = ₪10 same-town plus the ₪10 large line**, as `parcelFare` already does (`src/model.ts`). `SPEC-parcel-standard.md` criterion 1 is corrected. No code change. |
+| Tulkarm zone (ticket 12) | Approved. | Tulkarm city and its adjacent camps form one ₪10 same-town zone. Every other locality is its own zone, with ₪20 between zones. Ticket 12 is ready for the dataset work: authoritative locality or PCBS IDs, membership, pin accuracy and corpus cases. |
+| ₪70 tier (ticket 13) | "The ₪70 is for Israel delivery, in Arab towns and Israeli towns." | Scope: a parcel delivered to a town inside Israel costs ₪70. This applies to Arab towns (such as those in the Triangle and the Galilee) and to Israeli towns alike. The tier stays off until ticket 13 settles the open points: East Jerusalem, the permitted directions, and who carries the parcel. The recommendation above is a partner carrier with a handover point. |
+
+Still waiting for the owner: the sandbox `wp0*` cleanup (open question 4).
