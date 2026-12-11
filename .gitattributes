@@ -3,3 +3,5 @@ vendor/decode-uri-component/index.cjs -text
 *.sh text eol=lf
 vendor/picomatch-2/** -text
 vendor/picomatch-4/** -text
+# The native-runtime guard hashes assets/ bytes; keep them identical on every checkout.
+assets/** -text
