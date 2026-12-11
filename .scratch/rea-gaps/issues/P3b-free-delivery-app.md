@@ -15,7 +15,8 @@ Size: M · Gates: design → Codex Hub `gpt-6.2-astra` implements or reviews (Ki
       excludes a waived fee; the lowered-fee card claims no customer saving when delivery is waived.
 - [ ] Kit `MoneyLine`: the accessible label includes the struck amount ("Delivery free, was ₪ 10"), localized; the
       components doc entry and a test for every existing `strikeValue` caller change in the same PR.
-- [ ] Merchant settings: set or clear the threshold inside the admin range. Admin settings: the range.
+- [ ] Merchant settings: set or clear the threshold inside the admin range. Admin settings: the range, entered in
+      shekels and stored in raw agorot (the two new settings are agorot, unlike their shekel neighbours).
 - [ ] `node scripts/design-check.mjs` budget does not rise; `npm run screens` refreshed; A53 in Arabic and English.
 
 ## Files likely touched (M, about 9)

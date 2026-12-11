@@ -93,7 +93,8 @@ Tickets: `.scratch/rea-gaps/issues/P3a-free-delivery-server.md` (server, money +
 - `shop_orders.delivery_waived INTEGER NOT NULL DEFAULT 0` (0 or 1): what the customer was promised, frozen at
   placement (Q4a) and re-judged only by a customer basket edit before accept (Q4b).
 - Two admin settings beside the other shop settings in `src/model.ts`: `shopFreeDeliveryMinAgorot` and
-  `shopFreeDeliveryMaxAgorot`, both 0 by default, both added to `zeroAllowedSettings` and given a ceiling of 100000 (₪1,000, the
+  `shopFreeDeliveryMaxAgorot`, in raw agorot (unlike the shekel-denominated money settings beside them), both 0 by
+  default, both added to `zeroAllowedSettings` and given a ceiling of 100000 (₪1,000, the
   merchant minimum-order cap) in `settingCeilings`. While the maximum is 0 the offer is unavailable to every shop; no threshold is invented in code.
 
 **Meaning of the stored fee does not change.** `shop_orders.delivery_fee_agorot` and `orders.price` stay the
@@ -117,17 +118,23 @@ charged total. Once the order exists, all six places read the server's `delivery
 (sold-out removal, a lighter weighed item) never un-waives (Q4a). The service fee is never waived (Q3).
 
 **Money at completion (Q1, Q5, Q6, Q7): the shop's goods money pays the captain at the door.** The captain keeps the
-stored fee out of the door cash on every completed order, as today, so captain earnings (`/api/driver/earnings`) and
-the settlement formula (`shopDue`, `server/main.ts`) do not change. On a waived order the customer hands over goods +
+stored fee out of the door cash on every completed order, as today, so the settlement formula (`shopDue`,
+`server/main.ts`) does not change and captain earnings (`/api/driver/earnings`) change only by one exclusion (below). On a waived order the customer hands over goods +
 service only, so the fee the captain keeps comes out of the goods cash, and the shop funds it. With final goods G,
 service S, stored fee F (after any captain lowering) and `fund = waived ? min(F, G) : 0`:
 - `afterFinish`: the remittance due is `G + S - fund`; `atDoor = max(0, collected - F)` and `held = min(due, atDoor)`
   as today; `door_short` is `held - due` and `door_over` is `atDoor - held`, as today. An exact door posts neither.
-  If a shop-side drop left G below F (the waiver never un-waives, Q4a), the shop funds only its goods and the gap
-  `F - G` reaches Wind through the existing `door_short` row: Wind pays what the shop cannot.
-  If even `G + S` is below F (a drop removed almost every item), the captain keeps all the door cash and is still owed
-  `F - G - S`; the server pays that remainder once from Wind operating expenses with the existing `payTrip` helper
-  (its own ref `shop-free-delivery-gap-{id}`), so `shopDue` settles it. This edge is tested.
+  Cases, on an exact customer door (goods + service):
+  (a) `G >= F`: the shop funds F; no door row.
+  (b) `F - S <= G < F` (a shop-side drop; the waiver never un-waives, Q4a): the shop funds G; `door_short` is
+      `-(F - G)`, so Wind pays what the shop cannot.
+  (c) `G + S < F` (a drop removed almost every item): the shop funds G; `door_short` is `-S`; the captain keeps all the
+      door cash and is still owed `F - G - S`, which Wind pays once as a captain-book row of kind `free_delivery_gap`
+      (ref `shop-free-delivery-gap-{id}`) with its Wind `opex_trip` row (ref `shop-free-delivery-gap-opex-{id}`) and,
+      on PostgreSQL, its own trip journal (`businessRef` `order:{id}:shop_free_delivery_gap`, so it never collides with
+      a reattempt's `order:{id}:shop_trip`). `shopDue` already subtracts every captain-book row, so it settles; the
+      earnings trip sum excludes kind `free_delivery_gap`, because `orders.price` already counts F.
+  In every case Wind's two rows together carry `F - G` when G < F.
 - merchant book: one `free_delivery` row of `-fund`, ref `shop-free-delivery-{id}`, beside today's `goods` and
   `commission` rows. The merchant balance can go below zero only if `fund` plus the goods commission exceeds G; the
   payout cap (`payableAgorot`, `shop.ts` MER-07) already refuses a payout above the balance, so a negative balance
@@ -154,7 +161,9 @@ completion, exact door: the merchant `free_delivery` row is `-F` (also after a c
 earnings equal a normal order with the same stored fee; the captain's `shopDue` is the normal order's minus F (the
 captain keeps F of the goods cash); no `door_short`; the merchant balance is `G - commission - F`; on PostgreSQL the
 journal balances and the goods payable credit is `G - F`. Over- and under-collection post only the customer's excess
-or shortfall. A drop that leaves G below F: the shop funds G, `door_short` is the gap, no journal leg is negative.
+or shortfall. In cases (b) and (c) the shop funds G and no journal leg is negative.
+Case (b): `door_short = -(F - G)`, no gap row. Case (c): `door_short = -S`, a `free_delivery_gap` row of `F - G - S`,
+earnings gross F, and with an approved reattempt both trip journals post without an idempotency conflict.
 Reattempt adds only Wind's opex row; cancel, fail and return post today's rows and no `free_delivery` row; a refund
 leaves `free_delivery`. Admin maximum 0 refuses the merchant setting; a threshold below the shop's delivery fee is
 refused. Two reviews from two routes, neither the writer (money).

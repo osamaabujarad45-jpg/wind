@@ -17,8 +17,10 @@ Size: M · Gates: money + schema → two reviews from two routes, neither the wr
       waived.
 - [ ] Completion per the build spec's `fund = min(F, G)` rule: the captain keeps the stored fee from the door cash as
       today; the remittance due is `G + S - fund`; merchant `free_delivery` row `-fund` (ref `shop-free-delivery-{id}`);
-      the PostgreSQL collection journal legs as specified (none negative). Earnings equal a normal order; `shopDue` is
-      the normal order's minus `fund` (test). Reattempt, cancel, fail, return and refund unchanged.
+      the PostgreSQL collection journal legs as specified (none negative); cases (a), (b), (c) as the build spec states,
+      case (c) through the `free_delivery_gap` kind with its own refs and journal ref, excluded from the earnings trip
+      sum. On an exact door `shopDue` is the normal order's minus F and earnings gross is F (test). Reattempt, cancel,
+      fail, return and refund unchanged.
 - [ ] The merchant setting refuses a threshold below the shop's delivery fee.
 - [ ] Merchant setting inside the admin range; 409 `free_delivery_unavailable` while the maximum is 0.
 
@@ -32,5 +34,5 @@ The spec's test list on SQLite and PostgreSQL (dual-mode test plus a `tests/pg-*
 server/domain/shop.ts, src/model.ts (settings incl. `zeroAllowedSettings` and ceilings, the customer-delivery helper,
 `ShopView`), server/db/sqlite-shop.ts + server/db/postgres-<name>.sql + postgres-schema.ts + postgres-schema.sql,
 docs/implementation/contracts/schema.json, tests/shop-free-delivery.test.mjs + a `tests/pg-*.mjs` wrapper in
-scripts/check-persistence.mjs, the readiness tests (db-api, pg-contracts). `server/main.ts` only if the journal call
-needs it; settlement and earnings must not change.
+scripts/check-persistence.mjs, the readiness tests (db-api, pg-contracts). `server/main.ts` for the gap journal ref and
+the one earnings exclusion; the settlement formula must not change.
