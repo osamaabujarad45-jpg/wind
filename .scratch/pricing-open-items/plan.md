@@ -52,10 +52,10 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 ## Task list
 
 ### Phase A: offer consent (money; two reviewers each)
-- [ ] 01 · Offer revision token on both backends (M)
-- [ ] 02 · Accept the exact revision and amount (S)
-- [ ] 03 · Replay-safe accept and the stored accepted revision (M)
-- [ ] 04 · Audit price ceilings on every requeue and reassignment path (research)
+- [x] 01 · Offer revision token on both backends (M) — #239
+- [x] 02 · Accept the exact revision and amount (S) — #241
+- [x] 03 · Replay-safe accept and the stored accepted revision (M) — #244
+- [x] 04 · Audit price ceilings on every requeue and reassignment path (research) — #243
 
 ### Checkpoint A
 - [ ] `offers.test.mjs` (SQLite) and `pg-offers.mjs` (PostgreSQL 18) pass in the cloud sandbox, along with lint and both typechecks
@@ -63,9 +63,9 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 - [ ] A53: a driver edits an offer while the customer's card is open, and accepting the old card shows `offer_changed` in Arabic and English
 
 ### Phase B: server quotes on SQLite (money and persistence; two reviewers each)
-- [ ] 05 · Make quote SQL portable and add `declared_scope` on SQLite (M)
-- [ ] 06 · Restriction crossings without PostGIS (M) (highest unknown; start early)
-- [ ] 07 · Turn on quotes on SQLite behind `WIND_SQLITE_QUOTES` (M)
+- [x] 05 · Make quote SQL portable and add `declared_scope` on SQLite (M) — #245
+- [x] 06 · Restriction crossings without PostGIS (M) (highest unknown; start early) — #248
+- [x] 07 · Turn on quotes on SQLite behind `WIND_SQLITE_QUOTES` (M) — #250
 
 ### Checkpoint B
 - [ ] New SQLite quote suite plus `quotes.mjs` and `quotes-routing.mjs` (PostgreSQL) green, along with `check-contracts` and the persistence gate
@@ -74,8 +74,8 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 - [ ] 08 · Production rollout (blocked on the sandbox `wp0*` cleanup the owner must approve)
 
 ### Phase C: area classification
-- [ ] 09 · Pure classifier, with dataset v1 equal to today's rule (S)
-- [ ] 10 · Arabic and English parcel location corpus (S)
+- [x] 09 · Pure classifier, with dataset v1 equal to today's rule (S) — #246
+- [x] 10 · Arabic and English parcel location corpus (S) — #249
 - [ ] 11 · Price, create and the category check use the classifier and record its version (M)
 
 ### Checkpoint C

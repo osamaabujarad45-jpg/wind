@@ -1,0 +1,528 @@
+{
+  "package": "com.shiplypalestinemobileapp",
+  "label": "Shiply Palestine",
+  "domain": "shiply",
+  "generated_at": "2026-12-11T07:50:39.471Z",
+  "artifact_sha256": "c2f761ae9bd426e99960fdb70f8aa7fc21cc4be4cd45e07fdb1bec98eb9e9e96",
+  "facts": {
+    "package_name": "com.shiplypalestinemobileapp",
+    "version_name": "1.8533",
+    "version_code": "318",
+    "min_sdk": "24",
+    "target_sdk": "36",
+    "permissions": [
+      "android.permission.CAMERA",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+      "android.permission.INTERNET",
+      "android.permission.MODIFY_AUDIO_SETTINGS",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.RECORD_AUDIO",
+      "android.permission.SYSTEM_ALERT_WINDOW",
+      "android.permission.USE_BIOMETRIC",
+      "android.permission.USE_FINGERPRINT",
+      "android.permission.VIBRATE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+      "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.ACCESS_WIFI_STATE",
+      "android.permission.WAKE_LOCK",
+      "android.permission.DOWNLOAD_WITHOUT_NOTIFICATION",
+      "android.permission.DETECT_SCREEN_CAPTURE",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
+      "android.permission.POST_NOTIFICATIONS",
+      "com.google.android.c2dm.permission.RECEIVE",
+      "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+      "com.google.android.gms.permission.AD_ID",
+      "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+      "android.permission.ACCESS_ADSERVICES_AD_ID",
+      "com.shiplypalestinemobileapp.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+      "android.permission.SCHEDULE_EXACT_ALARM",
+      "android.permission.BROADCAST_CLOSE_SYSTEM_DIALOGS",
+      "android.permission.ACCESS_NOTIFICATION_POLICY"
+    ],
+    "class_count": 28783,
+    "resource_count": 1290,
+    "engine": {
+      "name": "jadx-headless-mcp",
+      "version": "0.8.0",
+      "artifact_sha256": "4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372",
+      "source_revision": "2b2a560e8035169f75e3c4f1695e773f9c0eebd0",
+      "worker_count": 1,
+      "heap_limit_mib": 8192
+    },
+    "manifest_status": "complete",
+    "signature_verification": "not_performed",
+    "components": {
+      "by_kind": {
+        "activity": 9,
+        "activity-alias": 0,
+        "service": 19,
+        "receiver": 17,
+        "provider": 13
+      },
+      "exported_declarations": {
+        "true": 9,
+        "false": 48,
+        "unknown": 1
+      },
+      "exported_defaults": {
+        "true": 19,
+        "false": 39,
+        "unknown": 0
+      },
+      "matching_components": 58,
+      "status": "complete"
+    }
+  },
+  "component_inventory_coverage": "complete",
+  "exported_components": [
+    {
+      "kind": "activity",
+      "name": "com.shiplypalestinemobileapp.MainActivity",
+      "permission": null
+    },
+    {
+      "kind": "receiver",
+      "name": "io.invertase.firebase.messaging.ReactNativeFirebaseMessagingReceiver",
+      "permission": "com.google.android.c2dm.permission.SEND"
+    },
+    {
+      "kind": "service",
+      "name": "androidx.work.impl.background.systemjob.SystemJobService",
+      "permission": "android.permission.BIND_JOB_SERVICE"
+    },
+    {
+      "kind": "receiver",
+      "name": "androidx.work.impl.diagnostics.DiagnosticsReceiver",
+      "permission": "android.permission.DUMP"
+    },
+    {
+      "kind": "service",
+      "name": "com.google.android.gms.auth.api.signin.RevocationBoundService",
+      "permission": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION"
+    },
+    {
+      "kind": "receiver",
+      "name": "com.google.firebase.iid.FirebaseInstanceIdReceiver",
+      "permission": "com.google.android.c2dm.permission.SEND"
+    },
+    {
+      "kind": "receiver",
+      "name": "androidx.profileinstaller.ProfileInstallReceiver",
+      "permission": "android.permission.DUMP"
+    },
+    {
+      "kind": "activity",
+      "name": "app.notifee.core.NotificationReceiverActivity",
+      "permission": null
+    },
+    {
+      "kind": "receiver",
+      "name": "app.notifee.core.AlarmPermissionBroadcastReceiver",
+      "permission": null
+    }
+  ],
+  "probes": {
+    "Map": {
+      "coverage": "partial",
+      "match_count": 256,
+      "matches": [
+        "defpackage.Camera2StreamConfigurationMap",
+        "androidx.arch.core.internal.FastSafeIterableMap",
+        "androidx.arch.core.internal.SafeIterableMap",
+        "androidx.camera.camera2.compat.StreamConfigurationMapCompat",
+        "androidx.camera.camera2.compat.StreamConfigurationMapCompatApi34Impl",
+        "androidx.camera.camera2.compat.StreamConfigurationMapCompatBaseImpl",
+        "androidx.camera.camera2.compat.StreamConfigurationMapCompatBaseImplKt",
+        "androidx.camera.camera2.compat.StreamConfigurationMapCompat_Factory",
+        "androidx.camera.camera2.config.CameraModule_Companion_ProvideStreamConfigurationMapFactory",
+        "androidx.camera.camera2.impl.CameraCallbackMap",
+        "androidx.camera.camera2.impl.CameraCallbackMap_Factory",
+        "androidx.camera.camera2.pipe.CameraMultiResolutionStreamConfigurationMap",
+        "androidx.camera.camera2.pipe.CameraStreamConfigurationMap",
+        "androidx.camera.camera2.pipe.compat.Camera2MultiResolutionStreamConfigurationMap",
+        "androidx.camera.camera2.pipe.compat.CaptureSessionState$configureSurfaceMap$1$1",
+        "androidx.camera.camera2.pipe.compat.CaptureSessionState$configureSurfaceMap$1$2",
+        "androidx.camera.core.impl.utils.MappingRedirectableLiveData",
+        "androidx.collection.ArrayMap",
+        "androidx.collection.ArrayMapKt",
+        "androidx.collection.FloatFloatMap",
+        "androidx.collection.FloatFloatMapKt",
+        "androidx.collection.FloatIntMap",
+        "androidx.collection.FloatIntMapKt",
+        "androidx.collection.FloatLongMap",
+        "androidx.collection.FloatLongMapKt"
+      ]
+    },
+    "Location": {
+      "coverage": "complete",
+      "match_count": 45,
+      "matches": [
+        "androidx.compose.runtime.tooling.LocationSourceInformation",
+        "androidx.compose.runtime.tooling.ObjectLocation",
+        "androidx.core.location.LocationCompat",
+        "androidx.core.location.LocationKt",
+        "androidx.core.location.LocationListenerCompat",
+        "androidx.core.location.LocationManagerCompat",
+        "androidx.core.location.LocationManagerCompat$$ExternalSyntheticLambda2",
+        "androidx.core.location.LocationRequestCompat",
+        "androidx.media3.container.Mp4LocationData",
+        "androidx.webkit.BlockingStartUpLocation",
+        "com.facebook.react.devsupport.ChangeBundleLocationDialog",
+        "com.google.android.gms.location.CurrentLocationRequest",
+        "com.google.android.gms.location.FusedLocationProviderApi",
+        "com.google.android.gms.location.FusedLocationProviderClient",
+        "com.google.android.gms.location.LastLocationRequest",
+        "com.google.android.gms.location.LocationAvailability",
+        "com.google.android.gms.location.LocationCallback",
+        "com.google.android.gms.location.LocationListener",
+        "com.google.android.gms.location.LocationRequest",
+        "com.google.android.gms.location.LocationResult",
+        "com.google.android.gms.location.LocationServices",
+        "com.google.android.gms.location.LocationSettingsRequest",
+        "com.google.android.gms.location.LocationSettingsResponse",
+        "com.google.android.gms.location.LocationSettingsResult",
+        "com.google.android.gms.location.LocationSettingsStates"
+      ]
+    },
+    "Order": {
+      "coverage": "complete",
+      "match_count": 63,
+      "matches": [
+        "androidx.camera.camera2.compat.quirk.SurfaceOrderQuirk",
+        "androidx.camera.core.impl.utils.ByteOrderedDataInputStream",
+        "androidx.camera.core.impl.utils.ByteOrderedDataOutputStream",
+        "androidx.camera.core.internal.compat.quirk.SurfaceOrderQuirk",
+        "androidx.collection.MutableOrderedScatterSet",
+        "androidx.collection.MutableOrderedSetWrapper",
+        "androidx.collection.MutableOrderedSetWrapper$iterator$1$iterator$1",
+        "androidx.collection.OrderedScatterSet",
+        "androidx.collection.OrderedScatterSetKt",
+        "androidx.collection.OrderedSetWrapper",
+        "androidx.compose.foundation.AndroidExternalSurfaceZOrder",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.LinkedValue",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.MutableMapEntry",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMap",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapBuilder",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapBuilderEntries",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapBuilderEntriesIterator",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapBuilderKeys",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapBuilderKeysIterator",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapBuilderLinksIterator",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapBuilderValues",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapBuilderValuesIterator",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapEntries",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapEntriesIterator",
+        "androidx.compose.runtime.external.kotlinx.collections.immutable.implementations.persistentOrderedMap.PersistentOrderedMapKeys"
+      ]
+    },
+    "Payment": {
+      "coverage": "complete",
+      "match_count": 1,
+      "matches": [
+        "com.google.android.gms.fido.fido2.api.common.GoogleThirdPartyPaymentExtension"
+      ]
+    },
+    "Wallet": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Chat": {
+      "coverage": "complete",
+      "match_count": 1,
+      "matches": [
+        "cl.json.social.SnapChatShare"
+      ]
+    },
+    "Message": {
+      "coverage": "complete",
+      "match_count": 97,
+      "matches": [
+        "android.support.customtabs.IPostMessageService",
+        "androidx.browser.customtabs.PostMessageBackend",
+        "androidx.browser.customtabs.PostMessageService",
+        "androidx.browser.customtabs.PostMessageServiceConnection",
+        "androidx.core.os.MessageCompat",
+        "androidx.datastore.core.Message",
+        "androidx.datastore.preferences.protobuf.AbstractMessageLite",
+        "androidx.datastore.preferences.protobuf.GeneratedMessageInfoFactory",
+        "androidx.datastore.preferences.protobuf.GeneratedMessageLite",
+        "androidx.datastore.preferences.protobuf.MessageInfo",
+        "androidx.datastore.preferences.protobuf.MessageInfoFactory",
+        "androidx.datastore.preferences.protobuf.MessageLite",
+        "androidx.datastore.preferences.protobuf.MessageLiteOrBuilder",
+        "androidx.datastore.preferences.protobuf.MessageLiteToString",
+        "androidx.datastore.preferences.protobuf.MessageSchema",
+        "androidx.datastore.preferences.protobuf.MessageSetSchema",
+        "androidx.datastore.preferences.protobuf.RawMessageInfo",
+        "androidx.datastore.preferences.protobuf.StructuralMessageInfo",
+        "androidx.datastore.preferences.protobuf.UninitializedMessageException",
+        "androidx.media3.common.ErrorMessageProvider",
+        "androidx.media3.exoplayer.PlayerMessage",
+        "androidx.media3.extractor.metadata.emsg.EventMessage",
+        "androidx.media3.extractor.metadata.emsg.EventMessageDecoder",
+        "androidx.media3.extractor.metadata.emsg.EventMessageEncoder",
+        "androidx.recyclerview.widget.MessageThreadUtil"
+      ]
+    },
+    "Rating": {
+      "coverage": "complete",
+      "match_count": 9,
+      "matches": [
+        "android.support.v4.media.RatingCompat",
+        "androidx.appcompat.widget.AppCompatRatingBar",
+        "androidx.media3.common.HeartRating",
+        "androidx.media3.common.PercentageRating",
+        "androidx.media3.common.Rating",
+        "androidx.media3.common.StarRating",
+        "androidx.media3.common.ThumbRating",
+        "androidx.media3.session.legacy.RatingCompat",
+        "org.apache.commons.codec.language.MatchRatingApproachEncoder"
+      ]
+    },
+    "Track": {
+      "coverage": "complete",
+      "match_count": 128,
+      "matches": [
+        "androidx.activity.PipHintTrackerKt",
+        "androidx.activity.PipHintTrackerKt$trackPipAnimationHintView$flow$1",
+        "androidx.camera.camera2.pipe.SurfaceTracker",
+        "androidx.compose.foundation.gestures.DifferentialVelocityTracker",
+        "androidx.compose.foundation.gestures.ScrollableNode$onTrackpadScrollStopped$1",
+        "androidx.compose.foundation.gestures.TrackpadScrollingLogic",
+        "androidx.compose.foundation.layout.GridTrackSize",
+        "androidx.compose.foundation.layout.GridTrackSizes",
+        "androidx.compose.foundation.layout.GridTrackSpec",
+        "androidx.compose.foundation.text.input.internal.ChangeTracker",
+        "androidx.compose.ui.graphics.layer.ChildLayerDependenciesTracker",
+        "androidx.compose.ui.input.pointer.HitPathTracker",
+        "androidx.compose.ui.input.pointer.util.DefaultVelocityTracker",
+        "androidx.compose.ui.input.pointer.util.ExperimentalVelocityTrackerApi",
+        "androidx.compose.ui.input.pointer.util.PlatformVelocityTracker",
+        "androidx.compose.ui.input.pointer.util.PlatformVelocityTracker_androidKt",
+        "androidx.compose.ui.input.pointer.util.VelocityTracker",
+        "androidx.compose.ui.input.pointer.util.VelocityTracker1D",
+        "androidx.compose.ui.input.pointer.util.VelocityTrackerKt",
+        "androidx.compose.ui.node.MutableVectorWithMutationTracking",
+        "androidx.compose.ui.node.RulerTrackingMap",
+        "androidx.compose.ui.scrollcapture.ComposeScrollCaptureCallback$scrollTracker$1",
+        "androidx.compose.ui.text.platform.TypefaceDirtyTrackerLinkedList",
+        "androidx.core.view.VelocityTrackerCompat",
+        "androidx.core.view.VelocityTrackerFallback"
+      ]
+    },
+    "Delivery": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Driver": {
+      "coverage": "complete",
+      "match_count": 3,
+      "matches": [
+        "com.facebook.react.animated.AnimationDriver",
+        "com.facebook.react.animated.EventAnimationDriver",
+        "com.facebook.react.animated.FrameBasedAnimationDriver"
+      ]
+    },
+    "Trip": {
+      "coverage": "complete",
+      "match_count": 5,
+      "matches": [
+        "kotlin.Triple",
+        "kotlinx.serialization.internal.TripleSerializer",
+        "org.apache.commons.lang3.tuple.ImmutableTriple",
+        "org.apache.commons.lang3.tuple.MutableTriple",
+        "org.apache.commons.lang3.tuple.Triple"
+      ]
+    },
+    "Route": {
+      "coverage": "complete",
+      "match_count": 6,
+      "matches": [
+        "com.facebook.react.MemoryPressureRouter",
+        "expo.modules.router.ExpoRouterModule",
+        "okhttp3.Route",
+        "okhttp3.internal.connection.RouteDatabase",
+        "okhttp3.internal.connection.RouteException",
+        "okhttp3.internal.connection.RouteSelector"
+      ]
+    },
+    "Notification": {
+      "coverage": "complete",
+      "match_count": 42,
+      "matches": [
+        "android.support.v4.app.INotificationSideChannel",
+        "androidx.browser.trusted.NotificationApiHelperForM",
+        "androidx.browser.trusted.NotificationApiHelperForO",
+        "androidx.core.app.NotificationBuilderWithBuilderAccessor",
+        "androidx.core.app.NotificationChannelCompat",
+        "androidx.core.app.NotificationChannelGroupCompat",
+        "androidx.core.app.NotificationCompat",
+        "androidx.core.app.NotificationCompatBuilder",
+        "androidx.core.app.NotificationCompatExtras",
+        "androidx.core.app.NotificationCompatJellybean",
+        "androidx.core.app.NotificationCompatSideChannelService",
+        "androidx.core.app.NotificationManagerCompat",
+        "androidx.datastore.core.SingleProcessCoordinator$updateNotifications$1",
+        "androidx.media.app.NotificationCompat",
+        "androidx.media3.common.util.NotificationUtil",
+        "androidx.media3.exoplayer.offline.DownloadNotificationHelper",
+        "androidx.media3.session.DefaultMediaNotificationProvider",
+        "androidx.media3.session.MediaNotification",
+        "androidx.media3.session.MediaNotificationManager",
+        "androidx.media3.session.MediaStyleNotificationHelper",
+        "androidx.media3.ui.PlayerNotificationManager",
+        "app.notifee.core.NotificationAlarmReceiver",
+        "app.notifee.core.NotificationReceiverActivity",
+        "app.notifee.core.event.NotificationEvent",
+        "app.notifee.core.model.NotificationAndroidActionModel"
+      ]
+    },
+    "Parcel": {
+      "coverage": "complete",
+      "match_count": 65,
+      "matches": [
+        "android.support.v4.app.RemoteActionCompatParcelizer",
+        "android.support.v4.graphics.drawable.IconCompatParcelizer",
+        "android.support.v4.media.AudioAttributesCompatParcelizer",
+        "android.support.v4.media.AudioAttributesImplApi21Parcelizer",
+        "android.support.v4.media.AudioAttributesImplApi26Parcelizer",
+        "android.support.v4.media.AudioAttributesImplBaseParcelizer",
+        "android.support.v4.media.session.ParcelableVolumeInfo",
+        "androidx.compose.runtime.ParcelableSnapshotMutableDoubleState",
+        "androidx.compose.runtime.ParcelableSnapshotMutableFloatState",
+        "androidx.compose.runtime.ParcelableSnapshotMutableIntState",
+        "androidx.compose.runtime.ParcelableSnapshotMutableLongState",
+        "androidx.compose.runtime.ParcelableSnapshotMutableState",
+        "androidx.core.app.RemoteActionCompatParcelizer",
+        "androidx.core.graphics.drawable.IconCompatParcelizer",
+        "androidx.core.os.ParcelCompat",
+        "androidx.core.os.ParcelKt",
+        "androidx.core.os.ParcelableCompat",
+        "androidx.core.os.ParcelableCompatCreatorCallbacks",
+        "androidx.media.AudioAttributesCompatParcelizer",
+        "androidx.media.AudioAttributesImplApi21Parcelizer",
+        "androidx.media.AudioAttributesImplApi26Parcelizer",
+        "androidx.media.AudioAttributesImplBaseParcelizer",
+        "androidx.media3.session.legacy.LegacyParcelableUtil",
+        "androidx.savedstate.serialization.serializers.DefaultParcelableSerializer",
+        "androidx.savedstate.serialization.serializers.ParcelableArraySerializer"
+      ]
+    },
+    "Package": {
+      "coverage": "complete",
+      "match_count": 124,
+      "matches": [
+        "androidx.biometric.PackageUtils",
+        "androidx.browser.trusted.PackageIdentityUtils",
+        "androidx.camera.camera2.pipe.config.CameraPipeModule_Companion_ProvidePackageManagerFactory",
+        "androidx.core.content.PackageManagerCompat",
+        "androidx.core.content.pm.PackageInfoCompat",
+        "androidx.core.flagging.AconfigPackageCompat",
+        "androidx.core.flagging.AconfigPackageCompatApi36Impl",
+        "androidx.core.flagging.AconfigPackageCompatNoopImpl",
+        "androidx.work.impl.utils.PackageManagerHelper",
+        "cl.json.RNSharePackage",
+        "com.BV.LinearGradient.LinearGradientPackage",
+        "com.ReactNativeBlobUtil.ReactNativeBlobUtilPackage",
+        "com.facebook.react.BaseReactPackage",
+        "com.facebook.react.BaseReactPackage$getNativeModuleIterator$$inlined$Iterable$1",
+        "com.facebook.react.BaseReactPackage$getNativeModuleIterator$1$1",
+        "com.facebook.react.DebugCorePackage",
+        "com.facebook.react.PackageList",
+        "com.facebook.react.ReactPackage",
+        "com.facebook.react.ReactPackageHelper",
+        "com.facebook.react.ReactPackageHelper$getNativeModuleIterator$$inlined$Iterable$1",
+        "com.facebook.react.ReactPackageHelper$getNativeModuleIterator$1$1",
+        "com.facebook.react.ReactPackageTurboModuleManagerDelegate",
+        "com.facebook.react.TurboReactPackage",
+        "com.facebook.react.ViewManagerOnDemandReactPackage",
+        "com.facebook.react.devsupport.CxxInspectorPackagerConnection"
+      ]
+    },
+    "Invoice": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Menu": {
+      "coverage": "complete",
+      "match_count": 192,
+      "matches": [
+        "androidx.annotation.MenuRes",
+        "androidx.appcompat.view.SupportMenuInflater",
+        "androidx.appcompat.view.menu.ActionMenuItem",
+        "androidx.appcompat.view.menu.ActionMenuItemView",
+        "androidx.appcompat.view.menu.BaseMenuPresenter",
+        "androidx.appcompat.view.menu.BaseMenuWrapper",
+        "androidx.appcompat.view.menu.CascadingMenuPopup",
+        "androidx.appcompat.view.menu.ExpandedMenuView",
+        "androidx.appcompat.view.menu.ListMenuItemView",
+        "androidx.appcompat.view.menu.ListMenuPresenter",
+        "androidx.appcompat.view.menu.MenuAdapter",
+        "androidx.appcompat.view.menu.MenuBuilder",
+        "androidx.appcompat.view.menu.MenuDialogHelper",
+        "androidx.appcompat.view.menu.MenuHelper",
+        "androidx.appcompat.view.menu.MenuItemImpl",
+        "androidx.appcompat.view.menu.MenuItemWrapperICS",
+        "androidx.appcompat.view.menu.MenuPopup",
+        "androidx.appcompat.view.menu.MenuPopupHelper",
+        "androidx.appcompat.view.menu.MenuPresenter",
+        "androidx.appcompat.view.menu.MenuView",
+        "androidx.appcompat.view.menu.MenuWrapperICS",
+        "androidx.appcompat.view.menu.ShowableListMenu",
+        "androidx.appcompat.view.menu.StandardMenuPopup",
+        "androidx.appcompat.view.menu.SubMenuBuilder",
+        "androidx.appcompat.view.menu.SubMenuWrapperICS"
+      ]
+    },
+    "Restaurant": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Cart": {
+      "coverage": "complete",
+      "match_count": 1,
+      "matches": [
+        "com.google.common.collect.CartesianList"
+      ]
+    },
+    "Courier": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    }
+  },
+  "signature": {
+    "status": "ok",
+    "detail": {
+      "present": false,
+      "has_manifest": false,
+      "signature_files": [],
+      "block_files": [],
+      "signers": []
+    }
+  },
+  "limitations": [
+    "Static decompiler observations do not establish runtime behavior; the APK is never executed.",
+    "Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.",
+    "Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.",
+    "Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.",
+    "Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+  ],
+  "unknowns": [
+    "APK signatures were not verified; package declarations do not establish authenticity or runtime behavior.",
+    "Static analysis only: server-side pricing, dispatch and billing behaviour are not observable from the client APK.",
+    "Split APK contents (config/native splits) are inventoried on disk but jadx coverage here is the base APK unless noted."
+  ],
+  "pulled_splits": [
+    "base.apk",
+    "split_config.ar.apk",
+    "split_config.arm64_v8a.apk",
+    "split_config.xxhdpi.apk"
+  ],
+  "component_rows_seen": 58
+}

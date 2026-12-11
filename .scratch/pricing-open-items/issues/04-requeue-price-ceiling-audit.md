@@ -1,6 +1,6 @@
 # 04 · Audit price ceilings on every requeue and reassignment path
 
-Status: ready-for-agent
+Status: resolved
 Type: research
 Scope: S (tests only; fixes become child tickets)
 
@@ -47,3 +47,7 @@ Integration gate: 1 suites passed
 ```
 
 The same direct suite also passed in Docker cloud sandbox `sbx_001m7sknp49sr4g8bytx182r0z2` on Node 24.12.0, using isolated workspace `wind-requeue-price-ceiling-0d0ea418`; all six path lines and `requeue-price-ceiling: all 6 paths passed` matched the local output. The temporary remote workspace was removed after the run.
+
+## Answer
+
+Merged in [PR #243](https://github.com/osamaabujarad45-jpg/wind/pull/243) (merge `8cf3ce67`, 11 December 2026). The PR records the reviews and verification.

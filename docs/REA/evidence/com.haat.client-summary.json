@@ -1,0 +1,472 @@
+{
+  "package": "com.haat.client",
+  "label": "HAAT client",
+  "domain": "haat",
+  "generated_at": "2026-12-11T07:18:08.727Z",
+  "artifact_sha256": "236f8c2ad085eba7709b27ec442afc0b5c990d531bca12f5da148234d8de902b",
+  "facts": {
+    "package_name": "com.haat.client",
+    "version_name": "21.0.5",
+    "version_code": "316",
+    "min_sdk": "32",
+    "target_sdk": "36",
+    "permissions": [
+      "android.permission.ACCESS_COARSE_LOCATION",
+      "android.permission.ACCESS_FINE_LOCATION",
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.READ_PHONE_STATE",
+      "android.permission.CAMERA",
+      "android.permission.CALL_PHONE",
+      "android.permission.VIBRATE",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.POST_PROMOTED_NOTIFICATIONS",
+      "com.google.android.gms.permission.AD_ID",
+      "android.permission.SCHEDULE_EXACT_ALARM",
+      "android.permission.USE_EXACT_ALARM",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+      "android.permission.RECORD_AUDIO",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WAKE_LOCK",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
+      "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+      "com.google.android.c2dm.permission.RECEIVE",
+      "android.permission.ACCESS_WIFI_STATE",
+      "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+      "android.permission.ACCESS_ADSERVICES_AD_ID",
+      "com.samsung.android.mapsagent.permission.READ_APP_INFO",
+      "com.huawei.appmarket.service.commondata.permission.GET_COMMON_DATA",
+      "com.haat.client.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+      "com.android.vending.CHECK_LICENSE"
+    ],
+    "class_count": 19654,
+    "resource_count": 2174,
+    "engine": {
+      "name": "jadx-headless-mcp",
+      "version": "0.8.0",
+      "artifact_sha256": "4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372",
+      "source_revision": "2b2a560e8035169f75e3c4f1695e773f9c0eebd0",
+      "worker_count": 1,
+      "heap_limit_mib": 8192
+    },
+    "manifest_status": "complete",
+    "signature_verification": "not_performed",
+    "components": {
+      "by_kind": {
+        "activity": 53,
+        "activity-alias": 1,
+        "service": 17,
+        "receiver": 19,
+        "provider": 7
+      },
+      "exported_declarations": {
+        "true": 10,
+        "false": 73,
+        "unknown": 14
+      },
+      "exported_defaults": {
+        "true": 21,
+        "false": 76,
+        "unknown": 0
+      },
+      "matching_components": 97,
+      "status": "complete"
+    }
+  },
+  "component_inventory_coverage": "complete",
+  "exported_components": [
+    {
+      "kind": "activity",
+      "name": "com.haat.client.ui.activity.venue.VenueActivity$Market",
+      "permission": null
+    },
+    {
+      "kind": "activity",
+      "name": "com.haat.client.SplashActivity",
+      "permission": null
+    },
+    {
+      "kind": "activity-alias",
+      "name": "com.haat.client.AppLauncher",
+      "permission": null
+    },
+    {
+      "kind": "service",
+      "name": "com.haat.client.fcm.MyFirebaseMessagingService",
+      "permission": null
+    },
+    {
+      "kind": "service",
+      "name": "androidx.work.impl.background.systemjob.SystemJobService",
+      "permission": "android.permission.BIND_JOB_SERVICE"
+    },
+    {
+      "kind": "receiver",
+      "name": "androidx.work.impl.diagnostics.DiagnosticsReceiver",
+      "permission": "android.permission.DUMP"
+    },
+    {
+      "kind": "service",
+      "name": "com.google.android.gms.auth.api.signin.RevocationBoundService",
+      "permission": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION"
+    },
+    {
+      "kind": "activity",
+      "name": "com.facebook.CustomTabActivity",
+      "permission": null
+    },
+    {
+      "kind": "receiver",
+      "name": "com.google.firebase.iid.FirebaseInstanceIdReceiver",
+      "permission": "com.google.android.c2dm.permission.SEND"
+    },
+    {
+      "kind": "receiver",
+      "name": "androidx.profileinstaller.ProfileInstallReceiver",
+      "permission": "android.permission.DUMP"
+    }
+  ],
+  "probes": {
+    "Map": {
+      "coverage": "complete",
+      "match_count": 22,
+      "matches": [
+        "com.google.android.gms.maps.GoogleMapOptions",
+        "com.google.android.gms.maps.SupportMapFragment",
+        "com.google.gson.internal.bind.MapTypeAdapterFactory",
+        "io.intercom.android.sdk.helpcenter.search.ArticleSearchViewModel$1$invokeSuspend$$inlined$flatMapLatest$1",
+        "io.intercom.android.sdk.utilities.extensions.MapExtensionsKt",
+        "kotlin.collections.AbstractMap",
+        "kotlin.collections.AbstractMap$keys$1$iterator$1",
+        "kotlin.collections.AbstractMap$values$1$iterator$1",
+        "kotlin.collections.AbstractMutableMap",
+        "kotlin.collections.MapAccessorsKt",
+        "kotlin.collections.MapsKt",
+        "kotlin.collections.builders.AbstractMapBuilderEntrySet",
+        "kotlin.collections.builders.MapBuilder",
+        "kotlin.collections.builders.MapBuilderEntries",
+        "kotlin.collections.builders.MapBuilderKeys",
+        "kotlin.collections.builders.MapBuilderValues",
+        "kotlin.collections.builders.SerializedMap",
+        "kotlin.io.FileTreeWalk$FileTreeWalkIterator$WhenMappings",
+        "kotlin.jvm.JvmClassMappingKt",
+        "kotlin.jvm.internal.markers.KMappedMarker",
+        "kotlin.jvm.internal.markers.KMutableMap",
+        "kotlin.text._OneToManyTitlecaseMappingsKt"
+      ]
+    },
+    "Location": {
+      "coverage": "complete",
+      "match_count": 14,
+      "matches": [
+        "com.braze.enums.LocationProviderName",
+        "com.google.android.gms.location.LocationAvailability",
+        "com.google.android.gms.location.LocationRequest",
+        "com.google.android.gms.location.LocationResult",
+        "com.google.android.gms.location.LocationServices",
+        "com.google.android.libraries.places.api.model.LocationBias",
+        "com.google.android.libraries.places.api.model.LocationRestriction",
+        "com.haat.client.ui.activity.location.addeditlocation.AddEditLocationActivity",
+        "com.haat.client.ui.activity.location.mylocations.MyLocationsActivity",
+        "com.haat.client.ui.bottomsheets.locations.mylocation.MyLocationsArgs",
+        "io.intercom.android.sdk.lightcompressor.config.SaveLocation",
+        "io.intercom.android.sdk.models.AutoValue_Location",
+        "io.intercom.android.sdk.models.Location",
+        "io.intercom.android.sdk.utilities.LocationFormatter"
+      ]
+    },
+    "Order": {
+      "coverage": "complete",
+      "match_count": 7,
+      "matches": [
+        "com.haat.client.model.review.OrderReviewBusinessDetails",
+        "com.haat.client.model.review.OrderReviewDetailsResponse",
+        "com.haat.client.ui.components.checkout.ComponentOrderForLater",
+        "com.haat.client.ui.components.checkout.ComponentOrderNote",
+        "com.haat.client.ui.components.checkout.ComponentPlaceOrder",
+        "io.intercom.android.sdk.blocks.lib.interfaces.OrderedListBlock",
+        "io.intercom.android.sdk.spans.OrderedListSpan"
+      ]
+    },
+    "Payment": {
+      "coverage": "complete",
+      "match_count": 7,
+      "matches": [
+        "com.google.android.gms.wallet.WebPaymentData",
+        "com.google.android.libraries.places.api.model.PaymentOptions",
+        "com.google.android.libraries.places.api.model.kotlin.PaymentOptionsKt",
+        "com.haat.client.ui.components.checkout.ComponentPayment10BisApplyCode",
+        "com.haat.client.ui.components.checkout.ComponentPaymentButton",
+        "com.haat.client.ui.components.checkout.payment.ComponentPaymentMethod",
+        "com.haat.client.ui.components.checkout.summary.ComponentPaymentSummary"
+      ]
+    },
+    "Wallet": {
+      "coverage": "complete",
+      "match_count": 3,
+      "matches": [
+        "com.google.android.gms.wallet.FullWallet",
+        "com.google.android.gms.wallet.MaskedWallet",
+        "com.google.android.gms.wallet.wobs.CommonWalletObject"
+      ]
+    },
+    "Chat": {
+      "coverage": "complete",
+      "match_count": 5,
+      "matches": [
+        "io.intercom.android.sdk.databinding.IntercomPreviewChatFullOverlayBinding",
+        "io.intercom.android.sdk.databinding.IntercomPreviewChatSnippetOverlayBinding",
+        "io.intercom.android.sdk.overlay.ChatFull",
+        "io.intercom.android.sdk.overlay.ChatNotification",
+        "io.intercom.android.sdk.overlay.ChatSnippet"
+      ]
+    },
+    "Message": {
+      "coverage": "complete",
+      "match_count": 141,
+      "matches": [
+        "androidx.datastore.preferences.protobuf.UninitializedMessageException",
+        "com.braze.enums.inappmessage.MessageType",
+        "com.braze.events.InAppMessageEvent",
+        "com.braze.models.inappmessage.IInAppMessage",
+        "com.braze.models.inappmessage.IInAppMessageHtml",
+        "com.braze.models.inappmessage.IInAppMessageImmersive",
+        "com.braze.models.inappmessage.IInAppMessageThemeable",
+        "com.braze.models.inappmessage.IInAppMessageWithImage",
+        "com.braze.models.inappmessage.IInAppMessageZippedAssetHtml",
+        "com.braze.models.inappmessage.InAppMessageBase",
+        "com.braze.models.inappmessage.InAppMessageControl",
+        "com.braze.models.inappmessage.InAppMessageFull",
+        "com.braze.models.inappmessage.InAppMessageHtml",
+        "com.braze.models.inappmessage.InAppMessageHtmlBase",
+        "com.braze.models.inappmessage.InAppMessageHtmlFull",
+        "com.braze.models.inappmessage.InAppMessageImmersiveBase",
+        "com.braze.models.inappmessage.InAppMessageModal",
+        "com.braze.models.inappmessage.InAppMessageSlideup",
+        "com.braze.models.inappmessage.InAppMessageWithImageBase",
+        "com.braze.models.inappmessage.InAppMessageZippedAssetHtmlBase",
+        "com.braze.models.inappmessage.MessageButton",
+        "com.braze.ui.inappmessage.BrazeInAppMessageManager",
+        "com.braze.ui.inappmessage.BrazeInAppMessageManager$registerInAppMessageManager$5$2",
+        "com.braze.ui.inappmessage.DefaultInAppMessageViewWrapper",
+        "com.braze.ui.inappmessage.DefaultInAppMessageViewWrapper$open$4$dismissInAppMessageCallback$1"
+      ]
+    },
+    "Rating": {
+      "coverage": "complete",
+      "match_count": 13,
+      "matches": [
+        "android.support.v4.media.RatingCompat",
+        "com.google.android.libraries.places.widget.internal.placedetails.RatingStarsView",
+        "io.intercom.android.sdk.blocks.ConversationRatingCard",
+        "io.intercom.android.sdk.blocks.lib.interfaces.ConversationRatingBlock",
+        "io.intercom.android.sdk.blocks.lib.models.ConversationRating",
+        "io.intercom.android.sdk.blocks.lib.models.ConversationRatingOption",
+        "io.intercom.android.sdk.databinding.IntercomConversationRatingBlockBinding",
+        "io.intercom.android.sdk.survey.block.ConversationRatingBlockKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.ComposableSingletons$NumericRatingQuestionKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.EmojiRatingKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.NumericRatingCellKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.NumericRatingQuestionKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.StarRatingKt"
+      ]
+    },
+    "Track": {
+      "coverage": "complete",
+      "match_count": 12,
+      "matches": [
+        "android.media.AudioTrack$StreamEventCallback",
+        "androidx.media3.exoplayer.audio.DefaultAudioSink$InvalidAudioTrackTimestampException",
+        "androidx.work.impl.workers.ConstraintTrackingWorker",
+        "io.intercom.android.sdk.LifecycleTracker",
+        "io.intercom.android.sdk.lightcompressor.video.Track",
+        "io.intercom.android.sdk.m5.conversation.usecase.TrackLastReceivedPartsUseCase",
+        "io.intercom.android.sdk.m5.data.UnreadCountTracker",
+        "io.intercom.android.sdk.m5.data.UnreadCountTracker$addListener$job$1",
+        "io.intercom.android.sdk.metrics.MetricTracker",
+        "io.intercom.android.sdk.metrics.UnreadConversationsTracker",
+        "io.intercom.android.sdk.metrics.ops.OpsMetricTracker",
+        "io.intercom.android.sdk.utilities.TrackingLinkMovementMethod"
+      ]
+    },
+    "Delivery": {
+      "coverage": "complete",
+      "match_count": 8,
+      "matches": [
+        "com.braze.BrazeFlushPushDeliveryReceiver",
+        "com.braze.storage.PushDeliveryDataStoreProvider$Companion",
+        "com.haat.client.ui.components.actionbutton.DeliveryFeeProgressView",
+        "com.haat.client.ui.components.checkout.ComponentDeliveryMethod",
+        "io.intercom.android.sdk.models.DeliveryOption",
+        "org.eclipse.paho.android.service.MqttDeliveryTokenAndroid",
+        "org.eclipse.paho.client.mqttv3.IMqttDeliveryToken",
+        "org.eclipse.paho.client.mqttv3.MqttDeliveryToken"
+      ]
+    },
+    "Driver": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Trip": {
+      "coverage": "complete",
+      "match_count": 1,
+      "matches": [
+        "kotlin.Triple"
+      ]
+    },
+    "Route": {
+      "coverage": "complete",
+      "match_count": 8,
+      "matches": [
+        "com.google.android.libraries.places.api.model.RouteModifiers",
+        "com.google.android.libraries.places.api.model.SearchAlongRouteParameters",
+        "com.google.android.libraries.places.api.model.kotlin.RouteModifiersKt",
+        "com.google.android.libraries.places.api.model.kotlin.SearchAlongRouteParametersKt",
+        "com.squareup.okhttp.internal.http.RouteException",
+        "io.intercom.android.sdk.m5.navigation.IntercomRouterKt",
+        "io.intercom.android.sdk.m5.push.ConversationDeepLinkRouterKt",
+        "okhttp3.internal.connection.RouteException"
+      ]
+    },
+    "Notification": {
+      "coverage": "complete",
+      "match_count": 30,
+      "matches": [
+        "androidx.core.app.NotificationManagerCompat",
+        "com.braze.IBrazeNotificationFactory",
+        "com.braze.enums.NotificationSubscriptionType",
+        "com.braze.models.push.BrazeNotificationPayload",
+        "com.braze.push.BrazeNotificationActionUtils",
+        "com.braze.push.BrazeNotificationFactory",
+        "com.braze.push.BrazeNotificationStyleFactory",
+        "com.braze.push.BrazeNotificationUtils",
+        "com.braze.push.NotificationTrampolineActivity",
+        "com.braze.ui.actions.brazeactions.steps.SetPushNotificationSubscriptionStep",
+        "com.haat.client.model.referral.ReferralIdsFromNotification",
+        "com.haat.client.model.remoteConfig.NotificationFeatureFlags",
+        "com.haat.client.model.remoteConfig.NotificationSettingsConfig",
+        "com.haat.client.remoteConfig.datadog.NotificationLoggerConfig",
+        "com.haat.client.ui.activity.notifications.NotificationsActivity",
+        "io.intercom.android.sdk.NotificationStatuses",
+        "io.intercom.android.sdk.databinding.IntercomNotificationPillBinding",
+        "io.intercom.android.sdk.databinding.IntercomPreviewNotificationBinding",
+        "io.intercom.android.sdk.m5.notification.ComposableSingletons$InAppNotificationCardKt",
+        "io.intercom.android.sdk.m5.notification.InAppNotificationCardKt",
+        "io.intercom.android.sdk.m5.push.IntercomNotificationHandler",
+        "io.intercom.android.sdk.m5.push.NotificationChannel",
+        "io.intercom.android.sdk.m5.push.NotificationPermissionCheckerKt",
+        "io.intercom.android.sdk.overlay.ChatNotification",
+        "io.intercom.android.sdk.overlay.InAppNotification"
+      ]
+    },
+    "Parcel": {
+      "coverage": "complete",
+      "match_count": 14,
+      "matches": [
+        "android.support.v4.app.RemoteActionCompatParcelizer",
+        "android.support.v4.graphics.drawable.IconCompatParcelizer",
+        "android.support.v4.media.session.ParcelableVolumeInfo",
+        "androidx.core.app.RemoteActionCompatParcelizer",
+        "androidx.core.graphics.drawable.IconCompatParcelizer",
+        "androidx.media.AudioAttributesCompatParcelizer",
+        "androidx.media.AudioAttributesImplApi21Parcelizer",
+        "androidx.media.AudioAttributesImplBaseParcelizer",
+        "androidx.versionedparcelable.CustomVersionedParcelable",
+        "androidx.versionedparcelable.ParcelImpl",
+        "androidx.versionedparcelable.VersionedParcel$ParcelException",
+        "com.google.android.gms.common.internal.ReflectedParcelable",
+        "com.google.android.gms.common.internal.safeparcel.SafeParcelReader$ParseException",
+        "org.eclipse.paho.android.service.ParcelableMqttMessage"
+      ]
+    },
+    "Package": {
+      "coverage": "complete",
+      "match_count": 3,
+      "matches": [
+        "com.braze.support.PackageUtils",
+        "kotlin.jvm.JvmPackageName",
+        "kotlin.jvm.internal.PackageReference"
+      ]
+    },
+    "Invoice": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Menu": {
+      "coverage": "complete",
+      "match_count": 9,
+      "matches": [
+        "androidx.appcompat.view.menu.ActionMenuItemView",
+        "androidx.appcompat.view.menu.ExpandedMenuView",
+        "androidx.appcompat.view.menu.ListMenuItemView",
+        "androidx.appcompat.widget.ActionMenuView",
+        "com.google.android.material.internal.NavigationMenuItemView",
+        "com.google.android.material.internal.NavigationMenuView",
+        "io.intercom.android.sdk.m5.conversation.states.HeaderMenuItem",
+        "io.intercom.android.sdk.m5.conversation.ui.components.ComposableSingletons$HeaderMenuItemRowKt",
+        "io.intercom.android.sdk.m5.conversation.ui.components.HeaderMenuItemRowKt"
+      ]
+    },
+    "Restaurant": {
+      "coverage": "complete",
+      "match_count": 5,
+      "matches": [
+        "com.haat.client.model.search.response.Restaurants",
+        "com.haat.client.model.search.response.RestaurantsSearchResponse",
+        "com.haat.client.ui.activity.venue.VenueActivity$Restaurant",
+        "com.haat.client.ui.activity.venue.restaurant.VenueRestaurantFragment",
+        "com.haat.client.ui.activity.venue.restaurant.section.VenueRestaurantSectionFragment"
+      ]
+    },
+    "Cart": {
+      "coverage": "complete",
+      "match_count": 7,
+      "matches": [
+        "com.haat.client.data.local.db.schema.cart.CartStatus",
+        "com.haat.client.data.local.db.schema.cart.CartStatusKt",
+        "com.haat.client.data.local.db.schema.cart.CartTimeUtilsKt",
+        "com.haat.client.data.local.room.database.CartRoomDatabase",
+        "com.haat.client.data.local.room.database.CartRoomDatabase_Impl",
+        "com.haat.client.ui.activity.cart.detail.CartDetailsActivity",
+        "com.haat.client.ui.activity.onboarding.model.CartConfiguration"
+      ]
+    },
+    "Courier": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    }
+  },
+  "signature": {
+    "status": "ok",
+    "detail": {
+      "present": false,
+      "has_manifest": false,
+      "signature_files": [],
+      "block_files": [],
+      "signers": []
+    }
+  },
+  "limitations": [
+    "Static decompiler observations do not establish runtime behavior; the APK is never executed.",
+    "Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.",
+    "Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.",
+    "Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.",
+    "Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+  ],
+  "unknowns": [
+    "APK signatures were not verified; package declarations do not establish authenticity or runtime behavior.",
+    "Static analysis only: server-side pricing, dispatch and billing behaviour are not observable from the client APK.",
+    "Split APK contents (config/native splits) are inventoried on disk but jadx coverage here is the base APK unless noted."
+  ],
+  "pulled_splits": [
+    "base.apk",
+    "split_config.arm64_v8a.apk",
+    "split_config.xxhdpi.apk"
+  ],
+  "component_rows_seen": 97
+}

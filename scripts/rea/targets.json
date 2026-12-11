@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "note": "REA competitor targets (SPEC-rea-competitor-analysis.md). Packages are the apps installed on the owner's phone; probes are case-sensitive class-name substrings for rea search-android-classes.",
+  "targets": [
+    { "package": "com.ubercab", "label": "Uber rider", "domain": "uber" },
+    { "package": "com.haat.client", "label": "HAAT client", "domain": "haat" },
+    { "package": "com.haat.haatdriver", "label": "HAAT driver", "domain": "haat" },
+    { "package": "com.haat.courier", "label": "HAAT courier", "domain": "haat" },
+    { "package": "com.shiplypalestinemobileapp", "label": "Shiply Palestine", "domain": "shiply" }
+  ],
+  "probes": [
+    "Map",
+    "Location",
+    "Order",
+    "Payment",
+    "Wallet",
+    "Chat",
+    "Message",
+    "Rating",
+    "Track",
+    "Delivery",
+    "Driver",
+    "Trip",
+    "Route",
+    "Notification",
+    "Parcel",
+    "Package",
+    "Invoice",
+    "Menu",
+    "Restaurant",
+    "Cart",
+    "Courier"
+  ]
+}

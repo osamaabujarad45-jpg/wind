@@ -56,3 +56,7 @@ reports/*.zip
 
 # npm registry credentials
 .npmrc
+
+# REA competitor-analysis local evidence (APKs + raw bundles; distilled
+# summaries live in docs/rea/evidence/)
+.rea/
