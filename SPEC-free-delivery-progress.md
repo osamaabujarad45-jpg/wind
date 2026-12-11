@@ -131,7 +131,8 @@ service S, stored fee F (after any captain lowering) and `fund = waived ? min(F,
   (c) `G + S < F` (a drop removed almost every item): the shop funds G; `door_short` is `-S`; the captain keeps all the
       door cash and is still owed the gap, `max(0, F - collected)` (`F - G - S` on an exact door, zero once the door
       reached F, and larger on a short door: Wind absorbs a customer shortfall here as `door_short` does elsewhere, so
-      the captain always ends with F; no row when the gap is zero), which Wind pays once as a captain-book row of kind `free_delivery_gap`
+      the captain always ends with F; no row when the gap is zero; signs as `payTrip`: captain book `+gap`, Wind
+      `opex_trip` `-gap`), which Wind pays once as a captain-book row of kind `free_delivery_gap`
       (ref `shop-free-delivery-gap-{id}`) with its Wind `opex_trip` row (ref `shop-free-delivery-gap-opex-{id}`) and,
       on PostgreSQL, its own trip journal (`businessRef` `order:{id}:shop_free_delivery_gap`, so it never collides with
       a reattempt's `order:{id}:shop_trip`; kind `adjustment`, reason "Captain delivery fee, shop free-delivery gap"). `shopDue` already subtracts every captain-book row, so it settles; the
@@ -146,6 +147,8 @@ service S, stored fee F (after any captain lowering) and `fund = waived ? min(F,
   `min(G - fund, held)`, the service leg `held - goodsLeg`, the over leg `atDoor - held`. Every leg is zero or more
   (the ledger refuses a negative one), the receivable debit equals their sum, and the shop goods payable is credited
   `G - fund` on an exact door.
+- `unsettledGoods` (the merchant payout hold) keeps holding the full goods until the captain's cash clears; that is
+  conservative and stays unchanged.
 - In case (a), no captain-book row and no Wind row on an exact door: Wind's commission on delivery is unchanged, and Wind's net
   equals a normal order.
 A reattempt's extra fee stays Wind's operating expense (`payTrip` retry, unchanged). Cancellations, failed deliveries
