@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { renameSync } from 'node:fs';
 import test from 'node:test';
-import { satisfiesReaNode, summarizeTarget } from '../scripts/rea/rea.mjs';
+import { publishStage, satisfiesReaNode, staleSplits, summarizeTarget } from '../scripts/rea/rea.mjs';
+import { extractZipMember, scanIdentifiers } from '../scripts/rea/bundle-identifiers.mjs';
 
 test('REA node gate accepts only the REA 7.1.0 engine ranges', () => {
   assert.equal(satisfiesReaNode('v24.12.0'), false);
@@ -44,6 +46,12 @@ const fixtureInspect = {
   },
 };
 
+test('staleSplits drops only unlisted .apk files (phone-side split removal)', () => {
+  assert.deepEqual(staleSplits(['base.apk', 'split_old.apk', 'notes.txt'], ['base.apk', 'split_new.apk']), ['split_old.apk']);
+  assert.deepEqual(staleSplits(['base.apk'], ['base.apk']), []);
+  assert.deepEqual(staleSplits([], ['base.apk']), []);
+});
+
 test('summarizer extracts facts, exported components, probes and unknowns', () => {
   const s = summarizeTarget({
     inspect: fixtureInspect,
@@ -84,6 +92,64 @@ test('summarizer falls back to components status for partial inventories (Uber c
     generatedAt: '2026-12-11T00:00:00.000Z',
   });
   assert.equal(s.component_inventory_coverage, 'partial');
+});
+
+test('bundle extractor reads a stored ZIP member and scans identifiers', () => {
+  const member = 'assets/index.android.bundle';
+  const payload = Buffer.from('xxSavedSearchPresetsyy VoiceNotePrintParcelButtonzz', 'latin1');
+  // Minimal stored-method ZIP: local header + central directory + EOCD.
+  const name = Buffer.from(member, 'utf8');
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(payload.length, 18); local.writeUInt32LE(payload.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 6); central.writeUInt16LE(20, 8);
+  central.writeUInt16LE(0, 10); central.writeUInt32LE(payload.length, 20); central.writeUInt32LE(payload.length, 24);
+  central.writeUInt16LE(name.length, 28); central.writeUInt32LE(0, 42);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(central.length, 12); eocd.writeUInt32LE(local.length + name.length + payload.length, 16);
+  const zip = Buffer.concat([local, name, payload, central, name, eocd]);
+  const out = extractZipMember(zip, member);
+  assert.equal(out.toString('latin1'), payload.toString('latin1'));
+  const ids = scanIdentifiers(out);
+  assert.ok(ids.some((s) => s.includes('SavedSearchPresets')));
+  assert.throws(() => extractZipMember(zip, 'assets/missing.js'), /member not found/);
+});
+
+test('publishStage swaps atomically and restores the prior capture when rename fails', async () => {
+  const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'wind-publish-'));
+  try {
+    const stage = join(root, 'stage'), target = join(root, 'target');
+    mkdirSync(stage); mkdirSync(target);
+    writeFileSync(join(target, 'base.apk'), 'old');
+    writeFileSync(join(stage, 'base.apk'), 'new');
+    let calls = 0;
+    const flaky = (from, to) => {
+      calls++;
+      if (calls === 2) throw new Error('simulated rename failure'); // stage -> target swap fails
+      return renameSync(from, to);
+    };
+    assert.throws(() => publishStage(stage, target, flaky), /simulated rename failure/);
+    assert.equal(readFileSync(join(target, 'base.apk'), 'utf8'), 'old', 'prior capture restored after failed publish');
+    publishStage(stage, target);
+    assert.equal(readFileSync(join(target, 'base.apk'), 'utf8'), 'new', 'successful publish replaces the capture');
+    assert.ok(!existsSync(`${target}.backup`), 'backup cleaned after success');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('committed Shiply bundle artifact is tokens-only and bound to the pinned APK', async () => {
+  const artifact = JSON.parse(await readFile(new URL('../docs/REA/evidence/shiply-bundle-identifiers.json', import.meta.url), 'utf8'));
+  const summary = JSON.parse(await readFile(new URL('../docs/REA/evidence/com.shiplypalestinemobileapp-summary.json', import.meta.url), 'utf8'));
+  assert.equal(artifact.source_apk_sha256, summary.artifact_sha256);
+  assert.equal(artifact.member, 'assets/index.android.bundle');
+  assert.ok(artifact.identifiers.length > 100 && artifact.identifiers.length <= 5000, 'bounded identifier count');
+  for (const id of artifact.identifiers) assert.match(id, /^[A-Za-z][A-Za-z0-9_]*$/, `raw statement leaked: ${id.slice(0, 60)}`);
+  assert.ok(artifact.identifiers.some((s) => s.includes('SavedSearchPresets')));
 });
 
 test('targets.json lists the five phone packages once, with probes per target', async () => {
