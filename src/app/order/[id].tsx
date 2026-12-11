@@ -10,6 +10,7 @@ import { canOrderAgain, canSendAnother, newRequestId, scheduleSlots } from '../.
 import { delivered, outboxKey, outboxStore, sendText, without, type Unsent } from '../../chat-outbox';
 import { localAlert, useChange, useNewIds } from '../../local-alert';
 import { storage } from '../../storage';
+import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
 import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
@@ -144,6 +145,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [captainMessages, setCaptainMessages] = useState<{ id: string; count: number }>({ id, count: 0 });
   const [extraWait, setExtraWait] = useState<{ id: string; until: number } | null>(null);
   const [messagesOnly, setMessagesOnly] = useState<{ id: string; on: boolean }>({ id, on: false });
+  const messagesTouched = useRef<string | null>(null); // a toggle wins over a slower stored read
+  const accountId = me?.user.id ?? null;
   const [chatOpen, setChatOpen] = useState<{ id: string; open: boolean }>({ id, open: false });
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
   const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
@@ -168,6 +171,17 @@ function OrderDetail({ me }: { me: Me | null }) {
     const timer = setInterval(() => setNow(Date.now()), 5_000); // location age and arrival clock stay current
     return () => clearInterval(timer);
   }, []));
+
+  // "Messages only" is remembered per account on this device, so the next order opens with the rider's last choice.
+  useEffect(() => {
+    if (accountId === null) return;
+    messagesTouched.current = null; // a toggle on an earlier visit must not hide this order's stored choice
+    let active = true;
+    void loadMessagesOnly(accountId).then(on => {
+      if (active && messagesTouched.current !== id) setMessagesOnly({ id, on });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [accountId, id]);
 
   // A customer is asked for notifications here, with an order on its way: every route to a first order (booking, a recovered
   // booking, order again, shop checkout) lands on this screen, and "your driver accepted" is then the reason (product audit, 21 Nov).
@@ -686,7 +700,12 @@ function OrderDetail({ me }: { me: Me | null }) {
     {(isAdmin || ((isCustomer || mine) && (activeStatuses.includes(order.status) || (order.driverId && now - order.updatedAt <= 86_400_000)))) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
         open={chatOpen.id === id && chatOpen.open} onOpenChange={open => setChatOpen({ id, open })}
-        messagesOnly={hearingMode} onToggleMessagesOnly={() => setMessagesOnly({ id, on: !hearingMode })}
+        messagesOnly={hearingMode} onToggleMessagesOnly={() => {
+          const on = !hearingMode;
+          messagesTouched.current = id;
+          setMessagesOnly({ id, on });
+          if (accountId !== null) void saveMessagesOnly(accountId, on).catch(() => undefined);
+        }}
         onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })} />}
 
     <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
