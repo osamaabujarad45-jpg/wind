@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { readdirSync } from 'node:fs';
 
 const suites = [
+  "restriction-geometry.test.mjs",
   "journey-contracts.test.mjs",
   "use-once.test.mjs",
   "runtime-config.test.mjs",

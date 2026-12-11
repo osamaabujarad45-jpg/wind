@@ -1,0 +1,131 @@
+export type Position = [number, number];
+export type LineString = Position[];
+
+const EARTH_RADIUS_M = 6_371_008.8;
+const METRES_PER_DEGREE = Math.PI / 180 * EARTH_RADIUS_M;
+const EPSILON = 1e-12;
+
+function orientation(a: Position, b: Position, c: Position): number {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+function onSegment(a: Position, b: Position, p: Position): boolean {
+  return p[0] >= Math.min(a[0], b[0]) - EPSILON && p[0] <= Math.max(a[0], b[0]) + EPSILON &&
+    p[1] >= Math.min(a[1], b[1]) - EPSILON && p[1] <= Math.max(a[1], b[1]) + EPSILON;
+}
+
+/** Planar segment intersection, including endpoint contact and collinear overlap. */
+export function segmentsIntersect(a: Position, b: Position, c: Position, d: Position): boolean {
+  const abC = orientation(a, b, c);
+  const abD = orientation(a, b, d);
+  const cdA = orientation(c, d, a);
+  const cdB = orientation(c, d, b);
+  const opposite = (first: number, second: number) =>
+    (first > EPSILON && second < -EPSILON) || (first < -EPSILON && second > EPSILON);
+  if (opposite(abC, abD) && opposite(cdA, cdB)) return true;
+  return (Math.abs(abC) <= EPSILON && onSegment(a, b, c)) ||
+    (Math.abs(abD) <= EPSILON && onSegment(a, b, d)) ||
+    (Math.abs(cdA) <= EPSILON && onSegment(c, d, a)) ||
+    (Math.abs(cdB) <= EPSILON && onSegment(c, d, b));
+}
+
+export function linesIntersect(first: LineString, second: LineString): boolean {
+  for (let i = 1; i < first.length; i++) for (let j = 1; j < second.length; j++)
+    if (segmentsIntersect(first[i - 1]!, first[i]!, second[j - 1]!, second[j]!)) return true;
+  return false;
+}
+
+function squaredDistance(a: Position, b: Position): number {
+  const dx = a[0] - b[0];
+  const dy = a[1] - b[1];
+  return dx * dx + dy * dy;
+}
+
+function pointSegmentDistanceSquared(point: Position, start: Position, end: Position): number {
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared <= EPSILON * EPSILON) return squaredDistance(point, start);
+  const t = Math.max(0, Math.min(1, ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / lengthSquared));
+  return squaredDistance(point, [start[0] + t * dx, start[1] + t * dy]);
+}
+
+function segmentDistanceSquared(a: Position, b: Position, c: Position, d: Position): number {
+  if (segmentsIntersect(a, b, c, d)) return 0;
+  return Math.min(pointSegmentDistanceSquared(a, c, d), pointSegmentDistanceSquared(b, c, d),
+    pointSegmentDistanceSquared(c, a, b), pointSegmentDistanceSquared(d, a, b));
+}
+
+function projectionLatitude(lines: readonly LineString[]): number {
+  let total = 0;
+  let count = 0;
+  for (const line of lines) for (const point of line) { total += point[1]; count++; }
+  return count ? total / count : 0;
+}
+
+function project(point: Position, latitude: number): Position {
+  const cosLatitude = Math.cos(latitude * Math.PI / 180);
+  return [point[0] * cosLatitude * METRES_PER_DEGREE, point[1] * METRES_PER_DEGREE];
+}
+
+/** Returns whether two LineStrings are at most 200 metres apart in a local metric projection. */
+export function linesWithinDistance(first: LineString, second: LineString, metres = 200): boolean {
+  if (metres < 0 || first.length < 2 || second.length < 2) return false;
+  const latitude = projectionLatitude([first, second]);
+  const firstProjected = first.map(point => project(point, latitude));
+  const secondProjected = second.map(point => project(point, latitude));
+  const limitSquared = metres * metres;
+  for (let i = 1; i < firstProjected.length; i++) {
+    for (let j = 1; j < secondProjected.length; j++) {
+      if (segmentDistanceSquared(firstProjected[i - 1]!, firstProjected[i]!, secondProjected[j - 1]!, secondProjected[j]!) <= limitSquared)
+        return true;
+    }
+  }
+  return false;
+}
+
+/** Fraction along a planar LineString of its closest point to `point`. */
+export function lineLocateFraction(line: LineString, point: Position): number {
+  if (line.length < 2) throw new Error('LineString needs at least two positions');
+  let totalLength = 0;
+  for (let i = 1; i < line.length; i++) totalLength += Math.sqrt(squaredDistance(line[i - 1]!, line[i]!));
+  if (totalLength <= EPSILON) return 0;
+  let travelled = 0;
+  let bestDistance = Infinity;
+  let bestAlong = 0;
+  for (let i = 1; i < line.length; i++) {
+    const start = line[i - 1]!;
+    const end = line[i]!;
+    const dx = end[0] - start[0];
+    const dy = end[1] - start[1];
+    const segmentLength = Math.sqrt(dx * dx + dy * dy);
+    const projection = segmentLength <= EPSILON ? 0 :
+      Math.max(0, Math.min(1, ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / (segmentLength * segmentLength)));
+    const closest: Position = [start[0] + projection * dx, start[1] + projection * dy];
+    const distance = squaredDistance(point, closest);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestAlong = travelled + projection * segmentLength;
+    }
+    travelled += segmentLength;
+  }
+  return bestAlong / totalLength;
+}
+
+/** PostGIS-compatible direction test using the restriction line's locate fractions. */
+export function forwardMatch(restriction: LineString, routeStart: Position, routeEnd: Position): boolean {
+  return lineLocateFraction(restriction, routeStart) <= lineLocateFraction(restriction, routeEnd);
+}
+
+export function isValidLineString(value: unknown): value is { type: 'LineString'; coordinates: LineString } {
+  if (!value || typeof value !== 'object' || (value as { type?: unknown }).type !== 'LineString') return false;
+  const coordinates = (value as { coordinates?: unknown }).coordinates;
+  if (!Array.isArray(coordinates) || coordinates.length < 2) return false;
+  return coordinates.every(point => Array.isArray(point) && point.length >= 2 &&
+    Number.isFinite(point[0]) && Number.isFinite(point[1]));
+}
+
+export function parseLineString(value: unknown): LineString {
+  if (!isValidLineString(value)) throw new Error('invalid LineString geometry');
+  return value.coordinates.map(point => [Number(point[0]), Number(point[1])]);
+}

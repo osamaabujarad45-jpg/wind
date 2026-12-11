@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { evaluateRoutingEvidence, type EvidenceQuality, type RevisionMetadata, type DirectedCrossing } from './routing-policy.ts';
+import { forwardMatch, linesIntersect, linesWithinDistance, parseLineString, type LineString } from './restriction-geometry.ts';
 import type { DeclaredScopeInput } from './resource-scope.ts';
 import { IN_CITY_DELIVERY_FARE, RIDE_MIN_FARE, SERVICE_KM, SHARED_SEAT_MIN_FARE, type ParcelPriority } from '../../src/model.ts';
 
@@ -109,7 +110,58 @@ function readQuoteJson(db: Persistence, row: Row | undefined): Row | undefined {
   return row;
 }
 
-async function buildCrossings(db: Persistence, service: string, routeLine: [number, number][] | null, fallback: { pickup: { latitude: number; longitude: number } | null; dropoff: { latitude: number; longitude: number } | null }): Promise<DirectedCrossing[]> {
+function crossingFromRow(row: Row, intersectsRoute: boolean, forward: boolean): DirectedCrossing {
+  const classes = Array.isArray(row.vehicle_classes) ? row.vehicle_classes
+    : typeof row.vehicle_classes === 'string' ? JSON.parse(row.vehicle_classes) as unknown : null;
+  const applicability = Array.isArray(classes) && classes.length === 0 ? 'applies' as const : 'unknown' as const;
+  let direction: DirectedCrossing['direction'] = 'unknown';
+  if (intersectsRoute) {
+    if (row.restriction_direction === 'bidirectional') direction = 'crossed';
+    else if (row.restriction_direction === 'forward') direction = forward ? 'crossed' : 'not_crossed';
+    else if (row.restriction_direction === 'backward') direction = forward ? 'not_crossed' : 'crossed';
+  }
+  return {
+    restrictionId: String(row.restriction_key),
+    direction,
+    applicability,
+    status: (['closed', 'restricted'].includes(row.state) ? row.state : row.state === 'open' ? 'open' as const : 'unknown' as const),
+    confirmedProhibition: row.confirmed_prohibition === true || row.confirmed_prohibition === 1,
+  };
+}
+
+function parseJsonArray(value: unknown): unknown[] {
+  const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+  if (!Array.isArray(parsed)) throw new Error('expected JSON array');
+  return parsed;
+}
+
+function validRoute(line: LineString): line is LineString {
+  return line.length >= 2 && line.every(point => Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+}
+
+async function buildCrossingsSqlite(db: Persistence, service: string, line: LineString, now: number): Promise<DirectedCrossing[]> {
+  const rows = await db.all(
+    'SELECT restriction_key, version, state, confirmed_prohibition, direction AS restriction_direction, vehicle_classes, services, geometry FROM road_restrictions WHERE valid_from <= ? AND valid_until > ? ORDER BY restriction_key, version DESC',
+    now, now
+  );
+  const latest = new Map<string, Row>();
+  for (const row of rows.sort((a, b) => String(a.restriction_key).localeCompare(String(b.restriction_key)) || Number(b.version) - Number(a.version))) {
+    const services = parseJsonArray(row.services);
+    if (services.some(value => value === service) && !latest.has(String(row.restriction_key))) latest.set(String(row.restriction_key), row);
+  }
+  const routeStart = line[0]!;
+  const routeEnd = line[line.length - 1]!;
+  return [...latest.values()].sort((a, b) => String(a.restriction_key).localeCompare(String(b.restriction_key))).map(row => {
+    row.vehicle_classes = parseJsonArray(row.vehicle_classes);
+    const restriction = parseLineString(JSON.parse(String(row.geometry)));
+    const intersects = linesIntersect(restriction, line);
+    const nearby = intersects || linesWithinDistance(restriction, line, 200);
+    if (!nearby) return null;
+    return crossingFromRow(row, intersects, forwardMatch(restriction, routeStart, routeEnd));
+  }).filter((crossing): crossing is DirectedCrossing => crossing !== null);
+}
+
+export async function buildCrossings(db: Persistence, service: string, routeLine: [number, number][] | null, fallback: { pickup: { latitude: number; longitude: number } | null; dropoff: { latitude: number; longitude: number } | null }): Promise<DirectedCrossing[]> {
   let line = routeLine;
   if (!line || line.length < 2) {
     if (!fallback.pickup || !fallback.dropoff) return [];
@@ -117,6 +169,8 @@ async function buildCrossings(db: Persistence, service: string, routeLine: [numb
   }
   const now = Date.now();
   try {
+    if (!validRoute(line)) throw new Error('invalid route LineString');
+    if (db.backend !== 'postgres') return await buildCrossingsSqlite(db, service, line, now);
     // Genuine directed crossings only: latest version per restriction key, currently valid,
     // whose geometry intersects the candidate route (OSRM line, else the straight pickup-dropoff line).
     // A restriction that is merely nearby (within 200 m, not intersecting) is recorded as an
@@ -139,26 +193,8 @@ async function buildCrossings(db: Persistence, service: string, routeLine: [numb
        WHERE ST_Intersects(geometry, route_geom) OR ST_DWithin(geometry::geography, route_geom::geography, 200)`,
       geojson, start[0], start[1], end[0], end[1], JSON.stringify([service]), now, now
     );
-    return rows.map(r => {
-      const classes = Array.isArray(r.vehicle_classes) ? r.vehicle_classes
-        : typeof r.vehicle_classes === 'string' ? JSON.parse(r.vehicle_classes) as unknown : null;
-      // The quote is issued before a driver/vehicle is assigned: a restriction scoped to
-      // specific vehicle classes cannot be confirmed applicable, so it stays uncertain.
-      const applicability = Array.isArray(classes) && classes.length === 0 ? 'applies' as const : 'unknown' as const;
-      let direction: DirectedCrossing['direction'] = 'unknown';
-      if (r.intersects_route) {
-        if (r.restriction_direction === 'bidirectional') direction = 'crossed';
-        else if (r.restriction_direction === 'forward') direction = r.forward_match ? 'crossed' : 'not_crossed';
-        else if (r.restriction_direction === 'backward') direction = r.forward_match ? 'not_crossed' : 'crossed';
-      }
-      return {
-        restrictionId: String(r.restriction_key),
-        direction,
-        applicability,
-        status: (['closed', 'restricted'].includes(r.state) ? r.state : r.state === 'open' ? 'open' as const : 'unknown' as const),
-        confirmedProhibition: r.confirmed_prohibition === true || r.confirmed_prohibition === 1,
-      };
-    });
+    return rows.map(r => crossingFromRow(r, r.intersects_route, r.forward_match))
+      .sort((a, b) => a.restrictionId.localeCompare(b.restrictionId));
   } catch {
     // If PostGIS query fails, treat as uncertain (no fabricated crossing)
     return [{ restrictionId: 'query_failed', direction: 'unknown' as const, applicability: 'unknown' as const, status: 'unknown' as const, confirmedProhibition: false }];
