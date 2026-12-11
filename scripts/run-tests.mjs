@@ -222,6 +222,7 @@ const suites = [
   "flow-views.test.mjs",
   "captain-signup.test.mjs",
   "order-recovery-banner.test.mjs",
+  "pricing-areas-v2-input.test.mjs",
   "trip-search-race.test.mjs",
   "telemetry-dr-rehearsal.test.mjs"
 ];

@@ -1,0 +1,422 @@
+{
+  "version": "v2-tulkarm-proposed",
+  "status": "proposed",
+  "generated": "2026-12-11",
+  "currency": "ILS",
+  "zoneFareSemantics": "withinZoneFaresMinorUnits is the fare when both pins are in the same zone (the owner's same-town rule applies to every locality zone, not only Tulkarm). A parcel between two zones uses the lane's faresMinorUnits.",
+  "laneDirectionSemantics": "directions \"both\" is an assumption for discussion, not a sourced claim: directionsConfirmed stays false until operations confirm route access, checkpoints and the barrier for each lane (open question checkpoint-and-barrier-lanes).",
+  "sources": [
+    {
+      "name": "Palestinian Central Bureau of Statistics Palestinian_Localities_2017 layer, Tulkarm governorate (GOVCODE=1110), polygons as GeoJSON",
+      "url": "https://services8.arcgis.com/x3OYmfTujNHGdoex/ArcGIS/rest/services/Palestinian_Localities_2017/FeatureServer/0/query?where=GOVCODE%3D1110&outFields=LOCCODE%2CNAMEEN&returnGeometry=true&outSR=4326&f=geojson",
+      "retrievalDate": "2026-12-11",
+      "licence": "Public ArcGIS service, attribution to PCBS; confirm reuse terms before production publication",
+      "sha256": "54781dc0059ac03a9c70cef800c2f2c7bab487ffad94111daf5f71c50d8ade36",
+      "note": "38 locality polygons. Provides the locality codes and the Tulkarm Camp representative point (polygon centroid). The response body can change if PCBS edits the layer; the checksum identifies the copy used."
+    },
+    {
+      "name": "GeoNames PS.zip, PS.txt",
+      "url": "https://download.geonames.org/export/dump/PS.zip",
+      "retrievalDate": "2026-12-11",
+      "licence": "CC BY 4.0, GeoNames attribution and change identification",
+      "sha256": "9a7fbd96864edda37817d0ce862bf6bd16a485efb552cd654ad5d0e14c36bf80"
+    },
+    {
+      "name": "West Bank locality checklist",
+      "url": "https://github.com/osamaabujarad45-jpg/wind/blob/5b81664c/reports/west-bank-locality-checklist.csv",
+      "retrievalDate": "2026-12-11",
+      "licence": "Wind repository data derived from GeoNames CC BY 4.0 and OCHA COD-AB CC BY-IGO",
+      "sha256": "d43fac3c1e9b890e62fa32f21db7dc61b37e894ab995bdc64778dc676df61590"
+    },
+    {
+      "name": "Wind curated West Bank locality overlay",
+      "url": "https://github.com/osamaabujarad45-jpg/wind/blob/5b81664c/server/data/places-wb-curated.json",
+      "retrievalDate": "2026-12-11",
+      "licence": "OpenStreetMap ODbL attribution and notice obligations, with Wind curation",
+      "sha256": "b31eb09b3b5a287394081f251dba544608d3742c103bbc6abc43877458fcb5e0"
+    }
+  ],
+  "areas": [
+    {
+      "areaId": "ps-tlk-tulkarm-city",
+      "nameEn": "Tulkarm",
+      "nameAr": "طولكرم",
+      "kind": "city",
+      "pcbsLocalityCode": "11100645",
+      "geoNamesId": "281577",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.31156,
+        "longitude": 35.0269,
+        "source": "GeoNames PS.txt"
+      },
+      "membership": {
+        "method": "locality",
+        "source": "PCBS Palestinian_Localities_2017 locality code 11100645; GeoNames point for locality fallback"
+      },
+      "zoneId": "tulkarm"
+    },
+    {
+      "areaId": "ps-tlk-tulkarm-camp",
+      "nameEn": "Tulkarm Camp",
+      "nameAr": "مخيم طولكرم",
+      "kind": "camp",
+      "pcbsLocalityCode": "11100635",
+      "geoNamesId": "281576",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.31382,
+        "longitude": 35.03507,
+        "source": "PCBS Palestinian_Localities_2017 polygon centroid, LOCCODE 11100635",
+        "note": "GeoNames 281576 places Tulkarm Camp at 32.31847, 35.05926, which lies inside the Nur Shams Camp polygon about 2.3 km east of the camp; not used."
+      },
+      "membership": {
+        "method": "locality",
+        "source": "PCBS locality code 11100635; PCBS polygon centroid as the representative point"
+      },
+      "zoneId": "tulkarm"
+    },
+    {
+      "areaId": "ps-tlk-nur-shams-camp",
+      "nameEn": "Nur Shams Camp",
+      "nameAr": "مخيم نور شمس",
+      "kind": "camp",
+      "pcbsLocalityCode": "11100620",
+      "geoNamesId": "282498",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.32157,
+        "longitude": 35.05876,
+        "source": "GeoNames PS.txt"
+      },
+      "membership": {
+        "method": "locality",
+        "source": "PCBS locality code 11100620; GeoNames CMPRF point"
+      },
+      "zoneId": "tulkarm"
+    },
+    {
+      "areaId": "ps-tlk-shuweika",
+      "nameEn": "Shuweika",
+      "nameAr": "شويكة",
+      "kind": "village",
+      "pcbsLocalityCode": null,
+      "geoNamesId": "281801",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.33636,
+        "longitude": 35.03547,
+        "source": "GeoNames PS.txt"
+      },
+      "membership": {
+        "method": "locality",
+        "source": "GeoNames PPL point; PCBS layer returned no separate locality row, pending annexation confirmation"
+      },
+      "zoneId": "shuweika"
+    },
+    {
+      "areaId": "ps-tlk-iktaba",
+      "nameEn": "Iktaba",
+      "nameAr": "إكتابا",
+      "kind": "village",
+      "pcbsLocalityCode": "11100595",
+      "geoNamesId": "283614",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.3266,
+        "longitude": 35.05262,
+        "source": "GeoNames PS.txt"
+      },
+      "membership": {
+        "method": "locality",
+        "source": "PCBS locality code 11100595; GeoNames PPL point"
+      },
+      "zoneId": "iktaba"
+    },
+    {
+      "areaId": "ps-tlk-dhannabah",
+      "nameEn": "Dhannabah",
+      "nameAr": "ذنابة",
+      "kind": "village",
+      "pcbsLocalityCode": null,
+      "geoNamesId": "284046",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.31341,
+        "longitude": 35.04144,
+        "source": "GeoNames PS.txt"
+      },
+      "membership": {
+        "method": "locality",
+        "source": "GeoNames PPL point; PCBS layer returned no separate locality row, pending annexation confirmation"
+      },
+      "zoneId": "dhannabah"
+    },
+    {
+      "areaId": "ps-tlk-irtah",
+      "nameEn": "Irtah",
+      "nameAr": "إرتاح",
+      "kind": "village",
+      "pcbsLocalityCode": null,
+      "geoNamesId": "283588",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.29684,
+        "longitude": 35.01671,
+        "source": "GeoNames PS.txt"
+      },
+      "membership": {
+        "method": "locality",
+        "source": "GeoNames PPL point; PCBS layer returned no separate locality row, pending annexation confirmation"
+      },
+      "zoneId": "irtah"
+    },
+    {
+      "areaId": "ps-tlk-farun",
+      "nameEn": "Far'un",
+      "nameAr": "فرعون",
+      "kind": "village",
+      "pcbsLocalityCode": "11100735",
+      "geoNamesId": "283918",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.28613,
+        "longitude": 35.02326,
+        "source": "GeoNames PS.txt"
+      },
+      "membership": {
+        "method": "locality",
+        "source": "PCBS locality code 11100735; GeoNames PPL point"
+      },
+      "zoneId": "farun"
+    },
+    {
+      "areaId": "ps-tlk-anabta",
+      "nameEn": "Anabta",
+      "nameAr": "عنبتا",
+      "kind": "village",
+      "pcbsLocalityCode": "11100665",
+      "geoNamesId": "284976",
+      "osmId": null,
+      "governoratePcode": "PS0110",
+      "representativePoint": {
+        "latitude": 32.30792,
+        "longitude": 35.11693,
+        "source": "GeoNames PS.txt"
+      },
+      "membership": {
+        "method": "locality",
+        "source": "PCBS locality code 11100665; GeoNames PPL point"
+      },
+      "zoneId": "anabta"
+    }
+  ],
+  "zones": [
+    {
+      "zoneId": "tulkarm",
+      "nameEn": "Tulkarm city and adjacent camps",
+      "memberAreaIds": [
+        "ps-tlk-tulkarm-city",
+        "ps-tlk-tulkarm-camp",
+        "ps-tlk-nur-shams-camp"
+      ],
+      "withinZoneFaresMinorUnits": {
+        "smallMedium": 1000,
+        "large": 2000
+      }
+    },
+    {
+      "zoneId": "shuweika",
+      "nameEn": "Shuweika",
+      "memberAreaIds": [
+        "ps-tlk-shuweika"
+      ],
+      "withinZoneFaresMinorUnits": {
+        "smallMedium": 1000,
+        "large": 2000
+      }
+    },
+    {
+      "zoneId": "iktaba",
+      "nameEn": "Iktaba",
+      "memberAreaIds": [
+        "ps-tlk-iktaba"
+      ],
+      "withinZoneFaresMinorUnits": {
+        "smallMedium": 1000,
+        "large": 2000
+      }
+    },
+    {
+      "zoneId": "dhannabah",
+      "nameEn": "Dhannabah",
+      "memberAreaIds": [
+        "ps-tlk-dhannabah"
+      ],
+      "withinZoneFaresMinorUnits": {
+        "smallMedium": 1000,
+        "large": 2000
+      }
+    },
+    {
+      "zoneId": "irtah",
+      "nameEn": "Irtah",
+      "memberAreaIds": [
+        "ps-tlk-irtah"
+      ],
+      "withinZoneFaresMinorUnits": {
+        "smallMedium": 1000,
+        "large": 2000
+      }
+    },
+    {
+      "zoneId": "farun",
+      "nameEn": "Far'un",
+      "memberAreaIds": [
+        "ps-tlk-farun"
+      ],
+      "withinZoneFaresMinorUnits": {
+        "smallMedium": 1000,
+        "large": 2000
+      }
+    },
+    {
+      "zoneId": "anabta",
+      "nameEn": "Anabta",
+      "memberAreaIds": [
+        "ps-tlk-anabta"
+      ],
+      "withinZoneFaresMinorUnits": {
+        "smallMedium": 1000,
+        "large": 2000
+      }
+    }
+  ],
+  "lanes": [
+    {
+      "laneId": "lane-tulkarm-within-zone",
+      "from": "tulkarm",
+      "to": "tulkarm",
+      "directions": "both",
+      "faresMinorUnits": {
+        "smallMedium": 1000,
+        "large": 2000
+      },
+      "status": "proposed",
+      "directionsConfirmed": false
+    },
+    {
+      "laneId": "lane-tulkarm-shuweika",
+      "from": "tulkarm",
+      "to": "shuweika",
+      "directions": "both",
+      "faresMinorUnits": {
+        "smallMedium": 2000,
+        "large": 3000
+      },
+      "status": "proposed",
+      "directionsConfirmed": false
+    },
+    {
+      "laneId": "lane-tulkarm-iktaba",
+      "from": "tulkarm",
+      "to": "iktaba",
+      "directions": "both",
+      "faresMinorUnits": {
+        "smallMedium": 2000,
+        "large": 3000
+      },
+      "status": "proposed",
+      "directionsConfirmed": false
+    },
+    {
+      "laneId": "lane-tulkarm-dhannabah",
+      "from": "tulkarm",
+      "to": "dhannabah",
+      "directions": "both",
+      "faresMinorUnits": {
+        "smallMedium": 2000,
+        "large": 3000
+      },
+      "status": "proposed",
+      "directionsConfirmed": false
+    },
+    {
+      "laneId": "lane-tulkarm-irtah",
+      "from": "tulkarm",
+      "to": "irtah",
+      "directions": "both",
+      "faresMinorUnits": {
+        "smallMedium": 2000,
+        "large": 3000
+      },
+      "status": "proposed",
+      "directionsConfirmed": false
+    },
+    {
+      "laneId": "lane-tulkarm-farun",
+      "from": "tulkarm",
+      "to": "farun",
+      "directions": "both",
+      "faresMinorUnits": {
+        "smallMedium": 2000,
+        "large": 3000
+      },
+      "status": "proposed",
+      "directionsConfirmed": false
+    },
+    {
+      "laneId": "lane-tulkarm-anabta",
+      "from": "tulkarm",
+      "to": "anabta",
+      "directions": "both",
+      "faresMinorUnits": {
+        "smallMedium": 2000,
+        "large": 3000
+      },
+      "status": "proposed",
+      "directionsConfirmed": false
+    }
+  ],
+  "pinAccuracy": {
+    "edgeConfirmationDistanceMetres": 100,
+    "maximumAcceptedGpsRadiusMetres": 150,
+    "combinedRule": "A fix whose reported GPS radius exceeds maximumAcceptedGpsRadiusMetres is unavailable. Otherwise the customer must confirm the area when the pin's distance to the nearest zone boundary is less than edgeConfirmationDistanceMetres plus the fix's GPS radius.",
+    "edgeReason": "A 100 m band, widened by the fix's own GPS radius, covers ordinary pin placement and boundary uncertainty while still asking the customer to confirm the area before a fare is shown. Representative points are not boundaries; membership needs reviewed locality polygons before activation.",
+    "maximumReason": "A 150 m GPS radius is a conservative operational ceiling for locality pricing. A less precise fix stays unavailable instead of receiving a guessed zone."
+  },
+  "openQuestions": [
+    {
+      "id": "annexed-localities-membership",
+      "question": "Do localities annexed into Tulkarm municipality, including Shuweika, Iktaba, Dhannaba, Irtah and Khirbet at-Tayyiba where applicable, belong to the city zone?",
+      "currentProposal": "Keep each as its own zone until a PCBS or municipal source makes it part of the Tulkarm city locality.",
+      "required": true
+    },
+    {
+      "id": "first-neighbouring-localities",
+      "question": "Which neighbouring localities should be enabled in the first lane release?",
+      "currentProposal": "Shuweika, Iktaba, Dhannaba, Irtah, Far'un and Anabta are proposed candidates based on locality points and proximity.",
+      "required": true
+    },
+    {
+      "id": "checkpoint-and-barrier-lanes",
+      "question": "Does any proposed lane cross a checkpoint, permit-controlled road or the separation barrier, and what operational restriction applies?",
+      "currentProposal": "No direction-specific restriction is asserted. Operations must confirm route access before activation.",
+      "required": true
+    },
+    {
+      "id": "camp-boundaries",
+      "question": "Should the Tulkarm and Nur Shams camp polygons be maintained as separate membership polygons when a pin is near a camp edge?",
+      "currentProposal": "Use locality membership for this input and require area confirmation near every edge until reviewed polygons are available.",
+      "required": false
+    }
+  ]
+}
