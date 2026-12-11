@@ -1,6 +1,6 @@
 # Spec: scheduled shop delivery (Wind)
 
-Status: **draft, waiting for owner decisions Q1–Q6.** No code until they are answered.
+Status: **draft, waiting for owner decisions Q1–Q7.** No code until they are answered.
 Origin: REA ledger C4 (HAAT client `ComponentOrderForLater`, a pattern only) and C12
 (the shop domain has no `scheduled_for` handling). Requirement: SRS BOOK-05 ("scheduling
 MUST be available per service: … shop delivery window", status P).
@@ -49,10 +49,13 @@ instead of the silent "now".
 3. **Shop accept deadline and feasibility** (Q2).
    - The deadline is `opening + shopAcceptMinutes`. `opening` is the placement time
      when the shop is open, and its next opening when it is closed.
-   - The planned prep start is `scheduledFor − deliveryLegMinutes − prep`, using the
-     shop's `prep_minutes`.
-   - The shop must be open from the planned prep start to `release_at`, and the
-     deadline must fall before the prep start. Otherwise the slot is refused at
+   - `ready_target = scheduledFor − deliveryLegMinutes`: when the order must be ready.
+     The planned prep start is `ready_target − prep`, using the shop's `prep_minutes`.
+   - The shop must be open from the planned prep start until the later of
+     `ready_target` and `release_at` (when `prep` is shorter than
+     `shopDispatchLeadMinutes`, release comes before prep starts; today's accept
+     handler floors that gap at zero, `shop.ts:716`). The deadline must fall before the
+     prep start. Otherwise the slot is refused at
      placement: 400 `slot_closed` or `slot_too_soon`.
    - **After placement:**
      - Accept with a longer prep, or the existing extension, must not push the prep
@@ -125,11 +128,11 @@ instead of the silent "now".
      `main.ts:2685` checks the immediate cap before the shop branch; the scheduled path
      checks only `guardScheduledCap`);
    - concurrent placements at the scheduled cap admit exactly one.
-11. An already-open shop; a slot near closing (prep would run past closing gets
-    `slot_closed`); a prep override or extension that would miss the slot gets
-    `slot_infeasible`; a consent pause past `release_at`.
-9. The cash ceiling and PAY-09 are checked at placement.
-10. Customer cancel rules per Q3.
+9. An already-open shop; a slot near closing (prep would run past closing gets
+   `slot_closed`); a prep override or extension that would miss the slot gets
+   `slot_infeasible`; a consent pause past `release_at`.
+10. The cash ceiling and PAY-09 are checked at placement.
+11. Customer cancel rules per Q3.
 
 Gates: both typechecks, expo lint, design-check, the affected suites plus parity in the
 Docker cloud sandbox, an A53 walk of Now / Later. This is a money and persistence change:

@@ -39,8 +39,8 @@ the total, the Place order button amount, the placement request, the order scree
 the receipt then show the same delivery figure. A test asserts all six agree for a basket
 just below and just above the threshold.
 
-**The lower-fee note.** Today the cart says a captain may lower the delivery fee (P-Cart,
-SYSTEM §2). It is hidden when delivery is free, because the customer pays nothing to
+**The lower-fee note.** Today the cart says a captain may lower the delivery fee
+(`src/shop-pricing-views.tsx:10-19`, rendered in `src/app/shop/cart.tsx:304`). It is hidden when delivery is free, because the customer pays nothing to
 lower. Showing both would contradict each other.
 
 ## UI sketch (proposal; the design system decides)

@@ -32,7 +32,8 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
 ## Proposed (read-only, no new money rule)
 
 1. A statement view for the **sender's** own parcel in `assigned`, `at_pickup`,
-   `in_transit`, `on_hold` or `returning`, or with a pending return request. It reuses the receipt line builder: the existing
+   `in_transit`, `on_hold` or `returning` (a pending return request can only exist in the first
+   three, `order-recipient.ts:44`). It reuses the receipt line builder: the existing
    `lines`/`fareLines`/`paymentLine` move into a shared pure function in
    `src/receipt-payment.ts`, used by both the receipt and the statement, so the two can
    never disagree.
