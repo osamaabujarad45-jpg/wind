@@ -148,6 +148,7 @@ const suites = [
   "shop-rules.test.mjs",
   "shop-gate.test.mjs",
   "pilot50-3in1-flows.test.mjs",
+  "receipt-actions.test.mjs",
   "recipient.test.mjs",
   "driver-signup-alert.test.mjs",
   "account-status.test.mjs",

@@ -140,6 +140,7 @@ export default function Receipt() {
       onPress={() => next.again?.kind === 'shop' ? void orderShopAgain() : next.again && router.push(next.again.href)} />}
     <ErrorText>{actionError}</ErrorText>
     {Platform.OS !== 'web' && <Button title={c.shareReceipt} icon="share-outline" variant="soft" onPress={share} />}
+    {next.lostItem && <Button title={c.lostItem} icon="search-outline" variant="ghost" onPress={() => router.push(next.lostItem!)} />}
     {next.report && <Button title={c.reportIssue} icon="flag-outline" variant="ghost" onPress={() => router.push(next.report!)} />}
   </Screen>;
 }

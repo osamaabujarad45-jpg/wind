@@ -120,11 +120,12 @@ assert.match(orderScreen, /isCustomer && live && !order\.safetyHold/, 'the code 
 
 // ---- receipt: again and report ----
 const done = { id: 41, service: 'parcel', status: 'completed' };
-assert.deepEqual(receiptActions(done, 'customer'), { again: { kind: 'book', href: { pathname: '/book', params: { again: '41' } } }, report: { pathname: '/support', params: { order: '41' } } });
+assert.deepEqual(receiptActions(done, 'customer'), { again: { kind: 'book', href: { pathname: '/book', params: { again: '41' } } }, report: { pathname: '/support', params: { order: '41' } },
+  lostItem: { pathname: '/support', params: { order: '41', topic: 'lost_item' } } });
 assert.deepEqual(receiptActions({ ...done, service: 'ride' }, 'customer').again, { kind: 'book', href: { pathname: '/book', params: { again: '41' } } });
 assert.deepEqual(receiptActions({ ...done, service: 'shop' }, 'customer').again, { kind: 'shop' });
-assert.deepEqual(receiptActions(done, 'driver'), { again: null, report: null }, 'a captain\'s receipt is theirs alone');
-assert.deepEqual(receiptActions(done, 'admin'), { again: null, report: null });
+assert.deepEqual(receiptActions(done, 'driver'), { again: null, report: null, lostItem: null }, 'a captain\'s receipt is theirs alone');
+assert.deepEqual(receiptActions(done, 'admin'), { again: null, report: null, lostItem: null });
 assert.equal(receiptActions({ ...done, service: 'shop', status: 'in_transit' }, 'customer').again, null);
 const receipt = source('src/app/receipt/[id].tsx');
 assert.match(receipt, /reorderShop\(\{ id: order!\.id, customerId: me\?\.user\.id \?\? null \}/, 'the cart belongs to this account');
