@@ -1,4 +1,4 @@
-import { finishedStatuses, type Order, type User } from '../../src/model.ts';
+import { exceptionNextAction, exceptionReasons, finishedStatuses, type Order, type User } from '../../src/model.ts';
 import type { Row } from '../db/persistence.ts';
 
 // Shiply-pattern sender parcel tools (SPEC-rea-competitor-analysis.md): after booking, the sender
@@ -60,7 +60,7 @@ export function registerOrderRecipientRoutes(route: Register, deps: OrderRecipie
     const order = await deps.getOrder(Number(params[0]), user);
     if (user.id !== order.customerId || order.service !== 'parcel') deps.fail(409, 'cannot_resend');
     if (order.resendRequestedAt && !finishedStatuses.includes(order.status)) return order; // replay
-    if (order.status !== 'on_hold' || !order.exceptionReason || !reattemptable.includes(order.exceptionReason)) deps.fail(409, 'cannot_resend');
+    if (order.status !== 'on_hold' || !order.exceptionReason || !(reattemptable as string[]).includes(order.exceptionReason)) deps.fail(409, 'cannot_resend');
     const now = Date.now();
     if (!(await deps.run('UPDATE orders SET resend_requested_at = ?, updated_at = ? WHERE id = ? AND resend_requested_at IS NULL AND service = ? AND status = ?',
       now, now, order.id, 'parcel', 'on_hold')).changes) {
@@ -73,5 +73,5 @@ export function registerOrderRecipientRoutes(route: Register, deps: OrderRecipie
   });
 }
 
-// Exception reasons support may reattempt (mirrors the model map in src/model.ts).
-const reattemptable = ['absent', 'unreachable', 'wrong_address', 'rescheduled', 'access_blocked'];
+// Exception reasons support may reattempt — derived from the model map so the two never drift.
+const reattemptable = exceptionReasons.filter(reason => exceptionNextAction[reason] === 'reattempt');

@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { city, isOpen, orderCode, type Service } from '../../model';
+import { city, isolate, isOpen, orderCode, type Service } from '../../model';
 import { bookingService, personalServices, type PersonalService } from '../../personal-services';
 import { MoreOrders, OrderRow, useOrders } from '../../parts';
 import { useSession } from '../../session';
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { storage } from '../../storage';
-import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Press, Screen, Txt, useCopy } from '../../ui';
+import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
@@ -26,6 +26,7 @@ export default function Orders() {
   useEffect(() => { void storage.get('wind.orderPresets.v1').then(raw => {
     try { const arr = raw ? JSON.parse(raw) : []; if (Array.isArray(arr)) setPresets(arr.filter((x): x is string => typeof x === 'string').slice(0, 8)); } catch { /* a damaged preset list starts empty */ }
   }).catch(() => {}); }, []);
+  // Presets are optimistic: the list updates immediately and a storage failure only loses it on next launch.
   const savePreset = () => {
     const q = query.trim();
     if (!q || presets.includes(q)) return;
@@ -64,12 +65,12 @@ export default function Orders() {
       value={service} onChange={setService} />}
     <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} />
     {(query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
-    {presets.length > 0 && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
-      {presets.map(p => <View key={p} style={{ flexDirection: 'row', alignItems: 'center', gap: space[1] }}>
-        <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)}><Txt variant="label">{p}</Txt></Press>
-        <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>
-      </View>)}
-    </View>}
+    {presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap' }}>
+      {presets.map(p => <Row key={p} gap={4} style={{ alignItems: 'center' }}>
+        <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space[2] }}><Txt variant="label">{isolate(p)}</Txt></Press>
+        <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>
+      </Row>)}
+    </Row>}
     {(openCount > 0 || movingCount > 0 || returnedCount > 0) && <Txt variant="caption">{[openCount > 0 && `${c.personalCurrent}: ${openCount}`, movingCount > 0 && `${c.in_transit}: ${movingCount}`, returnedCount > 0 && `${c.returned}: ${returnedCount}`].filter(Boolean).join(' · ')}</Txt>}
     <ErrorText>{error && err(error)}</ErrorText>
     {!visible ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <>
