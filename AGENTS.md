@@ -94,12 +94,12 @@ Rules:
 
 ## Competitor patterns: take the good, leave the bad (owner rule, 11 December 2026)
 
-Wind is one app for three lines: ride, send and shop. From Uber, HAAT, Shiply or any other competitor study, take only what makes this one app better for its users. Leave out anything that adds complexity or a complex UI, or lowers quality. This rule is permanent for the repo.
+Wind is one app for three lines: ride, send and shop. From Uber, HAAT, Shiply or any other competitor study, take only what makes this one app better for its users. Leave out anything that adds complexity or a complex UI, or lowers quality. The repo must preserve this rule.
 
 - **Adopt a pattern only when it:**
   - solves a real problem for Wind's users (cash-first, addressless towns, checkpoints, Arabic first);
-  - fits an existing screen, flow or kit component, or replaces something;
-  - keeps the design text budget, the design system and the quality gates.
+  - fits an existing screen, flow or kit component, or replaces an existing one;
+  - keeps the design text budget, the design system and the quality gates. A UI change still goes through the design system ("Design" above).
 - **Leave out:**
   - parity for its own sake;
   - extra modes, settings toggles, duplicate entry points or new navigation levels for small gains;
