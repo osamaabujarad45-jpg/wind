@@ -88,7 +88,17 @@ for (const stops of [
   assert.equal(referenceIsLocalParcel(stops), false);
   assert.equal(isLocalParcel(stops), false, 'isLocalParcel short-circuits before servedCity');
 }
-assert.equal(classify({ pickupCity: undefined, dropoffCity: undefined, pickupPoint: badPin, dropoffPoint: badPin }).category, 'unavailable');
+// classifyParcel never throws: a pin whose served city cannot be computed is unavailable, whatever the declared cities.
+for (const stops of [
+  { pickupCity: undefined, dropoffCity: undefined, pickupPoint: badPin, dropoffPoint: badPin },
+  { pickupCity: a.id, dropoffCity: b.id, pickupPoint: badPin, dropoffPoint: b },
+  { pickupCity: a.id, dropoffCity: b.id, pickupPoint: a, dropoffPoint: badPin },
+  { pickupCity: a.id, dropoffCity: a.id, pickupPoint: badPin, dropoffPoint: a },
+]) assert.equal(classify(stops).category, 'unavailable', 'a malformed pin is unavailable, not a throw');
+// Where the old rule threw (same declared city, malformed pin), isLocalParcel still throws exactly like it.
+const sameCityBad = { pickupCity: a.id, dropoffCity: a.id, pickupPoint: badPin, dropoffPoint: a };
+assert.throws(() => referenceIsLocalParcel(sameCityBad), TypeError);
+assert.throws(() => isLocalParcel(sameCityBad), TypeError);
 
 // 3. The dataset's servedCity equals model.ts's servedCity over the whole service region, border pockets included.
 let pocketPin = null;

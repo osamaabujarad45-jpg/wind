@@ -62,15 +62,22 @@ export function isSameTownParcel(dataset: PricingAreasDataset, { pickupCity, dro
     && datasetServedCity(dataset, pickupPoint) === pickupCity && datasetServedCity(dataset, dropoffPoint) === dropoffCity;
 }
 
-/** Classifies a parcel's stops. `same_town` is exactly isSameTownParcel; the other categories are the reasons it is false. */
+/**
+ * Classifies a parcel's stops and never throws. Wherever isSameTownParcel returns, `same_town` equals it; the other
+ * categories are the reasons it is false. A pin whose served city cannot be computed (malformed coordinates, where
+ * isSameTownParcel and the old isLocalParcel throw) counts as covered by no served city, so it is `unavailable`.
+ */
 export function classifyParcel(dataset: PricingAreasDataset, stops: ParcelStops): ParcelClassification {
   const datasetVersion = dataset.version;
   const { pickupCity, dropoffCity, pickupPoint, dropoffPoint } = stops;
   if (pickupPoint == null || dropoffPoint == null) return { category: 'needs_pin', datasetVersion };
-  if (isSameTownParcel(dataset, stops)) return { category: 'same_town', datasetVersion };
+  const served = (point: Point) => { try { return datasetServedCity(dataset, point); } catch { return null; } };
+  const pickupServed = served(pickupPoint), dropoffServed = served(dropoffPoint);
+  if (pickupCity !== undefined && pickupCity === dropoffCity && pickupServed === pickupCity && dropoffServed === dropoffCity)
+    return { category: 'same_town', datasetVersion };
   // A declared city we do not serve, or a pin that no served city covers.
   const isServed = (id: CityId | undefined) => id !== undefined && dataset.servedCityIds.includes(id);
-  if (!isServed(pickupCity) || !isServed(dropoffCity) || datasetServedCity(dataset, pickupPoint) == null || datasetServedCity(dataset, dropoffPoint) == null)
+  if (!isServed(pickupCity) || !isServed(dropoffCity) || pickupServed == null || dropoffServed == null)
     return { category: 'unavailable', datasetVersion };
   // Fallthrough: the declared cities differ, or a pin lies in another served town than its declared one.
   return { category: 'inter_town', datasetVersion };
