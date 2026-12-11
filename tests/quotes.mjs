@@ -6,7 +6,7 @@ selectRuntime(pg.schema);
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { city, defaultSettings, quote } from '../src/model.ts';
@@ -248,6 +248,51 @@ try {
   console.log('✓ checkpoint delay not double counted');
 
   // 13. Release review, 18 Nov: the fare stays immutable, but deleting the account scrubs the quote's personal fields.
+  // Ticket 11: the location corpus end to end on PostgreSQL, as on SQLite (tests/sqlite-quotes.test.mjs).
+  const shipper = await register('0599000120', 'Corpus shipper');
+  const snapshotOf = async quoteId => {
+    const value = (await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?::uuid', quoteId)).tariff_snapshot;
+    return typeof value === 'string' ? JSON.parse(value) : value;
+  };
+  const corpus = JSON.parse(readFileSync(new URL('../tasks/parcel-pricing-corpus.json', import.meta.url), 'utf8'));
+  const refusals = { needs_pin: 'parcel_pin_required', unavailable: 'invalid_city' };
+  for (const c of corpus.cases) {
+    const body = { service: 'parcel', pickupCity: c.pickup.city, dropoffCity: c.dropoff.city, option: c.option === 'standard' ? 'small' : c.option,
+      shared: false, pickupPoint: c.pickup.point ?? null, dropoffPoint: c.dropoff.point ?? null, pickupNote: 'Corpus pickup', dropoffNote: 'Corpus dropoff',
+      contact: '0599000120', detail: 'Box' };
+    if (c.expected.fareIls == null) {
+      assert.equal((await call('/price', { token: shipper.token, body, expect: 400 })).error, refusals[c.expected.category], c.id);
+      continue;
+    }
+    const priced = await call('/price', { token: shipper.token, body });
+    assert.equal(priced.price, c.expected.fareIls, `${c.id}: fare`);
+    const snapshot = await snapshotOf(priced.quoteId);
+    assert.equal(snapshot.parcelArea.category, c.expected.category, `${c.id}: recorded category`);
+    assert.equal(snapshot.parcelArea.datasetVersion, c.expected.datasetVersion, `${c.id}: dataset`);
+    const booked = await call('/orders', { token: shipper.token, body: { ...body, quoteId: priced.quoteId, requestId: randomUUID() } });
+    assert.equal(booked.price, c.expected.fareIls, `${c.id}: booked price`);
+    assert.equal((await call(`/orders/${booked.id}`, { token: shipper.token })).price, c.expected.fareIls, `${c.id}: receipt`);
+    const job = (await call('/jobs', { token: driver.token })).find(j => j.id === booked.id);
+    assert.ok(job, `${c.id}: on the job board`);
+    assert.equal(job.price, c.expected.fareIls, `${c.id}: job board price`);
+    await call(`/orders/${booked.id}/cancel`, { token: shipper.token, body: {} });
+  }
+  // Pins added to a pinless inter-town quote keep it; a recorded category the booked stops no longer match is refused.
+  const pinless = { ...orderInput, contact: '0599000120' };
+  const pins = { pickupPoint: { latitude: 31.9038, longitude: 35.2034 }, dropoffPoint: { latitude: 32.2211, longitude: 35.2544 } };
+  const pinlessQuote = await call('/price', { token: shipper.token, body: pinless });
+  assert.equal((await snapshotOf(pinlessQuote.quoteId)).parcelArea.category, 'inter_town');
+  const pinsAdded = await call('/orders', { token: shipper.token, body: { ...pinless, ...pins, quoteId: pinlessQuote.quoteId, requestId: randomUUID() } });
+  assert.equal(pinsAdded.price, pinlessQuote.price);
+  await call(`/orders/${pinsAdded.id}/cancel`, { token: shipper.token, body: {} });
+  const otherCategory = await call('/price', { token: shipper.token, body: pinless });
+  await persistence.run('ALTER TABLE quotes DISABLE TRIGGER quotes_immutable_trigger');
+  try {
+    await persistence.run(`UPDATE quotes SET tariff_snapshot = jsonb_set(tariff_snapshot, '{parcelArea,category}', '"same_town"') WHERE id = ?::uuid`, otherCategory.quoteId);
+  } finally { await persistence.run('ALTER TABLE quotes ENABLE TRIGGER quotes_immutable_trigger'); }
+  assert.equal((await call('/orders', { token: shipper.token, body: { ...pinless, ...pins, quoteId: otherCategory.quoteId, requestId: randomUUID() }, expect: 409 })).error, 'itinerary_changed');
+  console.log('✓ parcel corpus priced, recorded, booked and shown alike; category guard on added pins');
+
   const leaver = await register('0599000109', 'Leaver');
   const leaverInput = { ...orderInput, contact: '0599000109', pickupPoint: { latitude: 31.905, longitude: 35.205 } };
   const leaverQuote = await call('/price', { token: leaver.token, body: leaverInput });

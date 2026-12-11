@@ -19,3 +19,11 @@ The server prices new in-app parcels from one classification. The result is stor
 **Dependencies:** 07, 10
 
 **Files likely touched:** `server/main.ts`, `server/domain/quotes.ts`, `src/pricing-areas.ts`, `tests/sqlite-quotes.test.mjs`, `tests/quotes.mjs`
+
+## Comments
+
+*11 December 2026, during implementation.* Two acceptance lines were narrowed to keep today's prices and pin contract; both are owner decisions if they should change:
+- `needs_pin` refuses with `parcel_pin_required` only within one declared town (B-PinNeeded, as today). Between two towns a parcel still books without pins at the inter-town fare, so its price category is `inter_town`.
+- `unavailable` is not refused. An unserved declared city is already refused earlier with `invalid_city`. The other `unavailable` case, a booked pin inside its city's range whose nearest centre is an unserved town, is priced inter-town today and still is. The quote records the classifier's own answer as `parcelArea.classified` next to the price category, for analysis.
+
+The booking-time check compares categories only when booking adds a pin the quote did not have; a quoted pin that moves is already refused. In v1, pins added between two towns stay inter-town, so the check is cover for a future tier (₪70).
