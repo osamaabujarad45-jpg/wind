@@ -3,7 +3,7 @@
 // bundles live under gitignored `.rea/`; distilled summaries are written
 // to docs/REA/evidence/. Run `node scripts/rea/rea.mjs --help`.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -173,25 +173,55 @@ export function doctor() {
   return { healthy: true, jadx: jadx.detail, node: (out.checks || []).find((c) => c.name === 'node')?.detail ?? null };
 }
 
+// Pure helper (unit-tested): local .apk files the phone no longer lists are stale splits from an older build.
+export function staleSplits(existingNames, listedNames) {
+  const listed = new Set(listedNames);
+  return existingNames.filter((n) => n.endsWith('.apk') && !listed.has(n));
+}
+
 function pullPackage(pkg) {
   const dir = join(AREA, 'targets', pkg);
-  mkdirSync(dir, { recursive: true });
+  const stage = join(AREA, 'targets', `.staging-${pkg}`);
   const listed = spawnSync(adbBin(), ['shell', 'pm', 'path', pkg], { encoding: 'utf8', windowsHide: true });
   if (listed.status !== 0 || !listed.stdout.trim()) {
     throw new Error(`adb pm path ${pkg} returned nothing — is ${pkg} installed on the connected phone?`);
   }
+  const remotes = listed.stdout.split(/\r?\n/).map((l) => l.trim().replace(/^package:/, '')).filter(Boolean);
+  // Stage the complete pull first and publish by swap: an interrupted pull can never leave a
+  // mixed capture that inspect would publish against (review finding). Always re-pull every split.
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage, { recursive: true });
   const pulled = [];
-  for (const line of listed.stdout.split(/\r?\n/)) {
-    const remote = line.trim().replace(/^package:/, '');
-    if (!remote) continue;
-    const name = remote.split('/').pop();
-    const local = join(dir, name);
-    // Always re-pull: a phone-side update must never leave a stale split behind (review finding).
-    const r = spawnSync(adbBin(), ['pull', remote, local], { encoding: 'utf8', windowsHide: true, timeout: 600_000 });
-    if (r.status !== 0) throw new Error(`adb pull ${name} failed: ${firstLine(r.stderr || r.stdout)}`);
-    pulled.push({ name, bytes: statSync(local).size });
+  try {
+    for (const remote of remotes) {
+      const name = remote.split('/').pop();
+      const local = join(stage, name);
+      const r = spawnSync(adbBin(), ['pull', remote, local], { encoding: 'utf8', windowsHide: true, timeout: 600_000 });
+      if (r.status !== 0) throw new Error(`adb pull ${name} failed: ${firstLine(r.stderr || r.stdout)}`);
+      pulled.push({ name, bytes: statSync(local).size });
+    }
+  } catch (e) {
+    rmSync(stage, { recursive: true, force: true });
+    throw e;
   }
+  publishStage(stage, dir);
   return pulled;
+}
+
+// Rollback-safe publication: park the old capture under a backup name first, so a failed
+// rename restores it instead of losing the prior capture (review finding).
+export function publishStage(stageDir, targetDir, rename = renameSync) {
+  const backup = `${targetDir}.backup`;
+  rmSync(backup, { recursive: true, force: true });
+  const hadTarget = existsSync(targetDir);
+  if (hadTarget) rename(targetDir, backup);
+  try {
+    rename(stageDir, targetDir);
+  } catch (e) {
+    if (hadTarget && existsSync(backup)) rename(backup, targetDir);
+    throw e;
+  }
+  rmSync(backup, { recursive: true, force: true });
 }
 
 function inspectPackage(pkg, baseApk) {

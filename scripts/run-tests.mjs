@@ -8,6 +8,7 @@ const suites = [
   "journey-contracts.test.mjs",
   "use-once.test.mjs",
   "runtime-config.test.mjs",
+  "native-runtime.test.mjs",
   "large-text.test.mjs",
   "design-budget.test.mjs",
   "confirmation-layout.test.mjs",

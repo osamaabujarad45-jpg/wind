@@ -76,7 +76,7 @@ The pricing plan's 10 December status line lists four open items. This plan cove
 ### Phase C: area classification
 - [x] 09 · Pure classifier, with dataset v1 equal to today's rule (S) — #246
 - [x] 10 · Arabic and English parcel location corpus (S) — #249
-- [ ] 11 · Price, create and the category check use the classifier and record its version (M)
+- [x] 11 · Price, create and the category check use the classifier and record its version (M) — merged in #255 (c81d4ca1), not deployed
 
 ### Checkpoint C
 - [ ] Corpus parity is 100% against `isLocalParcel`, and preview, create, job board and receipt agree on ₪10 and ₪20 for both backends
