@@ -125,6 +125,9 @@ service S, stored fee F (after any captain lowering) and `fund = waived ? min(F,
   as today; `door_short` is `held - due` and `door_over` is `atDoor - held`, as today. An exact door posts neither.
   If a shop-side drop left G below F (the waiver never un-waives, Q4a), the shop funds only its goods and the gap
   `F - G` reaches Wind through the existing `door_short` row: Wind pays what the shop cannot.
+  If even `G + S` is below F (a drop removed almost every item), the captain keeps all the door cash and is still owed
+  `F - G - S`; the server pays that remainder once from Wind operating expenses with the existing `payTrip` helper
+  (its own ref `shop-free-delivery-gap-{id}`), so `shopDue` settles it. This edge is tested.
 - merchant book: one `free_delivery` row of `-fund`, ref `shop-free-delivery-{id}`, beside today's `goods` and
   `commission` rows. The merchant balance can go below zero only if `fund` plus the goods commission exceeds G; the
   payout cap (`payableAgorot`, `shop.ts` MER-07) already refuses a payout above the balance, so a negative balance
