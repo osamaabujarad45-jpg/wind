@@ -53,18 +53,24 @@ export function datasetServedCity(dataset: PricingAreasDataset, point: Point): C
   return km <= dataset.serviceKm || (dataset.borderPockets.some(ring => inRing(ring, point)) && km <= dataset.pocketMaxKm) ? near.id : null;
 }
 
-/** Classifies a parcel's stops. `same_town` is exactly today's isLocalParcel; the other categories are the reasons it is false. */
-export function classifyParcel(dataset: PricingAreasDataset, { pickupCity, dropoffCity, pickupPoint, dropoffPoint }: ParcelStops): ParcelClassification {
+/**
+ * Today's isLocalParcel over a dataset, with the same short-circuit order: pins, then declared cities, then each pin's
+ * served city. A served city is never computed when the earlier checks already fail.
+ */
+export function isSameTownParcel(dataset: PricingAreasDataset, { pickupCity, dropoffCity, pickupPoint, dropoffPoint }: ParcelStops): boolean {
+  return pickupPoint != null && dropoffPoint != null && pickupCity !== undefined && pickupCity === dropoffCity
+    && datasetServedCity(dataset, pickupPoint) === pickupCity && datasetServedCity(dataset, dropoffPoint) === dropoffCity;
+}
+
+/** Classifies a parcel's stops. `same_town` is exactly isSameTownParcel; the other categories are the reasons it is false. */
+export function classifyParcel(dataset: PricingAreasDataset, stops: ParcelStops): ParcelClassification {
   const datasetVersion = dataset.version;
-  // Same order as the pre-classifier isLocalParcel: pins, declared cities, then each pin's served city.
+  const { pickupCity, dropoffCity, pickupPoint, dropoffPoint } = stops;
   if (pickupPoint == null || dropoffPoint == null) return { category: 'needs_pin', datasetVersion };
-  const pickupServed = datasetServedCity(dataset, pickupPoint);
-  const dropoffServed = datasetServedCity(dataset, dropoffPoint);
-  if (pickupCity !== undefined && pickupCity === dropoffCity && pickupServed === pickupCity && dropoffServed === dropoffCity)
-    return { category: 'same_town', datasetVersion };
+  if (isSameTownParcel(dataset, stops)) return { category: 'same_town', datasetVersion };
   // A declared city we do not serve, or a pin that no served city covers.
   const isServed = (id: CityId | undefined) => id !== undefined && dataset.servedCityIds.includes(id);
-  if (!isServed(pickupCity) || !isServed(dropoffCity) || pickupServed == null || dropoffServed == null)
+  if (!isServed(pickupCity) || !isServed(dropoffCity) || datasetServedCity(dataset, pickupPoint) == null || datasetServedCity(dataset, dropoffPoint) == null)
     return { category: 'unavailable', datasetVersion };
   // Fallthrough: the declared cities differ, or a pin lies in another served town than its declared one.
   return { category: 'inter_town', datasetVersion };

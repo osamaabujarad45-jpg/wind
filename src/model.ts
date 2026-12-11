@@ -1,5 +1,5 @@
 // Shared by the app and the API server (server/main.ts). Keep it free of React Native imports.
-import { classifyParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-areas.ts';
+import { isSameTownParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-areas.ts';
 
 export const cities = [
   { id: 'ramallah', ar: 'رام الله', en: 'Ramallah', latitude: 31.9038, longitude: 35.2034 },
@@ -374,7 +374,7 @@ export function distanceKm(a: Point, b: Point): number {
 
 /** Both stops must have pins in the same declared, served city. */
 export function isLocalParcel(stops: ParcelStops): boolean {
-  return classifyParcel(PRICING_AREAS_V1, stops).category === 'same_town';
+  return isSameTownParcel(PRICING_AREAS_V1, stops);
 }
 
 /** Same-town parcels start at ₪10, inter-town at ₪20; a large parcel adds parcelLarge (₪10) on either tier (7 Dec 2026). */

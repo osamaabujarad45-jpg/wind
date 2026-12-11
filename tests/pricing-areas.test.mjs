@@ -1,7 +1,8 @@
 // Ticket 09: the pricing-area classifier is a pure refactor of isLocalParcel; v1 must equal the old rule.
 import assert from 'node:assert/strict';
-// pricing-areas.ts is imported before model.ts on purpose: the two modules import each other, and this order
-// proves the classifier module can be the entry point without reading model.ts bindings too early.
+// The two modules import each other. Every other suite imports model.ts first, which evaluates pricing-areas.ts while
+// model.ts bindings are still uninitialised (the order the getters exist for); this one imports pricing-areas.ts first,
+// so the opposite evaluation order is exercised too.
 import { classifyParcel, datasetServedCity, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { cities, crowKm, defaultSettings, IN_CITY_DELIVERY_FARE, isLocalParcel, parcelFare, roundHalfUp, servedCity, serviceCities, SERVICE_KM } from '../src/model.ts';
 
@@ -75,6 +76,19 @@ for (const stops of [
   assert.equal(isLocalParcel(stops), false);
   assert.equal(classify(stops).category, 'unavailable', `declared ${String(stops.pickupCity)}/${String(stops.dropoffCity)} is unavailable`);
 }
+
+// Evaluation order: like the old rule, a served city is never computed once the pins or declared cities already
+// decide the answer, so a malformed pin there cannot throw.
+const badPin = { latitude: Symbol('bad'), longitude: 0 };
+assert.throws(() => servedCity(badPin), TypeError, 'a Symbol latitude throws inside servedCity');
+for (const stops of [
+  { pickupCity: undefined, dropoffCity: undefined, pickupPoint: badPin, dropoffPoint: badPin },
+  { pickupCity: a.id, dropoffCity: b.id, pickupPoint: badPin, dropoffPoint: badPin },
+]) {
+  assert.equal(referenceIsLocalParcel(stops), false);
+  assert.equal(isLocalParcel(stops), false, 'isLocalParcel short-circuits before servedCity');
+}
+assert.equal(classify({ pickupCity: undefined, dropoffCity: undefined, pickupPoint: badPin, dropoffPoint: badPin }).category, 'unavailable');
 
 // 3. The dataset's servedCity equals model.ts's servedCity over the whole service region, border pockets included.
 let pocketPin = null;
