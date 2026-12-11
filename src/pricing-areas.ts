@@ -82,3 +82,17 @@ export function classifyParcel(dataset: PricingAreasDataset, stops: ParcelStops)
   // Fallthrough: the declared cities differ, or a pin lies in another served town than its declared one.
   return { category: 'inter_town', datasetVersion };
 }
+
+/**
+ * The category the price uses and the quote records (ticket 11). It keeps today's price and pin contract:
+ * - between different declared towns a pinless parcel books at the inter-town fare, so needs_pin is inter_town there;
+ *   within one declared town needs_pin stays (the price refuses it, B-PinNeeded);
+ * - unavailable (a declared city we do not serve, or a booked pin whose nearest centre is an unserved town) is priced
+ *   inter-town today, so it is inter_town here too. Refusing it is an owner decision, not part of this change.
+ * `classified` keeps the classifier's own answer for analysis.
+ */
+export function classifyParcelForPricing(dataset: PricingAreasDataset, stops: ParcelStops): ParcelClassification & { classified: ParcelCategory } {
+  const { category: classified, datasetVersion } = classifyParcel(dataset, stops);
+  const category = classified === 'unavailable' || (classified === 'needs_pin' && stops.pickupCity !== stops.dropoffCity) ? 'inter_town' : classified;
+  return { category, classified, datasetVersion };
+}

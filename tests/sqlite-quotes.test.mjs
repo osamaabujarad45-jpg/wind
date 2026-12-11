@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initializeSqlite, sqliteQuoteGuard } from '../server/db/sqlite-schema.ts';
@@ -9,7 +9,7 @@ import { Persistence } from '../server/db/persistence.ts';
 import { consumeQuote, createQuoteRecord, fetchQuote, quotesAvailable } from '../server/domain/quotes.ts';
 import { apiCaller } from './support/api.mjs';
 
-const priorEnv = Object.fromEntries(['DB_PATH', 'WIND_ENABLED_SERVICES', 'WIND_SQLITE_QUOTES'].map(key => [key, process.env[key]]));
+const priorEnv = Object.fromEntries(['DB_PATH', 'WIND_ENABLED_SERVICES', 'WIND_SQLITE_QUOTES', 'WIND_SEARCHING_LIMIT'].map(key => [key, process.env[key]]));
 const raw = new DatabaseSync(':memory:');
 initializeSqlite(raw);
 const db = new Persistence({ sqlite: raw });
@@ -60,6 +60,7 @@ const dir = mkdtempSync(join(tmpdir(), 'wind-sqlite-quotes-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight';
 process.env.WIND_SQLITE_QUOTES = '1';
+process.env.WIND_SEARCHING_LIMIT = '1000'; // the corpus books many parcels in one run
 
 const { server, persistence, promote, shutdown, scrubDeletedQuotes, purgeExpiredQuotes } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -171,7 +172,11 @@ try {
   const moved = { ...local, dropoffPoint: { latitude: 31.9107, longitude: 35.2164 }, quoteId: localQuote.quoteId, requestId: randomUUID() };
   assert.equal((await call('/orders', { token: customer.token, body: moved, expect: 409 })).error, 'itinerary_changed');
   const legacyLocalQuote = await call('/price', { token: customer.token, body: local });
-  await rewriteQuote('UPDATE quotes SET pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL WHERE id = ?', legacyLocalQuote.quoteId);
+  // A legacy pinless quote predates the recorded category (ticket 11), so it keeps the old same-town rule.
+  const legacySnapshot = JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', legacyLocalQuote.quoteId)).tariff_snapshot);
+  delete legacySnapshot.parcelArea;
+  await rewriteQuote('UPDATE quotes SET pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, tariff_snapshot = ? WHERE id = ?',
+    JSON.stringify(legacySnapshot), legacyLocalQuote.quoteId);
   assert.equal((await call('/orders', {
     token: customer.token, body: { ...local, quoteId: legacyLocalQuote.quoteId, requestId: randomUUID() }, expect: 409,
   })).error, 'itinerary_changed');
@@ -201,6 +206,85 @@ try {
   assert.equal((await persistence.one('SELECT contact FROM quotes WHERE id = ?', deletedQuote.quoteId)).contact, '');
   // Even for a deleted customer, a personal field may only be scrubbed, never rewritten.
   await assert.rejects(persistence.run("UPDATE quotes SET contact = '0599000000' WHERE id = ?", deletedQuote.quoteId), /quotes are immutable/);
+
+  // Ticket 11: the location corpus end to end. Each case the API accepts is priced at its v1 fare, the quote records the
+  // category and dataset it priced, and booking, the job board and the receipt carry the same price.
+  const shipper = await register('0599800020', 'Corpus shipper');
+  const courier = await register('0599800021', 'Corpus courier', { role: 'driver', vehicle: 'car' });
+  await call(`/admin/users/${courier.user.id}/approve`, { token: admin.token, body: {} });
+  const corpus = JSON.parse(readFileSync(new URL('../tasks/parcel-pricing-corpus.json', import.meta.url), 'utf8'));
+  const refusals = { needs_pin: 'parcel_pin_required', unavailable: 'invalid_city' }; // v1: an unserved city is refused before pricing
+  let corpusBooked = 0;
+  for (const c of corpus.cases) {
+    const body = { service: 'parcel', pickupCity: c.pickup.city, dropoffCity: c.dropoff.city, option: c.option === 'standard' ? 'small' : c.option,
+      shared: false, pickupPoint: c.pickup.point ?? null, dropoffPoint: c.dropoff.point ?? null, pickupNote: 'Corpus pickup', dropoffNote: 'Corpus dropoff',
+      contact: '0599800020', detail: 'Box' };
+    if (c.expected.fareIls == null) {
+      assert.equal((await call('/price', { token: shipper.token, body, expect: 400 })).error, refusals[c.expected.category], c.id);
+      continue;
+    }
+    const priced = await call('/price', { token: shipper.token, body });
+    assert.equal(priced.price, c.expected.fareIls, `${c.id}: fare`);
+    const snapshot = JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', priced.quoteId)).tariff_snapshot);
+    assert.equal(snapshot.parcelArea.category, c.expected.category, `${c.id}: recorded category`);
+    assert.equal(snapshot.parcelArea.classified, c.expected.category, `${c.id}: classifier answer`);
+    assert.equal(snapshot.parcelArea.datasetVersion, c.expected.datasetVersion, `${c.id}: dataset`);
+    const booked = await call('/orders', { token: shipper.token, body: { ...body, quoteId: priced.quoteId, requestId: randomUUID() } });
+    assert.equal(booked.price, c.expected.fareIls, `${c.id}: booked price`);
+    assert.equal((await call(`/orders/${booked.id}`, { token: shipper.token })).price, c.expected.fareIls, `${c.id}: receipt`);
+    const job = (await call('/jobs', { token: courier.token })).find(j => j.id === booked.id);
+    assert.ok(job, `${c.id}: on the job board`);
+    assert.equal(job.price, c.expected.fareIls, `${c.id}: job board price`);
+    await call(`/orders/${booked.id}/cancel`, { token: shipper.token, body: {} }); // keep the board and the open-parcel limit small
+    corpusBooked++;
+  }
+  assert.equal(corpusBooked, corpus.cases.filter(c => c.expected.fareIls != null).length);
+
+  // Booking may add pins a quote did not have, only within the recorded category (a quoted pin cannot move at all:
+  // fillPoint refuses it). In v1 pins added between two towns stay inter-town, so the booking keeps the quote.
+  const ramallahPin = { latitude: 31.9038, longitude: 35.2034 }, nablusPin = { latitude: 32.2211, longitude: 35.2544 };
+  const pinless = { ...input, contact: '0599800020' };
+  const pinlessQuote = await call('/price', { token: shipper.token, body: pinless });
+  const pinlessArea = JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', pinlessQuote.quoteId)).tariff_snapshot).parcelArea;
+  assert.deepEqual(pinlessArea, { category: 'inter_town', classified: 'needs_pin', datasetVersion: 'v1' }, 'between towns a pinless parcel is priced inter-town');
+  const pinsAdded = await call('/orders', { token: shipper.token, body: { ...pinless, pickupPoint: ramallahPin, dropoffPoint: nablusPin, quoteId: pinlessQuote.quoteId, requestId: randomUUID() } });
+  assert.equal(pinsAdded.price, pinlessQuote.price);
+  await call(`/orders/${pinsAdded.id}/cancel`, { token: shipper.token, body: {} });
+  // A recorded category that the booked stops no longer match is refused (the guard a future tier relies on).
+  const otherCategory = await call('/price', { token: shipper.token, body: pinless });
+  const otherSnapshot = JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', otherCategory.quoteId)).tariff_snapshot);
+  otherSnapshot.parcelArea.category = 'same_town';
+  await rewriteQuote('UPDATE quotes SET tariff_snapshot = ? WHERE id = ?', JSON.stringify(otherSnapshot), otherCategory.quoteId);
+  assert.equal((await call('/orders', { token: shipper.token, body: { ...pinless, pickupPoint: ramallahPin, dropoffPoint: nablusPin, quoteId: otherCategory.quoteId, requestId: randomUUID() }, expect: 409 })).error, 'itinerary_changed');
+  // A quoted pin that moves is refused before the category is looked at.
+  const twin = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'ramallah', option: 'small', shared: false, pickupPoint: ramallahPin,
+    dropoffPoint: { latitude: 31.9068, longitude: 35.2061 }, pickupNote: 'Twin pickup', dropoffNote: 'Twin dropoff', contact: '0599800020', detail: 'Box' };
+  const twinQuote = await call('/price', { token: shipper.token, body: twin });
+  assert.equal(twinQuote.price, 10);
+  assert.equal((await call('/orders', { token: shipper.token, body: { ...twin, dropoffPoint: { latitude: 31.9075, longitude: 35.2069 }, quoteId: twinQuote.quoteId, requestId: randomUUID() }, expect: 409 })).error, 'itinerary_changed');
+
+  // A pin inside its declared city's range whose nearest served centre is too far away is classified `unavailable` and
+  // priced inter-town, as before the classifier (19.2 km from Bethlehem, 20.9 km from Hebron).
+  const farPin = { service: 'parcel', pickupCity: 'bethlehem', dropoffCity: 'bethlehem', option: 'small', shared: false,
+    pickupPoint: { latitude: 31.70, longitude: 35.00 }, dropoffPoint: { latitude: 31.7054, longitude: 35.2024 }, pickupNote: 'Far pickup',
+    dropoffNote: 'Far dropoff', contact: '0599800020', detail: 'Box' };
+  const farQuote = await call('/price', { token: shipper.token, body: farPin });
+  assert.equal(farQuote.price, 20);
+  assert.deepEqual(JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', farQuote.quoteId)).tariff_snapshot).parcelArea,
+    { category: 'inter_town', classified: 'unavailable', datasetVersion: 'v1' });
+  const farBooked = await call('/orders', { token: shipper.token, body: { ...farPin, quoteId: farQuote.quoteId, requestId: randomUUID() } });
+  assert.equal(farBooked.price, 20);
+  await call(`/orders/${farBooked.id}/cancel`, { token: shipper.token, body: {} });
+
+  // A quote issued before the category was recorded still books (old rule, same stops).
+  const olderQuote = await call('/price', { token: shipper.token, body: twin });
+  const olderSnapshot = JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', olderQuote.quoteId)).tariff_snapshot);
+  delete olderSnapshot.parcelArea;
+  await rewriteQuote('UPDATE quotes SET tariff_snapshot = ? WHERE id = ?', JSON.stringify(olderSnapshot), olderQuote.quoteId);
+  const olderBooked = await call('/orders', { token: shipper.token, body: { ...twin, quoteId: olderQuote.quoteId, requestId: randomUUID() } });
+  assert.equal(olderBooked.price, 10);
+  await call(`/orders/${olderBooked.id}/cancel`, { token: shipper.token, body: {} });
+  console.log('SQLite parcel corpus, category boundaries and older quotes passed');
 
   // Destination change has its own fare flow (T33) and never reads or writes quotes, on either backend:
   // a quote-bound order changes destination as on PostgreSQL, and its quote stays as issued.

@@ -77,6 +77,7 @@ import {
   type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
+import { classifyParcelForPricing, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
 import { isLiveWatchableStatus, orderLiveStateTag, trackLiveStateTag } from '../src/order-live-state.ts';
 import { createOpencode, registerOpencodeRoutes } from './domain/opencode.ts';
@@ -2510,6 +2511,12 @@ function bookedPoint(p: unknown, id: CityId) {
   return point;
 }
 
+// A pin for the classifier: the coordinate when it is a real one, null otherwise. Validation stays with bookedPoint,
+// so a bad pin is still refused by the same check, in the same order, as before.
+function rawPin(p: any): Point | null {
+  return p != null && finite(p.latitude, 90) && finite(p.longitude, 180) ? { latitude: p.latitude, longitude: p.longitude } : null;
+}
+
 // Smart recommended price (SPEC-driver-offers.md): the checkpoint-aware road route the map draws, plus Wind's own live
 // road reports (/api/roads). A destination change keeps the original pickup of the active trip.
 async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup = false) {
@@ -2554,7 +2561,14 @@ route('POST', '/api/price', async ({ user, body }) => {
   needActive(user);
   (await limit(identityKey('price', user.id), 120, 10 * 60_000));
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
-  // B-PinNeeded (7 Dec 2026): a same-town parcel needs verified door pins before quoting (never silently price at inter-town).
+  // Ticket 11: one classification per in-app parcel price, from the declared cities and the pins, recorded on the quote.
+  // It keeps today's contract: needs_pin refuses only within one served declared town (B-PinNeeded, 7 Dec 2026);
+  // between towns a pinless parcel books at the inter-town fare (classifyParcelForPricing).
+  const parcelArea = body.service === 'parcel'
+    ? classifyParcelForPricing(PRICING_AREAS_V1, { pickupCity: body.pickupCity, dropoffCity: body.dropoffCity,
+        pickupPoint: rawPin(body.pickupPoint), dropoffPoint: rawPin(body.dropoffPoint) })
+    : null;
+  // B-PinNeeded, unchanged: bookedPoint also refuses a same-town pin outside its town (outside_area) at this point.
   if (body.service === 'parcel' && isServiceCity(body.pickupCity) && body.pickupCity === body.dropoffCity
     && (!bookedPoint(body.pickupPoint, body.pickupCity) || !bookedPoint(body.dropoffPoint, body.dropoffCity)))
     fail(400, 'parcel_pin_required');
@@ -2576,6 +2590,8 @@ route('POST', '/api/price', async ({ user, body }) => {
   const pickupContact = body.pickupContact == null ? null : normalizePhone(String(body.pickupContact));
   const scheduledFor = Number.isInteger(body.scheduledFor) ? body.scheduledFor as number : null;
   const tariffSnapshot = tariffSnapshotFor(settingsResponse(tariff, false).settings, service);
+  // The quote records the category it priced (and the dataset it came from); localParcel stays for older readers.
+  if (parcelArea) tariffSnapshot.parcelArea = { category: parcelArea.category, classified: parcelArea.classified, datasetVersion: parcelArea.datasetVersion };
   const tariffVersion = tariffVersionFor(tariffSnapshot);
   const tariffBps = tariffBasisPoints(tariffSnapshot);
   const priceMinor = minorUnits(base.price);
@@ -2765,8 +2781,16 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const effPoint = fillPoint(pickupPoint, body.pickupPoint, pickupCity);
     const effDropoffPoint = fillPoint(dropoffPoint, body.dropoffPoint, dropoffCity);
     apartPins(effPoint, effDropoffPoint);
-    if (parcel && quoted.tariff_snapshot.localParcel && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint })
-      !== isLocalParcel({ pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint })) fail(409, 'itinerary_changed');
+    if (parcel) {
+      // Ticket 11: compare the quote's recorded pricing category with the effective stops. A quote issued before
+      // the category was recorded (no parcelArea) keeps the old boolean rule, so in-flight quotes still book.
+      const recordedArea = quoted.tariff_snapshot.parcelArea as { category?: unknown } | undefined;
+      if (recordedArea?.category != null) {
+        const effectiveArea = classifyParcelForPricing(PRICING_AREAS_V1, { pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint });
+        if (effectiveArea.category !== recordedArea.category) fail(409, 'itinerary_changed');
+      } else if (quoted.tariff_snapshot.localParcel && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint })
+        !== isLocalParcel({ pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint })) fail(409, 'itinerary_changed');
+    }
     if (quoted.service === 'ride' && body.recipientPhone != null && body.recipientPhone !== '') fail(400, 'invalid_input');
     const effRecipientPhone = fillPhone(quoted.recipient_phone, body.recipientPhone);
     const effRecipientName = effRecipientPhone ? fillText(quoted.recipient_name, body.recipientName, 60, false) : '';
