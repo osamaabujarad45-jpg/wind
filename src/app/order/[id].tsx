@@ -482,7 +482,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
     : null;
   const acceptCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
-    act(`offer${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/accept`, { expectedPrice: offer.price });
+    act(`offer${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/accept`, { expectedPrice: offer.price, expectedRevision: offer.revision });
   const declineCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
     act(`decline${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/decline`, {});
   const offerList = isCustomer && order.status === 'searching' && !order.dispatch && order.offers?.length

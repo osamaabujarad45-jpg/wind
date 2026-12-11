@@ -137,9 +137,28 @@ try {
   await call(`/jobs/${order.id}/offer`, { token: winner.token, body: { price: rec.price }, expect: 404 }); // released it
 
   // ---- exact-amount offer consent, captain withdraw, and customer decline (O-Offers / D-OfferRange / O-PriceChanged) ----
-  await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: rec.price + 2 } });
-  const staleAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedPrice: rec.price + 1 }, expect: 409 });
-  assert.equal(staleAccept.error, 'offer_changed', 'accept refuses when offer changed from expectedPrice');
+  const offerPrice = rec.price + 2;
+  await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: offerPrice } });
+  const oldOffer = (await call(`/orders/${order.id}`, { token: customer.token })).offers.find(o => o.driverId === omar.user.id);
+  const stalePriceAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedPrice: rec.price + 1 }, expect: 409 });
+  assert.equal(stalePriceAccept.error, 'offer_changed', 'accept refuses when offer changed from expectedPrice');
+  for (const expectedRevision of ['not-a-uuid', 42, 'ABCDEF01-2345-4678-9ABC-DEF012345678']) {
+    const malformed = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, { token: customer.token, body: { expectedRevision, expectedPrice: offerPrice }, expect: 400 });
+    assert.equal(malformed.error, 'invalid_input', `a malformed revision (${expectedRevision}) is refused as input`);
+  }
+  await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: offerPrice } }); // same amount, new revision
+  const staleRevisionAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, {
+    token: customer.token, body: { expectedPrice: offerPrice, expectedRevision: oldOffer.revision }, expect: 409 });
+  assert.equal(staleRevisionAccept.error, 'offer_changed', 'accept refuses an old revision even when the amount is unchanged');
+  const currentOffer = (await call(`/orders/${order.id}`, { token: customer.token })).offers.find(o => o.driverId === omar.user.id);
+  await persistence.run('UPDATE order_offers SET revision = NULL WHERE order_id = ? AND driver_id = ?', order.id, omar.user.id);
+  const nullRevisionAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, {
+    token: customer.token, body: { expectedPrice: offerPrice, expectedRevision: currentOffer.revision }, expect: 409 });
+  assert.equal(nullRevisionAccept.error, 'offer_changed', 'a missing revision fails closed');
+  const nullCardAccept = await call(`/orders/${order.id}/offers/${omar.user.id}/accept`, {
+    token: customer.token, body: { expectedPrice: offerPrice, expectedRevision: null }, expect: 409 });
+  assert.equal(nullCardAccept.error, 'offer_changed', 'a card shown without a revision gets the refresh message, even against a NULL row');
+  await persistence.run('UPDATE order_offers SET revision = ? WHERE order_id = ? AND driver_id = ?', currentOffer.revision, order.id, omar.user.id);
   const afterDecline = await call(`/orders/${order.id}/offers/${omar.user.id}/decline`, { token: customer.token, body: {} });
   assert.equal((afterDecline.offers ?? []).some(o => o.driverId === omar.user.id), false, 'Keep looking removes the declined higher offer');
   await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: rec.price + 1 } });
@@ -168,7 +187,12 @@ try {
   const cheapest = Math.ceil(nearRec.price * 0.8);
   assert.ok(cheapest - 1 < Math.min(50, nearRec.price - 1), 'the test needs an offer below the promo');
   await call(`/jobs/${promo.id}/offer`, { token: sami.token, body: { price: cheapest } });
-  promo = await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, { token: customer.token, body: {} });
+  const samiOffer = (await call(`/orders/${promo.id}`, { token: customer.token })).offers.find(o => o.driverId === sami.user.id);
+  assert.ok(samiOffer, 'the promo order lists the offer');
+  assert.match(samiOffer.revision, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'the accept below really carries a revision');
+  promo = await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, { token: customer.token,
+    body: { expectedPrice: cheapest, expectedRevision: samiOffer.revision } }); // the matching revision accepts
+  assert.equal(promo.status, 'assigned', 'accept takes the matching offer revision');
   assert.equal(promo.price, cheapest);
   assert.equal(promo.discount, cheapest - 1);
 
