@@ -409,7 +409,7 @@ Set up on 11 December 2026 so a JavaScript-only fix no longer needs a full APK (
   is recorded without a bump.
 - **Publish (only a reviewed, merged, gated master commit, the same gates as an APK):**
   `WIND_RELEASE=1 npx eas-cli@latest update --channel production --environment production --message "<commit> <summary>"` from a
-  clean worktree of that commit. `--environment production` bakes the production `EXPO_PUBLIC_*` values, as an APK build does;
+  clean worktree of that commit (in PowerShell: `$env:WIND_RELEASE='1'; npx eas-cli@latest update ...`). `--environment production` bakes the production `EXPO_PUBLIC_*` values, as an APK build does;
   `WIND_RELEASE=1` makes `app.config.js` run its release checks (public HTTPS `EXPO_PUBLIC_API_URL`, no retired host), which
   `eas update` would otherwise skip because it is not an EAS build. Afterwards `npx eas-cli@latest update:list --branch production`
   must show the new group with runtime version `1.1.16` (the current `app.json` version).
@@ -419,7 +419,7 @@ Set up on 11 December 2026 so a JavaScript-only fix no longer needs a full APK (
   publish or roll out to it, and protect the production environment variables in the Expo dashboard. The JavaScript must stay
   compatible with the live server, exactly like an APK.
 - **Acceptance before wide release:** there is no separate preview build, so a production update starts with
-  `--rollout-percentage` small once 1.1.16 is widely installed (until then the A53 is effectively the only receiver). On the A53,
+  `--rollout-percentage 10` once 1.1.16 is widely installed (until then the A53 is effectively the only receiver). On the A53,
   force-close and reopen twice; the update applies on the second launch. Check the change on screen and `LOGCAT_CRASHES=0`, then
   widen the rollout. A preview-channel check needs its own `preview` build first. Record the update group id, commit and runtime
   version here.
