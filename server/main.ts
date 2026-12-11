@@ -2605,9 +2605,9 @@ route('POST', '/api/price', async ({ user, body }) => {
   };
   const record = (await createQuoteRecord(persistence, input as any, feasibility));
   const etaBand = { minSeconds: record.eta_min_seconds, maxSeconds: record.eta_max_seconds };
-  const reasons = JSON.parse(record.reasons as unknown as string);
-  const disclosures = JSON.parse(record.disclosures as unknown as string);
-  const lines = JSON.parse(record.lines as unknown as string);
+  const reasons = record.reasons;
+  const disclosures = record.disclosures;
+  const lines = record.lines;
   return {
     ...base,
     quoteId: record.id,
