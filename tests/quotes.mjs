@@ -338,7 +338,7 @@ try {
   const readTariff = id => persistence.one('SELECT tariff_snapshot::text AS snapshot, tariff_version AS version FROM quotes WHERE id = ?', id);
   const stored = await readTariff(localQuote.quoteId);
   const snapshot = JSON.parse(stored.snapshot);
-  // A row from before both rules: no localParcel and no parcelArea, so booking takes the older isLocalParcel comparison.
+  // A row from before both rules (no localParcel, no parcelArea): booking makes no area comparison at all.
   const { localParcel: localRule, parcelArea: recordedArea, ...oldSettings } = snapshot;
   assert.equal(recordedArea.category, 'same_town');
   assert.deepEqual(localRule, { fareILS: 10, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: 20, largeExtraILS: 10 });
@@ -365,6 +365,18 @@ try {
   assert.deepEqual(JSON.parse(consumedLegacy.snapshot), oldSettings);
   assert.equal(consumedLegacy.version, oldVersion);
   await call(`/orders/${legacyBooked.id}/cancel`, { token: customer2.token, body: {} });
+  // A row from before ticket 11 (localParcel kept, parcelArea absent) takes the older isLocalParcel comparison and books
+  // its same-town pins at the locked fare.
+  const { parcelArea: droppedArea, ...preCategory } = snapshot;
+  assert.equal(droppedArea.category, 'same_town');
+  const preCategoryId = randomUUID();
+  await persistence.run(`INSERT INTO quotes SELECT (jsonb_populate_record(q, jsonb_build_object(
+    'id', ?::uuid, 'tariff_snapshot', ?::jsonb, 'tariff_version', ?::text))).*
+    FROM quotes q WHERE q.id = ?`, preCategoryId, JSON.stringify(preCategory), tariffVersionFor(preCategory), localQuote.quoteId);
+  const preCategoryBooked = await call('/orders', { token: customer2.token, body: { ...localParcel, ...localPins, quoteId: preCategoryId, requestId: randomUUID() } });
+  assert.equal(preCategoryBooked.price, 20, 'a pre-category quote keeps its locked same-town large fare');
+  assert.equal((await snapshotOf(preCategoryId)).parcelArea, undefined);
+  await call(`/orders/${preCategoryBooked.id}/cancel`, { token: customer2.token, body: {} });
   const refused = await call('/orders', { token: customer2.token, body: { ...localParcel, dropoffPoint: city('qalqilya'), quoteId: localQuote.quoteId, requestId: randomUUID() }, expect: 409 });
   assert.equal(refused.error, 'itinerary_changed');
   assert.equal((await persistence.one('SELECT consumed_at FROM quotes WHERE id = ?', localQuote.quoteId)).consumed_at, null);
