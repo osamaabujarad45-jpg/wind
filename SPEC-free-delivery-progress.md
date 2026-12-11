@@ -129,8 +129,9 @@ service S, stored fee F (after any captain lowering) and `fund = waived ? min(F,
   (b) `F - S <= G < F` (a shop-side drop; the waiver never un-waives, Q4a): the shop funds G; `door_short` is
       `-(F - G)`, so Wind pays what the shop cannot.
   (c) `G + S < F` (a drop removed almost every item): the shop funds G; `door_short` is `-S`; the captain keeps all the
-      door cash and is still owed the gap, `max(0, F - max(collected, G + S))` (`F - G - S` on an exact or short door,
-      zero once the door reached F), which Wind pays once as a captain-book row of kind `free_delivery_gap`
+      door cash and is still owed the gap, `max(0, F - collected)` (`F - G - S` on an exact door, zero once the door
+      reached F, and larger on a short door: Wind absorbs a customer shortfall here as `door_short` does elsewhere, so
+      the captain always ends with F; no row when the gap is zero), which Wind pays once as a captain-book row of kind `free_delivery_gap`
       (ref `shop-free-delivery-gap-{id}`) with its Wind `opex_trip` row (ref `shop-free-delivery-gap-opex-{id}`) and,
       on PostgreSQL, its own trip journal (`businessRef` `order:{id}:shop_free_delivery_gap`, so it never collides with
       a reattempt's `order:{id}:shop_trip`; kind `adjustment`, reason "Captain delivery fee, shop free-delivery gap"). `shopDue` already subtracts every captain-book row, so it settles; the
@@ -166,7 +167,8 @@ journal balances and the goods payable credit is `G - F`. Over- and under-collec
 or shortfall. In cases (b) and (c) the shop funds G and no journal leg is negative.
 Case (b): `door_short = -(F - G)`, no gap row. Case (c): `door_short = -S`, a `free_delivery_gap` row of `F - G - S`,
 earnings gross F, and with an approved reattempt both trip journals post without an idempotency conflict; with
-an over-collected door the gap shrinks to `max(0, F - collected)` and `shopDue` pays the fee once.
+an over-collected door the gap shrinks to `max(0, F - collected)` and `shopDue` pays the fee once; on a short door
+(collected `G + S - X`) the gap is `F - G - S + X` and the captain still nets F; a gap of zero posts no row.
 Reattempt adds only Wind's opex row; cancel, fail and return post today's rows and no `free_delivery` row; a refund
 leaves `free_delivery`. Admin maximum 0 refuses the merchant setting; a threshold below the shop's delivery fee is
 refused. Two reviews from two routes, neither the writer (money).
