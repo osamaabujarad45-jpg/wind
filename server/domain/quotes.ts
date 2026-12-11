@@ -94,8 +94,10 @@ async function restrictionRevision(db: Persistence): Promise<string | null> {
 
 const quoteJsonColumns = ['tariff_snapshot', 'tariff_basis_points', 'reasons', 'disclosures', 'lines', 'declared_scope'] as const;
 
-function quoteJsonForDatabase(db: Persistence, value: any): any {
-  return db.backend === 'sqlite' ? (value == null ? null : JSON.stringify(value)) : value;
+// JSON text on both backends: SQLite stores it as TEXT, PostgreSQL casts it with ?::jsonb. Never hand pg a raw value:
+// node-postgres turns a JavaScript array (reasons, disclosures, lines) into a PostgreSQL array literal, which is not JSON.
+function quoteJsonForDatabase(value: unknown): string | null {
+  return value == null ? null : JSON.stringify(value);
 }
 
 function readQuoteJson(row: Row | undefined): Row | undefined {
@@ -305,9 +307,9 @@ export async function createQuoteRecord(db: Persistence, input: QuoteInput, feas
   await db.run(insert,
     row.id, row.customer_id, row.service, row.pickup_city, row.dropoff_city, row.pickup_lat, row.pickup_lng, row.dropoff_lat, row.dropoff_lng,
     row.pickup_note, row.dropoff_note, row.contact, row.pickup_contact, row.recipient_name, row.recipient_phone, row.detail, row.option, row.loading_help, row.shared, row.scheduled_for,
-    row.currency, row.price_minor, row.discount_minor, row.commission_minor, quoteJsonForDatabase(db, row.tariff_snapshot), quoteJsonForDatabase(db, row.tariff_basis_points), row.tariff_version,
+    row.currency, row.price_minor, row.discount_minor, row.commission_minor, quoteJsonForDatabase(row.tariff_snapshot), quoteJsonForDatabase(row.tariff_basis_points), row.tariff_version,
     row.graph_version, row.profile_version, row.restriction_version, row.provider_version, row.eta_min_seconds, row.eta_max_seconds,
-    row.feasibility, quoteJsonForDatabase(db, row.reasons), quoteJsonForDatabase(db, row.disclosures), quoteJsonForDatabase(db, row.lines), row.itinerary_hash, row.expires_at, row.created_at, quoteJsonForDatabase(db, row.declared_scope), row.priority
+    row.feasibility, quoteJsonForDatabase(row.reasons), quoteJsonForDatabase(row.disclosures), quoteJsonForDatabase(row.lines), row.itinerary_hash, row.expires_at, row.created_at, quoteJsonForDatabase(row.declared_scope), row.priority
   );
   return row;
 }
