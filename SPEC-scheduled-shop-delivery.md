@@ -114,7 +114,9 @@ instead of the silent "now".
 
 - `POST /api/orders` (service `shop`): optional `scheduledFor`. New errors:
   `schedule_unavailable` (flag off), `invalid_schedule` (bounds or grid), `slot_closed`
-  (outside opening hours at prep start), `slot_too_soon` (accept cannot happen in time).
+  (outside opening hours at prep start), `slot_too_soon` (accept cannot happen in time),
+  `slot_infeasible` (accept or deadline extension cannot meet `ready_target` or opening-hours
+  conditions, 409).
 - Order view: `scheduledFor` (already exposed at `main.ts:419`).
 - Schema (Q5, Q6, Q7): `shop_orders.prep_alerted_at INTEGER NULL`,
   `shop_orders.delivery_leg_minutes INTEGER NULL` (the Q7 setting snapshotted at

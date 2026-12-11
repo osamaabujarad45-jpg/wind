@@ -1,7 +1,7 @@
 # 08b · NTF-01 (server): store the channel set and name the channel only when the phone has it
 
 Status: ready-for-agent
-Blocked by: 08a
+Blocked by: 08a, 01a
 Gap: G-U-32 + G-H-13 (catalogue.md)
 Size: S · Gates: persistence (writes 08a's column) → two reviews
 
@@ -18,10 +18,10 @@ Size: S · Gates: persistence (writes 08a's column) → two reviews
 
 Channel ids carry a version, so a later importance change ships as a new id.
 
-| Channel id | Importance | Kinds (`PUSH_KINDS`, `server/domain/native-push.ts:12-15`, plus delivered rewrites) |
+| Channel id | Importance | Kinds (`PUSH_KINDS`, `server/domain/native-push.ts:13-16`, plus delivered rewrites) |
 |---|---|---|
 | `jobs.v1` | high | `job`, `offer`, `offer_accepted`, `decided`, `approved`, `admin_assigned`, `admin_unassigned`, `destination_request`, `captain_offline`, `captain_idle` |
-| `status.v1` | default | `assigned`, `at_pickup`, `in_transit`, `completed`, `released`, `cancelled`, `on_hold`, `returning`, `returned`, `destination_accepted`, `destination_declined`, `dispatch_assigned`, `office`, `shop_consent`, `shop_update`, `unaccepted` (01a), `profile_update`, `captain_profile_update`, `shop_profile_update` |
+| `status.v1` | default | `assigned`, `at_pickup`, `in_transit`, `completed`, `released`, `cancelled`, `on_hold`, `returning`, `returned`, `destination_accepted`, `destination_declined`, `dispatch_assigned`, `office`, `shop_consent`, `shop_update`, `unaccepted` (01a), `account_update`, `profile_update`, `captain_profile_update`, `shop_profile_update` |
 | `cash.v1` | default | `cash`, `plan` |
 | `attention.v1` | high | `attention`, `safety` |
 | `chat.v1` | high | `message`, `support`, `support_reply` |

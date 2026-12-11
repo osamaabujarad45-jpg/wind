@@ -15,7 +15,7 @@ P2 and P3 specs, and Uber's G-U-09 is the same P2 spec.
 Phase 1 (server first, no native change)
   01a push kind and wording ──► 01b RIDE-12 send once before pickup (schema)
   02a TRK-11 lost-item case, tag and inbox ──► 02b lost item on the receipt (app)
-  08a channel-set column (schema) ──► 08b store it, name the channel only for new phones (server)
+  08a channel-set column (schema) + 01a push kind ──► 08b store it, name the channel only for new phones (server)
 Checkpoint A: both typechecks, lint, design-check, cloud gate, A53 walk (scheduled ride + finished order)
 
 Phase 2 (existing screens)

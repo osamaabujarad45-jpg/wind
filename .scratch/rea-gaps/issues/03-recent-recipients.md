@@ -25,6 +25,11 @@ a privacy decision. Recommendation: offer name and phone from the sender's **own
 - Persistence test: only the caller's orders, only inside the period, removed ones never return, another user gets
   none. A53 Arabic and English. Two reviews (privacy + persistence), neither the writer.
 
-## Files likely touched (5)
+## Files likely touched (6)
 
-server/main.ts (suggestions route), src/app/book.tsx, src/copy.ts, a schema file for "removed" if the owner wants it, tests/*
+server/main.ts (suggestions and removal routes), src/app/book.tsx, src/copy.ts,
+server/db/sqlite-schema.ts, server/db/postgres-schema.ts, tests/recent-recipients.test.mjs
+
+The two schema files are the exact persistence slice for durable removals. If the owner
+chooses a non-persistent removal policy, split that decision into a follow-up ticket and
+drop both schema files from this slice rather than widening the implementation scope.

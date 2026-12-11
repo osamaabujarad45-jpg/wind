@@ -8,7 +8,7 @@ Size: S · Gates: schema (one nullable column) → persistence review
 ## Acceptance criteria
 
 - [ ] A scheduled **ride** still `searching` at T−M gets exactly one rider push of kind `unaccepted` through the existing
-      queue (`queuePush`, `server/main.ts:2037`). The time is stored in `orders.unaccepted_notified_at INTEGER NULL`
+      queue (`queuePush`, `server/main.ts:2038`). The time is stored in `orders.unaccepted_notified_at INTEGER NULL`
       and set with a compare-and-set, so it never repeats, also across two server workers.
 - [ ] M is a named constant (proposed 10 min, inside the 30-min release), documented with RIDE-12. Parcels, shop
       orders and immediate rides are unchanged.
