@@ -58,7 +58,7 @@ runtime guard.
   the code by SMS once SMS is live. No ticket until decided.
 - **G-H-03 promo codes on shop orders:** placement refuses promos on purpose (`server/domain/shop.ts:486-489`). Allowing
   them needs a funder, goods and fee caps, and settlement rules. Recommendation: not for the pilot.
-- P2 Q1–Q7, P3 Q1–Q6 and P4 Q1–Q4 stay in their specs.
+- P2 Q1–Q7, P3 Q1–Q7 and P4 Q1–Q4 stay in their specs.
 
 ## Not planned
 

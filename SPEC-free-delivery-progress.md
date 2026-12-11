@@ -1,7 +1,7 @@
 # Spec: free-delivery progress cue (Wind shop cart)
 
 Status: **policy question only. Do not build** until the owner sets the fee-threshold
-policy (Q1–Q6). No threshold is invented here.
+policy (Q1–Q7). No threshold is invented here.
 Origin: REA ledger C4. HAAT client has a `DeliveryFeeProgressView` class; this is a pattern
 reading only, with no code, assets or values taken from it.
 
@@ -27,6 +27,7 @@ reading only, with no code, assets or values taken from it.
 | Q4 | When is eligibility judged? (a) A shop-caused drop after placement (sold-out removal, weighed item lighter). (b) A customer basket edit before the shop accepts (`shop.ts:541` reprices). | frozen at placement; re-judged on every change | (a) Judged on the placement estimate and frozen, because the customer did not cause the drop. (b) Re-judged on the edited basket, like the minimum. |
 | Q5 | When the customer's delivery is free and the order **completes**, is the captain's pay unchanged? And if the captain lowers the fee (D-ShopFee, `main.ts:3789`)? | yes / reduced | The captain gets the full stored fee from the Q1 funder. A captain's lowering reduces what the funder pays, not the customer, who already pays ₪0. Ledger tests. |
 | Q6 | When an order does **not** complete, does the shop reimburse Wind? Today the customer pays nothing and the captain is paid from Wind operating expenses: support cancel while `accepted` (DLV-23; `shop.ts:1092-1101`), and failed delivery, return or reattempt (DLV-25; `shop.ts:1069-1084`). This is a separate, per-reason decision, not derived from what the customer would have paid. | never / per reason / always | Never: noncompletion stays on Wind operating expenses as today, so a free-delivery offer costs the shop only on completed orders. The funder's debit posts at completion with the delivery transfer. |
+| Q7 | A free-delivery order that **completes after an approved reattempt**: today the captain gets one extra delivery fee from Wind operating expenses (`shop.ts:1066`, `payTrip` at `:1081-1084`). Does the Q1 funder pay that extra fee? | Wind / funder | Wind, as today: the funder pays the stored delivery fee once, never the reattempt. Ledger test for a completed reattempted free-delivery order. |
 
 The answers decide the server rule, the ledger transfer (Q1) and the receipt line. Only
 then is a full spec written. Its content is conditional on the answers: a per-shop

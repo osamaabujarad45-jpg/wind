@@ -7,7 +7,7 @@
 - **REA gap work (`.scratch/rea-gaps/`):** a catalogue of what Wind lacks next to Uber, HAAT and Shiply, judged by the new AGENTS.md rule "Competitor patterns: take the good, leave the bad" (owner, 11 Dec). Nine tickets reuse existing screens: the RIDE-12 no-captain notice, a TRK-11 lost-item report, recent recipients, parcel piece count, a three-attempt cap, "messages only" remembered, saved-place edit, share a pin into Wind, and notification channels. About 60 competitor features are left out, each with a reason. Specs for scheduled shop delivery, free-delivery progress and the in-flight parcel statement are in the repo root; each waits on owner questions.
 - **Owner-gated:**
   1. Code signing for over-the-air updates, before the first 1.1.16 build.
-  2. Spec questions: scheduled shop delivery Q1–Q7, free-delivery progress Q1–Q6, parcel statement Q1–Q4; booking a ride for someone else (consent); promo codes on shop orders.
+  2. Spec questions: scheduled shop delivery Q1–Q7, free-delivery progress Q1–Q7, parcel statement Q1–Q4; booking a ride for someone else (consent); promo codes on shop orders.
   3. Cloud sandbox cleanup: the disk is at 98% (about 4.7 GB of unused images and 2.1 GB of unused volumes; another session's container is running). Gate runs still pass.
   4. Tickets 08, 12 and 13 (above).
 - **Routing note:** when Codex Hub's sign-in failed (503), T3 silently re-ran two child tasks on the personal `codex` instance. Their output was not used as a review. After every Codex Hub run, check that the task status shows `codex_hub`.
