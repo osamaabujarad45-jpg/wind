@@ -11,7 +11,7 @@ With `WIND_SQLITE_QUOTES=1`, `/api/price` issues immutable quotes on SQLite and 
 - [ ] `quotesAvailable` returns `true` on SQLite only when the flag is set and the table exists. The flag is documented in `docs/operations/deploy.md` with its default of off.
 - [ ] Consume runs inside the existing `BEGIN IMMEDIATE` order transaction, replacing `FOR UPDATE`. A committed retry still replays through `order_commands` before any stale-quote check.
 - [ ] The local-parcel category check (`itinerary_changed`) applies on SQLite.
-- [ ] Maintenance (`scrubDeletedQuotes`, `purgeExpiredQuotes`) runs on SQLite.
+- [ ] Maintenance (`scrubDeletedQuotes`, `purgeExpiredQuotes`, `server/main.ts` ~1700) runs on SQLite. Both use PG-only SQL today (`FOR UPDATE SKIP LOCKED`, `UPDATE ... FROM`, `DELETE ... USING`); give each a SQLite branch.
 - [ ] A quote-bound destination change stays PostgreSQL-only and returns its current `quotes_unavailable` on SQLite (asserted).
 
 **Verification**

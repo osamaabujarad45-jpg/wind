@@ -10,6 +10,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apiCaller } from './support/api.mjs';
+import { buildCrossings } from '../server/domain/quotes.ts';
+import { expectedCrossingIds, fallbackRoute, restrictionFixtures, restrictionRoute } from './restriction-fixtures.mjs';
 
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-quotes-routing-')), 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
@@ -47,6 +49,42 @@ try {
   // Insert a road_restriction that covers the Ramallah-Nablus corridor
   const adminRow = await persistence.one('SELECT id FROM users WHERE phone=?', '0599010001');
   const now = Date.now();
+  // The shared restriction fixtures exercise the same crossing semantics on PostGIS and SQLite.
+  try {
+    for (const fixture of restrictionFixtures) {
+      const coordinates = JSON.parse(fixture.geometry).coordinates;
+      const geometry = JSON.stringify({ type: 'LineString', coordinates });
+      await persistence.run(
+        `INSERT INTO road_restrictions (restriction_key, version, state, services, vehicle_classes, geometry, direction, source, valid_from, valid_until, last_confirmed_at, confidence, confirmed_prohibition, reviewer_id, evidence_ref, reason, created_at)
+         VALUES (?, ?, ?, ?::jsonb, ?::jsonb, ST_GeomFromGeoJSON(?), ?, 'test', ?, ?, ?, 'high', ?, ?, 'fixture', 'fixture', ?)`,
+        fixture.restriction_key, fixture.version, fixture.state, fixture.services, fixture.vehicle_classes, geometry, fixture.direction,
+        fixture.valid_from ?? now - 10_000, fixture.valid_until ?? now + 1_000_000, now, fixture.confirmed_prohibition === 1, adminRow.id, now
+      );
+    }
+    const pgCrossings = await buildCrossings(persistence, 'parcel', restrictionRoute, { pickup: null, dropoff: null });
+    const byId = id => pgCrossings.find(crossing => crossing.restrictionId === id);
+    assert.deepEqual(pgCrossings.map(crossing => crossing.restrictionId), expectedCrossingIds);
+    assert.equal(byId('crossing')?.direction, 'crossed');
+    assert.equal(byId('near-miss')?.direction, 'unknown');
+    assert.equal(byId('near-190')?.direction, 'unknown');
+    assert.equal(byId('forward')?.direction, 'crossed');
+    assert.equal(byId('backward')?.direction, 'crossed');
+    assert.equal(byId('superseded')?.status, 'open');
+    assert.equal(byId('other-service')?.status, 'restricted');
+    assert.equal(byId('vehicle-scoped')?.applicability, 'unknown');
+    assert.equal(byId('expired-latest')?.status, 'closed');
+    const bow = await buildCrossings(persistence, 'parcel', fallbackRoute, { pickup: null, dropoff: null });
+    assert.deepEqual(bow.map(crossing => [crossing.restrictionId, crossing.direction]), [['geodesic-bow', 'unknown']]);
+  } finally {
+    // road_restrictions is append-only; lift the guard only to remove this block's fixtures.
+    await persistence.run('ALTER TABLE road_restrictions DISABLE TRIGGER road_restrictions_immutable');
+    try {
+      for (const fixture of restrictionFixtures)
+        await persistence.run('DELETE FROM road_restrictions WHERE restriction_key=? AND version=?', fixture.restriction_key, fixture.version);
+    } finally {
+      await persistence.run('ALTER TABLE road_restrictions ENABLE TRIGGER road_restrictions_immutable');
+    }
+  }
   // Geometry: LineString from Ramallah (35.2034,31.9038) to Nablus (35.2544,32.2211) - use EWKT without SRID prefix for ST_GeomFromText
   const wkt = 'LINESTRING(35.2034 31.9038, 35.2544 32.2211)';
   await persistence.run(
@@ -62,8 +100,11 @@ try {
 
   // Clean up restriction for next tests (disable trigger for test cleanup)
   await persistence.run('ALTER TABLE road_restrictions DISABLE TRIGGER road_restrictions_immutable');
-  await persistence.run("DELETE FROM road_restrictions WHERE restriction_key='test-block-ramallah-nablus'");
-  await persistence.run('ALTER TABLE road_restrictions ENABLE TRIGGER road_restrictions_immutable');
+  try {
+    await persistence.run("DELETE FROM road_restrictions WHERE restriction_key='test-block-ramallah-nablus'");
+  } finally {
+    await persistence.run('ALTER TABLE road_restrictions ENABLE TRIGGER road_restrictions_immutable');
+  }
 
   // After removal, Ramallah-Nablus should be bookable again (uncertain)
   const priceAfter = await call('/price', { token: customer.token, body: orderInput });
