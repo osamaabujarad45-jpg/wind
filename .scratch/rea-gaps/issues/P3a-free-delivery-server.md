@@ -15,10 +15,11 @@ Size: M · Gates: money + schema → two reviews from two routes, neither the wr
       meaning the captain's pay; `ShopView` gains `deliveryWaived`.
 - [ ] Waiver judged at placement and customer basket edit only; shop-caused drops never un-waive; service fee never
       waived.
-- [ ] Completion: the captain keeps the stored fee from the door cash as today; the remittance due drops by the fee on a
-      waived order (no `door_short`); merchant `free_delivery` row of minus the fee (ref `shop-free-delivery-{id}`); the
-      PostgreSQL collection journal credits the shop payable `goods - fee`. Captain settlement and earnings equal a normal
-      order (test). Reattempt, cancel, fail, return and refund unchanged.
+- [ ] Completion per the build spec's `fund = min(F, G)` rule: the captain keeps the stored fee from the door cash as
+      today; the remittance due is `G + S - fund`; merchant `free_delivery` row `-fund` (ref `shop-free-delivery-{id}`);
+      the PostgreSQL collection journal legs as specified (none negative). Earnings equal a normal order; `shopDue` is
+      the normal order's minus `fund` (test). Reattempt, cancel, fail, return and refund unchanged.
+- [ ] The merchant setting refuses a threshold below the shop's delivery fee.
 - [ ] Merchant setting inside the admin range; 409 `free_delivery_unavailable` while the maximum is 0.
 
 ## Verification

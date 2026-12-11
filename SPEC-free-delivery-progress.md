@@ -37,7 +37,8 @@ receipt rendering reused from the existing breakdown.
 
 **One price everywhere (required in that spec).** The server is the only judge of
 eligibility. It returns the waived fee in the quote or cart response, and the client
-renders that value; the client never computes eligibility itself. The cart breakdown,
+renders that value; the client never decides eligibility itself (the build spec below allows a preview the server
+re-checks). The cart breakdown,
 the total, the Place order button amount, the placement request, the order screen and
 the receipt then show the same delivery figure. A test asserts all six agree for a basket
 just below and just above the threshold.
@@ -92,8 +93,8 @@ Tickets: `.scratch/rea-gaps/issues/P3a-free-delivery-server.md` (server, money +
 - `shop_orders.delivery_waived INTEGER NOT NULL DEFAULT 0` (0 or 1): what the customer was promised, frozen at
   placement (Q4a) and re-judged only by a customer basket edit before accept (Q4b).
 - Two admin settings beside the other shop settings in `src/model.ts`: `shopFreeDeliveryMinAgorot` and
-  `shopFreeDeliveryMaxAgorot`, both 0 by default, both added to `zeroAllowedSettings` and given a ceiling in
-  `settingCeilings`. While the maximum is 0 the offer is unavailable to every shop; no threshold is invented in code.
+  `shopFreeDeliveryMaxAgorot`, both 0 by default, both added to `zeroAllowedSettings` and given a ceiling of 100000 (₪1,000, the
+  merchant minimum-order cap) in `settingCeilings`. While the maximum is 0 the offer is unavailable to every shop; no threshold is invented in code.
 
 **Meaning of the stored fee does not change.** `shop_orders.delivery_fee_agorot` and `orders.price` stay the
 captain's delivery pay (D-ShopFee still lowers them). The customer's delivery charge is
@@ -116,31 +117,41 @@ charged total. Once the order exists, all six places read the server's `delivery
 (sold-out removal, a lighter weighed item) never un-waives (Q4a). The service fee is never waived (Q3).
 
 **Money at completion (Q1, Q5, Q6, Q7): the shop's goods money pays the captain at the door.** The captain keeps the
-stored fee out of the door cash on every completed order, as today, so captain settlement (`shopDue`,
-`server/main.ts`) and earnings (`/api/driver/earnings`) do not change. On a waived order the customer hands over
-goods + service only, so the fee the captain keeps comes out of the goods cash, and the shop funds it:
-- `afterFinish`: the captain's remittance due is `goods + service - (waived ? fee : 0)`, compared with
-  `collected - fee` for `door_short` and `door_over` exactly as today. An exact door posts neither.
-- merchant book: one `free_delivery` row of minus the stored fee (after any captain lowering), ref
-  `shop-free-delivery-{id}`, beside today's `goods` and `commission` rows.
-- PostgreSQL journal: the collection journal debits the captain receivable `goods + service - fee` and credits the
-  shop goods payable `goods - fee` and revenue `service`, so the shop's payable and the merchant book agree.
-- No captain-book row and no Wind row: Wind's commission on delivery is unchanged, and Wind's net equals a normal order.
+stored fee out of the door cash on every completed order, as today, so captain earnings (`/api/driver/earnings`) and
+the settlement formula (`shopDue`, `server/main.ts`) do not change. On a waived order the customer hands over goods +
+service only, so the fee the captain keeps comes out of the goods cash, and the shop funds it. With final goods G,
+service S, stored fee F (after any captain lowering) and `fund = waived ? min(F, G) : 0`:
+- `afterFinish`: the remittance due is `G + S - fund`; `atDoor = max(0, collected - F)` and `held = min(due, atDoor)`
+  as today; `door_short` is `held - due` and `door_over` is `atDoor - held`, as today. An exact door posts neither.
+  If a shop-side drop left G below F (the waiver never un-waives, Q4a), the shop funds only its goods and the gap
+  `F - G` reaches Wind through the existing `door_short` row: Wind pays what the shop cannot.
+- merchant book: one `free_delivery` row of `-fund`, ref `shop-free-delivery-{id}`, beside today's `goods` and
+  `commission` rows. The merchant balance can go below zero only if `fund` plus the goods commission exceeds G; the
+  payout cap (`payableAgorot`, `shop.ts` MER-07) already refuses a payout above the balance, so a negative balance
+  carries until later orders cover it.
+- PostgreSQL collection journal (`deps.journal(..., 'collection', ...)` in `afterFinish`): the goods leg is
+  `min(G - fund, held)`, the service leg `held - goodsLeg`, the over leg `atDoor - held`. Every leg is zero or more
+  (the ledger refuses a negative one), the receivable debit equals their sum, and the shop goods payable is credited
+  `G - fund` on an exact door.
+- No captain-book row and no Wind row on an exact door: Wind's commission on delivery is unchanged, and Wind's net
+  equals a normal order.
 A reattempt's extra fee stays Wind's operating expense (`payTrip` retry, unchanged). Cancellations, failed deliveries
-and returns post exactly what they post today (Q6): the shop pays only for completed orders. A later goods refund
-reverses goods and commission as today and does not reverse `free_delivery` (the delivery happened).
-An admin range whose minimum is below the largest shop delivery fee is allowed; the shop's goods always cover the fee
-because the threshold is on goods.
+and returns post exactly what they post today (Q6): the shop pays only for completed orders. A later goods refund posts
+what it posts today and leaves the `free_delivery` row alone (the delivery happened).
+The merchant setting refuses a threshold below the shop's own delivery fee, so at placement the goods always cover it.
 
 **Merchant and admin.** `POST /api/merchant/settings` accepts `freeDeliveryFromAgorot` (an integer inside the admin
-range, or null to stop the offer; 409 `free_delivery_unavailable` while the maximum is 0). Changing the range later
+range and not below the shop's delivery fee, or null to stop the offer; 409 `free_delivery_unavailable` while the maximum is 0). Changing the range later
 does not touch a shop's stored value; a value outside the new range is ignored by placement until the shop saves a
 valid one. The merchant view and the shop listing return the threshold.
 
 **Tests (SQLite and PostgreSQL).** Just below and just above the threshold: the placement total, door cash, the order
 view and the receipt agree. Basket edit across the threshold both ways. A shop-caused drop keeps the waiver. At
-completion: the merchant `free_delivery` row equals the stored fee (also after a captain lowering); the captain's
-`shopDue` and earnings equal a normal order with the same stored fee; no `door_short`; on PostgreSQL the journal
-balances and the shop payable equals the merchant book. Reattempt adds only Wind's opex row; cancel, fail and return
-post today's rows and no `free_delivery` row; a refund leaves `free_delivery`. Admin maximum 0 refuses the merchant
-setting. Two reviews from two routes, neither the writer (money).
+completion, exact door: the merchant `free_delivery` row is `-F` (also after a captain lowering); the captain's
+earnings equal a normal order with the same stored fee; the captain's `shopDue` is the normal order's minus F (the
+captain keeps F of the goods cash); no `door_short`; the merchant balance is `G - commission - F`; on PostgreSQL the
+journal balances and the goods payable credit is `G - F`. Over- and under-collection post only the customer's excess
+or shortfall. A drop that leaves G below F: the shop funds G, `door_short` is the gap, no journal leg is negative.
+Reattempt adds only Wind's opex row; cancel, fail and return post today's rows and no `free_delivery` row; a refund
+leaves `free_delivery`. Admin maximum 0 refuses the merchant setting; a threshold below the shop's delivery fee is
+refused. Two reviews from two routes, neither the writer (money).

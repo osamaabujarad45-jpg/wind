@@ -18,7 +18,7 @@ Size: M · Gates: design → Codex Hub `gpt-6.2-astra` implements or reviews (Ki
 - [ ] Merchant settings: set or clear the threshold inside the admin range. Admin settings: the range.
 - [ ] `node scripts/design-check.mjs` budget does not rise; `npm run screens` refreshed; A53 in Arabic and English.
 
-## Files likely touched (M, about 8)
+## Files likely touched (M, about 9)
 
-src/app/shop/cart.tsx, src/shop-pricing-views.tsx, src/shop-ui.tsx, src/app/receipt/[id].tsx, src/wind-kit.tsx
+src/app/shop/cart.tsx, src/shop-cart.ts (cart carrier and reorder), src/shop-pricing-views.tsx, src/shop-ui.tsx, src/app/receipt/[id].tsx, src/wind-kit.tsx
 (+ its components doc), src/copy.ts, the merchant settings screen, the admin settings screen
