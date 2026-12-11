@@ -1,8 +1,6 @@
 // Ticket 09: the pricing-area classifier is a pure refactor of isLocalParcel; v1 must equal the old rule.
 import assert from 'node:assert/strict';
-// The two modules import each other. Every other suite imports model.ts first, which evaluates pricing-areas.ts while
-// model.ts bindings are still uninitialised (the order the getters exist for); this one imports pricing-areas.ts first,
-// so the opposite evaluation order is exercised too.
+// pricing-areas.ts is imported first so it can be an entry point on its own; it depends only on service-area.ts.
 import { classifyParcel, datasetServedCity, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { cities, crowKm, defaultSettings, IN_CITY_DELIVERY_FARE, isLocalParcel, parcelFare, roundHalfUp, servedCity, serviceCities, SERVICE_KM } from '../src/model.ts';
 

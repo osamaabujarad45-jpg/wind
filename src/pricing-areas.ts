@@ -1,5 +1,7 @@
 // Shared by the app and the API server (src/model.ts calls the classifier). Keep it free of Node-only imports.
-import { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM, type CityId, type Point } from './model.ts';
+// Imports only the leaf service-area.ts, never model.ts: model.ts imports this module, and an import cycle breaks
+// module loaders that cache a module only after it has run (the tests' transpile loaders recurse forever).
+import { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM, type CityId, type Point } from './service-area.ts';
 
 export type PricingAreaCity = { readonly id: CityId; readonly latitude: number; readonly longitude: number };
 export type PricingAreaRing = readonly (readonly [number, number])[];
@@ -26,13 +28,11 @@ export type ParcelStops = { pickupCity?: CityId; dropoffCity?: CityId; pickupPoi
 export const PRICING_AREAS_V1: PricingAreasDataset = {
   version: 'v1',
   provenance: '2026-12 isLocalParcel: same declared served city, both pins in it by servedCity (SERVICE_KM or a West Bank border pocket)',
-  // Getters, not values: model.ts imports this module and this module imports model.ts, so reading these
-  // while model.ts is still evaluating would hit the temporal dead zone.
-  get cities() { return cities; },
-  get servedCityIds() { return serviceCities.map(item => item.id); },
-  get serviceKm() { return SERVICE_KM; },
-  get borderPockets() { return WEST_BANK_BORDER_POCKETS; },
-  get pocketMaxKm() { return WEST_BANK_POCKET_MAX_KM; },
+  cities,
+  servedCityIds: serviceCities.map(item => item.id),
+  serviceKm: SERVICE_KM,
+  borderPockets: WEST_BANK_BORDER_POCKETS,
+  pocketMaxKm: WEST_BANK_POCKET_MAX_KM,
 };
 
 function inRing(ring: PricingAreaRing, { latitude: lat, longitude: lng }: Point): boolean {
