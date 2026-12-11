@@ -14,6 +14,8 @@ import { DEFAULT_PUSH_CHANNEL, PUSH_CHANNELS } from '../src/push-channels.ts';
 
 // Every kind the server can deliver has exactly one channel, and it is a channel the app creates.
 const DELIVERED_REWRITES = ['account_update', 'profile_update', 'captain_profile_update', 'shop_profile_update'];
+// Delivered PushKinds outside PUSH_KINDS (server/main.ts PushKind: SHIP-19 office follow-ups to the captain).
+const DELIVERED_EXTRA = ['captain_offline', 'captain_idle'];
 const channelOf = new Map();
 for (const channel of PUSH_CHANNELS) {
   assert.match(channel.id, /^[a-z_]+\.v\d+$/, 'a channel id carries its version');
@@ -26,6 +28,8 @@ for (const channel of PUSH_CHANNELS) {
 assert.equal(new Set(PUSH_CHANNELS.map(channel => channel.id)).size, PUSH_CHANNELS.length, 'channel ids are unique');
 assert.deepEqual(PUSH_KINDS.filter(kind => !channelOf.has(kind)), [], 'every push kind maps to a channel');
 assert.deepEqual(DELIVERED_REWRITES.filter(kind => !channelOf.has(kind)), [], 'every delivered rewrite maps to a channel');
+assert.deepEqual(DELIVERED_EXTRA.filter(kind => !channelOf.has(kind)), [], 'every delivered kind outside PUSH_KINDS maps to a channel');
+assert.equal(channelOf.size, PUSH_KINDS.length + DELIVERED_REWRITES.length + DELIVERED_EXTRA.length, 'the table lists no kind the server never sends');
 
 // The payload names a per-event channel only for a token that registered its channel set.
 assert.equal(expoChannelId({}, 'job'), DEFAULT_PUSH_CHANNEL, 'a token with no channel set keeps the default channel');
