@@ -320,6 +320,16 @@ try {
     assert.ok(rejected.errors.some(e=>e.constraint==='users_email_unique'),'casefold collision is rejected, never rewritten');
     assert.equal((await invalidRows.database.one('SELECT count(*) count FROM users')).count,0);
   }finally{await invalidRows.database.close();}
+  // An order booked against a SQLite quote (WIND_SQLITE_QUOTES) is refused up front: quotes are not imported yet.
+  assert.ok(snapshot.rows.orders.every(o=>o.quote_id==null),'the base snapshot has no quote-bound orders');
+  const quoteBound=structuredClone(snapshot);quoteBound.rows.orders[0].quote_id='00000000-0000-4000-8000-000000000001';
+  const quoteBoundDb=await freshPostgres('quote_bound');
+  try{
+    const rejected=await importSnapshot(quoteBound,quoteBoundDb.database,quoteBoundDb.schema,join(dir,'quote-bound.json'));
+    assert.equal(rejected.ok,false);
+    assert.ok(rejected.errors.some(e=>e.column==='quote_id'&&e.reason.includes('quote-bound order')),JSON.stringify(rejected.errors));
+    assert.equal((await quoteBoundDb.database.one('SELECT count(*) count FROM orders')).count,0);
+  }finally{await quoteBoundDb.database.close();}
   const nonempty=await importSnapshot(snapshot,database,schema);
   assert.equal(nonempty.ok,false);assert.ok(nonempty.errors.some(e=>e.reason.includes('not empty')));
   // Generic fallback comparison remains a multiset when a future reviewed table has no total unique key.

@@ -1,5 +1,30 @@
 # CURRENT WORK — read me first
 
+**11 December, 08:40 UTC · Master `03cc76c4` (PRs #235–#250 merged); live stays `5b81664c` / APK vc70.**
+- **Live:** release `20261206143801` = master `5b81664c` with APK 1.1.14 vc70 (unchanged; nothing below is deployed).
+- **Pricing open items** (plan and tickets in `.scratch/pricing-open-items/`; owner decisions in its `plan.md`, #238, #240): tickets 01–07, 09 and 10 are resolved. Each PR records its independent reviews (two for the code changes, one for the ticket 04 audit, #243) and the cloud sandbox run.
+  - **Offers:** every driver offer carries an immutable revision (#239). Accept takes only the exact revision and amount the customer saw (#241). Accept is replay-safe and stores the accepted revision (#244). Price ceilings are audited on every requeue and reassignment path (#243).
+  - **Quotes on SQLite, behind `WIND_SQLITE_QUOTES`, off by default:**
+    - portable quote SQL and `declared_scope` (#245);
+    - road-restriction crossings without PostGIS, matching `ST_DWithin`/`ST_Intersects` (#248);
+    - quote booking on SQLite (#250), with a SQLite quote guard that mirrors PostgreSQL's, account-deletion scrub, and an import refusal for quote-bound orders.
+    The column and triggers from #250 apply at the next release's startup; turning the flag on in production is ticket 08 (needs-info).
+  - **Parcel areas:** a shared classifier whose dataset v1 equals today's rule (#246). The proposed Tulkarm zone and first lanes as v2 input data, not live (#247). A 32-case Arabic and English location corpus with v1 prices (#249).
+  - **Also merged:** the cash-limit `Banner` attention tone (#235), the version bump to 1.1.15 client build 10115 (#237), and the 11 Dec subagent routes (#238, #242).
+- **In progress:** ticket 11 (price, create and the category check use the classifier). Codex Hub's first attempt failed on an invalidated sign-in token (`401`), so SubQ Savant 1.4 (max) is implementing it, with Ember and Kimi as reviewers.
+- **Owner-gated:**
+  1. Sign-off to clean up the cloud sandbox (`wp0*` schemas and other sessions' leftovers). The disk is at 95%: gate runs still pass, but with little headroom.
+  2. The ₪70 Israel-side tier: East Jerusalem, the permitted directions, and the carrier (ticket 13).
+  3. Ticket 12's first-lanes sign-off: annexed villages in the city zone, the first-lane neighbours, and lanes that cross a checkpoint or the barrier.
+  4. The QA A53 for APK 1.1.15 vc71 acceptance, including the offer and quote walks in the plan's checkpoints.
+  5. Codex Hub needs its seat signed in again (`401 invalidated oauth token`).
+- **v1 surprises for the owner** (from the corpus, #249; prices unchanged until v2 is signed off):
+  - a Ramallah pin to an Al-Bireh pin is inter-town ₪20 (nearest-centre rule), and Birzeit and Qalandiya split the same way;
+  - Budrus to Qibya is inter-town;
+  - Tulkarm's villages are same-town ₪10, where the v2 lanes would make them ₪20;
+  - v1 does not see checkpoints.
+- **Next:** finish ticket 11; then, after the owner gates above, the release gate and rollout of master with APK 1.1.15 vc71.
+
 **10 December, 00:56 UTC · Master `57a2d3e0` (PRs #232–#234 merged, #235 in review); live stays `5b81664c` / APK vc70. SSH `:22` is open again.**
 - **Live:** release `20261206143801` = master `5b81664c` with APK 1.1.14 vc70 (`/api/ready` ok, schema 3; unchanged).
 - **Merged since `5caa1358`:**

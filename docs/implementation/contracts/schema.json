@@ -190,6 +190,18 @@
     },
     {
       "type": "index",
+      "name": "quotes_customer_created",
+      "tableName": "quotes",
+      "sql": "CREATE INDEX quotes_customer_created ON quotes(customer_id, created_at)"
+    },
+    {
+      "type": "index",
+      "name": "quotes_expires",
+      "tableName": "quotes",
+      "sql": "CREATE INDEX quotes_expires ON quotes(expires_at)"
+    },
+    {
+      "type": "index",
       "name": "referrals_order",
       "tableName": "referrals",
       "sql": "CREATE INDEX referrals_order ON referrals(order_id)"
@@ -474,7 +486,7 @@
       "type": "table",
       "name": "orders",
       "tableName": "orders",
-      "sql": "CREATE TABLE orders (\n  id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES users(id), driver_id INTEGER REFERENCES users(id),\n  service TEXT NOT NULL, shared INTEGER NOT NULL, pickup_city TEXT NOT NULL, dropoff_city TEXT NOT NULL,\n  pickup_lat REAL, pickup_lng REAL, pickup_note TEXT NOT NULL, dropoff_note TEXT NOT NULL, contact TEXT NOT NULL,\n  detail TEXT NOT NULL, option TEXT NOT NULL, loading_help INTEGER NOT NULL, price REAL NOT NULL, commission REAL,\n  status TEXT NOT NULL, handover_code TEXT, rating INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n  completed_at INTEGER, pickup_contact TEXT, return_code TEXT, exception_reason TEXT, share_token_hash TEXT, share_created_at INTEGER, scheduled_for INTEGER, discount REAL, job_alerted_at INTEGER, dropoff_lat REAL, dropoff_lng REAL, recommended_price REAL, price_rating INTEGER, route_km REAL, customer_rating INTEGER, recipient_name TEXT, recipient_phone TEXT, assigned_at INTEGER, picked_up_at INTEGER, commission_rate REAL, collected_cents INTEGER, variance_reason TEXT, door_expected_cents INTEGER, door_collected_by INTEGER REFERENCES users(id), door_request_id TEXT, exception_detail TEXT, accepted_offer_revision TEXT, return_requested_at INTEGER, version INTEGER NOT NULL DEFAULT 1, priority TEXT NOT NULL DEFAULT 'standard' CHECK (priority IN ('standard','same_day') AND (service = 'parcel' OR priority = 'standard')), assignment_epoch INTEGER NOT NULL DEFAULT 0, cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel')), pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel'))"
+      "sql": "CREATE TABLE orders (\n  id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES users(id), driver_id INTEGER REFERENCES users(id),\n  service TEXT NOT NULL, shared INTEGER NOT NULL, pickup_city TEXT NOT NULL, dropoff_city TEXT NOT NULL,\n  pickup_lat REAL, pickup_lng REAL, pickup_note TEXT NOT NULL, dropoff_note TEXT NOT NULL, contact TEXT NOT NULL,\n  detail TEXT NOT NULL, option TEXT NOT NULL, loading_help INTEGER NOT NULL, price REAL NOT NULL, commission REAL,\n  status TEXT NOT NULL, handover_code TEXT, rating INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n  completed_at INTEGER, pickup_contact TEXT, return_code TEXT, exception_reason TEXT, share_token_hash TEXT, share_created_at INTEGER, scheduled_for INTEGER, discount REAL, job_alerted_at INTEGER, dropoff_lat REAL, dropoff_lng REAL, recommended_price REAL, price_rating INTEGER, route_km REAL, customer_rating INTEGER, recipient_name TEXT, recipient_phone TEXT, assigned_at INTEGER, picked_up_at INTEGER, commission_rate REAL, collected_cents INTEGER, variance_reason TEXT, door_expected_cents INTEGER, door_collected_by INTEGER REFERENCES users(id), door_request_id TEXT, exception_detail TEXT, accepted_offer_revision TEXT, return_requested_at INTEGER, quote_id TEXT REFERENCES quotes(id), version INTEGER NOT NULL DEFAULT 1, priority TEXT NOT NULL DEFAULT 'standard' CHECK (priority IN ('standard','same_day') AND (service = 'parcel' OR priority = 'standard')), assignment_epoch INTEGER NOT NULL DEFAULT 0, cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel')), pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel'))"
     },
     {
       "type": "table",
@@ -721,6 +733,18 @@
       "name": "orders_recovery_revision",
       "tableName": "orders",
       "sql": "CREATE TRIGGER orders_recovery_revision AFTER UPDATE ON orders\n  WHEN NEW.version <= OLD.version BEGIN\n    UPDATE orders SET version = OLD.version + 1 WHERE id = NEW.id;\n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "quotes_consumed_once",
+      "tableName": "quotes",
+      "sql": "CREATE TRIGGER quotes_consumed_once BEFORE UPDATE ON quotes FOR EACH ROW WHEN\n  OLD.consumed_at IS NOT NULL AND (NEW.consumed_at IS NOT OLD.consumed_at OR NEW.consumed_order_id IS NOT OLD.consumed_order_id)\nBEGIN SELECT RAISE(ABORT, 'quote already consumed'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "quotes_immutable",
+      "tableName": "quotes",
+      "sql": "CREATE TRIGGER quotes_immutable BEFORE UPDATE ON quotes FOR EACH ROW WHEN\n  OLD.id IS NOT NEW.id OR OLD.customer_id IS NOT NEW.customer_id OR OLD.service IS NOT NEW.service\n  OR OLD.pickup_city IS NOT NEW.pickup_city OR OLD.dropoff_city IS NOT NEW.dropoff_city\n  OR OLD.option IS NOT NEW.option OR OLD.loading_help IS NOT NEW.loading_help OR OLD.shared IS NOT NEW.shared\n  OR OLD.scheduled_for IS NOT NEW.scheduled_for OR OLD.currency IS NOT NEW.currency\n  OR OLD.price_minor IS NOT NEW.price_minor OR OLD.discount_minor IS NOT NEW.discount_minor\n  OR OLD.commission_minor IS NOT NEW.commission_minor OR OLD.tariff_snapshot IS NOT NEW.tariff_snapshot\n  OR OLD.tariff_basis_points IS NOT NEW.tariff_basis_points OR OLD.tariff_version IS NOT NEW.tariff_version\n  OR OLD.graph_version IS NOT NEW.graph_version OR OLD.profile_version IS NOT NEW.profile_version\n  OR OLD.restriction_version IS NOT NEW.restriction_version OR OLD.provider_version IS NOT NEW.provider_version\n  OR OLD.eta_min_seconds IS NOT NEW.eta_min_seconds OR OLD.eta_max_seconds IS NOT NEW.eta_max_seconds\n  OR OLD.feasibility IS NOT NEW.feasibility OR OLD.reasons IS NOT NEW.reasons\n  OR OLD.disclosures IS NOT NEW.disclosures OR OLD.lines IS NOT NEW.lines\n  OR OLD.expires_at IS NOT NEW.expires_at OR OLD.declared_scope IS NOT NEW.declared_scope\n  OR OLD.created_at IS NOT NEW.created_at OR OLD.priority IS NOT NEW.priority\n  OR ((OLD.pickup_lat IS NOT NEW.pickup_lat AND NEW.pickup_lat IS NOT NULL)\n    OR (OLD.pickup_lng IS NOT NEW.pickup_lng AND NEW.pickup_lng IS NOT NULL)\n    OR (OLD.dropoff_lat IS NOT NEW.dropoff_lat AND NEW.dropoff_lat IS NOT NULL)\n    OR (OLD.dropoff_lng IS NOT NEW.dropoff_lng AND NEW.dropoff_lng IS NOT NULL)\n    OR (OLD.pickup_contact IS NOT NEW.pickup_contact AND NEW.pickup_contact IS NOT NULL)\n    OR (OLD.recipient_name IS NOT NEW.recipient_name AND NEW.recipient_name IS NOT NULL)\n    OR (OLD.recipient_phone IS NOT NEW.recipient_phone AND NEW.recipient_phone IS NOT NULL)\n    OR (OLD.pickup_note IS NOT NEW.pickup_note AND NEW.pickup_note IS NOT '')\n    OR (OLD.dropoff_note IS NOT NEW.dropoff_note AND NEW.dropoff_note IS NOT '')\n    OR (OLD.contact IS NOT NEW.contact AND NEW.contact IS NOT '')\n    OR (OLD.detail IS NOT NEW.detail AND NEW.detail IS NOT '')\n    OR (OLD.itinerary_hash IS NOT NEW.itinerary_hash AND NEW.itinerary_hash IS NOT ''))\n  OR ((OLD.pickup_lat IS NOT NEW.pickup_lat OR OLD.pickup_lng IS NOT NEW.pickup_lng OR OLD.dropoff_lat IS NOT NEW.dropoff_lat\n    OR OLD.dropoff_lng IS NOT NEW.dropoff_lng OR OLD.pickup_contact IS NOT NEW.pickup_contact OR OLD.recipient_name IS NOT NEW.recipient_name\n    OR OLD.recipient_phone IS NOT NEW.recipient_phone OR OLD.pickup_note IS NOT NEW.pickup_note OR OLD.dropoff_note IS NOT NEW.dropoff_note\n    OR OLD.contact IS NOT NEW.contact OR OLD.detail IS NOT NEW.detail OR OLD.itinerary_hash IS NOT NEW.itinerary_hash)\n    AND NOT EXISTS (SELECT 1 FROM users WHERE id = OLD.customer_id AND status = 'blocked'))\nBEGIN SELECT RAISE(ABORT, 'quotes are immutable'); END"
     },
     {
       "type": "trigger",
@@ -3233,6 +3257,14 @@
         },
         {
           "cid": 50,
+          "name": "quote_id",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 51,
           "name": "version",
           "type": "INTEGER",
           "notnull": 1,
@@ -3240,7 +3272,7 @@
           "pk": 0
         },
         {
-          "cid": 51,
+          "cid": 52,
           "name": "priority",
           "type": "TEXT",
           "notnull": 1,
@@ -3248,7 +3280,7 @@
           "pk": 0
         },
         {
-          "cid": 52,
+          "cid": 53,
           "name": "assignment_epoch",
           "type": "INTEGER",
           "notnull": 1,
@@ -3256,7 +3288,7 @@
           "pk": 0
         },
         {
-          "cid": 53,
+          "cid": 54,
           "name": "cash_payer",
           "type": "TEXT",
           "notnull": 0,
@@ -3264,7 +3296,7 @@
           "pk": 0
         },
         {
-          "cid": 54,
+          "cid": 55,
           "name": "pickup_code",
           "type": "TEXT",
           "notnull": 0,
@@ -3276,8 +3308,8 @@
         {
           "id": 0,
           "seq": 0,
-          "table": "users",
-          "from": "door_collected_by",
+          "table": "quotes",
+          "from": "quote_id",
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",
@@ -3287,7 +3319,7 @@
           "id": 1,
           "seq": 0,
           "table": "users",
-          "from": "driver_id",
+          "from": "door_collected_by",
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",
@@ -3295,6 +3327,16 @@
         },
         {
           "id": 2,
+          "seq": 0,
+          "table": "users",
+          "from": "driver_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 3,
           "seq": 0,
           "table": "users",
           "from": "customer_id",

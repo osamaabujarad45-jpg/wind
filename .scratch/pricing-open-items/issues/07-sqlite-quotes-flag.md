@@ -1,6 +1,6 @@
 # 07 · Turn on quotes on SQLite behind WIND_SQLITE_QUOTES
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 05, 06
 Risk: High (money and persistence; two reviewers)
 Scope: M
@@ -12,7 +12,7 @@ With `WIND_SQLITE_QUOTES=1`, `/api/price` issues immutable quotes on SQLite and 
 - [ ] Consume runs inside the existing `BEGIN IMMEDIATE` order transaction, replacing `FOR UPDATE`. A committed retry still replays through `order_commands` before any stale-quote check.
 - [ ] The local-parcel category check (`itinerary_changed`) applies on SQLite.
 - [ ] Maintenance (`scrubDeletedQuotes`, `purgeExpiredQuotes`, `server/main.ts` ~1700) runs on SQLite. Both use PG-only SQL today (`FOR UPDATE SKIP LOCKED`, `UPDATE ... FROM`, `DELETE ... USING`); give each a SQLite branch.
-- [ ] A quote-bound destination change stays PostgreSQL-only and returns its current `quotes_unavailable` on SQLite (asserted).
+- [ ] Destination change is unchanged. *Amended 11 Dec 2026:* the original line ("stays PostgreSQL-only and returns `quotes_unavailable` on SQLite") was stale. Destination change never reads `quotes`: it prices through its own `destination_changes` quote/propose/accept flow (T33, `destinationAvailable` in `server/domain/destination-change.ts`), which serves either backend that has the table, and PostgreSQL has no `quote_id` guard there either. `quotes_unavailable` is raised only by `/api/price` and `POST /api/orders`. Covered by `tests/change-destination.test.mjs` passing with the flag on and off.
 
 **Verification**
 - [ ] The SQLite suite from 05, extended with: quote then book, expiry, consumed, replay after commit, `itinerary_changed` for a pin moved across towns, cash ceiling lowered after the quote, and flag off equal to today
@@ -27,3 +27,7 @@ With `WIND_SQLITE_QUOTES=1`, `/api/price` issues immutable quotes on SQLite and 
 **Dependencies:** 05, 06
 
 **Files likely touched:** `server/domain/quotes.ts`, `server/main.ts`, `server/db/runtime.ts` (flag), `tests/sqlite-quotes.test.mjs`, `docs/operations/deploy.md`
+
+## Answer
+
+Merged in [PR #250](https://github.com/osamaabujarad45-jpg/wind/pull/250) (merge `03cc76c4`, 11 December 2026). The PR records the reviews and verification.

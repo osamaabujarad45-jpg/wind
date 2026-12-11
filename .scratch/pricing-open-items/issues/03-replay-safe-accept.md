@@ -1,6 +1,6 @@
 # 03 · Replay-safe accept and the stored accepted revision
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 02
 Risk: High (money; two reviewers)
 Scope: M
@@ -19,3 +19,7 @@ When the first response is lost, an identical accept should return the winning o
 **Dependencies:** 02
 
 **Files likely touched:** `server/db/sqlite-schema.ts`, the PostgreSQL migration from 01 (or a new one), `server/main.ts`, `tests/offers.test.mjs`, `tests/pg-offers.mjs`
+
+## Answer
+
+Merged in [PR #244](https://github.com/osamaabujarad45-jpg/wind/pull/244) (merge `f633a51c`, 11 December 2026). The PR records the reviews and verification.

@@ -8,7 +8,13 @@ import { IN_CITY_DELIVERY_FARE, RIDE_MIN_FARE, SERVICE_KM, SHARED_SEAT_MIN_FARE,
 const QUOTE_TTL_MS = 120_000;
 
 export async function quotesAvailable(db: Persistence): Promise<boolean> {
-  if (db.backend !== 'postgres') return false;
+  if (db.backend === 'sqlite') {
+    if (process.env.WIND_SQLITE_QUOTES !== '1') return false;
+    const tables = await db.one(`SELECT
+      EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'quotes') AS quotes,
+      EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'road_restrictions') AS restrictions`);
+    return !!tables?.quotes && !!tables?.restrictions;
+  }
   const table = await db.one("SELECT to_regclass('quotes') AS q, to_regclass('road_restrictions') AS r");
   if (!table?.q || !table.r) return false;
   const migration = await db.one('SELECT version FROM schema_migrations WHERE version=11');
@@ -368,10 +374,19 @@ export async function fetchQuote(db: Persistence, quoteId: string): Promise<Row 
   return readQuoteJson(db, row);
 }
 
+/** Read a quote for a booking, locking it on PostgreSQL while SQLite's transaction owns the write lock. */
+export async function fetchQuoteForUpdate(db: Persistence, quoteId: string): Promise<Row | undefined> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(quoteId)) return undefined;
+  const row = await db.one(db.backend === 'postgres'
+    ? 'SELECT * FROM quotes WHERE id=?::uuid FOR UPDATE'
+    : 'SELECT * FROM quotes WHERE id=?', quoteId);
+  return readQuoteJson(db, row);
+}
+
 export async function consumeQuote(db: Persistence, quoteId: string, orderId: number): Promise<void> {
   const now = Date.now();
   const result = await db.run(db.backend === 'postgres'
     ? 'UPDATE quotes SET consumed_at=?, consumed_order_id=? WHERE id=?::uuid AND consumed_at IS NULL'
     : 'UPDATE quotes SET consumed_at=?, consumed_order_id=? WHERE id=? AND consumed_at IS NULL', now, orderId, quoteId);
-  if (!result.changes) throw new Error('quote already consumed');
+  if (!result.changes) throw Object.assign(new Error('quote already consumed'), { code: 'QUOTE_CONSUMED' });
 }

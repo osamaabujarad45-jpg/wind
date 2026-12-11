@@ -9,12 +9,62 @@ const bookingRejectionsTable = `CREATE TABLE IF NOT EXISTS order_command_rejecti
   user_id INTEGER NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
   error TEXT NOT NULL CHECK (error IN ('priority_cutoff','invalid_city','outside_area')), created_at INTEGER NOT NULL, PRIMARY KEY(user_id, request_id));`;
 
+/**
+ * A quote is a price promise; SQLite keeps it with the PostgreSQL guard's rules (postgres-quote-privacy.sql and
+ * postgres-parcel-priority.sql): fare, route, scope and expiry never change; only a deleted (blocked) customer's
+ * personal fields may change, and only to the scrubbed value ('' or NULL); consumption happens once. DELETE is not
+ * guarded, as on PostgreSQL, so the purge of expired unconsumed quotes still runs. Startup drops both triggers
+ * before its migrations and re-creates them after (as PostgreSQL's CREATE OR REPLACE), so a corrected rule reaches
+ * existing databases and a table rebuild never runs under them. Exported for tests
+ * that rewrite a quote on purpose (drop, write, re-run this).
+ */
+export const sqliteQuoteGuard = `
+CREATE TRIGGER quotes_immutable BEFORE UPDATE ON quotes FOR EACH ROW WHEN
+  OLD.id IS NOT NEW.id OR OLD.customer_id IS NOT NEW.customer_id OR OLD.service IS NOT NEW.service
+  OR OLD.pickup_city IS NOT NEW.pickup_city OR OLD.dropoff_city IS NOT NEW.dropoff_city
+  OR OLD.option IS NOT NEW.option OR OLD.loading_help IS NOT NEW.loading_help OR OLD.shared IS NOT NEW.shared
+  OR OLD.scheduled_for IS NOT NEW.scheduled_for OR OLD.currency IS NOT NEW.currency
+  OR OLD.price_minor IS NOT NEW.price_minor OR OLD.discount_minor IS NOT NEW.discount_minor
+  OR OLD.commission_minor IS NOT NEW.commission_minor OR OLD.tariff_snapshot IS NOT NEW.tariff_snapshot
+  OR OLD.tariff_basis_points IS NOT NEW.tariff_basis_points OR OLD.tariff_version IS NOT NEW.tariff_version
+  OR OLD.graph_version IS NOT NEW.graph_version OR OLD.profile_version IS NOT NEW.profile_version
+  OR OLD.restriction_version IS NOT NEW.restriction_version OR OLD.provider_version IS NOT NEW.provider_version
+  OR OLD.eta_min_seconds IS NOT NEW.eta_min_seconds OR OLD.eta_max_seconds IS NOT NEW.eta_max_seconds
+  OR OLD.feasibility IS NOT NEW.feasibility OR OLD.reasons IS NOT NEW.reasons
+  OR OLD.disclosures IS NOT NEW.disclosures OR OLD.lines IS NOT NEW.lines
+  OR OLD.expires_at IS NOT NEW.expires_at OR OLD.declared_scope IS NOT NEW.declared_scope
+  OR OLD.created_at IS NOT NEW.created_at OR OLD.priority IS NOT NEW.priority
+  OR ((OLD.pickup_lat IS NOT NEW.pickup_lat AND NEW.pickup_lat IS NOT NULL)
+    OR (OLD.pickup_lng IS NOT NEW.pickup_lng AND NEW.pickup_lng IS NOT NULL)
+    OR (OLD.dropoff_lat IS NOT NEW.dropoff_lat AND NEW.dropoff_lat IS NOT NULL)
+    OR (OLD.dropoff_lng IS NOT NEW.dropoff_lng AND NEW.dropoff_lng IS NOT NULL)
+    OR (OLD.pickup_contact IS NOT NEW.pickup_contact AND NEW.pickup_contact IS NOT NULL)
+    OR (OLD.recipient_name IS NOT NEW.recipient_name AND NEW.recipient_name IS NOT NULL)
+    OR (OLD.recipient_phone IS NOT NEW.recipient_phone AND NEW.recipient_phone IS NOT NULL)
+    OR (OLD.pickup_note IS NOT NEW.pickup_note AND NEW.pickup_note IS NOT '')
+    OR (OLD.dropoff_note IS NOT NEW.dropoff_note AND NEW.dropoff_note IS NOT '')
+    OR (OLD.contact IS NOT NEW.contact AND NEW.contact IS NOT '')
+    OR (OLD.detail IS NOT NEW.detail AND NEW.detail IS NOT '')
+    OR (OLD.itinerary_hash IS NOT NEW.itinerary_hash AND NEW.itinerary_hash IS NOT ''))
+  OR ((OLD.pickup_lat IS NOT NEW.pickup_lat OR OLD.pickup_lng IS NOT NEW.pickup_lng OR OLD.dropoff_lat IS NOT NEW.dropoff_lat
+    OR OLD.dropoff_lng IS NOT NEW.dropoff_lng OR OLD.pickup_contact IS NOT NEW.pickup_contact OR OLD.recipient_name IS NOT NEW.recipient_name
+    OR OLD.recipient_phone IS NOT NEW.recipient_phone OR OLD.pickup_note IS NOT NEW.pickup_note OR OLD.dropoff_note IS NOT NEW.dropoff_note
+    OR OLD.contact IS NOT NEW.contact OR OLD.detail IS NOT NEW.detail OR OLD.itinerary_hash IS NOT NEW.itinerary_hash)
+    AND NOT EXISTS (SELECT 1 FROM users WHERE id = OLD.customer_id AND status = 'blocked'))
+BEGIN SELECT RAISE(ABORT, 'quotes are immutable'); END;
+CREATE TRIGGER quotes_consumed_once BEFORE UPDATE ON quotes FOR EACH ROW WHEN
+  OLD.consumed_at IS NOT NULL AND (NEW.consumed_at IS NOT OLD.consumed_at OR NEW.consumed_order_id IS NOT OLD.consumed_order_id)
+BEGIN SELECT RAISE(ABORT, 'quote already consumed'); END;`;
+
 export function initializeSqlite(db: DatabaseSync) {
 // A write that cannot take the lock waits a quarter of a second, then fails with a retryable 503. A long wait would
 // block the event loop (one connection, synchronous SQLite) and freeze every other request behind it.
 const networkJournal = process.env.SQLITE_JOURNAL === 'DELETE'; if (networkJournal) db.exec('PRAGMA journal_mode = DELETE;'); else try { db.exec('PRAGMA journal_mode = WAL;'); } catch { db.exec('PRAGMA journal_mode = DELETE;'); } db.exec(`PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL; PRAGMA busy_timeout = ${networkJournal ? 5_000 : 250};`);
 if (Number(db.prepare('PRAGMA user_version').get()!.user_version) > 3) throw new Error('Database schema is newer than this API');
 if (db.prepare('PRAGMA quick_check').get()!.quick_check !== 'ok') throw new Error('Database integrity check failed');
+// The quote guard reads users, so a table rebuild below (DROP users + RENAME) would fail while it exists.
+// Drop it before any migration; it is re-created after the last one (end of this function).
+db.exec('DROP TRIGGER IF EXISTS quotes_immutable; DROP TRIGGER IF EXISTS quotes_consumed_once;');
 db.exec('BEGIN IMMEDIATE');
 try { db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -203,7 +253,7 @@ if (!(db.prepare('PRAGMA table_info(order_offers)').all() as Row[]).some(r => r.
     updateRevision.run(randomUUID(), row.order_id, row.driver_id);
 }
 // Additive columns only, without a user_version bump, so the previous build can still open this database.
-for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'], ['exception_reason', 'TEXT'], ['share_token_hash', 'TEXT'], ['share_created_at', 'INTEGER'], ['scheduled_for', 'INTEGER'], ['discount', 'REAL'], ['job_alerted_at', 'INTEGER'], ['dropoff_lat', 'REAL'], ['dropoff_lng', 'REAL'], ['recommended_price', 'REAL'], ['price_rating', 'INTEGER'], ['route_km', 'REAL'], ['customer_rating', 'INTEGER'], ['recipient_name', 'TEXT'], ['recipient_phone', 'TEXT'], ['assigned_at', 'INTEGER'], ['picked_up_at', 'INTEGER'], ['commission_rate', 'REAL'], ['collected_cents', 'INTEGER'], ['variance_reason', 'TEXT'], ['door_expected_cents', 'INTEGER'], ['door_collected_by', 'INTEGER REFERENCES users(id)'], ['door_request_id', 'TEXT'], ['exception_detail', 'TEXT'], ['accepted_offer_revision', 'TEXT'], ['return_requested_at', 'INTEGER']]) {
+for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'], ['exception_reason', 'TEXT'], ['share_token_hash', 'TEXT'], ['share_created_at', 'INTEGER'], ['scheduled_for', 'INTEGER'], ['discount', 'REAL'], ['job_alerted_at', 'INTEGER'], ['dropoff_lat', 'REAL'], ['dropoff_lng', 'REAL'], ['recommended_price', 'REAL'], ['price_rating', 'INTEGER'], ['route_km', 'REAL'], ['customer_rating', 'INTEGER'], ['recipient_name', 'TEXT'], ['recipient_phone', 'TEXT'], ['assigned_at', 'INTEGER'], ['picked_up_at', 'INTEGER'], ['commission_rate', 'REAL'], ['collected_cents', 'INTEGER'], ['variance_reason', 'TEXT'], ['door_expected_cents', 'INTEGER'], ['door_collected_by', 'INTEGER REFERENCES users(id)'], ['door_request_id', 'TEXT'], ['exception_detail', 'TEXT'], ['accepted_offer_revision', 'TEXT'], ['return_requested_at', 'INTEGER'], ['quote_id', 'TEXT REFERENCES quotes(id)']]) {
   if (!(db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === column)) {
     db.exec(`ALTER TABLE orders ADD COLUMN ${column} ${type}`);
     // Scheduled orders already visible to drivers before release alerts existed must not all alert at once on upgrade.
@@ -522,5 +572,13 @@ if (!orderCols.includes('cash_payer'))
 if (!orderCols.includes('pickup_code'))
   db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
 initializeSqliteAccountProfiles(db);
+// After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
+// maintenance uses to scrub by customer and purge by expiry.
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(sqliteQuoteGuard);
+  db.exec('CREATE INDEX IF NOT EXISTS quotes_customer_created ON quotes(customer_id, created_at); CREATE INDEX IF NOT EXISTS quotes_expires ON quotes(expires_at);');
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
 
 }
