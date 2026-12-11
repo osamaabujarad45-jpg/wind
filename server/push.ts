@@ -42,6 +42,7 @@ const pushWords: Record<string, { ar: string; en: string }> = {
   in_transit: { ar: 'طلبك في الطريق. جهّز رمز التسليم.', en: 'Your order is on its way. Have the handover code ready.' },
   completed: { ar: 'تم التوصيل. شكراً لاستخدامك ويند.', en: 'Delivered. Thank you for using Wind.' },
   released: { ar: 'نبحث عن سائق آخر لطلبك.', en: 'Looking for another driver for your order.' },
+  unaccepted: { ar: 'لم يقبل سائق مشوارك المجدول بعد. افتح ويند لمتابعة الطلب.', en: 'No driver has accepted your scheduled ride yet. Open Wind to keep track.' },
   cancelled: { ar: 'أُلغي الطلب. افتح ويند للتفاصيل.', en: 'The order was cancelled. Open Wind for details.' },
   message: { ar: 'رسالة جديدة بخصوص طلبك.', en: 'New message about your order.' },
   on_hold: { ar: 'طلبك متوقف مؤقتاً. افتح ويند للتفاصيل.', en: 'Your order is on hold. Open Wind for details.' },

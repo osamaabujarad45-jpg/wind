@@ -2014,7 +2014,7 @@ route('POST', '/api/admin/promos/:id/deactivate', async ({ user, params }) => {
 
 // Web Push (SPEC-web-push.md): opt-in per browser, no provider account. The payload carries a kind and an order id,
 // never names or addresses; the service worker words it in the subscriber's language.
-type PushKind = 'assigned' | 'at_pickup' | 'in_transit' | 'completed' | 'returned' | 'message' | 'job' | 'released' | 'cancelled'
+type PushKind = 'assigned' | 'at_pickup' | 'in_transit' | 'completed' | 'returned' | 'message' | 'job' | 'released' | 'unaccepted' | 'cancelled'
   | 'offer' | 'offer_accepted' // SPEC-offer-alerts.md
   | 'on_hold' | 'returning' | 'decided' // SPEC-exception-push.md
   | 'approved' | 'support' | 'support_reply' | 'cash' | 'attention' | 'safety' | 'plan'
