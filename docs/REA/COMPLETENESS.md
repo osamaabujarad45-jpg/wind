@@ -94,17 +94,22 @@ Server-side rules remain [U] everywhere (ledger C14).
 
 ## Net new field for the lead thread
 
-1. **Shop options platform** (variants + combos/deals): one spec covering HAAT deal/meal/product shapes and Shiply configurable options; prerequisite for scheduled shop delivery pricing sanity.
-2. **Merge/split + captain refund request**: custody/money implications — prioritise above convenience items (Astra review).
-3. **Customer notifications inbox**: list endpoint over existing notice/push records + one screen; design-budget headroom required.
-4. **Saved search presets**: client-only, small; needs copy budget.
-5. **Structured delivery instructions + package guidelines text**: small booking-surface additions; copy-budget gated.
-6. **Parcel tickets in-transit + voice notes**: chat-adjacent; moderation/storage design needed.
-7. **Captain scan entry** (QR/barcode → handover code): camera dependency decision.
-8. **Package protection** (declared-value cover): insurance/provider decision.
-9. **Label printing**: merchant/captain workflow spec.
-10. **Voice booking input** (Uber): accessibility; evaluate platform speech support cost.
-11. **Structured package size/type/count details** (Uber Connect size details + `PackageTypeCount`): Wind has tiers + free-text detail only; structured per-package dims/count/declaration. Owner decision on whether it earns its booking-friction cost.
-12. **Pending-count segment + sender resend request** (Shiply dashboard parity): small completions of the shipped PARTIAL rows — open-parcel count on the orders strip (reuse existing labels; design budget) and a sender-initiated resend ask mirroring return-request semantics.
-13. **In-flight price edit**: owner decision only (money-adjacent); do not spec until decided.
-14. **Accessibility settings surface**: hearing mode exists in-trip; vision/simple-mode/easy-entrance/service-animal/pickup-assistant prefs are the gap. Accessibility-first spec, reuse announcements infrastructure.
+Reconciled 2026-12-11 with PR #257's catalogue (`.scratch/rea-gaps/catalogue.md`,
+owner rule "take the good, leave the bad"): items already ruled there are marked
+with their catalogue verdict — this list is candidates, not decided work, and
+#257's kept tickets 01a–09 are the decided queue.
+
+1. **Shop options platform** (variants + combos/deals) — catalogue **G-H-08/09 SKIP for pilot** (merchants list sizes as separate items; money+schema L). Revisit post-pilot.
+2. **Merge/split + captain refund request** — not ruled in #257; custody/money implications keep it prioritised as a candidate.
+3. **Customer notifications inbox** — catalogue **G-H-12 SKIP** (new screen+table; order screens hold the state). #257 instead keeps notification-channel plumbing (tickets 08a–c).
+4. **Saved search presets** — not ruled in #257; candidate (client-only, needs copy budget).
+5. **Structured delivery instructions + package guidelines text** — catalogue **G-U-06 adapt** for pickup-assistant needs (pickup note carries needs today); guidelines text not separately ruled.
+6. **Parcel tickets in-transit + voice notes** — adjacent kept work: lost-item tickets 02a/02b; voice notes not ruled.
+7. **Captain scan entry** (QR/barcode → handover code) — catalogue **G-S-02 SKIP for pilot** (native camera cost; revisit at merchant scale).
+8. **Package protection** (declared-value cover) — catalogue **G-U-26 SKIP**.
+9. **Label printing** — catalogue **G-S-02 SKIP for pilot** (revisit at merchant scale).
+10. **Voice booking input** (Uber) — catalogue **G-U-50 SKIP**.
+11. **Structured package size/type/count details** — catalogue keeps the narrower **piece-count** slice as tickets 04a/04b (`PackageTypeCount`, needs-info: count never changes price); full size-details remain unruled.
+12. **Pending-count segment + sender resend request** (Shiply dashboard parity) — not ruled in #257; small completions of the shipped PARTIAL rows.
+13. **In-flight price edit** — catalogue **G-S-15 SKIP** (owner rule freezes the fare). Closed unless the owner reopens it.
+14. **Accessibility settings surface** — catalogue **G-U-06 adapt / G-U-07 not a gap** (text scale to 2.0 already; A11Y-03 belongs to the design system). Remaining prefs (simple mode/easy-entrance/service-animal) unruled.
