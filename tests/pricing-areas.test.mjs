@@ -1,5 +1,6 @@
 // Ticket 09: the pricing-area classifier is a pure refactor of isLocalParcel; v1 must equal the old rule.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 // pricing-areas.ts is imported first so it can be an entry point on its own; it depends only on service-area.ts.
 import { classifyParcel, datasetServedCity, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { cities, crowKm, defaultSettings, IN_CITY_DELIVERY_FARE, isLocalParcel, parcelFare, roundHalfUp, servedCity, serviceCities, SERVICE_KM } from '../src/model.ts';
@@ -143,5 +144,44 @@ assert.equal(parcelFare(defaultSettings, { pickupCity: a.id, dropoffCity: a.id, 
 assert.equal(parcelFare(defaultSettings, { pickupCity: a.id, dropoffCity: a.id, pickupPoint: a, dropoffPoint: a, option: 'large' }), 20);
 assert.equal(parcelFare(defaultSettings, { ...cross, option: 'small' }), 20);
 assert.equal(parcelFare(defaultSettings, { ...cross, option: 'large' }), 30);
+
+// 6. Ticket 10 corpus: every case in tasks/parcel-pricing-corpus.json against today's v1 rule.
+const corpusKinds = ['same_town_two_pins', 'nearby_villages', 'inter_town', 'west_side_route', 'boundary_edge', 'uncertain_membership', 'unsupported_endpoint', 'closed_checkpoint', 'exits_and_reenters'];
+const corpus = JSON.parse(readFileSync(new URL('../tasks/parcel-pricing-corpus.json', import.meta.url), 'utf8'));
+assert.ok(Array.isArray(corpus.cases), 'corpus has a cases array');
+assert.ok(corpus.cases.length >= 20, 'corpus lists at least 20 cases');
+const seenIds = new Set();
+const kindCounts = new Map();
+for (const c of corpus.cases) {
+  assert.ok(c.id && !seenIds.has(c.id), `unique case id (${c.id})`);
+  seenIds.add(c.id);
+  kindCounts.set(c.kind, (kindCounts.get(c.kind) ?? 0) + 1);
+  assert.ok(corpusKinds.includes(c.kind), `${c.id}: known kind ${c.kind}`);
+  for (const end of [c.pickup, c.dropoff]) {
+    assert.ok(typeof end.nameAr === 'string' && end.nameAr.length > 0, `${c.id}: Arabic name present`);
+    assert.ok(typeof end.nameEn === 'string' && end.nameEn.length > 0, `${c.id}: English name present`);
+    assert.ok(end.city === null || typeof end.city === 'string', `${c.id}: city id or null`);
+    assert.ok(end.point === null || (Number.isFinite(end.point.latitude) && Number.isFinite(end.point.longitude)), `${c.id}: point coordinates`);
+  }
+  assert.ok(typeof c.source === 'string' && c.source.length > 0, `${c.id}: a source`);
+  assert.ok(c.option === 'standard' || c.option === 'large', `${c.id}: standard or large`);
+  assert.ok(c.expected && typeof c.expected.category === 'string', `${c.id}: expected category`);
+  const stops = {
+    pickupCity: c.pickup.city ?? undefined,
+    dropoffCity: c.dropoff.city ?? undefined,
+    pickupPoint: c.pickup.point,
+    dropoffPoint: c.dropoff.point,
+  };
+  const got = classify(stops);
+  assert.equal(got.category, c.expected.category, `${c.id}: v1 category`);
+  assert.equal(got.datasetVersion, PRICING_AREAS_V1.version, `${c.id}: dataset version`);
+  if (c.expected.category === 'same_town' || c.expected.category === 'inter_town') {
+    assert.equal(typeof c.expected.fareIls, 'number', `${c.id}: a fare for a priced category`);
+    assert.equal(parcelFare(defaultSettings, { ...stops, option: c.option }), c.expected.fareIls, `${c.id}: v1 fare`);
+  } else {
+    assert.equal(c.expected.fareIls, null, `${c.id}: no fare when ${c.expected.category}`);
+  }
+}
+for (const kind of corpusKinds) assert.ok((kindCounts.get(kind) ?? 0) >= 1, `corpus covers kind ${kind}`);
 
 console.log('pricing areas: ok');

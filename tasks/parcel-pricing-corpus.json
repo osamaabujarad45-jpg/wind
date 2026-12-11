@@ -1,0 +1,755 @@
+{
+  "description": "Arabic/English parcel location corpus (Wind ticket 10). Expected values are today’s v1 results from classifyParcel + parcelFare (default settings); pendingLane cases need an approved lane from ticket 12 and will change when it lands.",
+  "cases": [
+    {
+      "id": "same-town-tulkarm-to-tulkarm-camp",
+      "kind": "same_town_two_pins",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.31382,
+          "longitude": 35.03507
+        },
+        "nameAr": "مخيم طولكرم",
+        "nameEn": "Tulkarm Camp"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10
+      }
+    },
+    {
+      "id": "same-town-nablus-squares-large",
+      "kind": "same_town_two_pins",
+      "pickup": {
+        "city": "nablus",
+        "point": {
+          "latitude": 32.2211,
+          "longitude": 35.2544
+        },
+        "nameAr": "نابلس",
+        "nameEn": "Nablus"
+      },
+      "dropoff": {
+        "city": "nablus",
+        "point": {
+          "latitude": 32.22124,
+          "longitude": 35.26082
+        },
+        "nameAr": "دوار الشهداء",
+        "nameEn": "Martyrs Square"
+      },
+      "option": "large",
+      "source": "src/service-area.ts (cities); server/data/places-wb-curated.json via server/domain/place-index.ts",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 20
+      }
+    },
+    {
+      "id": "same-town-tulkarm-to-nur-shams",
+      "kind": "same_town_two_pins",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.32157,
+          "longitude": 35.05876
+        },
+        "nameAr": "مخيم نور شمس",
+        "nameEn": "Nur Shams Camp"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10
+      }
+    },
+    {
+      "id": "nearby-shuweika-to-iktaba",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.33636,
+          "longitude": 35.03547
+        },
+        "nameAr": "شويكة",
+        "nameEn": "Shuweika"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3266,
+          "longitude": 35.05262
+        },
+        "nameAr": "إكتابا",
+        "nameEn": "Iktaba"
+      },
+      "option": "standard",
+      "source": "tasks/pricing-areas-v2/tulkarm-v2-input.json",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10
+      },
+      "pendingLane": true,
+      "note": "Two distinct villages about 2 km apart price as same-town ₪10 under v1 (both pins within 20 km of Tulkarm); the proposed v2 zones price the lane at ₪20."
+    },
+    {
+      "id": "nearby-dhannabah-to-irtah-large",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.31341,
+          "longitude": 35.04144
+        },
+        "nameAr": "ذنابة",
+        "nameEn": "Dhannabah"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.29684,
+          "longitude": 35.01671
+        },
+        "nameAr": "إرتاح",
+        "nameEn": "Irtah"
+      },
+      "option": "large",
+      "source": "tasks/pricing-areas-v2/tulkarm-v2-input.json",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 20
+      },
+      "pendingLane": true,
+      "note": "v1 prices this village pair as same-town large ₪20; the proposed v2 inter-zone lane is ₪30 large."
+    },
+    {
+      "id": "nearby-farun-to-anabta",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.28613,
+          "longitude": 35.02326
+        },
+        "nameAr": "فرعون",
+        "nameEn": "Far'un"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.30792,
+          "longitude": 35.11693
+        },
+        "nameAr": "عنبتا",
+        "nameEn": "Anabta"
+      },
+      "option": "standard",
+      "source": "tasks/pricing-areas-v2/tulkarm-v2-input.json",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10
+      },
+      "pendingLane": true,
+      "note": "v1 same-town ₪10 across villages about 9 km apart, because both pins fall in Tulkarm’s 20 km circle; v2 would use the inter-zone lane."
+    },
+    {
+      "id": "inter-hebron-to-bethlehem",
+      "kind": "inter_town",
+      "pickup": {
+        "city": "hebron",
+        "point": {
+          "latitude": 31.5326,
+          "longitude": 35.0998
+        },
+        "nameAr": "الخليل",
+        "nameEn": "Hebron"
+      },
+      "dropoff": {
+        "city": "bethlehem",
+        "point": {
+          "latitude": 31.7054,
+          "longitude": 35.2024
+        },
+        "nameAr": "بيت لحم",
+        "nameEn": "Bethlehem"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      }
+    },
+    {
+      "id": "inter-jenin-to-tulkarm-large",
+      "kind": "inter_town",
+      "pickup": {
+        "city": "jenin",
+        "point": {
+          "latitude": 32.4612,
+          "longitude": 35.3005
+        },
+        "nameAr": "جنين",
+        "nameEn": "Jenin"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "option": "large",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 30
+      }
+    },
+    {
+      "id": "inter-ramallah-to-jerusalem",
+      "kind": "inter_town",
+      "pickup": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9038,
+          "longitude": 35.2034
+        },
+        "nameAr": "رام الله",
+        "nameEn": "Ramallah"
+      },
+      "dropoff": {
+        "city": "jerusalem",
+        "point": {
+          "latitude": 31.7892,
+          "longitude": 35.2377
+        },
+        "nameAr": "القدس",
+        "nameEn": "Jerusalem"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      }
+    },
+    {
+      "id": "west-salfit-to-qalqilya-large",
+      "kind": "west_side_route",
+      "pickup": {
+        "city": "salfit",
+        "point": {
+          "latitude": 32.0837,
+          "longitude": 35.1808
+        },
+        "nameAr": "سلفيت",
+        "nameEn": "Salfit"
+      },
+      "dropoff": {
+        "city": "qalqilya",
+        "point": {
+          "latitude": 32.196,
+          "longitude": 34.981
+        },
+        "nameAr": "قلقيلية",
+        "nameEn": "Qalqilya"
+      },
+      "option": "large",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 30
+      },
+      "note": "Western corridor beside the barrier; the v1 classifier sees only the endpoints."
+    },
+    {
+      "id": "west-budrus-to-qibya",
+      "kind": "west_side_route",
+      "pickup": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.96587,
+          "longitude": 35.00011
+        },
+        "nameAr": "بدرس",
+        "nameEn": "Budrus"
+      },
+      "dropoff": {
+        "city": "salfit",
+        "point": {
+          "latitude": 31.97743,
+          "longitude": 35.01117
+        },
+        "nameAr": "قبيا",
+        "nameEn": "Qibya"
+      },
+      "option": "standard",
+      "source": "server/data/places-wb-curated.json via server/domain/place-index.ts",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      },
+      "note": "Two villages under 2 km apart price as inter-town: Budrus falls to Ramallah (20.4 km, border pocket) and Qibya to Salfit (19.9 km) under the nearest-city rule."
+    },
+    {
+      "id": "west-tulkarm-to-qalqilya",
+      "kind": "west_side_route",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "qalqilya",
+        "point": {
+          "latitude": 32.196,
+          "longitude": 34.981
+        },
+        "nameAr": "قلقيلية",
+        "nameEn": "Qalqilya"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      },
+      "pendingLane": true,
+      "note": "West-side lane through the barrier seam; direction-specific approval is still open in ticket 12."
+    },
+    {
+      "id": "boundary-qibya-to-salfit",
+      "kind": "boundary_edge",
+      "pickup": {
+        "city": "salfit",
+        "point": {
+          "latitude": 31.97743,
+          "longitude": 35.01117
+        },
+        "nameAr": "قبيا",
+        "nameEn": "Qibya"
+      },
+      "dropoff": {
+        "city": "salfit",
+        "point": {
+          "latitude": 32.0837,
+          "longitude": 35.1808
+        },
+        "nameAr": "سلفيت",
+        "nameEn": "Salfit"
+      },
+      "option": "standard",
+      "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10
+      },
+      "note": "Qibya sits 19.9 km from Salfit, just inside the 20 km same-town circle."
+    },
+    {
+      "id": "boundary-budrus-to-ramallah",
+      "kind": "boundary_edge",
+      "pickup": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.96587,
+          "longitude": 35.00011
+        },
+        "nameAr": "بدرس",
+        "nameEn": "Budrus"
+      },
+      "dropoff": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9038,
+          "longitude": 35.2034
+        },
+        "nameAr": "رام الله",
+        "nameEn": "Ramallah"
+      },
+      "option": "standard",
+      "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10
+      },
+      "note": "Budrus is 20.4 km from Ramallah, past the 20 km circle, and stays same-town only through the west border pocket."
+    },
+    {
+      "id": "boundary-al-jiftlik-to-tubas",
+      "kind": "boundary_edge",
+      "pickup": {
+        "city": "tubas",
+        "point": {
+          "latitude": 32.14386,
+          "longitude": 35.49706
+        },
+        "nameAr": "الجفتلك",
+        "nameEn": "Al-Jiftlik"
+      },
+      "dropoff": {
+        "city": "tubas",
+        "point": {
+          "latitude": 32.3209,
+          "longitude": 35.3693
+        },
+        "nameAr": "طوباس",
+        "nameEn": "Tubas"
+      },
+      "option": "standard",
+      "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10
+      },
+      "note": "Al-Jiftlik is 23.1 km from Tubas in the Jordan Valley border pocket; v1 still prices it same-town ₪10."
+    },
+    {
+      "id": "boundary-anab-al-kabir-to-hebron",
+      "kind": "boundary_edge",
+      "pickup": {
+        "city": "hebron",
+        "point": {
+          "latitude": 31.39704,
+          "longitude": 34.92776
+        },
+        "nameAr": "عناب الكبير",
+        "nameEn": "Anab al-Kabir"
+      },
+      "dropoff": {
+        "city": "hebron",
+        "point": {
+          "latitude": 31.5326,
+          "longitude": 35.0998
+        },
+        "nameAr": "الخليل",
+        "nameEn": "Hebron"
+      },
+      "option": "standard",
+      "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10
+      },
+      "note": "Anab al-Kabir is 22.2 km from Hebron in the South Hebron Hills border pocket; v1 prices it same-town ₪10."
+    },
+    {
+      "id": "uncertain-ramallah-pin-in-bireh",
+      "kind": "uncertain_membership",
+      "pickup": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9038,
+          "longitude": 35.2034
+        },
+        "nameAr": "رام الله",
+        "nameEn": "Ramallah"
+      },
+      "dropoff": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9107,
+          "longitude": 35.2164
+        },
+        "nameAr": "البيرة",
+        "nameEn": "Al-Bireh"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      },
+      "note": "Ramallah and Al-Bireh centres are under 2 km apart, but the declared city is Ramallah while the pin’s nearest city is Al-Bireh, so v1 prices inter-town ₪20."
+    },
+    {
+      "id": "uncertain-birzeit-declared-ramallah",
+      "kind": "uncertain_membership",
+      "pickup": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9703,
+          "longitude": 35.19527
+        },
+        "nameAr": "بيرزيت",
+        "nameEn": "Birzeit"
+      },
+      "dropoff": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9038,
+          "longitude": 35.2034
+        },
+        "nameAr": "رام الله",
+        "nameEn": "Ramallah"
+      },
+      "option": "standard",
+      "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      },
+      "note": "Birzeit is a Ramallah-governorate town whose pin falls nearer Al-Bireh under the nearest-city rule, so a Ramallah-declared parcel prices inter-town ₪20."
+    },
+    {
+      "id": "uncertain-qalandiya-declared-jerusalem",
+      "kind": "uncertain_membership",
+      "pickup": {
+        "city": "jerusalem",
+        "point": {
+          "latitude": 31.87053,
+          "longitude": 35.22705
+        },
+        "nameAr": "مخيم قلنديا",
+        "nameEn": "Qalandiya Camp"
+      },
+      "dropoff": {
+        "city": "jerusalem",
+        "point": {
+          "latitude": 31.7892,
+          "longitude": 35.2377
+        },
+        "nameAr": "القدس",
+        "nameEn": "Jerusalem"
+      },
+      "option": "standard",
+      "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      },
+      "note": "Qalandiya Camp lies between Ramallah and Jerusalem; its pin’s nearest city is Ramallah, so a Jerusalem-declared parcel prices inter-town ₪20."
+    },
+    {
+      "id": "unsupported-ramallah-to-gaza",
+      "kind": "unsupported_endpoint",
+      "pickup": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9038,
+          "longitude": 35.2034
+        },
+        "nameAr": "رام الله",
+        "nameEn": "Ramallah"
+      },
+      "dropoff": {
+        "city": "gaza",
+        "point": {
+          "latitude": 31.5017,
+          "longitude": 34.4668
+        },
+        "nameAr": "غزة",
+        "nameEn": "Gaza"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "unavailable",
+        "fareIls": null
+      },
+      "note": "Gaza is a catalogue city but not served (inactive), so the endpoint is unavailable."
+    },
+    {
+      "id": "unsupported-tulkarm-to-khan-younis",
+      "kind": "unsupported_endpoint",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": null,
+        "point": {
+          "latitude": 31.3462,
+          "longitude": 34.3063
+        },
+        "nameAr": "خان يونس",
+        "nameEn": "Khan Younis"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "unavailable",
+        "fareIls": null
+      },
+      "note": "No served city is declared for the Khan Younis endpoint and its nearest catalogue city is unserved: unavailable."
+    },
+    {
+      "id": "unsupported-no-dropoff-pin",
+      "kind": "unsupported_endpoint",
+      "pickup": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9038,
+          "longitude": 35.2034
+        },
+        "nameAr": "رام الله",
+        "nameEn": "Ramallah"
+      },
+      "dropoff": {
+        "city": "ramallah",
+        "point": null,
+        "nameAr": "البيرة",
+        "nameEn": "Al-Bireh"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "needs_pin",
+        "fareIls": null
+      },
+      "note": "The customer has not dropped a pin for the destination yet: needs_pin, whatever the typed names say."
+    },
+    {
+      "id": "checkpoint-tulkarm-to-nablus",
+      "kind": "closed_checkpoint",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "nablus",
+        "point": {
+          "latitude": 32.2211,
+          "longitude": 35.2544
+        },
+        "nameAr": "نابلس",
+        "nameEn": "Nablus"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      },
+      "note": "The road passes the Anabta checkpoint; the v1 classifier only sees the endpoints, so a closed checkpoint does not change the ₪20 fare."
+    },
+    {
+      "id": "checkpoint-nablus-to-ramallah-large",
+      "kind": "closed_checkpoint",
+      "pickup": {
+        "city": "nablus",
+        "point": {
+          "latitude": 32.2211,
+          "longitude": 35.2544
+        },
+        "nameAr": "نابلس",
+        "nameEn": "Nablus"
+      },
+      "dropoff": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9038,
+          "longitude": 35.2034
+        },
+        "nameAr": "رام الله",
+        "nameEn": "Ramallah"
+      },
+      "option": "large",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 30
+      },
+      "note": "The Nablus–Ramallah road passes the Za’tara checkpoint; v1 sees endpoints only."
+    },
+    {
+      "id": "exits-qalqilya-to-tulkarm",
+      "kind": "exits_and_reenters",
+      "pickup": {
+        "city": "qalqilya",
+        "point": {
+          "latitude": 32.196,
+          "longitude": 34.981
+        },
+        "nameAr": "قلقيلية",
+        "nameEn": "Qalqilya"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      },
+      "pendingLane": true,
+      "note": "Driving out of the Qalqilya enclave leaves through a barrier gate and re-enters the West Bank; v1 sees only the endpoints. Lane approval pending in ticket 12."
+    },
+    {
+      "id": "exits-ramallah-to-bethlehem",
+      "kind": "exits_and_reenters",
+      "pickup": {
+        "city": "ramallah",
+        "point": {
+          "latitude": 31.9038,
+          "longitude": 35.2034
+        },
+        "nameAr": "رام الله",
+        "nameEn": "Ramallah"
+      },
+      "dropoff": {
+        "city": "bethlehem",
+        "point": {
+          "latitude": 31.7054,
+          "longitude": 35.2024
+        },
+        "nameAr": "بيت لحم",
+        "nameEn": "Bethlehem"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities)",
+      "expected": {
+        "category": "inter_town",
+        "fareIls": 20
+      },
+      "note": "The usual Ramallah–Bethlehem drive passes through Jerusalem and re-enters; v1 sees only the endpoints."
+    }
+  ]
+}
