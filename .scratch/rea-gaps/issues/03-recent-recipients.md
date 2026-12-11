@@ -1,7 +1,8 @@
 # 03 · SHIP-02: offer the sender's past recipients
 
-Status: needs-info
-Blocked by: owner question G-S-01 (catalogue.md, plan.md)
+Status: ready-for-agent
+Blocked by: None. Owner decision G-S-01, 11 Dec 2026: approved as recommended (the sender's own orders of the last
+30 days, name and phone, with "remove"; the contact window keeps governing what captains see)
 Gap: G-S-01 (catalogue.md)
 Size: S · Gates: privacy (owner decision)
 
@@ -13,10 +14,10 @@ the order (`partyPhones`, `server/main.ts:389`, used at `:408`).
 a privacy decision. Recommendation: offer name and phone from the sender's **own** orders of the last 30 days, each with
 "remove"; the contact window keeps governing what captains and others see.
 
-## Acceptance criteria (once decided)
+## Acceptance criteria
 
 - [ ] Up to five suggestions under the existing recipient fields, built only from the caller's own orders inside the
-      decided period; tapping one fills name and phone.
+      last 30 days; tapping one fills name and phone.
 - [ ] "Remove" hides a suggestion for good; another account never sees them (access test).
 - [ ] No new screen; one or two strings; design-check budget unchanged.
 
