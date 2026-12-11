@@ -438,7 +438,7 @@
       "type": "table",
       "name": "native_push_tokens",
       "tableName": "native_push_tokens",
-      "sql": "CREATE TABLE native_push_tokens (\n  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), auth_session_hash TEXT NOT NULL,\n  device_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL CHECK(platform IN ('ios','android')), expo_push_token TEXT NOT NULL,\n  lang TEXT NOT NULL DEFAULT 'ar' CHECK(lang IN ('ar','en')), prefs_json TEXT NOT NULL DEFAULT '{}',\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, disabled_at INTEGER,\n  FOREIGN KEY(auth_session_hash, user_id) REFERENCES sessions(token_hash, user_id) ON DELETE CASCADE)"
+      "sql": "CREATE TABLE native_push_tokens (\n  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), auth_session_hash TEXT NOT NULL,\n  device_hash TEXT NOT NULL UNIQUE, platform TEXT NOT NULL CHECK(platform IN ('ios','android')), expo_push_token TEXT NOT NULL,\n  lang TEXT NOT NULL DEFAULT 'ar' CHECK(lang IN ('ar','en')), prefs_json TEXT NOT NULL DEFAULT '{}',\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, disabled_at INTEGER, channel_set INTEGER,\n  FOREIGN KEY(auth_session_hash, user_id) REFERENCES sessions(token_hash, user_id) ON DELETE CASCADE)"
     },
     {
       "type": "table",
@@ -2276,6 +2276,14 @@
         {
           "cid": 10,
           "name": "disabled_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "channel_set",
           "type": "INTEGER",
           "notnull": 0,
           "dflt_value": null,

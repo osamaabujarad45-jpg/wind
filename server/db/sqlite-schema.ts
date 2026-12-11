@@ -545,6 +545,9 @@ CREATE TABLE IF NOT EXISTS native_push_tokens (
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, disabled_at INTEGER,
   FOREIGN KEY(auth_session_hash, user_id) REFERENCES sessions(token_hash, user_id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS native_push_tokens_user ON native_push_tokens(user_id, created_at);`);
+// NTF-01 (08a): the per-event channel set a device registered; NULL is an older build with only 'default'. Additive.
+if (!(db.prepare('PRAGMA table_info(native_push_tokens)').all() as Row[]).some(r => r.name === 'channel_set'))
+  db.exec('ALTER TABLE native_push_tokens ADD COLUMN channel_set INTEGER');
 db.exec(sqliteShopSchema); // shop delivery, additive (SRS §7)
 // Restaurants (owner, 23 Nov 2026): the merchants category check gains 'restaurant'. SQLite cannot alter a CHECK and other shop
 // tables reference merchants, so the rows move to a new table, the old one is dropped and the new one renamed into its place (the
