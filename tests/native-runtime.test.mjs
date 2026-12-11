@@ -12,6 +12,7 @@ assert.ok(inputs.nativePackages.some(d => d.startsWith('node_modules/expo-update
 assert.ok(inputs.nativePackages.some(d => d.startsWith('node_modules/expo-modules-core@')), 'transitive native packages are hashed by resolved version');
 assert.ok(inputs.localModules.some(f => f.startsWith('modules/deadline-wake/android/')), 'the local native module is hashed');
 assert.ok(inputs.nativeConfig.updates?.url, 'the compiled-in update settings are hashed');
+assert.equal(inputs.channels['production-apk'] ?? inputs.channels.production, 'production', 'the build profiles\' update channels are hashed');
 assert.equal(JSON.parse(readFileSync(new URL('../app.json', import.meta.url), 'utf8')).expo.runtimeVersion?.policy, 'appVersion');
 if (now.version === recorded.version) {
   assert.equal(now.hash, recorded.hash, `Native inputs changed under version ${now.version}. A native change needs a new expo.version in app.json `

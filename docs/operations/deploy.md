@@ -391,7 +391,8 @@ Web Push needs only `WIND_PUSH_SUBJECT`. A closed Android app needs Firebase:
 ## Over-the-air JavaScript updates (EAS Update, from 1.1.16)
 
 Set up on 11 December 2026 so a JavaScript-only fix no longer needs a full APK (EAS free builds are scarce: 12 of 15 used at vc74).
-`expo-updates` is a native module, so only builds from **1.1.16** onwards receive updates; vc74 (1.1.15) and older never do.
+`expo-updates` is a native module, so only builds from **1.1.16** onwards receive updates; vc74 (1.1.15) and older never do. An
+update reaches only builds with the same runtime version (the same `expo.version`): one published for 1.1.16 never reaches 1.1.17.
 
 - **Configuration:** `app.json` sets `runtimeVersion: { policy: "appVersion" }` and `updates.url` (`https://u.expo.dev/<projectId>`),
   checked on launch with no wait (`fallbackToCacheTimeout: 0`): the app opens on the bundle it has and applies a downloaded update on
@@ -413,7 +414,7 @@ Set up on 11 December 2026 so a JavaScript-only fix no longer needs a full APK (
   `WIND_RELEASE=1` makes `app.config.js` run its release checks (public HTTPS `EXPO_PUBLIC_API_URL`, no retired host), which
   `eas update` would otherwise skip because it is not an EAS build. Afterwards `npx eas-cli@latest update:list --branch production`
   must show the new group with runtime version `1.1.16` (the current `app.json` version).
-- **First time only:** the first 1.1.16 build registers the `production` channel; check it with `npx eas-cli@latest channel:view
+- **First time only:** check the `production` channel with `npx eas-cli@latest channel:view
   production` (a branch `production` linked to it; create or link with `channel:create` / `channel:edit production --branch
   production` if missing). Then run `npx eas-cli@latest channel:protect production`, so only Release Managers, Admins and Owners can
   publish or roll out to it, and protect the production environment variables in the Expo dashboard. The JavaScript must stay
@@ -423,12 +424,13 @@ Set up on 11 December 2026 so a JavaScript-only fix no longer needs a full APK (
   force-close and reopen twice; the update applies on the second launch. Check the change on screen and `LOGCAT_CRASHES=0`, then
   widen the rollout. A preview-channel check needs its own `preview` build first. Record the update group id, commit and runtime
   version here.
-- **Widen or roll back:** `npx eas-cli@latest update:edit` widens a rollout; `npx eas-cli@latest update:rollback --channel production`
-  (or republish the previous group) returns installs to the earlier bundle.
+- **Widen or roll back:** `npx eas-cli@latest update:edit` widens a rollout; `npx eas-cli@latest update:republish --branch production --group <previous group id>`
+  returns installs to the earlier bundle; `npx eas-cli@latest update:rollback` (interactive: pick the `production` branch) can
+  also roll back to the embedded bundle.
   `expo-updates` can also fall back to the embedded bundle when an update fails to launch, but that is a last resort, not a plan.
 - **Who can publish, and code signing:** once `production` is protected (first-time step above), only Release Managers, Admins
   and Owners can publish to it; they can still publish from any tree, so the review and gate rule above stays the control, and an
-  update reaches every 1.1.16+ install without a store review. Keep organization members and tokens minimal. Update code signing (`updates.codeSigningCertificate`) depends on the Expo
+  update reaches every install of that runtime version without a store review. Keep organization members and tokens minimal. Update code signing (`updates.codeSigningCertificate`) depends on the Expo
   plan and adding it later is a native change (new version): **owner decision** before the first production publish.
 - **Forced upgrade is unchanged:** `WIND_MIN_CLIENT_BUILD` still compares `CLIENT_BUILD`; an update never changes the native version.
 
