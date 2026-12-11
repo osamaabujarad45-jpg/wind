@@ -113,6 +113,8 @@ function readQuoteJson(db: Persistence, row: Row | undefined): Row | undefined {
 function crossingFromRow(row: Row, intersectsRoute: boolean, forward: boolean): DirectedCrossing {
   const classes = Array.isArray(row.vehicle_classes) ? row.vehicle_classes
     : typeof row.vehicle_classes === 'string' ? JSON.parse(row.vehicle_classes) as unknown : null;
+  // The quote is issued before a driver/vehicle is assigned: a restriction scoped to
+  // specific vehicle classes cannot be confirmed applicable, so it stays uncertain.
   const applicability = Array.isArray(classes) && classes.length === 0 ? 'applies' as const : 'unknown' as const;
   let direction: DirectedCrossing['direction'] = 'unknown';
   if (intersectsRoute) {
@@ -139,6 +141,11 @@ function validRoute(line: LineString): line is LineString {
   return line.length >= 2 && line.every(point => Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]));
 }
 
+// PostGIS keeps a restriction within 200 m on the WGS84 spheroid. The JS check uses a sphere and a
+// local flat projection, which can read up to ~1.5% long on a long straight West Bank line, so it
+// measures to 205 m. The extra band only adds direction-unknown entries, never a missed one.
+const SQLITE_NEARBY_METRES = 205;
+
 async function buildCrossingsSqlite(db: Persistence, service: string, line: LineString, now: number): Promise<DirectedCrossing[]> {
   const rows = await db.all(
     'SELECT restriction_key, version, state, confirmed_prohibition, direction AS restriction_direction, vehicle_classes, services, geometry FROM road_restrictions WHERE valid_from <= ? AND valid_until > ? ORDER BY restriction_key, version DESC',
@@ -155,7 +162,7 @@ async function buildCrossingsSqlite(db: Persistence, service: string, line: Line
     row.vehicle_classes = parseJsonArray(row.vehicle_classes);
     const restriction = parseLineString(JSON.parse(String(row.geometry)));
     const intersects = linesIntersect(restriction, line);
-    const nearby = intersects || linesWithinDistance(restriction, line, 200);
+    const nearby = intersects || linesWithinDistance(restriction, line, SQLITE_NEARBY_METRES);
     if (!nearby) return null;
     return crossingFromRow(row, intersects, forwardMatch(restriction, routeStart, routeEnd));
   }).filter((crossing): crossing is DirectedCrossing => crossing !== null);

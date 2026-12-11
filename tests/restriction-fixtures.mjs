@@ -14,7 +14,16 @@ export const restrictionFixtures = [
   { restriction_key: 'superseded', version: 2, state: 'open', services: JSON.stringify(['parcel']), vehicle_classes: JSON.stringify([]), geometry: line([[35.008, 31.99], [35.008, 32.01]]), direction: 'bidirectional', confirmed_prohibition: 0 },
   { restriction_key: 'expired-latest', version: 1, state: 'closed', services: JSON.stringify(['parcel']), vehicle_classes: JSON.stringify([]), geometry: line([[35.009, 31.99], [35.009, 32.01]]), direction: 'bidirectional', confirmed_prohibition: 1 },
   { restriction_key: 'expired-latest', version: 2, state: 'closed', services: JSON.stringify(['parcel']), vehicle_classes: JSON.stringify([]), geometry: line([[35.009, 31.99], [35.009, 32.01]]), direction: 'bidirectional', confirmed_prohibition: 1, valid_from: 0, valid_until: 1 },
+  // About 190 m and 210 m north of the route (WGS84 meridional degree ~110.87 km at 32 N):
+  // PostGIS keeps the first and drops the second; the SQLite path must agree.
+  { restriction_key: 'near-190', version: 1, state: 'restricted', services: JSON.stringify(['parcel']), vehicle_classes: JSON.stringify([]), geometry: line([[35, 32.001714], [35.01, 32.001714]]), direction: 'bidirectional', confirmed_prohibition: 0 },
+  { restriction_key: 'far-210', version: 1, state: 'closed', services: JSON.stringify(['parcel']), vehicle_classes: JSON.stringify([]), geometry: line([[35, 32.001894], [35.01, 32.001894]]), direction: 'bidirectional', confirmed_prohibition: 1 },
+  // A newer version for another service must not hide the older version for this service.
+  { restriction_key: 'other-service', version: 1, state: 'restricted', services: JSON.stringify(['parcel']), vehicle_classes: JSON.stringify([]), geometry: line([[35.003, 31.99], [35.003, 32.01]]), direction: 'bidirectional', confirmed_prohibition: 0 },
+  { restriction_key: 'other-service', version: 2, state: 'open', services: JSON.stringify(['ride']), vehicle_classes: JSON.stringify([]), geometry: line([[35.003, 31.99], [35.003, 32.01]]), direction: 'bidirectional', confirmed_prohibition: 0 },
 ].map(row => ({ valid_from: Date.now() - 10_000, valid_until: Date.now() + 1_000_000, ...row }));
+
+export const expectedCrossingIds = ['backward', 'crossing', 'expired-latest', 'forward', 'near-190', 'near-miss', 'other-service', 'superseded', 'vehicle-scoped'];
 
 export function sqliteFixtureDb(rows = restrictionFixtures) {
   return {

@@ -56,28 +56,24 @@ function segmentDistanceSquared(a: Position, b: Position, c: Position, d: Positi
     pointSegmentDistanceSquared(c, a, b), pointSegmentDistanceSquared(d, a, b));
 }
 
-function projectionLatitude(lines: readonly LineString[]): number {
-  let total = 0;
-  let count = 0;
-  for (const line of lines) for (const point of line) { total += point[1]; count++; }
-  return count ? total / count : 0;
-}
-
-function project(point: Position, latitude: number): Position {
-  const cosLatitude = Math.cos(latitude * Math.PI / 180);
+function project(point: Position, cosLatitude: number): Position {
   return [point[0] * cosLatitude * METRES_PER_DEGREE, point[1] * METRES_PER_DEGREE];
 }
 
-/** Returns whether two LineStrings are at most 200 metres apart in a local metric projection. */
+/**
+ * Returns whether two LineStrings come within `metres` of each other. Each pair of segments is
+ * measured in a flat projection centred on that pair's own latitude, so a long north-south route
+ * does not stretch distances at its far end. The sphere is slightly larger than the WGS84 spheroid
+ * north-south, so callers that must keep everything PostGIS `ST_DWithin` keeps pass a small margin.
+ */
 export function linesWithinDistance(first: LineString, second: LineString, metres = 200): boolean {
   if (metres < 0 || first.length < 2 || second.length < 2) return false;
-  const latitude = projectionLatitude([first, second]);
-  const firstProjected = first.map(point => project(point, latitude));
-  const secondProjected = second.map(point => project(point, latitude));
   const limitSquared = metres * metres;
-  for (let i = 1; i < firstProjected.length; i++) {
-    for (let j = 1; j < secondProjected.length; j++) {
-      if (segmentDistanceSquared(firstProjected[i - 1]!, firstProjected[i]!, secondProjected[j - 1]!, secondProjected[j]!) <= limitSquared)
+  for (let i = 1; i < first.length; i++) {
+    for (let j = 1; j < second.length; j++) {
+      const a = first[i - 1]!, b = first[i]!, c = second[j - 1]!, d = second[j]!;
+      const cosLatitude = Math.cos((a[1] + b[1] + c[1] + d[1]) / 4 * Math.PI / 180);
+      if (segmentDistanceSquared(project(a, cosLatitude), project(b, cosLatitude), project(c, cosLatitude), project(d, cosLatitude)) <= limitSquared)
         return true;
     }
   }
