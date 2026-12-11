@@ -90,7 +90,12 @@ try {
     const value = (await persistence.one('SELECT unaccepted_notified_at FROM orders WHERE id = ?', id)).unaccepted_notified_at;
     return value == null ? null : Number(value);
   };
-  const setStatus = (id, status) => persistence.run('UPDATE orders SET status = ? WHERE id = ?', status, id);
+  // An assigned order holds a captain (PostgreSQL orders_custody_check), so the accepted case gets a real one.
+  const captain = await call('/auth/register', { body: { phone: '0599700102', name: 'Sami', password: 'secret1' } });
+  await persistence.run("UPDATE users SET role = 'driver', status = 'active' WHERE id = ?", captain.user.id);
+  const setStatus = (id, status) => status === 'assigned'
+    ? persistence.run('UPDATE orders SET status = ?, driver_id = ?, assigned_at = ? WHERE id = ?', status, captain.user.id, Date.now(), id)
+    : persistence.run('UPDATE orders SET status = ? WHERE id = ?', status, id);
   // SQLite delivers web pushes in-process; PostgreSQL records a durable notification event for the outbox worker.
   const notices = async () => postgres
     ? Number((await persistence.one("SELECT count(*) AS n FROM domain_events WHERE type = 'notification.requested' AND payload->>'kind' = 'unaccepted'")).n)
