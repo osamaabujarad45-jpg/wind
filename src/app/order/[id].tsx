@@ -175,6 +175,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // "Messages only" is remembered per account on this device, so the next order opens with the rider's last choice.
   useEffect(() => {
     if (accountId === null) return;
+    messagesTouched.current = null; // a toggle on an earlier visit must not hide this order's stored choice
     let active = true;
     void loadMessagesOnly(accountId).then(on => {
       if (active && messagesTouched.current !== id) setMessagesOnly({ id, on });
