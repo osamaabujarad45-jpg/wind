@@ -9,7 +9,7 @@ Turn the pricing plan's step 1 corpus into a fixture, with an expected v1 catego
 
 **Acceptance criteria**
 - [ ] `tasks/parcel-pricing-corpus.json` lists at least 20 cases with coordinates, names in both languages, a source, and the expected category and fare.
-- [ ] Cases that need an approved lane (ticket 12) are marked `pending_lane` and expect today's v1 result.
+- [ ] Cases that need an approved lane (ticket 12) are marked `pendingLane: true` with the `pendingLaneId` of a lane in the v2 input, and expect today's v1 result.
 
 **Verification**
 - [ ] `tests/pricing-areas.test.mjs` runs every case
