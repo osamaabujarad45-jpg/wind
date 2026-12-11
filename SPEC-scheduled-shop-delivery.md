@@ -2,7 +2,7 @@
 
 Status: **approved by the owner on 11 Dec 2026: build as recommended** (every Q1–Q7 recommendation below). The
 flag stays off in production until the owner turns it on. PostgreSQL version: the next free one when this is built
-(57 went to the resend request in #259; 58 and 59 are planned for REA tickets 01b and 08a, whichever lands first takes 58).
+(57 went to the resend request in #259; 58 to 61 are taken in order by REA tickets 01b, 08a, 04a and 03; this spec takes the next free one).
 Origin: REA ledger C4 (HAAT client `ComponentOrderForLater`, a pattern only) and C12
 (the shop domain has no `scheduled_for` handling). Requirement: SRS BOOK-05 ("scheduling
 MUST be available per service: … shop delivery window", status P).
