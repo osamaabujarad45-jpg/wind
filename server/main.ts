@@ -62,7 +62,7 @@ import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
 import { registerCustodyRoutes } from './domain/custody.ts';
 import { registerOfficeRoutes, remindOffice, returnCustody } from './domain/office.ts';
 import { bestRoute, checkpointDelaySeconds, expectedMinutes, expectedSeconds } from './domain/route-quality.ts';
-import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
+import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, fetchQuote, fetchQuoteForUpdate, consumeQuote, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -1699,6 +1699,13 @@ const scrubQuotesSql = `UPDATE quotes SET pickup_note = '', dropoff_note = '', c
   recipient_phone = NULL, detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, itinerary_hash = ''`; // the hash covers the phones
 export async function scrubDeletedQuotes(customerId?: number) { // exported for the quotes test
   const target = customerId === undefined ? "customer_id IN (SELECT id FROM users WHERE phone LIKE 'deleted-%')" : 'customer_id = ?';
+  if (persistence.backend === 'sqlite') {
+    return (await run(`UPDATE quotes SET pickup_note = '', dropoff_note = '', contact = '', pickup_contact = NULL, recipient_name = NULL,
+      recipient_phone = NULL, detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, itinerary_hash = ''
+      WHERE id IN (SELECT id FROM quotes WHERE ${target} AND (contact <> '' OR pickup_note <> '' OR dropoff_note <> '' OR detail <> ''
+        OR pickup_lat IS NOT NULL OR dropoff_lat IS NOT NULL OR pickup_contact IS NOT NULL OR recipient_phone IS NOT NULL OR recipient_name IS NOT NULL OR itinerary_hash <> '')
+        LIMIT 200)`, ...(customerId === undefined ? [] : [customerId]))).changes;
+  }
   return (await run(`WITH due AS (SELECT id FROM quotes WHERE ${target} AND (contact <> '' OR pickup_note <> '' OR dropoff_note <> '' OR detail <> ''
     OR pickup_lat IS NOT NULL OR dropoff_lat IS NOT NULL OR pickup_contact IS NOT NULL OR recipient_phone IS NOT NULL OR recipient_name IS NOT NULL OR itinerary_hash <> '')
     LIMIT 200 FOR UPDATE SKIP LOCKED) ${scrubQuotesSql.replace('UPDATE quotes SET', 'UPDATE quotes q SET')} FROM due WHERE q.id = due.id`,
@@ -1707,6 +1714,8 @@ export async function scrubDeletedQuotes(customerId?: number) { // exported for 
 // A quote nobody booked holds a customer's notes, phones and pins for no purpose once it has expired: keep a day, then delete.
 // Only unconsumed quotes (an order or payment references consumed ones); the guard blocks UPDATE, not DELETE.
 export async function purgeExpiredQuotes(now = Date.now()) {
+  if (persistence.backend === 'sqlite')
+    return (await run('DELETE FROM quotes WHERE id IN (SELECT id FROM quotes WHERE consumed_at IS NULL AND expires_at < ? LIMIT 500)', now - DAY)).changes;
   return (await run('WITH due AS (SELECT id FROM quotes WHERE consumed_at IS NULL AND expires_at < ? LIMIT 500 FOR UPDATE SKIP LOCKED) DELETE FROM quotes q USING due WHERE q.id = due.id', now - DAY)).changes;
 }
 
@@ -2689,7 +2698,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(quoteId)) fail(400, 'invalid_quote');
     if (!(await quotesAvailable(persistence))) fail(409, 'quotes_unavailable');
     // Lock quote for consumption; re-evaluate prohibition with current evidence before committing.
-    const quoted = (await one('SELECT * FROM quotes WHERE id=?::uuid FOR UPDATE', quoteId)) ?? fail(404, 'quote_not_found');
+    const quoted = (await fetchQuoteForUpdate(persistence, quoteId)) ?? fail(404, 'quote_not_found');
     if (Number(quoted.customer_id) !== user.id) fail(404, 'quote_not_found');
     const pickupCity = quoted.pickup_city, dropoffCity = quoted.dropoff_city;
     if (!isServiceCity(pickupCity) || !isServiceCity(dropoffCity)) fail(400, 'invalid_city');
@@ -2806,7 +2815,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
     recipient_name, recipient_phone, quote_id, priority, cash_payer)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::uuid, ?, ?)`,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${persistence.backend === 'postgres' ? '?::uuid' : '?'}, ?, ?)`,
     user.id, service, Number(quoted.shared), quoted.pickup_city, quoted.dropoff_city,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     effPickupNote, effDropoffNote, contact,
@@ -2830,7 +2839,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
       if (committedScope) await saveDeclaredScope(persistence, fail, id, service, committedScope);
     }
     // Mark quote consumed atomically within the same order transaction.
-    (await run('UPDATE quotes SET consumed_at=?, consumed_order_id=? WHERE id=?::uuid', nowTs, id, quoteId));
+    await consumeQuote(persistence, quoteId, id);
     if (scheduledFor == null) { (await run('UPDATE orders SET job_alerted_at = ? WHERE id = ?', nowTs, id)); (await dispatchOrBroadcast(service, id, user.id)); }
     return (await getOrder(id, user));
   }
@@ -2927,7 +2936,7 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     if (input.quoteId == null) return;
     if (input.quotedPrice != null || input.price != null) fail(400, 'quote_price_conflict');
     if (typeof input.quoteId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.quoteId)) fail(400, 'invalid_quote');
-    if (persistence.backend !== 'postgres' || !(await quotesAvailable(persistence))) fail(409, 'quotes_unavailable');
+    if (!(await quotesAvailable(persistence))) fail(409, 'quotes_unavailable');
   };
   // Routing yields to logout and administrator changes. Recheck authority before any booking write.
   const authorize = async (lock = false) => {
@@ -5771,7 +5780,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       }, { commandId: randomUUID() });
     }
     if (url.searchParams.get('journeyProtocol') === '1' && url.pathname === '/api/price' && payload && typeof payload === 'object' && 'quoteId' in payload) {
-      const record = await one('SELECT * FROM quotes WHERE id=?::uuid', (payload as Row).quoteId);
+      const record = await fetchQuote(persistence, String((payload as Row).quoteId));
       if (record) payload = { ...payload, eta: etaProjection(null, Number(record.created_at), Number(record.expires_at), Date.now(), 'quote_band', [Number(record.eta_min_seconds), Number(record.eta_max_seconds)]) };
     }
     });
@@ -5996,8 +6005,8 @@ if (import.meta.main) {
     setInterval(async () => { try { (await shopSweep()); } catch (error) { logServerError('maintenance_failed', error); } }, 60_000).unref(); // shop accept, consent, dispatch and licence timers
     setInterval(async () => { try { (await remindOfficeJobs()); } catch (error) { logServerError('maintenance_failed', error); } }, 60 * 60_000).unref(); // SHIP-19 daily office reminders
     setInterval(async () => { try { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); } catch (error) { logServerError('maintenance_failed', error); } }, 60_000).unref(); // T21 stale searching demand leaves the board, at most 50 a minute
-    // A quote an in-flight booking held when its customer was deleted is scrubbed once the lock is gone (PostgreSQL quotes only).
-    if (persistence.backend === 'postgres') setInterval(async () => {
+    // A quote an in-flight booking held when its customer was deleted is scrubbed once the lock is gone.
+    if (persistence.backend === 'postgres' || persistence.backend === 'sqlite') setInterval(async () => {
       if (draining) return;
       try { if (await quotesAvailable(persistence)) { await scrubDeletedQuotes(); await purgeExpiredQuotes(); } } catch (error) { logServerError('maintenance_failed', error); }
     }, 60_000).unref();
