@@ -11,7 +11,7 @@
   3. Cloud sandbox cleanup: the disk is at 98% (about 4.7 GB of unused images and 2.1 GB of unused volumes; another session's container is running). Gate runs still pass.
   4. Tickets 08, 12 and 13 (above).
 - **Routing note:** when Codex Hub's sign-in failed (503), T3 silently re-ran two child tasks on the personal `codex` instance. Their output was not used as a review. After every Codex Hub run, check that the task status shows `codex_hub`.
-- **Next:** Phase 1 of `.scratch/rea-gaps/plan.md` (tickets 01a, 01b, 02a, 02b, 08a), then the 1.1.16 APK and A53 update acceptance once code signing is decided.
+- **Next:** Phase 1 of `.scratch/rea-gaps/plan.md` (tickets 01a, 01b, 02a, 02b, 08a, 08b), then the 1.1.16 APK and A53 update acceptance once code signing is decided.
 
 **11 December, 08:40 UTC · Master `03cc76c4` (PRs #235–#250 merged); live stays `5b81664c` / APK vc70.**
 - **Live:** release `20261206143801` = master `5b81664c` with APK 1.1.14 vc70 (unchanged; nothing below is deployed).

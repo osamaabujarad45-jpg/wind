@@ -15,7 +15,7 @@ P2 and P3 specs, and Uber's G-U-09 is the same P2 spec.
 Phase 1 (server first, no native change)
   01a push kind and wording ──► 01b RIDE-12 send once before pickup (schema)
   02a TRK-11 lost-item case, tag and inbox ──► 02b lost item on the receipt (app)
-  08a token channel set (schema; ready before 1.1.17 registers)
+  08a channel-set column (schema) ──► 08b store it, name the channel only for new phones (server)
 Checkpoint A: both typechecks, lint, design-check, cloud gate, A53 walk (scheduled ride + finished order)
 
 Phase 2 (existing screens)
@@ -24,7 +24,7 @@ Phase 2 (existing screens)
 Checkpoint B: same gates; design review (Codex Hub gpt-6.2-astra) of 02b and 09
 
 Phase 3 (one native version, 1.1.17, after a 1.1.16 build from P5 is on the A53)
-  07 share a pin into Wind ──► 08b notification channels (same native version; needs 08a)
+  07 share a pin into Wind ──► 08c notification channels (same native version; needs 08b)
 Checkpoint C: new APK on the A53; native-runtime record updated; OTA reaches 1.1.17 only
 
 Waiting on the owner: 03 recent recipients (privacy), 04a/04b piece count (money). 05 is withdrawn (false gap).
@@ -41,14 +41,14 @@ Phase 3 is last because a native change costs an EAS build and needs P5's runtim
 | 02a | thread tag (no schema); ownership and finished-order checks | two routes, neither the writer |
 | 09 | a new write route | two: design (Astra) + persistence (another route) |
 | 06 | device storage | two routes, neither the writer |
-| 01a, 07, 08b | none | one route, not the writer |
+| 01a, 07, 08b, 08c | none | one route, not the writer |
 | 02b, 04b | none | one: design review by Astra |
 | 03, 04a | schema, once decided | the owner's decision first, then two routes |
 
 ## Routing
 
 - Implementation: Codex Hub `gpt-6.2-sol` for the schema and server tickets (01b, 02a, 08a), SubQ for the bounded
-  slices (01a, 06, 07, 08b), Codex Hub `gpt-6.2-astra` for the UI tickets (02b, 09, later 04b). Kimi is Astra's fallback.
+  slices (01a, 06, 07, 08b, 08c), Codex Hub `gpt-6.2-astra` for the UI tickets (02b, 09, later 04b). Kimi is Astra's fallback.
 - Reviews: never the writer's route; two routes where the table above says so.
 - After every Codex Hub run, check `providerInstanceId` is `codex_hub`: T3 can rerun a failed child on the personal
   instance (11 Dec), and that output does not count.
@@ -59,7 +59,7 @@ Phase 3 is last because a native change costs an EAS build and needs P5's runtim
 |---|---|---|
 | A new push in 01 annoys riders | Med | One notice per order, stored timestamp, never repeated |
 | 02a exposes the captain's number | High | Support mediates; no phone in any payload; finished orders only |
-| 08b breaks pushes on old builds | High | Per-event channel only for tokens that registered `channels: 1` (08a); others keep `default` |
+| 08c breaks pushes on old builds | High | Per-event channel only for tokens that registered `channels: 1` (08b); others keep `default` |
 | 07/08 native version breaks OTA | Med | P5 guard refuses a native change under the same version; A53 walk before rollout |
 | Design budget rises | Low | Each ticket is capped at one or two string pairs; design-check in CI |
 
