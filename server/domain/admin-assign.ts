@@ -111,7 +111,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
         const carrying = await deps.activeLoad(driverId);
         const now = Math.max(Date.now(), Number(order.assigned_at ?? 0) + 1);
         if (order.service === 'parcel' || order.service === 'freight') await deps.assignedFrom(orderId, driverId, user.id);
-        const changed = (await run(`UPDATE orders SET driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ?
+        const changed = (await run(`UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
           WHERE id = ? AND status = ? AND COALESCE(driver_id, 0) = ? AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
         driverId, deps.commissionOn(Number(order.price), rate), now, now, orderId, order.status, order.driver_id ?? 0, orderId, driverId)).changes;
         if (!changed) fail(409, 'order_changed');
