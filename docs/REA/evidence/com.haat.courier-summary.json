@@ -1,0 +1,485 @@
+{
+  "package": "com.haat.courier",
+  "label": "HAAT courier",
+  "domain": "haat",
+  "generated_at": "2026-12-11T06:52:36.097Z",
+  "artifact_sha256": "8e7e735110594b0b935daa446439499c3cbf118d34dc0bcb8d28d65332eb5895",
+  "facts": {
+    "package_name": "com.haat.courier",
+    "version_name": "1.2.0",
+    "version_code": "9",
+    "min_sdk": "24",
+    "target_sdk": "36",
+    "permissions": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.ACCESS_WIFI_STATE",
+      "android.permission.ACCESS_FINE_LOCATION",
+      "android.permission.FOREGROUND_SERVICE_LOCATION",
+      "android.permission.ACCESS_COARSE_LOCATION",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.ACCESS_BACKGROUND_LOCATION",
+      "android.permission.CALL_PHONE",
+      "android.permission.READ_PRIVILEGED_PHONE_STATE",
+      "android.permission.CAMERA",
+      "android.permission.READ_CONTACTS",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
+      "android.permission.VIBRATE",
+      "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+      "android.permission.POST_NOTIFICATIONS",
+      "com.google.android.gms.permission.AD_ID",
+      "android.permission.RECORD_AUDIO",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WAKE_LOCK",
+      "com.google.android.c2dm.permission.RECEIVE",
+      "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+      "android.permission.ACCESS_ADSERVICES_ATTRIBUTION",
+      "android.permission.ACCESS_ADSERVICES_AD_ID",
+      "com.haat.courier.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+      "com.android.vending.CHECK_LICENSE"
+    ],
+    "class_count": 14238,
+    "resource_count": 1604,
+    "engine": {
+      "name": "jadx-headless-mcp",
+      "version": "0.8.0",
+      "artifact_sha256": "4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372",
+      "source_revision": "2b2a560e8035169f75e3c4f1695e773f9c0eebd0",
+      "worker_count": 1,
+      "heap_limit_mib": 8192
+    },
+    "manifest_status": "complete",
+    "signature_verification": "not_performed",
+    "components": {
+      "by_kind": {
+        "activity": 36,
+        "activity-alias": 0,
+        "service": 16,
+        "receiver": 12,
+        "provider": 6
+      },
+      "exported_declarations": {
+        "true": 6,
+        "false": 51,
+        "unknown": 13
+      },
+      "exported_defaults": {
+        "true": 14,
+        "false": 56,
+        "unknown": 0
+      },
+      "matching_components": 70,
+      "status": "complete"
+    }
+  },
+  "component_inventory_coverage": "complete",
+  "exported_components": [
+    {
+      "kind": "activity",
+      "name": "com.haat.haatdriver.ui.activities.splash.SplashScreenActivity",
+      "permission": null
+    },
+    {
+      "kind": "service",
+      "name": "info.mqtt.android.service.MqttService",
+      "permission": null
+    },
+    {
+      "kind": "receiver",
+      "name": "com.google.firebase.iid.FirebaseInstanceIdReceiver",
+      "permission": "com.google.android.c2dm.permission.SEND"
+    },
+    {
+      "kind": "service",
+      "name": "androidx.work.impl.background.systemjob.SystemJobService",
+      "permission": "android.permission.BIND_JOB_SERVICE"
+    },
+    {
+      "kind": "receiver",
+      "name": "androidx.work.impl.diagnostics.DiagnosticsReceiver",
+      "permission": "android.permission.DUMP"
+    },
+    {
+      "kind": "receiver",
+      "name": "androidx.profileinstaller.ProfileInstallReceiver",
+      "permission": "android.permission.DUMP"
+    }
+  ],
+  "probes": {
+    "Map": {
+      "coverage": "complete",
+      "match_count": 53,
+      "matches": [
+        "com.google.android.gms.common.api.internal.ApiExceptionMapper",
+        "com.google.android.gms.common.api.internal.StatusExceptionMapper",
+        "com.google.android.gms.common.util.MapUtils",
+        "com.google.android.gms.maps.GoogleMap",
+        "com.google.android.gms.maps.GoogleMapOptions",
+        "com.google.android.gms.maps.MapFragment",
+        "com.google.android.gms.maps.MapView",
+        "com.google.android.gms.maps.MapsApiSettings",
+        "com.google.android.gms.maps.MapsInitializer",
+        "com.google.android.gms.maps.OnMapReadyCallback",
+        "com.google.android.gms.maps.OnMapsSdkInitializedCallback",
+        "com.google.android.gms.maps.SupportMapFragment",
+        "com.google.android.gms.maps.internal.IGoogleMapDelegate",
+        "com.google.android.gms.maps.internal.IMapFragmentDelegate",
+        "com.google.android.gms.maps.internal.IMapViewDelegate",
+        "com.google.android.gms.maps.internal.MapLifecycleDelegate",
+        "com.google.android.gms.maps.model.MapCapabilities",
+        "com.google.android.gms.maps.model.MapColorScheme",
+        "com.google.android.gms.maps.model.MapStyleOptions",
+        "com.google.firebase.FirebaseExceptionMapper",
+        "com.google.firebase.crashlytics.internal.metadata.KeysMap",
+        "com.google.firebase.crashlytics.internal.model.AutoValue_CrashlyticsReport_ApplicationExitInfo_BuildIdMappingForArch",
+        "com.google.gson.internal.LinkedTreeMap",
+        "com.google.gson.internal.bind.MapTypeAdapterFactory",
+        "com.haat.event.mappers.CancelledOrderEventsMapper"
+      ]
+    },
+    "Location": {
+      "coverage": "complete",
+      "match_count": 26,
+      "matches": [
+        "com.google.android.gms.location.CurrentLocationRequest",
+        "com.google.android.gms.location.FusedLocationProviderApi",
+        "com.google.android.gms.location.FusedLocationProviderClient",
+        "com.google.android.gms.location.LastLocationRequest",
+        "com.google.android.gms.location.LocationAvailability",
+        "com.google.android.gms.location.LocationCallback",
+        "com.google.android.gms.location.LocationListener",
+        "com.google.android.gms.location.LocationRequest",
+        "com.google.android.gms.location.LocationResult",
+        "com.google.android.gms.location.LocationServices",
+        "com.google.android.gms.location.LocationSettingsRequest",
+        "com.google.android.gms.location.LocationSettingsResponse",
+        "com.google.android.gms.location.LocationSettingsResult",
+        "com.google.android.gms.location.LocationSettingsStates",
+        "com.google.android.gms.location.LocationSettingsStatusCodes",
+        "com.google.android.gms.location.LocationStatusCodes",
+        "com.google.android.gms.maps.LocationSource",
+        "com.google.android.gms.maps.internal.ILocationSourceDelegate",
+        "com.google.android.gms.maps.model.StreetViewPanoramaLocation",
+        "com.haat.event.mappers.LocationEventsMapper",
+        "com.haat.haatdriver.fcm.payloads.OrderLocationChangedPayload",
+        "com.haat.haatdriver.haats.location.service.CourierLocationService",
+        "io.intercom.android.sdk.lightcompressor.config.SaveLocation",
+        "io.intercom.android.sdk.models.AutoValue_Location",
+        "io.intercom.android.sdk.models.Location"
+      ]
+    },
+    "Order": {
+      "coverage": "complete",
+      "match_count": 41,
+      "matches": [
+        "com.haat.event.mappers.CancelledOrderEventsMapper",
+        "com.haat.event.mappers.DoneOrderEventsMapper",
+        "com.haat.haatdriver.fcm.payloads.AssignedOrderFromAnotherPayload",
+        "com.haat.haatdriver.fcm.payloads.CancelledOrderPayload",
+        "com.haat.haatdriver.fcm.payloads.MergeTwoOrdersCourierPayload",
+        "com.haat.haatdriver.fcm.payloads.NewOrderPayload",
+        "com.haat.haatdriver.fcm.payloads.OrderAcceptReminderPayload",
+        "com.haat.haatdriver.fcm.payloads.OrderAutoRejectPayload",
+        "com.haat.haatdriver.fcm.payloads.OrderLocationChangedPayload",
+        "com.haat.haatdriver.fcm.payloads.OrderReadyPayload",
+        "com.haat.haatdriver.fcm.payloads.OrderShiftEjectPayload",
+        "com.haat.haatdriver.model.common.OrderId",
+        "com.haat.haatdriver.model.common.OrderId$$serializer",
+        "com.haat.haatdriver.model.common.OrderItem",
+        "com.haat.haatdriver.model.common.OrderItem$$serializer",
+        "com.haat.haatdriver.model.common.OrderItem$RefundInfo$$serializer",
+        "com.haat.haatdriver.model.common.RejectOrderResponse",
+        "com.haat.haatdriver.model.common.SplitOrderInfo",
+        "com.haat.haatdriver.model.common.SplitOrderInfo$$serializer",
+        "com.haat.haatdriver.model.orderdetails.BaseOrderItemWithImageModel",
+        "com.haat.haatdriver.model.orderdetails.dto.OrderDetailsResponseDto",
+        "com.haat.haatdriver.model.orderdetails.model.BaseOrderItemModel",
+        "com.haat.haatdriver.model.orderdetails.model.OrderDetailsResponse",
+        "com.haat.haatdriver.model.orderdetails.model.deal.DealOrderItem",
+        "com.haat.haatdriver.model.orderdetails.model.general.OrderMealContents"
+      ]
+    },
+    "Payment": {
+      "coverage": "complete",
+      "match_count": 1,
+      "matches": [
+        "com.haat.haatdriver.model.common.PaymentMethod"
+      ]
+    },
+    "Wallet": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Chat": {
+      "coverage": "complete",
+      "match_count": 7,
+      "matches": [
+        "io.intercom.android.sdk.databinding.IntercomPreviewChatFullOverlayBinding",
+        "io.intercom.android.sdk.databinding.IntercomPreviewChatSnippetOverlayBinding",
+        "io.intercom.android.sdk.m5.notification.ChatFullNotificationKt",
+        "io.intercom.android.sdk.m5.notification.ComposableSingletons$ChatFullNotificationKt",
+        "io.intercom.android.sdk.overlay.ChatFull",
+        "io.intercom.android.sdk.overlay.ChatNotification",
+        "io.intercom.android.sdk.overlay.ChatSnippet"
+      ]
+    },
+    "Message": {
+      "coverage": "complete",
+      "match_count": 99,
+      "matches": [
+        "androidx.datastore.preferences.protobuf.UninitializedMessageException",
+        "com.google.android.gms.cloudmessaging.CloudMessage",
+        "com.google.firebase.messaging.RemoteMessage",
+        "com.google.firebase.messaging.RemoteMessageCreator",
+        "com.haat.haatdriver.fcm.payloads.IntercomMessagePayload",
+        "com.haat.haatdriver.model.common.MessageResponse",
+        "info.mqtt.android.service.room.MqMessageDatabase",
+        "info.mqtt.android.service.room.MqMessageDatabase_Impl",
+        "io.ably.lib.rest.MessageEditsMixin",
+        "io.ably.lib.types.BaseMessage",
+        "io.ably.lib.types.Message",
+        "io.ably.lib.types.MessageAction",
+        "io.ably.lib.types.MessageAnnotations",
+        "io.ably.lib.types.MessageDecodeException",
+        "io.ably.lib.types.MessageExtras",
+        "io.ably.lib.types.MessageOperation",
+        "io.ably.lib.types.MessageSerializer",
+        "io.ably.lib.types.MessageVersion",
+        "io.ably.lib.types.PresenceMessage",
+        "io.ably.lib.types.ProtocolMessage",
+        "io.intercom.android.sdk.m5.conversation.data.AblyMessage",
+        "io.intercom.android.sdk.m5.conversation.states.PendingMessage",
+        "io.intercom.android.sdk.m5.conversation.ui.components.ComposableSingletons$LazyMessageListKt",
+        "io.intercom.android.sdk.m5.conversation.ui.components.ComposableSingletons$LazyMessageListKt$lambda2$1",
+        "io.intercom.android.sdk.m5.conversation.ui.components.ComposableSingletons$MessageListKt"
+      ]
+    },
+    "Rating": {
+      "coverage": "complete",
+      "match_count": 12,
+      "matches": [
+        "android.support.v4.media.RatingCompat",
+        "io.intercom.android.sdk.blocks.ConversationRatingCard",
+        "io.intercom.android.sdk.blocks.lib.interfaces.ConversationRatingBlock",
+        "io.intercom.android.sdk.blocks.lib.models.ConversationRating",
+        "io.intercom.android.sdk.blocks.lib.models.ConversationRatingOption",
+        "io.intercom.android.sdk.databinding.IntercomConversationRatingBlockBinding",
+        "io.intercom.android.sdk.survey.block.ConversationRatingBlockKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.ComposableSingletons$NumericRatingQuestionKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.EmojiRatingKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.NumericRatingCellKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.NumericRatingQuestionKt",
+        "io.intercom.android.sdk.survey.ui.questiontype.numericscale.StarRatingKt"
+      ]
+    },
+    "Track": {
+      "coverage": "complete",
+      "match_count": 14,
+      "matches": [
+        "android.media.AudioTrack$StreamEventCallback",
+        "androidx.media3.exoplayer.audio.DefaultAudioSink$InvalidAudioTrackTimestampException",
+        "androidx.media3.ui.TrackSelectionView",
+        "androidx.work.impl.workers.ConstraintTrackingWorker",
+        "com.google.android.gms.common.stats.ConnectionTracker",
+        "com.google.android.gms.common.stats.WakeLockTracker",
+        "io.intercom.android.sdk.LifecycleTracker",
+        "io.intercom.android.sdk.m5.conversation.usecase.TrackLastReceivedPartsUseCase",
+        "io.intercom.android.sdk.m5.data.UnreadCountTracker",
+        "io.intercom.android.sdk.m5.data.UnreadCountTracker$addListener$job$1",
+        "io.intercom.android.sdk.metrics.MetricTracker",
+        "io.intercom.android.sdk.metrics.UnreadConversationsTracker",
+        "io.intercom.android.sdk.metrics.ops.OpsMetricTracker",
+        "io.intercom.android.sdk.utilities.TrackingLinkMovementMethod"
+      ]
+    },
+    "Delivery": {
+      "coverage": "complete",
+      "match_count": 4,
+      "matches": [
+        "com.google.firebase.crashlytics.internal.common.DeliveryMechanism",
+        "io.intercom.android.sdk.models.DeliveryOption",
+        "org.eclipse.paho.client.mqttv3.IMqttDeliveryToken",
+        "org.eclipse.paho.client.mqttv3.MqttDeliveryToken"
+      ]
+    },
+    "Driver": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Trip": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Route": {
+      "coverage": "complete",
+      "match_count": 4,
+      "matches": [
+        "com.haat.haatdriver.model.task.TaskRoute",
+        "com.haat.haatdriver.model.task.TaskRoute$Route$$serializer",
+        "io.intercom.android.sdk.m5.navigation.IntercomRouterKt",
+        "io.intercom.android.sdk.m5.push.ConversationDeepLinkRouterKt"
+      ]
+    },
+    "Notification": {
+      "coverage": "complete",
+      "match_count": 35,
+      "matches": [
+        "com.google.firebase.messaging.CommonNotificationBuilder",
+        "com.google.firebase.messaging.DisplayNotification",
+        "com.google.firebase.messaging.NotificationParams",
+        "com.google.firebase.messaging.ProxyNotificationInitializer",
+        "com.google.firebase.messaging.ProxyNotificationPreferences",
+        "com.haat.haatdriver.fcm.payloads.CourierNotificationPayload",
+        "com.haat.haatdriver.fcm.payloads.DefaultNotificationPayload",
+        "com.haat.haatdriver.fcm.payloads.ImageNotificationPayload",
+        "com.haat.notification.annotations.NotificationIdentifier",
+        "com.haat.notification.annotations.NotificationPayloadConfig",
+        "com.haat.notification.annotations.NotificationPayloadDefault",
+        "com.haat.notification.annotations.NotificationPayloadType",
+        "com.haat.notification.handler.NotificationHandlerActivity",
+        "com.haat.notification.parser.NotificationPayloadEntry",
+        "com.haat.notification.parser.NotificationPayloadFactory",
+        "com.haat.notification.parser.NotificationPayloadParser",
+        "io.intercom.android.sdk.NotificationStatuses",
+        "io.intercom.android.sdk.databinding.IntercomNotificationPillBinding",
+        "io.intercom.android.sdk.databinding.IntercomPreviewNotificationBinding",
+        "io.intercom.android.sdk.m5.conversation.states.PushNotificationsBannerState",
+        "io.intercom.android.sdk.m5.conversation.ui.components.ComposableSingletons$PushNotificationsBannerKt",
+        "io.intercom.android.sdk.m5.conversation.ui.components.ComposableSingletons$PushNotificationsBannerKt$lambda2$1",
+        "io.intercom.android.sdk.m5.conversation.ui.components.PushNotificationsBannerKt",
+        "io.intercom.android.sdk.m5.conversation.ui.components.PushNotificationsBannerKt$PushNotificationsBanner$1$1",
+        "io.intercom.android.sdk.m5.conversation.usecase.PushNotificationsBannerUseCase"
+      ]
+    },
+    "Parcel": {
+      "coverage": "complete",
+      "match_count": 23,
+      "matches": [
+        "android.support.v4.app.RemoteActionCompatParcelizer",
+        "android.support.v4.graphics.drawable.IconCompatParcelizer",
+        "android.support.v4.media.session.ParcelableVolumeInfo",
+        "androidx.core.app.RemoteActionCompatParcelizer",
+        "androidx.core.graphics.drawable.IconCompatParcelizer",
+        "androidx.media.AudioAttributesCompatParcelizer",
+        "androidx.media.AudioAttributesImplApi21Parcelizer",
+        "androidx.media.AudioAttributesImplBaseParcelizer",
+        "androidx.versionedparcelable.CustomVersionedParcelable",
+        "androidx.versionedparcelable.ParcelImpl",
+        "androidx.versionedparcelable.VersionedParcel$ParcelException",
+        "com.bumptech.glide.load.data.ParcelFileDescriptorRewinder$InternalRewinder",
+        "com.google.android.gms.auth.api.signin.internal.GoogleSignInOptionsExtensionParcelable",
+        "com.google.android.gms.common.data.DataBufferSafeParcelable",
+        "com.google.android.gms.common.internal.DowngradeableSafeParcel",
+        "com.google.android.gms.common.internal.ReflectedParcelable",
+        "com.google.android.gms.common.internal.safeparcel.AbstractSafeParcelable",
+        "com.google.android.gms.common.internal.safeparcel.SafeParcelReader",
+        "com.google.android.gms.common.internal.safeparcel.SafeParcelWriter",
+        "com.google.android.gms.common.internal.safeparcel.SafeParcelable",
+        "com.google.android.gms.common.internal.safeparcel.SafeParcelableSerializer",
+        "com.google.android.gms.common.server.response.FastSafeParcelableJsonResponse",
+        "com.google.android.gms.common.server.response.SafeParcelResponse"
+      ]
+    },
+    "Package": {
+      "coverage": "complete",
+      "match_count": 5,
+      "matches": [
+        "com.google.android.gms.common.PackageSignatureVerifier",
+        "com.google.android.gms.common.PackageVerificationResult",
+        "com.google.android.gms.common.wrappers.PackageManagerWrapper",
+        "com.google.android.gms.stats.CodePackage",
+        "com.google.firebase.crashlytics.internal.common.InstallerPackageNameProvider"
+      ]
+    },
+    "Invoice": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Menu": {
+      "coverage": "complete",
+      "match_count": 10,
+      "matches": [
+        "androidx.appcompat.view.menu.ActionMenuItemView",
+        "androidx.appcompat.view.menu.ExpandedMenuView",
+        "androidx.appcompat.view.menu.ListMenuItemView",
+        "androidx.appcompat.widget.ActionMenuView",
+        "com.google.android.material.internal.NavigationMenuItemView",
+        "com.google.android.material.internal.NavigationMenuView",
+        "com.haat.event.mappers.SideMenuEventsMapper",
+        "io.intercom.android.sdk.m5.conversation.states.HeaderMenuItem",
+        "io.intercom.android.sdk.m5.conversation.ui.components.ComposableSingletons$HeaderMenuItemRowKt",
+        "io.intercom.android.sdk.m5.conversation.ui.components.HeaderMenuItemRowKt"
+      ]
+    },
+    "Restaurant": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Cart": {
+      "coverage": "complete",
+      "match_count": 0,
+      "matches": []
+    },
+    "Courier": {
+      "coverage": "complete",
+      "match_count": 21,
+      "matches": [
+        "com.haat.haatdriver.CourierApp",
+        "com.haat.haatdriver.fcm.CourierMessagingService",
+        "com.haat.haatdriver.fcm.payloads.CourierLogoutPayload",
+        "com.haat.haatdriver.fcm.payloads.CourierNotificationPayload",
+        "com.haat.haatdriver.fcm.payloads.CourierRefundApprovedPayload",
+        "com.haat.haatdriver.fcm.payloads.CourierRefundDeniedPayload",
+        "com.haat.haatdriver.fcm.payloads.CourierStatusOffPayload",
+        "com.haat.haatdriver.fcm.payloads.CourierStatusOnPayload",
+        "com.haat.haatdriver.fcm.payloads.MergeTwoOrdersCourierPayload",
+        "com.haat.haatdriver.fcm.payloads.RefreshCourierTasksPayload",
+        "com.haat.haatdriver.fcm.payloads.ShiftEjectCourierPayload",
+        "com.haat.haatdriver.haats.location.service.CourierLocationService",
+        "com.haat.haatdriver.model.CourierProfile",
+        "com.haat.haatdriver.model.common.CourierStatusResponse",
+        "com.haat.haatdriver.model.common.CourierStatusResponse$$serializer",
+        "com.haat.haatdriver.model.settings.CourierAppSettings",
+        "com.haat.haatdriver.model.settings.CourierAppSettings$AppUpdateSettings$$serializer",
+        "com.haat.haatdriver.model.settings.CourierAppSettings$AppUpdateSettings$UpdateSettings$$serializer",
+        "com.haat.haatdriver.model.settings.CourierAppSettings$Currency$$serializer",
+        "com.haat.haatdriver.model.settings.CourierAppSettings$PasswordExpiration$$serializer",
+        "com.haat.haatdriver.model.settings.CourierAppSettings$PlatformConditions$$serializer"
+      ]
+    }
+  },
+  "signature": {
+    "status": "ok",
+    "detail": {
+      "present": false,
+      "has_manifest": false,
+      "signature_files": [],
+      "block_files": [],
+      "signers": []
+    }
+  },
+  "limitations": [
+    "Static decompiler observations do not establish runtime behavior; the APK is never executed.",
+    "Method signatures use provider display types; DEX prototypes come from frozen JADX metadata. Display names may be aliases, and overload indices are local to this engine and artifact.",
+    "Class inventories use parsed metadata before code generation, including synthetic members that may be omitted from decompiled source. Source positions remain unknown.",
+    "Incoming reference totals count JADX using nodes. Direct invoke entries within a using method report raw DEX code-unit offsets and method indexes, but coverage is limited to those nodes and directly matched invokes; it does not establish every possible dynamic or reflective call site.",
+    "Manifest summaries are parsed once by REA's bridge from the exact root AndroidManifest.xml resource, using namespace-aware XML attributes; decoded XML is retained. These summaries do not verify APK signatures, split APKs or Android runtime capture."
+  ],
+  "unknowns": [
+    "APK signatures were not verified; package declarations do not establish authenticity or runtime behavior.",
+    "Static analysis only: server-side pricing, dispatch and billing behaviour are not observable from the client APK.",
+    "Split APK contents (config/native splits) are inventoried on disk but jadx coverage here is the base APK unless noted."
+  ],
+  "pulled_splits": [
+    "base.apk",
+    "split_config.arm64_v8a.apk",
+    "split_config.xxhdpi.apk"
+  ],
+  "component_rows_seen": 70
+}

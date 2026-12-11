@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { isOpen, type Service } from '../../model';
+import { city, isOpen, orderCode, type Service } from '../../model';
 import { bookingService, personalServices, type PersonalService } from '../../personal-services';
 import { MoreOrders, OrderRow, useOrders } from '../../parts';
 import { useSession } from '../../session';
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
-import { Button, Choices, ErrorText, FilterChips, Header, Loading, Screen, Txt, useCopy } from '../../ui';
+import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Screen, Txt, useCopy } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
@@ -20,13 +20,22 @@ export default function Orders() {
   const { data, error, reload, more } = useOrders('/orders', 10_000);
   const [period, setPeriod] = useState<'current' | 'past'>('current');
   const [selectedService, setService] = useState<PersonalService | 'all'>('all');
+  const [query, setQuery] = useState(''); // Shiply-pattern parcel search: recipient, phone, city or code
   const labels = { ride: c.personalRide, send: c.personalSend, shop: c.personalShop };
   const periodOrders = data?.filter(order => isOpen(order) === (period === 'current'));
   const enabled = me?.capabilities?.enabledServices ?? ['parcel'];
   const existingLines = new Set(periodOrders?.map(order => orderLine(order.service)));
   const lines = personalServices.filter(line => bookingService(line, enabled) || existingLines.has(line));
   const service = selectedService !== 'all' && lines.includes(selectedService) ? selectedService : 'all';
-  const visible = service === 'all' ? periodOrders : periodOrders?.filter(order => orderLine(order.service) === service);
+  const byService = service === 'all' ? periodOrders : periodOrders?.filter(order => orderLine(order.service) === service);
+  const needle = query.trim().toLowerCase();
+  const visible = !needle ? byService : byService?.filter(order => [order.recipientName, order.recipientPhone, orderCode(order.id), String(order.id),
+    city(order.pickupCity).ar, city(order.pickupCity).en, city(order.dropoffCity).ar, city(order.dropoffCity).en]
+    .filter(Boolean).join(' ').toLowerCase().includes(needle));
+  // Shiply-pattern sender counts over the loaded parcels: moving now, returned so far.
+  const parcels = (data ?? []).filter(order => order.service === 'parcel');
+  const movingCount = parcels.filter(order => order.status === 'in_transit').length; // labelled in_transit below: only actually-on-the-way parcels count
+  const returnedCount = parcels.filter(order => order.status === 'returned').length;
   const empty = visible?.length === 0;
   const footer = empty && period === 'current' && service === 'all' ? <Button title={c.home} onPress={() => router.navigate('/')} /> : undefined;
   return <Screen onRefresh={reload} footer={footer}>
@@ -35,11 +44,13 @@ export default function Orders() {
       value={period} onChange={setPeriod} />
     {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
       value={service} onChange={setService} />}
+    <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} />
+    {(movingCount > 0 || returnedCount > 0) && <Txt variant="caption">{[movingCount > 0 && `${c.in_transit}: ${movingCount}`, returnedCount > 0 && `${c.returned}: ${returnedCount}`].filter(Boolean).join(' · ')}</Txt>}
     <ErrorText>{error && err(error)}</ErrorText>
     {!visible ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <>
       {empty ? <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>
         <Ionicons name="receipt-outline" size={28} color={palette.olive} />
-        <Txt variant="h2" center header>{service !== 'all' ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
+        <Txt variant="h2" center header>{needle || service !== 'all' ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
       </View> : visible.map(order => <View key={order.id} style={{ borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <OrderRow order={order} grounded />
       </View>)}

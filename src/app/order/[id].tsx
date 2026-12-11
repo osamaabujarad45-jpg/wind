@@ -146,6 +146,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [messagesOnly, setMessagesOnly] = useState<{ id: string; on: boolean }>({ id, on: false });
   const [chatOpen, setChatOpen] = useState<{ id: string; open: boolean }>({ id, open: false });
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
+  const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
   const [now, setNow] = useState(Date.now);
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
@@ -567,6 +570,24 @@ function OrderDetail({ me }: { me: Me | null }) {
             <Button title={c.keepTime} variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy} onPress={() => setMoving(null)} />
           </Row>
         </View>)}
+    </View>}
+    {isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning' && <View style={styles.section}>
+      {!!order.returnRequestedAt && <Txt variant="caption">{c.returnRequested}</Txt>}
+      {recipientOpen ? <View style={{ gap: 8, marginTop: order.returnRequestedAt ? 8 : 0 }}>
+        <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} maxLength={60} />
+        <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={setRecipientPhone} keyboardType="phone-pad" placeholder={c.recipientPhoneHint} />
+        <Row gap={8} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <Button title={c.save} size="sm" loading={busy === 'recipient'} disabled={!!busy}
+            onPress={() => act('recipient', `/orders/${order.id}/recipient`, { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }, () => setRecipientOpen(false))} />
+          <Button title={c.cancel} variant="ghost" size="sm" disabled={!!busy} onPress={() => setRecipientOpen(false)} />
+        </Row>
+      </View> : <Row gap={8} style={{ flexWrap: 'wrap', marginTop: order.returnRequestedAt ? 8 : 0 }}>
+        <Button title={c.editRecipient} variant="outline" size="sm" icon="person-outline"
+          onPress={() => { setRecipientName(order.recipientName ?? ''); setRecipientPhone(order.recipientPhone ?? ''); setRecipientOpen(true); }} />
+        {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <Button title={c.returnRequest} variant="outline" size="sm" icon="arrow-back-outline"
+          loading={busy === 'return'} disabled={!!busy}
+          onPress={() => act('return', `/orders/${order.id}/return-request`, {})} />}
+      </Row>}
     </View>}
     {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onChange={setData} />}
     {order.shop && mine && atPickup && !order.safetyHold &&

@@ -809,6 +809,15 @@
       ]
     },
     {
+      "packet": "rea-order-recipient",
+      "source": "server/domain/order-recipient.ts",
+      "registrar": "registerOrderRecipientRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/orders/:id/recipient", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/orders/:id/return-request", "anonymousStatus": 401 }
+      ]
+    },
+    {
       "packet": "WP20-place-withdrawals",
       "source": "server/domain/place-withdrawals.ts",
       "registrar": "registerPlaceWithdrawalRoutes",
