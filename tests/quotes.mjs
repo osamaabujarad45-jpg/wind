@@ -269,6 +269,7 @@ try {
     const snapshot = await snapshotOf(priced.quoteId);
     assert.equal(snapshot.parcelArea.category, c.expected.category, `${c.id}: recorded category`);
     assert.equal(snapshot.parcelArea.datasetVersion, c.expected.datasetVersion, `${c.id}: dataset`);
+    assert.equal(snapshot.parcelArea.classified, c.expected.category, `${c.id}: classifier answer`);
     const booked = await call('/orders', { token: shipper.token, body: { ...body, quoteId: priced.quoteId, requestId: randomUUID() } });
     assert.equal(booked.price, c.expected.fareIls, `${c.id}: booked price`);
     assert.equal((await call(`/orders/${booked.id}`, { token: shipper.token })).price, c.expected.fareIls, `${c.id}: receipt`);
@@ -281,7 +282,7 @@ try {
   const pinless = { ...orderInput, contact: '0599000120' };
   const pins = { pickupPoint: { latitude: 31.9038, longitude: 35.2034 }, dropoffPoint: { latitude: 32.2211, longitude: 35.2544 } };
   const pinlessQuote = await call('/price', { token: shipper.token, body: pinless });
-  assert.equal((await snapshotOf(pinlessQuote.quoteId)).parcelArea.category, 'inter_town');
+  assert.deepEqual((await snapshotOf(pinlessQuote.quoteId)).parcelArea, { category: 'inter_town', classified: 'needs_pin', datasetVersion: 'v1' });
   const pinsAdded = await call('/orders', { token: shipper.token, body: { ...pinless, ...pins, quoteId: pinlessQuote.quoteId, requestId: randomUUID() } });
   assert.equal(pinsAdded.price, pinlessQuote.price);
   await call(`/orders/${pinsAdded.id}/cancel`, { token: shipper.token, body: {} });
@@ -337,7 +338,9 @@ try {
   const readTariff = id => persistence.one('SELECT tariff_snapshot::text AS snapshot, tariff_version AS version FROM quotes WHERE id = ?', id);
   const stored = await readTariff(localQuote.quoteId);
   const snapshot = JSON.parse(stored.snapshot);
-  const { localParcel: localRule, ...oldSettings } = snapshot;
+  // A row from before both rules: no localParcel and no parcelArea, so booking takes the older isLocalParcel comparison.
+  const { localParcel: localRule, parcelArea: recordedArea, ...oldSettings } = snapshot;
+  assert.equal(recordedArea.category, 'same_town');
   assert.deepEqual(localRule, { fareILS: 10, rule: 'both_pins_in_same_declared_served_city', serviceRadiusKm: 20, largeExtraILS: 10 });
   assert.equal(stored.version, localQuote.tariffVersion);
   assert.equal(stored.version, tariffVersionFor(snapshot));

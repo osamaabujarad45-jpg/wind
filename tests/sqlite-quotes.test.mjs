@@ -227,6 +227,7 @@ try {
     assert.equal(priced.price, c.expected.fareIls, `${c.id}: fare`);
     const snapshot = JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', priced.quoteId)).tariff_snapshot);
     assert.equal(snapshot.parcelArea.category, c.expected.category, `${c.id}: recorded category`);
+    assert.equal(snapshot.parcelArea.classified, c.expected.category, `${c.id}: classifier answer`);
     assert.equal(snapshot.parcelArea.datasetVersion, c.expected.datasetVersion, `${c.id}: dataset`);
     const booked = await call('/orders', { token: shipper.token, body: { ...body, quoteId: priced.quoteId, requestId: randomUUID() } });
     assert.equal(booked.price, c.expected.fareIls, `${c.id}: booked price`);
@@ -244,7 +245,8 @@ try {
   const ramallahPin = { latitude: 31.9038, longitude: 35.2034 }, nablusPin = { latitude: 32.2211, longitude: 35.2544 };
   const pinless = { ...input, contact: '0599800020' };
   const pinlessQuote = await call('/price', { token: shipper.token, body: pinless });
-  assert.equal(JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', pinlessQuote.quoteId)).tariff_snapshot).parcelArea.category, 'inter_town');
+  const pinlessArea = JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', pinlessQuote.quoteId)).tariff_snapshot).parcelArea;
+  assert.deepEqual(pinlessArea, { category: 'inter_town', classified: 'needs_pin', datasetVersion: 'v1' }, 'between towns a pinless parcel is priced inter-town');
   const pinsAdded = await call('/orders', { token: shipper.token, body: { ...pinless, pickupPoint: ramallahPin, dropoffPoint: nablusPin, quoteId: pinlessQuote.quoteId, requestId: randomUUID() } });
   assert.equal(pinsAdded.price, pinlessQuote.price);
   await call(`/orders/${pinsAdded.id}/cancel`, { token: shipper.token, body: {} });
@@ -260,6 +262,19 @@ try {
   const twinQuote = await call('/price', { token: shipper.token, body: twin });
   assert.equal(twinQuote.price, 10);
   assert.equal((await call('/orders', { token: shipper.token, body: { ...twin, dropoffPoint: { latitude: 31.9075, longitude: 35.2069 }, quoteId: twinQuote.quoteId, requestId: randomUUID() }, expect: 409 })).error, 'itinerary_changed');
+
+  // A pin inside its declared city's range whose nearest served centre is too far away is classified `unavailable` and
+  // priced inter-town, as before the classifier (19.2 km from Bethlehem, 20.9 km from Hebron).
+  const farPin = { service: 'parcel', pickupCity: 'bethlehem', dropoffCity: 'bethlehem', option: 'small', shared: false,
+    pickupPoint: { latitude: 31.70, longitude: 35.00 }, dropoffPoint: { latitude: 31.7054, longitude: 35.2024 }, pickupNote: 'Far pickup',
+    dropoffNote: 'Far dropoff', contact: '0599800020', detail: 'Box' };
+  const farQuote = await call('/price', { token: shipper.token, body: farPin });
+  assert.equal(farQuote.price, 20);
+  assert.deepEqual(JSON.parse((await persistence.one('SELECT tariff_snapshot FROM quotes WHERE id = ?', farQuote.quoteId)).tariff_snapshot).parcelArea,
+    { category: 'inter_town', classified: 'unavailable', datasetVersion: 'v1' });
+  const farBooked = await call('/orders', { token: shipper.token, body: { ...farPin, quoteId: farQuote.quoteId, requestId: randomUUID() } });
+  assert.equal(farBooked.price, 20);
+  await call(`/orders/${farBooked.id}/cancel`, { token: shipper.token, body: {} });
 
   // A quote issued before the category was recorded still books (old rule, same stops).
   const olderQuote = await call('/price', { token: shipper.token, body: twin });
