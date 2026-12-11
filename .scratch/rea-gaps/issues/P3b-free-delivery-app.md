@@ -10,13 +10,15 @@ Size: M · Gates: design → Codex Hub `gpt-6.2-astra` implements or reviews (Ki
 - [ ] Cart: the cue joins the existing minimum caption (`shopFreeDeliveryShort`, one string pair); once reached, the
       Delivery row uses `MoneyLine` `strikeValue`; the lower-fee note is hidden when delivery is free. No new row,
       no progress bar, no banner.
-- [ ] The cart, total, Place order amount, order screen and receipt show the server's figure.
+- [ ] The cart, total, Place order amount, consent panel (`src/shop-ui.tsx` delivery line and total), order screen and
+      receipt delivery line show the server's figure (`deliveryWaived`); the captain's "collect from customer" figure
+      excludes a waived fee; the lowered-fee card claims no customer saving when delivery is waived.
 - [ ] Kit `MoneyLine`: the accessible label includes the struck amount ("Delivery free, was ₪ 10"), localized; the
       components doc entry and a test for every existing `strikeValue` caller change in the same PR.
 - [ ] Merchant settings: set or clear the threshold inside the admin range. Admin settings: the range.
 - [ ] `node scripts/design-check.mjs` budget does not rise; `npm run screens` refreshed; A53 in Arabic and English.
 
-## Files likely touched (6)
+## Files likely touched (M, about 8)
 
-src/app/shop/cart.tsx, src/shop-pricing-views.tsx, src/wind-kit.tsx (+ its components doc), src/copy.ts,
-the merchant settings screen, the admin settings screen
+src/app/shop/cart.tsx, src/shop-pricing-views.tsx, src/shop-ui.tsx, src/app/receipt/[id].tsx, src/wind-kit.tsx
+(+ its components doc), src/copy.ts, the merchant settings screen, the admin settings screen
