@@ -210,6 +210,29 @@ try {
   assert.equal(promo.status, 'assigned', 'accept takes the matching offer revision');
   assert.equal(promo.price, cheapest);
   assert.equal(promo.discount, cheapest - 1);
+  const accepted = db.prepare('SELECT accepted_offer_revision, updated_at FROM orders WHERE id = ?').get(promo.id);
+  assert.equal(accepted.accepted_offer_revision, samiOffer.revision, 'the accepted offer revision is stored');
+  const replay = await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, {
+    token: customer.token, body: { expectedPrice: cheapest, expectedRevision: samiOffer.revision } });
+  assert.deepEqual({ id: replay.id, driverId: replay.driverId, price: replay.price, status: replay.status },
+    { id: promo.id, driverId: promo.driverId, price: promo.price, status: 'assigned' });
+  assert.equal(db.prepare('SELECT updated_at FROM orders WHERE id = ?').get(promo.id).updated_at, accepted.updated_at,
+    'a replay does not write the order');
+  await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, {
+    token: customer.token, body: { expectedPrice: cheapest, expectedRevision: randomUUID() }, expect: 409 });
+  await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, {
+    token: customer.token, body: { expectedPrice: cheapest }, expect: 409 });
+
+  // A direct captain accept and a customer offer accept still serialize to one winner.
+  const raceOrder = await call('/orders', { token: otherRider.token, body: { ...input, quotedPrice: rec.price, requestId: randomUUID() } });
+  await call(`/jobs/${raceOrder.id}/offer`, { token: rami.token, body: { price: rec.price } });
+  const raceOffer = (await call(`/orders/${raceOrder.id}`, { token: otherRider.token })).offers.find(o => o.driverId === rami.user.id);
+  const [direct, customerAccept] = await Promise.all([
+    fetch(`${base}/jobs/${raceOrder.id}/accept`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rami.token}` }, body: '{}' }),
+    fetch(`${base}/orders/${raceOrder.id}/offers/${rami.user.id}/accept`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${otherRider.token}` },
+      body: JSON.stringify({ expectedPrice: rec.price, expectedRevision: raceOffer.revision }) }),
+  ]);
+  assert.deepEqual([direct.status, customerAccept.status].sort(), [200, 409]);
 
   // ---- the customer rates the driver and the price separately, once each ----
   promo = await advance(sami.token, promo);

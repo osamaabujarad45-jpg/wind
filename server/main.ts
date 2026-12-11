@@ -343,6 +343,11 @@ const offerRevision = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const badOfferRevision = (expected: unknown) => expected !== undefined && expected !== null && (typeof expected !== 'string' || !offerRevision.test(expected));
 /** A revision-bound accept matches only the exact row revision; a missing one on either side never matches (fails closed). */
 const staleOfferRevision = (row: unknown, expected: unknown) => expected !== undefined && (expected === null || row == null || row !== expected);
+/** A lost customer accept response may be replayed only by the same customer against its exact winning offer revision. */
+const isOfferAcceptReplay = (order: Row, driverId: number, expectedPrice: unknown, expectedRevision: unknown) =>
+  typeof expectedRevision === 'string' && order.status === 'assigned' && Number(order.driver_id) === driverId
+  && typeof order.accepted_offer_revision === 'string' && order.accepted_offer_revision === expectedRevision
+  && (expectedPrice === undefined || Number(order.price) === Number(expectedPrice));
 const inList = (statuses: string[]) => statuses.map(s => `'${s}'`).join(',');
 const activeSql = inList(activeStatuses), finishedSql = inList(finishedStatuses);
 /** What a driver is carrying right now (SPEC-parcel-standard.md: many parcels, or one ride / freight load). */
@@ -3715,8 +3720,8 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       await guardCashCap(user.id, offeredPrice, offeredRate);
       const changedOffer = (await run(
         offeredLowered !== null
-          ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
-          : `UPDATE orders SET driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
+          ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
+          : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
         ...(offeredLowered !== null ? [offeredPrice] : []),
         user.id, commissionOn(offeredPrice, offeredRate), Date.now(), Date.now(), offered.id, offered.id, user.id,
       )).changes;
@@ -3754,9 +3759,9 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   if (shippingOrder(order)) await recordAssignedFrom(order.id, user.id, user.id, body.position);
   const changed = (await run(
     loweredAgorot !== null
-      ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ?
+      ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
         WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
-      : `UPDATE orders SET driver_id = ?, commission = ?, status = 'assigned', updated_at = ?, assigned_at = ?
+      : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
         WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
     ...(loweredAgorot !== null ? [effectivePrice] : []),
     user.id, commissionOn(effectivePrice, rate), now, now, order.id, order.id, user.id,
@@ -3808,39 +3813,44 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
   if (badOfferRevision(body?.expectedRevision)) fail(400, 'invalid_input');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    const r = (await one(`SELECT * FROM orders WHERE id = ? AND customer_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`,
+      Number(params[0]), user.id));
+    if (r && isOfferAcceptReplay(r, Number(params[1]), body?.expectedPrice, body?.expectedRevision)) {
+      await persistence.exec('COMMIT');
+      return await getOrder(Number(params[0]), user);
+    }
     if (persistence.backend === 'postgres') {
       await one('SELECT id FROM users WHERE id = ? FOR UPDATE', Number(params[1]));
-      await one('SELECT id FROM orders WHERE id = ? FOR UPDATE', Number(params[0]));
     }
     const offerDriver = (await one('SELECT role, status FROM users WHERE id = ?', Number(params[1])));
     if (!offerDriver || offerDriver.role !== 'driver' || offerDriver.status !== 'active') fail(409, 'offer_expired');
-    const r = (await one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', Number(params[0]), user.id)) ?? fail(404, 'not_found');
-    if (r.status !== 'searching') fail(409, 'order_changed');
+    const order = r ?? fail(404, 'not_found');
+    if (order.status !== 'searching') fail(409, 'order_changed');
     const f = (await one(`SELECT f.price, f.revision, u.id, u.vehicle FROM order_offers f JOIN users u ON u.id = f.driver_id WHERE f.order_id = ? AND f.driver_id = ? ${offerOpen}`,
-      r.id, Number(params[1]), Date.now() - OFFER_TTL)) ?? fail(409, 'offer_expired');
+      order.id, Number(params[1]), Date.now() - OFFER_TTL)) ?? fail(409, 'offer_expired');
     if (body?.expectedPrice !== undefined && Number(f.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
     if (staleOfferRevision(f.revision, body?.expectedRevision)) fail(409, 'offer_changed');
-    if (!servesFor(f.vehicle).includes(r.service) || await profileAssignmentRefusal({ id: r.id, service: r.service }, Number(f.id))) fail(409, 'offer_expired');
+    if (!servesFor(f.vehicle).includes(order.service) || await profileAssignmentRefusal({ id: order.id, service: order.service }, Number(f.id))) fail(409, 'offer_expired');
     // Offers outlive a driver's next job while they can still pool (RIDE-13): one that no longer fits the vehicle has lapsed.
     const offerCarrying = await activeLoad(Number(f.id));
-    if (!canTake(offerCarrying, r.service, { shared: !!Number(r.shared ?? 0), option: r.option == null ? null : String(r.option) }, f.vehicle as Vehicle | null)) fail(409, 'offer_expired');
-    await guardRideAssignment(r.id);
-    await guardCashCeiling(Number(f.price), r.id); // lowered since the driver offered, or a goods COD added since
+    if (!canTake(offerCarrying, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle as Vehicle | null)) fail(409, 'offer_expired');
+    await guardRideAssignment(order.id);
+    await guardCashCeiling(Number(f.price), order.id); // lowered since the driver offered, or a goods COD added since
     const rate = await driverRate(f.id);
     await guardCashCap(Number(f.id), Number(f.price), rate, 'offer_expired'); // the driver went over the cash cap since offering
     const now = Date.now();
-    if (shippingOrder(r)) await recordAssignedFrom(r.id, Number(f.id), user.id);
+    if (shippingOrder(order)) await recordAssignedFrom(order.id, Number(f.id), user.id);
     // A promo or credit never discounts more than the fare minus ₪1; restoring on a higher offer brings back full promo room.
-    const nextDiscount = r.discount == null ? null : await restoredDiscount(r.id, Number(f.price), Number(r.discount));
+    const nextDiscount = order.discount == null ? null : await restoredDiscount(order.id, Number(f.price), Number(order.discount));
     const cappedDiscount = nextDiscount == null ? null : Math.min(nextDiscount, Math.max(0, Number(f.price) - 1));
     (await run(`UPDATE orders SET driver_id = ?, price = ?, discount = ?,
-      commission = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), now, now, r.id));
-    await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, r.id); // T33: both backends bind the rate snapshot
-    await rideLifecycle.ensureAssignment(r.id, Number(f.id), 'legacy');
-    const pooled = poolable({ service: r.service as Service, shared: !!Number(r.shared ?? 0) });
-    (await run(`DELETE FROM order_offers WHERE order_id = ?${pooled ? '' : ' OR driver_id = ?'}`, r.id, ...(pooled ? [] : [f.id])));
+      commission = ?, accepted_offer_revision = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), f.revision, now, now, order.id));
+    await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, order.id); // T33: both backends bind the rate snapshot
+    await rideLifecycle.ensureAssignment(order.id, Number(f.id), 'legacy');
+    const pooled = poolable({ service: order.service as Service, shared: !!Number(order.shared ?? 0) });
+    (await run(`DELETE FROM order_offers WHERE order_id = ?${pooled ? '' : ' OR driver_id = ?'}`, order.id, ...(pooled ? [] : [f.id])));
     if (!offerCarrying.length) (await run('DELETE FROM driver_locations WHERE driver_id = ?', f.id)); // their other riders still follow this fix
-    await queuePush([f.id as number], 'offer_accepted', r.id); // the driver has usually left the jobs screen
+    await queuePush([f.id as number], 'offer_accepted', order.id); // the driver has usually left the jobs screen
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return (await getOrder(Number(params[0]), user));
@@ -5662,15 +5672,17 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         // Malformed consent is refused before any read or lock, as in the handler.
         if (body?.expectedPrice !== undefined && !Number.isInteger(body.expectedPrice)) fail(400, 'invalid_input');
         if (badOfferRevision(body?.expectedRevision)) fail(400, 'invalid_input');
-        const order = await one('SELECT id,service FROM orders WHERE id=? AND customer_id=?', Number(customerOffer[1]), user!.id) ?? fail(404, 'not_found');
-        if (!enabledServices.includes(order.service)) fail(409, 'service_unavailable');
-        await guardRideAssignment(Number(order.id)); // same lock order and refuse-before-write as a driver accept
-        const offer = await one('SELECT price, revision FROM order_offers WHERE order_id=? AND driver_id=?', Number(customerOffer[1]), Number(customerOffer[2]));
-        if (offer && body?.expectedPrice !== undefined && Number(offer.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
-        if (offer && staleOfferRevision(offer.revision, body?.expectedRevision)) fail(409, 'offer_changed');
-        if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2])), 'offer_expired');
-        if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR UPDATE', Number(customerOffer[2])); // captain before policy (Sol R2-H1)
-        await eligibility.guard(Number(customerOffer[2]), Number(customerOffer[1]), 'offer_accept', body.capacityProtocol, undefined, body.expectedRequirementsRevision);
+        const order = await one('SELECT id,service,status,driver_id,price,accepted_offer_revision FROM orders WHERE id=? AND customer_id=?', Number(customerOffer[1]), user!.id) ?? fail(404, 'not_found');
+        if (!isOfferAcceptReplay(order, Number(customerOffer[2]), body?.expectedPrice, body?.expectedRevision)) {
+          if (!enabledServices.includes(order.service)) fail(409, 'service_unavailable');
+          await guardRideAssignment(Number(order.id)); // same lock order and refuse-before-write as a driver accept
+          const offer = await one('SELECT price, revision FROM order_offers WHERE order_id=? AND driver_id=?', Number(customerOffer[1]), Number(customerOffer[2]));
+          if (offer && body?.expectedPrice !== undefined && Number(offer.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
+          if (offer && staleOfferRevision(offer.revision, body?.expectedRevision)) fail(409, 'offer_changed');
+          if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2])), 'offer_expired');
+          if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR UPDATE', Number(customerOffer[2])); // captain before policy (Sol R2-H1)
+          await eligibility.guard(Number(customerOffer[2]), Number(customerOffer[1]), 'offer_accept', body.capacityProtocol, undefined, body.expectedRequirementsRevision);
+        }
       } else if (req.method === 'POST' && url.pathname === '/api/orders' && body.capacityProtocol !== undefined) {
         // An installed booking may be measured by an operator; it cannot assert its own verified load.
         await eligibility.available(); fail(409, 'operator_order_assessment_required');
