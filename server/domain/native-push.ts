@@ -10,7 +10,7 @@ type Fail = (status: number, message: string) => never;
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const expoTokenPattern = /^(?:ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_\-+/=]{8,}\]$/;
-export const PUSH_KINDS = ['assigned', 'at_pickup', 'in_transit', 'completed', 'returned', 'message', 'job', 'released', 'cancelled', 'offer',
+export const PUSH_KINDS = ['assigned', 'at_pickup', 'in_transit', 'completed', 'returned', 'message', 'job', 'released', 'unaccepted', 'cancelled', 'offer',
   'offer_accepted', 'on_hold', 'returning', 'decided', 'approved', 'support', 'support_reply', 'cash', 'attention', 'safety', 'plan',
   'destination_request', 'destination_accepted', 'destination_declined', 'admin_assigned', 'admin_unassigned', 'dispatch_assigned',
   'merchant_order', 'shop_consent', 'shop_update', 'office'];
