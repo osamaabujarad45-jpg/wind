@@ -1,4 +1,5 @@
 // RIDE-12: a scheduled ride gets one no-captain-yet push in the ten-minute window.
+// tests/pg-scheduled-unaccepted.mjs runs this same file against PostgreSQL (WIND_UNACCEPTED_TEST_POSTGRES=1).
 import assert from 'node:assert/strict';
 import { createDecipheriv, createECDH, createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -11,6 +12,25 @@ process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-scheduled-unaccepted@example.invalid';
 delete process.env.WIND_PROFILE_SWITCHING;
+const postgres = process.env.WIND_UNACCEPTED_TEST_POSTGRES === '1';
+if (postgres) {
+  const { freshPostgres, selectRuntime } = await import('./pg-support.mjs');
+  const { initializePostgres } = await import('../server/db/postgres-schema.ts');
+  const fresh = await freshPostgres('unaccepted');
+  // An existing database from before migration 58 receives the column (and the ledger row) on the next start.
+  await fresh.database.run('ALTER TABLE orders DROP COLUMN unaccepted_notified_at');
+  await fresh.database.run('DELETE FROM schema_migrations WHERE version = 58');
+  await initializePostgres(fresh.database, fresh.schema);
+  assert.ok(await fresh.database.one("SELECT 1 FROM information_schema.columns WHERE table_schema = ? AND table_name = 'orders' AND column_name = 'unaccepted_notified_at'", fresh.schema),
+    'migration 58 adds the RIDE-12 marker to an existing database');
+  assert.ok(await fresh.database.one('SELECT 1 FROM schema_migrations WHERE version = 58'), 'migration 58 is recorded');
+  await fresh.database.close();
+  selectRuntime(fresh.schema);
+} else {
+  delete process.env.WIND_DATABASE_URL;
+  delete process.env.WIND_POSTGRES_TEST_ONLY;
+  delete process.env.WIND_POSTGRES_TEST_SCHEMA;
+}
 const { shutdown, server, db, persistence, alertReleasedJobs, UNACCEPTED_NOTICE_BEFORE } = await import('../server/main.ts');
 const realFetch = globalThis.fetch;
 const sent = [];
@@ -58,57 +78,65 @@ try {
   await call('/push/subscribe', { token: customer.token, body: {
     endpoint: 'https://fcm.googleapis.com/send/scheduled-unaccepted', ...browser, bindSession: true,
   } });
-  assert.ok((db.prepare('PRAGMA table_info(orders)').all()).some(row => row.name === 'unaccepted_notified_at'),
+  if (!postgres) assert.ok((db.prepare('PRAGMA table_info(orders)').all()).some(row => row.name === 'unaccepted_notified_at'),
     'SQLite fresh schema has the RIDE-12 marker');
 
-  const addOrder = (service, scheduledFor) => db.prepare(`INSERT INTO orders
+  const addOrder = async (service, scheduledFor) => Number((await persistence.one(`INSERT INTO orders
     (customer_id, service, shared, pickup_city, dropoff_city, pickup_note, dropoff_note, contact, detail, option,
      loading_help, price, status, created_at, updated_at, scheduled_for)
     VALUES (?, ?, 0, 'ramallah', 'nablus', 'Gate', 'Door', ?, 'Test order', '1', 0, 10, 'searching', ?, ?, ?)
-    RETURNING id`).get(customer.user.id, service, '0599700101', Date.now(), Date.now(), scheduledFor).id;
-  const marker = id => db.prepare('SELECT unaccepted_notified_at FROM orders WHERE id = ?').get(id).unaccepted_notified_at;
+    RETURNING id`, customer.user.id, service, '0599700101', Date.now(), Date.now(), scheduledFor)).id);
+  const marker = async id => {
+    const value = (await persistence.one('SELECT unaccepted_notified_at FROM orders WHERE id = ?', id)).unaccepted_notified_at;
+    return value == null ? null : Number(value);
+  };
+  const setStatus = (id, status) => persistence.run('UPDATE orders SET status = ? WHERE id = ?', status, id);
+  // SQLite delivers web pushes in-process; PostgreSQL records a durable notification event for the outbox worker.
+  const notices = async () => postgres
+    ? Number((await persistence.one("SELECT count(*) AS n FROM domain_events WHERE type = 'notification.requested' AND payload->>'kind' = 'unaccepted'")).n)
+    : sent.length;
 
   // Before the ten-minute boundary, no marker is written and no push is queued.
   const pickup = Date.now() + UNACCEPTED_NOTICE_BEFORE;
-  const ride = addOrder('ride', pickup);
+  const ride = await addOrder('ride', pickup);
   await alertReleasedJobs(pickup - UNACCEPTED_NOTICE_BEFORE - 1);
   await settle();
-  assert.equal(marker(ride), null, 'before T-M the ride is not marked');
-  assert.equal(sent.length, 0, 'before T-M no push is sent');
+  assert.equal(await marker(ride), null, 'before T-M the ride is not marked');
+  assert.equal(await notices(), 0, 'before T-M no push is sent');
 
   // At T-M the compare-and-set marks it and queues exactly one unaccepted push.
   const noticeAt = pickup - UNACCEPTED_NOTICE_BEFORE;
   await alertReleasedJobs(noticeAt);
   await settle();
-  assert.equal(marker(ride), noticeAt, 'the marker stores the sweep time');
-  assert.equal(sent.length, 1, 'one rider push is sent at T-M');
-  assert.equal(browser.read(sent[0]).kind, 'unaccepted', 'the queued push has the unaccepted kind');
+  assert.equal(await marker(ride), noticeAt, 'the marker stores the sweep time');
+  assert.equal(await notices(), 1, 'one rider push is queued at T-M');
+  if (!postgres) assert.equal(browser.read(sent[0]).kind, 'unaccepted', 'the queued push has the unaccepted kind');
   await alertReleasedJobs(noticeAt);
   await settle();
-  assert.equal(sent.length, 1, 'a second sweep does not repeat the push');
+  assert.equal(await notices(), 1, 'a second sweep does not repeat the push');
 
-  // A ride accepted or cancelled before T-M never receives this notice.
-  const accepted = addOrder('ride', pickup + 1_000);
-  db.prepare("UPDATE orders SET status = 'assigned' WHERE id = ?").run(accepted);
-  const cancelled = addOrder('ride', pickup + 2_000);
-  db.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(cancelled);
-  await alertReleasedJobs(pickup + 1_000 - UNACCEPTED_NOTICE_BEFORE);
+  // A ride accepted or cancelled before T-M never receives this notice (both inside the window at this sweep).
+  const accepted = await addOrder('ride', pickup + 1_000);
+  await setStatus(accepted, 'assigned');
+  const cancelled = await addOrder('ride', pickup + 2_000);
+  await setStatus(cancelled, 'cancelled');
+  await alertReleasedJobs(pickup + 2_000 - UNACCEPTED_NOTICE_BEFORE);
   await settle();
-  assert.equal(marker(accepted), null, 'accepted ride is not marked');
-  assert.equal(marker(cancelled), null, 'cancelled ride is not marked');
-  assert.equal(sent.length, 1, 'accepted and cancelled rides add no push');
+  assert.equal(await marker(accepted), null, 'accepted ride is not marked');
+  assert.equal(await marker(cancelled), null, 'cancelled ride is not marked');
+  assert.equal(await notices(), 1, 'accepted and cancelled rides add no push');
 
-  // Parcels, shop orders, and immediate rides stay outside the ride-only scheduled predicate.
-  const parcel = addOrder('parcel', pickup + 3_000);
-  const shop = addOrder('shop', pickup + 4_000);
-  const immediate = addOrder('ride', null);
-  await alertReleasedJobs(pickup + 3_000 - UNACCEPTED_NOTICE_BEFORE);
+  // Parcels, shop orders, and immediate rides stay outside the ride-only scheduled predicate (all inside the window).
+  const parcel = await addOrder('parcel', pickup + 3_000);
+  const shop = await addOrder('shop', pickup + 4_000);
+  const immediate = await addOrder('ride', null);
+  await alertReleasedJobs(pickup + 4_000 - UNACCEPTED_NOTICE_BEFORE);
   await settle();
-  assert.equal(marker(parcel), null, 'parcel is not marked');
-  assert.equal(marker(shop), null, 'shop order is not marked');
-  assert.equal(marker(immediate), null, 'immediate ride is not marked');
-  assert.equal(sent.length, 1, 'other services add no unaccepted push');
-  console.log('scheduled unaccepted: ok');
+  assert.equal(await marker(parcel), null, 'parcel is not marked');
+  assert.equal(await marker(shop), null, 'shop order is not marked');
+  assert.equal(await marker(immediate), null, 'immediate ride is not marked');
+  assert.equal(await notices(), 1, 'other services add no unaccepted push');
+  console.log(`${postgres ? 'PostgreSQL' : 'SQLite'} scheduled unaccepted: ok`);
 } finally {
   globalThis.fetch = realFetch;
   await shutdown();

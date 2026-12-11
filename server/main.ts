@@ -2462,7 +2462,7 @@ async function releaseJobAlerts(now: number) {
       AND scheduled_for <= ? AND scheduled_for > ? AND job_alerted_at IS NULL LIMIT 50`, now + RELEASE_BEFORE, now)))
       if ((await dispatchOrBroadcast(o.service as Service, o.id as number, o.customer_id as number))) (await run('UPDATE orders SET job_alerted_at = ? WHERE id = ? AND job_alerted_at IS NULL', now, o.id));
     for (const o of (await all(`SELECT id, customer_id FROM orders WHERE service = 'ride' AND status = 'searching' AND scheduled_for IS NOT NULL
-      AND scheduled_for <= ? AND scheduled_for > ? AND unaccepted_notified_at IS NULL LIMIT 50`, now + UNACCEPTED_NOTICE_BEFORE, now)))
+      AND scheduled_for <= ? AND scheduled_for > ? AND unaccepted_notified_at IS NULL ORDER BY scheduled_for, id LIMIT 50`, now + UNACCEPTED_NOTICE_BEFORE, now)))
       if ((await run(`UPDATE orders SET unaccepted_notified_at = ? WHERE id = ? AND service = 'ride' AND status = 'searching'
         AND scheduled_for IS NOT NULL AND scheduled_for <= ? AND scheduled_for > ? AND unaccepted_notified_at IS NULL`, now, o.id, now + UNACCEPTED_NOTICE_BEFORE, now)).changes)
         await queuePush([o.customer_id as number], 'unaccepted', o.id as number);
