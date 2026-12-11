@@ -39,6 +39,9 @@ Every Wind anchor here is **lead-verified** in code at `93d082ff`.
 
 ## Owner questions before a ticket
 
+Answered by the owner on 11 Dec 2026: G-U-04, G-U-03, G-U-55 and G-S-01 **approved as recommended** (tickets 11,
+10a/10b, 04a/04b and 03). G-H-03 was not asked again and stays not for the pilot, as recommended.
+
 | id | Capability | Question | Recommendation |
 |---|---|---|---|
 | G-U-04 | Book a ride for another person | Who consents, who sees the rider's phone, who gets the trip code | The booker confirms the rider agreed; only the captain sees the phone, during the trip; the code goes by SMS once SMS is live. The form already has contact fields for other services (`src/app/book.tsx:653`) |
@@ -52,8 +55,8 @@ Every Wind anchor here is **lead-verified** in code at `93d082ff`.
 | ids | Researcher said | Lead verdict and reason |
 |---|---|---|
 | G-U-01, G-U-11, G-U-32, G-U-52 | adapt / adopt | **Kept** (table above) |
-| G-U-03, G-U-04 | adapt | **Owner question** (table above) |
-| G-U-09 | adapt | Already specced: `SPEC-scheduled-shop-delivery.md` (P2), waiting on owner questions |
+| G-U-03, G-U-04 | adapt | **Approved 11 Dec** as recommended: tickets 10a, 10b (pickup correction) and 11 (ride for someone) |
+| G-U-09 | adapt | Specced: `SPEC-scheduled-shop-delivery.md` (P2), approved 11 Dec as recommended |
 | G-U-02 | adapt | Skip: venue entrances need curated venue data; landmark, pin and pickup note cover it |
 | G-U-05 | adapt | Skip for the pilot: a 50-user pilot cannot promise women captains, and offering it then failing is worse. Revisit with supply |
 | G-U-06 | adapt | Skip: the pickup note carries needs today; matching needs supply data |
@@ -85,7 +88,7 @@ reattempt cap (`server/main.ts:4132-4133`), and hearing mode (`src/app/order/[id
 
 | id | Lead verdict and reason |
 |---|---|
-| G-S-01 | **Owner question** (table above) |
+| G-S-01 | **Approved 11 Dec** as recommended: ticket 03 |
 | G-S-04 | **False gap**: a fourth reattempt is refused (`server/main.ts:4132-4133`, `reattempt_limit`), and the sender sees the attempt number (`src/custody.tsx:35`). After the cap, the existing return and hold resolutions are the only ways on; an automatic return would add a rule for nothing |
 | G-S-16 | **False gap**: the sender's custody chain is on the order screen (`src/custody.tsx:1-12`, `src/app/order/[id].tsx:851`) |
 | G-S-02 | Skip: a native camera module and label printing for a pilot that works with numeric codes; revisit at merchant scale |
@@ -107,7 +110,8 @@ pickup and delivery codes with lockout (pickup `server/main.ts:4025-4029`, deliv
 ## HAAT: lead verdicts (`research/haat-kimi.md`)
 
 Kept: G-H-11 (with G-U-01, ticket 09) and G-H-13 (with G-U-32, tickets 08a to 08c). Already specced: G-H-01 scheduled shop
-delivery (P2) and G-H-02 free-delivery progress (P3), both waiting on owner questions. Owner question: G-H-03.
+delivery (P2) and G-H-02 free-delivery progress (P3), both approved 11 Dec as recommended (P3 shop-funded). G-H-03:
+not for the pilot.
 
 | id | Lead verdict and reason |
 |---|---|
@@ -136,3 +140,18 @@ delivery (P2) and G-H-02 free-delivery progress (P3), both waiting on owner ques
 
 HAAT's 26 "already in Wind" rows are in `research/haat-kimi.md`, each with its Wind `file:line`. The lead sampled
 the shop promo refusal (`server/domain/shop.ts:486-489`), in-shop item search and referral credits above.
+
+## Candidates from the completeness audit (`docs/REA/COMPLETENESS.md`), lead verdicts 11 Dec 2026
+
+The audit listed these as candidates that #257 had not ruled. Each verdict follows the owner rule.
+
+| Candidate | Lead verdict and reason |
+|---|---|
+| Merge or split an order, with a captain refund request | Skip: it changes custody and money mid-trip for a rare case; parcel batching already carries several parcels in one run (G-H-25) |
+| Package guidelines at checkout | **False gap**: SHIP-16 already asks the sender to confirm the parcel holds nothing prohibited, with the list shown (`src/app/book.tsx:118,1034-1036`); a captain can refuse at pickup (`src/model.ts:46`) |
+| Structured delivery and pickup instruction presets | Skip: the free-text pickup and drop-off notes carry them (G-U-06), and presets add a control to every booking |
+| Saved search presets; pending count; resend request | Shipped in #259 (resend request, pending count, saved presets) |
+| A ticket workflow per parcel in transit | Skip: a support thread already links the order (`src/app/support.tsx:27,54-56`); lost items after delivery are tickets 02a and 02b |
+| Voice notes on parcels | Skip until G-STORAGE, like G-U-30 |
+| Full package size, type and weight details | Skip: two size options set one standard price (G-U-10); the piece count (04a/04b) is the kept slice |
+| More accessibility preferences (simple mode, easy entrance, service animal) | Skip for the pilot: the pickup note carries needs (G-U-06); text scale already reaches 2.0 (G-U-07) |

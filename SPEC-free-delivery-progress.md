@@ -1,7 +1,8 @@
 # Spec: free-delivery progress cue (Wind shop cart)
 
-Status: **policy question only. Do not build** until the owner sets the fee-threshold
-policy (Q1–Q7). No threshold is invented here.
+Status: **approved by the owner on 11 Dec 2026: shop-funded, as recommended** (every Q1–Q7 recommendation
+below). No threshold is invented here: each shop sets its own within the admin's range, and the offer is off until it
+does.
 Origin: REA ledger C4. HAAT client has a `DeliveryFeeProgressView` class; this is a pattern
 reading only, with no code, assets or values taken from it.
 
@@ -17,7 +18,7 @@ reading only, with no code, assets or values taken from it.
 - **Wind has no free-delivery rule.** Waiving the fee means someone else pays the captain.
   That is a money rule, so it needs the owner.
 
-## Owner policy questions
+## Owner policy (every recommendation approved, 11 Dec 2026)
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
