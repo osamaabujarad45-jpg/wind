@@ -10,7 +10,7 @@ A scheduled order is released to captains 30 minutes ahead (`src/model.ts:96-98`
 hears nothing before then. SRS RIDE-12 (line 298) requires the notice; it is N. This slice adds the push kind and its
 words; 01b sends it.
 
-**Simplicity:** one new kind on the existing union (`PushKind`, `server/main.ts:2018`) and the native allowlist
+**Simplicity:** one new kind on the existing union (`PushKind`, `server/main.ts:2019`) and the native allowlist
 (`PUSH_KINDS`, `server/domain/native-push.ts:13-16`; the worker refuses other kinds, `server/worker.ts:83`), with its
 wording beside the others (`server/push.ts:44`, web: `public/sw.js`). No new screen; the existing caption stays.
 
