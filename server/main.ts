@@ -420,6 +420,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     sharing: personal && !!r.share_token_hash, scheduledFor: r.scheduled_for ?? null, discount: r.discount ?? 0,
     returnCode: personal && r.status === 'returning' && r.service !== 'shop' && !driverTrackingEnded ? r.return_code ?? null : null,
     returnRequestedAt: owner || assigned || viewer.role === 'admin' ? r.return_requested_at ?? null : null,
+    resendRequestedAt: owner || assigned || viewer.role === 'admin' ? r.resend_requested_at ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
     exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.

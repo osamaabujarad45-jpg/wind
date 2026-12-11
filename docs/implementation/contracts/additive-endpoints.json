@@ -814,7 +814,8 @@
       "registrar": "registerOrderRecipientRoutes",
       "endpoints": [
         { "method": "POST", "path": "/api/orders/:id/recipient", "anonymousStatus": 401 },
-        { "method": "POST", "path": "/api/orders/:id/return-request", "anonymousStatus": 401 }
+        { "method": "POST", "path": "/api/orders/:id/return-request", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/orders/:id/resend-request", "anonymousStatus": 401 }
       ]
     },
     {
