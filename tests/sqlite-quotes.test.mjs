@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { initializeSqlite } from '../server/db/sqlite-schema.ts';
+import { initializeSqlite, sqliteQuoteGuard } from '../server/db/sqlite-schema.ts';
 import { Persistence } from '../server/db/persistence.ts';
 import { consumeQuote, createQuoteRecord, fetchQuote, quotesAvailable } from '../server/domain/quotes.ts';
 import { apiCaller } from './support/api.mjs';
@@ -65,6 +65,14 @@ const { server, persistence, promote, shutdown, scrubDeletedQuotes, purgeExpired
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
 
+// The quote guard refuses these writes; a test that fakes an old or expired quote lifts it for one statement.
+async function rewriteQuote(sql, ...params) {
+  await persistence.run('DROP TRIGGER quotes_immutable');
+  await persistence.run('DROP TRIGGER quotes_consumed_once');
+  try { await persistence.run(sql, ...params); }
+  finally { for (const trigger of sqliteQuoteGuard.split(/;\s*(?=CREATE TRIGGER)/)) await persistence.run(trigger); }
+}
+
 // Status and body without asserting, for requests sent side by side.
 async function send(path, token, body) {
   const res = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
@@ -99,6 +107,15 @@ try {
   assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: price.quoteId, requestId } })).id, order.id);
   console.log('SQLite quote booking and committed replay passed');
 
+  // The SQLite guard matches PostgreSQL's: no fare or route edits, scrub only for a deleted customer, consume once.
+  const guarded = await call('/price', { token: customer.token, body: input });
+  await assert.rejects(persistence.run('UPDATE quotes SET price_minor = 1 WHERE id = ?', guarded.quoteId), /quotes are immutable/);
+  await assert.rejects(persistence.run('UPDATE quotes SET expires_at = expires_at + 1 WHERE id = ?', guarded.quoteId), /quotes are immutable/);
+  await assert.rejects(persistence.run("UPDATE quotes SET contact = '' WHERE id = ?", guarded.quoteId), /quotes are immutable/);
+  await assert.rejects(persistence.run("UPDATE quotes SET contact = '0599000000' WHERE id = ?", guarded.quoteId), /quotes are immutable/);
+  await assert.rejects(persistence.run('UPDATE quotes SET consumed_order_id = ? WHERE id = ?', order.id + 1, price.quoteId), /quote already consumed/);
+  assert.equal(Number((await persistence.one('SELECT price_minor FROM quotes WHERE id = ?', guarded.quoteId)).price_minor), guarded.priceMinor);
+
   // Two bookings of one quote at the same moment: exactly one order, the other is refused.
   const raced = await call('/price', { token: customer.token, body: input });
   const race = await Promise.all([randomUUID(), randomUUID()].map(id => send('/orders', customer.token, { ...input, quoteId: raced.quoteId, requestId: id })));
@@ -112,12 +129,12 @@ try {
   const replayQuote = await call('/price', { token: customer.token, body: input });
   const replayId = randomUUID();
   const booked = await call('/orders', { token: customer.token, body: { ...input, quoteId: replayQuote.quoteId, requestId: replayId } });
-  await persistence.run('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 1, replayQuote.quoteId);
+  await rewriteQuote('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 1, replayQuote.quoteId);
   assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: replayQuote.quoteId, requestId: replayId } })).id, booked.id);
   console.log('SQLite concurrent booking and expired replay passed');
 
   const expired = await call('/price', { token: customer.token, body: input });
-  await persistence.run('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 1, expired.quoteId);
+  await rewriteQuote('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 1, expired.quoteId);
   assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: expired.quoteId, requestId: randomUUID() }, expect: 409 })).error, 'quote_expired');
 
   const consumed = await call('/price', { token: customer.token, body: input });
@@ -133,7 +150,7 @@ try {
   const moved = { ...local, dropoffPoint: { latitude: 31.9107, longitude: 35.2164 }, quoteId: localQuote.quoteId, requestId: randomUUID() };
   assert.equal((await call('/orders', { token: customer.token, body: moved, expect: 409 })).error, 'itinerary_changed');
   const legacyLocalQuote = await call('/price', { token: customer.token, body: local });
-  await persistence.run('UPDATE quotes SET pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL WHERE id = ?', legacyLocalQuote.quoteId);
+  await rewriteQuote('UPDATE quotes SET pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL WHERE id = ?', legacyLocalQuote.quoteId);
   assert.equal((await call('/orders', {
     token: customer.token, body: { ...local, quoteId: legacyLocalQuote.quoteId, requestId: randomUUID() }, expect: 409,
   })).error, 'itinerary_changed');
@@ -162,6 +179,22 @@ try {
   assert.equal(Number(await scrubDeletedQuotes()), 1);
   assert.equal((await persistence.one('SELECT contact FROM quotes WHERE id = ?', deletedQuote.quoteId)).contact, '');
 
+  // Destination change has its own fare flow (T33) and never reads or writes quotes, on either backend:
+  // a quote-bound order changes destination as on PostgreSQL, and its quote stays as issued.
+  const driver = await register('0599800016', 'Driver', { role: 'driver', vehicle: 'car' });
+  await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
+  const bound = await call('/price', { token: customer.token, body: input });
+  const boundOrder = await call('/orders', { token: customer.token, body: { ...input, quoteId: bound.quoteId, requestId: randomUUID() } });
+  await call(`/jobs/${boundOrder.id}/accept`, { token: driver.token, body: {} });
+  const before = { ...(await persistence.one('SELECT * FROM quotes WHERE id = ?', bound.quoteId)) };
+  const change = await call(`/orders/${boundOrder.id}/destination/quote`, { token: customer.token, body: { city: 'hebron', note: 'New address' } });
+  await call(`/orders/${boundOrder.id}/destination/propose`, { token: customer.token, body: { id: change.id } });
+  await call(`/orders/${boundOrder.id}/destination/decision`, { token: driver.token, body: { id: change.id, decision: 'accept' } });
+  const changed = await persistence.one('SELECT dropoff_city, quote_id FROM orders WHERE id = ?', boundOrder.id);
+  assert.deepEqual({ ...changed }, { dropoff_city: 'hebron', quote_id: bound.quoteId });
+  assert.deepEqual({ ...(await persistence.one('SELECT * FROM quotes WHERE id = ?', bound.quoteId)) }, before);
+  console.log('SQLite destination change on a quote-bound order passed');
+
   // Deleting an account scrubs its quotes in the same transaction, also when the flag is off by then.
   for (const [phone, flag] of [['0599800014', '1'], ['0599800015', '0']]) {
     const leaving = await register(phone, 'Leaving');
@@ -174,7 +207,7 @@ try {
   }
 
   const purge = await call('/price', { token: customer.token, body: input });
-  await persistence.run('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 86_400_001, purge.quoteId);
+  await rewriteQuote('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 86_400_001, purge.quoteId);
   assert.equal(Number(await purgeExpiredQuotes()), 1);
   assert.equal(await persistence.one('SELECT id FROM quotes WHERE id = ?', purge.quoteId), undefined);
   console.log('SQLite quote maintenance passed');
