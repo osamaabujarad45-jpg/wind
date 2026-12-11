@@ -105,16 +105,16 @@ audit"): merge/split skip, package guidelines a false gap (SHIP-16), instruction
 voice notes skip until G-STORAGE; saved presets, pending count and resend request shipped in #259.
 
 1. **Shop options platform** (variants + combos/deals) — catalogue **G-H-08/09 SKIP for pilot** (merchants list sizes as separate items; money+schema L). Revisit post-pilot.
-2. **Merge/split + captain refund request** — not ruled in #257; custody/money implications keep it prioritised as a candidate.
+2. **Merge/split + captain refund request** — **lead: SKIP** (11 Dec; custody and money mid-trip for a rare case; parcel batching covers multi-parcel runs).
 3. **Customer notifications inbox** — catalogue **G-H-12 SKIP** (new screen+table; order screens hold the state). #257 instead keeps notification-channel plumbing (tickets 08a–c).
-4. **Saved search presets** — not ruled in #257; candidate (client-only, needs copy budget).
-5. **Structured delivery instructions + package guidelines text** — catalogue **G-U-06 adapt** for pickup-assistant needs (pickup note carries needs today); guidelines text not separately ruled.
-6. **Parcel tickets in-transit + voice notes** — adjacent kept work: lost-item tickets 02a/02b; voice notes not ruled.
+4. **Saved search presets** — **shipped in #259** (device presets on the orders search).
+5. **Structured delivery instructions + package guidelines text** — catalogue **G-U-06 adapt** for pickup-assistant needs (pickup note carries needs today); package guidelines **false gap** (11 Dec: SHIP-16 prohibited-goods confirmation); instruction presets **SKIP**.
+6. **Parcel tickets in-transit + voice notes** — parcel ticket workflow **SKIP** (11 Dec: the support thread links the order; lost items are tickets 02a/02b); voice notes **SKIP until G-STORAGE**.
 7. **Captain scan entry** (QR/barcode → handover code) — catalogue **G-S-02 SKIP for pilot** (native camera cost; revisit at merchant scale).
 8. **Package protection** (declared-value cover) — catalogue **G-U-26 SKIP**.
 9. **Label printing** — catalogue **G-S-02 SKIP for pilot** (revisit at merchant scale).
 10. **Voice booking input** (Uber) — catalogue **G-U-50 SKIP**.
-11. **Structured package size/type/count details** — catalogue keeps the narrower **piece-count** slice as tickets 04a/04b (`PackageTypeCount`, needs-info: count never changes price); full size-details remain unruled.
-12. **Pending-count segment + sender resend request** (Shiply dashboard parity) — not ruled in #257; small completions of the shipped PARTIAL rows.
+11. **Structured package size/type/count details** — catalogue keeps the narrower **piece-count** slice as tickets 04a/04b (`PackageTypeCount`; owner 11 Dec: the count never changes the price; ready-for-agent); full size details **SKIP** (11 Dec: two size options set one standard price, G-U-10).
+12. **Pending-count segment + sender resend request** (Shiply dashboard parity) — **shipped in #259**.
 13. **In-flight price edit** — catalogue **G-S-15 SKIP** (owner rule freezes the fare). Closed unless the owner reopens it.
-14. **Accessibility settings surface** — catalogue **G-U-06 adapt / G-U-07 not a gap** (text scale to 2.0 already; A11Y-03 belongs to the design system). Remaining prefs (simple mode/easy-entrance/service-animal) unruled.
+14. **Accessibility settings surface** — catalogue **G-U-06 adapt / G-U-07 not a gap** (text scale to 2.0 already; A11Y-03 belongs to the design system). Remaining prefs (simple mode/easy-entrance/service-animal) **SKIP for the pilot** (11 Dec: the pickup note carries needs, G-U-06).

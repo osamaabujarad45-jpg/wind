@@ -28,7 +28,7 @@ whole agreement (`destinationOriginal`, `:45-49`).
 - Server tests on both databases: in-range move, too far, wrong status, not the owner, fare unchanged, captain accept
   and decline, stale proposal. Both typechecks, lint, the cloud sandbox gate.
 
-## Files likely touched (5)
+## Files likely touched (6)
 
 server/domain/pickup-change.ts (new, beside destination-change.ts), server/main.ts (register routes, push kinds),
 server/db/sqlite-schema.ts, server/db/postgres-<name>.sql + postgres-schema.ts (only if storage is needed),

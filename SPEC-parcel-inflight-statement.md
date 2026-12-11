@@ -46,8 +46,8 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
 2. Lines: statement no. (the order code), route, size, frozen fare, who pays and when
    ("Recipient pays ₪ 20 at delivery"), recipient (masked phone), state. Marked "Not
    final" until completed; a completed parcel opens the existing receipt.
-3. Returning parcels show the return state and the frozen original fare only. A return
-   amount appears **only after Q1 is decided.**
+3. Returning parcels show the return state and the frozen original fare only. There is
+   **no return amount** (owner, 11 Dec 2026: no return fare).
 4. No server change: the data comes from `GET /api/orders/:id`. That endpoint also
    serves the assigned captain and admins (`getOrder`, `server/main.ts:574`), so the
    **screen** is gated: it renders only when the viewer is the order's customer in

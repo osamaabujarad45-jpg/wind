@@ -153,3 +153,5 @@ The audit listed these as candidates that #257 had not ruled. Each verdict follo
 | Saved search presets; pending count; resend request | Shipped in #259 (resend request, pending count, saved presets) |
 | A ticket workflow per parcel in transit | Skip: a support thread already links the order (`src/app/support.tsx:27,54-56`); lost items after delivery are tickets 02a and 02b |
 | Voice notes on parcels | Skip until G-STORAGE, like G-U-30 |
+| Full package size, type and weight details | Skip: two size options set one standard price (G-U-10); the piece count (04a/04b) is the kept slice |
+| More accessibility preferences (simple mode, easy entrance, service animal) | Skip for the pilot: the pickup note carries needs (G-U-06); text scale already reaches 2.0 (G-U-07) |
