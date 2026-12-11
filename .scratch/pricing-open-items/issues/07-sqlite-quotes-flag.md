@@ -19,6 +19,11 @@ With `WIND_SQLITE_QUOTES=1`, `/api/price` issues immutable quotes on SQLite and 
 - [ ] `tests/booking-retry-receipt.test.mjs`, `tests/cash-ceiling.test.mjs` and `tests/change-destination.test.mjs` green with the flag on and with it off
 - [ ] Cloud sandbox: full `npm test` and `npm run test:persistence`
 
+**PostgreSQL-only spots left by ticket 05** (found in its review, 11 December 2026; ticket 05 made only `quotes.ts` portable):
+- The quoted booking path locks the quote with `SELECT * FROM quotes WHERE id=?::uuid FOR UPDATE` and reads `quoted.tariff_snapshot.localParcel` from that raw row (`server/main.ts`, after `quotes_unavailable`). On SQLite, `tariff_snapshot` is JSON text, so the local-parcel `itinerary_changed` guard would silently fail open. Read the quote through `fetchQuote`, or a lock helper in `quotes.ts`, so its JSON columns are parsed.
+- The quoted `INSERT INTO orders ... ?::uuid` (the `quote_id` value) and the consume `UPDATE quotes ... WHERE id=?::uuid` in the same path.
+- The `journeyProtocol=1` `/api/price` ETA projection reads `SELECT * FROM quotes WHERE id=?::uuid`. Use `fetchQuote`.
+
 **Dependencies:** 05, 06
 
 **Files likely touched:** `server/domain/quotes.ts`, `server/main.ts`, `server/db/runtime.ts` (flag), `tests/sqlite-quotes.test.mjs`, `docs/operations/deploy.md`

@@ -100,8 +100,10 @@ function quoteJsonForDatabase(value: unknown): string | null {
   return value == null ? null : JSON.stringify(value);
 }
 
-function readQuoteJson(row: Row | undefined): Row | undefined {
-  if (!row) return row;
+// SQLite keeps these columns as JSON text; node-postgres already parses jsonb, so a PostgreSQL row is returned as is
+// (a jsonb string value such as "x" arrives as the JS string x and must not be parsed again).
+function readQuoteJson(db: Persistence, row: Row | undefined): Row | undefined {
+  if (!row || db.backend !== 'sqlite') return row;
   for (const column of quoteJsonColumns)
     if (typeof row[column] === 'string') row[column] = JSON.parse(row[column]);
   return row;
@@ -317,7 +319,7 @@ export async function createQuoteRecord(db: Persistence, input: QuoteInput, feas
 export async function fetchQuote(db: Persistence, quoteId: string): Promise<Row | undefined> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(quoteId)) return undefined;
   const row = await db.one(db.backend === 'postgres' ? 'SELECT * FROM quotes WHERE id=?::uuid' : 'SELECT * FROM quotes WHERE id=?', quoteId);
-  return readQuoteJson(row);
+  return readQuoteJson(db, row);
 }
 
 export async function consumeQuote(db: Persistence, quoteId: string, orderId: number): Promise<void> {
