@@ -12,13 +12,12 @@ controls.
 
 ## Acceptance criteria
 
-- [ ] The new build creates the six channels with the versioned ids from 08b and localized names, keeps creating
-      `default`, and registers with `channels: 1`.
-- [ ] `jobs` and `attention` are high importance; the others lower.
+- [ ] The new build creates the six channels from `src/push-channels.ts` (08b's table: ids, importance) with
+      localized names, keeps creating `default`, and registers with `channels: 1`.
 
 ## Verification
 
-- Unit test of the channel list against 08b's table; A53 check in Android settings (Arabic and English) and one push
+- Unit test that the channels created are exactly those in `src/push-channels.ts`; A53 check in Android settings (Arabic and English) and one push
   per channel; a 1.1.16 phone still gets a push on `default`.
 - Gates: both typechecks, expo lint, design-check, the affected suites in the Docker cloud sandbox, A53 check. One
   review from a route other than the writer.

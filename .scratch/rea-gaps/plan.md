@@ -38,10 +38,11 @@ Phase 3 is last because a native change costs an EAS build and needs P5's runtim
 | Ticket | Persisted state | Reviews |
 |---|---|---|
 | 01b, 08a | schema (nullable column, new PG migration) | two routes, neither the writer |
+| 08b | writes 08a's column | two routes, neither the writer |
 | 02a | thread tag (no schema); ownership and finished-order checks | two routes, neither the writer |
 | 09 | a new write route | two: design (Astra) + persistence (another route) |
 | 06 | device storage | two routes, neither the writer |
-| 01a, 07, 08b, 08c | none | one route, not the writer |
+| 01a, 07, 08c | none | one route, not the writer |
 | 02b, 04b | none | one: design review by Astra |
 | 03, 04a | schema, once decided | the owner's decision first, then two routes |
 
@@ -59,7 +60,7 @@ Phase 3 is last because a native change costs an EAS build and needs P5's runtim
 |---|---|---|
 | A new push in 01 annoys riders | Med | One notice per order, stored timestamp, never repeated |
 | 02a exposes the captain's number | High | Support mediates; no phone in any payload; finished orders only |
-| 08c breaks pushes on old builds | High | Per-event channel only for tokens that registered `channels: 1` (08b); others keep `default` |
+| 08b breaks pushes on old builds | High | 08b names a per-event channel only for tokens that registered `channels: 1`; others keep `default` |
 | 07/08 native version breaks OTA | Med | P5 guard refuses a native change under the same version; A53 walk before rollout |
 | Design budget rises | Low | Each ticket is capped at one or two string pairs; design-check in CI |
 

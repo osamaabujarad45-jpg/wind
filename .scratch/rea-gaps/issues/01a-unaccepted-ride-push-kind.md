@@ -18,14 +18,17 @@ wording beside the others (`server/push.ts:44`, web: `public/sw.js`). No new scr
 
 - [ ] `PushKind` and `PUSH_KINDS` gain `unaccepted`; native wording in `server/push.ts` and web wording in
       `public/sw.js`, Arabic and English, with no codes or personal data (NTF-03).
-- [ ] It is essential (not in `NONESSENTIAL_KINDS`, so mutes and quiet hours do not hide a time-bound notice) and
-      normal urgency (not in the high-urgency list).
+- [ ] Suppression follows the existing rules in `nativeSuppression` (`server/domain/native-push.ts:60-66`): the kind is
+      essential (not in `NONESSENTIAL_KINDS`), so "mute non-essential" and quiet hours do not hide this time-bound
+      notice; an explicit per-kind mute (`mutedKinds`) still suppresses it, as for every other kind.
+- [ ] Normal urgency: not in `URGENT_KINDS` (`server/domain/native-push.ts:19-20`).
 - [ ] The tap opens the order, like the other order kinds.
 
 ## Verification
 
 - Unit test that `unaccepted` passes the worker's kind check and has Arabic and English wording on the native and web
-  paths. (Some existing kinds have no web wording today, `merchant_order`, `shop_consent` and `shop_update`; that is
+  paths; `nativeSuppression` returns null with non-essential mute on and inside quiet hours, and `muted_kind` when the
+  kind is muted explicitly; `isUrgentPushKind('unaccepted')` is false. (Some existing kinds have no web wording today, `merchant_order`, `shop_consent` and `shop_update`; that is
   out of scope here.)
 - Gates: both typechecks, expo lint, design-check, the affected suites in the Docker cloud sandbox. One review from a
   route other than the writer.
