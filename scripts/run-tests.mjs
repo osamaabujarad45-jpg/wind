@@ -110,6 +110,7 @@ const suites = [
   "push.test.mjs",
   "push-server.test.mjs",
   "offers.test.mjs",
+  "requeue-price-ceiling.test.mjs",
   "pooling.test.mjs",
   "restaurant-migration.test.mjs",
   "review-fixes.test.mjs",
