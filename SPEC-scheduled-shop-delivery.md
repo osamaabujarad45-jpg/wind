@@ -58,9 +58,13 @@ instead of the silent "now".
      prep start. Otherwise the slot is refused at
      placement: 400 `slot_closed` or `slot_too_soon`.
    - **After placement:**
-     - Accept with a longer prep, or the existing extension, must not push the prep
-       start or the deadline past the slot. If it would, it is refused with 409
-       `slot_infeasible`, and the shop can still reject.
+     - Accept is feasible only if `accept time + prep ≤ ready_target` and the shop is
+       open from the accept time until `ready_target`. Otherwise it is refused with 409
+       `slot_infeasible`, and the shop can still reject. (A longer prep moves the prep
+       start earlier, so it is checked from the actual accept time.)
+     - The existing accept-deadline extension may not move the deadline past the
+       planned prep start (`ready_target − prep`); if it would, it is refused with 409
+       `slot_infeasible`.
      - A consent pause (`shop.ts:620`) that runs past `release_at` delays release
        until consent is resolved. The customer sees the order is late, as today; it is
        never cancelled automatically.
@@ -75,7 +79,8 @@ instead of the silent "now".
    - From `release_at` on, nothing hides the order. One shared predicate replaces
      `scheduled_for − RELEASE_BEFORE` for scheduled shop orders in every place that
      reads it today: the jobs board (`main.ts:3678`), the direct order read for a
-     released captain, eligibility (`eligibility.ts:65`), claim
+     released captain, the profile-notification resolver for job notices
+     (`main.ts:2141`), eligibility (`eligibility.ts:65`), claim
      (`driver-refusal.ts:32`), and the push worker's job/offer check
      (`server/worker.ts:96`, which otherwise drops a job push for an order scheduled
      more than 30 minutes ahead). `release()` sets `job_alerted_at`, so the generic
@@ -111,8 +116,12 @@ instead of the silent "now".
   `schedule_unavailable` (flag off), `invalid_schedule` (bounds or grid), `slot_closed`
   (outside opening hours at prep start), `slot_too_soon` (accept cannot happen in time).
 - Order view: `scheduledFor` (already exposed at `main.ts:419`).
-- Schema (Q5, Q6): `shop_orders.prep_alerted_at INTEGER NULL` and
-  `merchants.accepts_later INTEGER NOT NULL DEFAULT 0` (per-shop opt-in, off by default).
+- Schema (Q5, Q6, Q7): `shop_orders.prep_alerted_at INTEGER NULL`,
+  `shop_orders.delivery_leg_minutes INTEGER NULL` (the Q7 setting snapshotted at
+  placement; null on immediate orders) and `merchants.accepts_later INTEGER NOT NULL
+  DEFAULT 0` (per-shop opt-in, off by default). `release_at` needs no new column: it is
+  stored in the existing `shop_orders.dispatch_at`, set at placement for a scheduled
+  order instead of at accept.
   SQLite additive; PostgreSQL migration v57 and the fresh schema. `schema.json`
   re-recorded.
 
@@ -126,9 +135,10 @@ instead of the silent "now".
 5. `release_at` comes from the slot, not from accept time. Covered for the sweep with a
    chosen `now`, for ready-early (it stays unreleased until `release_at`), for dispatch
    and for job alerts.
-6. Hidden from captains (board, eligibility, claim) before `release_at`, visible and
-   claimable from `release_at`, including more than 30 minutes before `scheduledFor`.
-   Immediate shop orders are unchanged.
+6. Hidden from captains before `release_at`, visible and claimable from `release_at`
+   (including more than 30 minutes before `scheduledFor`), tested separately for each
+   reader: the board, the direct order read, the profile-notification resolver, the push
+   worker's job/offer check, eligibility and claim. Immediate shop orders are unchanged.
 7. The prep reminder fires once, and is idempotent across sweeps.
 8. Caps in both directions:
    - a scheduled order does not consume `SEARCHING_LIMIT`;
@@ -156,7 +166,7 @@ two reviews from two different routes, neither of them the writer.
 | Q4 | Keep today's price rules unchanged for scheduled orders: lines snapshotted at placement, basket edit before accept reprices, consent for weights and substitutions, captain may lower the fee? | Yes. Nothing new. |
 | Q5 | Add `shop_orders.prep_alerted_at` (SQLite additive + PG v57)? | Yes. |
 | Q6 | Per-shop opt-in `merchants.accepts_later`, default off (same migration)? | Yes. Shops with perishables or short hours can stay off. |
-| Q7 | A `deliveryLegMinutes` setting for the in-town ride from shop to door? | Yes, default 20, owner-editable like the other shop timers. |
+| Q7 | A `deliveryLegMinutes` setting for the in-town ride from shop to door, snapshotted per order in `shop_orders.delivery_leg_minutes` (same migration)? | Yes, default 20, owner-editable like the other shop timers. |
 
 ## Rollback
 

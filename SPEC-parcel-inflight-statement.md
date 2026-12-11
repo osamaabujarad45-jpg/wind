@@ -65,7 +65,7 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
 | Q1 | Who pays the return leg of a **sender-requested** return (not a failed delivery)? | The sender pays a return fare equal to the original fare, collected from the sender at hand-back. This is a new money rule, so the owner must approve it; until then the statement shows no return amount. |
 | Q2 | May the statement be shared outside the app (text share)? | Yes, text-only, with "Not final · not a tax invoice". |
 | Q3 | A sender dashboard total ("₪ X owed on 3 moving parcels")? | Not now: Wind has no prepaid balance (cash settlement); a total implies one. |
-| Q4 | Price edit during delivery (the Shiply listing claims it)? | No. Wind freezes the fare at quote (`SPEC-change-destination.md` has its own accept flow). |
+| Q4 | A free price edit during delivery (the Shiply listing claims it)? | No. The fare changes only through an accepted offer or a consented destination change (`SPEC-change-destination.md`); the statement always shows the current stored fare. |
 
 ## Testing
 
