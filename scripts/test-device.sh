@@ -8,7 +8,7 @@
 #
 # Suites: typecheck lint unit persistence export parity (default: typecheck lint unit persistence export)
 #   persistence  the full PostgreSQL suite (the repo requires PostgreSQL 18) on a run-owned PostgreSQL 18 sidecar
-#   parity       eleven PostgreSQL suites on the owner's PostGIS 16 device (sandbox-pg-host, the production major)
+#   parity       twelve PostgreSQL suites on the owner's PostGIS 16 device (sandbox-pg-host, the production major)
 #   export       the production web export with the deploy build arguments
 # The container gets one archive, never a mount of the checkout: a clean checkout is archived from git objects (HEAD);
 # uncommitted work sends tracked and unignored regular files only, without .env, .npmrc or keys. Nothing in the
