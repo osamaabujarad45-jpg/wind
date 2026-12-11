@@ -84,8 +84,8 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
     if (orderId == null) fail(400, 'invalid_input');
     const id = Number(orderId);
     if (!Number.isSafeInteger(id) || id <= 0) fail(400, 'invalid_input');
-    const order = await one(`SELECT o.id, o.status, o.driver_id FROM orders o WHERE o.id = ? AND (o.customer_id = ? OR o.driver_id = ? OR EXISTS
-      (SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = o.id AND m.owner_user_id = ?))`, id, user.id, user.id, user.id);
+    // TRK-11: the rider, sender or shop buyer reports a lost item; the captain is the one told, never the reporter.
+    const order = await one('SELECT o.id, o.status, o.driver_id FROM orders o WHERE o.id = ? AND o.customer_id = ?', id, user.id);
     if (!order) return fail(404, 'not_found');
     if (!finishedStatuses.includes(order.status as (typeof finishedStatuses)[number])) fail(409, 'not_finished');
     return { id, driverId: order.driver_id == null ? null : Number(order.driver_id) };
@@ -148,13 +148,17 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
         last_from = 'user', updated_at = ?, order_id = COALESCE(order_id, ?) WHERE id = ? AND status = 'open'`, now, now, orderId, open.id)).changes) thread = open;
     }
     if (!thread) return fail(409, 'try_again');
+    // One captain push per lost-item case: the first lost-item message about this order in this conversation.
+    const newCase = !!lostOrder && !(tagsOf(thread.tags).includes('lost_item')
+      && await one('SELECT 1 FROM support_messages WHERE thread_id = ? AND order_id = ?', thread.id, lostOrder.id));
     // The message keeps its own order: a second order raised in the same conversation stays visible to staff.
     await run('INSERT INTO support_messages (thread_id, sender_id, from_staff, body, created_at, request_id, order_id) VALUES (?, ?, 0, ?, ?, ?, ?)',
       thread.id, user.id, text, now, requestId, orderId);
     if (lostOrder) {
-      const tags = SUPPORT_TAGS.filter(tag => tag === 'lost_item' || tagsOf(thread.tags).includes(tag));
+      const current = tagsOf((await one('SELECT tags FROM support_threads WHERE id = ?', thread.id))?.tags);
+      const tags = SUPPORT_TAGS.filter(tag => tag === 'lost_item' || current.includes(tag));
       await run('UPDATE support_threads SET tags = ? WHERE id = ?', tags.join(','), thread.id);
-      if (lostOrder.driverId != null) await deps.queuePush([lostOrder.driverId], 'support', lostOrder.id);
+      if (newCase && lostOrder.driverId != null) await deps.queuePush([lostOrder.driverId], 'support', lostOrder.id);
     }
     // A new conversation tells the staff once; follow-ups show in the inbox count instead of a push each.
     if (opened) await deps.queuePush((await deps.staffIds()).filter(id => id !== user.id), 'attention', 0, '/admin/support');

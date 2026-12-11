@@ -58,6 +58,10 @@ try {
   await call('/support/messages', { token: stranger.token, body: {
     body: 'This is not my order', requestId: randomUUID(), topic: 'lost_item', orderId: finished.id,
   }, expect: 404 });
+  // The captain is the one told, never the reporter (TRK-11).
+  await call('/support/messages', { token: captain.token, body: {
+    body: 'A passenger left a bag', requestId: randomUUID(), topic: 'lost_item', orderId: finished.id,
+  }, expect: 404 });
   const activeResponse = await call('/support/messages', { token: customer.token, body: {
     body: 'I lost something', requestId: randomUUID(), topic: 'lost_item', orderId: active.id,
   }, expect: 409 });
@@ -72,6 +76,7 @@ try {
   assert.equal(first.thread.orderId, finished.id);
   const stored = db.prepare('SELECT tags FROM support_threads WHERE id = ?').get(first.thread.id);
   assert.equal(stored.tags, 'lost_item');
+  db.prepare("UPDATE support_threads SET tags = 'payment,lost_item' WHERE id = ?").run(first.thread.id); // a staff tag kept below
   assert.equal((await call('/admin/support?tag=lost_item', { token: admin.token })).length, 1);
   const counts = Object.fromEntries((await call('/admin/support/tags', { token: admin.token })).map(row => [row.tag, row.count]));
   assert.equal(counts.lost_item, 1);
@@ -90,6 +95,24 @@ try {
   } });
   await settle();
   assert.equal(sent.length, 1, 'replaying the request must not send another captain push');
+
+  // A follow-up about the same lost item is a message, not a new case: no second captain push; staff tags are kept.
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'They are on a blue keyring', requestId: randomUUID(), topic: 'lost_item', orderId: finished.id,
+  } });
+  await settle();
+  assert.equal(sent.length, 1, 'a follow-up on the same case must not push the captain again');
+  assert.equal(db.prepare('SELECT tags FROM support_threads WHERE id = ?').get(first.thread.id).tags, 'payment,lost_item');
+
+  // A returned parcel is finished too; a second order in the same conversation is its own case and tells its captain.
+  const back = await call('/orders', { token: customer.token, body: { ...input, detail: 'Came back', quotedPrice: quote(defaultSettings, input) } });
+  db.prepare("UPDATE orders SET driver_id = ?, status = 'returned', updated_at = ? WHERE id = ?").run(captain.user.id, Date.now(), back.id);
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'My charger was in the returned parcel', requestId: randomUUID(), topic: 'lost_item', orderId: back.id,
+  } });
+  await settle();
+  const support = sent.flat().filter(message => message.data?.kind === 'support'); // the new booking also offers the job
+  assert.deepEqual(support.map(message => message.data.order), [finished.id, back.id]);
   console.log('support lost item: ownership, finished status, staff tag, captain push and replay passed');
 } finally {
   await shutdown();
