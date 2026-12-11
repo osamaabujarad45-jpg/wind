@@ -1,34 +1,71 @@
 // Shared by the app and the API server (src/model.ts calls the classifier). Keep it free of Node-only imports.
-import { servedCity, SERVICE_KM, serviceCities, type CityId, type Point } from './model.ts';
+import { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM, type CityId, type Point } from './model.ts';
 
-export type PricingAreaCity = { id: CityId; latitude: number; longitude: number };
-export type PricingAreasDataset = { version: string; provenance: string; serviceKm: number; servedCities: readonly PricingAreaCity[] };
+export type PricingAreaCity = { readonly id: CityId; readonly latitude: number; readonly longitude: number };
+export type PricingAreaRing = readonly (readonly [number, number])[];
+/**
+ * Everything the classifier reads. A pin belongs to its nearest catalogue city (by squared degrees, first city on a tie)
+ * when that city is served and the pin is within serviceKm of it, or inside a border pocket and within pocketMaxKm.
+ */
+export type PricingAreasDataset = {
+  version: string;
+  provenance: string;
+  /** Every catalogue city, served or not, in catalogue order: an unserved nearest city leaves a pin unserved. */
+  cities: readonly PricingAreaCity[];
+  servedCityIds: readonly CityId[];
+  serviceKm: number;
+  /** [longitude, latitude] rings. */
+  borderPockets: readonly PricingAreaRing[];
+  pocketMaxKm: number;
+};
 export type ParcelCategory = 'same_town' | 'inter_town' | 'needs_pin' | 'unavailable';
 export type ParcelClassification = { category: ParcelCategory; datasetVersion: string };
 export type ParcelStops = { pickupCity?: CityId; dropoffCity?: CityId; pickupPoint?: Point | null; dropoffPoint?: Point | null };
 
-/** v1 is today's rule, not a new one: same declared served city and both pins in it (SERVICE_KM, border pockets included). */
+/** v1 is today's rule, not a new one: model.ts's servedCity (SERVICE_KM, West Bank border pockets) over the same catalogue. */
 export const PRICING_AREAS_V1: PricingAreasDataset = {
   version: 'v1',
-  provenance: '2026-12 isLocalParcel: same declared served city, both pins within SERVICE_KM of its centre',
-  // Getters, not values: model.ts imports this module and this module imports model.ts, so reading the
-  // city list while model.ts is still evaluating would hit the temporal dead zone.
+  provenance: '2026-12 isLocalParcel: same declared served city, both pins in it by servedCity (SERVICE_KM or a West Bank border pocket)',
+  // Getters, not values: model.ts imports this module and this module imports model.ts, so reading these
+  // while model.ts is still evaluating would hit the temporal dead zone.
+  get cities() { return cities; },
+  get servedCityIds() { return serviceCities.map(item => item.id); },
   get serviceKm() { return SERVICE_KM; },
-  get servedCities() { return serviceCities; },
+  get borderPockets() { return WEST_BANK_BORDER_POCKETS; },
+  get pocketMaxKm() { return WEST_BANK_POCKET_MAX_KM; },
 };
+
+function inRing(ring: PricingAreaRing, { latitude: lat, longitude: lng }: Point): boolean {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]!, [xj, yj] = ring[j]!;
+    if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+
+/** The served city a pin falls in under this dataset, or null. For v1 this equals model.ts's servedCity. */
+export function datasetServedCity(dataset: PricingAreasDataset, point: Point): CityId | null {
+  const distance = (item: PricingAreaCity) => (item.latitude - point.latitude) ** 2 + (item.longitude - point.longitude) ** 2;
+  const near = dataset.cities.reduce((nearest, candidate) => distance(candidate) < distance(nearest) ? candidate : nearest);
+  if (!dataset.servedCityIds.includes(near.id)) return null;
+  const km = crowKm(near, point);
+  return km <= dataset.serviceKm || (dataset.borderPockets.some(ring => inRing(ring, point)) && km <= dataset.pocketMaxKm) ? near.id : null;
+}
 
 /** Classifies a parcel's stops. `same_town` is exactly today's isLocalParcel; the other categories are the reasons it is false. */
 export function classifyParcel(dataset: PricingAreasDataset, { pickupCity, dropoffCity, pickupPoint, dropoffPoint }: ParcelStops): ParcelClassification {
   const datasetVersion = dataset.version;
-  const isServed = (id: CityId | undefined) => id !== undefined && dataset.servedCities.some(item => item.id === id);
-  // Same expression as the pre-classifier isLocalParcel, in the same order.
-  if (pickupPoint != null && dropoffPoint != null && pickupCity !== undefined && pickupCity === dropoffCity
-    && servedCity(pickupPoint) === pickupCity && servedCity(dropoffPoint) === dropoffCity)
-    return { category: 'same_town', datasetVersion };
-  // The old rule only looked at pins once both existed, so a missing pin reads as needs_pin first.
+  // Same order as the pre-classifier isLocalParcel: pins, declared cities, then each pin's served city.
   if (pickupPoint == null || dropoffPoint == null) return { category: 'needs_pin', datasetVersion };
+  const pickupServed = datasetServedCity(dataset, pickupPoint);
+  const dropoffServed = datasetServedCity(dataset, dropoffPoint);
+  if (pickupCity !== undefined && pickupCity === dropoffCity && pickupServed === pickupCity && dropoffServed === dropoffCity)
+    return { category: 'same_town', datasetVersion };
   // A declared city we do not serve, or a pin that no served city covers.
-  if (!isServed(pickupCity) || !isServed(dropoffCity) || servedCity(pickupPoint) == null || servedCity(dropoffPoint) == null)
+  const isServed = (id: CityId | undefined) => id !== undefined && dataset.servedCityIds.includes(id);
+  if (!isServed(pickupCity) || !isServed(dropoffCity) || pickupServed == null || dropoffServed == null)
     return { category: 'unavailable', datasetVersion };
+  // Fallthrough: the declared cities differ, or a pin lies in another served town than its declared one.
   return { category: 'inter_town', datasetVersion };
 }

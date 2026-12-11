@@ -1,5 +1,5 @@
 // Shared by the app and the API server (server/main.ts). Keep it free of React Native imports.
-import { classifyParcel, PRICING_AREAS_V1 } from './pricing-areas.ts';
+import { classifyParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-areas.ts';
 
 export const cities = [
   { id: 'ramallah', ar: 'رام الله', en: 'Ramallah', latitude: 31.9038, longitude: 35.2034 },
@@ -318,7 +318,7 @@ export const WEST_BANK_BORDER_POCKETS: readonly (readonly (readonly [number, num
   [[35.002, 31.955], [35.04, 31.955], [35.04, 31.99], [35.001, 31.99], [34.997, 31.98], [34.994, 31.965]],
   [[34.902, 31.365], [35.16, 31.365], [35.20, 31.373], [35.242, 31.386], [35.242, 31.455], [34.920, 31.455], [34.902, 31.436]],
 ];
-const WEST_BANK_POCKET_MAX_KM = 31;
+export const WEST_BANK_POCKET_MAX_KM = 31;
 function inWestBankBorderPocket(point: Point): boolean {
   const { latitude: lat, longitude: lng } = point;
   return WEST_BANK_BORDER_POCKETS.some(ring => {
@@ -371,8 +371,6 @@ export const samePlace = (a: Point & { name: string }, b: Point & { name: string
 export function distanceKm(a: Point, b: Point): number {
   return Math.round(crowKm(a, b) * 1.3 * 10) / 10;
 }
-
-type ParcelStops = { pickupCity?: CityId; dropoffCity?: CityId; pickupPoint?: Point | null; dropoffPoint?: Point | null };
 
 /** Both stops must have pins in the same declared, served city. */
 export function isLocalParcel(stops: ParcelStops): boolean {

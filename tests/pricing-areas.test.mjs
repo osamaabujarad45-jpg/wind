@@ -1,7 +1,9 @@
 // Ticket 09: the pricing-area classifier is a pure refactor of isLocalParcel; v1 must equal the old rule.
 import assert from 'node:assert/strict';
+// pricing-areas.ts is imported before model.ts on purpose: the two modules import each other, and this order
+// proves the classifier module can be the entry point without reading model.ts bindings too early.
+import { classifyParcel, datasetServedCity, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { cities, crowKm, defaultSettings, IN_CITY_DELIVERY_FARE, isLocalParcel, parcelFare, roundHalfUp, servedCity, serviceCities, SERVICE_KM } from '../src/model.ts';
-import { classifyParcel, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 
 // The pre-classifier isLocalParcel, copied verbatim as the reference.
 const referenceIsLocalParcel = ({ pickupCity, dropoffCity, pickupPoint, dropoffPoint }) =>
@@ -63,7 +65,45 @@ assert.ok(unserved, 'the catalog has an unserved city');
 assert.equal(referenceIsLocalParcel({ pickupCity: unserved.id, dropoffCity: unserved.id, pickupPoint: unserved, dropoffPoint: unserved }), false);
 assert.equal(classify({ pickupCity: unserved.id, dropoffCity: unserved.id, pickupPoint: unserved, dropoffPoint: unserved }).category, 'unavailable');
 
-// 3. parcelFare keeps its old values on both tiers and every size.
+// Declared city ids that are invalid or missing, with real pins.
+for (const stops of [
+  { pickupCity: 'atlantis', dropoffCity: 'atlantis', pickupPoint: a, dropoffPoint: a },
+  { pickupCity: undefined, dropoffCity: undefined, pickupPoint: a, dropoffPoint: a },
+  { pickupCity: a.id, dropoffCity: undefined, pickupPoint: a, dropoffPoint: a },
+]) {
+  assert.equal(referenceIsLocalParcel(stops), false);
+  assert.equal(isLocalParcel(stops), false);
+  assert.equal(classify(stops).category, 'unavailable', `declared ${String(stops.pickupCity)}/${String(stops.dropoffCity)} is unavailable`);
+}
+
+// 3. The dataset's servedCity equals model.ts's servedCity over the whole service region, border pockets included.
+let pocketPin = null;
+for (let lat = 31.2; lat <= 32.65; lat += 0.01) {
+  for (let lng = 34.85; lng <= 35.6; lng += 0.01) {
+    const pin = { latitude: lat, longitude: lng };
+    const want = servedCity(pin);
+    assert.equal(datasetServedCity(PRICING_AREAS_V1, pin), want, `servedCity parity at ${lat.toFixed(2)},${lng.toFixed(2)}`);
+    if (want && !pocketPin && crowKm(cities.find(item => item.id === want), pin) > SERVICE_KM + 1) pocketPin = { city: want, pin };
+  }
+}
+assert.ok(pocketPin, 'the region grid reaches a border-pocket pin beyond SERVICE_KM');
+const town = cities.find(item => item.id === pocketPin.city);
+const pocketParcel = { pickupCity: town.id, dropoffCity: town.id, pickupPoint: town, dropoffPoint: pocketPin.pin };
+assert.equal(referenceIsLocalParcel(pocketParcel), true, 'a border-pocket pin is in its town today');
+assert.equal(classify(pocketParcel).category, 'same_town', 'and stays same_town in v1');
+
+// 4. The classifier reads its dataset, not model.ts's constants.
+const nearA = offset(a, 1, 0);
+const local = { pickupCity: a.id, dropoffCity: a.id, pickupPoint: a, dropoffPoint: nearA };
+assert.equal(classify(local).category, 'same_town');
+const tight = { ...PRICING_AREAS_V1, version: 'test-tight', cities: PRICING_AREAS_V1.cities, servedCityIds: PRICING_AREAS_V1.servedCityIds, serviceKm: 0.5, borderPockets: [], pocketMaxKm: 0 };
+assert.deepEqual(classifyParcel(tight, local), { category: 'unavailable', datasetVersion: 'test-tight' }, 'serviceKm comes from the dataset');
+const withoutA = { ...tight, version: 'test-without-a', serviceKm: SERVICE_KM, servedCityIds: PRICING_AREAS_V1.servedCityIds.filter(id => id !== a.id) };
+assert.equal(classifyParcel(withoutA, local).category, 'unavailable', 'served cities come from the dataset');
+const pocketless = { ...PRICING_AREAS_V1, version: 'test-pocketless', cities: PRICING_AREAS_V1.cities, servedCityIds: PRICING_AREAS_V1.servedCityIds, serviceKm: SERVICE_KM, borderPockets: [], pocketMaxKm: 0 };
+assert.equal(classifyParcel(pocketless, pocketParcel).category, 'unavailable', 'border pockets come from the dataset');
+
+// 5. parcelFare keeps its old values on both tiers and every size.
 const referenceFare = o => {
   const base = referenceIsLocalParcel(o) ? IN_CITY_DELIVERY_FARE : defaultSettings.parcelPrice;
   const fare = base + (o.option === 'large' ? defaultSettings.parcelLarge : 0);
