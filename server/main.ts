@@ -29,6 +29,7 @@ import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
+import { registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -417,6 +418,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     assignedAt: r.assigned_at ?? null, pickedUpAt: r.picked_up_at ?? null, completedAt: r.completed_at ?? null,
     sharing: personal && !!r.share_token_hash, scheduledFor: r.scheduled_for ?? null, discount: r.discount ?? 0,
     returnCode: personal && r.status === 'returning' && r.service !== 'shop' && !driverTrackingEnded ? r.return_code ?? null : null,
+    returnRequestedAt: owner || assigned || viewer.role === 'admin' ? r.return_requested_at ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
     exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
@@ -3891,6 +3893,7 @@ registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrd
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
   db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, wakeOrderLive, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
+registerOrderRecipientRoutes(route, { fail, text, normalizePhone, wakeOrderLive, getOrder, run });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
 const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]> => {

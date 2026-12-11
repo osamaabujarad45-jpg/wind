@@ -127,6 +127,7 @@ CREATE TABLE orders (
   completed_at BIGINT CHECK (completed_at BETWEEN -9007199254740991 AND 9007199254740991),
   pickup_contact TEXT,
   return_code TEXT,
+  return_requested_at BIGINT CHECK (return_requested_at BETWEEN -9007199254740991 AND 9007199254740991),
   exception_reason TEXT,
   share_token_hash TEXT,
   share_created_at BIGINT CHECK (share_created_at BETWEEN -9007199254740991 AND 9007199254740991),
