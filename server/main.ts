@@ -88,6 +88,8 @@ import { OperationalTelemetry } from './domain/telemetry.ts';
 
 const DAY = 86_400_000;
 const RELEASE_BEFORE = 30 * 60_000; // scheduled orders reach drivers this long before pickup
+/** RIDE-12: tell a rider a scheduled ride is still unaccepted ten minutes before pickup. */
+export const UNACCEPTED_NOTICE_BEFORE = 10 * 60_000;
 // Sliding inactivity is touched at most hourly; the absolute lifetime still applies.
 const production = process.env.NODE_ENV === 'production';
 const selfService = process.env.WIND_IDENTITY_MODE === 'self-service';
@@ -2459,6 +2461,11 @@ async function releaseJobAlerts(now: number) {
     for (const o of (await all(`SELECT id, service, customer_id FROM orders WHERE status = 'searching' AND scheduled_for IS NOT NULL
       AND scheduled_for <= ? AND scheduled_for > ? AND job_alerted_at IS NULL LIMIT 50`, now + RELEASE_BEFORE, now)))
       if ((await dispatchOrBroadcast(o.service as Service, o.id as number, o.customer_id as number))) (await run('UPDATE orders SET job_alerted_at = ? WHERE id = ? AND job_alerted_at IS NULL', now, o.id));
+    for (const o of (await all(`SELECT id, customer_id FROM orders WHERE service = 'ride' AND status = 'searching' AND scheduled_for IS NOT NULL
+      AND scheduled_for <= ? AND scheduled_for > ? AND unaccepted_notified_at IS NULL LIMIT 50`, now + UNACCEPTED_NOTICE_BEFORE, now)))
+      if ((await run(`UPDATE orders SET unaccepted_notified_at = ? WHERE id = ? AND service = 'ride' AND status = 'searching'
+        AND scheduled_for IS NOT NULL AND scheduled_for <= ? AND scheduled_for > ? AND unaccepted_notified_at IS NULL`, now, o.id, now + UNACCEPTED_NOTICE_BEFORE, now)).changes)
+        await queuePush([o.customer_id as number], 'unaccepted', o.id as number);
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK'));  throw error; }
   await flushPush();
