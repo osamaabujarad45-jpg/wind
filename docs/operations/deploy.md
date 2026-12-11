@@ -402,7 +402,7 @@ update reaches only builds with the same runtime version (the same `expo.version
   flags), so a fingerprint computed where an update is published could differ from the build's and the update would never arrive.
   The runtime is the `app.json` version instead, and `tests/native-runtime.test.mjs` refuses a change to the native inputs (the
   resolved version of every native package in `package-lock.json`, transitive ones included; `app.json` apart from its version,
-  `updates` included; `app.config.js`; `plugins/`; the local module under `modules/`; the bytes of `assets/`) under an unchanged
+  `updates` included; `app.config.js`; each `eas.json` build profile's update channel, following `extends`; `plugins/`; the local module under `modules/`; the bytes of `assets/`) under an unchanged
   version. It cannot see EAS
   environment **values**: changing `GOOGLE_SERVICES_JSON`, a Google Maps key or `WIND_GOOGLE_MAPS` changes the native app, so treat it
   as a native release (new version and APK). **A native change needs a new
