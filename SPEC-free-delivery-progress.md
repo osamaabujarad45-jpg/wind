@@ -24,12 +24,24 @@ reading only, with no code, assets or values taken from it.
 | Q1 | Who pays the captain when the customer's delivery is free? | (a) the shop: a merchant-ledger debit at settlement; (b) Wind operating expenses; (c) split | (a) shop-funded. Each shop decides whether it wants the offer; Wind's margin is unchanged. |
 | Q2 | Who sets the threshold? | per shop (merchant, within admin bounds); one global value; admin per shop | Per shop, set by the merchant. The admin sets the allowed range. Off by default. |
 | Q3 | Is the service fee waived too? | yes / no | No, only the delivery fee. |
-| Q4 | If goods fall below the threshold after placement (sold-out removal, weighed item lighter), does the fee come back? | judged on the placement estimate; re-judged on final goods | Judged on the placement estimate and frozen, because the customer did not cause the drop. |
-| Q5 | Is the captain's pay unchanged? | yes / reduced | Yes. The captain gets the full delivery fee from the funder in Q1, and D-ShopFee lowering stays as it is. |
+| Q4 | When is eligibility judged? (a) A shop-caused drop after placement (sold-out removal, weighed item lighter). (b) A customer basket edit before the shop accepts (`shop.ts:541` reprices). | frozen at placement; re-judged on every change | (a) Judged on the placement estimate and frozen, because the customer did not cause the drop. (b) Re-judged on the edited basket, like the minimum. |
+| Q5 | Is the captain's pay unchanged? (a) The captain lowers the fee (D-ShopFee, `main.ts:3789`). (b) The trip fails after pickup (`shop.ts:1100` charges the delivery fee). | yes / reduced | The captain gets the full stored fee from the Q1 funder. (a) A captain's lowering reduces what the funder pays, not the customer, who already pays ₪0. (b) A failed trip charges the funder, not the customer. Both need ledger tests. |
 
 The answers decide the server rule, the ledger transfer (Q1) and the receipt line. Only
-then is a full spec written: a `merchants.free_delivery_from_agorot` column, a placement
-snapshot, ledger tests, and receipt rendering reused from the existing breakdown.
+then is a full spec written. Its content is conditional on the answers: a per-shop
+threshold column only if Q2 picks per shop, a placement snapshot, ledger tests, and
+receipt rendering reused from the existing breakdown.
+
+**One price everywhere (required in that spec).** The server is the only judge of
+eligibility. It returns the waived fee in the quote or cart response, and the client
+renders that value; the client never computes eligibility itself. The cart breakdown,
+the total, the Place order button amount, the placement request, the order screen and
+the receipt then show the same delivery figure. A test asserts all six agree for a basket
+just below and just above the threshold.
+
+**The lower-fee note.** Today the cart says a captain may lower the delivery fee (P-Cart,
+SYSTEM §2). It is hidden when delivery is free, because the customer pays nothing to
+lower. Showing both would contradict each other.
 
 ## UI sketch (proposal; the design system decides)
 
@@ -52,7 +64,14 @@ new string pair.
   Once reached, the breakdown's Delivery row uses the existing `MoneyLine` `strikeValue`
   (₪ 10 struck through, "Free"); there is no banner and no celebration.
 - Shown only when the shop has a threshold (Q2) and the minimum is met.
-- Accessibility: one sentence in the caption; the struck amount is read as
-  "Delivery free, was ₪ 10". The design system's Arabic line-height rule applies.
+- Accessibility: one sentence in the caption. Today `MoneyLine`'s accessible label omits
+  `strikeValue` (COMPONENTS §5; wind-design skill §§4, 7.1), so a screen reader would
+  say only "Delivery, Free". The kit's `MoneyLine` label must include the struck amount
+  ("Delivery free, was ₪ 10"). That is a kit change, made with every screen that uses
+  `strikeValue`, under design review. The design system's Arabic line-height rule
+  applies.
+- Budget: the design-check counts copy keys, not just characters. The new key is paid
+  for by the minimum line it replaces on screen. If the counts still rise, a key is
+  removed elsewhere in the cart, or the cue does not ship.
 - Review: Codex Hub `gpt-6.2-astra` design review against `docs/design/SYSTEM.md`,
   `node scripts/design-check.mjs`, and an A53 check in Arabic and English.

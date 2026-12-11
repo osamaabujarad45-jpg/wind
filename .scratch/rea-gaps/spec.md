@@ -41,7 +41,12 @@ A gap counts only if **both** sides are anchored:
    de-duplicated across the three apps.
 2. `.scratch/rea-gaps/plan.md`: dependency graph, phases, checkpoints, risks, and the
    owner questions.
-3. `.scratch/rea-gaps/issues/NN-<slug>.md`: one ticket per vertical slice, in the project
+3. **Coverage record**, at the top of the catalogue, one line per app. It gives: the
+   package and version read; which evidence sources were read (summary JSON, raw probe
+   pages, the November study, the listing); how many components or class families were
+   walked versus present; and what was not read, and why. "No gap found" in an area is
+   only claimed for areas the record says were read.
+4. `.scratch/rea-gaps/issues/NN-<slug>.md`: one ticket per vertical slice, in the project
    tracker format (`docs/agents/issue-tracker.md`), with a `Status:` triage label.
 
 ### Gap record
@@ -73,6 +78,10 @@ A gap counts only if **both** sides are anchored:
 ## Success criteria
 
 - Every gap row has both anchors and a verdict; each [O]/[I]/[U] tag matches its anchor.
+- The coverage record is present for all three apps.
+- The lead verifies **every** `missing`/`partial` Wind anchor that backs an adopt or adapt
+  verdict, and a sample of the others. Each verified row is marked "lead-verified". A
+  non-GPT researcher's anchor that is not verified cannot back a ticket.
 - Every rejected false gap is listed with the Wind `file:line` that already covers it.
 - Every adopt/adapt gap maps to at least one ticket of size S or M, with acceptance
   criteria, verification and dependencies. No ticket exceeds about 5 files.
@@ -84,6 +93,6 @@ A gap counts only if **both** sides are anchored:
 
 Three read-only research subagents, one per app, each on a different allowed route, all
 using the same gap-record schema (brief: `C:/w/wind-tools/rea-gaps/brief.md`). The lead
-merges, verifies a sample of Wind anchors in code, de-duplicates the cross-app gaps (X),
+merges, verifies the Wind anchors in code (see success criteria), de-duplicates the cross-app gaps (X),
 then writes the plan and tickets. An Ember review follows; if Ember wrote any part, the
 review goes to another route.

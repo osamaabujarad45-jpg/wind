@@ -21,13 +21,18 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
 - The return request (`server/domain/order-recipient.ts`) changes state only. **No rule
   says who pays a sender-requested return leg.** DRV-17 pays the captain the return leg for
   a *failed* parcel; a return the *sender asked for* is not covered.
-- Goods COD is off (`WIND_GOODS_COD`, `server/domain/payments.ts:68`), so no collected
-  goods money appears on a parcel today.
+- A sender's return request only sets `orders.return_requested_at`
+  (`order-recipient.ts:46`). It is not the `returning` status, which a failed delivery
+  enters. The statement shows the two differently.
+- Goods COD is off by default (`WIND_GOODS_COD`, `server/domain/payments.ts:68`). The
+  code for it exists, though (`merchant_cod`, read by `getCod` at `payments.ts:230`). The
+  statement shows no goods COD line in this version, and says so in a test, so that
+  turning the flag on later is a deliberate spec change.
 
 ## Proposed (read-only, no new money rule)
 
-1. A statement view for the sender's own parcel in `assigned`, `at_pickup`, `in_transit`,
-   `on_hold` or `returning`. It reuses the receipt line builder: the existing
+1. A statement view for the **sender's** own parcel in `assigned`, `at_pickup`,
+   `in_transit`, `on_hold` or `returning`, or with a pending return request. It reuses the receipt line builder: the existing
    `lines`/`fareLines`/`paymentLine` move into a shared pure function in
    `src/receipt-payment.ts`, used by both the receipt and the statement, so the two can
    never disagree.
@@ -36,8 +41,12 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
    final" until completed; a completed parcel opens the existing receipt.
 3. Returning parcels show the return state and the frozen original fare only. A return
    amount appears **only after Q1 is decided.**
-4. No server change: the data comes from `GET /api/orders/:id` (sender-only, existing
-   access rules). Share is text-only, like the receipt, and carries "Not final · not a
+4. No server change: the data comes from `GET /api/orders/:id`. That endpoint also
+   serves the assigned captain and admins (`getOrder`, `server/main.ts:574`), so the
+   **screen** is gated: it renders only when the viewer is the order's customer in
+   personal mode (the same `personal` test as `getOrder`). Otherwise it redirects to the
+   order screen, as the receipt does. The captain and admins keep their existing views.
+   No new endpoint. Share is text-only, like the receipt, and carries "Not final · not a
    tax invoice".
 5. Layout and copy follow the design system (receipt layout, kit `MoneyLine`). Design
    review by Codex Hub `gpt-6.2-astra`; the design-check budget may not rise, so the view
@@ -55,9 +64,15 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
 ## Testing
 
 - Pure unit test of the shared line builder: completed and in-flight orders give
-  identical fare, payer and total lines; returning shows no return amount.
-- Access: a sender sees the statement; the recipient, a captain or another customer gets
-  the existing 404/403.
+  identical fare and total lines; `returning` and a pending return request each show no
+  return amount, with their own state wording.
+- Payment wording, one test each, with new statement wording rather than the
+  receipt's issue or proof lines: sender pays cash at pickup (before and after pickup);
+  recipient pays at delivery; a legacy order with no recorded payer shows no payer line
+  rather than a guess. No goods COD line in any case.
+- Access: the sender sees the statement. The assigned captain and an admin are
+  redirected to the order screen, even though the API returns them the order. The
+  recipient and another customer get the existing 404/403.
 - Screens refreshed (`npm run screens`), and an A53 check in Arabic and English.
 - Gates: both typechecks, expo lint, design-check, and the affected suites in the Docker
   cloud sandbox. Two reviews from different routes, neither the writer, because the
