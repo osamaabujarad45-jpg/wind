@@ -1,28 +1,11 @@
 // Shared by the app and the API server (server/main.ts). Keep it free of React Native imports.
+import { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM, type CityId, type Point } from './service-area.ts';
+import { isSameTownParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-areas.ts';
+// The city catalogue and the service-area geometry live in service-area.ts, a leaf module that pricing-areas.ts also
+// imports, so model.ts and pricing-areas.ts never import each other.
+export { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM };
+export type { CityId, Point };
 
-export const cities = [
-  { id: 'ramallah', ar: 'رام الله', en: 'Ramallah', latitude: 31.9038, longitude: 35.2034 },
-  { id: 'bireh', ar: 'البيرة', en: 'Al-Bireh', latitude: 31.9107, longitude: 35.2164 },
-  { id: 'nablus', ar: 'نابلس', en: 'Nablus', latitude: 32.2211, longitude: 35.2544 },
-  { id: 'hebron', ar: 'الخليل', en: 'Hebron', latitude: 31.5326, longitude: 35.0998 },
-  { id: 'bethlehem', ar: 'بيت لحم', en: 'Bethlehem', latitude: 31.7054, longitude: 35.2024 },
-  { id: 'jenin', ar: 'جنين', en: 'Jenin', latitude: 32.4612, longitude: 35.3005 },
-  { id: 'tulkarm', ar: 'طولكرم', en: 'Tulkarm', latitude: 32.3116, longitude: 35.0279 },
-  { id: 'qalqilya', ar: 'قلقيلية', en: 'Qalqilya', latitude: 32.1960, longitude: 34.9810 },
-  { id: 'jericho', ar: 'أريحا', en: 'Jericho', latitude: 31.8667, longitude: 35.4500 },
-  { id: 'salfit', ar: 'سلفيت', en: 'Salfit', latitude: 32.0837, longitude: 35.1808 },
-  { id: 'tubas', ar: 'طوباس', en: 'Tubas', latitude: 32.3209, longitude: 35.3693 },
-  { id: 'jerusalem', ar: 'القدس', en: 'Jerusalem', latitude: 31.7892, longitude: 35.2377 },
-  { id: 'gaza', ar: 'غزة', en: 'Gaza', latitude: 31.5017, longitude: 34.4668 },
-  { id: 'deir_albalah', ar: 'دير البلح', en: 'Deir al-Balah', latitude: 31.4183, longitude: 34.3503 },
-  { id: 'khan_younis', ar: 'خان يونس', en: 'Khan Younis', latitude: 31.3462, longitude: 34.3063 },
-  { id: 'rafah', ar: 'رفح', en: 'Rafah', latitude: 31.2968, longitude: 34.2435 },
-] as const;
-
-export type CityId = typeof cities[number]['id'];
-// Keep all city IDs in the catalog for stored orders, places, and command recovery.
-const inactiveCities = new Set<CityId>(['gaza', 'deir_albalah', 'khan_younis', 'rafah']);
-export const serviceCities = cities.filter(item => !inactiveCities.has(item.id));
 export const isServiceCity = (id: unknown): id is CityId => serviceCities.some(item => item.id === id);
 
 export type Service = 'parcel' | 'ride' | 'freight' | 'shop';
@@ -96,7 +79,6 @@ export type SafetyKind = 'unsafe_driving' | 'harassment' | 'accident' | 'threat'
 // "other" leads: it is the preselected chip, and a chip rail's far end starts off-screen (Safety in order/[id].tsx)
 export const safetyKinds: SafetyKind[] = ['other', 'unsafe_driving', 'harassment', 'accident', 'threat'];
 export type Plan = 'plus' | 'pro';
-export type Point = { latitude: number; longitude: number };
 export type DestinationChange = {
   id: string; city: CityId; point: Point | null; note: string;
   oldPrice: number; oldDiscount: number; price: number; discount: number;
@@ -308,16 +290,6 @@ export function nearestCity(point: Point): CityId {
   }).id;
 }
 
-// ponytail: 20 km as the crow flies from a served city centre stands in for real service zones; the app and the API share the one bound.
-export const SERVICE_KM = 20;
-// West Bank border pockets strictly inside infra/osrm/west-bank.geojson (1949 Armistice Line and west of the Jordan River)
-// whose villages sit 20–30 km from their nearest governorate seat (Jordan Valley, West Ramallah/Salfit, South Hebron Hills).
-export const WEST_BANK_BORDER_POCKETS: readonly (readonly (readonly [number, number])[])[] = [
-  [[35.36, 32.02], [35.515, 32.02], [35.515, 32.04], [35.524, 32.06], [35.5334, 32.10], [35.531, 32.107], [35.537, 32.14], [35.545, 32.16], [35.552, 32.18], [35.555, 32.20], [35.556, 32.22], [35.553, 32.25], [35.46, 32.25], [35.36, 32.09]],
-  [[35.002, 31.955], [35.04, 31.955], [35.04, 31.99], [35.001, 31.99], [34.997, 31.98], [34.994, 31.965]],
-  [[34.902, 31.365], [35.16, 31.365], [35.20, 31.373], [35.242, 31.386], [35.242, 31.455], [34.920, 31.455], [34.902, 31.436]],
-];
-const WEST_BANK_POCKET_MAX_KM = 31;
 function inWestBankBorderPocket(point: Point): boolean {
   const { latitude: lat, longitude: lng } = point;
   return WEST_BANK_BORDER_POCKETS.some(ring => {
@@ -354,14 +326,6 @@ export const foldPlace = (text: string) => text.normalize('NFKC').normalize('NFD
   .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06f0))
   .replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 
-/** Straight-line km (haversine). */
-export function crowKm(a: Point, b: Point): number {
-  const rad = (deg: number) => deg * Math.PI / 180;
-  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 +
-    Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.sqrt(h));
-}
-
 /** The same place listed twice: the same folded name within a few hundred metres (also the server's rule for approved
  * suggestions, server/domain/place-index.ts). A namesake in another town, or a different place next door, is a different place. */
 export const samePlace = (a: Point & { name: string }, b: Point & { name: string }) => foldPlace(a.name) === foldPlace(b.name) && crowKm(a, b) < 0.3;
@@ -371,12 +335,9 @@ export function distanceKm(a: Point, b: Point): number {
   return Math.round(crowKm(a, b) * 1.3 * 10) / 10;
 }
 
-type ParcelStops = { pickupCity?: CityId; dropoffCity?: CityId; pickupPoint?: Point | null; dropoffPoint?: Point | null };
-
 /** Both stops must have pins in the same declared, served city. */
-export function isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint }: ParcelStops): boolean {
-  return pickupPoint != null && dropoffPoint != null && pickupCity !== undefined && pickupCity === dropoffCity
-    && servedCity(pickupPoint) === pickupCity && servedCity(dropoffPoint) === dropoffCity;
+export function isLocalParcel(stops: ParcelStops): boolean {
+  return isSameTownParcel(PRICING_AREAS_V1, stops);
 }
 
 /** Same-town parcels start at ₪10, inter-town at ₪20; a large parcel adds parcelLarge (₪10) on either tier (7 Dec 2026). */

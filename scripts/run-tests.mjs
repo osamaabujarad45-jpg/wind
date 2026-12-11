@@ -218,6 +218,7 @@ const suites = [
   "merchant-universal-ux.test.mjs",
   "ride-pricing.test.mjs",
   "shop-pricing.test.mjs",
+  "pricing-areas.test.mjs",
   "flow-views.test.mjs",
   "captain-signup.test.mjs",
   "order-recovery-banner.test.mjs",
