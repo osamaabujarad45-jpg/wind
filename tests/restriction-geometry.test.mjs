@@ -10,6 +10,13 @@ assert.equal(segmentsIntersect([0, 0], [2, 0], [1, 0], [1, 1]), true, 'T-touch i
 assert.equal(segmentsIntersect([0, 0], [2, 0], [1, 0], [3, 0]), true, 'collinear overlap intersects');
 assert.equal(segmentsIntersect([0, 0], [1, 0], [2, 0], [3, 0]), false, 'collinear but disjoint');
 assert.equal(segmentsIntersect([0, 0], [1, 0], [0, 1], [1, 1]), false);
+// Tiny but real segments (~10 cm): the collinear tolerance scales with segment size.
+assert.equal(segmentsIntersect([35, 32], [35.000001, 32], [35.0000005, 31.9999995], [35.0000005, 32.0000005]), true, '10 cm crossing');
+assert.equal(segmentsIntersect([35, 32], [35.000001, 32], [35.0000005, 32.0000001], [35.0000005, 32.0000005]), false, '10 cm near miss');
+assert.equal(segmentsIntersect([35, 32], [35.000001, 32], [35.0000005, 32], [35.0000005, 32.0000005]), true, '10 cm T-touch');
+assert.equal(segmentsIntersect([35.1, 32.1], [35.3, 32.4], [35.2, 32.25], [35.4, 32.55]), true, 'collinear overlap at real coordinates');
+// The head measures to the geodesic: a 79 km east-west route bows ~61 m north of its chord.
+assert.equal(linesWithinDistance([[34.85, 32], [35.6, 32]], [[35.225, 32.0018526], [35.225, 32.0018626]], 205), true, 'east-west geodesic bow');
 assert.equal(linesIntersect([[0, 0], [1, 0]], [[0, 1], [1, 1]]), false);
 assert.equal(linesWithinDistance([[35, 32]], [[35, 32.001]], 200), false, 'degenerate lines are rejected');
 assert.equal(linesWithinDistance([[35, 32], [35.01, 32]], [[35, 32.00108], [35.01, 32.00108]], 200), true);

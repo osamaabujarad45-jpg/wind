@@ -5,8 +5,16 @@ const EARTH_RADIUS_M = 6_371_008.8;
 const METRES_PER_DEGREE = Math.PI / 180 * EARTH_RADIUS_M;
 const EPSILON = 1e-12;
 
+// Orientation values below this fraction of |ab|·|ac| are floating-point noise and count as
+// collinear. Relative, so a 10 cm road segment is judged like a 10 km one.
+const RELATIVE_EPSILON = 1e-12;
+
+/** Sign-bearing orientation of c against a→b; exactly 0 when c is collinear within rounding noise. */
 function orientation(a: Position, b: Position, c: Position): number {
-  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const abx = b[0] - a[0], aby = b[1] - a[1], acx = c[0] - a[0], acy = c[1] - a[1];
+  const value = abx * acy - aby * acx;
+  const scale = (Math.abs(abx) + Math.abs(aby)) * (Math.abs(acx) + Math.abs(acy));
+  return Math.abs(value) <= RELATIVE_EPSILON * scale ? 0 : value;
 }
 
 function onSegment(a: Position, b: Position, p: Position): boolean {
@@ -20,13 +28,10 @@ export function segmentsIntersect(a: Position, b: Position, c: Position, d: Posi
   const abD = orientation(a, b, d);
   const cdA = orientation(c, d, a);
   const cdB = orientation(c, d, b);
-  const opposite = (first: number, second: number) =>
-    (first > EPSILON && second < -EPSILON) || (first < -EPSILON && second > EPSILON);
+  const opposite = (first: number, second: number) => (first > 0 && second < 0) || (first < 0 && second > 0);
   if (opposite(abC, abD) && opposite(cdA, cdB)) return true;
-  return (Math.abs(abC) <= EPSILON && onSegment(a, b, c)) ||
-    (Math.abs(abD) <= EPSILON && onSegment(a, b, d)) ||
-    (Math.abs(cdA) <= EPSILON && onSegment(c, d, a)) ||
-    (Math.abs(cdB) <= EPSILON && onSegment(c, d, b));
+  return (abC === 0 && onSegment(a, b, c)) || (abD === 0 && onSegment(a, b, d)) ||
+    (cdA === 0 && onSegment(c, d, a)) || (cdB === 0 && onSegment(c, d, b));
 }
 
 export function linesIntersect(first: LineString, second: LineString): boolean {
