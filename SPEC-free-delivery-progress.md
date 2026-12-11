@@ -129,12 +129,14 @@ service S, stored fee F (after any captain lowering) and `fund = waived ? min(F,
   (b) `F - S <= G < F` (a shop-side drop; the waiver never un-waives, Q4a): the shop funds G; `door_short` is
       `-(F - G)`, so Wind pays what the shop cannot.
   (c) `G + S < F` (a drop removed almost every item): the shop funds G; `door_short` is `-S`; the captain keeps all the
-      door cash and is still owed `F - G - S`, which Wind pays once as a captain-book row of kind `free_delivery_gap`
+      door cash and is still owed the gap, `max(0, F - max(collected, G + S))` (`F - G - S` on an exact or short door,
+      zero once the door reached F), which Wind pays once as a captain-book row of kind `free_delivery_gap`
       (ref `shop-free-delivery-gap-{id}`) with its Wind `opex_trip` row (ref `shop-free-delivery-gap-opex-{id}`) and,
       on PostgreSQL, its own trip journal (`businessRef` `order:{id}:shop_free_delivery_gap`, so it never collides with
-      a reattempt's `order:{id}:shop_trip`). `shopDue` already subtracts every captain-book row, so it settles; the
+      a reattempt's `order:{id}:shop_trip`; kind `adjustment`, reason "Captain delivery fee, shop free-delivery gap"). `shopDue` already subtracts every captain-book row, so it settles; the
       earnings trip sum excludes kind `free_delivery_gap`, because `orders.price` already counts F.
-  In every case Wind's two rows together carry `F - G` when G < F.
+  When G < F, Wind's rows together carry `F - G` on an exact door (`door_short` alone in case (b), `door_short` plus
+  the gap row in case (c)).
 - merchant book: one `free_delivery` row of `-fund`, ref `shop-free-delivery-{id}`, beside today's `goods` and
   `commission` rows. The merchant balance can go below zero only if `fund` plus the goods commission exceeds G; the
   payout cap (`payableAgorot`, `shop.ts` MER-07) already refuses a payout above the balance, so a negative balance
@@ -143,7 +145,7 @@ service S, stored fee F (after any captain lowering) and `fund = waived ? min(F,
   `min(G - fund, held)`, the service leg `held - goodsLeg`, the over leg `atDoor - held`. Every leg is zero or more
   (the ledger refuses a negative one), the receivable debit equals their sum, and the shop goods payable is credited
   `G - fund` on an exact door.
-- No captain-book row and no Wind row on an exact door: Wind's commission on delivery is unchanged, and Wind's net
+- In case (a), no captain-book row and no Wind row on an exact door: Wind's commission on delivery is unchanged, and Wind's net
   equals a normal order.
 A reattempt's extra fee stays Wind's operating expense (`payTrip` retry, unchanged). Cancellations, failed deliveries
 and returns post exactly what they post today (Q6): the shop pays only for completed orders. A later goods refund posts
@@ -163,7 +165,8 @@ captain keeps F of the goods cash); no `door_short`; the merchant balance is `G 
 journal balances and the goods payable credit is `G - F`. Over- and under-collection post only the customer's excess
 or shortfall. In cases (b) and (c) the shop funds G and no journal leg is negative.
 Case (b): `door_short = -(F - G)`, no gap row. Case (c): `door_short = -S`, a `free_delivery_gap` row of `F - G - S`,
-earnings gross F, and with an approved reattempt both trip journals post without an idempotency conflict.
+earnings gross F, and with an approved reattempt both trip journals post without an idempotency conflict; with
+an over-collected door the gap shrinks to `max(0, F - collected)` and `shopDue` pays the fee once.
 Reattempt adds only Wind's opex row; cancel, fail and return post today's rows and no `free_delivery` row; a refund
 leaves `free_delivery`. Admin maximum 0 refuses the merchant setting; a threshold below the shop's delivery fee is
 refused. Two reviews from two routes, neither the writer (money).
