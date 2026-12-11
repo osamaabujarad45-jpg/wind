@@ -13,8 +13,9 @@ const bookingRejectionsTable = `CREATE TABLE IF NOT EXISTS order_command_rejecti
  * A quote is a price promise; SQLite keeps it with the PostgreSQL guard's rules (postgres-quote-privacy.sql and
  * postgres-parcel-priority.sql): fare, route, scope and expiry never change; only a deleted (blocked) customer's
  * personal fields may change, and only to the scrubbed value ('' or NULL); consumption happens once. DELETE is not
- * guarded, as on PostgreSQL, so the purge of expired unconsumed quotes still runs. Startup drops and re-creates
- * both triggers (as PostgreSQL's CREATE OR REPLACE), so a corrected rule reaches existing databases. Exported for tests
+ * guarded, as on PostgreSQL, so the purge of expired unconsumed quotes still runs. Startup drops both triggers
+ * before its migrations and re-creates them after (as PostgreSQL's CREATE OR REPLACE), so a corrected rule reaches
+ * existing databases and a table rebuild never runs under them. Exported for tests
  * that rewrite a quote on purpose (drop, write, re-run this).
  */
 export const sqliteQuoteGuard = `
@@ -61,6 +62,9 @@ export function initializeSqlite(db: DatabaseSync) {
 const networkJournal = process.env.SQLITE_JOURNAL === 'DELETE'; if (networkJournal) db.exec('PRAGMA journal_mode = DELETE;'); else try { db.exec('PRAGMA journal_mode = WAL;'); } catch { db.exec('PRAGMA journal_mode = DELETE;'); } db.exec(`PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL; PRAGMA busy_timeout = ${networkJournal ? 5_000 : 250};`);
 if (Number(db.prepare('PRAGMA user_version').get()!.user_version) > 3) throw new Error('Database schema is newer than this API');
 if (db.prepare('PRAGMA quick_check').get()!.quick_check !== 'ok') throw new Error('Database integrity check failed');
+// The quote guard reads users, so a table rebuild below (DROP users + RENAME) would fail while it exists.
+// Drop it before any migration; it is re-created after the last one (end of this function).
+db.exec('DROP TRIGGER IF EXISTS quotes_immutable; DROP TRIGGER IF EXISTS quotes_consumed_once;');
 db.exec('BEGIN IMMEDIATE');
 try { db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -353,10 +357,6 @@ for (const table of ['orders', 'quotes'])
     db.exec(`ALTER TABLE ${table} ADD COLUMN priority TEXT NOT NULL DEFAULT 'standard' CHECK (priority IN ('standard','same_day') AND (service = 'parcel' OR priority = 'standard'))`);
 if (!(db.prepare('PRAGMA table_info(quotes)').all() as Row[]).some(r => r.name === 'declared_scope'))
   db.exec('ALTER TABLE quotes ADD COLUMN declared_scope TEXT');
-db.exec('DROP TRIGGER IF EXISTS quotes_immutable; DROP TRIGGER IF EXISTS quotes_consumed_once;');
-db.exec(sqliteQuoteGuard); // after priority and declared_scope exist
-// PostgreSQL's quote indexes: the minute maintenance scrubs by customer and purges by expiry.
-db.exec('CREATE INDEX IF NOT EXISTS quotes_customer_created ON quotes(customer_id, created_at); CREATE INDEX IF NOT EXISTS quotes_expires ON quotes(expires_at);');
   // Optional local operator history must not change the installed delivery schema.
   if (process.env.WIND_OPENCODE_ENABLED === '1' && process.env.NODE_ENV !== 'production') db.exec(`CREATE TABLE IF NOT EXISTS opencode_jobs (
     id TEXT PRIMARY KEY,
@@ -572,5 +572,13 @@ if (!orderCols.includes('cash_payer'))
 if (!orderCols.includes('pickup_code'))
   db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
 initializeSqliteAccountProfiles(db);
+// After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
+// maintenance uses to scrub by customer and purge by expiry.
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(sqliteQuoteGuard);
+  db.exec('CREATE INDEX IF NOT EXISTS quotes_customer_created ON quotes(customer_id, created_at); CREATE INDEX IF NOT EXISTS quotes_expires ON quotes(expires_at);');
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
 
 }
