@@ -16,8 +16,12 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
 - `src/app/receipt/[id].tsx` renders only completed orders. Any other status redirects to
   the order (`receipt/[id].tsx:38`). The lines come from `fareLines`, `paymentLine` and
   `receiptTotal` in `src/receipt-payment.ts`.
-- The fare is frozen at quote or booking. The cash payer (sender or recipient) is fixed
-  at booking.
+- The fare set at quote or booking stands unless an accepted offer or a consented
+  destination change reprices it (`SPEC-change-destination.md`); the statement shows
+  the order's current fare. The cash payer (sender or recipient) is fixed at booking.
+- `paymentLine` (`src/receipt-payment.ts:13-19`) does not read `cashPayer`: for a
+  customer without a collection record it always gives the generic delivery-payment
+  wording. Sender-paid parcels collect at pickup (`server/main.ts:3972-3974`).
 - The return request (`server/domain/order-recipient.ts`) changes state only. **No rule
   says who pays a sender-requested return leg.** DRV-17 pays the captain the return leg for
   a *failed* parcel; a return the *sender asked for* is not covered.
@@ -34,9 +38,10 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
 1. A statement view for the **sender's** own parcel in `assigned`, `at_pickup`,
    `in_transit`, `on_hold` or `returning` (a pending return request can only exist in
    `at_pickup`, `in_transit` or `on_hold`, `order-recipient.ts:44-46`). It reuses the receipt line builder: the existing
-   `lines`/`fareLines`/`paymentLine` move into a shared pure function in
-   `src/receipt-payment.ts`, used by both the receipt and the statement, so the two can
-   never disagree.
+   `lines`/`fareLines` move into a shared pure function in `src/receipt-payment.ts`, used
+   by both the receipt and the statement, so the fare can never disagree. Payment
+   wording is a **new payer-aware pure function** (it reads `cashPayer`, the status and
+   any collection record), never implying a payment that has not been recorded.
 2. Lines: statement no. (the order code), route, size, frozen fare, who pays and when
    ("Recipient pays ₪ 20 at delivery"), recipient (masked phone), state. Marked "Not
    final" until completed; a completed parcel opens the existing receipt.

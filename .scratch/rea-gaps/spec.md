@@ -29,7 +29,7 @@ A gap counts only if **both** sides are anchored:
 |---|---|---|
 | Distilled evidence (11 Dec) | `docs/REA/evidence/*-summary.json` | Component inventory, class probes, unknowns |
 | Raw REA bundles (11 Dec) | `C:/w/wind-rea-1211/.rea/evidence/<pkg>/{report,package,components-page-0}.json` | Full probe pages. Gitignored; never committed or quoted beyond identifiers |
-| Current gap docs | `docs/REA/{uber,haat,shiply,LEDGER,README}.md` | C1–C17 |
+| Current gap docs | `docs/REA/{uber,haat,shiply,LEDGER,README}.md` | C1–C18 (C17a closes C17) |
 | Uber deep pass (31 Oct) | `research_notes/REA Uber app reverse engineering/` | Deep-link census, exported-component gates |
 | November study apps | `C:/Users/osama/OneDrive/Documents/wind-competitors/` (`wind-comp-{uber,haat,shiply}/{STUDY,SPEC,REA-GAP-FIX-2026-11-17}.md`, `LEDGER.md`, `CROSS-APP-ANALYSIS.md`, `REA-SHIPLY-EVIDENCE-2026-11-17.md`, `REA-VERIFY-2026-11-17.md`) | Historical, partly superseded: a claim from there is a lead, not proof |
 | Earlier Wind REA docs | `docs/REA/2026-11-15-*.md`, `docs/REA/2026-11-16-SHOP-LINE.md` | What earlier passes already decided |

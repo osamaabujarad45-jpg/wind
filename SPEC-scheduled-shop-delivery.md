@@ -68,21 +68,29 @@ instead of the silent "now".
 4. **One release rule.** For a scheduled shop order, the release time is
    `release_at = scheduledFor − deliveryLegMinutes − shopDispatchLeadMinutes`. Here
    `deliveryLegMinutes` is a new owner setting (Q7; proposed default 20, in-town
-   only). Two things follow:
+   only), **snapshotted on the order at placement** so a later settings change does not
+   move an accepted slot. `release_at` is stored once, at placement. Two things follow:
    - Nothing reaches captains before `release_at`. The sweep, ready-early
      (`shop.ts:839`), dispatch, job alerts, the board and claim all apply it.
-   - From `release_at` on, nothing hides the order. The board, eligibility and claim
-     use `release_at` for scheduled shop orders instead of
-     `scheduled_for − RELEASE_BEFORE`.
+   - From `release_at` on, nothing hides the order. One shared predicate replaces
+     `scheduled_for − RELEASE_BEFORE` for scheduled shop orders in every place that
+     reads it today: the jobs board (`main.ts:3678`), the direct order read for a
+     released captain, eligibility (`eligibility.ts:65`), claim
+     (`driver-refusal.ts:32`), and the push worker's job/offer check
+     (`server/worker.ts:96`, which otherwise drops a job push for an order scheduled
+     more than 30 minutes ahead). `release()` sets `job_alerted_at`, so the generic
+     scheduled-alert sweep (`main.ts:2451-2459`) never sends a second alert.
 
    Ready-early on a scheduled order keeps the order ready and leaves it unreleased
    until `release_at`. Immediate shop orders keep today's behaviour exactly.
 5. **Shop reminder.** At `ready_target − prep`, the shop gets one push: "start
    preparing". This needs one additive column (Q5).
-6. **Customer cancel** (Q3). Free until the shop accepts, as today. Whether a free cancel
-   is also allowed after accept is an owner decision. So is which event closes it: the
-   shop marking `preparing` (`shop.ts:738`) or the reminder time, whichever comes
-   first, is the recommendation. A cancel and `preparing` that race are settled by one
+6. **Customer cancel: already decided (DLV-11, DLV-23, D-2), no new rule.** Free and
+   direct until the shop accepts (`customer_before_accept`). While the shop's state is
+   `accepted`, free only through support (`customer_via_support_accepted`); an assigned
+   captain is paid the distance driven from operating expenses. From `preparing` on it
+   is refused. For a scheduled order, `accepted` can last hours, and these rules apply
+   unchanged. A support cancel and `preparing` that race are settled by one
    compare-and-set on `merchant_state = 'accepted'`: whichever commits first wins, and
    the loser gets 409.
 7. **Money guards kept.**
@@ -132,7 +140,7 @@ instead of the silent "now".
    `slot_closed`); a prep override or extension that would miss the slot gets
    `slot_infeasible`; a consent pause past `release_at`.
 10. The cash ceiling and PAY-09 are checked at placement.
-11. Customer cancel rules per Q3.
+11. Customer cancel per DLV-11/DLV-23, including the cancel-versus-`preparing` race.
 
 Gates: both typechecks, expo lint, design-check, the affected suites plus parity in the
 Docker cloud sandbox, an A53 walk of Now / Later. This is a money and persistence change:
@@ -144,7 +152,7 @@ two reviews from two different routes, neither of them the writer.
 |---|---|---|
 | Q1 | Slot horizon and lead | Today plus 2 days, 30-minute windows, at least 60 minutes ahead (groceries; rides use 7 days). |
 | Q2 | Shop accept deadline | `max(placement, next opening) + shopAcceptMinutes`; refuse a slot the shop could not accept before prep start. |
-| Q3 | Free customer cancel after the shop accepts, and which event ends it? | Yes, free until the shop marks `preparing` or the reminder time, whichever is first. A race is settled by one compare-and-set. |
+| Q3 | *(Answered by the SRS: DLV-11, DLV-23, D-2. See §6.)* Confirm no extra free-cancel window is wanted for orders scheduled far ahead. | No extra window: support can still cancel for free while `accepted`. |
 | Q4 | Keep today's price rules unchanged for scheduled orders: lines snapshotted at placement, basket edit before accept reprices, consent for weights and substitutions, captain may lower the fee? | Yes. Nothing new. |
 | Q5 | Add `shop_orders.prep_alerted_at` (SQLite additive + PG v57)? | Yes. |
 | Q6 | Per-shop opt-in `merchants.accepts_later`, default off (same migration)? | Yes. Shops with perishables or short hours can stay off. |
@@ -152,8 +160,10 @@ two reviews from two different routes, neither of them the writer.
 
 ## Rollback
 
-The previous build ignores `scheduled_for` on shop orders. It would apply today's accept
-and dispatch timing, which would send captains early.
+The previous build's shop domain ignores `scheduled_for`, while its board, push worker
+and claim guards still read it with the 30-minute rule. A scheduled shop order left
+under that build could be released at the wrong time, hidden from the board, or lose
+its job push.
 1. Turn the flag off: new scheduled placements are refused, and the timers keep running
    for the orders already placed.
 2. Drain: wait until no **nonterminal** scheduled shop order remains. That means
