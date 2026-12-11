@@ -52,4 +52,26 @@ export function registerOrderRecipientRoutes(route: Register, deps: OrderRecipie
     deps.wakeOrderLive(order.id);
     return deps.getOrder(order.id, user);
   });
+
+  // Shiply-pattern resend request: after a failed attempt the sender asks for another try.
+  // Support still decides (reattempt or return under SPEC-delivery-exceptions.md); this records
+  // the ask idempotently, mirroring return-request. Only reattemptable failure reasons qualify.
+  route('POST', '/api/orders/:id/resend-request', async ({ user, params }) => {
+    const order = await deps.getOrder(Number(params[0]), user);
+    if (user.id !== order.customerId || order.service !== 'parcel') deps.fail(409, 'cannot_resend');
+    if (order.resendRequestedAt && !finishedStatuses.includes(order.status)) return order; // replay
+    if (order.status !== 'on_hold' || !order.exceptionReason || !reattemptable.includes(order.exceptionReason)) deps.fail(409, 'cannot_resend');
+    const now = Date.now();
+    if (!(await deps.run('UPDATE orders SET resend_requested_at = ?, updated_at = ? WHERE id = ? AND resend_requested_at IS NULL AND service = ? AND status = ?',
+      now, now, order.id, 'parcel', 'on_hold')).changes) {
+      const saved = await deps.getOrder(order.id, user);
+      if (!saved.resendRequestedAt || finishedStatuses.includes(saved.status)) deps.fail(409, 'cannot_resend');
+      return saved;
+    }
+    deps.wakeOrderLive(order.id);
+    return deps.getOrder(order.id, user);
+  });
 }
+
+// Exception reasons support may reattempt (mirrors the model map in src/model.ts).
+const reattemptable = ['absent', 'unreachable', 'wrong_address', 'rescheduled', 'access_blocked'];

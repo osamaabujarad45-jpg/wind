@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,7 +8,8 @@ import { MoreOrders, OrderRow, useOrders } from '../../parts';
 import { useSession } from '../../session';
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
-import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Screen, Txt, useCopy } from '../../ui';
+import { storage } from '../../storage';
+import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Press, Screen, Txt, useCopy } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
@@ -21,6 +22,22 @@ export default function Orders() {
   const [period, setPeriod] = useState<'current' | 'past'>('current');
   const [selectedService, setService] = useState<PersonalService | 'all'>('all');
   const [query, setQuery] = useState(''); // Shiply-pattern parcel search: recipient, phone, city or code
+  const [presets, setPresets] = useState<string[]>([]); // Shiply saved search presets, kept on this device only
+  useEffect(() => { void storage.get('wind.orderPresets.v1').then(raw => {
+    try { const arr = raw ? JSON.parse(raw) : []; if (Array.isArray(arr)) setPresets(arr.filter((x): x is string => typeof x === 'string').slice(0, 8)); } catch { /* a damaged preset list starts empty */ }
+  }).catch(() => {}); }, []);
+  const savePreset = () => {
+    const q = query.trim();
+    if (!q || presets.includes(q)) return;
+    const next = [q, ...presets].slice(0, 8);
+    setPresets(next);
+    void storage.set('wind.orderPresets.v1', JSON.stringify(next)).catch(() => {});
+  };
+  const dropPreset = (q: string) => {
+    const next = presets.filter(p => p !== q);
+    setPresets(next);
+    void storage.set('wind.orderPresets.v1', JSON.stringify(next)).catch(() => {});
+  };
   const labels = { ride: c.personalRide, send: c.personalSend, shop: c.personalShop };
   const periodOrders = data?.filter(order => isOpen(order) === (period === 'current'));
   const enabled = me?.capabilities?.enabledServices ?? ['parcel'];
@@ -36,6 +53,7 @@ export default function Orders() {
   const parcels = (data ?? []).filter(order => order.service === 'parcel');
   const movingCount = parcels.filter(order => order.status === 'in_transit').length; // labelled in_transit below: only actually-on-the-way parcels count
   const returnedCount = parcels.filter(order => order.status === 'returned').length;
+  const openCount = parcels.filter(order => isOpen(order)).length; // Shiply dashboard pending segment, over the loaded open parcels
   const empty = visible?.length === 0;
   const footer = empty && period === 'current' && service === 'all' ? <Button title={c.home} onPress={() => router.navigate('/')} /> : undefined;
   return <Screen onRefresh={reload} footer={footer}>
@@ -45,7 +63,14 @@ export default function Orders() {
     {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
       value={service} onChange={setService} />}
     <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} />
-    {(movingCount > 0 || returnedCount > 0) && <Txt variant="caption">{[movingCount > 0 && `${c.in_transit}: ${movingCount}`, returnedCount > 0 && `${c.returned}: ${returnedCount}`].filter(Boolean).join(' · ')}</Txt>}
+    {(query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
+    {presets.length > 0 && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
+      {presets.map(p => <View key={p} style={{ flexDirection: 'row', alignItems: 'center', gap: space[1] }}>
+        <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)}><Txt variant="label">{p}</Txt></Press>
+        <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>
+      </View>)}
+    </View>}
+    {(openCount > 0 || movingCount > 0 || returnedCount > 0) && <Txt variant="caption">{[openCount > 0 && `${c.personalCurrent}: ${openCount}`, movingCount > 0 && `${c.in_transit}: ${movingCount}`, returnedCount > 0 && `${c.returned}: ${returnedCount}`].filter(Boolean).join(' · ')}</Txt>}
     <ErrorText>{error && err(error)}</ErrorText>
     {!visible ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <>
       {empty ? <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>

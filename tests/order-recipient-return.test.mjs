@@ -19,7 +19,7 @@ const base = `http://127.0.0.1:${server.address().port}/api`;
 const call = apiCaller(() => base);
 
 try {
-  for (const language of ['ar', 'en']) for (const key of ['err_cannot_edit_recipient', 'err_cannot_request_return', 'editRecipient', 'returnRequest', 'returnRequested'])
+  for (const language of ['ar', 'en']) for (const key of ['err_cannot_edit_recipient', 'err_cannot_request_return', 'err_cannot_resend', 'editRecipient', 'returnRequest', 'returnRequested', 'resendRequested'])
     assert.ok(copy[language][key]?.trim(), `${language} ${key}`);
 
   const admin = await call('/auth/register', { body: { phone: '0599800001', name: 'Admin', password: 'secret1' } });
@@ -85,6 +85,15 @@ try {
   assert.equal(order2.status, 'in_transit');
   const freshAsk = await call(`/orders/${second.id}/return-request`, { token: sender.token, body: {} });
   assert.ok(freshAsk.returnRequestedAt > 0, 'fresh return ask succeeds at in_transit, not only at_pickup');
+  assert.equal((await call(`/orders/${second.id}/resend-request`, { token: sender.token, expect: 409, body: {} })).error, 'cannot_resend', 'resend needs a failed attempt first');
+  await call(`/orders/${second.id}/exception`, { token: driver.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', note: 'Synthetic unanswered handoff' } });
+  const held = await call(`/orders/${second.id}`, { token: sender.token });
+  assert.deepEqual([held.status, held.exceptionReason], ['on_hold', 'absent']);
+  const resent = await call(`/orders/${second.id}/resend-request`, { token: sender.token, body: {} });
+  assert.ok(resent.resendRequestedAt > 0, 'resend ask recorded on a held parcel');
+  const resentReplay = await call(`/orders/${second.id}/resend-request`, { token: sender.token, body: {} });
+  assert.equal(resentReplay.resendRequestedAt, resent.resendRequestedAt, 'resend replay returns the recorded ask');
+  assert.equal((await call(`/orders/${second.id}/resend-request`, { token: other.token, expect: 404, body: {} })).error, 'not_found');
 
   const ride = { service: 'ride', option: '1', dropoffPoint: { latitude: 32.2211, longitude: 35.2544 } };
   const { price: ridePrice } = await call('/price', { token: sender.token, body: { ...parcel, ...ride } });
