@@ -4,7 +4,9 @@ Status: ready-for-agent
 Blocked by: a 1.1.16 build on the A53 (P5, merged in #256; APK 1.1.16 version code 75 is published) and a planned native version 1.1.17
 
 **Lead finding, 11 Dec 2026:** Expo SDK 57 receives an Android share only through `expo-sharing` (its config plugin adds
-the intent filter; the app reads `getSharedPayloads()` in `src/app/+native-intent.ts`; the incoming share is marked
+the intent filter only with `android.enabled: true` and `android.singleShareMimeTypes: ["text/plain"]`, both off by
+default; `src/app/+native-intent.ts` checks the payload with `getSharedPayloads()` and the handler screen reads it with
+`useIncomingShare`; the incoming share is marked
 experimental: https://docs.expo.dev/versions/v57.0.0/sdk/sharing/). `expo-sharing` is not installed, so 07 adds it with
 `npx expo install expo-sharing` (a lockfile change: the sandbox `node_modules` must be prepared again). 07 ships in the
 same native version 1.1.17 as 08c, so the two cost one EAS build.
