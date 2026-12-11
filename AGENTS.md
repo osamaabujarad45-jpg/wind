@@ -28,11 +28,11 @@ This rule replaces every route list below, and older ones. Only these four subag
 | Codex Hub | `codex_hub`, `serviceTier: "priority"`: `gpt-6.2-sol` by default, `gpt-6.2-astra` for design, or another model from the approved GPT pool below (`gpt-6.1-sol`, `gpt-6-astra`, `gpt-6.1-terra`, `gpt-6-sol`) |  Risky implementation (authentication, money, persistence, deployment) and the first review of code another route wrote |
 | Kimi K3.1 Pro, NVIDIA pool | `opencode`, `nvidia-kimi/kimi-k3.1-pro`, `variant: "high"` or `"max"` | The independent second review, and long read-and-test audits. Verify each finding in code. |
 | SubQ Savant 1.4 pool | `opencode`, `subq-pool/subq-savant-1.4`, `variant: "max"` | Bounded slices, reviews and rechecks |
-| Ember 1.1 (OpenRouter) | `opencode`, `openrouter/meta/muse-ember-1.1:free`, `variant: "max"` | Documentation, fixtures and small mechanical edits |
+| Ember 1.1 (OpenRouter) | `opencode`, `openrouter/meta/muse-ember-1.1:free`, `variant: "max"` | First choice for bounded reviews and rechecks (owner, 11 Dec), plus documentation, fixtures and small mechanical edits |
 
 - Never use the personal `codex` instance.
 - Design, UI and copy work goes to Codex Hub `gpt-6.2-astra` (the 8 December rule), with Kimi K3.1 Pro (max) as its fallback and reviewer.
-- Route each task by its type. A reviewer is never the route that wrote the change. Two required approvals come from two different routes.
+- Route each task by its type. A reviewer is never the route that wrote the change. Two required approvals come from two different routes. Give Ember a diff file and exact questions. On a money change, Ember gives one approval and Kimi or SubQ the other.
 - Set the expected time before dispatch, and a timer at double it: documentation 12 min, bounded review 20 min, implementation 50 min. A child that overruns, errors or stalls is cancelled (`task_cancel`). Its checkpoint goes to the next route suited to the same task type. Record the route, the reason, the elapsed time and the verdict.
 - The review, verification and delivery gates above still apply in full.
 
