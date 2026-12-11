@@ -29,6 +29,7 @@ import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
+import { pendingPickup, pickupAvailable, registerPickupRoutes } from './domain/pickup-change.ts';
 import { registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
@@ -398,6 +399,9 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
   const canChangeDest = (personal || assigned) && await persistence.memo('destinationAvailable', () => destinationAvailable(persistence));
   const destinationChange = canChangeDest && destinationEligible(r)
     ? await pendingDestination(persistence, r) : null;
+  // G-U-03: the pending pickup correction shows to the customer and the assigned captain, like the destination card.
+  const canCorrectPickup = (personal || assigned) && await persistence.memo('pickupAvailable', () => pickupAvailable(persistence));
+  const pickupChange = canCorrectPickup ? await pendingPickup(persistence, r) : null;
   return {
     id: r.id, customerId: owner || assigned ? r.customer_id : null, driverId: r.driver_id ?? null, service: r.service, shared: !!r.shared,
     ...(r.service === 'parcel' && { priority: r.priority ?? 'standard' }),
@@ -412,6 +416,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
     ...(destinationChange && { destinationChange }),
+    ...(pickupChange && { pickupChange }),
     handoverCode: owner ? r.handover_code ?? null : null, // the customer gives it to the driver at delivery
     // SHIP-04: parcel pickup code is shown only to the sender; the assigned captain learns only that pickup requires one.
     ...(personal && r.service === 'parcel' && r.pickup_code ? { pickupCode: r.pickup_code as string } : {}),
@@ -1749,6 +1754,7 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
       WHERE customer_id = ?`, user.id));
     // T33: the privacy scrub follows the capability on both backends (destination_changes hosts proposals).
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
+    if ((await pickupAvailable(persistence))) await run("UPDATE pickup_changes SET original = '[]', booked_lat = NULL, booked_lng = NULL, pickup_lat = NULL, pickup_lng = NULL WHERE customer_id = ?", user.id);
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
     // Public place submissions are separate from private saved places. Approved rows keep their
@@ -2023,6 +2029,7 @@ type PushKind = 'assigned' | 'at_pickup' | 'in_transit' | 'completed' | 'returne
   | 'on_hold' | 'returning' | 'decided' // SPEC-exception-push.md
   | 'approved' | 'support' | 'support_reply' | 'cash' | 'attention' | 'safety' | 'plan'
   | 'destination_request' | 'destination_accepted' | 'destination_declined' | 'admin_assigned' | 'admin_unassigned' | 'dispatch_assigned' // WP-02
+  | 'pickup_request' | 'pickup_accepted' | 'pickup_declined' // G-U-03
   | 'merchant_order' | 'shop_consent' | 'shop_update' // shop delivery (SRS §7)
   | 'office' | 'captain_offline' | 'captain_idle'; // SHIP-19 returned goods at the office
 // T37: the subject is read at send time and must be configured (no obsolete host default).
@@ -3925,6 +3932,8 @@ registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrd
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
   db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, wakeOrderLive, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
+registerPickupRoutes(route, { need, needActive, fail, limit, identityKey, bookedPoint, uuid,
+  db: persistence, queuePush, wakeOrderLive, getOrder });
 registerOrderRecipientRoutes(route, { fail, text, normalizePhone, wakeOrderLive, getOrder, run });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).

@@ -662,6 +662,28 @@
       ]
     },
     {
+      "packet": "G-U-03-pickup-correction",
+      "source": "server/domain/pickup-change.ts",
+      "registrar": "registerPickupRoutes",
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/orders/:id/pickup",
+          "anonymousStatus": 401
+        },
+        {
+          "method": "POST",
+          "path": "/api/orders/:id/pickup/decision",
+          "anonymousStatus": 401
+        },
+        {
+          "method": "POST",
+          "path": "/api/orders/:id/pickup/withdraw",
+          "anonymousStatus": 401
+        }
+      ]
+    },
+    {
       "packet": "WP17-entra",
       "source": "server/domain/entra.ts",
       "registrar": "registerEntraRoutes",

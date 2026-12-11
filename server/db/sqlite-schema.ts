@@ -239,6 +239,14 @@ CREATE TABLE IF NOT EXISTS destination_changes (
   state TEXT NOT NULL CHECK (state IN ('quote','pending','accepted','declined','withdrawn')),
   created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, decided_at INTEGER);
 CREATE INDEX IF NOT EXISTS destination_changes_order ON destination_changes(order_id, state, created_at);
+-- G-U-03: a pickup-pin correction binds the booked pin (booked_lat/lng) so a later move is never measured from an earlier one.
+CREATE TABLE IF NOT EXISTS pickup_changes (
+  id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES users(id),
+  driver_id INTEGER REFERENCES users(id), original TEXT NOT NULL, booked_lat REAL, booked_lng REAL,
+  pickup_city TEXT NOT NULL, pickup_lat REAL, pickup_lng REAL,
+  state TEXT NOT NULL CHECK (state IN ('pending','accepted','declined','withdrawn','replaced','applied')),
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, decided_at INTEGER);
+CREATE INDEX IF NOT EXISTS pickup_changes_order ON pickup_changes(order_id, state, created_at);
 CREATE TRIGGER IF NOT EXISTS cash_entries_no_delete BEFORE DELETE ON cash_entries
   BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END;
 `);

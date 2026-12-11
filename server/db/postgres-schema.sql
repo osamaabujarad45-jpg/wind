@@ -364,3 +364,12 @@ CREATE INDEX referrals_referrer ON referrals(referrer_id);
 CREATE UNIQUE INDEX safety_incidents_open ON safety_incidents(order_id, reporter_id) WHERE status = 'open';
 CREATE INDEX safety_incidents_order ON safety_incidents(order_id, status);
 CREATE UNIQUE INDEX users_email_unique ON users(lower(email)) WHERE email IS NOT NULL;
+
+-- G-U-03: pickup-pin corrections (migration 60 repeats the same definition for existing databases).
+CREATE TABLE IF NOT EXISTS pickup_changes (
+  id UUID PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES orders(id), customer_id BIGINT NOT NULL REFERENCES users(id),
+  driver_id BIGINT REFERENCES users(id), original TEXT NOT NULL, booked_lat DOUBLE PRECISION, booked_lng DOUBLE PRECISION,
+  pickup_city TEXT NOT NULL, pickup_lat DOUBLE PRECISION, pickup_lng DOUBLE PRECISION,
+  state TEXT NOT NULL CHECK (state IN ('pending','accepted','declined','withdrawn','replaced','applied')),
+  created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, decided_at BIGINT);
+CREATE INDEX IF NOT EXISTS pickup_changes_order ON pickup_changes(order_id, state, created_at);
