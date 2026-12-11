@@ -207,6 +207,7 @@ const suites = [
   "dispatch-sqlite.mjs",
   "ride-lifecycle-sqlite.mjs",
   "resource-scope-sqlite.mjs",
+  "sqlite-quotes.test.mjs",
   "ledger-sqlite.mjs",
   "payments-sqlite.mjs",
   "activation-gates.mjs",

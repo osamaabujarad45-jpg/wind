@@ -291,7 +291,7 @@ CREATE TABLE IF NOT EXISTS road_restrictions (
   graph_version TEXT, profile_version TEXT, restriction_version TEXT, provider_version TEXT,
   eta_min_seconds INTEGER NOT NULL, eta_max_seconds INTEGER NOT NULL,
   feasibility TEXT NOT NULL CHECK (feasibility IN ('feasible','infeasible','uncertain')), reasons TEXT NOT NULL, disclosures TEXT NOT NULL, lines TEXT NOT NULL,
-  itinerary_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, consumed_at INTEGER, consumed_order_id INTEGER REFERENCES orders(id));
+  itinerary_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, consumed_at INTEGER, consumed_order_id INTEGER REFERENCES orders(id), declared_scope TEXT);
 `);
 // Widen the receipt constraint in place. Older APIs can still read refusals and write priority cutoffs.
 if (!String(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'order_command_rejections'").get()!.sql).includes("'invalid_city'")) {
@@ -305,6 +305,8 @@ if (!String(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'order_comman
 for (const table of ['orders', 'quotes'])
   if (!(db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).some(r => r.name === 'priority'))
     db.exec(`ALTER TABLE ${table} ADD COLUMN priority TEXT NOT NULL DEFAULT 'standard' CHECK (priority IN ('standard','same_day') AND (service = 'parcel' OR priority = 'standard'))`);
+if (!(db.prepare('PRAGMA table_info(quotes)').all() as Row[]).some(r => r.name === 'declared_scope'))
+  db.exec('ALTER TABLE quotes ADD COLUMN declared_scope TEXT');
   // Optional local operator history must not change the installed delivery schema.
   if (process.env.WIND_OPENCODE_ENABLED === '1' && process.env.NODE_ENV !== 'production') db.exec(`CREATE TABLE IF NOT EXISTS opencode_jobs (
     id TEXT PRIMARY KEY,

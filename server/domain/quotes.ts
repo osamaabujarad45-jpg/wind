@@ -85,9 +85,28 @@ function linesFor(priceMinor: number, tariffBps: Record<string, number>): Row[] 
 
 async function restrictionRevision(db: Persistence): Promise<string | null> {
   try {
-    const row = await db.one('SELECT MAX(version)::text AS v FROM road_restrictions');
-    return row?.v ?? null;
+    const row = await db.one(db.backend === 'postgres'
+      ? 'SELECT MAX(version)::text AS v FROM road_restrictions'
+      : 'SELECT MAX(version) AS v FROM road_restrictions');
+    return row?.v == null ? null : String(row.v);
   } catch { return null; }
+}
+
+const quoteJsonColumns = ['tariff_snapshot', 'tariff_basis_points', 'reasons', 'disclosures', 'lines', 'declared_scope'] as const;
+
+// JSON text on both backends: SQLite stores it as TEXT, PostgreSQL casts it with ?::jsonb. Never hand pg a raw value:
+// node-postgres turns a JavaScript array (reasons, disclosures, lines) into a PostgreSQL array literal, which is not JSON.
+function quoteJsonForDatabase(value: unknown): string | null {
+  return value == null ? null : JSON.stringify(value);
+}
+
+// SQLite keeps these columns as JSON text; node-postgres already parses jsonb, so a PostgreSQL row is returned as is
+// (a jsonb string value such as "x" arrives as the JS string x and must not be parsed again).
+function readQuoteJson(db: Persistence, row: Row | undefined): Row | undefined {
+  if (!row || db.backend !== 'sqlite') return row;
+  for (const column of quoteJsonColumns)
+    if (typeof row[column] === 'string') row[column] = JSON.parse(row[column]);
+  return row;
 }
 
 async function buildCrossings(db: Persistence, service: string, routeLine: [number, number][] | null, fallback: { pickup: { latitude: number; longitude: number } | null; dropoff: { latitude: number; longitude: number } | null }): Promise<DirectedCrossing[]> {
@@ -262,8 +281,8 @@ export async function createQuoteRecord(db: Persistence, input: QuoteInput, feas
     price_minor: input.priceMinor,
     discount_minor: null,
     commission_minor: input.commissionMinor,
-    tariff_snapshot: JSON.stringify(input.tariffSnapshot),
-    tariff_basis_points: JSON.stringify(input.tariffBps),
+    tariff_snapshot: input.tariffSnapshot,
+    tariff_basis_points: input.tariffBps,
     tariff_version: input.tariffVersion,
     graph_version: feasibilityInfo.revisions.graph,
     profile_version: feasibilityInfo.revisions.profile,
@@ -272,37 +291,41 @@ export async function createQuoteRecord(db: Persistence, input: QuoteInput, feas
     eta_min_seconds: etaMinSeconds,
     eta_max_seconds: etaMaxSeconds,
     feasibility: feasibilityInfo.verdict.feasibility,
-    reasons: JSON.stringify(reasons),
-    disclosures: JSON.stringify(disclosures),
-    lines: JSON.stringify(lines),
+    reasons,
+    disclosures,
+    lines,
     itinerary_hash: itineraryHashValue,
     expires_at: expiresAt,
     created_at: now,
-    declared_scope: input.declaredScope ? JSON.stringify(input.declaredScope) : null,
+    declared_scope: input.declaredScope ?? null,
   };
-  await db.run(
-    `INSERT INTO quotes (id, customer_id, service, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
+  const postgresInsert = `INSERT INTO quotes (id, customer_id, service, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
       pickup_note, dropoff_note, contact, pickup_contact, recipient_name, recipient_phone, detail, option, loading_help, shared, scheduled_for,
       currency, price_minor, discount_minor, commission_minor, tariff_snapshot, tariff_basis_points, tariff_version,
       graph_version, profile_version, restriction_version, provider_version, eta_min_seconds, eta_max_seconds,
       feasibility, reasons, disclosures, lines, itinerary_hash, expires_at, created_at, declared_scope, priority)
-     VALUES (?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?)`,
+     VALUES (?::uuid, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?)`;
+  const insert = db.backend === 'postgres' ? postgresInsert : postgresInsert.replace(/::(?:uuid|jsonb)/g, '');
+  await db.run(insert,
     row.id, row.customer_id, row.service, row.pickup_city, row.dropoff_city, row.pickup_lat, row.pickup_lng, row.dropoff_lat, row.dropoff_lng,
     row.pickup_note, row.dropoff_note, row.contact, row.pickup_contact, row.recipient_name, row.recipient_phone, row.detail, row.option, row.loading_help, row.shared, row.scheduled_for,
-    row.currency, row.price_minor, row.discount_minor, row.commission_minor, row.tariff_snapshot, row.tariff_basis_points, row.tariff_version,
+    row.currency, row.price_minor, row.discount_minor, row.commission_minor, quoteJsonForDatabase(row.tariff_snapshot), quoteJsonForDatabase(row.tariff_basis_points), row.tariff_version,
     row.graph_version, row.profile_version, row.restriction_version, row.provider_version, row.eta_min_seconds, row.eta_max_seconds,
-    row.feasibility, row.reasons, row.disclosures, row.lines, row.itinerary_hash, row.expires_at, row.created_at, row.declared_scope, row.priority
+    row.feasibility, quoteJsonForDatabase(row.reasons), quoteJsonForDatabase(row.disclosures), quoteJsonForDatabase(row.lines), row.itinerary_hash, row.expires_at, row.created_at, quoteJsonForDatabase(row.declared_scope), row.priority
   );
   return row;
 }
 
 export async function fetchQuote(db: Persistence, quoteId: string): Promise<Row | undefined> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(quoteId)) return undefined;
-  return db.one('SELECT * FROM quotes WHERE id=?::uuid', quoteId);
+  const row = await db.one(db.backend === 'postgres' ? 'SELECT * FROM quotes WHERE id=?::uuid' : 'SELECT * FROM quotes WHERE id=?', quoteId);
+  return readQuoteJson(db, row);
 }
 
 export async function consumeQuote(db: Persistence, quoteId: string, orderId: number): Promise<void> {
   const now = Date.now();
-  const result = await db.run('UPDATE quotes SET consumed_at=?, consumed_order_id=? WHERE id=?::uuid AND consumed_at IS NULL', now, orderId, quoteId);
+  const result = await db.run(db.backend === 'postgres'
+    ? 'UPDATE quotes SET consumed_at=?, consumed_order_id=? WHERE id=?::uuid AND consumed_at IS NULL'
+    : 'UPDATE quotes SET consumed_at=?, consumed_order_id=? WHERE id=? AND consumed_at IS NULL', now, orderId, quoteId);
   if (!result.changes) throw new Error('quote already consumed');
 }
