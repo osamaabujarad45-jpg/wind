@@ -73,4 +73,8 @@ for (const [label, patch] of [['bad geometry', { geometry: '{bad json' }], ['bad
   assert.deepEqual(crossings, failed, label);
 }
 assert.deepEqual(await buildCrossings(sqliteFixtureDb(), 'parcel', [[35, 32], [Number.NaN, 32]], { pickup: null, dropoff: null }), failed, 'invalid route');
+assert.deepEqual(await buildCrossings(sqliteFixtureDb(), 'parcel', [[35, 32], [35, 95]], { pickup: null, dropoff: null }), failed, 'latitude out of range');
+assert.deepEqual(await buildCrossings(sqliteFixtureDb([{ ...restrictionFixtures[0], geometry: JSON.stringify({ type: 'LineString', coordinates: [[35, 32], [200, 32]] }) }]), 'parcel', restrictionRoute, { pickup: null, dropoff: null }), failed, 'restriction longitude out of range');
+assert.throws(() => densifyGreatCircle([[0, 0], [179, 0], [0, 0], [179, 0]]), /too long/, 'far-apart jumps fail instead of allocating millions of points');
+assert.deepEqual(await buildCrossings(sqliteFixtureDb(), 'parcel', [[0, 0], [179, 0], [0, 0], [179, 0]], { pickup: null, dropoff: null }), failed, 'an absurd route fails closed');
 console.log('restriction geometry tests passed');

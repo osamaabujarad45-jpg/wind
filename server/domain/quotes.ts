@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { evaluateRoutingEvidence, type EvidenceQuality, type RevisionMetadata, type DirectedCrossing } from './routing-policy.ts';
-import { forwardMatch, linesIntersect, linesWithinDistance, parseLineString, type LineString } from './restriction-geometry.ts';
+import { denseLinesWithinDistance, densifyGreatCircle, forwardMatch, isPosition, linesIntersect, parseLineString, type LineString } from './restriction-geometry.ts';
 import type { DeclaredScopeInput } from './resource-scope.ts';
 import { IN_CITY_DELIVERY_FARE, RIDE_MIN_FARE, SERVICE_KM, SHARED_SEAT_MIN_FARE, type ParcelPriority } from '../../src/model.ts';
 
@@ -138,7 +138,7 @@ function parseJsonArray(value: unknown): unknown[] {
 }
 
 function validRoute(line: LineString): line is LineString {
-  return line.length >= 2 && line.every(point => Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+  return line.length >= 2 && line.every(isPosition);
 }
 
 // PostGIS keeps a restriction within 200 m of the route on the WGS84 spheroid, measured to the
@@ -158,13 +158,14 @@ async function buildCrossingsSqlite(db: Persistence, service: string, line: Line
     const services = parseJsonArray(row.services);
     if (services.some(value => value === service) && !latest.has(String(row.restriction_key))) latest.set(String(row.restriction_key), row);
   }
+  const denseRoute = densifyGreatCircle(line);
   const routeStart = line[0]!;
   const routeEnd = line[line.length - 1]!;
   return [...latest.values()].sort((a, b) => String(a.restriction_key).localeCompare(String(b.restriction_key))).map(row => {
     row.vehicle_classes = parseJsonArray(row.vehicle_classes);
     const restriction = parseLineString(JSON.parse(String(row.geometry)));
     const intersects = linesIntersect(restriction, line);
-    const nearby = intersects || linesWithinDistance(restriction, line, SQLITE_NEARBY_METRES);
+    const nearby = intersects || denseLinesWithinDistance(densifyGreatCircle(restriction), denseRoute, SQLITE_NEARBY_METRES);
     if (!nearby) return null;
     return crossingFromRow(row, intersects, forwardMatch(restriction, routeStart, routeEnd));
   }).filter((crossing): crossing is DirectedCrossing => crossing !== null);
