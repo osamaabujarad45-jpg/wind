@@ -1,6 +1,7 @@
 # Spec: in-flight parcel statement (Wind)
 
-Status: **draft, waiting for owner decisions Q1–Q4** (money-adjacent). Origin: REA ledger
+Status: **approved by the owner on 11 Dec 2026: build it, with no return fare** (Q1 decided against the
+recommendation; Q2–Q4 as recommended; money-adjacent). Origin: REA ledger
 C8. The Shiply Palestine listing promises "invoices" for arriving and returning parcels;
 that is a listing claim, not a code read. `docs/REA/shiply.md` deferred this item.
 
@@ -58,7 +59,10 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
    review by Codex Hub `gpt-6.2-astra`; the design-check budget may not rise, so the view
    reuses existing receipt strings plus at most two new pairs.
 
-## Owner decisions needed
+## Owner decisions (11 Dec 2026)
+
+Q1: **no return fare.** A sender-requested return adds no charge, and the statement never shows a return amount.
+Q2–Q4: as recommended below.
 
 | # | Question | Recommendation |
 |---|---|---|

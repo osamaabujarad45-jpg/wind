@@ -27,7 +27,14 @@ Phase 3 (one native version, 1.1.17, after a 1.1.16 build from P5 is on the A53)
   07 share a pin into Wind ──► 08c notification channels (same native version; needs 08b)
 Checkpoint C: new APK on the A53; native-runtime record updated; OTA reaches 1.1.17 only
 
-Waiting on the owner: 03 recent recipients (privacy), 04a/04b piece count (money). 05 is withdrawn (false gap).
+Phase 4 (owner answers of 11 Dec 2026: every recommendation approved)
+  03 recent recipients (30 days, own orders, remove)          ─ independent
+  04a piece count (never prices) ──► 04b piece count in booking
+  10a pickup correction ≤150 m, same fare ──► 10b app
+  11 ride for someone else (consent, existing pickupContact)  ─ independent
+Checkpoint D: same gates; design review of 04b, 10b, 11; A53 walk
+
+05 is withdrawn (false gap).
 ```
 
 Phase 1 goes first because it closes SRS requirements that already exist (RIDE-12, TRK-11) with the least UI.
@@ -44,7 +51,9 @@ Phase 3 is last because a native change costs an EAS build and needs P5's runtim
 | 06 | device storage | two routes, neither the writer |
 | 01a, 07, 08c | none | one route, not the writer |
 | 02b, 04b | none | one: design review by Astra |
-| 03, 04a | schema, once decided | the owner's decision first, then two routes |
+| 03, 04a, 10a | schema or order state | two routes, neither the writer |
+| 10b | none | one: design review by Astra |
+| 11 | another person's phone | two: design (Astra or Kimi) + another route |
 
 ## Routing
 
@@ -66,7 +75,8 @@ Phase 3 is last because a native change costs an EAS build and needs P5's runtim
 
 ## Owner questions
 
-Each one is in `catalogue.md` with its anchors.
+**Answered 11 Dec 2026:** G-U-04, G-U-03, G-U-55 and G-S-01 approved as recommended; P2 build as recommended; P3
+shop-funded as recommended; P4 build with no return fare. G-H-03 stays not for the pilot. The questions as asked:
 
 - **G-U-04 book a ride for another person:** who consents, who sees the rider's phone, who gets the trip code.
   Recommendation: the booker confirms the rider agreed; only the captain sees the phone, during the trip; the code

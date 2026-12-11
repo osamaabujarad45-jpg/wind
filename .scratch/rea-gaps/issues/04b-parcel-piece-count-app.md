@@ -1,7 +1,7 @@
 # 04b · SHIP-01 (app): the piece-count stepper and where it shows
 
-Status: needs-info
-Blocked by: 04a (and its owner question)
+Status: ready-for-agent
+Blocked by: 04a (owner question G-U-55 answered 11 Dec 2026)
 Gap: G-U-55 (catalogue.md)
 Size: S · Gates: design
 

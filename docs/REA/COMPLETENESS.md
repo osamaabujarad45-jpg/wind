@@ -99,6 +99,11 @@ owner rule "take the good, leave the bad"): items already ruled there are marked
 with their catalogue verdict — this list is candidates, not decided work, and
 #257's kept tickets 01a–09 are the decided queue.
 
+**Update 11 Dec 2026:** the owner approved P2–P4 and the four catalogue owner questions (tickets 03, 04a/04b, 10a/10b,
+11). The lead ruled every remaining candidate in `.scratch/rea-gaps/catalogue.md` ("Candidates from the completeness
+audit"): merge/split skip, package guidelines a false gap (SHIP-16), instruction presets skip, parcel tickets skip,
+voice notes skip until G-STORAGE; saved presets, pending count and resend request shipped in #259.
+
 1. **Shop options platform** (variants + combos/deals) — catalogue **G-H-08/09 SKIP for pilot** (merchants list sizes as separate items; money+schema L). Revisit post-pilot.
 2. **Merge/split + captain refund request** — not ruled in #257; custody/money implications keep it prioritised as a candidate.
 3. **Customer notifications inbox** — catalogue **G-H-12 SKIP** (new screen+table; order screens hold the state). #257 instead keeps notification-channel plumbing (tickets 08a–c).

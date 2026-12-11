@@ -1,6 +1,8 @@
 # Spec: scheduled shop delivery (Wind)
 
-Status: **draft, waiting for owner decisions Q1–Q7.** No code until they are answered.
+Status: **approved by the owner on 11 Dec 2026: build as recommended** (every Q1–Q7 recommendation below). The
+flag stays off in production until the owner turns it on. PostgreSQL version: the next free one when this is built
+(57 went to the resend request in #259; 58 and 59 are reserved for REA tickets 01b and 08a).
 Origin: REA ledger C4 (HAAT client `ComponentOrderForLater`, a pattern only) and C12
 (the shop domain has no `scheduled_for` handling). Requirement: SRS BOOK-05 ("scheduling
 MUST be available per service: … shop delivery window", status P).
@@ -124,7 +126,7 @@ instead of the silent "now".
   DEFAULT 0` (per-shop opt-in, off by default). `release_at` needs no new column: it is
   stored in the existing `shop_orders.dispatch_at`, set at placement for a scheduled
   order instead of at accept.
-  SQLite additive; PostgreSQL migration v57 and the fresh schema. `schema.json`
+  SQLite additive; the next free PostgreSQL migration and the fresh schema. `schema.json`
   re-recorded.
 
 ## Testing (`tests/shop-schedule.test.mjs`, SQLite and PostgreSQL)
@@ -158,7 +160,7 @@ Gates: both typechecks, expo lint, design-check, the affected suites plus parity
 Docker cloud sandbox, an A53 walk of Now / Later. This is a money and persistence change:
 two reviews from two different routes, neither of them the writer.
 
-## Owner decisions needed (money / schema, per AGENTS.md)
+## Owner decisions (money / schema, per AGENTS.md): every recommendation approved, 11 Dec 2026
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -166,7 +168,7 @@ two reviews from two different routes, neither of them the writer.
 | Q2 | Shop accept deadline | `max(placement, next opening) + shopAcceptMinutes`; refuse a slot the shop could not accept before prep start. |
 | Q3 | *(Answered by the SRS: DLV-11, DLV-23, D-2. See §6.)* Confirm no extra free-cancel window is wanted for orders scheduled far ahead. | No extra window: support can still cancel for free while `accepted`. |
 | Q4 | Keep today's price rules unchanged for scheduled orders: lines snapshotted at placement, basket edit before accept reprices, consent for weights and substitutions, captain may lower the fee? | Yes. Nothing new. |
-| Q5 | Add `shop_orders.prep_alerted_at` (SQLite additive + PG v57)? | Yes. |
+| Q5 | Add `shop_orders.prep_alerted_at` (SQLite additive + the next free PG migration)? | Yes. |
 | Q6 | Per-shop opt-in `merchants.accepts_later`, default off (same migration)? | Yes. Shops with perishables or short hours can stay off. |
 | Q7 | A `deliveryLegMinutes` setting for the in-town ride from shop to door, snapshotted per order in `shop_orders.delivery_leg_minutes` (same migration)? | Yes, default 20, owner-editable like the other shop timers. |
 
@@ -182,5 +184,5 @@ its job push.
    `requested`, `searching`, `assigned` and onward with `scheduled_for` set, including
    overdue ones, not only future slots.
 3. Before rolling back, confirm the previous build's schema compatibility: the
-   additive columns are ignored by the old tree, and PostgreSQL v57 is checked against
+   additive columns are ignored by the old tree, and the new PostgreSQL version is checked against
    the old `POSTGRES_SCHEMA_VERSION` gate.
