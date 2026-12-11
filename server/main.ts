@@ -4499,6 +4499,7 @@ type NavStep = { type: string; modifier?: string; name?: string; exit?: number; 
 type RoadRoute = { km: number; minutes: number; seconds: number; line: [number, number][]; avoids: string[]; through: string[]; closed: Point[]; provider: 'osrm'; calculatedAt: number; steps: NavStep[] };
 type OsrmRoute = { distance: number; duration: number; line: [number, number][]; steps: NavStep[] };
 const roadCache = new Map<string, { promise: Promise<RoadRoute>; points: number; calculatedAt?: number }>(); // least recently used evicted
+const ROUTE_VALIDITY_MS = 30_000;
 let roadCachePoints = 0;
 const ROAD_CACHE_POINTS = 200_000; // a budget, not an entry count: 2000 full-geometry routes would be ~500 MB
 // Calibrated on Route 60 (2026-10-05): at 150 m a road 234 m away counted as clear yet may be the same junction; 250 m
@@ -4570,7 +4571,7 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
   const { closed, slow } = checkpoints;
   const key = `${at(a)};${at(b)}|${hint}|${closed.map(c => `c${c.id}@${at(c.point)}`).join(',')}|${slow.map(c => `s${c.id}@${at(c.point)}`).join(',')}`;
   let found = roadCache.get(key);
-  if (found?.calculatedAt !== undefined && Date.now() >= found.calculatedAt + 30_000) {
+  if (found?.calculatedAt !== undefined && Date.now() >= found.calculatedAt + ROUTE_VALIDITY_MS) {
     roadCachePoints -= found.points; roadCache.delete(key); found = undefined;
   }
   if (found) { roadCache.delete(key); roadCache.set(key, found); } // recently used stays: the trip line outlives driver churn
@@ -4634,7 +4635,7 @@ route('GET', '/api/route', async ({ user, query }) => {
   const { calculatedAt, steps, seconds: _seconds, ...line } = await roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
   const lang = query.get('lang') === 'en' ? 'en' : 'ar';
   const result = query.get('steps') === '1' ? { ...line, steps: steps.map(step => step.name ? { ...step, name: streetName(step.name, lang) } : step) } : line;
-  return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + 30_000) } : result;
+  return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS) } : result;
 });
 
 // Map search (real OpenStreetMap places, server/domain/place-search.ts).
@@ -4674,37 +4675,32 @@ route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query }) => {
   if (query.has('driver') && query.get('driver') !== driverKey) return { minutes: null };
   if (query.has('status') && query.get('status') !== r.status) return { minutes: null };
   if (!view.driverLocation) return { minutes: null };
-  // The age of the fix the estimate starts from: a two-minute-old position is not a two-minute-old answer.
-  const fixAgeSeconds = Math.max(0, Math.round((Date.now() - r.loc_at) / 1000));
-  // The road state is read once for this request: three routes and the delay flag all use it.
+  // The last known marker can outlive an ETA. Skip the driver leg when the fix is
+  // already too old or a multi-parcel run has no known stop order.
+  const fixAt = Number(r.loc_at), fixExpiry = fixAt + ROUTE_VALIDITY_MS;
   const roadState = (await roads()), checkpoints = checkpointsFor(roadState);
-  // ponytail: no stop order on a multi-parcel run, so no minutes and no straight-to-you line (SPEC-courier-run-eta.md).
-  if (r.shared_run) {
-    const road = await roadRoute(city(r.pickup_city), city(r.dropoff_city), null, checkpoints).then(t => t.line, () => null);
-    const current = await trackView(token);
-    if (current.row.pickup_city !== r.pickup_city || current.row.dropoff_city !== r.dropoff_city) return { minutes: null };
-    if (current.view.driver?.ref !== driverKey || current.view.status !== r.status) return { minutes: null, road, fixAgeSeconds, fixUpdatedAt: r.loc_at };
-    return { minutes: null, sharedRun: true, road, fixAgeSeconds, fixUpdatedAt: r.loc_at };
-  }
   const next = city(['in_transit', 'on_hold'].includes(r.status) ? r.dropoff_city : r.pickup_city);
-  // Checkpoint delays as a flag only: the public page never names places beyond the two cities (SPEC-road-aware-eta.md).
-  const delayed = roadAlerts(roadState, r.pickup_city, r.dropoff_city).length > 0;
-  // Road lines between city centres and from the (already shown) driver fix: nothing beyond what the page already reveals.
   const trip = roadRoute(city(r.pickup_city), city(r.dropoff_city), null, checkpoints).then(t => t.line, () => null);
-  // A fix off any road (or OSRM down) gives no minutes, not an error: the page still shows the car and the trip line.
-  const leg = Promise.resolve().then(async () => (await roadRoute({ latitude: r.loc_lat, longitude: r.loc_lng }, next, r.loc_heading ?? null, checkpoints))).catch(() => null);
-  const [approach, line] = await Promise.all([leg, trip]);
+  const started = Date.now();
+  const leg = !r.shared_run && fixAt <= started && started < fixExpiry
+    ? roadRoute({ latitude: r.loc_lat, longitude: r.loc_lng }, next, r.loc_heading ?? null, checkpoints).catch(() => null)
+    : null;
+  const [approach, road] = await Promise.all([leg, trip]);
+  // Reauthorize after routing, including cached routes. Both caller versions
+  // must discard a leg if the assignment, destination, stop order or fix changed.
   const current = await trackView(token);
   if (current.row.pickup_city !== r.pickup_city || current.row.dropoff_city !== r.dropoff_city) return { minutes: null };
-  if (current.view.driver?.ref !== driverKey || current.view.status !== r.status) return { minutes: null, road: line, fixAgeSeconds, fixUpdatedAt: r.loc_at };
-  if (query.get('journeyProtocol') === '1') {
-    const now = Date.now(), fixExpiry = Number(r.loc_at) + 30_000;
-    const valid = current.row.loc_at === r.loc_at && !current.row.shared_run && now < fixExpiry && Number(r.loc_at) <= now;
-    const eta = valid && approach ? etaProjection(approach.minutes * 60, approach.calculatedAt, Math.min(approach.calculatedAt + 30_000, fixExpiry), now) : undefined;
-    return { minutes: eta ? approach!.minutes : null, ...(eta ? { eta, approach: approach!.line } : {}), delayed, road: line, fixAgeSeconds, fixUpdatedAt: r.loc_at };
-  }
-  return approach ? { minutes: approach.minutes, delayed, approach: approach.line, road: line, fixAgeSeconds, fixUpdatedAt: r.loc_at }
-    : { minutes: null, delayed, road: line, fixAgeSeconds, fixUpdatedAt: r.loc_at };
+  const now = Date.now();
+  const tripView = { road, fixAgeSeconds: Math.max(0, Math.round((now - fixAt) / 1000)), fixUpdatedAt: r.loc_at };
+  if (current.view.driver?.ref !== driverKey || current.view.status !== r.status) return { minutes: null, ...tripView };
+  if (current.row.shared_run) return { minutes: null, sharedRun: true, ...tripView };
+  const delayed = roadAlerts(roadState, r.pickup_city, r.dropoff_city).length > 0;
+  const result = { ...tripView, delayed };
+  if (!approach || !current.view.driverLocation || current.row.loc_at !== r.loc_at || now < fixAt || now >= fixExpiry) return { minutes: null, ...result };
+  const expiresAt = Math.min(approach.calculatedAt + ROUTE_VALIDITY_MS, fixExpiry);
+  const eta = etaProjection(approach.minutes * 60, approach.calculatedAt, expiresAt, now);
+  if (!eta) return { minutes: null, ...result };
+  return { minutes: approach.minutes, approach: approach.line, ...result, ...(query.get('journeyProtocol') === '1' && { eta }) };
 }, true);
 
 route('GET', '/api/driver/earnings', async ({ user }) => {

@@ -62,7 +62,7 @@ try {
   assert.deepEqual([nameOnly.recipientName, nameOnly.recipientPhone], ['Sara', '0599800010'], 'name-only edit keeps the phone');
   assert.equal((await call(`/orders/${booked.id}/recipient`, { token: driver.token, expect: 409, body: { recipientPhone: '0599800013' } })).error, 'cannot_edit_recipient', 'the assigned captain can see the order but cannot edit its recipient');
 
-  // ---- finished orders are closed to edits; a recorded return ask still replays ----
+  // A recorded ask replays only while the order is open.
   order = await advance({ ...order, status: 'at_pickup' });
   assert.equal(order.status, 'in_transit');
   const replayInTransit = await call(`/orders/${booked.id}/return-request`, { token: sender.token, body: {} });
@@ -101,7 +101,12 @@ try {
   assert.equal((await call(`/orders/${rideOrder.id}/recipient`, { token: sender.token, expect: 409, body: { recipientPhone: '0599800014' } })).error, 'cannot_edit_recipient', 'rides have no recipient');
 
   const third = await bookParcel();
+  const assigned = await call(`/jobs/${third.id}/accept`, { token: driver.token, body: {} });
+  await advance(assigned);
+  await call(`/orders/${third.id}/return-request`, { token: sender.token, body: {} });
   await call(`/orders/${third.id}/cancel`, { token: sender.token, body: {} });
+  assert.equal((await call(`/orders/${third.id}/return-request`, { token: sender.token, expect: 409, body: {} })).error, 'cannot_request_return',
+    'an old return request cannot be acknowledged after pickup was cancelled');
   assert.equal((await call(`/orders/${third.id}/recipient`, { token: sender.token, expect: 409, body: { recipientPhone: '0599800015' } })).error, 'cannot_edit_recipient', 'a cancelled parcel keeps its recipient');
   console.log('Recipient-edit and return-request checks passed: sender-only edits, pickup-gated idempotent return ask, finished orders closed.');
 } finally {

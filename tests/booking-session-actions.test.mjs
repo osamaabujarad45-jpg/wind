@@ -204,11 +204,12 @@ try {
       if (failure === 'network') { const down = gate(); down.reject(new Error('offline')); down.promise.catch(() => {}); h.state.transport = down; }
       else h.state.responses['/orders'] = { answer: { error: 'server_error' }, status: 503 };
       await h.submit();
-      await Promise.all(h.state.requests.map(r => r.catch(() => {})));
-      await new Promise(resolve => setTimeout(resolve, failure === 'network' ? 1_000 : 0)); // a failed read retries once after 800 ms
+      // The receipt promise includes the one permitted read retry.
+      await Promise.allSettled(h.state.requests);
+      assert.equal(h.state.sent.filter(s => s.body !== undefined).length, 1, 'never retry the booking POST');
+      assert.equal(h.state.sent.filter(s => s.body === undefined).length, failure === 'network' ? 2 : 1, 'bounded receipt reads');
       if (failure === 'network') assert.equal(errors.at(-1), 'bookingOfflineSaved', 'a saved command says so');
       assert.equal(h.state.writes.length, 1, 'the command stays saved');
-      assert.ok(h.state.sent.some(s => s.body === undefined), 'the receipt is read');
       assert.equal(outcomes.at(-1)?.state, 'unknown', 'an unknown answer arms the deadline re-check');
     });
   }

@@ -46,9 +46,9 @@ test('A9: ProfitChart provides 44dp scrollable bars, >=3:1 selected highlight, s
   const calc = new Function('rect', 'viewWidth', 'contentWidth', fnMatch[1]);
   // Desktop (fits without scrolling): always 0
   assert.equal(calc({ x: 624, width: 44 }, 700, 668), 0);
-  // Phone EN (358px viewport, 668px content): today's bar at right edge scrolls to maxOffset=310 so it is visible on mount
+  // Right edge (today in EN, oldest in AR) scrolls to maxOffset=310.
   assert.equal(calc({ x: 624, width: 44 }, 358, 668), 310);
-  // Phone AR (358px viewport, 668px content): today's bar at x=0 stays at 0; stepping back to middle bar centers it; oldest scrolls to 310
+  // In AR, today stays at the left edge and a middle bar is centered.
   assert.equal(calc({ x: 0, width: 44 }, 358, 668), 0);
   assert.equal(calc({ x: 336, width: 44 }, 358, 668), 179);
   assert.equal(calc({ x: 624, width: 44 }, 358, 668), 310);
