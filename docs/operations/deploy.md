@@ -388,6 +388,53 @@ Web Push needs only `WIND_PUSH_SUBJECT`. A closed Android app needs Firebase:
 5. Add `WIND_EXPO_PUSH_ENABLED=1` to the host's env file (`/etc/wind-api.env` on the Israel host) and restart. On PostgreSQL the separate worker sends the push, so set it on the API and the worker together. The switch is host-wide: keep the Firebase build on the test phone only, and do not distribute it to pilot users until step 6 passes (the 26 November exception is recorded in the State block above). Phones on the new build pick the change up at their next launch, foreground or within 10 minutes; builds without Firebase never register and are unaffected.
 6. Prove a push lands before announcing it: with the app closed, trigger a job or status event for the test account and confirm the notification arrives and opens the right screen. The `delivering` flag only says the switch is on; a broken FCM key would leave updated phones muted and silent. If it does not arrive, remove the setting and restart: phones turn their local alerts back on within 10 minutes or at their next foreground.
 
+## Over-the-air JavaScript updates (EAS Update, from 1.1.16)
+
+Set up on 11 December 2026 so a JavaScript-only fix no longer needs a full APK (EAS free builds are scarce: 12 of 15 used at vc74).
+`expo-updates` is a native module, so only builds from **1.1.16** onwards receive updates; vc74 (1.1.15) and older never do. An
+update reaches only builds with the same runtime version (the same `expo.version`): one published for 1.1.16 never reaches 1.1.17.
+
+- **Configuration:** `app.json` sets `runtimeVersion: { policy: "appVersion" }` and `updates.url` (`https://u.expo.dev/<projectId>`),
+  checked on launch with no wait (`fallbackToCacheTimeout: 0`): the app opens on the bundle it has and applies a downloaded update on
+  the next launch. `eas.json` gives the `production` profile (and `production-apk`, which extends it) the channel `production`, and
+  `preview` the channel `preview`.
+- **Why `appVersion`, not `fingerprint`:** `app.config.js` output depends on EAS-only values (the Google services file path, map key
+  flags), so a fingerprint computed where an update is published could differ from the build's and the update would never arrive.
+  The runtime is the `app.json` version instead, and `tests/native-runtime.test.mjs` refuses a change to the native inputs (the
+  resolved version of every native package in `package-lock.json`, transitive ones included; `app.json` apart from its version,
+  `updates` included; `app.config.js`; each `eas.json` build profile's update channel, following `extends`; `plugins/`; the local module under `modules/`; the bytes of `assets/`) under an unchanged
+  version. It cannot see EAS
+  environment **values**: changing `GOOGLE_SERVICES_JSON`, a Google Maps key or `WIND_GOOGLE_MAPS` changes the native app, so treat it
+  as a native release (new version and APK). **A native change needs a new
+  `expo.version` and `CLIENT_BUILD`, then `node scripts/native-runtime.mjs --record`, and a new APK.** A change with no native effect
+  is recorded without a bump.
+- **Publish (only a reviewed, merged, gated master commit, the same gates as an APK):**
+  `WIND_RELEASE=1 npx eas-cli@latest update --channel production --environment production --message "<commit> <summary>"` from a
+  clean worktree of that commit (in PowerShell: `$env:WIND_RELEASE='1'; npx eas-cli@latest update ...`). `--environment production` bakes the production `EXPO_PUBLIC_*` values, as an APK build does;
+  `WIND_RELEASE=1` makes `app.config.js` run its release checks (public HTTPS `EXPO_PUBLIC_API_URL`, no retired host), which
+  `eas update` would otherwise skip because it is not an EAS build. Afterwards `npx eas-cli@latest update:list --branch production`
+  must show the new group with runtime version `1.1.16` (the current `app.json` version).
+- **First time only:** check the `production` channel with `npx eas-cli@latest channel:view
+  production` (a branch `production` linked to it; create or link with `channel:create` / `channel:edit production --branch
+  production` if missing). Then run `npx eas-cli@latest channel:protect production`, so only Release Managers, Admins and Owners can
+  publish or roll out to it, and protect the production environment variables in the Expo dashboard. The JavaScript must stay
+  compatible with the live server, exactly like an APK.
+- **Acceptance before wide release:** there is no separate preview build, so a production update starts with
+  `--rollout-percentage 10` once 1.1.16 is widely installed (until then the A53 is effectively the only receiver). On the A53,
+  force-close and reopen twice; the update applies on the second launch. Check the change on screen and `LOGCAT_CRASHES=0`, then
+  widen the rollout. A preview-channel check needs its own `preview` build first. Record the update group id, commit and runtime
+  version here.
+- **Widen or roll back:** `npx eas-cli@latest update:edit` widens a rollout; `npx eas-cli@latest update:republish --group <previous group id>` (it republishes to that group's own branch,
+  `production`; `--group` and `--branch` cannot be combined)
+  returns installs to the earlier bundle; `npx eas-cli@latest update:rollback` (interactive: pick the `production` branch) can
+  also roll back to the embedded bundle.
+  `expo-updates` can also fall back to the embedded bundle when an update fails to launch, but that is a last resort, not a plan.
+- **Who can publish, and code signing:** once `production` is protected (first-time step above), only Release Managers, Admins
+  and Owners can publish to it; they can still publish from any tree, so the review and gate rule above stays the control, and an
+  update reaches every install of that runtime version without a store review. Keep organization members and tokens minimal. Update code signing (`updates.codeSigningCertificate`) depends on the Expo
+  plan and adding it later is a native change (new version): **owner decision** before the first production publish.
+- **Forced upgrade is unchanged:** `WIND_MIN_CLIENT_BUILD` still compares `CLIENT_BUILD`; an update never changes the native version.
+
 ## Owner-run review after gates
 
 West Europe is the report's staging baseline, subject to review. Production region, service quota, data-location, latency, SKU availability, network/DNS and HA remain unapproved. On a protected operator workstation, after Azure access and approval exist, inspect the resolved parameters (never print secret env vars), then run an authenticated what-if:

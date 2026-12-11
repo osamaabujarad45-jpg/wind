@@ -3,7 +3,7 @@
     "name": "Wind",
     "slug": "wind",
     "scheme": "wind",
-    "version": "1.1.15",
+    "version": "1.1.16",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -72,6 +72,14 @@
         "projectId": "4da8c458-3a4f-4c04-9cd6-1ed15afb962a"
       }
     },
-    "owner": "osamaabujarad236s-organization"
+    "owner": "osamaabujarad236s-organization",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/4da8c458-3a4f-4c04-9cd6-1ed15afb962a",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
   }
 }
