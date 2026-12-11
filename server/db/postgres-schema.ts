@@ -3,7 +3,7 @@ import type { Persistence } from './persistence.ts';
 import { migratePostgresAccountProfiles } from './account-profiles.ts';
 
 export const MIGRATION_LOCK = 5703001;
-export const POSTGRES_SCHEMA_VERSION = 57;
+export const POSTGRES_SCHEMA_VERSION = 58;
 const firstMigration = 3, skippedMigration = 24;
 
 /** Runtime probes inspect the migration ledger without creating or changing it. */
@@ -248,6 +248,10 @@ export async function initializePostgres(database: Persistence, schema: string) 
     if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 57'))) {
       await database.run('ALTER TABLE orders ADD COLUMN IF NOT EXISTS resend_requested_at BIGINT');
       await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(57,?)', Date.now());
+    }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 58'))) {
+      await database.run(readFileSync(new URL('./postgres-unaccepted-notice.sql', import.meta.url), 'utf8'));
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(58,?)', Date.now());
     }
     // Any row an import or an older build left without a revision gets one (cheap: only live offers are stored).
     await database.run('UPDATE order_offers SET revision = gen_random_uuid()::text WHERE revision IS NULL');

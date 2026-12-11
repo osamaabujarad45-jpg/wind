@@ -113,6 +113,7 @@ const suites = [
   "push.test.mjs",
   "push-server.test.mjs",
   "push-unaccepted.test.mjs",
+  "scheduled-unaccepted.test.mjs",
   "offers.test.mjs",
   "requeue-price-ceiling.test.mjs",
   "pooling.test.mjs",
