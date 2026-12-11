@@ -1,6 +1,6 @@
 # 05 · Make quote SQL portable and add declared_scope on SQLite
 
-Status: ready-for-agent
+Status: resolved
 Risk: High (persistence; two reviewers)
 Scope: M
 
@@ -20,3 +20,7 @@ Remove the PostgreSQL-only syntax from the quote read, write and consume paths s
 **Dependencies:** none
 
 **Files likely touched:** `server/domain/quotes.ts`, `server/main.ts`, `server/db/sqlite-schema.ts`, `tests/sqlite-quotes.test.mjs` (new), `scripts/run-tests.mjs`
+
+## Answer
+
+Merged in [PR #245](https://github.com/osamaabujarad45-jpg/wind/pull/245) (merge `84d53664`, 11 December 2026). The PR records the reviews and verification.

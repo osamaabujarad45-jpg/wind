@@ -1,6 +1,6 @@
 # 09 · Pure parcel area classifier, dataset v1 equals today's rule
 
-Status: ready-for-agent
+Status: resolved
 Risk: Medium (one reviewer; money behavior unchanged)
 Scope: S
 
@@ -18,3 +18,7 @@ Add `classifyParcel(dataset, stops)`, which returns `{ category: 'same_town' | '
 **Dependencies:** none
 
 **Files likely touched:** `src/pricing-areas.ts` (new), `src/model.ts`, `tests/pricing-areas.test.mjs` (new), `scripts/run-tests.mjs`
+
+## Answer
+
+Merged in [PR #246](https://github.com/osamaabujarad45-jpg/wind/pull/246) (merge `c47b8f25`, 11 December 2026). The PR records the reviews and verification.

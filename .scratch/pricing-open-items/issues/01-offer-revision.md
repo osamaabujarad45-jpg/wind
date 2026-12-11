@@ -1,6 +1,6 @@
 # 01 · Offer revision token on both backends
 
-Status: ready-for-agent
+Status: resolved
 Risk: High (money; two reviewers)
 Scope: M
 
@@ -18,3 +18,7 @@ Give every driver offer write a server-generated revision that is never reused, 
 **Dependencies:** none
 
 **Files likely touched:** `server/db/sqlite-schema.ts`, `server/db/postgres-offer-revision.sql` (new), `server/db/postgres-schema.ts`, `server/main.ts`, `tests/offers.test.mjs`, `tests/pg-offers.mjs`
+
+## Answer
+
+Merged in [PR #239](https://github.com/osamaabujarad45-jpg/wind/pull/239) (merge `d8e039eb`, 11 December 2026). The PR records the reviews and verification.
