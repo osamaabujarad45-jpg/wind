@@ -1,6 +1,7 @@
 # Spec: in-flight parcel statement (Wind)
 
-Status: **draft, waiting for owner decisions Q1–Q4** (money-adjacent). Origin: REA ledger
+Status: **approved by the owner on 11 Dec 2026: build it, with no return fare** (Q1 decided against the
+recommendation; Q2–Q4 as recommended; money-adjacent). Origin: REA ledger
 C8. The Shiply Palestine listing promises "invoices" for arriving and returning parcels;
 that is a listing claim, not a code read. `docs/REA/shiply.md` deferred this item.
 
@@ -45,8 +46,8 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
 2. Lines: statement no. (the order code), route, size, frozen fare, who pays and when
    ("Recipient pays ₪ 20 at delivery"), recipient (masked phone), state. Marked "Not
    final" until completed; a completed parcel opens the existing receipt.
-3. Returning parcels show the return state and the frozen original fare only. A return
-   amount appears **only after Q1 is decided.**
+3. Returning parcels show the return state and the frozen original fare only. There is
+   **no return amount** (owner, 11 Dec 2026: no return fare).
 4. No server change: the data comes from `GET /api/orders/:id`. That endpoint also
    serves the assigned captain and admins (`getOrder`, `server/main.ts:574`), so the
    **screen** is gated: it renders only when the viewer is the order's customer in
@@ -58,7 +59,10 @@ labelled or shared as an invoice ("فاتورة"). Copy uses "Parcel statement" 
    review by Codex Hub `gpt-6.2-astra`; the design-check budget may not rise, so the view
    reuses existing receipt strings plus at most two new pairs.
 
-## Owner decisions needed
+## Owner decisions (11 Dec 2026)
+
+Q1: **no return fare.** A sender-requested return adds no charge, and the statement never shows a return amount.
+Q2–Q4: as recommended below.
 
 | # | Question | Recommendation |
 |---|---|---|

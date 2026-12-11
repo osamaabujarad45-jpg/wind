@@ -1,7 +1,7 @@
 # 04a · SHIP-01 (server): store a parcel's piece count
 
-Status: needs-info
-Blocked by: owner question G-U-55 (catalogue.md, plan.md): does the count ever change the price?
+Status: ready-for-agent
+Blocked by: None. Owner decision G-U-55, 11 Dec 2026: the count never changes the price
 Gap: G-U-55 (catalogue.md)
 Size: S · Gates: money (owner decision); schema → persistence review
 
@@ -9,7 +9,7 @@ SHIP-01 (P). The sender picks a size (two options, `src/parcel-pricing-views.tsx
 `src/app/book.tsx:995-999`); the captain cannot tell whether one box or four are waiting. Uber 4.660 has a package-count
 step (`PackageTypeCountRouter` [I]). Recommendation: the count never changes the price.
 
-## Acceptance criteria (once decided as recommended)
+## Acceptance criteria
 
 - [ ] Booking accepts `pieceCount` 1–9 (default 1) for parcels only, stored as `orders.piece_count INTEGER NULL`,
       returned to the sender and the assigned captain.

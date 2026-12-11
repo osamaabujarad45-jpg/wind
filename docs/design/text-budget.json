@@ -1,8 +1,8 @@
 {
   "catalogue": {
     "copyWords": 16888,
-    "pushWords": 566,
-    "workerWords": 406
+    "pushWords": 589,
+    "workerWords": 427
   },
   "files": {
     "src/admin-assign.tsx": {
