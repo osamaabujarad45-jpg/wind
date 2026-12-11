@@ -1,6 +1,6 @@
 # 11 · Price, create and the category check use the classifier
 
-Status: ready-for-agent
+Status: claimed
 Blocked by: 07, 10
 Risk: High (money; two reviewers)
 Scope: M

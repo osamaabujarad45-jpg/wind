@@ -2,7 +2,7 @@
 
 **11 December, 08:40 UTC · Master `03cc76c4` (PRs #235–#250 merged); live stays `5b81664c` / APK vc70.**
 - **Live:** release `20261206143801` = master `5b81664c` with APK 1.1.14 vc70 (unchanged; nothing below is deployed).
-- **Pricing open items** (plan and tickets in `.scratch/pricing-open-items/`; owner decisions in its `plan.md`, #238, #240): tickets 01–07, 09 and 10 are resolved. Each PR records two independent reviews and the cloud sandbox run.
+- **Pricing open items** (plan and tickets in `.scratch/pricing-open-items/`; owner decisions in its `plan.md`, #238, #240): tickets 01–07, 09 and 10 are resolved. Each PR records its independent reviews (two for the code changes, one for the ticket 04 audit, #243) and the cloud sandbox run.
   - **Offers:** every driver offer carries an immutable revision (#239). Accept takes only the exact revision and amount the customer saw (#241). Accept is replay-safe and stores the accepted revision (#244). Price ceilings are audited on every requeue and reassignment path (#243).
   - **Quotes on SQLite, behind `WIND_SQLITE_QUOTES`, off by default:**
     - portable quote SQL and `declared_scope` (#245);

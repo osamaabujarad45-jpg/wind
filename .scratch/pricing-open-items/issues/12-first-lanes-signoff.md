@@ -11,6 +11,6 @@ Pricing plan step 1: operations approve the stable area IDs, the polygon or loca
 
 **Done when:** an approved lane list with provenance is committed as dataset v2 input, and the `pendingLane` corpus cases in 10 (matched by `pendingLaneId`) have expected results.
 
-## Answer
+## Comments
 
 The proposed v2 input data merged in [PR #247](https://github.com/osamaabujarad45-jpg/wind/pull/247) (merge `5b77098c`). Waiting on the owner's sign-off on the open questions above (annexed villages, first-lane neighbours, checkpoint or barrier lanes) before any v2 price goes live.
