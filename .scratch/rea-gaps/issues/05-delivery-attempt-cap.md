@@ -1,26 +1,8 @@
-# 05 · SHIP-08: stop after three delivery attempts and return the parcel
+# 05 · SHIP-08: delivery attempt cap — withdrawn
 
-Status: ready-for-agent
-Blocked by: None
-Gap: G-S-04 (catalogue.md)
-Size: S · Gates: none (rule in the SRS)
+Status: wontfix
+Gap: G-S-04 (catalogue.md: false gap)
 
-The attempt number is counted (`server/domain/custody.ts:70-75`) and shown to the sender (`src/custody.tsx:35`), but nothing stops a fourth attempt. SRS SHIP-08: up to three attempts. After the third failed attempt the parcel goes to the existing return flow; the captain's return leg follows DRV-17 (no new money rule).
-
-**Simplicity:** a server rule; the existing custody line already shows "attempt n".
-
-## Acceptance criteria
-
-- [ ] A fourth delivery attempt is refused (409) and the parcel moves to the existing return path after the third failure.
-- [ ] The sender sees "attempt 3 of 3" wording on the existing custody line (one string change).
-- [ ] No change to fares or captain pay beyond the existing DRV-17 return leg.
-
-## Verification
-
-- Persistence test on SQLite and PG: attempts 1–3 allowed, 4 refused, return entered once; concurrent attempt requests settle once.
-- Screens refreshed for the custody line.
-- Gates: both typechecks, expo lint, design-check, the affected suites in the Docker cloud sandbox, and an A53 check. Reviews from routes other than the writer (two for schema or money).
-
-## Files likely touched
-
-server/domain/custody.ts, server/main.ts, src/custody.tsx, src/copy.ts, tests/*
+The cap already exists. A fourth reattempt is refused with `reattempt_limit` (`server/main.ts:4132-4133`), and the
+sender already sees the attempt number (`src/custody.tsx:35`). After the cap, the existing return and hold resolutions
+are the only ways on. An automatic return would add a rule without a user gain, so nothing is built.

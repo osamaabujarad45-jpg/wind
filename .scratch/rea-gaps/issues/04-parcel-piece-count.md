@@ -1,26 +1,29 @@
-# 04 · SHIP-01: say how many pieces a parcel is
+# 04 · SHIP-01: declare how many pieces a parcel has
 
-Status: ready-for-agent
-Blocked by: None
-Gap: G-U-18 (catalogue.md)
-Size: S · Gates: schema
+Status: needs-info
+Blocked by: owner question G-U-piece (catalogue.md, plan.md): does the count ever change the price?
+Gap: G-U-piece (catalogue.md)
+Size: S · Gates: money (owner decision), schema → persistence review, two routes
 
-A captain cannot tell from the job that a parcel is three boxes. Parcel booking has size options only (`src/app/book.tsx:1016`); grep `parcelCount|pieces|itemCount|packageCount`: none. SRS SHIP-01 is P.
+SHIP-01 (P). The sender picks a size: two options in `src/parcel-pricing-views.tsx:48-52`, rendered from
+`src/app/book.tsx:995-999`. The captain cannot tell whether one box or four are waiting. Uber 4.660 has a package-count
+step (`PackageTypeCountRouter` [I]).
 
-**Simplicity:** one stepper (1–5, default 1) beside the existing size choice, shown on the captain's job card and the order. It does not change the price (no money rule).
+**Why it waits:** whether the count is pricing input is a money rule. Recommendation: never; the count is information
+for the captain, and size keeps setting the price.
 
-## Acceptance criteria
+## Acceptance criteria (once decided as recommended)
 
-- [ ] The parcel form has a piece count (1–5, default 1), sent with the booking and validated on the server.
-- [ ] The captain's job card and the order screen show it when it is above 1.
-- [ ] Price is unchanged by the count; older orders read as 1.
+- [ ] A stepper (1–9, default 1) beside the size choice; stored as `orders.piece_count INTEGER NULL`, shown on the
+      captain's job card and the order screen.
+- [ ] The quote, the stored price and the ledger are byte-identical for any count (test).
+- [ ] One string pair; design-check budget unchanged.
 
 ## Verification
 
-- Server validation test (0, 6, non-integer refused); persistence round-trip on SQLite and PG.
-- Screens refreshed; A53 Arabic and English.
-- Gates: both typechecks, expo lint, design-check, the affected suites in the Docker cloud sandbox, and an A53 check. Reviews from routes other than the writer (two for schema or money).
+- Persistence test (SQLite and PG): stored, shown to the assigned captain, price unchanged across counts.
+- A53 Arabic and English. Two reviews from two routes, neither the writer.
 
-## Files likely touched
+## Files likely touched (5)
 
-src/app/book.tsx, src/model.ts, server/main.ts, schema, src/app/driver/*, src/copy.ts, tests/*
+server/main.ts, server/db/sqlite-schema.ts + a PG migration, src/parcel-pricing-views.tsx, src/copy.ts, tests/*

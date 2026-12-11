@@ -1,26 +1,30 @@
-# 03 · SHIP-02: pick a past recipient in one tap
+# 03 · SHIP-02: offer the sender's past recipients
 
-Status: ready-for-agent
-Blocked by: None
+Status: needs-info
+Blocked by: owner question G-S-01 (catalogue.md, plan.md)
 Gap: G-S-01 (catalogue.md)
-Size: S · Gates: none
+Size: S · Gates: privacy (owner decision)
 
-Senders retype the recipient's name and phone on every parcel. Orders already carry `recipientName`/`recipientPhone` (`src/model.ts:224`); there is no recipient history (grep `recentRecipients|recipientHistory|lastRecipient`: none). SRS SHIP-02 is N.
+SHIP-02 (N). The sender retypes a recipient for every parcel; `Places` holds saved and recent places only
+(`src/model.ts:75-77`). The order API hides the recipient's phone once the contact window has passed, one day after
+the order (`partyPhones`, `server/main.ts:389`, used at `:408`).
 
-**Simplicity:** up to three suggestions under the existing recipient fields, from the sender's own recent parcel orders; tapping fills the fields. No address book, no new screen, no stored contacts beyond the orders the sender already has.
+**Why it waits:** offering old recipients back means returning a phone the API deliberately hides after a day. That is
+a privacy decision. Recommendation: offer name and phone from the sender's **own** orders of the last 30 days, each with
+"remove"; the contact window keeps governing what captains and others see.
 
-## Acceptance criteria
+## Acceptance criteria (once decided)
 
-- [ ] The parcel booking form offers the sender's last three distinct recipients (from their own orders), newest first.
-- [ ] Tapping one fills name and phone; the sender can still edit them.
-- [ ] Nothing is shown to anyone but the sender; no new table.
+- [ ] Up to five suggestions under the existing recipient fields, built only from the caller's own orders inside the
+      decided period; tapping one fills name and phone.
+- [ ] "Remove" hides a suggestion for good; another account never sees them (access test).
+- [ ] No new screen; one or two strings; design-check budget unchanged.
 
 ## Verification
 
-- Unit test of the de-duplication (same phone once, newest name); access test that the source endpoint returns only the caller's own orders.
-- Screens refreshed; A53 Arabic and English; design budget within one string pair.
-- Gates: both typechecks, expo lint, design-check, the affected suites in the Docker cloud sandbox, and an A53 check. Reviews from routes other than the writer (two for schema or money).
+- Persistence test: only the caller's orders, only inside the period, removed ones never return, another user gets
+  none. A53 Arabic and English. Two reviews (privacy + persistence), neither the writer.
 
-## Files likely touched
+## Files likely touched (5)
 
-src/app/book.tsx, src/booking.ts (pure helper), server/main.ts only if the existing order list lacks the fields, src/copy.ts, tests/*
+server/main.ts (suggestions route), src/app/book.tsx, src/copy.ts, a schema file for "removed" if the owner wants it, tests/*

@@ -1,116 +1,137 @@
 # REA gap catalogue: what Wind lacks compared with Uber, HAAT and Shiply
 
-Status: **draft for review**. All three apps are in; every Wind anchor behind a kept gap is lead-verified.
-Spec: `.scratch/rea-gaps/spec.md`. Wind code is pinned at master `93d082ff`.
+Status: **draft for review** (second revision, after the Codex Hub review of `46600983`).
+Spec: `.scratch/rea-gaps/spec.md`. Wind code is pinned at master `93d082ff` (clean checkout `C:/w/wind-c17-93d0`);
+PRs #255 and #256, merged since, do not touch any anchor below.
 Every verdict follows the AGENTS.md rule "Competitor patterns: take the good, leave the bad" (owner, 11 Dec 2026): one
 3-in-1 app with no added complexity, no complex UI and no lower quality. When in doubt, leave it out.
 
+The full research reports are committed in `research/`. Each row there has its competitor anchor, evidence tag, Wind
+`file:line`, SRS status, user value, gates, size and the researcher's verdict. This file records the **lead's**
+verdicts, which may differ from the researcher's (the simplicity rule decides), and the lead verification.
+
+**Evidence tags.** A class, component or permission name is an observed identifier; the capability read from it is
+inferred. So nearly every capability below is **[I]**. **[O]** is used only where the identifier itself is the
+capability (an intent filter, a permission). **[U]** means no anchor in the current evidence.
+
 ## Coverage record
 
-| App | Package and version | Read | Not read, and why | Researcher (route) |
-|---|---|---|---|---|
-| Uber | `com.ubercab` 4.660.10000 (11 Dec); 4.654.10002 (31 Oct) | 11 Dec summary, report, package and component page (all 21 probe families); 31 Oct class list and analysis; November WindRide study, spec, gap fix, ledger, cross-app analysis | Later October artifacts, split APK internals, the driver APK, server behaviour, runtime | Research ran on the **personal `codex` instance after a T3 silent failover (not an allowed route)**, so it is a lead only. Kimi K3.1 Pro (NVIDIA) is re-running it; every Uber anchor below was checked by the lead in code |
-| Shiply | Dec package (summary, raw report, package, components) | Dec evidence; `docs/REA/shiply.md`; November STUDY, SPEC, REA-GAP-FIX, VERIFY-PARCEL, REA-SHIPLY-EVIDENCE, LEDGER, CROSS-APP | The React Native JS bundle (not in the Dec evidence), split APKs | Ember 1.1 (fallback from SubQ, which returned no result) |
-| HAAT | client 21.0.5, driver 9.72, courier 1.2.0 (11 Dec) | All three summaries; all nine raw files (97/77/70 components, every probe); `docs/REA/haat.md`, `2026-11-16-SHOP-LINE.md`, LEDGER; November STUDY, SPEC, REA-GAP-FIX, REA-VERIFY-HAAT; cross-app analysis | Native split contents, method bodies, runtime, HAAT server; no HAAT merchant or back-office package exists | Kimi K3.1 Pro (NVIDIA), allowed route |
+| App | Package and version | Read | Walked vs present | Not read, and why | Researcher (route) |
+|---|---|---|---|---|---|
+| Uber | `com.ubercab` 4.660.10000 (vc 331525, 11 Dec); 4.654.10002 (31 Oct deep pass) | 11 Dec summary, raw report, package and component page 0; the 31 Oct deep-pass files listed at the end of `research/uber-kimi.md`; November study, spec, gap fix, ledger, cross-app analysis; Wind SRS, capability map, ledger | 109 components walked, inventory **partial** (one page of the raw component listing); 21 of 21 probe families; 51 permissions; 150,795 classes listed, not walked | Further component pages, split APK internals, compressed method inventories; the Uber Driver and merchant apps (no artifact supplied), so no driver or merchant gap is claimed; server behaviour; runtime | Kimi K3.1 Pro max (NVIDIA), allowed route. An earlier run on the personal `codex` instance (T3 silent failover, not allowed) is **not used** |
+| Shiply | `com.shiplypalestinemobileapp` 1.8533 (vc 318, Dec); 1.8530 (Nov study) | Dec summary, raw report, package, components; `docs/REA/shiply.md`; November STUDY, SPEC, REA-GAP-FIX, VERIFY-PARCEL, REA-SHIPLY-EVIDENCE, LEDGER, CROSS-APP | 58 of 58 components (inventory complete); 21 of 21 probes; 28 permissions | The React Native JS bundle (not in the Dec evidence: sender home, courier board, chat, ratings, earnings), split APKs | Ember 1.1 max (OpenRouter), fallback after SubQ returned no result |
+| HAAT | client 21.0.5 (vc 316), driver 9.72 (vc 132), courier 1.2.0 (vc 9), all 11 Dec | All three summaries; all nine raw files; `docs/REA/haat.md`, `2026-11-16-SHOP-LINE.md`, LEDGER; November STUDY, SPEC, REA-GAP-FIX, REA-VERIFY-HAAT; cross-app analysis | 97, 77 and 70 components (inventories complete); 21 of 21 probes each | Native split contents, method bodies, runtime, HAAT server; no HAAT merchant or back-office package exists | Kimi K3.1 Pro max (NVIDIA), allowed route |
 
 "No gap found" is only claimed for areas the record says were read.
 
-## Kept: gaps that pass the simplicity rule (tickets in `issues/`)
+## Kept: gaps that pass the simplicity rule
 
-Each one reuses an existing screen or flow and adds at most a few rows or strings.
+Every Wind anchor here is **lead-verified** in code at `93d082ff`.
 
-| id | Capability | Competitor evidence | Wind today (lead-verified) | SRS | Gates | Size | Simplicity | Verdict |
-|---|---|---|---|---|---|---|---|---|
-| G-U-02 | Rider is told when nobody has accepted a scheduled ride near pickup time | Uber Oct [O] `ScheduledRidesMessage`, `ScheduledTripBanner`; [U] Uber's exact timing | partial: release and job alert exist (`server/main.ts:2451-2457`); no rider notice. SRS line 298 marks the notice N | RIDE-12 P | none | S | Uses the existing push plus one order-screen line; no new screen | **adopt** |
-| G-U-04 | Report a lost item on a finished order; captain notified, support mediates | Uber Oct [O] `LostItemSpecification`; Dec [O] help and ticket activities | missing: support pushes only `support_reply`/`attention` (`server/domain/support.ts:24`); SRS line 274 N | TRK-11 N | schema (case type) | S | One action on the existing receipt/support path; support composer reused | **adopt** |
-| G-S-01 | Pick a past recipient in one tap when sending a parcel | Shiply v1.8530 [O] `additional-name`; Dec UI [U] | missing: `Places` has saved and recent places only (`src/model.ts:75-77`); grep `recentRecipients\|recipientHistory\|lastRecipient` none | SHIP-02 N | none | S | Suggestions under the existing recipient fields, from the sender's own past orders; no new screen | **adapt** |
-| G-U-18 | Declare how many pieces a parcel is, so the captain knows it fits | Uber Dec [O] `PackageTypeCountRouter`, `ConnectPackageGuidelinesRouter` | missing: grep `parcelCount\|pieces\|itemCount\|packageCount` in `src/app/book.tsx`, `server/main.ts` none; size options only (`src/app/book.tsx:1016`) | SHIP-01 P | schema | S | One stepper beside the existing size choice; no guidance pages | **adapt** |
-| G-S-04 | Delivery attempts stop after a set number and the parcel returns | Shiply Nov [O] `attempttodeliver_three_step`; cap [I] | partial: the sender already sees the attempt number (`src/custody.tsx:35`; counted in `server/domain/custody.ts:70-75`); no cap | SHIP-08 N ("up to three attempts") | schema | S | No UI beyond the existing custody line; a server rule. The cap (3) is already in the SRS; a failed parcel's return leg is DRV-17 | **adopt** |
-| G-U-06 + G-H-11 | Edit a saved place's landmark note and label without deleting it | Uber Oct [O] `EditSavedPlaceRouter`; HAAT client [O] `AddEditLocationActivity` | partial: create and delete only (`server/main.ts:1884-1907`); a note change means delete and recreate, losing the pin | ADDR-02 P, ADDR-03 P | none | S | An edit action on the existing saved-place row; the same fields as saving | **adopt** (two apps; addressless areas depend on accurate landmarks) |
-| G-U-08 | Keep "messages only" on for every trip | Uber Dec [O] `CommPreferencesSectionRouter`, `HearingSettingsRouter` | partial: per-screen state only (`src/app/order/[id].tsx:146,399`) | none | schema (one profile field) | XS | Remembers an existing toggle; no new control | **adapt** |
-| G-U-32 | Start a booking by sharing a map pin from WhatsApp into Wind | Uber Dec [O] `ShareToRideAlias` with `android.intent.action.SEND` | missing: no intent filter in `app.json`/`app.config.js`; in-app link parser exists (`src/shared-location.ts:27`) | ADDR-06 E (in-app only) | native (new runtime, after P5) | M | Reuses the existing parser and pin-confirm step; nothing new on screen | **adapt** |
-| G-U-12 + G-H-13 | Separate notification channels (jobs and order updates vs. routine) | Uber Dec [O] `PushNotificationSettingsMetadata`; HAAT [O] `NotificationSettingsConfig`, typed courier FCM payloads | partial: one Android channel `default` (`src/native-push.ts:149`). The server already has per-kind mutes and quiet hours (`server/domain/native-push.ts:23-24`, route `:168`) that no client calls | NTF-01 P | native | S | Android settings carry the controls; the unused server preferences stay unexposed (no in-app settings screen) | **adapt** |
+| id | Capability | Competitor evidence | Wind today (lead-verified) | SRS | User value here | Gates | Size | Simplicity | Verdict | Ticket |
+|---|---|---|---|---|---|---|---|---|---|---|
+| RIDE-12 push | A rider whose scheduled ride nobody has accepted hears it before pickup time | Nov study UB-F F13 (historical lead) [U]; not re-observed in 4.660 | partial: the order screen shows `scheduledMissed` only once the time has passed (`src/app/order/[id].tsx:944`); no push before it. Release at T−30 min (`src/model.ts:96-98`); push queue `server/main.ts:2037` | RIDE-12 P (line 298: notice N) | A rider waiting at a door or a checkpoint learns in time to make another plan | schema (one timestamp) | S | One push kind on the existing queue; no new screen; the existing caption stays | **adopt** (the SRS already requires it) | 01 |
+| G-U-11 | Report a lost item on a finished order; captain told, support mediates | 4.654 `LostAndFoundDestinationEditorRouter`, `OrderSelectionLostAndFoundSecondLineProvider` [I] | missing: support posts free text only (`server/domain/support.ts:97`) and checks the order is the caller's (`:110`) but not that it is finished; the receipt has a generic report action (`src/receipt-actions.ts:9-15`) | TRK-11 N | Phones, keys and IDs left in a car are urgent | schema (thread topic) | S + S | One choice on the existing receipt report path; the support thread carries the conversation | **adapt** | 02a, 02b |
+| G-U-01 + G-H-11 | Account → Saved places: see, relabel and re-note saved places outside booking | Uber 4.654 `SavedPlacesGrpcApi`, `UpsertSavedPlaceRequest` [I]; HAAT client `AddEditLocationActivity` [I] | partial: the design system lists the row (`docs/design/system-2026-12/SCREENS.md:118`); Account has none (`src/parts.tsx:591-619`). Re-saving the same note updates label and pin (`server/main.ts:1891-1894`), but a note cannot change without delete and recreate | ADDR-02 P, ADDR-03 P | Addressless areas live on landmark notes; fixing one should not lose the pin | design | S | Implements a row the system already specifies; the screen reuses the place rows and save fields | **adopt** (closes design-system drift) | 09 |
+| G-U-32 + G-H-13 | Per-event Android notification channels, so job and order alerts are not muted with routine ones | Uber 4.660 `PushNotificationSettingsMetadata`, `NotificationBlockStateReceiver` [I]; HAAT typed courier payloads [I] | partial: one channel `default` (`src/native-push.ts:148-150`; server `server/push.ts:90-92`). Server mutes and quiet hours exist (`server/domain/native-push.ts:23-24`, route `:168`); no client calls them | NTF-01 P (line 536: six versioned channels) | A captain's job alert must ring even when routine updates are silenced | native, schema (token channel set) | S | Android's own settings carry the controls; no in-app settings screen | **adopt** (the SRS already requires it) | 08 |
+| G-U-52 | Share a map pin from WhatsApp or Maps into Wind to start a booking | 4.660 `ShareToRideAlias` with `android.intent.action.SEND` [O] | partial: pasted text and links resolve (`src/shared-location.ts:185`, `server/domain/place-link.ts:41-77`); no Android share target in `app.json`/`app.config.js` | ADDR-06 E (in-app only) | Families send locations over WhatsApp; retyping a landmark is the slowest step | native (new runtime, after P5) | S | Reuses the parser and the pin-confirm step; nothing new on screen | **adopt** | 07 |
+| G-U-hearing | Keep "messages only" on for every trip, per account | 4.660 `CommPreferencesSectionRouter`, `HearingSettingsRouter` [I] | partial: the toggle is screen state only (`src/app/order/[id].tsx:146,399`) | none specific | A deaf or hard-of-hearing rider sets it once | none (device storage, account-keyed) | XS | Remembers an existing toggle; no new control | **adapt** | 06 |
 
 ## Owner questions before a ticket
 
-| id | Capability | Why it waits |
+| id | Capability | Question | Recommendation |
+|---|---|---|---|
+| G-U-04 | Book a ride for another person | Who consents, who sees the rider's phone, who gets the trip code | The booker confirms the rider agreed; only the captain sees the phone, during the trip; the code goes by SMS once SMS is live. The form already has contact fields for other services (`src/app/book.tsx:653`) |
+| G-U-03 | Correct the pickup pin after booking, before the captain arrives | May the pickup move, how far, and may the fare change | Within about 150 m, same fare, the captain accepts it like a destination change (`server/domain/destination-change.ts:154-198`); anything larger is cancel and rebook |
+| G-U-piece | Declare how many pieces a parcel has (ticket 04) | Does the count ever change the price | Never: information for the captain only; size still sets the price (`src/parcel-pricing-views.tsx:48-52`). Evidence: 4.660 `PackageTypeCountRouter` [I] |
+| G-S-01 | Pick a past recipient in one tap (ticket 03) | The API hides a recipient's phone one day after the order (`server/main.ts:389,408`). May the sender's own typed recipients be offered back later, and for how long | Offer name and phone from the sender's own orders of the last 30 days, with "remove"; the contact window keeps governing what captains see. Evidence: Shiply 1.8530 `additional-name` [I]; UI [U] |
+| G-H-03 | Promo codes on shop orders | Placement refuses every promo on purpose (`server/domain/shop.ts:486-489`) | Not for the pilot: it needs a funder, goods and fee caps, and settlement rules |
+
+## Uber: lead verdicts for every researcher row (`research/uber-kimi.md`)
+
+| ids | Researcher said | Lead verdict and reason |
 |---|---|---|
-| G-U-14 | Book a ride for another person (name and phone of the rider) | Contact consent, who sees the guest's number, who gets the trip code. The form already has recipient fields for non-ride services (`src/app/book.tsx:653`), so the UI cost is small once consent is decided |
+| G-U-01, G-U-11, G-U-32, G-U-52 | adapt / adopt | **Kept** (table above) |
+| G-U-03, G-U-04 | adapt | **Owner question** (table above) |
+| G-U-09 | adapt | Already specced: `SPEC-scheduled-shop-delivery.md` (P2), waiting on owner questions |
+| G-U-02 | adapt | Skip: venue entrances need curated venue data; landmark, pin and pickup note cover it |
+| G-U-05 | adapt | Skip for the pilot: a 50-user pilot cannot promise women captains, and offering it then failing is worse. Revisit with supply |
+| G-U-06 | adapt | Skip: the pickup note carries needs today; matching needs supply data |
+| G-U-07 | adopt | Not a REA gap: text scale reaches 2.0, and only fixed-size chrome keeps a lower cap, on purpose (`src/text-scale.ts:1-3`); A11Y-03 belongs to the design system |
+| G-U-08 | adapt | Skip: portrait is locked on purpose (`app.json:7`); a native change for small gain |
+| G-U-10 | adopt | Skip: fare parts exist only in the price response and are never stored (`server/main.ts:2542-2544`); parcels have one standard price; checkout already shows the breakdown |
+| G-U-12 | adapt | Skip: a tax invoice is G-LEGAL. The in-flight parcel **statement** is specced (P4) |
+| G-U-13 | adapt | Skip until captain checks are real |
+| G-U-14 | adopt | Skip for the pilot: stars plus "report a problem" cover it; tags add a row and an admin reading task. Revisit with pilot feedback |
+| G-U-24 | adapt | Skip for the pilot: merchants would have to read and honour free text; the substitution choice exists |
+| G-U-25, G-U-30, G-U-51 | adapt | Skip until G-STORAGE (photos, attachments, document capture) |
+| G-U-31 | adapt | Skip: native reply actions for little gain; the tap opens the order chat |
+| G-U-33 | adapt | Skip: a callback queue needs staffed phone hours; the support inbox answers |
+| G-U-34 | adapt | Skip: the system share sheet already offers recent contacts; SOS exists |
+| G-U-39 | adopt | Skip: WhatsApp OTP delivery is off (ACC-02 E-off); generic one-time-code autofill exists (`src/ui.tsx:536-557`) |
+| G-U-49 | adapt | Skip: availability is already remote (`WIND_ENABLED_SERVICES`, `server/main.ts:113`); the order rarely changes |
+| G-U-15 to G-U-23, G-U-26 to G-U-29, G-U-35 to G-U-38, G-U-40 to G-U-48, G-U-50 | skip | Skip, for the researcher's reasons |
 
-## Left out (fails the rule, or gated)
+Two kept rows have no researcher id: the RIDE-12 push (an SRS requirement, not re-observed in 4.660) and messages-only
+(G-U-hearing; the researcher lists hearing mode as present, which it is, but not its persistence).
 
-| id | Capability | Reason |
-|---|---|---|
-| G-U-01 | Venue entrances with walking guidance | Needs curated venue data; landmark + pin + pickup note already cover it |
-| G-U-03 | Reschedule a ride | Lead-verified: rides re-price by time of day, so Wind cancels and rebooks on purpose (`server/main.ts:3246-3247`). A repricing rule is money; cancel + rebook works |
-| G-U-05 | Masked calls via a relay | Provider and legal (G-TELECOM); L |
-| G-U-07 | Structured accessibility needs with matching | Matching needs supply data a 50-user pilot lacks; the pickup note carries needs today |
-| G-U-09 | Fare parts on ride/parcel receipts | Lead-verified: parts exist only in the price response (`server/main.ts:2542-2544`), never stored; parcels have one standard price. Storing them is a schema change for little gain; checkout already shows the breakdown before booking |
-| G-U-10 | Email receipt | Mail provider blocked (no sending domain) |
-| G-U-11, G-S-06 | Tax invoice | G-LEGAL. The in-flight parcel **statement** is specced separately (P4) |
-| G-U-13 | Reply from the notification | Native complexity for little gain |
-| G-U-15 | Vehicle comfort tiers | Pricing and supply complexity |
-| G-U-16 | Captain verification details | Wait until checks are real |
-| G-U-17, G-U-26 | Photos on custody or support | G-STORAGE gate |
-| G-U-19, G-U-20, G-U-21, G-U-23, G-U-24, G-S-07, G-S-09 | Protection, cards, wallet, tips, fees, prepaid balance, card commission | Cash pilot (D-1), G-PAY; each adds money rules |
-| G-U-22 | Membership benefit view | Adds text against a budget that only goes down |
-| G-U-25 | Several shop baskets | Single-shop cart bounds checkout and handover |
-| G-U-27 | Trusted contacts | The system share sheet already offers recent contacts |
-| G-U-28 | Automatic trip check-ins | Checkpoints and weak GPS make false alarms likely; revisit with pilot data |
-| G-U-29, G-U-35 | Voice commands, audio recording | Provider, privacy; L |
-| G-U-30, G-U-31 | Passkeys, WhatsApp OTP | Auth complexity; only if SMS delivery proves unreliable |
-| G-U-33 | Intermediate stops | Fare and custody complexity |
-| G-U-34 | Business profiles | Needs invoicing first |
-| G-S-02 | Scan parcel QR/barcode | A native camera module and label printing for a pilot that works with numeric codes; revisit at merchant scale |
-| G-S-03 | Short public code `/p/<code>` | Short codes are guessable; the revocable token link already shares status |
-| G-S-05, G-S-08 | Sender view of goods-cash differences, sender COD order types | Goods COD is off (`WIND_GOODS_COD`); revisit when the owner turns it on |
-| G-S-10 | Guest parcel without account | Phone sign-up already is the account; a second identity path adds auth risk |
-| G-S-11 | Drafts and deleted-parcel recovery | Low value |
-| G-S-12 | Free-text driver note on scans | Typed reasons exist (SHIP-07 E); more typing for captains |
-| G-S-13 | Biometric lock | Low value; native |
-| G-S-14, G-S-15 | Receive preferences, price edit in flight | Unverified meaning; owner rule freezes the fare |
+The researcher's 41 "already in Wind" rows are in `research/uber-kimi.md`, each with its Wind `file:line`. The lead
+checked these against code: scheduled booking and the late caption (`src/app/order/[id].tsx:643-646,944`), order
+search (`src/app/(customer)/orders.tsx:31-38`), the handover-code lockout (`server/main.ts:3991-3997`), the
+reattempt cap (`server/main.ts:4132-4133`), and hearing mode (`src/app/order/[id].tsx:399`).
 
-## Rejected false gaps (already in Wind)
+## Shiply: lead verdicts (`research/shiply-ember.md`)
 
-- Sender custody chain (Shiply G-S-16): `src/custody.tsx:1-12`, shown at `src/app/order/[id].tsx:851`.
-- Shiply list: in-flight recipient edit `server/domain/order-recipient.ts:25`; return request `order-recipient.ts:40`; order search and counts `src/app/(customer)/orders.tsx:23`; same-day refused when scheduled `server/domain/priority.ts:10`; public tracking token `server/main.ts:3302`; pickup/delivery codes with lockout `server/main.ts:413-415`.
-- Uber list (lead, spot-checked): map-first home with active orders; landmark + pin search; upfront fare breakdown; booking recovery after a lost reply; scheduled release; arrival grace, no-show, one extension; live tracking with stale state; revocable share links; order chat and calls; safety reports; push; ratings; history, receipts, order again; disputes and credit; Arabic/English; captain dispatch, earnings, cash cap, documents; handover codes; shop catalogue and prep. Anchors in `C:/w/wind-tools/rea-gaps/uber-codex-personal.md` (not committed: produced on a non-allowed route).
+| id | Lead verdict and reason |
+|---|---|
+| G-S-01 | **Owner question** (table above) |
+| G-S-04 | **False gap**: a fourth reattempt is refused (`server/main.ts:4132-4133`, `reattempt_limit`), and the sender sees the attempt number (`src/custody.tsx:35`). After the cap, the existing return and hold resolutions are the only ways on; an automatic return would add a rule for nothing |
+| G-S-16 | **False gap**: the sender's custody chain is on the order screen (`src/custody.tsx:1-12`, `src/app/order/[id].tsx:851`) |
+| G-S-02 | Skip: a native camera module and label printing for a pilot that works with numeric codes; revisit at merchant scale |
+| G-S-03 | Skip: short codes are guessable; the revocable token link shares status (`server/main.ts:3295-3321`) |
+| G-S-05, G-S-08 | Skip while goods COD is off (`WIND_GOODS_COD`, `server/domain/payments.ts:68`) |
+| G-S-06 | The in-flight statement is specced (P4); a tax invoice is G-LEGAL |
+| G-S-07, G-S-09 | Skip: cash pilot (D-1), G-PAY |
+| G-S-10 | Skip: phone sign-up is the account; a second identity path adds auth risk |
+| G-S-11 | Skip: low value |
+| G-S-12 | Skip: typed reasons exist (SHIP-07 E); more typing for captains |
+| G-S-13 | Skip: low value; native |
+| G-S-14, G-S-15 | Skip: unverified meaning; the owner rule freezes the fare (`server/domain/destination-change.ts:10,132`) |
 
-## HAAT (Kimi, lead-checked)
+Shiply's other false gaps, each lead-checked: in-flight recipient edit (`server/domain/order-recipient.ts:25`); return
+request (`server/domain/order-recipient.ts:40-46`); order search and counts (`src/app/(customer)/orders.tsx:31-38`);
+same-day refused when scheduled (`server/domain/priority.ts:10`); public tracking token (`server/main.ts:3321`);
+pickup and delivery codes with lockout (`server/main.ts:3991-3997`).
 
-Kept: G-H-11 (merged with G-U-06, ticket 09) and G-H-13 (merged with G-U-12, ticket 08). Already specced in this
-branch: G-H-01 scheduled shop delivery (`SPEC-scheduled-shop-delivery.md`) and G-H-02 free-delivery progress
-(`SPEC-free-delivery-progress.md`), both waiting on owner questions.
+## HAAT: lead verdicts (`research/haat-kimi.md`)
 
-| id | Capability | Verdict and reason |
-|---|---|---|
-| G-H-03 | Promo codes on shop orders | **Owner question.** Placement refuses every promo on purpose (`server/domain/shop.ts:486-489`); allowing it is a money rule (funder, goods/fee caps, settlement) |
-| G-H-04 | Coupon wallet screen | Skip: adds a screen; referral credits are already listed in Account (`src/parts.tsx:331-335`) |
-| G-H-05 | Loyalty coins | Skip: a second currency; referral credit covers it |
-| G-H-06 | Search products across shops | Skip for pilot: few shops; in-shop item search exists (`src/app/shop/[id].tsx:69-79`) |
-| G-H-07 | Curated collections and promo slots | Skip: merchandising complexity |
-| G-H-08, G-H-09 | Item variants, deals and meals | Skip for pilot: money and schema, L; merchants list sizes as separate items |
-| G-H-10 | Product photos | Skip until G-STORAGE |
-| G-H-12 | Notification centre | Skip: a new screen and table; order screens already hold the state |
-| G-H-14 | Reminder before an offer expires | Skip, lead-verified: offers last about 20 s by default (`server/domain/dispatch.ts:200,316`); a reminder inside that is noise |
-| G-H-15 | Re-consent when terms change | Skip until terms change; `consent_version` is already stored; legal gate |
-| G-H-16, G-H-17 | Google/Facebook sign-in; cards and 10Bis | Skip: auth burden; G-PAY |
-| G-H-18 | Invite link instead of a code | Skip for a 50-user pilot; the code share works over WhatsApp |
-| G-H-19 | FAQ search | Skip: eight topics need no search |
-| G-H-20 | Earnings date filter | Skip for pilot: today/week cover the daily cash handover |
-| G-H-21, G-H-22 | Working areas; shift history | Skip: the heading-to filter exists; booked shifts are forbidden (DRV-15) |
-| G-H-23 | Refund request workflow | Skip: disputes (TRK-09) and support already handle corrections |
-| G-H-24 | Rejection limits and ejection | Skip: DRV-15 forbids penalties |
-| G-H-25 | Split and merge tasks | Skip: parcel batching covers it |
-| G-H-26 | Captain document upload | Skip until G-STORAGE |
-| G-H-27 | Forced password rotation | Skip: friction without gain |
-| G-H-28 | Campaign content cards | Skip: NFR-04 forbids ad and engagement SDKs |
-| G-H-29 | App licence and anti-tamper check | Skip: false positives on budget phones |
-| G-H-30 | Image notifications | Skip: data cost and lock-screen leakage |
+Kept: G-H-11 (with G-U-01, ticket 09) and G-H-13 (with G-U-32, ticket 08). Already specced: G-H-01 scheduled shop
+delivery (P2) and G-H-02 free-delivery progress (P3), both waiting on owner questions. Owner question: G-H-03.
 
-Rejected false gaps (Kimi, 26 rows): cart fee summary, restaurant and market ordering, persistent one-shop cart with
-weights and substitution, saved places, scheduled rides and parcels, separate merchant and captain ratings, reorder,
-referrals, support and FAQ, lifecycle push, captain background location, availability, earnings and cash cap, parcel
-batching, door cash and variance, offer expiry, forced upgrade, password reset, captain paper capture, consent, Entra
-sign-in, order history and receipts, server push preferences, merchant prep and stock, account deletion, cash-first
-checkout. Anchors are in the research output, kept outside the repo with the other raw reports.
+| id | Lead verdict and reason |
+|---|---|
+| G-H-04 | Skip: adds a screen; referral credits are listed in Account (`src/parts.tsx:331-335`) |
+| G-H-05 | Skip: a second currency |
+| G-H-06 | Skip for the pilot: few shops; in-shop item search exists (`src/app/shop/[id].tsx:69-79`) |
+| G-H-07 | Skip: merchandising complexity |
+| G-H-08, G-H-09 | Skip for the pilot: money and schema, L; merchants list sizes as separate items |
+| G-H-10 | Skip until G-STORAGE |
+| G-H-12 | Skip: a new screen and table; order screens hold the state |
+| G-H-14 | Skip: offers last about 20 s (`server/domain/dispatch.ts:200,316`); a reminder inside that is noise |
+| G-H-15 | Skip until terms change; `consent_version` is stored; legal gate |
+| G-H-16, G-H-17 | Skip: auth burden; G-PAY |
+| G-H-18 | Skip: the code share works over WhatsApp |
+| G-H-19 | Skip: eight help topics need no search |
+| G-H-20 | Skip for the pilot: today and week cover the daily cash handover |
+| G-H-21, G-H-22 | Skip: the heading-to filter exists; booked shifts are forbidden (DRV-15) |
+| G-H-23 | Skip: disputes (TRK-09) and support handle corrections |
+| G-H-24 | Skip: DRV-15 forbids penalties |
+| G-H-25 | Skip: parcel batching covers it |
+| G-H-26 | Skip until G-STORAGE |
+| G-H-27 | Skip: friction without gain |
+| G-H-28 | Skip: NFR-04 forbids ad and engagement SDKs |
+| G-H-29 | Skip: false positives on budget phones |
+| G-H-30 | Skip: data cost and lock-screen leakage |
+
+HAAT's 26 "already in Wind" rows are in `research/haat-kimi.md`, each with its Wind `file:line`. The lead sampled
+the shop promo refusal (`server/domain/shop.ts:486-489`), in-shop item search and referral credits above.

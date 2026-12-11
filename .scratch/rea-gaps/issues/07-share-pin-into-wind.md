@@ -1,25 +1,33 @@
 # 07 · Start a booking by sharing a map pin into Wind
 
 Status: ready-for-agent
-Blocked by: P5 (expo-updates) merged and a new native version planned
-Gap: G-U-32 (catalogue.md)
-Size: M · Gates: native
+Blocked by: a 1.1.16 build on the A53 (P5, merged in #256) and a planned native version 1.1.17
+Gap: G-U-52 (catalogue.md)
+Size: S · Gates: native
 
-In the West Bank a pin sent in WhatsApp is often the only usable address. Wind parses map links inside its location flow (`src/shared-location.ts:27`), but Android cannot share into Wind: no intent filter in `app.json`/`app.config.js`.
+In the West Bank a pin sent in WhatsApp is often the only usable address. Wind parses pasted text and links
+(`parseSharedLocation`, `src/shared-location.ts:185`; links resolve through `server/domain/place-link.ts:41-77`),
+but Android cannot share into Wind: no SEND intent filter in `app.json`/`app.config.js`.
 
-**Simplicity:** an Android SEND (text/plain) intent filter that hands the text to the existing parser and opens the existing pin-confirm step. Nothing new on screen. Native change: it needs a new `expo.version` (see the native-runtime guard from P5).
+**Simplicity:** an Android SEND (`text/plain`) intent filter that hands the text to the existing parser and opens the
+existing pin-confirm step. Nothing new on screen. It is a native change, so it needs a new `expo.version`; P5's guard
+(`scripts/native-runtime.mjs`) refuses it under the same version.
 
 ## Acceptance criteria
 
-- [ ] Sharing a Google Maps / coordinates link from another app opens Wind's booking with the pin waiting for confirmation.
-- [ ] Unparseable text opens booking with a short notice, never a wrong pin.
-- [ ] New `expo.version`, `CLIENT_BUILD`, and `node scripts/native-runtime.mjs --record`.
+- [ ] Sharing a Google Maps link or coordinates from another app opens Wind's booking with the pin waiting for
+      confirmation.
+- [ ] Unparseable text opens booking with the existing "not a place" line, never a wrong pin.
+- [ ] `expo.version` 1.1.17 and `CLIENT_BUILD` raised; `node scripts/native-runtime.mjs --record` updates
+      `scripts/native-runtime.json`.
 
 ## Verification
 
-- Unit tests for the parser on shared-text shapes; prebuild manifest check for the intent filter; A53 share from WhatsApp in Arabic and English.
-- Gates: both typechecks, expo lint, design-check, the affected suites in the Docker cloud sandbox, and an A53 check. Reviews from routes other than the writer (two for schema or money).
+- Parser unit tests on shared-text shapes; prebuild manifest check for the intent filter; A53 share from WhatsApp in
+  Arabic and English.
+- Gates: both typechecks, expo lint, design-check, the affected suites in the Docker cloud sandbox, A53 check. One
+  review from a route other than the writer.
 
-## Files likely touched
+## Files likely touched (5)
 
-app.json (intentFilters), src/app/_layout.tsx or a share handler, src/shared-location.ts, scripts/native-runtime.json, tests/*
+app.json, src/app/_layout.tsx (share handler), src/shared-location.ts, scripts/native-runtime.json, tests/shared-location.test.mjs

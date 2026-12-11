@@ -68,9 +68,11 @@ A gap counts only if **both** sides are anchored:
 
 - **Always:** static evidence only. Verify Wind's status in code before calling anything
   a gap. Keep "already in Wind" findings, so a false gap is visibly rejected.
-- **Ask first:** every money, schema, provider, legal or new-dependency decision becomes
+- **Ask first:** every money, privacy, provider, legal or new-dependency decision becomes
   an owner question in plan.md and is never decided in a ticket. So does running a target
-  app, capturing traffic, or adding a target package.
+  app, capturing traffic, or adding a target package. An additive schema change (a
+  nullable column or a new table) is not an owner question: it follows the standing
+  persistence gate, two reviews from two routes, neither the writer (AGENTS.md).
 - **Never:** copy decompiled code, strings, resources or layouts; commit raw bundles or
   APKs; claim parity or coverage the evidence does not show; edit application code in
   this phase.
@@ -89,10 +91,11 @@ A gap counts only if **both** sides are anchored:
 - An independent review (a route other than the catalogue writers) returns APPROVED on the
   catalogue, plan and tickets.
 
-## Method (Plan phase preview)
+## Method
 
 Three read-only research subagents, one per app, each on a different allowed route, all
 using the same gap-record schema (brief: `C:/w/wind-tools/rea-gaps/brief.md`). The lead
 merges, verifies the Wind anchors in code (see success criteria), de-duplicates the cross-app gaps (X),
-then writes the plan and tickets. An Ember review follows; if Ember wrote any part, the
-review goes to another route.
+then writes the plan and tickets. The researchers' reports are committed in `research/`
+(identifiers and Wind anchors only), so every left-out and false-gap row keeps its full
+anchors. The independent review went to Codex Hub `gpt-6.2-sol` (no researcher route).
