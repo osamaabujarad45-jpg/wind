@@ -148,6 +148,9 @@ assert.equal(parcelFare(defaultSettings, { ...cross, option: 'large' }), 30);
 // 6. Ticket 10 corpus: every case in tasks/parcel-pricing-corpus.json against today's v1 rule.
 const corpusKinds = ['same_town_two_pins', 'nearby_villages', 'inter_town', 'west_side_route', 'boundary_edge', 'uncertain_membership', 'unsupported_endpoint', 'closed_checkpoint', 'exits_and_reenters'];
 const corpus = JSON.parse(readFileSync(new URL('../tasks/parcel-pricing-corpus.json', import.meta.url), 'utf8'));
+const v2Lanes = new Set(JSON.parse(readFileSync(new URL('../tasks/pricing-areas-v2/tulkarm-v2-input.json', import.meta.url), 'utf8')).lanes.map(lane => lane.laneId));
+const catalogueCities = new Set(cities.map(city => city.id));
+const coveredLanes = new Set();
 assert.ok(Array.isArray(corpus.cases), 'corpus has a cases array');
 assert.ok(corpus.cases.length >= 20, 'corpus lists at least 20 cases');
 const seenIds = new Set();
@@ -160,8 +163,10 @@ for (const c of corpus.cases) {
   for (const end of [c.pickup, c.dropoff]) {
     assert.ok(typeof end.nameAr === 'string' && end.nameAr.length > 0, `${c.id}: Arabic name present`);
     assert.ok(typeof end.nameEn === 'string' && end.nameEn.length > 0, `${c.id}: English name present`);
-    assert.ok(end.city === null || typeof end.city === 'string', `${c.id}: city id or null`);
-    assert.ok(end.point === null || (Number.isFinite(end.point.latitude) && Number.isFinite(end.point.longitude)), `${c.id}: point coordinates`);
+    assert.ok(end.city === null || catalogueCities.has(end.city), `${c.id}: catalogue city id or null (${end.city})`);
+    // Palestine, Israel and Gaza only: a typo in a coordinate cannot slip in.
+    assert.ok(end.point === null || (Number.isFinite(end.point.latitude) && Number.isFinite(end.point.longitude) &&
+      end.point.latitude >= 29.4 && end.point.latitude <= 33.4 && end.point.longitude >= 34.2 && end.point.longitude <= 35.9), `${c.id}: point coordinates in the region`);
   }
   assert.ok(typeof c.source === 'string' && c.source.length > 0, `${c.id}: a source`);
   assert.ok(c.option === 'standard' || c.option === 'large', `${c.id}: standard or large`);
@@ -174,7 +179,16 @@ for (const c of corpus.cases) {
   };
   const got = classify(stops);
   assert.equal(got.category, c.expected.category, `${c.id}: v1 category`);
-  assert.equal(got.datasetVersion, PRICING_AREAS_V1.version, `${c.id}: dataset version`);
+  assert.equal(c.expected.datasetVersion, PRICING_AREAS_V1.version, `${c.id}: expected value recorded for the v1 dataset`);
+  assert.equal(got.datasetVersion, c.expected.datasetVersion, `${c.id}: dataset version`);
+  // parcelFare prices through isLocalParcel; it must agree with the classifier's category.
+  assert.equal(isLocalParcel(stops), got.category === 'same_town', `${c.id}: isLocalParcel agrees with the classifier`);
+  assert.ok(c.pendingLane === undefined || c.pendingLane === true, `${c.id}: pendingLane is true or absent`);
+  assert.equal(c.pendingLane === true, typeof c.pendingLaneId === 'string', `${c.id}: pendingLane and pendingLaneId go together`);
+  if (c.pendingLaneId !== undefined) {
+    assert.ok(v2Lanes.has(c.pendingLaneId), `${c.id}: ${c.pendingLaneId} is a lane in the v2 input`);
+    coveredLanes.add(c.pendingLaneId);
+  }
   if (c.expected.category === 'same_town' || c.expected.category === 'inter_town') {
     assert.equal(typeof c.expected.fareIls, 'number', `${c.id}: a fare for a priced category`);
     assert.equal(parcelFare(defaultSettings, { ...stops, option: c.option }), c.expected.fareIls, `${c.id}: v1 fare`);
@@ -183,5 +197,6 @@ for (const c of corpus.cases) {
   }
 }
 for (const kind of corpusKinds) assert.ok((kindCounts.get(kind) ?? 0) >= 1, `corpus covers kind ${kind}`);
+for (const lane of v2Lanes) assert.ok(coveredLanes.has(lane), `corpus covers proposed lane ${lane}`);
 
 console.log('pricing areas: ok');

@@ -1,5 +1,5 @@
 {
-  "description": "Arabic/English parcel location corpus (Wind ticket 10). Expected values are today’s v1 results from classifyParcel + parcelFare (default settings); pendingLane cases need an approved lane from ticket 12 and will change when it lands.",
+  "description": "Arabic/English parcel location corpus (Wind ticket 10). Expected values are today’s v1 results from classifyParcel + parcelFare (default settings), with the dataset version they came from. pendingLane cases depend on a lane proposed in tasks/pricing-areas-v2/tulkarm-v2-input.json (pendingLaneId); their expected values change only when ticket 12 approves that lane.",
   "cases": [
     {
       "id": "same-town-tulkarm-to-tulkarm-camp",
@@ -26,8 +26,11 @@
       "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json",
       "expected": {
         "category": "same_town",
-        "fareIls": 10
-      }
+        "fareIls": 10,
+        "datasetVersion": "v1"
+      },
+      "pendingLane": true,
+      "pendingLaneId": "lane-tulkarm-within-zone"
     },
     {
       "id": "same-town-nablus-squares-large",
@@ -54,7 +57,8 @@
       "source": "src/service-area.ts (cities); server/data/places-wb-curated.json via server/domain/place-index.ts",
       "expected": {
         "category": "same_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       }
     },
     {
@@ -82,8 +86,11 @@
       "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json",
       "expected": {
         "category": "same_town",
-        "fareIls": 10
-      }
+        "fareIls": 10,
+        "datasetVersion": "v1"
+      },
+      "pendingLane": true,
+      "pendingLaneId": "lane-tulkarm-within-zone"
     },
     {
       "id": "nearby-shuweika-to-iktaba",
@@ -110,10 +117,10 @@
       "source": "tasks/pricing-areas-v2/tulkarm-v2-input.json",
       "expected": {
         "category": "same_town",
-        "fareIls": 10
+        "fareIls": 10,
+        "datasetVersion": "v1"
       },
-      "pendingLane": true,
-      "note": "Two distinct villages about 2 km apart price as same-town ₪10 under v1 (both pins within 20 km of Tulkarm); the proposed v2 zones price the lane at ₪20."
+      "note": "Two distinct villages about 2 km apart price as same-town ₪10 under v1 (both pins within 20 km of Tulkarm). The v2 input proposes no village-to-village lane yet (ticket 12 open question: which neighbours are in the first lanes), so its v2 price is undecided."
     },
     {
       "id": "nearby-dhannabah-to-irtah-large",
@@ -140,10 +147,10 @@
       "source": "tasks/pricing-areas-v2/tulkarm-v2-input.json",
       "expected": {
         "category": "same_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
-      "pendingLane": true,
-      "note": "v1 prices this village pair as same-town large ₪20; the proposed v2 inter-zone lane is ₪30 large."
+      "note": "Large parcel between two villages about 3 km apart: same-town ₪20 under v1. The v2 input proposes no village-to-village lane yet (ticket 12 open question), so its v2 price is undecided."
     },
     {
       "id": "nearby-farun-to-anabta",
@@ -170,10 +177,10 @@
       "source": "tasks/pricing-areas-v2/tulkarm-v2-input.json",
       "expected": {
         "category": "same_town",
-        "fareIls": 10
+        "fareIls": 10,
+        "datasetVersion": "v1"
       },
-      "pendingLane": true,
-      "note": "v1 same-town ₪10 across villages about 9 km apart, because both pins fall in Tulkarm’s 20 km circle; v2 would use the inter-zone lane."
+      "note": "Villages about 9 km apart, both inside Tulkarm’s 20 km circle: same-town ₪10 under v1. The v2 input proposes no village-to-village lane yet (ticket 12 open question), so its v2 price is undecided."
     },
     {
       "id": "inter-hebron-to-bethlehem",
@@ -200,7 +207,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       }
     },
     {
@@ -228,7 +236,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 30
+        "fareIls": 30,
+        "datasetVersion": "v1"
       }
     },
     {
@@ -256,7 +265,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       }
     },
     {
@@ -284,7 +294,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 30
+        "fareIls": 30,
+        "datasetVersion": "v1"
       },
       "note": "Western corridor beside the barrier; the v1 classifier sees only the endpoints."
     },
@@ -313,7 +324,8 @@
       "source": "server/data/places-wb-curated.json via server/domain/place-index.ts",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
       "note": "Two villages under 2 km apart price as inter-town: Budrus falls to Ramallah (20.4 km, border pocket) and Qibya to Salfit (19.9 km) under the nearest-city rule."
     },
@@ -342,10 +354,10 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
-      "pendingLane": true,
-      "note": "West-side lane through the barrier seam; direction-specific approval is still open in ticket 12."
+      "note": "West-side route along the barrier seam; v1 sees only the endpoints. Qalqilya is outside the proposed v2 Tulkarm footprint, so the trip stays inter-town and needs no Tulkarm lane."
     },
     {
       "id": "boundary-qibya-to-salfit",
@@ -372,7 +384,8 @@
       "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
       "expected": {
         "category": "same_town",
-        "fareIls": 10
+        "fareIls": 10,
+        "datasetVersion": "v1"
       },
       "note": "Qibya sits 19.9 km from Salfit, just inside the 20 km same-town circle."
     },
@@ -401,7 +414,8 @@
       "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
       "expected": {
         "category": "same_town",
-        "fareIls": 10
+        "fareIls": 10,
+        "datasetVersion": "v1"
       },
       "note": "Budrus is 20.4 km from Ramallah, past the 20 km circle, and stays same-town only through the west border pocket."
     },
@@ -430,7 +444,8 @@
       "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
       "expected": {
         "category": "same_town",
-        "fareIls": 10
+        "fareIls": 10,
+        "datasetVersion": "v1"
       },
       "note": "Al-Jiftlik is 23.1 km from Tubas in the Jordan Valley border pocket; v1 still prices it same-town ₪10."
     },
@@ -459,7 +474,8 @@
       "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
       "expected": {
         "category": "same_town",
-        "fareIls": 10
+        "fareIls": 10,
+        "datasetVersion": "v1"
       },
       "note": "Anab al-Kabir is 22.2 km from Hebron in the South Hebron Hills border pocket; v1 prices it same-town ₪10."
     },
@@ -488,7 +504,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
       "note": "Ramallah and Al-Bireh centres are under 2 km apart, but the declared city is Ramallah while the pin’s nearest city is Al-Bireh, so v1 prices inter-town ₪20."
     },
@@ -517,7 +534,8 @@
       "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
       "note": "Birzeit is a Ramallah-governorate town whose pin falls nearer Al-Bireh under the nearest-city rule, so a Ramallah-declared parcel prices inter-town ₪20."
     },
@@ -546,7 +564,8 @@
       "source": "server/data/places-wb-curated.json via server/domain/place-index.ts; src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
       "note": "Qalandiya Camp lies between Ramallah and Jerusalem; its pin’s nearest city is Ramallah, so a Jerusalem-declared parcel prices inter-town ₪20."
     },
@@ -575,7 +594,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "unavailable",
-        "fareIls": null
+        "fareIls": null,
+        "datasetVersion": "v1"
       },
       "note": "Gaza is a catalogue city but not served (inactive), so the endpoint is unavailable."
     },
@@ -604,7 +624,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "unavailable",
-        "fareIls": null
+        "fareIls": null,
+        "datasetVersion": "v1"
       },
       "note": "No served city is declared for the Khan Younis endpoint and its nearest catalogue city is unserved: unavailable."
     },
@@ -630,7 +651,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "needs_pin",
-        "fareIls": null
+        "fareIls": null,
+        "datasetVersion": "v1"
       },
       "note": "The customer has not dropped a pin for the destination yet: needs_pin, whatever the typed names say."
     },
@@ -659,7 +681,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
       "note": "The road passes the Anabta checkpoint; the v1 classifier only sees the endpoints, so a closed checkpoint does not change the ₪20 fare."
     },
@@ -688,7 +711,8 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 30
+        "fareIls": 30,
+        "datasetVersion": "v1"
       },
       "note": "The Nablus–Ramallah road passes the Za’tara checkpoint; v1 sees endpoints only."
     },
@@ -717,10 +741,10 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
-      "pendingLane": true,
-      "note": "Driving out of the Qalqilya enclave leaves through a barrier gate and re-enters the West Bank; v1 sees only the endpoints. Lane approval pending in ticket 12."
+      "note": "Driving out of the Qalqilya enclave leaves through a barrier gate and re-enters the West Bank; v1 sees only the endpoints. Qalqilya is outside the proposed v2 Tulkarm footprint, so no Tulkarm lane applies."
     },
     {
       "id": "exits-ramallah-to-bethlehem",
@@ -747,9 +771,202 @@
       "source": "src/service-area.ts (cities)",
       "expected": {
         "category": "inter_town",
-        "fareIls": 20
+        "fareIls": 20,
+        "datasetVersion": "v1"
       },
       "note": "The usual Ramallah–Bethlehem drive passes through Jerusalem and re-enters; v1 sees only the endpoints."
+    },
+    {
+      "id": "lane-tulkarm-to-shuweika",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.33636,
+          "longitude": 35.03547
+        },
+        "nameAr": "شويكة",
+        "nameEn": "Shuweika"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json (areas, lanes)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10,
+        "datasetVersion": "v1"
+      },
+      "pendingLane": true,
+      "pendingLaneId": "lane-tulkarm-shuweika",
+      "note": "Tulkarm city to Shuweika. v1 prices it same-town because the village pin is within 20 km of Tulkarm. The proposed lane lane-tulkarm-shuweika would charge ₪20 if approved."
+    },
+    {
+      "id": "lane-tulkarm-to-iktaba",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3266,
+          "longitude": 35.05262
+        },
+        "nameAr": "إكتابا",
+        "nameEn": "Iktaba"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json (areas, lanes)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10,
+        "datasetVersion": "v1"
+      },
+      "pendingLane": true,
+      "pendingLaneId": "lane-tulkarm-iktaba",
+      "note": "Tulkarm city to Iktaba. v1 prices it same-town because the village pin is within 20 km of Tulkarm. The proposed lane lane-tulkarm-iktaba would charge ₪20 if approved."
+    },
+    {
+      "id": "lane-tulkarm-to-dhannabah-large",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.31341,
+          "longitude": 35.04144
+        },
+        "nameAr": "ذنابة",
+        "nameEn": "Dhannabah"
+      },
+      "option": "large",
+      "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json (areas, lanes)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 20,
+        "datasetVersion": "v1"
+      },
+      "pendingLane": true,
+      "pendingLaneId": "lane-tulkarm-dhannabah",
+      "note": "Tulkarm city to Dhannabah. v1 prices it same-town because the village pin is within 20 km of Tulkarm. The proposed lane lane-tulkarm-dhannabah would charge ₪30 if approved."
+    },
+    {
+      "id": "lane-tulkarm-to-irtah",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.29684,
+          "longitude": 35.01671
+        },
+        "nameAr": "إرتاح",
+        "nameEn": "Irtah"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json (areas, lanes)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10,
+        "datasetVersion": "v1"
+      },
+      "pendingLane": true,
+      "pendingLaneId": "lane-tulkarm-irtah",
+      "note": "Tulkarm city to Irtah. v1 prices it same-town because the village pin is within 20 km of Tulkarm. The proposed lane lane-tulkarm-irtah would charge ₪20 if approved."
+    },
+    {
+      "id": "lane-tulkarm-to-farun-large",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.28613,
+          "longitude": 35.02326
+        },
+        "nameAr": "فرعون",
+        "nameEn": "Far'un"
+      },
+      "option": "large",
+      "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json (areas, lanes)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 20,
+        "datasetVersion": "v1"
+      },
+      "pendingLane": true,
+      "pendingLaneId": "lane-tulkarm-farun",
+      "note": "Tulkarm city to Far'un. v1 prices it same-town because the village pin is within 20 km of Tulkarm. The proposed lane lane-tulkarm-farun would charge ₪30 if approved."
+    },
+    {
+      "id": "lane-tulkarm-to-anabta",
+      "kind": "nearby_villages",
+      "pickup": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.3116,
+          "longitude": 35.0279
+        },
+        "nameAr": "طولكرم",
+        "nameEn": "Tulkarm"
+      },
+      "dropoff": {
+        "city": "tulkarm",
+        "point": {
+          "latitude": 32.30792,
+          "longitude": 35.11693
+        },
+        "nameAr": "عنبتا",
+        "nameEn": "Anabta"
+      },
+      "option": "standard",
+      "source": "src/service-area.ts (cities); tasks/pricing-areas-v2/tulkarm-v2-input.json (areas, lanes)",
+      "expected": {
+        "category": "same_town",
+        "fareIls": 10,
+        "datasetVersion": "v1"
+      },
+      "pendingLane": true,
+      "pendingLaneId": "lane-tulkarm-anabta",
+      "note": "Tulkarm city to Anabta. v1 prices it same-town because the village pin is within 20 km of Tulkarm. The proposed lane lane-tulkarm-anabta would charge ₪20 if approved."
     }
   ]
 }

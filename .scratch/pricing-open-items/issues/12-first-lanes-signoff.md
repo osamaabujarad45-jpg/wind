@@ -9,4 +9,4 @@ Pricing plan step 1: operations approve the stable area IDs, the polygon or loca
 
 **Remaining work:** build the zone membership from authoritative locality or PCBS IDs. `server/domain/locality-crosswalk.ts` is a recall list only, not a source of membership. Also set the accepted pin accuracy at an edge, where the customer confirms the area, and record the provenance.
 
-**Done when:** an approved lane list with provenance is committed as dataset v2 input, and the `pending_lane` corpus cases in 10 have expected results.
+**Done when:** an approved lane list with provenance is committed as dataset v2 input, and the `pendingLane` corpus cases in 10 (matched by `pendingLaneId`) have expected results.
