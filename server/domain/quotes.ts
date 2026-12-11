@@ -141,9 +141,11 @@ function validRoute(line: LineString): line is LineString {
   return line.length >= 2 && line.every(point => Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]));
 }
 
-// PostGIS keeps a restriction within 200 m on the WGS84 spheroid. The JS check uses a sphere and a
-// local flat projection, which can read up to ~1.5% long on a long straight West Bank line, so it
-// measures to 205 m. The extra band only adds direction-unknown entries, never a missed one.
+// PostGIS keeps a restriction within 200 m of the route on the WGS84 spheroid, measured to the
+// geodesic between vertices. The JS check follows the geodesic (great-circle densification) on a
+// sphere in a local flat projection, which reads up to ~0.6% long in the West Bank, so it measures
+// to 205 m. The extra band only adds direction-unknown entries, never a missed one.
+// Intersection and direction stay planar on the lon/lat chord, as PostGIS geometry computes them.
 const SQLITE_NEARBY_METRES = 205;
 
 async function buildCrossingsSqlite(db: Persistence, service: string, line: LineString, now: number): Promise<DirectedCrossing[]> {

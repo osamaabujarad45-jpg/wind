@@ -60,14 +60,53 @@ function project(point: Position, cosLatitude: number): Position {
   return [point[0] * cosLatitude * METRES_PER_DEGREE, point[1] * METRES_PER_DEGREE];
 }
 
+type Vector = [number, number, number];
+
+function toVector(point: Position): Vector {
+  const longitude = point[0] * Math.PI / 180;
+  const latitude = point[1] * Math.PI / 180;
+  return [Math.cos(latitude) * Math.cos(longitude), Math.cos(latitude) * Math.sin(longitude), Math.sin(latitude)];
+}
+
+function fromVector(vector: Vector): Position {
+  return [Math.atan2(vector[1], vector[0]) * 180 / Math.PI, Math.atan2(vector[2], Math.hypot(vector[0], vector[1])) * 180 / Math.PI];
+}
+
 /**
- * Returns whether two LineStrings come within `metres` of each other. Each pair of segments is
- * measured in a flat projection centred on that pair's own latitude, so a long north-south route
- * does not stretch distances at its far end. The sphere is slightly larger than the WGS84 spheroid
- * north-south, so callers that must keep everything PostGIS `ST_DWithin` keeps pass a small margin.
+ * Adds points along each segment's great circle, at most `maxMetres` apart. PostGIS geography
+ * measures distance to the geodesic between vertices, which bows up to ~100 m away from the
+ * straight lon/lat chord on a 150 km segment; short pieces follow the geodesic to within centimetres.
+ */
+export function densifyGreatCircle(line: LineString, maxMetres = 2_000): LineString {
+  if (line.length === 0) return [];
+  const out: LineString = [line[0]!];
+  for (let i = 1; i < line.length; i++) {
+    const a = toVector(line[i - 1]!);
+    const b = toVector(line[i]!);
+    const angle = Math.acos(Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+    const steps = Math.ceil(angle * EARTH_RADIUS_M / maxMetres);
+    for (let k = 1; k < steps; k++) {
+      const t = k / steps;
+      const wa = Math.sin((1 - t) * angle) / Math.sin(angle);
+      const wb = Math.sin(t * angle) / Math.sin(angle);
+      out.push(fromVector([wa * a[0] + wb * b[0], wa * a[1] + wb * b[1], wa * a[2] + wb * b[2]]));
+    }
+    out.push(line[i]!);
+  }
+  return out;
+}
+
+/**
+ * Returns whether two LineStrings come within `metres` of each other, measured like PostGIS
+ * geography: both lines are first densified along great circles, then each pair of short segments
+ * is measured in a flat projection centred on that pair's own latitude. The sphere differs from the
+ * WGS84 spheroid by up to ~0.6% here, so callers that must keep everything `ST_DWithin` keeps pass
+ * a small margin.
  */
 export function linesWithinDistance(first: LineString, second: LineString, metres = 200): boolean {
   if (metres < 0 || first.length < 2 || second.length < 2) return false;
+  first = densifyGreatCircle(first);
+  second = densifyGreatCircle(second);
   const limitSquared = metres * metres;
   for (let i = 1; i < first.length; i++) {
     for (let j = 1; j < second.length; j++) {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { forwardMatch, lineLocateFraction, linesIntersect, linesWithinDistance, segmentsIntersect } from '../server/domain/restriction-geometry.ts';
+import { densifyGreatCircle, forwardMatch, lineLocateFraction, linesIntersect, linesWithinDistance, segmentsIntersect } from '../server/domain/restriction-geometry.ts';
 import { buildCrossings } from '../server/domain/quotes.ts';
-import { expectedCrossingIds, restrictionFixtures, restrictionRoute, sqliteFixtureDb } from './restriction-fixtures.mjs';
+import { expectedCrossingIds, fallbackRoute, restrictionFixtures, restrictionRoute, sqliteFixtureDb } from './restriction-fixtures.mjs';
 
 assert.equal(segmentsIntersect([0, 0], [1, 1], [0, 1], [1, 0]), true);
 assert.equal(segmentsIntersect([0, 0], [1, 0], [1, 0], [2, 0]), true, 'endpoint touch intersects');
@@ -56,6 +56,14 @@ for (const f of restrictionFixtures)
   insert.run(f.restriction_key, f.version, f.state, f.services, f.vehicle_classes, f.geometry, f.direction, f.valid_from, f.valid_until, f.confirmed_prohibition);
 const realDb = { backend: 'sqlite', async all(sql, ...params) { return sqlite.prepare(sql).all(...params); } };
 checkCrossings(await buildCrossings(realDb, 'parcel', restrictionRoute, { pickup: null, dropoff: null }), 'real sqlite');
+// Distance follows the geodesic on a long fallback segment, as PostGIS geography does.
+const bow = await buildCrossings(realDb, 'parcel', fallbackRoute, { pickup: null, dropoff: null });
+assert.deepEqual(bow.map(crossing => [crossing.restrictionId, crossing.direction]), [['geodesic-bow', 'unknown']]);
+const dense = densifyGreatCircle(fallbackRoute);
+assert.ok(dense.length >= 80, 'a 160 km segment is split into pieces of at most 2 km');
+assert.deepEqual(dense[0], fallbackRoute[0]);
+assert.deepEqual(dense.at(-1), fallbackRoute[1]);
+assert.equal(densifyGreatCircle(restrictionRoute).length, 2, 'a segment under 2 km is left as it is');
 
 const failed = [{ restrictionId: 'query_failed', direction: 'unknown', applicability: 'unknown', status: 'unknown', confirmedProhibition: false }];
 for (const [label, patch] of [['bad geometry', { geometry: '{bad json' }], ['bad services', { services: 'nope' }],

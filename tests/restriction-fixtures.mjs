@@ -1,4 +1,6 @@
 export const restrictionRoute = [[35, 32], [35.01, 32]];
+// One long straight segment, like the pickup-to-dropoff fallback when OSRM has no route.
+export const fallbackRoute = [[35.05, 31.2], [35.35, 32.6]];
 
 const line = coordinates => JSON.stringify({ type: 'LineString', coordinates });
 
@@ -21,6 +23,9 @@ export const restrictionFixtures = [
   // A newer version for another service must not hide the older version for this service.
   { restriction_key: 'other-service', version: 1, state: 'restricted', services: JSON.stringify(['parcel']), vehicle_classes: JSON.stringify([]), geometry: line([[35.003, 31.99], [35.003, 32.01]]), direction: 'bidirectional', confirmed_prohibition: 0 },
   { restriction_key: 'other-service', version: 2, state: 'open', services: JSON.stringify(['ride']), vehicle_classes: JSON.stringify([]), geometry: line([[35.003, 31.99], [35.003, 32.01]]), direction: 'bidirectional', confirmed_prohibition: 0 },
+  // 120 m west of the geodesic midpoint of fallbackRoute, but ~225 m from its straight lon/lat
+  // chord: PostGIS geography keeps it, so the SQLite path must too (it is far from restrictionRoute).
+  { restriction_key: 'geodesic-bow', version: 1, state: 'restricted', services: JSON.stringify(['parcel']), vehicle_classes: JSON.stringify([]), geometry: line([[35.197587, 31.899588], [35.197587, 31.900588]]), direction: 'bidirectional', confirmed_prohibition: 0 },
 ].map(row => ({ valid_from: Date.now() - 10_000, valid_until: Date.now() + 1_000_000, ...row }));
 
 export const expectedCrossingIds = ['backward', 'crossing', 'expired-latest', 'forward', 'near-190', 'near-miss', 'other-service', 'superseded', 'vehicle-scoped'];

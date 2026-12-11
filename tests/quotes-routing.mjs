@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apiCaller } from './support/api.mjs';
 import { buildCrossings } from '../server/domain/quotes.ts';
-import { expectedCrossingIds, restrictionFixtures, restrictionRoute } from './restriction-fixtures.mjs';
+import { expectedCrossingIds, fallbackRoute, restrictionFixtures, restrictionRoute } from './restriction-fixtures.mjs';
 
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-quotes-routing-')), 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
@@ -73,6 +73,8 @@ try {
     assert.equal(byId('other-service')?.status, 'restricted');
     assert.equal(byId('vehicle-scoped')?.applicability, 'unknown');
     assert.equal(byId('expired-latest')?.status, 'closed');
+    const bow = await buildCrossings(persistence, 'parcel', fallbackRoute, { pickup: null, dropoff: null });
+    assert.deepEqual(bow.map(crossing => [crossing.restrictionId, crossing.direction]), [['geodesic-bow', 'unknown']]);
   } finally {
     // road_restrictions is append-only; lift the guard only to remove this block's fixtures.
     await persistence.run('ALTER TABLE road_restrictions DISABLE TRIGGER road_restrictions_immutable');
@@ -98,8 +100,11 @@ try {
 
   // Clean up restriction for next tests (disable trigger for test cleanup)
   await persistence.run('ALTER TABLE road_restrictions DISABLE TRIGGER road_restrictions_immutable');
-  await persistence.run("DELETE FROM road_restrictions WHERE restriction_key='test-block-ramallah-nablus'");
-  await persistence.run('ALTER TABLE road_restrictions ENABLE TRIGGER road_restrictions_immutable');
+  try {
+    await persistence.run("DELETE FROM road_restrictions WHERE restriction_key='test-block-ramallah-nablus'");
+  } finally {
+    await persistence.run('ALTER TABLE road_restrictions ENABLE TRIGGER road_restrictions_immutable');
+  }
 
   // After removal, Ramallah-Nablus should be bookable again (uncertain)
   const priceAfter = await call('/price', { token: customer.token, body: orderInput });
