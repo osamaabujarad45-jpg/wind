@@ -8,8 +8,10 @@ const recorded = JSON.parse(readFileSync(recordPath, 'utf8'));
 const now = currentRuntime();
 const inputs = nativeInputs();
 
-assert.ok(inputs.nativeDeps.some(d => d.startsWith('expo-updates@')), 'expo-updates is detected as a native dependency');
-assert.ok(inputs.nativeDeps.some(d => d.startsWith('expo-location@')), 'native module detection sees installed Expo modules');
+assert.ok(inputs.nativePackages.some(d => d.startsWith('node_modules/expo-updates@')), 'expo-updates is detected as a native package');
+assert.ok(inputs.nativePackages.some(d => d.startsWith('node_modules/expo-modules-core@')), 'transitive native packages are hashed by resolved version');
+assert.ok(inputs.localModules.some(f => f.startsWith('modules/deadline-wake/android/')), 'the local native module is hashed');
+assert.ok(inputs.nativeConfig.updates?.url, 'the compiled-in update settings are hashed');
 assert.equal(JSON.parse(readFileSync(new URL('../app.json', import.meta.url), 'utf8')).expo.runtimeVersion?.policy, 'appVersion');
 if (now.version === recorded.version) {
   assert.equal(now.hash, recorded.hash, `Native inputs changed under version ${now.version}. A native change needs a new expo.version in app.json `

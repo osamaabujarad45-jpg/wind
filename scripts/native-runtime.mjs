@@ -1,7 +1,7 @@
 // Over-the-air updates use runtimeVersion { policy: 'appVersion' }: a build accepts any update published with the same
 // expo.version. A change that alters the native app (a native module added, removed or moved; a config plugin; native
 // app config) must therefore come with a new expo.version, or installed builds would load JavaScript their native code
-// cannot run. This hashes those inputs and records them per version; tests/native-runtime.test.mjs refuses a change to
+// cannot run. This hashes those inputs (resolved native packages, app.json, app.config.js, plugins/, modules/) and records them per version; tests/native-runtime.test.mjs refuses a change to
 // the hash under an unchanged version.
 //   node scripts/native-runtime.mjs            print the current version and hash
 //   node scripts/native-runtime.mjs --record   record them (after a version bump, or when a change has no native effect)
@@ -13,21 +13,35 @@ const root = new URL('..', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8').replace(/\r\n/g, '\n'); // the same hash on a CRLF checkout
 export const recordPath = new URL('scripts/native-runtime.json', root);
 
-/** A dependency is native when its package ships Android/iOS code or an Expo module config. */
-function isNative(name) {
-  const dir = new URL(`node_modules/${name}/`, root);
-  return ['android', 'ios', 'expo-module.config.json', 'react-native.config.js'].some(entry => existsSync(new URL(entry, dir)));
+/** A package is native when it ships Android/iOS code or an Expo module config. */
+const nativeEntries = ['android', 'ios', 'expo-module.config.json', 'react-native.config.js'];
+const isNativeDir = dir => nativeEntries.some(entry => existsSync(new URL(entry, dir)));
+
+/** Every file under a directory, sorted, with its content (line endings normalised). */
+function tree(path) {
+  const out = [];
+  const walk = rel => {
+    for (const entry of readdirSync(new URL(rel, root), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
+      const child = `${rel}${entry.name}`;
+      if (entry.isDirectory()) walk(`${child}/`);
+      else out.push(`${child}:${read(child)}`);
+    }
+  };
+  walk(path);
+  return out;
 }
 
 export function nativeInputs() {
-  const pkg = JSON.parse(read('package.json'));
+  const lock = JSON.parse(read('package-lock.json')).packages;
   const expo = JSON.parse(read('app.json')).expo;
-  const deps = { ...pkg.dependencies };
-  const nativeDeps = Object.keys(deps).sort().filter(isNative).map(name => `${name}@${deps[name]}`);
-  // Everything in app.json except what changes without a native effect (the version itself and the update settings).
-  const { version: _version, updates: _updates, ...nativeConfig } = expo;
-  const pluginFiles = readdirSync(new URL('plugins/', root)).sort().map(file => `${file}:${read(`plugins/${file}`)}`);
-  return { version: expo.version, nativeDeps, nativeConfig, appConfig: read('app.config.js'), pluginFiles };
+  // Resolved versions of every installed native package in the tree, transitive ones included (autolinking links them
+  // all): a lockfile-only bump inside a ~ range changes native code too. Dev-only packages never reach the app.
+  const nativePackages = Object.keys(lock).filter(key => key && !lock[key].dev && !lock[key].link && isNativeDir(new URL(`${key}/`, root)))
+    .sort().map(key => `${key}@${lock[key].version}`);
+  // Everything in app.json except the version itself; `updates` stays in, its fields are compiled into the native app.
+  const { version: _version, ...nativeConfig } = expo;
+  return { version: expo.version, nativePackages, nativeConfig, appConfig: read('app.config.js'),
+    plugins: tree('plugins/'), localModules: tree('modules/') };
 }
 
 export function currentRuntime() {

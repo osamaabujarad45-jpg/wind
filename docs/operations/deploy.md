@@ -399,18 +399,28 @@ Set up on 11 December 2026 so a JavaScript-only fix no longer needs a full APK (
   `preview` the channel `preview`.
 - **Why `appVersion`, not `fingerprint`:** `app.config.js` output depends on EAS-only values (the Google services file path, map key
   flags), so a fingerprint computed where an update is published could differ from the build's and the update would never arrive.
-  The runtime is the `app.json` version instead, and `tests/native-runtime.test.mjs` refuses a change to the native inputs (native
-  modules, `app.json` native fields, `app.config.js`, `plugins/`) under an unchanged version. **A native change needs a new
+  The runtime is the `app.json` version instead, and `tests/native-runtime.test.mjs` refuses a change to the native inputs (the
+  resolved version of every native package in `package-lock.json`, transitive ones included; `app.json` apart from its version,
+  `updates` included; `app.config.js`; `plugins/`; the local module under `modules/`) under an unchanged version. It cannot see EAS
+  environment **values**: changing `GOOGLE_SERVICES_JSON`, a Google Maps key or `WIND_GOOGLE_MAPS` changes the native app, so treat it
+  as a native release (new version and APK). **A native change needs a new
   `expo.version` and `CLIENT_BUILD`, then `node scripts/native-runtime.mjs --record`, and a new APK.** A change with no native effect
   is recorded without a bump.
 - **Publish (only a reviewed, merged, gated master commit, the same gates as an APK):**
   `npx eas-cli@latest update --channel production --environment production --message "<commit> <summary>"` from a clean worktree of
   that commit. `--environment production` bakes the production `EXPO_PUBLIC_*` values, as an APK build does. The JavaScript must stay
   compatible with the live server, exactly like an APK.
-- **Acceptance:** on the A53 with a 1.1.16+ build, force-close and reopen twice; the update applies on the second launch. Check the
-  change on screen and `LOGCAT_CRASHES=0`. Record the update group id, commit and runtime version here.
-- **Rollout and rollback:** use `--rollout-percentage` for a risky update; `npx eas-cli@latest update:rollback` (or republish the
-  previous group) returns installs to the earlier bundle. A crash on launch makes `expo-updates` fall back to the embedded bundle.
+- **Acceptance before wide release:** there is no separate preview build, so a production update starts with
+  `--rollout-percentage` small once 1.1.16 is widely installed (until then the A53 is effectively the only receiver). On the A53,
+  force-close and reopen twice; the update applies on the second launch. Check the change on screen and `LOGCAT_CRASHES=0`, then
+  widen the rollout. A preview-channel check needs its own `preview` build first. Record the update group id, commit and runtime
+  version here.
+- **Rollback:** `npx eas-cli@latest update:rollback` (or republish the previous group) returns installs to the earlier bundle.
+  `expo-updates` can also fall back to the embedded bundle when an update fails to launch, but that is a last resort, not a plan.
+- **Who can publish, and code signing:** anyone in the Expo organization with a token can publish to `production`, from any tree;
+  the review and gate rule above is process, not a technical lock, and an update reaches every 1.1.16+ install without a store
+  review. Keep organization members and tokens minimal. Update code signing (`updates.codeSigningCertificate`) depends on the Expo
+  plan and adding it later is a native change (new version): **owner decision** before the first production publish.
 - **Forced upgrade is unchanged:** `WIND_MIN_CLIENT_BUILD` still compares `CLIENT_BUILD`; an update never changes the native version.
 
 ## Owner-run review after gates
