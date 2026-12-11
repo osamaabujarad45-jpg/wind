@@ -103,6 +103,7 @@ const suites = [
   "roads.test.mjs",
   "roads-utils.test.mjs",
   "home-places-cache.test.mjs",
+  "messages-only.test.mjs",
   "chat.test.mjs",
   "chat-outbox.test.mjs",
   "legacy-restore.test.mjs",
