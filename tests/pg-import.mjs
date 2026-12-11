@@ -128,7 +128,10 @@ try {
   const legacyOrders=legacySnapshot.tables.find(table=>table.name==='orders');
   legacyOrders.columns=legacyOrders.columns.filter(column=>column.name!=='priority');
   for(const row of legacySnapshot.rows.orders) delete row.priority;
-  for(const row of legacySnapshot.rows.native_push_tokens ?? []) delete row.channel_set; // a snapshot from before 08a
+  // A snapshot from before 08a: its native_push_tokens table has no channel_set column at all.
+  const legacyPush=legacySnapshot.tables.find(table=>table.name==='native_push_tokens');
+  legacyPush.columns=legacyPush.columns.filter(column=>column.name!=='channel_set');
+  for(const row of legacySnapshot.rows.native_push_tokens ?? []) delete row.channel_set;
   const legacy=await freshPostgres('legacy');
   try{
     const legacyReport=await importSnapshot(legacySnapshot,legacy.database,legacy.schema,join(dir,'legacy-report.json'));
