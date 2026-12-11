@@ -80,3 +80,50 @@ requires before checkout. One new short string pair.
   the cart's budget does not move. Keep it that short.
 - Review: Codex Hub `gpt-6.2-astra` design review against `docs/design/SYSTEM.md`,
   `node scripts/design-check.mjs`, and an A53 check in Arabic and English.
+
+## Build spec (lead, 11 Dec 2026, from the approved answers)
+
+Tickets: `.scratch/rea-gaps/issues/P3a-free-delivery-server.md` (server, money + schema) and
+`P3b-free-delivery-app.md` (merchant setting, admin range, cart cue, receipts, kit `MoneyLine` label).
+
+**Data (additive; SQLite and the next free PostgreSQL migration at build time).**
+- `merchants.free_delivery_from_agorot INTEGER NULL`: the shop's threshold on the goods estimate. NULL = no offer
+  (the default for every shop).
+- `shop_orders.delivery_waived INTEGER NOT NULL DEFAULT 0` (0 or 1): what the customer was promised, frozen at
+  placement (Q4a) and re-judged only by a customer basket edit before accept (Q4b).
+- Two admin settings beside the other shop settings (`src/model.ts` defaults and bounds):
+  `shopFreeDeliveryMinAgorot` and `shopFreeDeliveryMaxAgorot`, both 0 by default. While the maximum is 0 the offer is
+  unavailable to every shop; no threshold is invented in code.
+
+**Meaning of the stored fee does not change.** `shop_orders.delivery_fee_agorot` and `orders.price` stay the
+captain's delivery pay (D-ShopFee still lowers them). The customer's delivery charge becomes
+`delivery_waived ? 0 : delivery_fee_agorot`. Every place that adds the delivery fee to what the customer pays uses
+that one helper: the cash cap and ceiling at placement and basket edit, consent repricing, door cash (`doorCash`,
+`afterFinish`'s at-door split) and the order/receipt view. The captain-facing fee chips and earnings keep reading the
+stored fee.
+
+**Rule (server only).** `delivery_waived = threshold != null && goods estimate >= threshold`, judged in `place()`
+and in the customer basket edit before accept. A shop-caused drop later (sold-out removal, a lighter weighed item)
+never un-waives (Q4a). The service fee is never waived (Q3). The same pure function lives in a shared module the server
+and the app both import, and the placement request carries `expectedDeliveryFeeAgorot` as the customer saw it: a
+client that disagrees with the server gets the existing 409 `price_changed` instead of a different total. The six
+places named under "One price everywhere" read the server's `deliveryWaived` once the order exists.
+
+**Money at completion (Q1, Q5, Q6, Q7).** For a completed order with `delivery_waived = 1`, in the same transaction
+as today's goods and commission rows, with idempotent refs:
+- merchant book: `free_delivery`, minus the stored fee (after any captain lowering), "Free delivery for the customer";
+- captain book: `trip_pay`, plus the same amount, because the customer handed over no delivery cash.
+Wind's commission on delivery is unchanged. A reattempt's extra fee stays Wind's operating expense (`payTrip` retry,
+unchanged). Cancellations, failed deliveries and returns post exactly what they post today (Q6): the shop pays only
+for completed orders.
+
+**Merchant and admin.** `POST /api/merchant/settings` accepts `freeDeliveryFromAgorot` (an integer inside the admin
+range, or null to stop the offer; 409 `free_delivery_unavailable` while the maximum is 0). Changing the range later
+does not touch a shop's stored value; a value outside the new range is ignored by placement until the shop saves a
+valid one. The merchant view and the shop listing return the threshold.
+
+**Tests (SQLite and PostgreSQL).** Just below and just above the threshold: the cart response, the placement total,
+door cash, the order view and the receipt agree. Basket edit across the threshold both ways. A shop-caused drop keeps
+the waiver. Ledger at completion: merchant debit = captain credit = stored fee, also after a captain lowering;
+reattempt adds only Wind's opex row; cancel, fail and return post today's rows and no `free_delivery` row. Admin range
+0 refuses the merchant setting. Two reviews from two routes, neither the writer (money).

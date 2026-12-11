@@ -1,0 +1,22 @@
+# P3b · Free-delivery offer (app)
+
+Status: ready-for-agent
+Blocked by: P3a
+Spec: `SPEC-free-delivery-progress.md` ("UI sketch" and "Build spec")
+Size: M · Gates: design → Codex Hub `gpt-6.2-astra` implements or reviews (Kimi as fallback), A53 check
+
+## Acceptance criteria
+
+- [ ] Cart: the cue joins the existing minimum caption (`shopFreeDeliveryShort`, one string pair); once reached, the
+      Delivery row uses `MoneyLine` `strikeValue`; the lower-fee note is hidden when delivery is free. No new row,
+      no progress bar, no banner.
+- [ ] The cart, total, Place order amount, order screen and receipt show the server's figure.
+- [ ] Kit `MoneyLine`: the accessible label includes the struck amount ("Delivery free, was ₪ 10"), localized; the
+      components doc entry and a test for every existing `strikeValue` caller change in the same PR.
+- [ ] Merchant settings: set or clear the threshold inside the admin range. Admin settings: the range.
+- [ ] `node scripts/design-check.mjs` budget does not rise; `npm run screens` refreshed; A53 in Arabic and English.
+
+## Files likely touched (6)
+
+src/app/shop/cart.tsx, src/shop-pricing-views.tsx, src/wind-kit.tsx (+ its components doc), src/copy.ts,
+the merchant settings screen, the admin settings screen
