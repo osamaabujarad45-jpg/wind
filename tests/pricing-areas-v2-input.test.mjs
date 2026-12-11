@@ -24,6 +24,8 @@ for (const area of dataset.areas) {
   assert.ok(area.nameEn && area.nameAr && ['city', 'camp', 'village', 'municipal_quarter'].includes(area.kind));
   assert.equal(area.governoratePcode, 'PS0110');
   assert.ok(area.pcbsLocalityCode || area.geoNamesId || area.osmId, `${area.areaId} has no authoritative id`);
+  if (area.pcbsLocalityCode != null) assert.match(area.pcbsLocalityCode, /^1110\d{4}$/, `${area.areaId} PCBS code is not a Tulkarm (1110) locality code`);
+  if (area.geoNamesId != null) assert.match(area.geoNamesId, /^\d+$/);
   assert.equal(typeof area.representativePoint.latitude, 'number');
   assert.equal(typeof area.representativePoint.longitude, 'number');
   assert.equal(area.membership.method, 'locality');
@@ -38,8 +40,19 @@ for (const zone of dataset.zones) {
     assert.ok(areaById.has(areaId), `unknown zone member ${areaId}`);
     assert.equal(areaById.get(areaId).zoneId, zone.zoneId);
   }
-  const expected = zone.zoneId === 'tulkarm' ? [1000, 2000] : [2000, 3000];
-  assert.deepEqual([zone.faresMinorUnits.smallMedium, zone.faresMinorUnits.large], expected);
+  // Owner rule (11 Dec 2026): inside any one zone is the same-town fare, ₪10 small/medium and ₪20 large.
+  assert.deepEqual([zone.withinZoneFaresMinorUnits.smallMedium, zone.withinZoneFaresMinorUnits.large], [1000, 2000]);
+}
+// Every area belongs to exactly one zone, and the zone lists it.
+for (const area of dataset.areas) {
+  const owners = dataset.zones.filter(zone => zone.memberAreaIds.includes(area.areaId));
+  assert.equal(owners.length, 1, `${area.areaId} must belong to exactly one zone`);
+  assert.equal(owners[0].zoneId, area.zoneId);
+}
+// Authoritative ids are not reused across areas.
+for (const key of ['pcbsLocalityCode', 'geoNamesId', 'osmId']) {
+  const ids = dataset.areas.map(area => area[key]).filter(id => id != null);
+  assert.equal(new Set(ids).size, ids.length, `duplicate ${key}`);
 }
 
 const roughBounds = { minLat: 32.20, maxLat: 32.50, minLon: 34.90, maxLon: 35.25 };
@@ -49,7 +62,23 @@ for (const area of dataset.areas) {
   assert.ok(longitude >= roughBounds.minLon && longitude <= roughBounds.maxLon, `${area.areaId} longitude outside northern West Bank bounds`);
 }
 
+// Distinct localities have distinct representative points: two areas within 400 m of each other means one point is
+// misplaced (the GeoNames Tulkarm Camp point sat 350 m from Nur Shams Camp's).
+const metres = (a, b) => {
+  const rad = deg => deg * Math.PI / 180;
+  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+};
+for (const [i, a] of dataset.areas.entries())
+  for (const b of dataset.areas.slice(i + 1))
+    assert.ok(metres(a.representativePoint, b.representativePoint) > 400, `${a.areaId} and ${b.areaId} points are under 400 m apart`);
+
+const laneKeys = new Set();
 for (const lane of dataset.lanes) {
+  const key = [lane.from, lane.to].sort().join('|');
+  assert.equal(laneKeys.has(key), false, `duplicate lane ${key}`);
+  laneKeys.add(key);
+  assert.equal(lane.directionsConfirmed, false, 'lane directions are an assumption until operations confirm them');
   assert.ok(zoneById.has(lane.from), `unknown lane endpoint ${lane.from}`);
   assert.ok(zoneById.has(lane.to), `unknown lane endpoint ${lane.to}`);
   assert.equal(lane.directions, 'both');
@@ -58,7 +87,11 @@ for (const lane of dataset.lanes) {
   assert.deepEqual([lane.faresMinorUnits.smallMedium, lane.faresMinorUnits.large], expected);
 }
 
+// The first lanes: within the Tulkarm zone, and Tulkarm to every other proposed zone.
+for (const zone of dataset.zones) assert.ok(laneKeys.has(['tulkarm', zone.zoneId].sort().join('|')), `no Tulkarm lane for ${zone.zoneId}`);
+
 assert.equal(dataset.pinAccuracy.edgeConfirmationDistanceMetres, 100);
+assert.match(dataset.pinAccuracy.combinedRule, /GPS radius/);
 assert.equal(dataset.pinAccuracy.maximumAcceptedGpsRadiusMetres, 150);
 assert.ok(dataset.openQuestions.some((q) => q.id === 'annexed-localities-membership' && q.required));
 assert.ok(dataset.openQuestions.some((q) => q.id === 'first-neighbouring-localities' && q.required));
