@@ -1,5 +1,18 @@
 # CURRENT WORK — read me first
 
+**11 December, 12:40 UTC · Master `ef5f64d8` (PRs #255 and #256 merged); live is release `20261211090333` = master `157070c8` with APK 1.1.15 vc74 (see `docs/operations/deploy.md`). Nothing below is deployed.**
+- **Ticket 11 merged (#255, `c81d4ca1`):** price, create and the category check use the parcel classifier and record its version. Reviews: Ember 1.1 and Kimi K3.1 Pro (both max), APPROVED after fixes. Cloud sandbox: 224 suites, full gate exit 0. Pricing tickets 01–07 and 09–11 are resolved; 08 (turn `WIND_SQLITE_QUOTES` on), 12 and 13 wait on the owner.
+- **EAS Update merged (#256, `ef5f64d8`), version 1.1.16, client build 10116:** `expo-updates`, runtime policy `appVersion`, channels `production` (also used by `production-apk`) and `preview`. `tests/native-runtime.test.mjs` refuses a native change under an unchanged version (the hash is the same on Windows and Linux). Runbook: `docs/operations/deploy.md`, "Over-the-air updates". Reviews: Ember and SubQ Savant 1.4 (max), APPROVED on the final head. Cloud sandbox: 225 suites, full gate exit 0. **Not built yet:** the first 1.1.16 APK waits on the owner's code-signing decision, because adding signing later needs another native version.
+- **C17 closed:** PG16 parity 11/11 on clean master `93d082ff` in the cloud sandbox (ledger row C17a).
+- **REA gap work (`.scratch/rea-gaps/`):** a catalogue of what Wind lacks next to Uber, HAAT and Shiply, judged by the new AGENTS.md rule "Competitor patterns: take the good, leave the bad" (owner, 11 Dec). Nine tickets reuse existing screens: the RIDE-12 no-captain notice, a TRK-11 lost-item report, recent recipients, parcel piece count, a three-attempt cap, "messages only" remembered, saved-place edit, share a pin into Wind, and notification channels. About 60 competitor features are left out, each with a reason. Specs for scheduled shop delivery, free-delivery progress and the in-flight parcel statement are in the repo root; each waits on owner questions.
+- **Owner-gated:**
+  1. Code signing for over-the-air updates, before the first 1.1.16 build.
+  2. Spec questions: scheduled shop delivery Q1–Q7, free-delivery progress Q1–Q6, parcel statement Q1–Q4; booking a ride for someone else (consent); promo codes on shop orders.
+  3. Cloud sandbox cleanup: the disk is at 98% (about 4.7 GB of unused images and 2.1 GB of unused volumes; another session's container is running). Gate runs still pass.
+  4. Tickets 08, 12 and 13 (above).
+- **Routing note:** when Codex Hub's sign-in failed (503), T3 silently re-ran two child tasks on the personal `codex` instance. Their output was not used as a review. After every Codex Hub run, check that the task status shows `codex_hub`.
+- **Next:** Phase 1 of `.scratch/rea-gaps/plan.md` (tickets 01, 02, 05), then the 1.1.16 APK and A53 update acceptance once code signing is decided.
+
 **11 December, 08:40 UTC · Master `03cc76c4` (PRs #235–#250 merged); live stays `5b81664c` / APK vc70.**
 - **Live:** release `20261206143801` = master `5b81664c` with APK 1.1.14 vc70 (unchanged; nothing below is deployed).
 - **Pricing open items** (plan and tickets in `.scratch/pricing-open-items/`; owner decisions in its `plan.md`, #238, #240): tickets 01–07, 09 and 10 are resolved. Each PR records its independent reviews (two for the code changes, one for the ticket 04 audit, #243) and the cloud sandbox run.
