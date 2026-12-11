@@ -106,6 +106,11 @@ function preflight(snapshot: Snapshot): Issue[] {
         issues.push({ table: table.name, key, column: fk.from, reason: 'foreign key has no matching parent' });
     }
   }
+  // Quotes are PostgreSQL-only here (NON_LEGACY_TABLES), so an order booked against a SQLite quote (WIND_SQLITE_QUOTES)
+  // would point at a quote the import never copies. Refuse up front instead of failing mid-import on the foreign key.
+  const ordersTable = snapshot.tables.find(t => t.name === 'orders');
+  for (const row of snapshot.rows.orders ?? []) if (row.quote_id != null)
+    issues.push({ table: 'orders', key: keyOf(ordersTable!, row), column: 'quote_id', reason: 'quote-bound order; extend the migration to copy quotes before a cutover' });
   const active = snapshot.rows.orders?.filter(r => ['assigned','at_pickup','in_transit','on_hold','returning'].includes(r.status)) ?? [];
   const loads = new Map<number, Row[]>();
   for (const row of active) { const load=loads.get(row.driver_id)??[];load.push(row);loads.set(row.driver_id,load); }

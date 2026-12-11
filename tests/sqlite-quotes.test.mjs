@@ -55,6 +55,7 @@ try {
   raw.close();
 }
 
+const priorEnv = Object.fromEntries(['DB_PATH', 'WIND_ENABLED_SERVICES', 'WIND_SQLITE_QUOTES'].map(key => [key, process.env[key]]));
 const dir = mkdtempSync(join(tmpdir(), 'wind-sqlite-quotes-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight';
@@ -63,6 +64,14 @@ process.env.WIND_SQLITE_QUOTES = '1';
 const { server, persistence, promote, shutdown, scrubDeletedQuotes, purgeExpiredQuotes } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
+
+// Status and body without asserting, for requests sent side by side.
+async function send(path, token, body) {
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
 
 async function register(phone, name, extra = {}) {
   return call('/auth/register', { body: { phone, name, password: 'secret123', ...extra } });
@@ -90,6 +99,23 @@ try {
   assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: price.quoteId, requestId } })).id, order.id);
   console.log('SQLite quote booking and committed replay passed');
 
+  // Two bookings of one quote at the same moment: exactly one order, the other is refused.
+  const raced = await call('/price', { token: customer.token, body: input });
+  const race = await Promise.all([randomUUID(), randomUUID()].map(id => send('/orders', customer.token, { ...input, quoteId: raced.quoteId, requestId: id })));
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 409], JSON.stringify(race));
+  assert.equal(race.find(r => r.status === 409).data.error, 'quote_consumed');
+  assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM orders WHERE quote_id = ?', raced.quoteId)).n), 1);
+  assert.equal(Number((await persistence.one('SELECT consumed_order_id FROM quotes WHERE id = ?', raced.quoteId)).consumed_order_id),
+    race.find(r => r.status === 200).data.id);
+
+  // A committed booking replays to the same order after its quote has expired.
+  const replayQuote = await call('/price', { token: customer.token, body: input });
+  const replayId = randomUUID();
+  const booked = await call('/orders', { token: customer.token, body: { ...input, quoteId: replayQuote.quoteId, requestId: replayId } });
+  await persistence.run('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 1, replayQuote.quoteId);
+  assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: replayQuote.quoteId, requestId: replayId } })).id, booked.id);
+  console.log('SQLite concurrent booking and expired replay passed');
+
   const expired = await call('/price', { token: customer.token, body: input });
   await persistence.run('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 1, expired.quoteId);
   assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: expired.quoteId, requestId: randomUUID() }, expect: 409 })).error, 'quote_expired');
@@ -113,9 +139,11 @@ try {
   })).error, 'itinerary_changed');
 
   const ceilingQuote = await call('/price', { token: customer.token, body: input });
+  const priorCeiling = await persistence.one("SELECT value FROM settings WHERE key = 'orderCashCeiling'");
   await call('/admin/settings', { token: admin.token, body: { orderCashCeiling: ceilingQuote.price - 1 } });
   assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: ceilingQuote.quoteId, requestId: randomUUID() }, expect: 409 })).error, 'over_cash_ceiling');
-  await call('/admin/settings', { token: admin.token, body: { orderCashCeiling: 500 } });
+  if (priorCeiling) await persistence.run("UPDATE settings SET value = ? WHERE key = 'orderCashCeiling'", priorCeiling.value);
+  else await persistence.run("DELETE FROM settings WHERE key = 'orderCashCeiling'");
   console.log('SQLite quote expiry, consumption, itinerary and ceiling guards passed');
 
   const unavailableQuote = await call('/price', { token: customer.token, body: input });
@@ -134,6 +162,17 @@ try {
   assert.equal(Number(await scrubDeletedQuotes()), 1);
   assert.equal((await persistence.one('SELECT contact FROM quotes WHERE id = ?', deletedQuote.quoteId)).contact, '');
 
+  // Deleting an account scrubs its quotes in the same transaction, also when the flag is off by then.
+  for (const [phone, flag] of [['0599800014', '1'], ['0599800015', '0']]) {
+    const leaving = await register(phone, 'Leaving');
+    const quote = await call('/price', { token: leaving.token, body: { ...input, contact: phone } });
+    process.env.WIND_SQLITE_QUOTES = flag;
+    await call('/me/delete', { token: leaving.token, body: { password: 'secret123' } });
+    process.env.WIND_SQLITE_QUOTES = '1';
+    const row = await persistence.one('SELECT contact, pickup_note, detail, pickup_lat FROM quotes WHERE id = ?', quote.quoteId);
+    assert.deepEqual({ ...row }, { contact: '', pickup_note: '', detail: '', pickup_lat: null }, `flag ${flag}`);
+  }
+
   const purge = await call('/price', { token: customer.token, body: input });
   await persistence.run('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 86_400_001, purge.quoteId);
   assert.equal(Number(await purgeExpiredQuotes()), 1);
@@ -144,4 +183,5 @@ try {
   await shutdown?.();
   try { await persistence.close?.(); } catch { /* test cleanup */ }
   rmSync(dir, { recursive: true, force: true });
+  for (const [key, value] of Object.entries(priorEnv)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
 }

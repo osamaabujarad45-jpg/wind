@@ -1699,17 +1699,14 @@ const scrubQuotesSql = `UPDATE quotes SET pickup_note = '', dropoff_note = '', c
   recipient_phone = NULL, detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, itinerary_hash = ''`; // the hash covers the phones
 export async function scrubDeletedQuotes(customerId?: number) { // exported for the quotes test
   const target = customerId === undefined ? "customer_id IN (SELECT id FROM users WHERE phone LIKE 'deleted-%')" : 'customer_id = ?';
-  if (persistence.backend === 'sqlite') {
-    return (await run(`UPDATE quotes SET pickup_note = '', dropoff_note = '', contact = '', pickup_contact = NULL, recipient_name = NULL,
-      recipient_phone = NULL, detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, itinerary_hash = ''
-      WHERE id IN (SELECT id FROM quotes WHERE ${target} AND (contact <> '' OR pickup_note <> '' OR dropoff_note <> '' OR detail <> ''
-        OR pickup_lat IS NOT NULL OR dropoff_lat IS NOT NULL OR pickup_contact IS NOT NULL OR recipient_phone IS NOT NULL OR recipient_name IS NOT NULL OR itinerary_hash <> '')
-        LIMIT 200)`, ...(customerId === undefined ? [] : [customerId]))).changes;
-  }
-  return (await run(`WITH due AS (SELECT id FROM quotes WHERE ${target} AND (contact <> '' OR pickup_note <> '' OR dropoff_note <> '' OR detail <> ''
+  const due = `SELECT id FROM quotes WHERE ${target} AND (contact <> '' OR pickup_note <> '' OR dropoff_note <> '' OR detail <> ''
     OR pickup_lat IS NOT NULL OR dropoff_lat IS NOT NULL OR pickup_contact IS NOT NULL OR recipient_phone IS NOT NULL OR recipient_name IS NOT NULL OR itinerary_hash <> '')
-    LIMIT 200 FOR UPDATE SKIP LOCKED) ${scrubQuotesSql.replace('UPDATE quotes SET', 'UPDATE quotes q SET')} FROM due WHERE q.id = due.id`,
-    ...(customerId === undefined ? [] : [customerId]))).changes;
+    LIMIT 200`;
+  const params = customerId === undefined ? [] : [customerId];
+  // SQLite has no SKIP LOCKED; the statement waits on the in-process write lock instead.
+  if (persistence.backend === 'sqlite') return (await run(`${scrubQuotesSql} WHERE id IN (${due})`, ...params)).changes;
+  return (await run(`WITH due AS (${due} FOR UPDATE SKIP LOCKED) ${scrubQuotesSql.replace('UPDATE quotes SET', 'UPDATE quotes q SET')} FROM due WHERE q.id = due.id`,
+    ...params)).changes;
 }
 // A quote nobody booked holds a customer's notes, phones and pins for no purpose once it has expired: keep a day, then delete.
 // Only unconsumed quotes (an order or payment references consumed ones); the guard blocks UPDATE, not DELETE.
@@ -1788,6 +1785,9 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
       // scrubDeletedQuotes() below catches it once that booking ends.
       if ((await quotesAvailable(persistence))) while ((await scrubDeletedQuotes(user.id)) === 200) { /* every unlocked quote of this customer, 200 at a time */ }
     }
+    // SQLite always has the quotes table. Scrub inside this transaction whether or not WIND_SQLITE_QUOTES is on now:
+    // quotes issued while it was on must not keep a deleted customer's phones and pins.
+    if (persistence.backend === 'sqlite') while ((await scrubDeletedQuotes(user.id)) === 200) { /* 200 at a time */ }
     (await run("DELETE FROM subscriptions WHERE user_id = ? AND status = 'pending'", user.id));
     (await run('DELETE FROM sessions WHERE user_id = ?', user.id));
     if (actorId !== null && actorId !== user.id) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
@@ -2839,7 +2839,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
       if (committedScope) await saveDeclaredScope(persistence, fail, id, service, committedScope);
     }
     // Mark quote consumed atomically within the same order transaction.
-    await consumeQuote(persistence, quoteId, id);
+    try { await consumeQuote(persistence, quoteId, id); }
+    catch (error) { if ((error as { code?: string })?.code === 'QUOTE_CONSUMED') fail(409, 'quote_consumed'); throw error; }
     if (scheduledFor == null) { (await run('UPDATE orders SET job_alerted_at = ? WHERE id = ?', nowTs, id)); (await dispatchOrBroadcast(service, id, user.id)); }
     return (await getOrder(id, user));
   }
@@ -6008,7 +6009,11 @@ if (import.meta.main) {
     // A quote an in-flight booking held when its customer was deleted is scrubbed once the lock is gone.
     if (persistence.backend === 'postgres' || persistence.backend === 'sqlite') setInterval(async () => {
       if (draining) return;
-      try { if (await quotesAvailable(persistence)) { await scrubDeletedQuotes(); await purgeExpiredQuotes(); } } catch (error) { logServerError('maintenance_failed', error); }
+      try {
+        // SQLite: run while any quote row exists, so turning WIND_SQLITE_QUOTES off later still scrubs and purges old quotes.
+        const due = persistence.backend === 'sqlite' ? !!(await one('SELECT 1 AS x FROM quotes LIMIT 1')) : await quotesAvailable(persistence);
+        if (due) { await scrubDeletedQuotes(); await purgeExpiredQuotes(); }
+      } catch (error) { logServerError('maintenance_failed', error); }
     }, 60_000).unref();
     process.once('SIGTERM', async () => { shutdown().catch(error => { logServerError('shutdown_failed', error); process.exitCode = 1; }); });
     process.once('SIGINT', async () => { shutdown().catch(error => { logServerError('shutdown_failed', error); process.exitCode = 1; }); });

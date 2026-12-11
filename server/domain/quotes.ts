@@ -388,5 +388,5 @@ export async function consumeQuote(db: Persistence, quoteId: string, orderId: nu
   const result = await db.run(db.backend === 'postgres'
     ? 'UPDATE quotes SET consumed_at=?, consumed_order_id=? WHERE id=?::uuid AND consumed_at IS NULL'
     : 'UPDATE quotes SET consumed_at=?, consumed_order_id=? WHERE id=? AND consumed_at IS NULL', now, orderId, quoteId);
-  if (!result.changes) throw new Error('quote already consumed');
+  if (!result.changes) throw Object.assign(new Error('quote already consumed'), { code: 'QUOTE_CONSUMED' });
 }
