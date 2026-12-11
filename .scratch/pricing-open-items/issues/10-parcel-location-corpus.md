@@ -1,6 +1,6 @@
 # 10 · Arabic and English parcel location corpus
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 09
 Risk: Low
 Scope: S
@@ -17,3 +17,7 @@ Turn the pricing plan's step 1 corpus into a fixture, with an expected v1 catego
 **Dependencies:** 09
 
 **Files likely touched:** `tasks/parcel-pricing-corpus.json` (new), `tests/pricing-areas.test.mjs`
+
+## Answer
+
+Merged in [PR #249](https://github.com/osamaabujarad45-jpg/wind/pull/249) (merge `42dedd73`, 11 December 2026). The PR records the reviews and verification.

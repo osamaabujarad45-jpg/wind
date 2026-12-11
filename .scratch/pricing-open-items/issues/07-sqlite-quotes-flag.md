@@ -1,6 +1,6 @@
 # 07 · Turn on quotes on SQLite behind WIND_SQLITE_QUOTES
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 05, 06
 Risk: High (money and persistence; two reviewers)
 Scope: M
@@ -27,3 +27,7 @@ With `WIND_SQLITE_QUOTES=1`, `/api/price` issues immutable quotes on SQLite and 
 **Dependencies:** 05, 06
 
 **Files likely touched:** `server/domain/quotes.ts`, `server/main.ts`, `server/db/runtime.ts` (flag), `tests/sqlite-quotes.test.mjs`, `docs/operations/deploy.md`
+
+## Answer
+
+Merged in [PR #250](https://github.com/osamaabujarad45-jpg/wind/pull/250) (merge `03cc76c4`, 11 December 2026). The PR records the reviews and verification.

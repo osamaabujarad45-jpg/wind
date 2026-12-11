@@ -1,6 +1,6 @@
 # 06 · Restriction crossings without PostGIS
 
-Status: ready-for-agent
+Status: resolved
 Risk: High (routing safety; two reviewers)
 Scope: M
 
@@ -19,3 +19,7 @@ Scope: M
 **Dependencies:** none (can run in parallel with 05)
 
 **Files likely touched:** `server/domain/restriction-geometry.ts` (new), `server/domain/quotes.ts`, `tests/restriction-geometry.test.mjs` (new), `tests/quotes-routing.mjs`, `scripts/run-tests.mjs`
+
+## Answer
+
+Merged in [PR #248](https://github.com/osamaabujarad45-jpg/wind/pull/248) (merge `2dbb0983`, 11 December 2026). The PR records the reviews and verification.

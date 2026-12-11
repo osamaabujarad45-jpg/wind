@@ -1,6 +1,6 @@
 # 02 · Accept the exact revision and amount
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 Risk: High (money; two reviewers)
 Scope: S
@@ -19,3 +19,7 @@ The customer consents to one exact offer write. An accept that carries `expected
 **Dependencies:** 01
 
 **Files likely touched:** `server/main.ts`, `src/app/order/[id].tsx`, `src/api-client.ts` (if it types the body), `tests/offers.test.mjs`, `tests/pg-offers.mjs`
+
+## Answer
+
+Merged in [PR #241](https://github.com/osamaabujarad45-jpg/wind/pull/241) (merge `0d0ea418`, 11 December 2026). The PR records the reviews and verification.
