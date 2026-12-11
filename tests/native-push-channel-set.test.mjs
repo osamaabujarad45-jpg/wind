@@ -28,6 +28,8 @@ try {
   initializeSqlite(older);
   assert.ok(columns(older).includes('channel_set'), 'an older database gains channel_set');
   assert.equal(older.prepare('SELECT channel_set FROM native_push_tokens').get().channel_set, null, 'an existing token reads as an older build');
+  assert.throws(() => older.prepare(`INSERT INTO native_push_tokens(token_hash,user_id,auth_session_hash,device_hash,platform,expo_push_token,created_at,updated_at,channel_set)
+    VALUES('${'d'.repeat(64)}',1,'${'a'.repeat(64)}','${'e'.repeat(64)}','android','ExpoPushToken[synthetic-zero]',1,1,0)`).run(), /CHECK constraint failed/, 'channel_set 0 is refused, as on PostgreSQL');
   older.close();
   console.log('native push channel set (SQLite): fresh and upgraded databases passed');
 } finally {
