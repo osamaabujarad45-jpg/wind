@@ -92,6 +92,23 @@ Rules:
   - `node scripts/design-check.mjs` (also `tests/design-budget.test.mjs`). The budget for explanatory text only goes down.
   - `node tests/design-tokens.test.mjs`. After changing `src/theme.ts`, regenerate `design/tokens.json` with `node scripts/export-design-tokens.mjs`.
 
+## Competitor patterns: take the good, leave the bad (owner rule, 11 December 2026)
+
+Wind is one app for three lines: ride, send and shop. From Uber, HAAT, Shiply or any other competitor study, take only what makes this one app better for its users. Leave out anything that adds complexity or a complex UI, or lowers quality. This rule is permanent for the repo.
+
+- **Adopt a pattern only when it:**
+  - solves a real problem for Wind's users (cash-first, addressless towns, checkpoints, Arabic first);
+  - fits an existing screen, flow or kit component, or replaces something;
+  - keeps the design text budget, the design system and the quality gates.
+- **Leave out:**
+  - parity for its own sake;
+  - extra modes, settings toggles, duplicate entry points or new navigation levels for small gains;
+  - upsells, nudges that pressure the user, and dark patterns;
+  - flows that work differently in each line when one shared flow can serve all three;
+  - anything that would make a screen busier, slower or less reliable.
+- **When in doubt, leave it out,** or make it smaller until it passes.
+- **Record it:** every gap verdict, spec and ticket built from competitor evidence says why it passes this rule. Reviewers check it as they check the design system.
+
 ## Expo has changed — do not trust your training data
 
 Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:

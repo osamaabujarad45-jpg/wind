@@ -56,6 +56,7 @@ A gap counts only if **both** sides are anchored:
 | user value here | West Bank and Israel pilot context (cash-first, addressless, checkpoints, Arabic) |
 | gates | money · schema · provider/contract · legal (G-LEGAL) · design · native build · none |
 | size | XS / S / M / L (L must be split before it becomes a ticket) |
+| simplicity | Why it passes the AGENTS.md rule "Competitor patterns: take the good, leave the bad": which existing screen or flow it reuses, and the UI it adds (rows, strings). A gap that adds complexity for small value is `skip`, whatever its parity |
 | verdict | adopt · adapt · skip, with one reason |
 
 ## Boundaries
