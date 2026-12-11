@@ -2585,6 +2585,8 @@ route('POST', '/api/price', async ({ user, body }) => {
   const declaredScope = body.declaredScope === undefined || body.declaredScope === null ? null
     : validateDeclaredScope(service, body.declaredScope, fail);
   if (service === 'freight' && declaredScope && (!pickupPin || !dropoffPin)) fail(400, 'freight_pins_required');
+  // A quote must not promise a scope its booking cannot store (the app sends one only when the server advertises it).
+  if (declaredScope && !(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
   const input = {
     customerId: user.id,
     service,
@@ -2790,7 +2792,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     else await guardOpenRide(user.id, service);
     // Promo last-budget race: lock the promo row when applicable.
     if (promo?.id) {
-      const promoRow = (await one('SELECT * FROM promo_codes WHERE id=? FOR UPDATE', promo.id)) ?? fail(409, 'promo_used');
+      // SQLite has no row locks; BEGIN IMMEDIATE already serializes the booking (as on the legacy path below).
+      const promoRow = (await one(persistence.backend === 'postgres' ? 'SELECT * FROM promo_codes WHERE id=? FOR UPDATE' : 'SELECT * FROM promo_codes WHERE id=?', promo.id)) ?? fail(409, 'promo_used');
       const uses = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND o.status <> \'cancelled\'', promo.id))!.n);
       if (uses >= Number(promoRow.max_uses)) fail(409, 'promo_used');
       const perCustomer = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND pr.customer_id=? AND o.status <> \'cancelled\'', promo.id, user.id))!.n);
@@ -2836,7 +2839,11 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
       if (quotedScope && bookingScope && scopePayloadHash(quotedScope) !== scopePayloadHash(bookingScope)) fail(409, 'itinerary_changed');
       const committedScope = quotedScope ?? bookingScope;
       if (service === 'freight' && committedScope && (!point || !dropoff)) fail(400, 'freight_pins_required');
-      if (committedScope) await saveDeclaredScope(persistence, fail, id, service, committedScope);
+      if (committedScope) {
+        // As on the legacy path: no declared-scope storage (SQLite, or PostgreSQL before migration 15) is a refusal, not a 500.
+        if (!(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
+        await saveDeclaredScope(persistence, fail, id, service, committedScope);
+      }
     }
     // Mark quote consumed atomically within the same order transaction.
     try { await consumeQuote(persistence, quoteId, id); }

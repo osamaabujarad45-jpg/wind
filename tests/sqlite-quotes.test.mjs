@@ -49,7 +49,7 @@ try {
   for (const column of ['tariff_snapshot', 'tariff_basis_points', 'reasons', 'disclosures', 'lines', 'declared_scope'])
     assert.deepEqual(fetched[column], created[column], column);
   await consumeQuote(db, created.id, 7);
-  await assert.rejects(() => consumeQuote(db, created.id, 7), /quote already consumed/);
+  await assert.rejects(() => consumeQuote(db, created.id, 7), error => error.code === 'QUOTE_CONSUMED' && /quote already consumed/.test(error.message));
   assert.equal(raw.prepare('SELECT consumed_order_id FROM quotes WHERE id = ?').get(created.id).consumed_order_id, 7);
   console.log('SQLite quote persistence round-trip passed');
 } finally {
@@ -133,6 +133,26 @@ try {
   await rewriteQuote('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 1, replayQuote.quoteId);
   assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: replayQuote.quoteId, requestId: replayId } })).id, booked.id);
   console.log('SQLite concurrent booking and expired replay passed');
+
+  // A promo code on a quote-bound booking (the promo row lock is PostgreSQL-only SQL).
+  await persistence.run('INSERT INTO promo_codes (code, amount, max_uses, expires_at, first_order_only, created_by, created_at) VALUES (?, ?, 1, ?, 0, ?, ?)',
+    'QUOTE07', 5, Date.now() + 86_400_000, admin.user.id, Date.now());
+  const promoQuote = await call('/price', { token: customer.token, body: input });
+  const promoOrder = await call('/orders', { token: customer.token, body: { ...input, quoteId: promoQuote.quoteId, requestId: randomUUID(), promoCode: 'QUOTE07' } });
+  assert.equal(promoOrder.discount, 5);
+  assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM promo_redemptions WHERE order_id = ?', promoOrder.id)).n), 1);
+  const spentQuote = await call('/price', { token: customer.token, body: input });
+  assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: spentQuote.quoteId, requestId: randomUUID(), promoCode: 'QUOTE07' }, expect: 409 })).error, 'promo_used');
+
+  // SQLite has no declared-scope storage: refused at price and at booking, never a 500 or a half-made order.
+  const scope = { itemCount: 1, lengthMm: 300, widthMm: 200, heightMm: 100, massGrams: 500, declaredValueMinor: 0 };
+  assert.equal((await call('/price', { token: customer.token, body: { ...input, declaredScope: scope }, expect: 409 })).error, 'scope_unavailable');
+  const scopeQuote = await call('/price', { token: customer.token, body: input });
+  const ordersBefore = Number((await persistence.one('SELECT COUNT(*) AS n FROM orders')).n);
+  assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: scopeQuote.quoteId, requestId: randomUUID(), declaredScope: scope }, expect: 409 })).error, 'scope_unavailable');
+  assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM orders')).n), ordersBefore);
+  assert.equal((await persistence.one('SELECT consumed_at FROM quotes WHERE id = ?', scopeQuote.quoteId)).consumed_at, null);
+  console.log('SQLite promo and declared-scope bookings passed');
 
   const expired = await call('/price', { token: customer.token, body: input });
   await rewriteQuote('UPDATE quotes SET expires_at = ? WHERE id = ?', Date.now() - 1, expired.quoteId);
