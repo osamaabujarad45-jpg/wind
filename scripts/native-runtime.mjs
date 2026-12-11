@@ -1,7 +1,7 @@
 // Over-the-air updates use runtimeVersion { policy: 'appVersion' }: a build accepts any update published with the same
 // expo.version. A change that alters the native app (a native module added, removed or moved; a config plugin; native
 // app config) must therefore come with a new expo.version, or installed builds would load JavaScript their native code
-// cannot run. This hashes those inputs (resolved native packages, app.json, app.config.js, plugins/, modules/) and records them per version; tests/native-runtime.test.mjs refuses a change to
+// cannot run. This hashes those inputs (resolved native packages, app.json, app.config.js, plugins/, modules/, assets/) and records them per version; tests/native-runtime.test.mjs refuses a change to
 // the hash under an unchanged version.
 //   node scripts/native-runtime.mjs            print the current version and hash
 //   node scripts/native-runtime.mjs --record   record them (after a version bump, or when a change has no native effect)
@@ -17,14 +17,14 @@ export const recordPath = new URL('scripts/native-runtime.json', root);
 const nativeEntries = ['android', 'ios', 'expo-module.config.json', 'react-native.config.js'];
 const isNativeDir = dir => nativeEntries.some(entry => existsSync(new URL(entry, dir)));
 
-/** Every file under a directory, sorted, with its content (line endings normalised). */
-function tree(path) {
+/** Every file under a directory, sorted, with its content (line endings normalised), or with a SHA-256 of its bytes. */
+function tree(path, binary = false) {
   const out = [];
   const walk = rel => {
     for (const entry of readdirSync(new URL(rel, root), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
       const child = `${rel}${entry.name}`;
       if (entry.isDirectory()) walk(`${child}/`);
-      else out.push(`${child}:${read(child)}`);
+      else out.push(`${child}:${binary ? createHash('sha256').update(readFileSync(new URL(child, root))).digest('hex') : read(child)}`);
     }
   };
   walk(path);
@@ -41,7 +41,9 @@ export function nativeInputs() {
   // Everything in app.json except the version itself; `updates` stays in, its fields are compiled into the native app.
   const { version: _version, ...nativeConfig } = expo;
   return { version: expo.version, nativePackages, nativeConfig, appConfig: read('app.config.js'),
-    plugins: tree('plugins/'), localModules: tree('modules/') };
+    plugins: tree('plugins/'), localModules: tree('modules/'),
+    // Icons, splash and fonts are compiled into the native app (app.json and the expo-font plugin point at them).
+    assets: tree('assets/', true) };
 }
 
 export function currentRuntime() {
