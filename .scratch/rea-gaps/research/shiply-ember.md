@@ -35,3 +35,6 @@ COVERAGE: Dec summary + raw report/package/components; shiply.md; Nov STUDY/SPEC
 - G-S-16 REJECTED (false gap): sender custody chain exists — `src/custody.tsx:1-12` (SHIP-10 "for the sender and support"), shown at `src/app/order/[id].tsx:851` for customer/admin on parcel/freight.
 - G-S-04 NARROWED: the sender already sees the attempt number (`src/custody.tsx:35`, `c.custodyAttempt`; counted in `server/domain/custody.ts:70-75`). Only the cap (max attempts, then return) is missing.
 - G-S-02 confirmed: no barcode/camera module in `package.json` or `src/` (adds a native module → new runtime, see P5).
+- G-S-04 REJECTED on recheck (Codex Hub, 11 Dec): the cap exists. A fourth reattempt is refused with `reattempt_limit` (`server/main.ts:4132-4133`); row 9's "no cap" is superseded.
+- G-S-01 evidence tag: `additional-name` is an observed identifier, but one-tap recipient history is inferred, so the capability is [I], not [O] (row 6).
+- Code lockouts: pickup `server/main.ts:4025-4029`, delivery `server/main.ts:3991-3997` (the false-gap line above cites older anchors).

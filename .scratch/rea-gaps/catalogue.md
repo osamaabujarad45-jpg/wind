@@ -30,12 +30,12 @@ Every Wind anchor here is **lead-verified** in code at `93d082ff`.
 
 | id | Capability | Competitor evidence | Wind today (lead-verified) | SRS | User value here | Gates | Size | Simplicity | Verdict | Ticket |
 |---|---|---|---|---|---|---|---|---|---|---|
-| RIDE-12 push | A rider whose scheduled ride nobody has accepted hears it before pickup time | Nov study UB-F F13 (historical lead) [U]; not re-observed in 4.660 | partial: the order screen shows `scheduledMissed` only once the time has passed (`src/app/order/[id].tsx:944`); no push before it. Release at T−30 min (`src/model.ts:96-98`); push queue `server/main.ts:2037` | RIDE-12 P (line 298: notice N) | A rider waiting at a door or a checkpoint learns in time to make another plan | schema (one timestamp) | S | One push kind on the existing queue; no new screen; the existing caption stays | **adopt** (the SRS already requires it) | 01 |
-| G-U-11 | Report a lost item on a finished order; captain told, support mediates | 4.654 `LostAndFoundDestinationEditorRouter`, `OrderSelectionLostAndFoundSecondLineProvider` [I] | missing: support posts free text only (`server/domain/support.ts:97`) and checks the order is the caller's (`:110`) but not that it is finished; the receipt has a generic report action (`src/receipt-actions.ts:9-15`) | TRK-11 N | Phones, keys and IDs left in a car are urgent | schema (thread topic) | S + S | One choice on the existing receipt report path; the support thread carries the conversation | **adapt** | 02a, 02b |
+| G-U-53 | A rider whose scheduled ride nobody has accepted hears it before pickup time | Nov study UB-F F13 (historical lead) [U]; not re-observed in 4.660 | partial: the order screen shows `scheduledMissed` only once the time has passed (`src/app/order/[id].tsx:944`); no push before it. Release at T−30 min (`src/model.ts:96-98`); push queue `server/main.ts:2037` | RIDE-12 P (line 298: notice N) | A rider waiting at a door or a checkpoint learns in time to make another plan | schema (one timestamp) | S | One push kind on the existing queue; no new screen; the existing caption stays | **adopt** (the SRS already requires it) | 01a, 01b |
+| G-U-11 | Report a lost item on a finished order; captain told, support mediates | 4.654 `LostAndFoundDestinationEditorRouter`, `OrderSelectionLostAndFoundSecondLineProvider` [I] | missing: support posts free text only (`server/domain/support.ts:97`) and checks the order is the caller's (`:110`) but not that it is finished; the receipt has a generic report action (`src/receipt-actions.ts:9-15`) | TRK-11 N | Phones, keys and IDs left in a car are urgent | none (reuses the thread's staff tags, `server/domain/support.ts:38`) | S | One choice on the existing receipt report path; the support thread carries the conversation | **adapt** | 02a, 02b |
 | G-U-01 + G-H-11 | Account → Saved places: see, relabel and re-note saved places outside booking | Uber 4.654 `SavedPlacesGrpcApi`, `UpsertSavedPlaceRequest` [I]; HAAT client `AddEditLocationActivity` [I] | partial: the design system lists the row (`docs/design/system-2026-12/SCREENS.md:118`); Account has none (`src/parts.tsx:591-619`). Re-saving the same note updates label and pin (`server/main.ts:1891-1894`), but a note cannot change without delete and recreate | ADDR-02 P, ADDR-03 P | Addressless areas live on landmark notes; fixing one should not lose the pin | design | S | Implements a row the system already specifies; the screen reuses the place rows and save fields | **adopt** (closes design-system drift) | 09 |
-| G-U-32 + G-H-13 | Per-event Android notification channels, so job and order alerts are not muted with routine ones | Uber 4.660 `PushNotificationSettingsMetadata`, `NotificationBlockStateReceiver` [I]; HAAT typed courier payloads [I] | partial: one channel `default` (`src/native-push.ts:148-150`; server `server/push.ts:90-92`). Server mutes and quiet hours exist (`server/domain/native-push.ts:23-24`, route `:168`); no client calls them | NTF-01 P (line 536: six versioned channels) | A captain's job alert must ring even when routine updates are silenced | native, schema (token channel set) | S | Android's own settings carry the controls; no in-app settings screen | **adopt** (the SRS already requires it) | 08 |
+| G-U-32 + G-H-13 | Per-event Android notification channels, so job and order alerts are not muted with routine ones | Uber 4.660 `PushNotificationSettingsMetadata`, `NotificationBlockStateReceiver` [I]; HAAT typed courier payloads [I] | partial: one channel `default` (`src/native-push.ts:148-150`; server `server/push.ts:90-92`). Server mutes and quiet hours exist (`server/domain/native-push.ts:23-24`, route `:168`); no client calls them | NTF-01 P (line 536: six versioned channels) | A captain's job alert must ring even when routine updates are silenced | native, schema (token channel set) | M (two S tickets) | Android's own settings carry the controls; no in-app settings screen | **adopt** (the SRS already requires it) | 08a, 08b |
 | G-U-52 | Share a map pin from WhatsApp or Maps into Wind to start a booking | 4.660 `ShareToRideAlias` with `android.intent.action.SEND` [O] | partial: pasted text and links resolve (`src/shared-location.ts:185`, `server/domain/place-link.ts:41-77`); no Android share target in `app.json`/`app.config.js` | ADDR-06 E (in-app only) | Families send locations over WhatsApp; retyping a landmark is the slowest step | native (new runtime, after P5) | S | Reuses the parser and the pin-confirm step; nothing new on screen | **adopt** | 07 |
-| G-U-hearing | Keep "messages only" on for every trip, per account | 4.660 `CommPreferencesSectionRouter`, `HearingSettingsRouter` [I] | partial: the toggle is screen state only (`src/app/order/[id].tsx:146,399`) | none specific | A deaf or hard-of-hearing rider sets it once | none (device storage, account-keyed) | XS | Remembers an existing toggle; no new control | **adapt** | 06 |
+| G-U-54 | Keep "messages only" on for every trip, per account | 4.660 `CommPreferencesSectionRouter`, `HearingSettingsRouter` [I] | partial: the toggle is screen state only (`src/app/order/[id].tsx:146,399`) | none specific | A deaf or hard-of-hearing rider sets it once | none (device storage, account-keyed) | XS | Remembers an existing toggle; no new control | **adapt** | 06 |
 
 ## Owner questions before a ticket
 
@@ -43,7 +43,7 @@ Every Wind anchor here is **lead-verified** in code at `93d082ff`.
 |---|---|---|---|
 | G-U-04 | Book a ride for another person | Who consents, who sees the rider's phone, who gets the trip code | The booker confirms the rider agreed; only the captain sees the phone, during the trip; the code goes by SMS once SMS is live. The form already has contact fields for other services (`src/app/book.tsx:653`) |
 | G-U-03 | Correct the pickup pin after booking, before the captain arrives | May the pickup move, how far, and may the fare change | Within about 150 m, same fare, the captain accepts it like a destination change (`server/domain/destination-change.ts:154-198`); anything larger is cancel and rebook |
-| G-U-piece | Declare how many pieces a parcel has (ticket 04) | Does the count ever change the price | Never: information for the captain only; size still sets the price (`src/parcel-pricing-views.tsx:48-52`). Evidence: 4.660 `PackageTypeCountRouter` [I] |
+| G-U-55 | Declare how many pieces a parcel has (tickets 04a, 04b) | Does the count ever change the price | Never: information for the captain only; size still sets the price (`src/parcel-pricing-views.tsx:48-52`). Evidence: 4.660 `PackageTypeCountRouter` [I] |
 | G-S-01 | Pick a past recipient in one tap (ticket 03) | The API hides a recipient's phone one day after the order (`server/main.ts:389,408`). May the sender's own typed recipients be offered back later, and for how long | Offer name and phone from the sender's own orders of the last 30 days, with "remove"; the contact window keeps governing what captains see. Evidence: Shiply 1.8530 `additional-name` [I]; UI [U] |
 | G-H-03 | Promo codes on shop orders | Placement refuses every promo on purpose (`server/domain/shop.ts:486-489`) | Not for the pilot: it needs a funder, goods and fee caps, and settlement rules |
 
@@ -72,12 +72,13 @@ Every Wind anchor here is **lead-verified** in code at `93d082ff`.
 | G-U-49 | adapt | Skip: availability is already remote (`WIND_ENABLED_SERVICES`, `server/main.ts:113`); the order rarely changes |
 | G-U-15 to G-U-23, G-U-26 to G-U-29, G-U-35 to G-U-38, G-U-40 to G-U-48, G-U-50 | skip | Skip, for the researcher's reasons |
 
-Two kept rows have no researcher id: the RIDE-12 push (an SRS requirement, not re-observed in 4.660) and messages-only
-(G-U-hearing; the researcher lists hearing mode as present, which it is, but not its persistence).
+Three rows were added by the lead after Kimi's G-U-01 to G-U-52, so they continue the numbering: G-U-53, the RIDE-12
+push (an SRS requirement, not re-observed in 4.660); G-U-54, messages-only remembered (the researcher lists hearing mode
+as present, which it is, but not its persistence); G-U-55, the parcel piece count (4.660 `PackageTypeCountRouter`).
 
 The researcher's 41 "already in Wind" rows are in `research/uber-kimi.md`, each with its Wind `file:line`. The lead
 checked these against code: scheduled booking and the late caption (`src/app/order/[id].tsx:643-646,944`), order
-search (`src/app/(customer)/orders.tsx:31-38`), the handover-code lockout (`server/main.ts:3991-3997`), the
+search (`src/app/(customer)/orders.tsx:31-38`), the handover-code lockouts (pickup `server/main.ts:4025-4029`, delivery `:3991-3997`), the
 reattempt cap (`server/main.ts:4132-4133`), and hearing mode (`src/app/order/[id].tsx:399`).
 
 ## Shiply: lead verdicts (`research/shiply-ember.md`)
@@ -101,11 +102,11 @@ reattempt cap (`server/main.ts:4132-4133`), and hearing mode (`src/app/order/[id
 Shiply's other false gaps, each lead-checked: in-flight recipient edit (`server/domain/order-recipient.ts:25`); return
 request (`server/domain/order-recipient.ts:40-46`); order search and counts (`src/app/(customer)/orders.tsx:31-38`);
 same-day refused when scheduled (`server/domain/priority.ts:10`); public tracking token (`server/main.ts:3321`);
-pickup and delivery codes with lockout (`server/main.ts:3991-3997`).
+pickup and delivery codes with lockout (pickup `server/main.ts:4025-4029`, delivery `:3991-3997`).
 
 ## HAAT: lead verdicts (`research/haat-kimi.md`)
 
-Kept: G-H-11 (with G-U-01, ticket 09) and G-H-13 (with G-U-32, ticket 08). Already specced: G-H-01 scheduled shop
+Kept: G-H-11 (with G-U-01, ticket 09) and G-H-13 (with G-U-32, tickets 08a and 08b). Already specced: G-H-01 scheduled shop
 delivery (P2) and G-H-02 free-delivery progress (P3), both waiting on owner questions. Owner question: G-H-03.
 
 | id | Lead verdict and reason |

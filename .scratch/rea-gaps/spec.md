@@ -85,7 +85,7 @@ A gap counts only if **both** sides are anchored:
   verdict, and a sample of the others. Each verified row is marked "lead-verified". A
   non-GPT researcher's anchor that is not verified cannot back a ticket.
 - Every rejected false gap is listed with the Wind `file:line` that already covers it.
-- Every adopt/adapt gap maps to at least one ticket of size S or M, with acceptance
+- Every adopt/adapt gap maps to at least one ticket of size XS, S or M, with acceptance
   criteria, verification and dependencies. No ticket exceeds about 5 files.
 - The owner questions are listed once, each with a recommendation.
 - An independent review (a route other than the catalogue writers) returns APPROVED on the
@@ -93,7 +93,9 @@ A gap counts only if **both** sides are anchored:
 
 ## Method
 
-Three read-only research subagents, one per app, each on a different allowed route, all
+Three read-only research subagents, one per app, on allowed routes (Kimi for Uber and HAAT,
+Ember for Shiply; Uber first ran on Codex Hub, whose output T3 silently produced on the
+personal instance, so Kimi re-ran it), all
 using the same gap-record schema (brief: `C:/w/wind-tools/rea-gaps/brief.md`). The lead
 merges, verifies the Wind anchors in code (see success criteria), de-duplicates the cross-app gaps (X),
 then writes the plan and tickets. The researchers' reports are committed in `research/`

@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 Blocked by: None
-Gap: G-U-hearing (catalogue.md)
+Gap: G-U-54 (catalogue.md)
 Size: XS · Gates: none (device storage only; no server or schema change)
 
 A rider who cannot take calls must turn on "messages only" on every order: it is screen state
