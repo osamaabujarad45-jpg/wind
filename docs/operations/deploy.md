@@ -424,7 +424,8 @@ update reaches only builds with the same runtime version (the same `expo.version
   force-close and reopen twice; the update applies on the second launch. Check the change on screen and `LOGCAT_CRASHES=0`, then
   widen the rollout. A preview-channel check needs its own `preview` build first. Record the update group id, commit and runtime
   version here.
-- **Widen or roll back:** `npx eas-cli@latest update:edit` widens a rollout; `npx eas-cli@latest update:republish --branch production --group <previous group id>`
+- **Widen or roll back:** `npx eas-cli@latest update:edit` widens a rollout; `npx eas-cli@latest update:republish --group <previous group id>` (it republishes to that group's own branch,
+  `production`; `--group` and `--branch` cannot be combined)
   returns installs to the earlier bundle; `npx eas-cli@latest update:rollback` (interactive: pick the `production` branch) can
   also roll back to the embedded bundle.
   `expo-updates` can also fall back to the embedded bundle when an update fails to launch, but that is a last resort, not a plan.

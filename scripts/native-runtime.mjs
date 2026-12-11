@@ -38,13 +38,19 @@ export function nativeInputs() {
   // all): a lockfile-only bump inside a ~ range changes native code too. Dev-only packages never reach the app.
   const shipped = Object.keys(lock).filter(key => key && lock[key].version && !lock[key].dev && !lock[key].link);
   // A required package missing from node_modules would silently drop out of the hash: refuse instead (run `npm ci`).
-  const missing = shipped.filter(key => !lock[key].optional && !existsSync(new URL(`${key}/`, root)));
+  const missing = shipped.filter(key => !lock[key].optional && !lock[key].devOptional && !existsSync(new URL(`${key}/`, root)));
   if (missing.length) throw new Error(`native-runtime: not installed, run npm ci first: ${missing.slice(0, 5).join(', ')}`);
   const nativePackages = shipped.filter(key => isNativeDir(new URL(`${key}/`, root)))
     .sort().map(key => `${key}@${lock[key].version}`);
   // Each build profile's update channel is compiled into the APK: renaming one under the same version splits delivery.
-  const channels = Object.fromEntries(Object.entries(JSON.parse(read('eas.json')).build ?? {})
-    .map(([profile, config]) => [profile, config.channel ?? null]).sort(([a], [b]) => a < b ? -1 : 1));
+  // `extends` is followed, so a profile that inherits its channel is recorded with the channel it actually gets.
+  const profiles = JSON.parse(read('eas.json')).build ?? {};
+  const channelOf = (name, seen = new Set()) => {
+    const config = profiles[name] ?? {};
+    if (config.channel || !config.extends || seen.has(name)) return config.channel ?? null;
+    return channelOf(config.extends, seen.add(name));
+  };
+  const channels = Object.fromEntries(Object.keys(profiles).sort().map(profile => [profile, channelOf(profile)]));
   // Everything in app.json except the version itself; `updates` stays in, its fields are compiled into the native app.
   const { version: _version, ...nativeConfig } = expo;
   return { version: expo.version, nativePackages, nativeConfig, channels, appConfig: read('app.config.js'),
