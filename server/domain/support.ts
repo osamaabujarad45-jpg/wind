@@ -4,7 +4,7 @@
 // their declarations. One open thread per person; a message from someone with none opens one. Callers run under the HTTP
 // envelope's transaction, which queuePush requires.
 import type { SQLInputValue } from 'node:sqlite';
-import type { User } from '../../src/model.ts';
+import { finishedStatuses, type User } from '../../src/model.ts';
 import type { Row, WriteResult } from '../db/persistence.ts';
 
 type Fail = (status: number, message: string) => never;
@@ -21,7 +21,7 @@ type Deps = {
   /** Rate limit by key: throws 429 when exceeded. */
   limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
   limitKey: (userId: number) => string;
-  queuePush: (ids: number[], kind: 'support_reply' | 'attention', order: number, path?: string) => Promise<void>;
+  queuePush: (ids: number[], kind: 'support' | 'support_reply' | 'attention', order: number, path?: string) => Promise<void>;
   /** Inside a write's transaction: false once the account is deleted; on PostgreSQL also holds the user row (FOR KEY SHARE)
    *  so a deletion waits for the write to commit, and then blanks and closes it too. */
   holdPerson: (userId: number) => Promise<boolean>;
@@ -35,7 +35,7 @@ const uniqueViolation = (error: unknown) => {
   return e?.code === '23505' || e?.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint failed/.test(String(e.message));
 };
 
-export const SUPPORT_TAGS = ['checkpoints', 'eta', 'pricing', 'captain', 'app_bug', 'payment', 'safety', 'other'] as const;
+export const SUPPORT_TAGS = ['checkpoints', 'eta', 'pricing', 'captain', 'app_bug', 'payment', 'safety', 'other', 'lost_item'] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MESSAGE_MAX = 1000;
 const PAGE = 50;
@@ -80,6 +80,16 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
       (SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = o.id AND m.owner_user_id = ?))`, id, user.id, user.id, user.id);
     return order ? id : fail(404, 'not_found');
   };
+  const lostItemOrder = async (user: User, orderId: unknown) => {
+    if (orderId == null) fail(400, 'invalid_input');
+    const id = Number(orderId);
+    if (!Number.isSafeInteger(id) || id <= 0) fail(400, 'invalid_input');
+    const order = await one(`SELECT o.id, o.status, o.driver_id FROM orders o WHERE o.id = ? AND (o.customer_id = ? OR o.driver_id = ? OR EXISTS
+      (SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = o.id AND m.owner_user_id = ?))`, id, user.id, user.id, user.id);
+    if (!order) return fail(404, 'not_found');
+    if (!finishedStatuses.includes(order.status as (typeof finishedStatuses)[number])) fail(409, 'not_finished');
+    return { id, driverId: order.driver_id == null ? null : Number(order.driver_id) };
+  };
   const requestIdOf = (value: unknown) => {
     if (typeof value !== 'string' || !UUID.test(value)) fail(400, 'invalid_request_id');
     return value as string;
@@ -97,6 +107,8 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
     const text = deps.text(body.body, MESSAGE_MAX);
     if (!text.trim()) fail(400, 'invalid_input');
     const requestId = requestIdOf(body.requestId);
+    if (body.topic !== undefined && body.topic !== 'lost_item') fail(400, 'invalid_input');
+    const lostItem = body.topic === 'lost_item';
     // A resend after a lost reply replays instead of posting twice (checked before the order: it may no longer be theirs).
     const replay = async () => {
       const saved = await one('SELECT m.thread_id, m.body FROM support_messages m WHERE m.sender_id = ? AND m.request_id = ?', user.id, requestId);
@@ -107,18 +119,19 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
     };
     const earlier = await replay();
     if (earlier) return earlier;
-    const orderId = await ownOrder(user, body.orderId);
+    const orderId = lostItem ? (await lostItemOrder(user, body.orderId)).id : await ownOrder(user, body.orderId);
     await deps.limit(deps.limitKey(user.id), 20, 10 * 60_000);
-    try { return await deps.tx(() => post(user, text, requestId, orderId)); }
+    try { return await deps.tx(() => post(user, text, requestId, orderId, lostItem)); }
     catch (error) {
       // Two sends at once: the loser hit a unique index (same request id, or a second "first" thread). Replay or rejoin.
       if (!uniqueViolation(error)) throw error;
-      return (await replay()) ?? deps.tx(() => post(user, text, requestId, orderId));
+      return (await replay()) ?? deps.tx(() => post(user, text, requestId, orderId, lostItem));
     }
   });
 
-  async function post(user: User, text: string, requestId: string, orderId: number | null) {
+  async function post(user: User, text: string, requestId: string, orderId: number | null, lostItem: boolean) {
     if (!await deps.holdPerson(user.id)) fail(401, 'unauthorized'); // the account was deleted while this send was in flight
+    const lostOrder = lostItem ? await lostItemOrder(user, orderId) : null;
     const now = Date.now();
     let thread: Row | undefined;
     let opened = false;
@@ -138,6 +151,11 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
     // The message keeps its own order: a second order raised in the same conversation stays visible to staff.
     await run('INSERT INTO support_messages (thread_id, sender_id, from_staff, body, created_at, request_id, order_id) VALUES (?, ?, 0, ?, ?, ?, ?)',
       thread.id, user.id, text, now, requestId, orderId);
+    if (lostOrder) {
+      const tags = SUPPORT_TAGS.filter(tag => tag === 'lost_item' || tagsOf(thread.tags).includes(tag));
+      await run('UPDATE support_threads SET tags = ? WHERE id = ?', tags.join(','), thread.id);
+      if (lostOrder.driverId != null) await deps.queuePush([lostOrder.driverId], 'support', lostOrder.id);
+    }
     // A new conversation tells the staff once; follow-ups show in the inbox count instead of a push each.
     if (opened) await deps.queuePush((await deps.staffIds()).filter(id => id !== user.id), 'attention', 0, '/admin/support');
     const fresh = (await one('SELECT * FROM support_threads WHERE id = ?', thread.id))!;

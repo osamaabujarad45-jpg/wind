@@ -20,6 +20,7 @@ const suites = [
   "brand-mark.test.mjs",
   "theme-context.test.mjs",
   "support-inbox.test.mjs",
+  "support-lost-item.test.mjs",
   "driver-command.test.mjs",
   "protected-recovery.test.mjs",
   "error-text.test.mjs",
