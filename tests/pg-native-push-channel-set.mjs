@@ -16,7 +16,7 @@ try {
   assert.ok(await database.one('SELECT 1 FROM schema_migrations WHERE version = 59'), 'migration 59 is recorded');
   await initializePostgres(database, schema);
   await assert.rejects(database.run(`INSERT INTO native_push_tokens(token_hash,user_id,auth_session_hash,device_hash,platform,expo_push_token,created_at,updated_at,channel_set)
-    VALUES(?,1,?,?,'android','ExpoPushToken[synthetic]',1,1,0)`, 'd'.repeat(64), 'e'.repeat(64), 'f'.repeat(64)), /check|violates/i, 'channel_set is a positive version');
+    VALUES(?,1,?,?,'android','ExpoPushToken[synthetic]',1,1,0)`, 'd'.repeat(64), 'e'.repeat(64), 'f'.repeat(64)), error => error.code === '23514', 'channel_set is a positive version (check_violation, not a foreign key)');
   console.log('native push channel set (PostgreSQL): fresh schema, migration 59 on an existing database passed');
 } finally {
   await database.close();
