@@ -13,11 +13,12 @@ const bookingRejectionsTable = `CREATE TABLE IF NOT EXISTS order_command_rejecti
  * A quote is a price promise; SQLite keeps it with the PostgreSQL guard's rules (postgres-quote-privacy.sql and
  * postgres-parcel-priority.sql): fare, route, scope and expiry never change; only a deleted (blocked) customer's
  * personal fields may change, and only to the scrubbed value ('' or NULL); consumption happens once. DELETE is not
- * guarded, as on PostgreSQL, so the purge of expired unconsumed quotes still runs. Exported for tests that
- * rewrite a quote on purpose (drop, write, re-run this).
+ * guarded, as on PostgreSQL, so the purge of expired unconsumed quotes still runs. Startup drops and re-creates
+ * both triggers (as PostgreSQL's CREATE OR REPLACE), so a corrected rule reaches existing databases. Exported for tests
+ * that rewrite a quote on purpose (drop, write, re-run this).
  */
 export const sqliteQuoteGuard = `
-CREATE TRIGGER IF NOT EXISTS quotes_immutable BEFORE UPDATE ON quotes FOR EACH ROW WHEN
+CREATE TRIGGER quotes_immutable BEFORE UPDATE ON quotes FOR EACH ROW WHEN
   OLD.id IS NOT NEW.id OR OLD.customer_id IS NOT NEW.customer_id OR OLD.service IS NOT NEW.service
   OR OLD.pickup_city IS NOT NEW.pickup_city OR OLD.dropoff_city IS NOT NEW.dropoff_city
   OR OLD.option IS NOT NEW.option OR OLD.loading_help IS NOT NEW.loading_help OR OLD.shared IS NOT NEW.shared
@@ -50,7 +51,7 @@ CREATE TRIGGER IF NOT EXISTS quotes_immutable BEFORE UPDATE ON quotes FOR EACH R
     OR OLD.contact IS NOT NEW.contact OR OLD.detail IS NOT NEW.detail OR OLD.itinerary_hash IS NOT NEW.itinerary_hash)
     AND NOT EXISTS (SELECT 1 FROM users WHERE id = OLD.customer_id AND status = 'blocked'))
 BEGIN SELECT RAISE(ABORT, 'quotes are immutable'); END;
-CREATE TRIGGER IF NOT EXISTS quotes_consumed_once BEFORE UPDATE ON quotes FOR EACH ROW WHEN
+CREATE TRIGGER quotes_consumed_once BEFORE UPDATE ON quotes FOR EACH ROW WHEN
   OLD.consumed_at IS NOT NULL AND (NEW.consumed_at IS NOT OLD.consumed_at OR NEW.consumed_order_id IS NOT OLD.consumed_order_id)
 BEGIN SELECT RAISE(ABORT, 'quote already consumed'); END;`;
 
@@ -352,7 +353,10 @@ for (const table of ['orders', 'quotes'])
     db.exec(`ALTER TABLE ${table} ADD COLUMN priority TEXT NOT NULL DEFAULT 'standard' CHECK (priority IN ('standard','same_day') AND (service = 'parcel' OR priority = 'standard'))`);
 if (!(db.prepare('PRAGMA table_info(quotes)').all() as Row[]).some(r => r.name === 'declared_scope'))
   db.exec('ALTER TABLE quotes ADD COLUMN declared_scope TEXT');
+db.exec('DROP TRIGGER IF EXISTS quotes_immutable; DROP TRIGGER IF EXISTS quotes_consumed_once;');
 db.exec(sqliteQuoteGuard); // after priority and declared_scope exist
+// PostgreSQL's quote indexes: the minute maintenance scrubs by customer and purges by expiry.
+db.exec('CREATE INDEX IF NOT EXISTS quotes_customer_created ON quotes(customer_id, created_at); CREATE INDEX IF NOT EXISTS quotes_expires ON quotes(expires_at);');
   // Optional local operator history must not change the installed delivery schema.
   if (process.env.WIND_OPENCODE_ENABLED === '1' && process.env.NODE_ENV !== 'production') db.exec(`CREATE TABLE IF NOT EXISTS opencode_jobs (
     id TEXT PRIMARY KEY,

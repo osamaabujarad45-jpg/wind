@@ -190,6 +190,18 @@
     },
     {
       "type": "index",
+      "name": "quotes_customer_created",
+      "tableName": "quotes",
+      "sql": "CREATE INDEX quotes_customer_created ON quotes(customer_id, created_at)"
+    },
+    {
+      "type": "index",
+      "name": "quotes_expires",
+      "tableName": "quotes",
+      "sql": "CREATE INDEX quotes_expires ON quotes(expires_at)"
+    },
+    {
+      "type": "index",
       "name": "referrals_order",
       "tableName": "referrals",
       "sql": "CREATE INDEX referrals_order ON referrals(order_id)"

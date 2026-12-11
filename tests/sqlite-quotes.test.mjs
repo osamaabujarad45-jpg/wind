@@ -9,6 +9,7 @@ import { Persistence } from '../server/db/persistence.ts';
 import { consumeQuote, createQuoteRecord, fetchQuote, quotesAvailable } from '../server/domain/quotes.ts';
 import { apiCaller } from './support/api.mjs';
 
+const priorEnv = Object.fromEntries(['DB_PATH', 'WIND_ENABLED_SERVICES', 'WIND_SQLITE_QUOTES'].map(key => [key, process.env[key]]));
 const raw = new DatabaseSync(':memory:');
 initializeSqlite(raw);
 const db = new Persistence({ sqlite: raw });
@@ -55,7 +56,6 @@ try {
   raw.close();
 }
 
-const priorEnv = Object.fromEntries(['DB_PATH', 'WIND_ENABLED_SERVICES', 'WIND_SQLITE_QUOTES'].map(key => [key, process.env[key]]));
 const dir = mkdtempSync(join(tmpdir(), 'wind-sqlite-quotes-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight';
@@ -113,6 +113,7 @@ try {
   await assert.rejects(persistence.run('UPDATE quotes SET expires_at = expires_at + 1 WHERE id = ?', guarded.quoteId), /quotes are immutable/);
   await assert.rejects(persistence.run("UPDATE quotes SET contact = '' WHERE id = ?", guarded.quoteId), /quotes are immutable/);
   await assert.rejects(persistence.run("UPDATE quotes SET contact = '0599000000' WHERE id = ?", guarded.quoteId), /quotes are immutable/);
+  await assert.rejects(persistence.run("UPDATE quotes SET priority = 'same_day' WHERE id = ?", guarded.quoteId), /quotes are immutable/);
   await assert.rejects(persistence.run('UPDATE quotes SET consumed_order_id = ? WHERE id = ?', order.id + 1, price.quoteId), /quote already consumed/);
   assert.equal(Number((await persistence.one('SELECT price_minor FROM quotes WHERE id = ?', guarded.quoteId)).price_minor), guarded.priceMinor);
 
@@ -178,6 +179,8 @@ try {
   await persistence.run("UPDATE users SET phone = ?, status = 'blocked' WHERE id = ?", `deleted-${deleted.user.id}`, deleted.user.id);
   assert.equal(Number(await scrubDeletedQuotes()), 1);
   assert.equal((await persistence.one('SELECT contact FROM quotes WHERE id = ?', deletedQuote.quoteId)).contact, '');
+  // Even for a deleted customer, a personal field may only be scrubbed, never rewritten.
+  await assert.rejects(persistence.run("UPDATE quotes SET contact = '0599000000' WHERE id = ?", deletedQuote.quoteId), /quotes are immutable/);
 
   // Destination change has its own fare flow (T33) and never reads or writes quotes, on either backend:
   // a quote-bound order changes destination as on PostgreSQL, and its quote stays as issued.
