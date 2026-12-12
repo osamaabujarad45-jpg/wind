@@ -25,11 +25,39 @@ const packages = Object.fromEntries(['customer', 'driver', 'admin', 'ordinary'].
 const signerDigestPattern = /^[0-9a-f]{64}$/i;
 const normalizeSignerDigest = value => typeof value === 'string' ? value.replaceAll(':', '').trim().toLowerCase() : value;
 const expectedSignerFromEnvironment = () => normalizeSignerDigest(process.env.WIND_EXPECTED_QA_SIGNER_SHA256);
+const namesPackage = (line, pkg) => line.split(/\s+/).some(part => part.startsWith(pkg + '/'));
+// Android 16 no longer prints mCurrentFocus in `dumpsys window windows`. `dumpsys window displays` prints it once per
+// display, and a mirroring virtual display (the device panel adds one) can come first with mCurrentFocus=null. Read
+// physical display 0, the one screencap captures. Returns null when the report has no per-display focus.
+function displayFocusLine(report, display = '0') {
+  let current = null;
+  for (const line of report.split('\n')) {
+    const id = line.match(/^\s*Display: mDisplayId=(\d+)/);
+    if (id) current = id[1];
+    else if (current === display && line.includes('mCurrentFocus=')) return line;
+  }
+  return null;
+}
+export function displayFocus(report, pkg, display = '0') {
+  const line = displayFocusLine(report, display);
+  return line === null ? null : namesPackage(line, pkg);
+}
+// Names the app holding the screen when a snapshot is blocked, e.g. Android's permission prompt. Package name only.
+function focusedPackage(run) {
+  try {
+    const line = displayFocusLine(run('shell', 'dumpsys', 'window', 'displays').toString())
+      ?? run('shell', 'dumpsys', 'window', 'windows').toString().split('\n').find(entry => entry.includes('mCurrentFocus='));
+    return line?.match(/\su\d+\s+([\w.]+)\//)?.[1] ?? 'none';
+  } catch { return 'unknown'; }
+}
 // Do not keep a picture of a different app, lock screen or notification shade as test evidence.
 function foreground(run, pkg) {
   try {
+    const byDisplay = displayFocus(run('shell', 'dumpsys', 'window', 'displays').toString(), pkg);
+    if (byDisplay !== null) return byDisplay;
+    // Older Android: one focus line in the window list.
     const focus = run('shell', 'dumpsys', 'window', 'windows').toString().split('\n').find(line => line.includes('mCurrentFocus='));
-    return focus?.split(/\s+/).some(part => part.startsWith(pkg + '/')) === true;
+    return focus ? namesPackage(focus, pkg) : false;
   } catch { return false; }
 }
 export async function snapshot(name, role, { run = adb, wait = pause, directory = output } = {}) {
@@ -66,7 +94,9 @@ export async function snapshot(name, role, { run = adb, wait = pause, directory 
       }
     }
   } catch { /* The blocked result is more useful than a second ADB error. */ }
-  throw new Error(`BLOCKED: no fresh ${pkg} hierarchy after 8 attempts; diagnostic screenshot: ${captured ? 'saved' : 'unavailable'}`);
+  const holder = focusedPackage(run);
+  const prompt = /permissioncontroller/.test(holder) ? ' (answer the Android permission prompt on the phone)' : '';
+  throw new Error(`BLOCKED: no fresh ${pkg} hierarchy after 8 attempts; diagnostic screenshot: ${captured ? 'saved' : 'unavailable'}; foreground: ${holder}${prompt}`);
 }
 function sdkTool(name, extension = process.platform === 'win32' ? '.bat' : '') {
   const explicit = process.env[name === 'aapt' ? 'AAPT_COMMAND' : 'APKSIGNER_COMMAND']?.trim();
@@ -187,13 +217,20 @@ async function smoke() {
     await pause(2_000);
     const account = await snapshot(`${role}-identity`, role);
     const accountText = account.map(n => n.text || n['content-desc']).filter(Boolean);
-    const expected = { customer: 'عميل تجريبي', driver: 'سائق تجريبي', admin: 'إدارة تجريبية' }[role];
-    assert.ok(accountText.some(t => t.includes(expected)), `${role} shows its provisioned role identity`);
+    assert.ok(roleIdentityShown(role, accountText), `${role} shows its provisioned role identity`);
     verifyActivity(before, role);
     results.push({ role, package: pkg, ...artifacts[role], passed: true });
     console.log(`PASS ${role}: cold launch, no sign-in or Metro, correct role identity`);
   }
   return { results };
+}
+// Customer and driver accounts show the provisioned name. Wind Control no longer prints the operator's name, so the
+// admin app must show the admin-only dashboard title and Pending/Approvals tab. verifyActivity then requires a fresh
+// login by that same provisioned user on the backend.
+export function roleIdentityShown(role, text) {
+  if (role === 'admin') return [copy.ar, copy.en].some(c => text.includes(c.dashboard) && text.includes(c.approvalsTab));
+  const expected = { customer: 'عميل تجريبي', driver: 'سائق تجريبي' }[role];
+  return !!expected && text.some(t => t.includes(expected));
 }
 // Ordinary sign-in variant (build-phone-tests.ps1 -SignIn Ordinary): no bundled credentials, so it must show sign-in.
 export async function ordinarySignIn({ read = snapshot, run = adb, press = tap, wait = pause } = {}) {

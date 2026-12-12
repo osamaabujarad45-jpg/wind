@@ -642,7 +642,8 @@ function OrderDetail({ me }: { me: Me | null }) {
         </Row>}
         {showEta && eta && !etaLeads &&
           <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} />}
-        {live && order.sharedRun && location && !location.stale && <Row gap={8} style={styles.infoRow}>
+        {/* Tells the people following the courier why there is no ETA; the courier's own screen does not need it. */}
+        {live && order.sharedRun && !mine && location && !location.stale && <Row gap={8} style={styles.infoRow}>
           <Ionicons name="layers-outline" size={16} color={palette.olive} />
           <Txt variant="caption" style={{ flex: 1 }}>{order.service === 'ride' ? c.sharedRideRun : c.courierRun}</Txt>
         </Row>}

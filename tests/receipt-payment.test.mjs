@@ -11,6 +11,8 @@ for (const language of ['ar', 'en']) {
   // The customer: cash to the driver, not confirmed by Wind; never "paid".
   assert.equal(paymentLine(c, 'customer', undefined, money, fill), c.paymentUnconfirmed);
   assert.doesNotMatch(c.paymentUnconfirmed, unpaid, `${language}: unconfirmed cash is not called paid`);
+  // C60 phone walk: a sender-paid parcel pays at pickup, so the shared line must not say "at delivery".
+  assert.doesNotMatch(c.paymentUnconfirmed, /التسليم|الاستلام|delivery|pickup/i, `${language}: the line names no payment moment`);
   // The driver and admins: what the driver recorded, as their own evidence, or that nothing is recorded yet.
   for (const role of ['driver', 'admin']) assert.equal(paymentLine(c, role, undefined, money, fill), c.paymentNotRecorded, `${language} ${role}`);
   assert.doesNotMatch(c.paymentNotRecorded, unpaid);

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copy } from '../src/copy.ts';
-import { captureRun, ordinarySignIn, snapshot, verifyInstalled } from '../scripts/check-phone-tests.mjs';
+import { captureRun, displayFocus, ordinarySignIn, roleIdentityShown, snapshot, verifyInstalled } from '../scripts/check-phone-tests.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'wind-phone-evidence-'));
 const pkg = 'ps.wind.app.testcustomer', other = 'ps.wind.app.testdriver';
@@ -36,7 +36,7 @@ try {
       assert.equal(reads, 1);
       assert.equal(screens, 1);
     } else {
-      await assert.rejects(attempt, /BLOCKED: no fresh/);
+      await assert.rejects(attempt, scenario === 'other' ? /BLOCKED: no fresh.*foreground: ps\.wind\.app\.testdriver$/ : /BLOCKED: no fresh/);
       assert.equal(dumps.size, 8);
       assert.equal(reads, scenario === 'exit137' ? 0 : 8, 'a failed dump cannot read old XML');
       assert.equal(screens, scenario === 'other' ? 0 : 1, 'no screenshot of another app');
@@ -44,6 +44,47 @@ try {
     }
     assert.deepEqual(removed, dumps);
   }
+  // Android 16 (SM-A5360): no focus line in `dumpsys window windows`; per-display focus, mirror display first.
+  const displays = (mirror, physical) => [
+    '  Display: mDisplayId=218', `  mCurrentFocus=${mirror ? `Window{9 u0 ${mirror}/.MainActivity}` : 'null'}`,
+    '  Display: mDisplayId=0 (organized)', `  mCurrentFocus=${physical ? `Window{4 u0 ${physical}/${physical}.MainActivity}` : 'null'}`,
+  ].join('\n');
+  assert.equal(displayFocus(displays(null, pkg), pkg), true, 'the physical display decides, not the mirror listed first');
+  assert.equal(displayFocus(displays(pkg, other), pkg), false, 'another app on the physical display is not this app');
+  assert.equal(displayFocus(displays(null, null), pkg), false, 'no focused window is not foreground');
+  assert.equal(displayFocus(`mCurrentFocus=Window{abc u0 ${pkg}/.MainActivity}`, pkg), null, 'older reports fall back');
+  for (const physical of [pkg, other]) {
+    let screens = 0;
+    const android16 = (...args) => {
+      if (args.includes('uiautomator')) return Buffer.from('success');
+      if (args.includes('rm')) return;
+      if (args.includes('cat')) return Buffer.from(`<hierarchy><node package="${pkg}" text="fixture" /></hierarchy>`);
+      if (args.includes('displays')) return Buffer.from(displays(null, physical));
+      if (args.includes('windows')) return Buffer.from('  mTopFocusedDisplayId=0');
+      if (args.includes('screencap')) { screens++; return Buffer.from('test image'); }
+      throw new Error('Unexpected ADB operation');
+    };
+    const attempt = snapshot(`android16-${physical === pkg ? 'own' : 'other'}`, 'customer', { directory, run: android16, wait: async () => {} });
+    if (physical === pkg) { assert.equal((await attempt)[0].package, pkg); assert.equal(screens, 1); }
+    else { await assert.rejects(attempt, /BLOCKED: no fresh/); assert.equal(screens, 0, 'no screenshot of another app'); }
+  }
+  // A first launch can open Android's permission prompt over the app: the block names it.
+  const prompted = (...args) => {
+    if (args.includes('uiautomator')) return Buffer.from('success');
+    if (args.includes('rm')) return;
+    if (args.includes('cat')) return Buffer.from('<hierarchy><node package="com.google.android.permissioncontroller" text="Allow" /></hierarchy>');
+    if (args.includes('displays')) return Buffer.from(displays(null, 'com.google.android.permissioncontroller'));
+    throw new Error('Unexpected ADB operation');
+  };
+  await assert.rejects(snapshot('prompted', 'customer', { directory, run: prompted, wait: async () => {} }),
+    /foreground: com\.google\.android\.permissioncontroller \(answer the Android permission prompt on the phone\)/);
+  // Role identity on the account/dashboard screen (the Wind Control dashboard no longer prints the operator's name).
+  assert.equal(roleIdentityShown('admin', [copy.ar.dashboard, '3 ₪', copy.ar.approvalsTab]), true, 'Arabic admin dashboard with its admin-only tab');
+  assert.equal(roleIdentityShown('admin', [copy.en.dashboard, copy.en.approvalsTab]), true, 'English admin dashboard');
+  assert.equal(roleIdentityShown('admin', [copy.ar.dashboard, copy.en.approvalsTab]), false, 'one screen speaks one language');
+  assert.equal(roleIdentityShown('admin', [copy.ar.dashboard, 'عميل تجريبي']), false, 'a dashboard title without the admin-only tab is not admin');
+  assert.equal(roleIdentityShown('customer', ['حسابي', 'عميل تجريبي · 0599000101']), true);
+  assert.equal(roleIdentityShown('driver', ['عميل تجريبي']), false, 'another role\'s name is not this role');
   const ordinary = 'ps.wind.app.testordinary';
   const windowOf = name => () => Buffer.from(`mCurrentFocus=Window{abc u0 ${name}/.MainActivity}`);
   const ui = (text, extra = {}) => ({ package: ordinary, text, ...extra });

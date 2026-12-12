@@ -129,4 +129,8 @@ assert.match(mapHtml, /if \(!moved && !free\(\)\) \{/,
   assert.equal(cameraCalls[0][0], 'easeTo', 'route mode follows the driver when !moved');
 }
 
+// Physical C60 walk (12 Dec): the courier's own order screen told them to follow the courier on the map.
+assert.match(order, /\{live && order\.sharedRun && !mine && location && !location\.stale && <Row/,
+  'the shared-run note (no ETA, follow the courier) shows only to the people following the courier');
+
 console.log('Slice 2 Home + LiveTracking + DOT-R5 regressions passed');
