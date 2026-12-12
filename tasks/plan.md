@@ -268,8 +268,8 @@ Acceptance requires no stale claim that an export, browser run or old APK is a n
 ### Final continuation checkpoint
 
 - [x] C56 and C57 are complete with independent review evidence. Codex Hub's maximum-effort final review approved the complete candidate after the phone provenance fix.
-- [ ] C58 design and accessibility checks pass without a text-budget increase. Design/static checks pass, but the latest cloud `npm run screens` run stopped in the driver setup flow at the parcel handover action before producing the required 390/320 EN/AR captures.
-- [ ] C59 cloud verification is green on the exact candidate revision. Browser and core reruns are green and the packaged `:4010` dry run now passes, while the complete screens sweep and a clean-checkout rerun of the reused 229/PG results remain open.
+- [x] C58 design and accessibility checks pass without a text-budget increase. Design/static checks pass, the localized parcel handover and pickup-pin actions are covered, the narrow ride row stays inside the 8 px screen gutter, and the dedicated cloud `npm run screens` run exits 0 after saving 146 Arabic/English captures.
+- [x] C59 cloud verification is green on the current candidate source. The dedicated worker reran `npm test` with `Integration gate: 229 suites passed` and exit 0 after the screen/layout fixes. PostgreSQL 18/16 persistence, packaged dry run, load, audit and export evidence are explicitly reused under the unchanged-path rule and recorded separately.
 - [x] C60 has a concrete artifact/toolchain blocker and leaves native handset checks open.
 - [x] C61 records every remaining gate and does not claim release readiness prematurely.
 

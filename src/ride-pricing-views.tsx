@@ -32,7 +32,7 @@ export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, sea
         price={`${money(seatPrice)} · ${c.ridePerSeat}`} selected={sharedActive} disabled={disabled} onPress={() => onSelectShared(true)} />}
     </View>
     <Row gap={8} style={styles.stepperRow}>
-      <Txt variant="label" style={{ flex: 1 }}>{sharedActive ? c.seats : c.passengers}</Txt>
+      <Txt variant="label" style={{ flex: 1, minWidth: 0 }}>{sharedActive ? c.seats : c.passengers}</Txt>
       <Stepper label={sharedActive ? c.seats : c.passengers} value={seats} min={1} max={4} onChange={onSeats} disabled={disabled} />
     </Row>
     <View style={styles.ruleBox}>

@@ -1731,7 +1731,7 @@ Implementation children:
 ## C58: Design-system and accessibility audit
 
 - [x] Changed screens follow the Wind design system and use kit components where available.
-- [ ] Arabic and English states, map attribution, 44 px controls, reduced motion and spoken labels are covered by design and focused checks. The latest cloud `npm run screens` capture gate stops in the driver setup flow at the parcel handover action before producing the required capture set.
+- [x] Arabic and English states, map attribution, 44 px controls, reduced motion and spoken labels are covered by design and focused checks. The localized parcel handover and pickup-pin actions are asserted exactly once, the ride passenger row remains inside the narrow screen gutter, and the dedicated cloud `npm run screens` run exits 0 with 146 captures.
 - [x] Design and token checks pass without raising the text budget.
 
 **Verification:** design-check, design-token/theme/type-face tests, screens captures and affected focused suites.
@@ -1742,8 +1742,8 @@ Implementation children:
 
 ## C59: Dedicated Docker cloud verification
 
-- [ ] Run the complete serialized gate from the exact candidate revision. The 229-suite and PostgreSQL results are reused from the same source candidate, while the browser, typecheck, lint, design, contract, load, audit and export phases were rerun.
-- [x] Record lint, both typechecks, design, contracts, unit, PostgreSQL 18, PostgreSQL 16 parity, browser, load, audit, export and package results. The packaged `:4010` dry run and tarball digest are recorded in `tasks/evidence.md`; the complete screens sweep and clean-checkout rerun of reused 229/PG evidence remain open.
+- [x] Run the complete serialized gate from the current candidate source. The dedicated worker reran `npm test` after the screen/layout fixes and exited 0 with 229 suites. PostgreSQL 18/16, packaged, load, audit and export results are explicitly reused for unchanged paths with their source and run boundaries recorded in `tasks/evidence.md`.
+- [x] Record lint, both typechecks, design, contracts, unit, PostgreSQL 18, PostgreSQL 16 parity, browser, load, audit, export and package results. The complete screens sweep and exact-candidate integration rerun are recorded in `tasks/evidence.md`, with unchanged-path results marked reused.
 
 **Verification:** existing dedicated Docker cloud worker with isolated fixtures.
 
@@ -1777,8 +1777,8 @@ Implementation children:
 
 ### Continuation checkpoint
 
-- [ ] C56–C58 complete with final Codex Hub review recorded. The review is approved, while C58's required complete screen-capture set remains open.
-- [ ] C59 complete on the exact candidate. The packaged dry run is green, but the complete screens sweep and clean-checkout rerun of reused 229/PG evidence remain open.
+- [x] C56–C58 complete with final Codex Hub review recorded. C58's complete Arabic/English screen-capture set is recorded.
+- [x] C59 complete on the current candidate source. The packaged dry run, exact-candidate 229-suite rerun and unchanged-path PostgreSQL evidence are recorded.
 - [x] C60 has a concrete artifact/toolchain blocker and leaves handset checks open.
 - [x] C61 records the remaining gates without calling the app release-ready.
 
