@@ -14,6 +14,7 @@ process.env.WEB_ROOT = resolve('.expo/jobs-pages-web');
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
 process.env.WIND_ENABLED_SERVICES = 'parcel';
+process.env.WIND_DRIVER_PRESENCE = 'off'; // Pilot direct acceptance. Offline is covered by check-scenarios.
 if (!process.argv.includes('--no-build')) {
   const build = spawnSync(process.execPath, [resolve('node_modules/expo/bin/cli'), 'export', '-p', 'web', '--clear', '--output-dir', process.env.WEB_ROOT], {
     cwd: resolve('.'), encoding: 'utf8', env: { ...process.env, EXPO_PUBLIC_API_URL: base,
@@ -51,23 +52,29 @@ try {
   page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`${base}/driver`, { waitUntil: 'domcontentloaded' });
-  // Unassigned drivers cannot see parcel details; the two synthetic price bands are visible on job cards.
-  await page.getByText('₪ 17', { exact: true }).first().waitFor({ timeout: 30000 });
-  assert.equal(await page.getByText('₪ 34', { exact: true }).count(), 0);
+  // Count distinct orders, not repeated earnings in the selected summary and sticky footer.
+  const cards = page.locator('[data-testid^="captain-job-choice-"], [data-testid^="captain-job-decision-"]');
+  const band = amount => cards.filter({ has: page.getByText(new RegExp('^[\\u2066-\\u2069]*₪[\\s\\u2066-\\u2069]*' + amount + '[\\u2066-\\u2069]*$')) });
+  async function checkPage(amount) {
+    await band(amount).first().waitFor({ timeout: 30000 });
+    const ids = await band(amount).evaluateAll(rows => rows.map(row => row.dataset.testid));
+    assert.equal(ids.filter(id => id.startsWith('captain-job-decision-')).length, 1);
+    assert.equal(ids.length, 20);
+    assert.equal(new Set(ids.map(id => id.split('-').at(-1))).size, 20);
+    assert.equal(await cards.count(), 20, 'no other price band leaks onto this page');
+  }
+  await checkPage(17);
   await page.getByRole('button', { name: 'Show next jobs', exact: true }).click();
-  await page.getByText('₪ 34', { exact: true }).first().waitFor({ timeout: 15000 });
-  assert.equal(await page.getByText('₪ 34', { exact: true }).count(), 20);
-  assert.equal(await page.getByText('₪ 17', { exact: true }).count(), 0);
+  await checkPage(34);
   await page.getByRole('button', { name: 'Show next jobs', exact: true }).click();
-  await page.getByText('₪ 51', { exact: true }).first().waitFor({ timeout: 15000 });
-  assert.equal(await page.getByText('₪ 51', { exact: true }).count(), 20);
+  await checkPage(51);
   assert.equal(await page.getByRole('button', { name: 'Show next jobs', exact: true }).count(), 1);
   await page.getByRole('button', { name: 'Previous jobs', exact: true }).click();
-  await page.getByText('₪ 34', { exact: true }).first().waitFor({ timeout: 15000 });
+  await checkPage(34);
   await page.getByRole('button', { name: 'Previous jobs', exact: true }).click();
-  await page.getByText('₪ 17', { exact: true }).first().waitFor({ timeout: 15000 });
+  await checkPage(17);
   await page.getByRole('button', { name: 'Show next jobs', exact: true }).click();
-  await page.getByText('₪ 34', { exact: true }).first().waitFor({ timeout: 15000 });
+  await checkPage(34);
   // An old or rolled-back API ignores `page=1` and returns the old array shape.
   const isJobs = url => url.pathname === '/api/jobs';
   await page.route(isJobs, async route => {
@@ -76,12 +83,12 @@ try {
   });
   await page.getByRole('button', { name: 'Show next jobs', exact: true }).click();
   await page.getByText(copy.en.jobsPagingUnavailable, { exact: true }).waitFor({ timeout: 15000 });
-  assert.equal(await page.getByText('₪ 17', { exact: true }).count(), 0, 'rollback must not relabel page one as a later page');
+  assert.equal(await band(17).count(), 0, 'rollback must not relabel page one as a later page');
   await page.unroute(isJobs);
   await page.getByRole('button', { name: 'Previous jobs', exact: true }).click();
-  await page.getByText('₪ 34', { exact: true }).first().waitFor({ timeout: 15000 });
+  await checkPage(34);
   await page.getByRole('button', { name: 'Previous jobs', exact: true }).click();
-  await page.getByText('₪ 17', { exact: true }).first().waitFor({ timeout: 15000 });
+  await checkPage(17);
   await page.route(isJobs, async route => {
     const legacy = await route.fetch({ url: `${base}/api/jobs` });
     await route.fulfill({ response: legacy });

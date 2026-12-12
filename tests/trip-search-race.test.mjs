@@ -41,7 +41,7 @@ function collect(node, out = []) {
   return out;
 }
 
-function createTripSearchHarness({ apiImpl, AbortControllerCtor }) {
+function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en' }) {
   const states = [];
   const refs = [];
   const effectDeps = [];
@@ -117,7 +117,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor }) {
       maxScale: 2,
       Press: 'Press',
       Txt: 'Txt',
-      useCopy: () => ({ c: copy.en, language: 'en', row: 'row', rtl: false, align: 'left', openLink() {} }),
+      useCopy: () => ({ c: copy[language], language, row: language === 'ar' ? 'row-reverse' : 'row', rtl: language === 'ar', align: language === 'ar' ? 'right' : 'left', openLink() {} }),
     },
     './theme-context': { useTheme: () => ({ palette: {} }), themedStyles: fn => () => fn({}) },
     './theme': { face: { medium: 'ReadexPro_500Medium' } },
@@ -403,6 +403,93 @@ const deferred = () => {
   tree = harness.render(makeSavedProps());
   const postPickRows = collect(tree).filter(n => n.type === 'Row' || n.type?.name === 'Row').map(n => n.props?.title);
   assert.equal(postPickRows.includes('Home Stale Hit'), false, 'late pre-cleanup resolution after pick() is dropped by suggestSeq');
+}
+
+// GEO-03: a pasted point is private input to a map preview, not text for remote autocomplete or public suggestions.
+// A short link uses only the resolver. If cancellation fails and A -> B -> A, a stale A must not select the pin.
+for (const language of ['ar', 'en']) {
+  const requests = [], previews = [];
+  const harness = createTripSearchHarness({
+    language,
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: path => {
+      const d = deferred();
+      requests.push({ path, ...d });
+      return d.promise;
+    },
+  });
+  const props = {
+    service: 'parcel', field: 'pickup', pickupText: '', dropoffText: '',
+    places: { saved: [], recent: [] }, near: { latitude: 31.9038, longitude: 35.2034 },
+    onMap: (field, point) => previews.push([field, point.latitude, point.longitude]),
+    onPick: () => assert.fail('a pasted location must not skip map confirmation'),
+    onSuggest: () => assert.fail('no public place proposal for a private point'),
+  };
+  const c = copy[language];
+  const target = '32.3116,35.0279';
+  const drop = '31.9038,35.2034';
+  const rows = tree => collect(tree).filter(n => n.type?.name === 'Row');
+  const enter = text => {
+    const current = harness.render(props);
+    const fields = collect(current).filter(n => n.type === 'TextInput');
+    assert.equal(fields.length, 2);
+    for (const field of fields) {
+      const style = Object.assign({}, ...field.props.style);
+      assert.equal(style.minWidth, 0, 'a long paste must stay within the route field on narrow screens');
+      assert.equal(style.flex, 1);
+    }
+    const [input] = fields;
+    assert.ok(input.props.maxLength >= text.length, 'input must not clip a pasted location');
+    input.props.onChangeText(text);
+    const tree = harness.render(props);
+    harness.flushTimers();
+    return tree;
+  };
+  for (const text of ['٣٢٫٣١١٦، ٣٥٫٠٢٧٩', sharedLocation.encodePlusCode({ latitude: 32.3116, longitude: 35.0279 }),
+    'https://www.google.com/maps/dir/?api=1&origin=' + drop + '&travelmode=driving&destination=' + target,
+    '\u2067https://maps.apple.com/place?coordinate=' + target + '\u2069',
+    'https://www.openstreetmap.org/?mlat=32.3116&mlon=35.0279',
+  ]) {
+    const tree = enter(text);
+    assert.equal(requests.length, 0, 'a direct point never reaches an API');
+    assert.equal(collect(tree).some(n => n.type === 'ActivityIndicator'), false, 'no stale search spinner');
+    const list = rows(tree);
+    assert.equal(list.length, 1, 'one explicit preview; no public suggestion or search result');
+    assert.equal(list[0].props.title, c.sharedLocationUse);
+    list[0].props.onPress();
+    const p = sharedLocation.parseSharedLocation(text).point;
+    assert.deepEqual(previews.at(-1), ['pickup', p.latitude, p.longitude]);
+  }
+  for (const text of ['32.3116,3', 'https://www.openstreetmap.org/?mlat=32.3116', 'https://maps.app.goo.gl/A',
+    'https://maps.apple.com/place?coordinate=32.7940,34.9896', 'https://example.org/private?pin=' + target,
+    'My location: https://maps.apple.com/place?coordinate=' + target, '31.90, 35.20 (Home)', 'geo:31.90,35.20',
+    'موقعي: ٣١٫٩٠، ٣٥٫٢٠ (البيت)', 'موقعي: maps.app.goo.gl/TestAA', 'موقعي: ' + sharedLocation.encodePlusCode({ latitude: 32.3116, longitude: 35.0279 }),
+    'My pin: Q8+7F Hebron', 'موقعي: Q8+7F الخليل', 'Place: 7FG49Q00+',
+    'T'.repeat(98) + ' https://maps.apple.com/place?coordinate=' + target,
+    'https://maps.app.goo.gl/' + 'A'.repeat(301), ('https://maps.apple.com/place?coordinate=' + target + '&name=').padEnd(2049, 'a')]) {
+    const tree = enter(text);
+    assert.equal(rows(tree).length, 0, 'incomplete and invalid input cannot preview or suggest a pin');
+    assert.equal(collect(tree).some(n => n.props?.onPress?.name === 'searchWider'), false);
+    assert.equal(requests.length, 0, 'incomplete or rejected locations do not fall through to search');
+  }
+  const a = 'https://maps.app.goo.gl/TestAA';
+  enter(a);
+  enter('https://maps.app.goo.gl/TestBB');
+  enter(a);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every(r => r.path.startsWith('/places/resolve-link?url=') && !r.path.includes('near=')));
+  requests[2].resolve({ latitude: 32.3116, longitude: 35.0279 });
+  await Promise.resolve();
+  requests[0].resolve({ latitude: 31.9038, longitude: 35.2034 });
+  await Promise.resolve();
+  rows(harness.render(props))[0].props.onPress();
+  assert.deepEqual(previews.at(-1), ['pickup', 32.3116, 35.0279], 'late first result cannot replace the new preview');
+  assert.equal(sharedLocation.placeInputValue('a'.repeat(150)).length, 100);
+  assert.equal(sharedLocation.sharedSearchInput('Dr.Ahmed/clinic'), null, 'ordinary place punctuation is searchable');
+  enter('Bidya');
+  assert.equal(requests.length, 4);
+  assert.match(requests[3].path, /^\/places\/suggest\?q=Bidya&/);
+  harness.unmount();
 }
 
 console.log('trip-search-race: deterministic client regression fixture passed (not a device test)');

@@ -65,6 +65,47 @@ for (const enter of ['openPin', 'town']) {
   assert.deepEqual(steps, ['pin'], `${enter}: the late GPS reply cannot dismiss the pin screen`);
 }
 
+// A cached personal point is a short-lived preview, not a lasting place choice.
+{
+  const cached = { point: { latitude: 32.3116, longitude: 35.0279 }, accuracy: 13, capturedAt: 1_000, city: 'tulkarm' };
+  const live = { ...cached, capturedAt: 120_000, accuracy: 8 };
+  const startup = source.slice(source.indexOf('    const known = rememberedHere(accountId);'), source.indexOf('    return () => request.abort();', source.indexOf('    const known = rememberedHere(accountId);')));
+  assert.ok(startup.includes('firstFix.current(fix)'));
+  for (const picked of [false, true]) {
+    const dots = [], stops = [];
+    const scope = {
+      accountId: 1, rememberedHere: () => cached, rememberHere() {}, pickupTouched: { current: picked },
+      request: new AbortController(), setHere: hint => dots.push(hint), firstFix: { current: fix => stops.push(fix) },
+      pickupLocation: async () => live,
+    };
+    runInNewContext(startup, scope);
+    assert.equal(stops.length, 0, 'the 119-second-old cached hint must never auto-select a pickup');
+    assert.equal(dots[0]?.capturedAt, picked ? undefined : cached.capturedAt);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(stops, picked ? [] : [live], 'only a live fix and untouched pickup may change the route');
+    assert.equal(dots.at(-1).capturedAt, live.capturedAt);
+  }
+}
+
+// A deferred search must not retain a temporary GPS coordinate in its closure when timers resume.
+{
+  const near = source.match(/<TripSearch [^\n]+near=\{([^}]+)\}/)?.[1];
+  assert.ok(near);
+  const point = { latitude: 32.3116, longitude: 35.0279 };
+  const scope = { here: point, pickupChosen: false, located: false, previewFrom: point };
+  const value = () => runInNewContext(near, scope);
+  assert.equal(value(), null, 'a typed search cannot capture a temporary hint');
+  scope.pickupChosen = scope.located = true;
+  assert.equal(value(), null, 'an automatic GPS draft is not a proximity override');
+  scope.located = false;
+  assert.equal(value(), point, 'an explicitly selected pickup still provides proximity');
+  const suggestion = source.slice(source.indexOf('        const selected = target ==='), source.indexOf("        router.push({ pathname: '/place-suggest'"));
+  const selected = (pickupPoint, gpsPoint) => runInNewContext(suggestion + '\npoint', { target: 'pickup', pickupPoint, gpsPoint, here: point });
+  assert.equal(selected(null, null), null);
+  assert.equal(selected(point, point), null);
+  assert.equal(selected(point, null), point);
+}
+
 // On the phone, a place picked with the keyboard up left it open over the map pin, hiding the confirm button.
 // Dismiss has to run before the step changes: once the search field is unmounted there is nothing left to blur.
 const search = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');

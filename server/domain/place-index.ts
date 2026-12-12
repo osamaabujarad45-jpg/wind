@@ -192,6 +192,28 @@ const REVIEWED_PLACE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'osm:n2269185342': ['Bidya', 'Biddya'], // بديا / Bidya (town, Salfit)
   'osm:n257449054': ['مردا'],             // مردة / Marda (town, Salfit)
   'osm:n332789626': ['بروقين'],           // إبروقين / Bruqin (town, Salfit)
+  // Local spellings, matched by Arabic identity and district. See reports/map-search-2026-12-12.md.
+  'osm:n332786533': ['Zabda', 'Zabdah'], // زبدة
+  'osm:w265587474': ['Tiinnik', 'تيعنك'], // تعنك
+  'osm:n431784599': ['At Tarm', 'At Tarem'], // الطرم
+  'osm:n332784993': ['Birqin'], // برقين
+  'osm:n332785860': ['Misliya', 'Misliyah'], // مسلية
+  'osm:n431787354': ['Anza', 'Anzah'], // عنزة
+  'osm:n8257548825': ['Zahr al Abd'], // ظهر العبد
+  'osm:n332962120': ['Dhannaba', 'Dhannabah'], // ذنابة
+  'osm:n334218985': ['Yasid', 'Yaseed'], // ياصيد
+  'osm:n432112066': ['Nisf Jubeil', 'Nisf Jubayl'], // نصف جبيل
+  'osm:n431940001': ['Asira al Qibliya', 'Asirah al Qibliyah'], // عصيرة القبلية
+  'osm:n3514582257': ['An Nabi Ilyas', 'An Nabi Elyas'], // النبي الياس
+  'osm:n257449554': ['Haris'], // حارس
+  'osm:n432356295': ['Kifl Haris', 'كفل حارس'], // كفل حارث
+  'osm:w612000771': ['Shabtin'], // شبتين
+  'osm:w331073797': ['Dura al Qar'], // دورا القرع
+  'osm:n333120139': ['Ibwayn', 'Ibwein'], // عبوين
+  'osm:n8239864763': ['An Nabi Samuil', 'An Nabi Samuel'], // النبي صموئيل
+  'osm:n4234615273': ['Umm Salmuna', 'Umm Salamuna'], // ام سلمونة
+  'osm:n4240592837': ['Al Masara', 'Al Masarah'], // المعصرة
+  'osm:n5832910787': ['Beit ar Rush at Tahta', 'Bayt ar Rush at Tahta'], // بيت الروش التحتا
 };
 
 const pushUnique = (arr: string[], val: string) => { if (val && !arr.includes(val)) arr.push(val); };

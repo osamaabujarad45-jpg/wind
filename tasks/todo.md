@@ -1701,6 +1701,87 @@ Implementation children:
 
 ---
 
+# Continuation — union candidate and release closure
+
+## C56: Adopt the verified union candidate
+
+- [x] Cherry-pick `16fa1d3b7d4b2334b4088c0aa7d9519c399a1c41` and `978b4d3685cc5497fc13a80ebedefb2d79284648` onto the active feature branch. The active descendants are `7c0cde7f` and `08d719e9`.
+- [x] Preserve untracked `REA-HANDOFF.md` and exclude owner/private files from the application diff.
+- [x] Verify the candidate revision, source manifest and `git diff --check`.
+
+**Verification:** focused route, recipient, map, location, place-search and phone-evidence suites, then the cloud gate.
+
+**Dependencies:** Current branch at `30761516b8216b72353d0780e490ed05b43ca7c8`.
+
+**Estimated scope:** M.
+
+## C57: Reconcile review findings
+
+- [x] Sender retry ceiling and support pending state are correct on SQLite and PostgreSQL.
+- [x] Public and private ETA reject replaced, future and expired fixes at the displayed-fix boundary.
+- [x] Browser and phone harnesses reject stale or weak evidence and preserve real user-visible assertions.
+- [x] Reproduced regressions have focused tests and independent review approval. Ember/SubQ, Kimi/SubQ and Codex Hub's maximum-effort final review approved the application candidate.
+
+**Verification:** targeted HTTP, unit, persistence and serialized browser suites.
+
+**Dependencies:** C56.
+
+**Estimated scope:** M.
+
+## C58: Design-system and accessibility audit
+
+- [x] Changed screens follow the Wind design system and use kit components where available.
+- [ ] Arabic and English states, map attribution, 44 px controls, reduced motion and spoken labels are covered by design and focused checks. The latest cloud `npm run screens` capture gate stops in the driver setup flow at the parcel handover action before producing the required capture set.
+- [x] Design and token checks pass without raising the text budget.
+
+**Verification:** design-check, design-token/theme/type-face tests, screens captures and affected focused suites.
+
+**Dependencies:** C56 and C57.
+
+**Estimated scope:** M.
+
+## C59: Dedicated Docker cloud verification
+
+- [ ] Run the complete serialized gate from the exact candidate revision. The 229-suite and PostgreSQL results are reused from the same source candidate, while the browser, typecheck, lint, design, contract, load, audit and export phases were rerun.
+- [x] Record lint, both typechecks, design, contracts, unit, PostgreSQL 18, PostgreSQL 16 parity, browser, load, audit, export and package results. The packaged `:4010` dry run and tarball digest are recorded in `tasks/evidence.md`; the complete screens sweep and clean-checkout rerun of reused 229/PG evidence remain open.
+
+**Verification:** existing dedicated Docker cloud worker with isolated fixtures.
+
+**Dependencies:** C57 and C58.
+
+**Estimated scope:** M.
+
+## C60: Physical Android matrix
+
+- [ ] Verify an exact candidate APK's source, role, package, version, signer and digest before install. Provenance code now records and checks all fields, but the gate is **blocked** because no exact candidate APK or authorized Android build route is available.
+- [ ] Exercise supported D01–D15 flows on the connected physical device and record screenshots. **Blocked by the artifact gate; no stale package was launched or replaced.**
+- [x] Record the concrete blocker and leave handset checks open. The physical Samsung handset was discovered and inspected safely with no install, reset, uninstall or production mutation.
+
+**Verification:** device tools and isolated loopback backend only. No emulator, uninstall, reset, production replacement or SDK license acceptance.
+
+**Dependencies:** C59 and an authorized exact artifact.
+
+**Estimated scope:** M.
+
+## C61: Evidence and operational handoff
+
+- [x] Update `tasks/evidence.md` with candidate, reviewers, cloud run, design and device evidence.
+- [ ] Reconcile deployment, backup, rollback, protected integration and live-target checks without production mutation. **Open owner gate:** no deployment or production operation was performed.
+- [x] Keep every unverified gate explicit.
+
+**Verification:** `git diff --check`, evidence pointer checks and runbook review.
+
+**Dependencies:** C59 and C60.
+
+**Estimated scope:** S.
+
+### Continuation checkpoint
+
+- [ ] C56–C58 complete with final Codex Hub review recorded. The review is approved, while C58's required complete screen-capture set remains open.
+- [ ] C59 complete on the exact candidate. The packaged dry run is green, but the complete screens sweep and clean-checkout rerun of reused 229/PG evidence remain open.
+- [x] C60 has a concrete artifact/toolchain blocker and leaves handset checks open.
+- [x] C61 records the remaining gates without calling the app release-ready.
+
 # Preserved historical checklist
 
 Original check states below are historical; use current task evidence before repeating work.

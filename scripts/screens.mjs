@@ -490,7 +490,9 @@ for (const language of ['ar', 'en']) {
     if (screen.tap) {
       // The inbox button announces the seeded name, waiting state and preview together.
       await page.getByRole('button', { name: new RegExp(`^${screen.tap}(?:\\.|$)`) }).click();
-      await page.getByRole('heading').filter({ hasText: screen.tap }).waitFor();
+      // The responsive support conversation uses a named text header rather than a heading role.
+      // The reply field is scoped to the loaded thread and cannot be satisfied by the inbox row.
+      await page.getByRole('textbox', { name: copy[language].supportReply, exact: true }).waitFor();
     }
     // A collapsed map sheet keeps its body off screen and inert (since 209c4ca4), so open it before using a control in it.
     if (screen.expand) { await page.getByRole('button', { name: copy[language].sheetExpand, exact: true }).first().click(); await page.waitForTimeout(700); }
@@ -565,7 +567,9 @@ for (const language of ['ar', 'en']) {
         sends.push(route.request().postData());
         return sends.length === 1 ? route.abort() : route.continue();
       });
-      await page.getByRole('button', { name: words.shopPlace, exact: true }).click();
+      // The kit button includes the server-calculated price in its accessible name.
+      // Match the stable action label while keeping the amount assertion in the shop flow.
+      await page.getByRole('button', { name: new RegExp(`^${words.shopPlace}(?:\\s| ·|$)`) }).click();
       await page.getByText(words.bookingPending, { exact: true }).waitFor();
       const persisted = await page.evaluate(() => Object.entries(localStorage));
       assert.ok(persisted.some(([key]) => key.startsWith('wind.recovery.v1.') && key.endsWith('.shop-checkout')));
@@ -1250,7 +1254,7 @@ if (!only || only.includes('personal-home-narrow')) {
     await page.route(url => url.pathname === '/api/orders', route => route.request().method() === 'POST'
       ? route.fulfill({ status: 409, json: { error: 'price_changed' } }) : route.fallback());
     const sent = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders');
-    await page.getByRole('button', { name: t.shopPlace, exact: true }).click();
+    await page.getByRole('button', { name: new RegExp(`^${t.shopPlace}(?:\\s| ·|$)`) }).click();
     const body = (await sent).postDataJSON();
     assert.equal(body.dropoffCity, 'tulkarm');
     assert.deepEqual(body.dropoffPoint, pin, 'checkout carries the exact Home pin');

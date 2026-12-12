@@ -12,6 +12,12 @@ function harness(opts = {}) {
   const orders = 'orders' in opts ? opts.orders : [];
   const modules = new Map(), effects = [], pushes = [], saved = new Map(Object.entries(initial));
   let state = [], cursor = 0, continued = 0, writes = 0;
+  const cleanups = [];
+  const clock = opts.clock ?? { now: Date.now(), timers: new Map(), subscribers: new Set() };
+  const appState = { addEventListener(_, fn) {
+    clock.subscribers.add(fn);
+    return { remove: () => clock.subscribers.delete(fn) };
+  } };
   const languages = [];
   let writeGate, readGate;
   const element = (type, props) => ({ type, props });
@@ -26,15 +32,17 @@ function harness(opts = {}) {
       useRef(current) { const i = cursor++; return state[i] ??= { current }; },
       useEffect(run, deps) {
         const i = cursor++;
-        if (!deps || !state[i] || deps.some((d, k) => !Object.is(d, state[i][k]))) effects.push(run);
+        if (!deps || !state[i] || deps.some((d, k) => !Object.is(d, state[i][k]))) effects.push(() => {
+          cleanups[i]?.(); cleanups[i] = run();
+        });
         state[i] = deps;
       },
       useCallback: f => f,
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', Image: 'Image' }, StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: {} },
+    'react-native': { AppState: appState, ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', Image: 'Image' }, StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: {} },
       PanResponder: { create: config => ({ panHandlers: {}, config }) }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
-    'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: () => {} },
+    'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: run => opts.focus?.push(run) },
     'react-native-safe-area-context': passthrough,
     '@expo/vector-icons': passthrough,
     'src/ui.tsx': { ...Object.fromEntries(['Appear', 'BoundedFooter', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name])),
@@ -42,8 +50,11 @@ function harness(opts = {}) {
       useCopy: () => ({ c: load('src/copy.ts').copy.en, row: 'row', language: 'en', rtl: false }) },
     'src/theme-context.tsx': { useTheme: () => ({ palette: {} }), themedStyles: make => () => make({}, {}) },
     'src/parts.tsx': { OrderRow: 'OrderRow', ServiceIcon: 'ServiceIcon', useOrders: () => ({ data: orders }), tripTitle: () => 'Route' },
-    'src/api.ts': { useApi: path => path === '/orders' ? { data: orders, error, reload } : path?.startsWith('/me/places') ? { data: places, reload: () => {} } : { data: undefined } },
-    'src/session.tsx': { useSession: () => ({ me: { user: { id: userId, name: 'Layla Haddad' }, settings: {}, capabilities: { enabledServices: enabled }, ...(profiles && { accountProfile: 'personal' }) }, language: 'en', finishOnboarding: () => { continued++; },
+    'src/api.ts': { useApi: (path, pollMs, gate) => {
+      if (gate?.canLoad) opts.polls?.push({ path, pollMs, gate });
+      return path === '/orders' ? { data: orders, error, reload } : path?.startsWith('/me/places') ? { data: places, reload: () => {} } : { data: undefined };
+    } },
+    'src/session.tsx': { useSession: () => ({ me: { user: { id: opts.userId ?? userId, name: 'Layla Haddad' }, settings: {}, capabilities: { enabledServices: enabled }, ...(profiles && { accountProfile: 'personal' }) }, language: 'en', finishOnboarding: () => { continued++; },
       setLanguage: language => languages.push(language) }) },
     'src/install-link.tsx': { InstallLink: 'InstallLink' },
     'src/storage.ts': { storage: {
@@ -54,7 +65,7 @@ function harness(opts = {}) {
     'src/map-sheet.tsx': { MapSheet: 'MapSheet', useSideSheet: () => false },
     'src/profile-switch.tsx': { openProfiles: () => pushes.push('/profiles'), useProfileUpdates: () => updates,
       profilesLabel: (c, n) => n ? `${c.profiles}, ${n} waiting` : c.profiles },
-    'src/pickup-location.ts': { pickupLocation: async () => { throw Error('permission'); }, rememberedHere: async () => null },
+    'src/pickup-location.ts': opts.pickup ?? { pickupLocation: async () => { throw Error('permission'); }, rememberedHere: () => null },
     'src/motion.tsx': { default: { View: 'Animated' }, useReducedMotion: () => true },
     // The kit drawn one level deep with the semantics wind-kit.tsx gives it (checked against the source at the end of this file).
     'src/wind-kit.tsx': kit({
@@ -85,7 +96,11 @@ function harness(opts = {}) {
       }
       return passthrough;
     };
-    runInNewContext(outputText, { module: mod, exports: mod.exports, require, AbortController });
+    const runtime = path === 'src/customer-location.ts' ? {
+      Date: { now: () => clock.now },
+      setTimeout: (fn, ms) => { clock.timers.set(fn, ms); return fn; }, clearTimeout: fn => clock.timers.delete(fn),
+    } : {};
+    runInNewContext(outputText, { module: mod, exports: mod.exports, require, AbortController, ...runtime });
     modules.set(path, mod.exports);
     return mod.exports;
   }
@@ -93,13 +108,13 @@ function harness(opts = {}) {
     // `deep` also renders the welcome tour the route returns, so its controls can be selected.
     async render(route, { deep = false } = {}) {
       const component = load(`src/app/${route}.tsx`).default;
-      const draw = () => { const tree = component(); return deep && typeof tree?.type === 'function' ? tree.type(tree.props) : tree; };
+      const draw = () => { if (opts.focus) opts.focus.length = 0; const tree = component(); return deep && typeof tree?.type === 'function' ? tree.type(tree.props) : tree; };
       cursor = 0; draw();
       for (const effect of effects.splice(0)) effect();
       await new Promise(resolve => setImmediate(resolve));
       cursor = 0; return draw();
     },
-    remount() { state = []; effects.length = 0; },
+    remount() { cleanups.splice(0).forEach(fn => fn?.()); state = []; effects.length = 0; },
     holdWrites() { let release; writeGate = new Promise(resolve => { release = resolve; }); return release; },
     holdReads() { let release; readGate = new Promise(resolve => { release = resolve; }); return release; },
     stored: saved, get writes() { return writes; },
@@ -119,12 +134,84 @@ function nodes(tree) {
   return [tree, ...nodes(tree.props.header), ...nodes(tree.props.children), ...nodes(tree.props.footer)];
 }
 const home = '(customer)/index';
+
 const ordersTab = '(customer)/orders';
 const choices = tree => nodes(tree).filter(n => n.type === 'Choices' || n.type === 'FilterChips').map(n => n.props);
 const radios = tree => nodes(tree).filter(n => n.props.accessibilityRole === 'radio').map(n => n.props);
 const selected = tree => radios(tree).find(p => p.accessibilityState.checked)?.accessibilityLabel;
 const labels = tree => nodes(tree).map(n => n.props.accessibilityLabel);
 const visibleOrderIds = tree => nodes(tree).filter(n => n.type === 'OrderRow').map(n => n.props.order.id);
+
+test('Continuously focused Home expires a 119s hint before any further nearby poll, including a suspended clock', async () => {
+  for (const mode of ['timer', 'resume', 'rollback']) {
+    const clock = { now: 1_000_000, timers: new Map(), subscribers: new Set() };
+    const sample = { point: { latitude: 32.3116, longitude: 35.0279 }, city: 'tulkarm', accuracy: 14, capturedAt: clock.now - 119_000 };
+    const focus = [], polls = [];
+    const h = harness({ clock, focus, polls, pickup: {
+      rememberedHere: () => sample,
+      pickupLocation: async () => { throw Error('unavailable'); },
+    } });
+    const dot = tree => nodes(tree).find(n => n.props.mode === 'browse' && 'user' in n.props).props.user;
+    await h.render(home);
+    const cleanup = focus.map(run => run());
+    assert.equal(dot(await h.render(home)).accuracy, 14);
+    const poll = polls.find(p => p.path?.startsWith('/drivers/nearby?'));
+    assert.equal(poll.pollMs, 15_000);
+    assert.equal(poll.gate.canLoad(), true);
+    assert.deepEqual([...clock.timers.values()], [1_000]);
+    clock.now = mode === 'rollback' ? sample.capturedAt - 1 : clock.now + (mode === 'timer' ? 1000 : 5000);
+    // A poll or foreground callback may run before React handles the timer.
+    assert.equal(poll.gate.canLoad(), false);
+    if (mode === 'timer') [...clock.timers.keys()][0]();
+    else for (const check of clock.subscribers) check('active');
+    polls.length = 0;
+    assert.equal(dot(await h.render(home)), null);
+    assert.ok(polls.length && polls.every(p => p.path === null));
+    assert.equal(clock.subscribers.size, 0);
+    assert.equal(clock.timers.size, 0);
+    cleanup.forEach(leave => leave?.());
+  }
+});
+
+test('Home clears another account’s point and ignores both automatic and manual callbacks after blur', async () => {
+  const requests = [], writes = [], focus = [];
+  const point = { latitude: 32.3116, longitude: 35.0279 };
+  const fix = { point, accuracy: 14, city: 'tulkarm', capturedAt: Date.now() };
+  const options = { userId: 7, focus, pickup: {
+    rememberedHere: id => id === 7 ? fix : null,
+    rememberHere: (id, sample) => writes.push([id, sample]),
+    pickupLocation: (signal, prompt = true) => new Promise(resolve => requests.push({ signal, prompt, resolve })),
+  } };
+  const h = harness(options);
+  const enter = async () => {
+    await h.render(home);
+    const cleanup = focus.map(run => run());
+    const tree = await h.render(home);
+    return { tree, blur: () => cleanup.forEach(leave => leave?.()) };
+  };
+  const dot = tree => nodes(tree).find(n => n.props.mode === 'browse' && 'user' in n.props).props.user;
+  const first = await enter();
+  assert.equal(dot(first.tree).accuracy, 14);
+  assert.deepEqual(requests.map(r => r.prompt), [false]);
+  nodes(first.tree).find(n => n.props.icon === 'locate').props.onPress();
+  assert.deepEqual(requests.map(r => r.prompt), [false, true]);
+  assert.ok(requests[0].signal.aborted);
+  first.blur();
+  assert.ok(requests[1].signal.aborted);
+  options.userId = 8;
+  const second = await enter();
+  assert.equal(dot(second.tree), null);
+  requests[0].resolve(fix);
+  requests[1].resolve(fix);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(dot(await h.render(home)), null);
+  assert.deepEqual(writes, []);
+  requests[2].resolve(fix);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(dot(await h.render(home)).accuracy, 14);
+  assert.deepEqual(writes, [[8, fix]]);
+  second.blur();
+});
 
 test('Personal home remembers the chosen service across mounts and opens its booking flow', async () => {
   const h = harness();

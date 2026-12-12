@@ -29,7 +29,7 @@ import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
-import { registerOrderRecipientRoutes } from './domain/order-recipient.ts';
+import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -389,6 +389,10 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     ? await returnCustody(persistence, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && Date.now() - r.loc_at <= 120_000;
+  // SHIP-08: expose no event history to the sender; they need only this hold's decision.
+  const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
+    && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
+    ? await deliveryPolicy(r.id) : undefined;
   const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || Date.now() - r.updated_at <= DAY);
   const dispatchInfo = await dispatch.summary(r.id, viewer.role === 'driver' ? viewer.id : undefined);
   const rideInfo = await rideLifecycle.summary(r.id, viewer, r);
@@ -422,7 +426,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     sharing: personal && !!r.share_token_hash, scheduledFor: r.scheduled_for ?? null, discount: r.discount ?? 0,
     returnCode: personal && r.status === 'returning' && r.service !== 'shop' && !driverTrackingEnded ? r.return_code ?? null : null,
     returnRequestedAt: owner || assigned || viewer.role === 'admin' ? r.return_requested_at ?? null : null,
-    resendRequestedAt: owner || assigned || viewer.role === 'admin' ? r.resend_requested_at ?? null : null,
+    resendRequestedAt: (owner || assigned) && (r.status !== 'on_hold' || exceptionReasons.includes(r.exception_reason))
+      && (!delivery || r.resend_requested_at >= delivery.since) ? r.resend_requested_at ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
     exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
@@ -432,8 +437,10 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     ...(assigned && activeStatuses.includes(r.status) && r.safety_latest != null && !(r.safety_open > 0)
       && { proofVersion: Number(r.safety_latest) }),
     // SHIP-08: a parcel or freight delivery failure may be reattempted twice; a support hold is not a delivery attempt.
-    ...(viewer.role === 'admin' && r.status === 'on_hold' && (r.service === 'parcel' || r.service === 'freight') && exceptionReasons.includes(r.exception_reason)
-      && { reattemptAllowed: (await orderDeliveryAttempts(r.id)) < 3 }),
+    ...(viewer.role === 'admin' && delivery && { reattemptAllowed: delivery.allowed }),
+    ...(personal && r.service === 'parcel' && delivery && {
+      resendHold: { attempt: delivery.attempt, allowed: delivery.allowed },
+    }),
     // Support took the goods from this assignment's captain mid-return (CUSTODY_TAKEN): the captain's return code no longer closes
     // the order, and only office intake by support remains (Sol recheck of PR #101, HIGH 1).
     ...(custody && (viewer.role === 'admin' || assigned) && { supportHasGoods: custody.supportHasGoods }),
@@ -861,8 +868,11 @@ function auditDetail(event: Row): Row {
   try { return (JSON.parse(String(event.detail)) ?? {}) as Row; } catch { return {}; }
 }
 // SHIP-08: the reattempt limit is the order's, whichever captain failed; pay (below) counts the holding captain's attempts.
-const orderDeliveryAttempts = async (orderId: number) =>
-  Number((await one("SELECT COUNT(*) AS n FROM security_events WHERE order_id = ? AND action = 'DELIVERY_EXCEPTION'", orderId))?.n);
+async function deliveryPolicy(orderId: number) {
+  const event = await one("SELECT COUNT(*) AS n, MAX(created_at) AS since FROM security_events WHERE order_id = ? AND action = 'DELIVERY_EXCEPTION'", orderId);
+  const attempt = Number(event?.n);
+  return { attempt, allowed: attempt < DELIVERY_ATTEMPT_LIMIT, since: Number(event?.since ?? 0) };
+}
 async function shippingDeliveryAttempts(order: Row) {
   const events = await all("SELECT detail, created_at FROM security_events WHERE order_id = ? AND actor_id = ? AND action = 'DELIVERY_EXCEPTION'", order.id, order.driver_id);
   return events.filter(event => {
@@ -3925,7 +3935,12 @@ registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrd
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
   db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, wakeOrderLive, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
-registerOrderRecipientRoutes(route, { fail, text, normalizePhone, wakeOrderLive, getOrder, run });
+registerOrderRecipientRoutes(route, {
+  fail, text, normalizePhone, wakeOrderLive, getOrder, run, deliveryPolicy,
+  // PG and profile-mode SQLite already own the order write. Plain SQLite's atomic()
+  // is a request scope only; take BEGIN IMMEDIATE before the first authority read.
+  serializeResend: work => persistence.inTransaction ? work() : persistence.transaction(work, { commandId: randomUUID() }),
+});
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
 const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]> => {
@@ -4106,7 +4121,8 @@ async function reportException(user: User, id: number, body: Row) {
     return (await getOrder(r.id, user));
   }
   if (r.service === 'shop') await shop.recordSeals(r, body, 'fail', user.id);
-  (await run("UPDATE orders SET status = 'on_hold', exception_reason = ?, updated_at = ? WHERE id = ?", body.reason, now, r.id));
+  // A retry belongs to the preceding hold. Keep it replayable until a new failed delivery starts.
+  await run("UPDATE orders SET status = 'on_hold', exception_reason = ?, resend_requested_at = NULL, updated_at = ? WHERE id = ?", body.reason, now, r.id);
   (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'DELIVERY_EXCEPTION', ?, ?)`,
     user.id, r.id, JSON.stringify({ reason: body.reason, note: text(body.note, 200, false), assignmentEpoch: r.assignment_epoch }), now));
   await queuePush([r.customer_id], 'on_hold', r.id); // SPEC-exception-push.md
@@ -4162,7 +4178,7 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
     if (confirmsReturn && privateSqliteCustody()) await safetyFree(id);
     await shop.guardResolve(id, confirmsReturn ? 'confirm_return' : action);
     if (body.action === 'reattempt' && (order.service === 'parcel' || order.service === 'freight') && exceptionReasons.includes(order.exception_reason)) {
-      if (await orderDeliveryAttempts(id) >= 3) fail(409, 'reattempt_limit');
+      if (!(await deliveryPolicy(id)).allowed) fail(409, 'reattempt_limit');
     }
     // Each update re-checks the state it leaves, so two concurrent resolves (a double submit, two admins) decide once:
     // PostgreSQL's BEGIN does not lock the row read above.
@@ -4499,6 +4515,7 @@ type NavStep = { type: string; modifier?: string; name?: string; exit?: number; 
 type RoadRoute = { km: number; minutes: number; seconds: number; line: [number, number][]; avoids: string[]; through: string[]; closed: Point[]; provider: 'osrm'; calculatedAt: number; steps: NavStep[] };
 type OsrmRoute = { distance: number; duration: number; line: [number, number][]; steps: NavStep[] };
 const roadCache = new Map<string, { promise: Promise<RoadRoute>; points: number; calculatedAt?: number }>(); // least recently used evicted
+const ROUTE_VALIDITY_MS = 30_000;
 let roadCachePoints = 0;
 const ROAD_CACHE_POINTS = 200_000; // a budget, not an entry count: 2000 full-geometry routes would be ~500 MB
 // Calibrated on Route 60 (2026-10-05): at 150 m a road 234 m away counted as clear yet may be the same junction; 250 m
@@ -4570,7 +4587,7 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
   const { closed, slow } = checkpoints;
   const key = `${at(a)};${at(b)}|${hint}|${closed.map(c => `c${c.id}@${at(c.point)}`).join(',')}|${slow.map(c => `s${c.id}@${at(c.point)}`).join(',')}`;
   let found = roadCache.get(key);
-  if (found?.calculatedAt !== undefined && Date.now() >= found.calculatedAt + 30_000) {
+  if (found?.calculatedAt !== undefined && Date.now() >= found.calculatedAt + ROUTE_VALIDITY_MS) {
     roadCachePoints -= found.points; roadCache.delete(key); found = undefined;
   }
   if (found) { roadCache.delete(key); roadCache.set(key, found); } // recently used stays: the trip line outlives driver churn
@@ -4634,7 +4651,7 @@ route('GET', '/api/route', async ({ user, query }) => {
   const { calculatedAt, steps, seconds: _seconds, ...line } = await roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
   const lang = query.get('lang') === 'en' ? 'en' : 'ar';
   const result = query.get('steps') === '1' ? { ...line, steps: steps.map(step => step.name ? { ...step, name: streetName(step.name, lang) } : step) } : line;
-  return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + 30_000) } : result;
+  return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS) } : result;
 });
 
 // Map search (real OpenStreetMap places, server/domain/place-search.ts).
@@ -4674,37 +4691,32 @@ route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query }) => {
   if (query.has('driver') && query.get('driver') !== driverKey) return { minutes: null };
   if (query.has('status') && query.get('status') !== r.status) return { minutes: null };
   if (!view.driverLocation) return { minutes: null };
-  // The age of the fix the estimate starts from: a two-minute-old position is not a two-minute-old answer.
-  const fixAgeSeconds = Math.max(0, Math.round((Date.now() - r.loc_at) / 1000));
-  // The road state is read once for this request: three routes and the delay flag all use it.
+  // The last known marker can outlive an ETA. Skip the driver leg when the fix is
+  // already too old or a multi-parcel run has no known stop order.
+  const fixAt = Number(r.loc_at), fixExpiry = fixAt + ROUTE_VALIDITY_MS;
   const roadState = (await roads()), checkpoints = checkpointsFor(roadState);
-  // ponytail: no stop order on a multi-parcel run, so no minutes and no straight-to-you line (SPEC-courier-run-eta.md).
-  if (r.shared_run) {
-    const road = await roadRoute(city(r.pickup_city), city(r.dropoff_city), null, checkpoints).then(t => t.line, () => null);
-    const current = await trackView(token);
-    if (current.row.pickup_city !== r.pickup_city || current.row.dropoff_city !== r.dropoff_city) return { minutes: null };
-    if (current.view.driver?.ref !== driverKey || current.view.status !== r.status) return { minutes: null, road, fixAgeSeconds, fixUpdatedAt: r.loc_at };
-    return { minutes: null, sharedRun: true, road, fixAgeSeconds, fixUpdatedAt: r.loc_at };
-  }
   const next = city(['in_transit', 'on_hold'].includes(r.status) ? r.dropoff_city : r.pickup_city);
-  // Checkpoint delays as a flag only: the public page never names places beyond the two cities (SPEC-road-aware-eta.md).
-  const delayed = roadAlerts(roadState, r.pickup_city, r.dropoff_city).length > 0;
-  // Road lines between city centres and from the (already shown) driver fix: nothing beyond what the page already reveals.
   const trip = roadRoute(city(r.pickup_city), city(r.dropoff_city), null, checkpoints).then(t => t.line, () => null);
-  // A fix off any road (or OSRM down) gives no minutes, not an error: the page still shows the car and the trip line.
-  const leg = Promise.resolve().then(async () => (await roadRoute({ latitude: r.loc_lat, longitude: r.loc_lng }, next, r.loc_heading ?? null, checkpoints))).catch(() => null);
-  const [approach, line] = await Promise.all([leg, trip]);
+  const started = Date.now();
+  const leg = !r.shared_run && fixAt <= started && started < fixExpiry
+    ? roadRoute({ latitude: r.loc_lat, longitude: r.loc_lng }, next, r.loc_heading ?? null, checkpoints).catch(() => null)
+    : null;
+  const [approach, road] = await Promise.all([leg, trip]);
+  // Reauthorize after routing, including cached routes. Both caller versions
+  // must discard a leg if the assignment, destination, stop order or fix changed.
   const current = await trackView(token);
   if (current.row.pickup_city !== r.pickup_city || current.row.dropoff_city !== r.dropoff_city) return { minutes: null };
-  if (current.view.driver?.ref !== driverKey || current.view.status !== r.status) return { minutes: null, road: line, fixAgeSeconds, fixUpdatedAt: r.loc_at };
-  if (query.get('journeyProtocol') === '1') {
-    const now = Date.now(), fixExpiry = Number(r.loc_at) + 30_000;
-    const valid = current.row.loc_at === r.loc_at && !current.row.shared_run && now < fixExpiry && Number(r.loc_at) <= now;
-    const eta = valid && approach ? etaProjection(approach.minutes * 60, approach.calculatedAt, Math.min(approach.calculatedAt + 30_000, fixExpiry), now) : undefined;
-    return { minutes: eta ? approach!.minutes : null, ...(eta ? { eta, approach: approach!.line } : {}), delayed, road: line, fixAgeSeconds, fixUpdatedAt: r.loc_at };
-  }
-  return approach ? { minutes: approach.minutes, delayed, approach: approach.line, road: line, fixAgeSeconds, fixUpdatedAt: r.loc_at }
-    : { minutes: null, delayed, road: line, fixAgeSeconds, fixUpdatedAt: r.loc_at };
+  const now = Date.now();
+  const tripView = { road, fixAgeSeconds: Math.max(0, Math.round((now - fixAt) / 1000)), fixUpdatedAt: r.loc_at };
+  if (current.view.driver?.ref !== driverKey || current.view.status !== r.status) return { minutes: null, ...tripView };
+  if (current.row.shared_run) return { minutes: null, sharedRun: true, ...tripView };
+  const delayed = roadAlerts(roadState, r.pickup_city, r.dropoff_city).length > 0;
+  const result = { ...tripView, delayed };
+  if (!approach || !current.view.driverLocation || current.row.loc_at !== r.loc_at || now < fixAt || now >= fixExpiry) return { minutes: null, ...result };
+  const expiresAt = Math.min(approach.calculatedAt + ROUTE_VALIDITY_MS, fixExpiry);
+  const eta = etaProjection(approach.minutes * 60, approach.calculatedAt, expiresAt, now);
+  if (!eta) return { minutes: null, ...result };
+  return { minutes: approach.minutes, approach: approach.line, ...result, ...(query.get('journeyProtocol') === '1' && { eta }) };
 }, true);
 
 route('GET', '/api/driver/earnings', async ({ user }) => {

@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { pinLabel } from './browser-labels.mjs';
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-location-review-')), 'review.db');
 process.env.WEB_ROOT = resolve('.expo/location-review-web');
 process.env.WIND_LOCAL_TEST = '1';
@@ -73,7 +74,7 @@ try {
   await pickupRow().click();
   await page.getByPlaceholder(/./).first().waitFor();
   await page.getByRole('button', { name: c.setOnMap, exact: true }).click();
-  const confirmPickup = page.getByRole('button', { name: c.confirmPickupSpot, exact: true });
+  const confirmPickup = page.getByRole('button', { name: pinLabel(c, c.confirmPickupSpot) });
   await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(f => f.contentWindow?.windMap?.loaded?.()));
   const pinQuote = page.waitForRequest(r => new URL(r.url()).pathname === '/api/price' && r.postDataJSON()?.pickupPoint);
   await assertEnabledThenClick(confirmPickup);
@@ -95,7 +96,7 @@ try {
     return p && Math.abs(p.lat - latitude) + Math.abs(p.lng - longitude) < 0.000001;
   }, tulkarm);
   const fixQuote = page.waitForRequest(r => new URL(r.url()).pathname === '/api/price' && r.postDataJSON()?.pickupPoint);
-  await assertEnabledThenClick(page.getByRole('button', { name: c.confirmPickupSpot, exact: true }));
+  await assertEnabledThenClick(page.getByRole('button', { name: pinLabel(c, c.confirmPickupSpot) }));
   const point = (await fixQuote).postDataJSON().pickupPoint;
   assert.ok(Math.abs(point.latitude - tulkarm.latitude) + Math.abs(point.longitude - tulkarm.longitude) < 0.00001, 'the visible camera agrees with the fix that gets booked');
 

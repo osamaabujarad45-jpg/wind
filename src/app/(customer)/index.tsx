@@ -1,11 +1,11 @@
 // Personal home keeps the current trip and the next booking over the map.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useApi } from '../../api';
-import { pickupErrorKey } from '../../customer-location';
+import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../../customer-location';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { activeStatuses, city, currentRank, isolate, isOpen, isServiceStop, ltr, orderCode, servedCity, type Order, type Places, type Point, type Service } from '../../model';
 import { openProfiles, profilesLabel, useProfileUpdates } from '../../profile-switch';
@@ -161,7 +161,15 @@ export default function Home() {
     </Press>)}</View>;
   };
 
-  const [here, setHere] = useState<(Point & { accuracy?: number | null }) | null>(null);
+  const [position, setPosition] = useState<{ accountId: number; capturedAt: number; here: Point & { accuracy: number } } | null>(null);
+  const here = position?.accountId === accountId ? position.here : null;
+  const canLoadNearby = useCallback(() => !!position && position.accountId === accountId && pickupHintMs(position.capturedAt) > 0, [accountId, position]);
+  useEffect(() => {
+    if (!position) return;
+    return watchPickupHint(position.capturedAt, () => setPosition(current => current === position ? null : current),
+      check => AppState.addEventListener('change', check));
+  }, [position]);
+  const locateRequest = useRef<AbortController | null>(null);
   const [locating, setLocating] = useState(false);
   const [locationNote, setLocationNote] = useState('');
   const [open, setOpen] = useState(false);
@@ -174,28 +182,39 @@ export default function Home() {
   const lastCity = orders[0]?.pickupCity;
   const camera = here ? { latitude: here.latitude, longitude: here.longitude } : lastCity ? { latitude: city(lastCity).latitude, longitude: city(lastCity).longitude } : { latitude: 31.95, longitude: 35.05 };
   const nearbyAt = here && enabled.includes('ride') && focused ? `${here.latitude.toFixed(3)},${here.longitude.toFixed(3)}` : null;
-  const nearby = useApi<{ cars: Point[]; count: number; nearestKm: number | null }>(nearbyAt ? `/drivers/nearby?service=ride&near=${nearbyAt}` : null, 15_000);
+  const nearby = useApi<{ cars: Point[]; count: number; nearestKm: number | null }>(nearbyAt ? `/drivers/nearby?service=ride&near=${nearbyAt}` : null, 15_000, { canLoad: canLoadNearby });
   const cars = nearbyAt ? nearby.data?.cars ?? null : null;
   const nearbyLabel = cars?.length ? fill(c.nearbyCars, { n: cars.length, km: nearby.data?.nearestKm ?? '' }) : c.nearbyNone;
   // Nearby discovery is user-initiated by expanding the sheet. Do not spend the map-search allowance on background GPS fixes.
   const placeAt = here && focused && open ? `${here.latitude.toFixed(5)},${here.longitude.toFixed(5)}` : null;
-  const nearbyPlaces = useApi<{ hits: EnrichedMapHit[] }>(placeAt ? `/places/nearby?near=${placeAt}&lang=${language}` : null);
+  const nearbyPlaces = useApi<{ hits: EnrichedMapHit[] }>(placeAt ? `/places/nearby?near=${placeAt}&lang=${language}` : null, undefined, { canLoad: canLoadNearby });
   async function locate() {
+    if (accountId === null) return;
+    locateRequest.current?.abort();
+    const request = locateRequest.current = new AbortController();
     setLocating(true); setLocationNote('');
     try {
-      const fix = await pickupLocation(new AbortController().signal);
-      setHere({ ...fix.point, accuracy: fix.accuracy }); void rememberHere(fix.point);
-    } catch (e) { setLocationNote(c[pickupErrorKey(e)]); } finally { setLocating(false); }
+      const fix = await pickupLocation(request.signal);
+      if (request.signal.aborted) return;
+      setPosition({ accountId, capturedAt: fix.capturedAt, here: { ...fix.point, accuracy: fix.accuracy } });
+      rememberHere(accountId, fix);
+    } catch (e) { if (!request.signal.aborted) setLocationNote(c[pickupErrorKey(e)]); }
+    finally { if (!request.signal.aborted) setLocating(false); }
   }
-  // Only the customer's own tap on Locate may raise the system prompt.
-  useEffect(() => {
-    const request = new AbortController();
-    void rememberedHere().then(known => { if (known && !request.signal.aborted) setHere(current => current ?? { latitude: known.latitude, longitude: known.longitude }); });
+  // Reuse consent only while Home is focused. Only the customer's own tap may raise a prompt.
+  useFocusEffect(useCallback(() => {
+    setLocating(false); setLocationNote('');
+    const known = rememberedHere(accountId);
+    if (accountId === null) { setPosition(null); return; }
+    setPosition(known ? { accountId, capturedAt: known.capturedAt, here: { ...known.point, accuracy: known.accuracy } } : null);
+    const request = locateRequest.current = new AbortController();
     pickupLocation(request.signal, false).then(fix => {
-      if (!request.signal.aborted) { setHere({ ...fix.point, accuracy: fix.accuracy }); void rememberHere(fix.point); }
+      if (request.signal.aborted) return;
+      setPosition({ accountId, capturedAt: fix.capturedAt, here: { ...fix.point, accuracy: fix.accuracy } });
+      rememberHere(accountId, fix);
     }).catch(() => undefined);
-    return () => request.abort();
-  }, []);
+    return () => { locateRequest.current?.abort(); setPosition(null); };
+  }, [accountId]));
 
   // P-HomeActive (G3): up to two live strips at the top of the peek, most urgent first, then a link to the rest in Orders.
   const stripCount = height < 660 || fontScale > wrapAbove ? 1 : 2;

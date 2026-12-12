@@ -1,13 +1,13 @@
-// The map behind the driver's jobs. Offline, GPS stays off (the presence card promises it): the map opens where the driver last
-// was and shows no position. Online or on a job the driver is already sharing, so the dot and pickup distances may use a fix.
+// DRV-01: only an online or assigned captain gets periodic map fixes. A one-off foreground
+// preview never starts a watch. The driver's map never reads or populates a customer's pickup cache.
 import { useEffect, useRef, useState } from 'react';
 import { cities, type Point } from './model';
-import { pickupLocation, rememberedHere, rememberHere } from './pickup-location';
+import { pickupLocation } from './pickup-location';
 import { SceneMap } from './scene-map';
 import { SIDE_SHEET, useSideSheet } from './map-sheet';
 import { useCopy } from './ui';
 
-export function DriverMap({ active, bottom, label, onHere, onLocationError }: { active: boolean; bottom: number; label: string; onHere: (point: Point | null) => void; onLocationError?: (failed: boolean) => void }) {
+export function DriverMap({ active, preview, bottom, label, onHere, onLocationError }: { active: boolean; preview: Point | null; bottom: number; label: string; onHere: (point: Point | null) => void; onLocationError?: (failed: boolean) => void }) {
   const side = useSideSheet();
   const { rtl } = useCopy();
   const [center, setCenter] = useState<Point | null>(null);
@@ -17,18 +17,20 @@ export function DriverMap({ active, bottom, label, onHere, onLocationError }: { 
   useEffect(() => { report.current = onHere; reportError.current = onLocationError; });
   useEffect(() => {
     const request = new AbortController();
-    void rememberedHere().then(known => { if (known && !request.signal.aborted) setCenter(current => current ?? { latitude: known.latitude, longitude: known.longitude }); });
     const read = () => pickupLocation(request.signal, false).then(fix => {
       if (request.signal.aborted) return;
-      setCenter(fix.point); setDot(fix.point); report.current(fix.point); reportError.current?.(false); void rememberHere(fix.point);
+      setCenter(fix.point); setDot(fix.point); report.current(fix.point); reportError.current?.(false);
     }).catch(() => {
-      if (!request.signal.aborted) reportError.current?.(true);
+      if (!request.signal.aborted) {
+        setDot(null); report.current(null); reportError.current?.(true);
+      }
     });
     if (active) void read();
     else reportError.current?.(false);
     const timer = active ? setInterval(() => { void read(); }, 45_000) : undefined;
-    return () => { request.abort(); clearInterval(timer); setDot(null); report.current(null); reportError.current?.(false); };
+    return () => { request.abort(); clearInterval(timer); setCenter(null); setDot(null); report.current(null); reportError.current?.(false); };
   }, [active]);
-  const at = center ?? cities[0];
-  return <SceneMap fill mode="browse" center={{ latitude: at.latitude, longitude: at.longitude }} zoom={center ? 15 : 9} user={dot} insets={{ top: 60, bottom, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} label={label} />;
+  const shown = preview ?? (active ? center : null);
+  const at = shown ?? cities[0];
+  return <SceneMap fill mode="browse" center={{ latitude: at.latitude, longitude: at.longitude }} zoom={shown ? 15 : 9} user={preview ?? (active ? dot : null)} insets={{ top: 60, bottom, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} label={label} />;
 }

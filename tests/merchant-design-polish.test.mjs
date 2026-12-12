@@ -112,7 +112,7 @@ test('K14/K19/K20/K21/K22: captain/shop/phone/GPS design-takeover polish', () =>
   // K22: DriverMap surfaces GPS read failures and driver/index announces them when idle without a fix
   const driverMap = read('src/driver-map.tsx');
   assert.match(driverMap, /onLocationError\?: \(failed: boolean\) => void/);
-  assert.match(driverMap, /if \(!request\.signal\.aborted\) reportError\.current\?\.\(true\);/);
+  assert.match(driverMap, /if \(!request\.signal\.aborted\) \{\s*setDot\(null\); report\.current\(null\); reportError\.current\?\.\(true\);/);
   assert.match(driverIndex, /<DriverMap[\s\S]*?onLocationError=\{setMapGpsFailed\}/);
   assert.match(driverIndex, /!here && !assigned && mapGpsFailed && !actionError/);
 });

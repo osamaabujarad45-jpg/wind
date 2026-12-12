@@ -35,7 +35,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     'expo-router': { router: { push() {} }, useFocusEffect() {} },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
-    '../../api': { api: async () => ({}), ApiError: Error, apiSessionRevision: () => 1, SUPPORT_URL: '', useApi: path => path?.startsWith('/jobs') ? { data: { version: 1, jobs, nextCursor: null }, reload: async () => {} } : { data: { eligibleForMatching: true }, reload: async () => {} } },
+    '../../api': { api: async () => ({}), ApiError: Error, apiSessionRevision: () => 1, SUPPORT_URL: '', useApi: path => path === '/driver/earnings' ? { data: { today: { net: 0, earnedNet: 0, jobs: 0 } }, reload: async () => {} } : path?.startsWith('/jobs') ? { data: { version: 1, jobs, nextCursor: null }, reload: async () => {} } : { data: { eligibleForMatching: true }, reload: async () => {} } },
     '../../model': model,
     '../../map-sheet': { MapSheet: 'MapSheet', SIDE_SHEET: 340, useSideSheet: () => false },
     '../../driver-map': { DriverMap: 'DriverMap' },
@@ -147,6 +147,58 @@ test('DOT-N4 fixture 4: exhausted capacity (active exclusive ride) keeps sheet c
   assert.equal(walk(sheet.props.header).find(n => n.props.testID === 'captain-open-offers'), undefined, 'no Offers shortcut when zero offers are takeable');
   assert.equal(walk(tree).find(n => n.props.testID === 'captain-job-decision-31'), undefined, 'blocked offer is not auto-expanded into a decision card');
   assert.ok(walk(tree).some(n => n.type === 'DriverSupportCard'), 'GPS diagnostics stay mounted and accessible');
+});
+
+test('DRV-01: previously granted permission is not consent for offline GPS polling', () => {
+  const map = options => walk(harness(options).render()).find(n => n.type === 'DriverMap').props;
+  for (const language of ['ar', 'en']) {
+    const idle = map({ presenceState: 'offline', language });
+    assert.equal(idle.active, false);
+    assert.equal(idle.preview, null);
+    assert.equal(map({ presenceState: 'online', language }).active, true);
+    assert.equal(map({ presenceState: 'offline', language, carrying: [makeOrder(53, 'parcel', { status: 'in_transit' })] }).active, true);
+  }
+});
+
+test('DRV-01: the real driver map never polls for an idle preview; leaving stops the interval and fences a late fix', async () => {
+  const point = { latitude: 32.3116, longitude: 35.0279 };
+  const requests = [], reports = [], effects = [];
+  const timers = new Set();
+  const modules = {
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    react: { useState: x => [x, () => {}], useRef: current => ({ current }), useEffect: fn => effects.push(fn) },
+    './model': model, './map-sheet': { useSideSheet: () => false }, './ui': { useCopy: () => ({ rtl: false }) },
+    './scene-map': { SceneMap: 'SceneMap' },
+    './pickup-location': { pickupLocation: (signal, prompt) => new Promise(resolve => requests.push({ signal, prompt, resolve })) },
+  };
+  const sandbox = { exports: {}, require: name => modules[name], AbortController,
+    setInterval(fn, ms) { assert.equal(ms, 45_000); timers.add(fn); return fn; }, clearInterval: id => timers.delete(id) };
+  runInNewContext(ts.transpileModule(read('../src/driver-map.tsx'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  }).outputText, sandbox);
+  const mount = (active, preview = null) => {
+    const tree = sandbox.exports.DriverMap({ active, preview, bottom: 0, label: 'Test', onHere: p => reports.push(p) });
+    const cleanup = effects.splice(0).map(run => run());
+    return { user: tree.props.user, leave: () => cleanup.forEach(fn => fn?.()) };
+  };
+  const offline = mount(false, point);
+  assert.equal(offline.user, point);
+  assert.equal(requests.length, 0);
+  assert.equal(timers.size, 0);
+  offline.leave();
+  const live = mount(true);
+  assert.equal(timers.size, 1);
+  assert.equal(requests[0].prompt, false);
+  requests[0].resolve({ point });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reports.at(-1), point);
+  [...timers][0]();
+  live.leave();
+  assert.equal(timers.size, 0);
+  assert.ok(requests[1].signal.aborted);
+  requests[1].resolve({ point });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reports.at(-1), null);
 });
 
 test('Fixture 5: with location off, the collapsed sheet still opens the active job (footer is Use location)', () => {

@@ -9,7 +9,7 @@ import { city, isServiceStop, isolate, samePlace, servedCity, serviceCities, typ
 import { ServiceIcon } from './parts';
 import { searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
-import { parseSharedLocation, type SharedLocationError } from './shared-location';
+import { LINK_INPUT_LIMIT, placeInputValue, sharedSearchInput, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
 import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, Txt, useCopy, type IconName } from './ui';
 import { themedStyles, useTheme } from './theme-context';
@@ -64,7 +64,11 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const styles = useStyles();
   const { c, language, row, rtl, align } = useCopy();
   const [query, setQuery] = useState({ pickup: '', dropoff: '' });
-  const term = query[field].trim();
+  // P-Search: a shared point is a single private map preview, never a name to autocomplete or publish.
+  const inputText = query[field].trim();
+  const location = sharedSearchInput(inputText);
+  const shared = location === 'pending' ? null : location;
+  const term = location ? '' : inputText;
   const [answer, setAnswer] = useState<{ term: string; field: TripField; hits: Hit[]; failed?: boolean } | null>(null);
   const [wider, setWider] = useState<{ term: string; hits: Hit[] | null; failed?: string } | null>(null);
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
@@ -89,19 +93,24 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   }, [term, field, language, nearText]);
   const shown = answer?.term === term && answer.field === field ? answer : null;
   // GEO-03: a coordinate pair, map link or Plus Code read here; a short link is read by the server, once the typing pauses.
-  const shared = term ? parseSharedLocation(term) : null;
   const linkUrl = shared && 'shortLink' in shared ? shared.shortLink : '';
   const [link, setLink] = useState<{ url: string; point?: Point; failed?: boolean } | null>(null);
   useEffect(() => {
     if (!linkUrl) return;
+    let live = true;
     const asking = new AbortController();
     const timer = setTimeout(() => {
       api<Point>(`/places/resolve-link?url=${encodeURIComponent(linkUrl)}`, undefined, 'GET', asking.signal)
-        .then(r => { if (!asking.signal.aborted) setLink({ url: linkUrl, point: { latitude: r.latitude, longitude: r.longitude } }); })
-        .catch(() => { if (!asking.signal.aborted) setLink({ url: linkUrl, failed: true }); });
+        .then(r => { if (live && !asking.signal.aborted) setLink({ url: linkUrl, point: { latitude: r.latitude, longitude: r.longitude } }); })
+        .catch(() => { if (live && !asking.signal.aborted) setLink({ url: linkUrl, failed: true }); });
     }, 300);
     // Leaving this link (or changing it) drops its answer, so an old result never shows while the next one is read.
-    return () => { asking.abort(); clearTimeout(timer); setLink(null); };
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      setLink(null);
+      try { asking.abort(); } catch { /* live also protects A -> B -> A if cancellation fails */ }
+    };
   }, [linkUrl]);
   const linked = link?.url === linkUrl ? link : null;
   const sharedPoint = shared && 'point' in shared ? shared.point : linked?.point && servedCity(linked.point) ? linked.point : null;
@@ -131,8 +140,8 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
   const input = (which: TripField, placeholder: string, value: string) => <TextInput maxFontSizeMultiplier={maxScale} autoFocus={which === field} ref={r => { inputs.current[which] = r; }}
     accessibilityLabel={aloud(`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`)}
-    value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={100}
-    onChangeText={text => setQuery(q => ({ ...q, [which]: text }))} returnKeyType="search" autoCorrect={false}
+    value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={LINK_INPUT_LIMIT + 1}
+    onChangeText={text => setQuery(q => ({ ...q, [which]: placeInputValue(text) }))} returnKeyType="search" autoCorrect={false}
     style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />;
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <KeyboardAvoidingView style={styles.column} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
@@ -167,7 +176,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {sharedPoint && <Row icon="link-outline" title={c.sharedLocationUse} detail={`${sharedPoint.latitude.toFixed(5)}, ${sharedPoint.longitude.toFixed(5)}`}
           onPress={() => { Keyboard.dismiss(); haptic.tap(); onMap(field, sharedPoint); }} />}
         {!!sharedError && <Txt variant="caption" style={{ marginVertical: 8, textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
-        {!term && <>
+        {!inputText && <>
           {savedStops.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}
             detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
           {outsideStops.map(p => <Row key={`x${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)} detail={c.placeOutsideArea} onForget={() => onForget(p.id)} />)}
@@ -208,7 +217,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.olive, backgroundColor: palette.card },
   square: { width: 12, height: 12, borderRadius: 2, backgroundColor: palette.clay },
   service: { alignItems: 'center', gap: 8, flexShrink: 1 },
-  input: { flex: 1, minHeight: 48, paddingHorizontal: 8, borderBottomWidth: 1, borderColor: palette.hair, fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
+  // Let the input scroll its own text, never the whole page, on a narrow phone.
+  input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 8, borderBottomWidth: 1, borderColor: palette.hair, fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
   inputOn: { minHeight: 54, borderBottomWidth: 2, borderColor: palette.olive, fontSize: 22, lineHeight: 38, fontFamily: face.semibold },
   rowWrap: { alignItems: 'center', gap: 4, borderBottomWidth: 1, borderBottomColor: palette.hair },
   row: { alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8 },

@@ -58,8 +58,13 @@ export default function Jobs() {
   const [pages, setPages] = useState<{ scope: string; cursors: string[] }>({ scope: '', cursors: [] });
   const cursors = pages.scope === pageScope ? pages.cursors : [];
   const cursor = cursors.at(-1);
-  // Set only while the driver is online or on a job (DriverMap): how far each pickup is, for this answer only.
-  const [here, setHere] = useState<Point | null>(null);
+  const driverId = me?.user.id ?? null;
+  const work = useDriverWork();
+  const carrying = work.orders;
+  const assigned = carrying.length > 0;
+  const mapActive = driverId !== null && (assigned || active && (profile ? profile.captainOnline : work.presenceState === 'online'));
+  const [sample, setSample] = useState<{ driverId: number; point: Point } | null>(null);
+  const setHere = (point: Point | null) => setSample(point && driverId !== null ? { driverId, point } : null);
   const [peek, setPeek] = useState(0);
   // Keep diagnostics open through a failed work poll during a support call.
   const [supportOpen, setSupportOpen] = useState(false);
@@ -69,15 +74,26 @@ export default function Jobs() {
   const [detailsFor, setDetailsFor] = useState<number | null>(null);
   const scroll = useRef<ScrollView>(null);
   const presenceOn = me?.capabilities?.driverPresence !== false;
-  const [locateOn, setLocateOn] = useState(false); // their own tap: GPS for the dot and pickup distances, for this visit to the screen only
+  // The direct-acceptance pilot has no shift switch. A tap permits a short preview, not recurring GPS.
+  const [manualFix, setManualFix] = useState<{ driverId: number; point: Point } | null>(null);
+  const manualTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const preview = manualFix?.driverId === driverId && (!presenceOn || mapActive) ? manualFix.point : null;
   const [mapGpsFailed, setMapGpsFailed] = useState(false);
   const locateRequest = useRef<AbortController | null>(null);
   const [manualOpen, setManualOpen] = useState<boolean | null>(null); // until the driver chooses, the sheet opens when there are offers
   const [focused, setFocused] = useState(true);
   useFocusEffect(useCallback(() => {
     setFocused(true);
-    return () => { setFocused(false); locateRequest.current?.abort(); locateRequest.current = null; setLocateOn(false); };
+    return () => { setFocused(false); };
   }, []));
+  useFocusEffect(useCallback(() => {
+    if (driverId === null || (presenceOn && !mapActive)) return;
+    return () => {
+      locateRequest.current?.abort(); locateRequest.current = null;
+      clearTimeout(manualTimer.current); setManualFix(null);
+    };
+  }, [driverId, mapActive, presenceOn]));
+  const here = focused ? preview ?? (mapActive && sample?.driverId === driverId ? sample.point : null) : null;
   const { data, error, reload } = useApi<JobsPage | Order[]>(canBrowse ? `/jobs?page=1&capacityProtocol=1&lang=${language}${here ? `&near=${here.latitude.toFixed(3)},${here.longitude.toFixed(3)}` : ''}${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}` : null, 8000);
   const page = data && !Array.isArray(data) && data.version === 1 && Array.isArray(data.jobs)
     && (data.nextCursor === null || typeof data.nextCursor === 'string') ? data : undefined;
@@ -91,7 +107,6 @@ export default function Jobs() {
     if (job) localAlert(fresh.length > 1 ? fill(c.alertJobsTitle, { n: fresh.length }) : c.alertJobTitle,
       `${city(job.pickupCity)[language]} ${rtl ? '←' : '→'} ${city(job.dropoffCity)[language]} · ${money(job.price - job.discount)}`, '/driver');
   });
-  const work = useDriverWork();
   const matching = useApi<{ eligibleForMatching: boolean }>(active && work.presenceState === 'online' ? '/driver/presence' : null, 8000);
   const { permission } = work;
   const once = useOnce(); // a busy state only blocks the next tap after a render: two quick taps both got through
@@ -111,8 +126,6 @@ export default function Jobs() {
   const rate = me?.plan === 'pro' ? me.settings.proCommission : me?.settings.commission ?? 0;
   const located = work.tracking === 'sharing';
   const locating = work.tracking === 'starting';
-  const carrying = work.orders;
-  const assigned = carrying.length > 0;
   // Parcels and shared riders share the vehicle while it has room; a private ride, a load or a shop order is exclusive (RIDE-13).
   const vehicle = me?.user.vehicle ?? null;
   const blocked = (order: Order) => !canTake(carrying, order.service, order, vehicle);
@@ -235,12 +248,17 @@ export default function Jobs() {
   }
 
   function locate() {
-    if (locateRequest.current) return;
+    if (locateRequest.current || driverId === null || (presenceOn && !mapActive)) return;
     const request = locateRequest.current = new AbortController();
     setActionError('');
     setMapGpsFailed(false);
     pickupLocation(request.signal)
-      .then(() => { if (!request.signal.aborted) setLocateOn(true); })
+      .then(fix => {
+        if (request.signal.aborted) return;
+        setManualFix({ driverId, point: fix.point });
+        clearTimeout(manualTimer.current);
+        manualTimer.current = setTimeout(() => setManualFix(null), 45_000);
+      })
       .catch(() => { if (!request.signal.aborted) { setActionError(c.driverLocateFailed); setManualOpen(true); } }) // their tap: show why, even on a sheet they closed
       .finally(() => { if (locateRequest.current === request) locateRequest.current = null; });
   }
@@ -388,7 +406,7 @@ export default function Jobs() {
   </View>;
 
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
-    {focused && <DriverMap active={work.presenceState === 'online' || assigned || locateOn || !!permission?.granted} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
+    {focused && <DriverMap key={driverId} active={mapActive} preview={preview} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]}>
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start' }} pointerEvents="box-none">
         <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />
@@ -397,7 +415,7 @@ export default function Jobs() {
     </SafeAreaView>
     <MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>
       <IconButton icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
-      {!presenceOn && !assigned && !locateOn && !permission?.granted && <IconButton icon="locate" label={c.useLocation} onPress={locate} />}
+      {!presenceOn && !mapActive && !preview && <IconButton icon="locate" label={c.useLocation} onPress={locate} />}
     </MapControls>
 
     <MapSheet open={open} onOpenChange={value => {

@@ -471,6 +471,46 @@ const ramallahArabBank = suggestPlaces('Arab Bank', 'en', ramallah, 10)
 assert.ok(ramallahArabBank.length >= 2, `two same-name Arab Bank branches in one 0.01° rounded cell survive (got ${ramallahArabBank.length})`);
 assert.ok(new Set(ramallahArabBank.map(h => h.placeKey)).size >= 2, 'surviving same-cell branches have distinct canonical place identities');
 
+// Every new spelling must find its intended locality, not a nearby POI or similarly named town.
+// Keep the original display identity, coordinates and kind. The Arabic-name check also catches a
+// reused/incorrect element ID when a later extract is introduced.
+for (const [id, arabic, ...queries] of [
+  ['n332786533', 'زبدة', 'Zabda', 'Zabdah'],
+  ['w265587474', 'تعنك', 'Tiinnik', 'تيعنك'],
+  ['n431784599', 'الطرم', 'At Tarm', 'At Tarem'],
+  ['n332784993', 'برقين', 'Birqin'],
+  ['n332785860', 'مسلية', 'Misliya', 'Misliyah'],
+  ['n431787354', 'عنزة', 'Anza', 'Anzah'],
+  ['n8257548825', 'ظهر العبد', 'Zahr al Abd'],
+  ['n332962120', 'ذنابة', 'Dhannaba', 'Dhannabah'],
+  ['n334218985', 'ياصيد', 'Yasid', 'Yaseed'],
+  ['n432112066', 'نصف جبيل', 'Nisf Jubeil', 'Nisf Jubayl'],
+  ['n431940001', 'عصيرة القبلية', 'Asira al Qibliya', 'Asirah al Qibliyah'],
+  ['n3514582257', 'النبي الياس', 'An Nabi Ilyas', 'An Nabi Elyas'],
+  ['n257449554', 'حارس', 'Haris'],
+  ['n432356295', 'كفل حارث', 'Kifl Haris', 'كفل حارس'],
+  ['w612000771', 'شبتين', 'Shabtin'],
+  ['w331073797', 'دورا القرع', 'Dura al Qar'],
+  ['n333120139', 'عبوين', 'Ibwayn', 'Ibwein'],
+  ['n8239864763', 'النبي صموئيل', 'An Nabi Samuil', 'An Nabi Samuel'],
+  ['n4234615273', 'ام سلمونة', 'Umm Salmuna', 'Umm Salamuna'],
+  ['n4240592837', 'المعصرة', 'Al Masara', 'Al Masarah'],
+  ['n5832910787', 'بيت الروش التحتا', 'Beit ar Rush at Tahta', 'Bayt ar Rush at Tahta'],
+]) {
+  const key = 'osm:' + id;
+  const raw = rawByOsmId.get(key);
+  assert.equal(raw?.[0], arabic, key + ' has the reviewed local identity');
+  for (const q of queries) {
+    for (const lang of ['ar', 'en']) {
+      const top = suggestPlaces(q, lang, null, 5)[0];
+      assert.equal(top?.placeKey, key, q + ' resolves to ' + arabic + ' in ' + lang);
+      assert.equal(top.kind, 'town', q);
+      assert.equal(top.name, lang === 'ar' ? arabic : raw[1] || arabic, q + ' keeps its source display name');
+      assert.deepEqual([top.latitude, top.longitude], [raw[2], raw[3]], q + ' never moves the pin');
+    }
+  }
+}
+
 // Unverified locality candidate Qira / قيرة (PCBS 251290) stays separate until viewport point & reuse rights are cleared.
 assert.notEqual(suggestPlaces('قيرة', 'ar', null, 5)[0]?.kind, 'town', 'قيرة is not published as an unverified town');
 assert.equal(suggestPlaces('Qira', 'en', null, 5).some(h => h.kind === 'town'), false, 'Qira is not published as an unverified town');

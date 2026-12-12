@@ -1,4 +1,4 @@
-// GEO-03: a place people already have, read to one point. Pasted coordinates, Google Maps links and Plus Codes (Open
+// GEO-03: a place people already have, read to one point. Pasted coordinates, shared map links and Plus Codes (Open
 // Location Code) become a point for the pin to show; the customer still confirms it on the map. Pure: no network. A short
 // map link (maps.app.goo.gl, goo.gl/maps) only reports that it needs resolving; the server follows it (place-link.ts)
 // through the same parser, so both sides agree on what a point is. Shared by the app and the API server.
@@ -32,12 +32,13 @@ export function isPlainMapUrl(url: URL): boolean {
 
 const NUMBER = '[+-]?\\d{1,3}\\.\\d+';
 const PAIR_TEXT = new RegExp(`^(${NUMBER})(?:\\s*[,،]\\s*|\\s+)(${NUMBER})$`);
-const PAIR_PREFIX = /^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/; // a query value such as "31.9,35.2(Label)"
+const DECIMAL = new RegExp(`^${NUMBER}$`);
+const PAIR_PARAM = new RegExp(`^(${NUMBER})\\s*[,،]\\s*(${NUMBER})(?:\\s*\\([^()]*\\))?$`); // "31.9,35.2(Label)"
 const AT_POINT = /@(-?\d+\.\d+),(-?\d+\.\d+)/;
 const URL_SHAPED = /^(?:https?:\/\/|[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\/)/i;
 
 // Arabic-Indic and Persian digits and the Arabic decimal mark become ASCII; direction marks pasted with a location are dropped.
-const clean = (text: string) => latinDigits(text).replace(/٫/g, '.').replace(/[‎‏؜]/g, '').trim();
+const clean = (text: string) => latinDigits(text).replace(/٫/g, '.').replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
 const fold = (text: string) => text.toLowerCase().replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
 
 // Served area: the one bound the app and the server share (servedCity, 20 km from a city centre).
@@ -168,14 +169,70 @@ function plusCodeRead(head: string, rest: string): SharedLocation | null {
   return point ? checked(point.latitude, point.longitude, 'plus_code') : { error: 'bad_plus_code' };
 }
 
-// A map link. The point is in the path (@lat,lng), or in q=, ll= or query=; a Google Maps link without one has no point.
+// Only the documented coordinate fields identify a target; zoom, center, origin and waypoints are not pins.
+// These extra formats are local-only. They MUST NOT be added to the server's short-link fetch allowlist.
+const badLink = (): SharedLocation => ({ error: 'bad_link' });
+function oneParam(url: URL, key: string) {
+  const values = url.searchParams.getAll(key);
+  return values.length === 1 ? clean(values[0]!) : '';
+}
+function pointParam(url: URL, key: string): SharedLocation {
+  const match = PAIR_PARAM.exec(oneParam(url, key));
+  return match ? checked(Number(match[1]), Number(match[2]), 'map_link') : badLink();
+}
+function localPin(url: URL): SharedLocation | null {
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  if (url.hostname === 'maps.apple.com') {
+    if (/^\/place\/?$/.test(url.pathname)) return pointParam(url, 'coordinate');
+    if (/^\/directions\/?$/.test(url.pathname)) return pointParam(url, 'destination');
+    return badLink();
+  }
+  if (url.hostname === 'www.openstreetmap.org' || url.hostname === 'openstreetmap.org') {
+    const lat = oneParam(url, 'mlat'), lon = oneParam(url, 'mlon');
+    return url.pathname === '/' && DECIMAL.test(lat) && DECIMAL.test(lon)
+      ? checked(Number(lat), Number(lon), 'map_link') : badLink();
+  }
+  return null;
+}
+
 function mapLinkRead(url: URL): SharedLocation | null {
-  // A short code is at least six characters: a shorter path is still being typed, so it is not read yet.
-  if (isShortHost(url.hostname)) return url.pathname.length >= 7 ? { shortLink: url.href } : null;
-  const at = AT_POINT.exec(url.pathname);
-  const fromQuery = ['q', 'll', 'query'].map(key => PAIR_PREFIX.exec(url.searchParams.get(key) ?? '')).find((m): m is RegExpExecArray => m !== null);
-  const pair = at ?? fromQuery;
-  return pair ? checked(Number(pair[1]), Number(pair[2]), 'map_link') : { error: 'bad_link' };
+  if (isShortHost(url.hostname)) {
+    // The resolver accepts at most 300 characters. Never resolve a truncated URL.
+    if (url.href.length > 300) return badLink();
+    return url.pathname.length >= 7 ? { shortLink: url.href } : null;
+  }
+  if (/^\/maps\/dir(\/|$)/.test(url.pathname)) return pointParam(url, 'destination');
+  // Google Maps may place the camera far away from the searched point. An invalid explicit target
+  // must not silently fall through to a different camera point, even if that point is served.
+  for (const key of ['query', 'q', 'll']) {
+    if (url.searchParams.has(key)) return pointParam(url, key);
+  }
+  const pair = AT_POINT.exec(url.pathname);
+  return pair ? checked(Number(pair[1]), Number(pair[2]), 'map_link') : badLink();
+}
+
+// A messaging app may wrap a coordinate, URL or Plus Code in a caption. Do not pull a point
+// out of arbitrary prose: detect these before truncating ordinary names, then refuse ambiguous input.
+const SHARED_LINK = /https?:\/\/|\bgeo:|(?:^|[^a-z0-9.-])(?:(?:www\.)?google\.[a-z.]+\/maps|maps\.(?:apple\.com|google\.com|app\.goo\.gl)\/|goo\.gl\/maps\/|(?:www\.)?openstreetmap\.org\/)/i;
+const SHARED_PAIR = /[+-]?\d{1,3}\.\d+(?:\s*[,،]\s*|\s+)[+-]?\d{1,3}\.\d+/;
+const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text)
+  || (text.match(/[a-z0-9]+\+[a-z0-9]*/gi) ?? []).some(token => readCode(token) !== null);
+
+// Keep URL pastes intact for local parsing, but preserve the 100-character ordinary place search limit.
+// One extra character lets the parser refuse an overlength paste instead of accepting a truncated pin.
+export const LINK_INPUT_LIMIT = 2048;
+export function placeInputValue(text: string) {
+  return text.length <= 100 || privatePaste(clean(text)) ? text : text.slice(0, 100);
+}
+
+// Never send a private pin, partial coordinate, or unreadable URL to typeahead or public contributions.
+export function sharedSearchInput(text: string): SharedLocation | 'pending' | null {
+  const t = clean(text);
+  if (t.length > LINK_INPUT_LIMIT) return badLink();
+  const shared = parseSharedLocation(t);
+  if (shared) return shared;
+  if (privatePaste(t)) return badLink();
+  return /^[+-]?\d{1,3}\.\d*(?:\s*[,،\s]\s*[+-]?\d{0,3}(?:\.\d*)?)?$/.test(t) ? 'pending' : null;
 }
 
 /**
@@ -190,8 +247,7 @@ export function parseSharedLocation(text: string): SharedLocation | null {
   if (/^https?:\/\//i.test(t) || URL_SHAPED.test(t)) {
     let url: URL;
     try { url = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { return null; } // still being typed
-    // Anything that is not a plain Google Maps or short link is ordinary search text; only real map links are read.
-    return isPlainMapUrl(url) ? mapLinkRead(url) : null;
+    return isPlainMapUrl(url) ? mapLinkRead(url) : localPin(url);
   }
   const [head = '', ...others] = t.split(/[\s,،]+/);
   return head.includes('+') ? plusCodeRead(head, others.join(' ')) : null;
