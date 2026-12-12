@@ -519,7 +519,7 @@ Other downgraded assertions: readiness lock and query performance → T43; phone
 
 ## P62 — controlled 50-user pilot gap register, 12 December 2026
 
-- Source: current feature branch HEAD `70560726`; the inventory itself was planning/evidence-only. A subsequent accessibility repair in the P66.1 scope is recorded below. The untracked `REA-HANDOFF.md` remains preserved.
+- Source for the inventory: feature-branch base `70560726`; the final reviewed candidate is commit `a496671`. The inventory itself was planning/evidence-only. A subsequent accessibility repair in the P66.1 scope is recorded below. The untracked `REA-HANDOFF.md` remains preserved.
 - The register classifies the current state into implemented with isolated evidence, partially evidenced, operator/external gate, or blocked. It keeps native, provider, legal, deployment, backup and field evidence separate from deterministic tests.
 - The physical device metadata check found the attached Samsung SM-A5360 in T3 Code's device panel. No app was launched, installed, replaced, reset or signed out. C60 therefore remains open because the exact signed QA artifact and authorized Android toolchain are not available.
 - Dedicated cloud worker `sbx_001m9kqe602dv5zk91t84qqa8hh` ran the serialized repository gate from the synced candidate workspace. The initial P62 run completed with `Integration gate: 229 suites passed` before the new gap register was synced. A final current-working-tree rerun after the signer normalization, Windows PowerShell 5.1 guard and build-side signer regression assertion also completed with `Integration gate: 229 suites passed`, including the route-aware typecheck and native accessibility regression. This is software/integration evidence, not native or field evidence.
