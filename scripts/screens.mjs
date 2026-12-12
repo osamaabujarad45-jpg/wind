@@ -792,7 +792,13 @@ if (!only || only.some(id => id.startsWith('driver-'))) {
   await unavailableJobAccepts(page, copy.ar);
   await page.getByRole('button', { name: copy.ar.activeOrder, exact: true }).click();
   await page.getByRole('textbox', { name: copy.ar.codeFromCustomer, exact: true }).fill(testOrder.handoverCode);
-  await page.getByRole('button', { name: copy.ar.advance_in_transit, exact: true }).click();
+  // A cash-on-delivery parcel names the amount it collected, while a prepaid parcel uses the generic handover label.
+  // Both actions submit the same verified code and must stay anchored to the driver order footer.
+  const actionWords = [copy.ar.advance_in_transit, copy.ar.collectGotCash.split('{p}')[0].trim()]
+    .map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const handoverAction = page.getByRole('button', { name: new RegExp(`^(?:${actionWords})(?:\\s|$)`) });
+  assert.equal(await handoverAction.count(), 1, 'driver handover action is present exactly once');
+  await handoverAction.click();
   await page.waitForFunction(() => window.trackingCheck.active.size === 0, null, { timeout: 3000 });
   assert.equal(db.prepare('SELECT status FROM orders WHERE id = ?').get(testOrder.id).status, 'completed');
   assert.equal(publications > 0, true);
@@ -885,7 +891,14 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
         const t = copy[language];
         await page.getByRole('button', { name: new RegExp(`^${t.pickup}: `) }).click();
         await page.getByRole('button', { name: t.setOnMap, exact: true }).click();
-        await page.getByRole('button', { name: t.confirmPickupSpot, exact: true }).click({ trial: true });
+        // Served parcel pins show the price-bearing action, while ride and unserved pins use the generic label.
+        const confirmPrefix = t.pinNeededUse.split('{p}')[0].trim();
+        const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const confirmPin = page.getByRole('button', {
+          name: new RegExp(`^(?:${escape(t.confirmPickupSpot)}|${escape(confirmPrefix)})(?:\\s| ·|$)`),
+        });
+        assert.equal(await confirmPin.count(), 1, 'pickup pin confirmation is present exactly once');
+        await confirmPin.click({ trial: true });
       },
     });
     // Production's presence-off flow: with presence on, this fresh captain is offline and may not offer at all (H-02).
