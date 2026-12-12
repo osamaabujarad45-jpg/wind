@@ -1,7 +1,49 @@
 import { servedCity, type CityId, type Point } from './model.ts';
 
 type Fix = { timestamp: number; coords: Point & { accuracy: number | null } };
-type Pickup = { city: CityId; point: Point; accuracy: number };
+type Pickup = { city: CityId; point: Point; accuracy: number; capturedAt: number };
+
+// A foreground fix can warm the next personal map, but is not a saved place. One account,
+// one fix, in memory only. Expiry uses the sample time, not the time the promise resolved.
+export const HERE_PICKUP_MS = 120_000;
+export function pickupHintMs(capturedAt: number) {
+  const age = Date.now() - capturedAt;
+  return Number.isFinite(age) && age >= 0 && age < HERE_PICKUP_MS ? HERE_PICKUP_MS - age : 0;
+}
+
+// A backgrounded phone may pause its timers. Check the capture clock again on resume.
+// This governs only the temporary dot, never a selected stop, route draft or saved place.
+export function watchPickupHint(capturedAt: number, expire: () => void, subscribe: (check: (state: string) => void) => { remove: () => void }) {
+  let active = true;
+  const retire = () => { if (active) { active = false; expire(); } };
+  const timer = setTimeout(retire, pickupHintMs(capturedAt));
+  const subscription = subscribe(state => {
+    if (state === 'active' && !pickupHintMs(capturedAt)) { clearTimeout(timer); retire(); }
+  });
+  return () => { active = false; clearTimeout(timer); subscription.remove(); };
+}
+export function pickupMemory() {
+  let last: { owner: number; fix: Pickup } | null = null;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => { clearTimeout(expiry); last = null; };
+  const copy = (fix: Pickup): Pickup => ({ ...fix, point: { ...fix.point } });
+  function read(owner: number | null) {
+    if (!last) return null;
+    if (last.owner !== owner || !pickupHintMs(last.fix.capturedAt)) { clear(); return null; }
+    return copy(last.fix);
+  }
+  function remember(owner: number | null, fix: Pickup) {
+    if (!owner || !Number.isSafeInteger(owner) || owner < 1) return;
+    const left = pickupHintMs(fix.capturedAt);
+    if (!left || servedCity(fix.point) !== fix.city) return;
+    if (last?.owner === owner && last.fix.capturedAt > fix.capturedAt) return;
+    clear();
+    last = { owner, fix: copy(fix) };
+    expiry = setTimeout(clear, left);
+  }
+  return { read, remember, clear };
+}
+
 type Subscription = { remove(): void };
 type Failure = 'unavailable' | 'prompt' | 'permission' | 'blocked' | 'disabled' | 'timeout' | 'inaccurate';
 // Native watches report free-text reasons; anything but our own codes counts as 'unavailable'.
@@ -79,7 +121,7 @@ export function pickupFromFix(fix: Fix, now = Date.now()): Pickup | { error: 'in
     || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180
     || accuracy === null || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100) return { error: 'inaccurate' };
   const point = { latitude, longitude }, city = servedCity(point);
-  return city ? { city, point, accuracy } : { error: 'outside' };
+  return city ? { city, point, accuracy, capturedAt: fix.timestamp } : { error: 'outside' };
 }
 
 /** Stop foreground collection after a usable fix, timeout, provider failure or navigation away. */

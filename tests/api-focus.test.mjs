@@ -217,6 +217,23 @@ try {
     callback();
     await flush();
   };
+  // A native resume may reach the polling listener before the expired path unmounts.
+  let current = true;
+  const nearbyCalls = state.calls.length;
+  state.cursor = 0;
+  state.hook = useApi('/drivers/nearby?test=1', 15_000, { canLoad: () => current });
+  const stopNearby = state.focus();
+  try {
+    await flush();
+    assert.equal(state.calls.length, nearbyCalls + 1);
+    current = false;
+    await fireTimer(15_000);
+    assert.equal(timers.size, 0, 'an expired hint must not rearm the poll');
+    state.listener('background'); state.listener('active');
+    await flush();
+    await state.hook.reload();
+    assert.equal(state.calls.length, nearbyCalls + 1, 'no timer, resume or reload can re-send the expired position');
+  } finally { stopNearby(); }
   state.liveRequest = (url, signal) => new Promise((resolve, reject) => live.push({ url, signal, resolve, reject }));
   state.appState = 'background';
   useLiveFix(livePath);

@@ -119,7 +119,7 @@ const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bo
   const ctx = {
     AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, step: 'pin', pinFor: 'dropoff',
     pickupLocation: async () => ({ city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 }, accuracy: 12 }),
-    setLocating() {}, setLocationError() {}, setHere() {}, rememberHere: async () => {},
+    accountId: 7, setLocating() {}, setLocationError() {}, setHere() {}, rememberHere: async () => {},
     setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving() {},
     setPickupNote() {}, adoptFix() {}, setField() {}, setStep() {}, dropoffChosen: false, c: {}, pickupErrorKey: () => 'error',
   };

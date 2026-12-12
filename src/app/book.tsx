@@ -7,8 +7,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '../api';
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
-import { pickupErrorKey } from '../customer-location';
-import { HERE_PICKUP_MS, pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
+import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../customer-location';
+import { pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
 import { city, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
@@ -100,7 +100,13 @@ function BookForm() {
   const [pinNote, setPinNote] = useState(''); // a saved landmark keeps its words while its spot is confirmed
   const [mapReady, setMapReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
-  const [here, setHere] = useState<(Point & { accuracy?: number | null }) | null>(null);
+  const [hint, setHere] = useState<{ point: Point & { accuracy: number }; capturedAt: number } | null>(null);
+  const here = hint?.point ?? null;
+  useEffect(() => {
+    if (!hint) return;
+    return watchPickupHint(hint.capturedAt, () => setHere(current => current === hint ? null : current),
+      check => AppState.addEventListener('change', check));
+  }, [hint]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetPeek, setSheetPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
@@ -280,7 +286,7 @@ function BookForm() {
       // prompt must not leave the booking form locked indefinitely.
       const result = await pickupLocation(request.signal);
       if (request.signal.aborted) return;
-      setHere({ ...result.point, accuracy: result.accuracy }); void rememberHere(result.point);
+      setHere({ point: { ...result.point, accuracy: result.accuracy }, capturedAt: result.capturedAt }); rememberHere(accountId, result);
       if (step === 'pin') { setPinCenter(result.point); setPinPoint(result.point); setPinLabel(null); setPinMoving(false); } // a place the customer still has to confirm; on a destination pin it says nothing about the pickup
       if (step !== 'pin' || pinFor === 'pickup') { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
       if (step === 'search') { setField('dropoff'); if (dropoffChosen) setStep('trip'); }
@@ -298,21 +304,19 @@ function BookForm() {
   useEffect(() => { firstFix.current = quietFix; });
   useEffect(() => {
     const request = new AbortController();
-    void rememberedHere().then(known => {
-      if (!known || request.signal.aborted) return;
-      const point = { latitude: known.latitude, longitude: known.longitude };
-      setHere(current => current ?? point);
-      // A position from a minute ago beats asking where they are; the fresh fix below replaces it.
-      const served = servedCity(point);
-      if (served && !pickupTouched.current && Date.now() - known.at <= HERE_PICKUP_MS) firstFix.current({ city: served, point, accuracy: 0 });
-    });
+    // A cached hint may center the preview but cannot by itself select a pickup, request a quote
+    // or change a route. Only a live fix below may auto-fill an untouched pickup.
+    const known = rememberedHere(accountId);
+    if (known && !pickupTouched.current) {
+      setHere({ point: { ...known.point, accuracy: known.accuracy }, capturedAt: known.capturedAt });
+    }
     pickupLocation(request.signal, false).then(fix => {
       if (request.signal.aborted) return;
-      setHere({ ...fix.point, accuracy: fix.accuracy }); void rememberHere(fix.point);
+      setHere({ point: { ...fix.point, accuracy: fix.accuracy }, capturedAt: fix.capturedAt }); rememberHere(accountId, fix);
       if (!pickupTouched.current) firstFix.current(fix);
     }).catch(() => undefined);
     return () => request.abort();
-  }, []);
+  }, [accountId]);
 
   const applyPlace = (which: TripField, place: TripPlace) => {
     if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
@@ -337,7 +341,8 @@ function BookForm() {
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
-    const start = shared ?? chosen ?? here ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
+    const current = here && hint && pickupHintMs(hint.capturedAt) > 0 ? here : null;
+    const start = shared ?? chosen ?? current ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
     const at = { latitude: start.latitude, longitude: start.longitude };
     setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
@@ -1129,13 +1134,14 @@ function BookForm() {
       </View>
     </MapSheet>}
 
-    {step === 'search' && <TripSearch service={service} field={field} onField={setField} pickupText={pickupTitle} dropoffText={dropoffTitle} near={pickupChosen ? previewFrom : here} places={places}
+    {step === 'search' && <TripSearch service={service} field={field} onField={setField} pickupText={pickupTitle} dropoffText={dropoffTitle} near={pickupChosen && !located ? previewFrom : null} places={places}
       locating={locating} locationError={locationError} notice={error} onRetry={(!ready && error) || copyFailed ? retryStorage : undefined} onPick={applyPlace} onMap={openPin} onLocate={() => { void locate(); }}
       onForget={id => confirm(c.forgetPlaceConfirm, () => api<Places>(`/me/places/${id}`, undefined, 'DELETE').then(setPlaces).catch(e => setError(err(e))), c.forgetPlace, c.no)}
       onClose={() => { if (routeChosen) setStep('trip'); else if (router.canGoBack()) router.back(); else router.replace('/'); }}
       onSuggest={(target, name) => {
-        // The form opens its own map on this spot (the field's pin, else the customer's fix, else the town) to place the pin.
-        const point = (target === 'pickup' ? pickupPoint : dropoffPoint) ?? here;
+        // No automatic GPS position in the public form's URL. Use a chosen stop, otherwise its town.
+        const selected = target === 'pickup' ? pickupPoint : dropoffPoint;
+        const point = selected !== gpsPoint ? selected : null;
         router.push({ pathname: '/place-suggest', params: { city: target === 'pickup' ? pickupCity : dropoffCity, name,
           ...(point && { latitude: String(point.latitude), longitude: String(point.longitude) }) } } as never);
       }} />}

@@ -43,6 +43,41 @@ assert.equal(parseSharedLocation('https://www.goog'), null);
 assert.equal(parseSharedLocation('https://www.google.com/m'), null); // "/maps" still being typed
 assert.equal(parseSharedLocation('Dr.Ahmed/clinic'), null);
 
+// An explicit point is the target. The camera can be in another town; it must never override that target.
+// The existing @/ll-only Google links above remain previewable and always require map confirmation.
+for (const url of [
+  'https://www.google.com/maps/@31.9038,35.2034,17z?api=1&query=32.3116%2C35.0279',
+  'https://maps.google.com/?ll=31.9038,35.2034&q=32.3116,35.0279(Label)',
+  'https://www.google.com/maps/dir/?api=1&origin=31.9038,35.2034&destination=32.3116%2C35.0279',
+  'https://maps.apple.com/place?coordinate=32.3116,35.0279&name=Test',
+  'https://maps.apple.com/directions?source=31.9038,35.2034&destination=32.3116,35.0279',
+  'https://www.openstreetmap.org/?mlat=32.3116&mlon=35.0279#map=14/31.9038/35.2034',
+  'openstreetmap.org/?mlon=35.0279&mlat=32.3116',
+  'https://maps.apple.com/place?coordinate=' + encodeURIComponent('٣٢٫٣١١٦، ٣٥٫٠٢٧٩'),
+]) assert.deepEqual(parseSharedLocation(url), { point: TULKARM, source: 'map_link' }, url);
+for (const url of [
+  'https://www.google.com/maps/@31.9038,35.2034,17z?query=32.7940,34.9896',
+  'https://maps.apple.com/place?coordinate=32.7940,34.9896',
+  'https://www.openstreetmap.org/?mlat=32.7940&mlon=34.9896',
+]) assert.deepEqual(parseSharedLocation(url), { error: 'outside_area' }, url);
+for (const url of [
+  'https://maps.apple.com/frame?center=32.3116,35.0279',
+  'https://maps.apple.com/place?coordinate=32.3116,35.0279oops',
+  'https://maps.apple.com/place?coordinate=32.3116,35.0279&coordinate=31.9038,35.2034',
+  'https://www.openstreetmap.org/?mlat=32.3116#map=14/31.9038/35.2034',
+  'https://www.openstreetmap.org/?mlat=32.3116,35.0279&mlon=35.0279',
+  'https://www.openstreetmap.org/?mlat=32.3116&mlon=35.0279&mlon=35.2034',
+  'https://www.google.com/maps/dir/@32.3116,35.0279,15z?origin=31.9038,35.2034',
+  'https://www.google.com/maps/@32.3116,35.0279,15z?query=not-a-coordinate',
+  'https://maps.google.com/?q=32.3116,35.0279oops',
+]) assert.deepEqual(parseSharedLocation(url), { error: 'bad_link' }, url);
+// Recognising a locally pasted pin must not expand the network resolver's allowlist.
+for (const host of ['maps.apple.com', 'openstreetmap.org', 'www.openstreetmap.org']) assert.equal(isAllowedMapHost(host), false);
+for (const url of ['http://maps.apple.com/place?coordinate=32.3116,35.0279', 'https://user@maps.apple.com/place?coordinate=32.3116,35.0279',
+  'https://maps.apple.com.example.org/place?coordinate=32.3116,35.0279', 'https://openstreetmap.org:8443/?mlat=32.3116&mlon=35.0279']) {
+  assert.equal(parseSharedLocation(url), null);
+}
+
 // Allowlisted map hosts.
 for (const host of ['google.com', 'www.google.com', 'google.ps', 'www.google.ps', 'google.co.il', 'google.com.ps', 'maps.google.com', 'maps.app.goo.gl', 'goo.gl'])
   assert.ok(isAllowedMapHost(host), host);
