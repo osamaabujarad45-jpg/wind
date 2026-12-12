@@ -202,6 +202,11 @@ try {
       Invoke-Logged $phoneSignerLog { & $phoneApksigner verify --print-certs $phoneApk }
       $phoneSigner = [regex]::Match((Get-Content -LiteralPath $phoneSignerLog -Raw), 'Signer #1 certificate SHA-256 digest:\s*(?<digest>[0-9A-Fa-f:]+)')
       if ($LASTEXITCODE -ne 0 -or !$phoneSigner.Success) { throw 'The APK signer certificate digest could not be recorded.' }
+      $phoneSignerDigest = $phoneSigner.Groups['digest'].Value.ToLowerInvariant().Replace(':', '')
+      $phoneExpectedSigner = ([string]$env:WIND_EXPECTED_QA_SIGNER_SHA256).Trim().ToLowerInvariant().Replace(':', '')
+      if ($phoneExpectedSigner -notmatch '^[0-9a-f]{64}$' -or $phoneSignerDigest -ne $phoneExpectedSigner) {
+        throw 'The APK signer does not match the independently configured WIND_EXPECTED_QA_SIGNER_SHA256.'
+      }
       $phoneArtifact = Join-Path $phoneOutput "wind-$phoneRole.apk"
       Copy-Item -LiteralPath $phoneApk -Destination $phoneArtifact -Force
       $phoneHead = (& git -C $phoneSource rev-parse HEAD)
@@ -210,7 +215,7 @@ try {
       if ($LASTEXITCODE -ne 0 -or $phoneChanged) { throw 'APK build inputs changed during the build.' }
       $phoneArtifacts += [pscustomobject]@{ revision = $phoneRevision; variant = $SignIn; runId = $phoneRunId; architecture = $Architecture;
         role = $phoneRole; package = $phonePackage; versionCode = [int64]$phonePackageMatch.Groups['versionCode'].Value;
-        versionName = $phonePackageMatch.Groups['versionName'].Value; signerSha256 = $phoneSigner.Groups['digest'].Value.ToLowerInvariant();
+        versionName = $phonePackageMatch.Groups['versionName'].Value; signerSha256 = $phoneSignerDigest;
         apk = $phoneArtifact; sha256 = (Get-FileHash -LiteralPath $phoneArtifact -Algorithm SHA256).Hash }
       ConvertTo-Json -InputObject @($phoneArtifacts) -Depth 4 | Set-Content -LiteralPath $phoneArtifactsPath -Encoding utf8
       Write-Host "Built $phoneRole ($phonePackage), with an embedded bundle."

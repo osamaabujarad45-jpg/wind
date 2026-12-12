@@ -104,6 +104,7 @@ assert.match(ui, /accessibilityState=\{\{ busy: !!loading \}\}/, 'a busy button 
 
 // The wrapper forwards state to native Pressable through RN's supported ARIA aliases.
 const pressSource = between(ui, 'export function Press(', 'export function Button(');
+assert.match(pressSource, /accessibilityState=\{accessibilityState\}/, 'Press forwards state to native Pressable');
 const compiled = ts.transpileModule(pressSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const context = { exports: {}, aloud, useState: () => [false, () => {}], useTheme: () => ({ colors: { focus: '#1D5FA8' } }), keyboardFocus: false, focusRing: () => ({}), useReducedMotion: () => false, Pressable: 'Pressable', Animated: { View: 'Animated.View' }, motion: {},
   Platform: { OS: 'ios' }, require: id => { assert.equal(id, 'react/jsx-runtime'); return { jsx: (type, props) => ({ type, props }) }; } };
@@ -121,6 +122,10 @@ for (const os of ['ios', 'web']) {
   assert.equal(control.props.accessibilityLanguage, 'en', `${os}: Press forwards the label language`);
   assert.equal(control.props.lang, os === 'web' ? 'en' : undefined, `${os}: lang only on the web`);
 }
+const tabBar = between(ui, 'export function TabBar(', 'export function SideRail(');
+const sideRail = between(ui, 'export function SideRail(', 'export const tabIcon');
+assert.match(tabBar, /accessibilityState=\{\{ selected: here \}\}/, 'the bottom tab reports native selection');
+assert.match(sideRail, /accessibilityState=\{\{ selected: focused \}\}/, 'the side rail reports native selection');
 
 // ---------- the route spine names each end in the reader's language ----------
 const routeLine = between(parts, 'export function RouteLine', 'export function EtaLine');

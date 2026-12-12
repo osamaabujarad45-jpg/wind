@@ -22,6 +22,9 @@ export function nodes(xml) {
     Object.fromEntries([...match[1].matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decode(value)])));
 }
 const packages = Object.fromEntries(['customer', 'driver', 'admin', 'ordinary'].map(role => [role, 'ps.wind.app.test' + role]));
+const signerDigestPattern = /^[0-9a-f]{64}$/i;
+const normalizeSignerDigest = value => typeof value === 'string' ? value.replaceAll(':', '').trim().toLowerCase() : value;
+const expectedSignerFromEnvironment = () => normalizeSignerDigest(process.env.WIND_EXPECTED_QA_SIGNER_SHA256);
 // Do not keep a picture of a different app, lock screen or notification shade as test evidence.
 function foreground(run, pkg) {
   try {
@@ -86,10 +89,10 @@ function inspectInstalledApk(run, path) {
     const signer = execFileSync(sdkTool('apksigner'), ['verify', '--print-certs', temp], { encoding: 'utf8', shell: process.platform === 'win32' });
     const signerMatch = signer.match(/Signer #1 certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)/);
     assert.ok(signerMatch, 'Installed APK has no readable signer certificate digest');
-    return { package: packageMatch[1], versionCode: Number(packageMatch[2]), versionName: packageMatch[3], signerSha256: signerMatch[1].toLowerCase() };
+    return { package: packageMatch[1], versionCode: Number(packageMatch[2]), versionName: packageMatch[3], signerSha256: normalizeSignerDigest(signerMatch[1]) };
   } finally { rmSync(temp, { force: true }); }
 }
-export function verifyInstalled(entries, role, revision, run = adb, inspect = inspectInstalledApk) {
+export function verifyInstalled(entries, role, revision, run = adb, inspect = inspectInstalledApk, expectedSignerSha256 = expectedSignerFromEnvironment()) {
   const pkg = packages[role];
   assert.ok(Object.hasOwn(packages, role) && Array.isArray(entries), 'Invalid role or APK manifest');
   const matches = entries.filter(entry => entry.role === role);
@@ -100,7 +103,10 @@ export function verifyInstalled(entries, role, revision, run = adb, inspect = in
   assert.equal(entry.variant, role === 'ordinary' ? 'Ordinary' : 'Scripted');
   assert.ok(Number.isInteger(entry.versionCode) && entry.versionCode >= 0, 'Missing APK version code');
   assert.equal(typeof entry.versionName, 'string', 'Missing APK version name');
-  assert.match(entry.signerSha256, /^[0-9a-f:]{95}$/i, 'Missing APK signer certificate digest');
+  const entrySignerSha256 = normalizeSignerDigest(entry.signerSha256);
+  const trustedSignerSha256 = normalizeSignerDigest(expectedSignerSha256);
+  assert.match(entrySignerSha256 ?? '', signerDigestPattern, 'Missing APK signer certificate digest');
+  assert.match(trustedSignerSha256 ?? '', signerDigestPattern, 'Missing trusted QA signer certificate digest');
   assert.match(entry.sha256, /^[0-9a-f]{64}$/i);
   assert.ok(entry.runId, 'Missing build run');
   const path = run('shell', 'pm', 'path', pkg).toString().trim().replace(/^package:/, '');
@@ -111,8 +117,9 @@ export function verifyInstalled(entries, role, revision, run = adb, inspect = in
   assert.equal(installed.package, pkg, 'Installed APK package differs for ' + role);
   assert.equal(installed.versionCode, entry.versionCode, 'Installed APK version code differs for ' + role);
   assert.equal(installed.versionName, entry.versionName, 'Installed APK version name differs for ' + role);
-  assert.equal(installed.signerSha256, entry.signerSha256.toLowerCase(), 'Installed APK signer differs for ' + role);
-  return { revision, sha256: digest, runId: entry.runId, variant: entry.variant, versionCode: entry.versionCode, versionName: entry.versionName, signerSha256: entry.signerSha256.toLowerCase() };
+  assert.equal(normalizeSignerDigest(installed.signerSha256), entrySignerSha256, 'Installed APK signer differs for ' + role);
+  assert.equal(normalizeSignerDigest(installed.signerSha256), trustedSignerSha256, 'Installed APK signer is not the trusted QA signer for ' + role);
+  return { revision, sha256: digest, runId: entry.runId, variant: entry.variant, versionCode: entry.versionCode, versionName: entry.versionName, signerSha256: entrySignerSha256 };
 }
 const sandboxActivity = () => JSON.parse(readFileSync(resolve('.expo/phone-qa/request-evidence.json'), 'utf8'));
 function verifyActivity(before, role) {

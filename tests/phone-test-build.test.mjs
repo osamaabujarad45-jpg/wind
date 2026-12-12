@@ -170,6 +170,10 @@ try {
   assert.match(buildScript, /check-test-apk.mjs/, 'ordinary APK is scanned by the tested Node module');
   assert.match(buildScript, /must carry no credentials and its own application ID/, 'ordinary APK is checked for credentials');
   assert.match(buildScript, /'app\.config\.js', 'metro\.config\.js', 'index\.js'/, 'phone APKs bundle with the same Metro configuration as the EAS release');
+  assert.match(buildScript, /WIND_EXPECTED_QA_SIGNER_SHA256/, 'the build requires the independently configured signer');
+  assert.match(buildScript, /phoneSignerDigest.*Replace\(':', ''\)/s, 'the build canonicalizes the APK signer digest');
+  assert.match(buildScript, /phoneExpectedSigner -notmatch '\^\[0-9a-f\]\{64\}\$' -or \$phoneSignerDigest -ne \$phoneExpectedSigner/, 'the build fails closed on an absent or mismatched signer');
+  assert.doesNotMatch(buildScript, /\?\?|\?\.[^\s]/, 'phone build script stays compatible with Windows PowerShell 5.1');
   console.log('Phone build boundaries passed: isolated role IDs/cache, loopback-only Debug policy, embedded bundle and intact Release guards; Google opt-in fails early without a restricted platform key and never leaks key strings into public config');
 } finally {
   for (const key of variables) {
