@@ -189,12 +189,19 @@ try {
         }
       } finally { $phoneZip.Dispose() }
       $phoneAapt = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\aapt.exe'
+      $phoneApksigner = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\apksigner.bat'
       $phonePackage = "ps.wind.app.test$phoneRole"
       $phoneExpectedPackage = [regex]::Escape($phonePackage)
       $phoneBadgingLog = Join-Path $phoneLogs "$phoneRole-badging.log"
       Invoke-Logged $phoneBadgingLog { & $phoneAapt dump badging $phoneApk }
       $phoneBadging = Get-Content -LiteralPath $phoneBadgingLog
-      if ($LASTEXITCODE -ne 0 -or !($phoneBadging -match "package: name='$phoneExpectedPackage'")) { throw 'The APK application ID does not match its test role.' }
+      $phonePackageMatch = [regex]::Match(($phoneBadging -join "`n"), "package: name='$phoneExpectedPackage' versionCode='(?<versionCode>[^']+)' versionName='(?<versionName>[^']*)'")
+      if ($LASTEXITCODE -ne 0 -or !$phonePackageMatch.Success) { throw 'The APK package, version code or version name does not match the expected badging format.' }
+      if (!(Test-Path -LiteralPath $phoneApksigner)) { throw 'The Android SDK apksigner tool is required to record the QA signer.' }
+      $phoneSignerLog = Join-Path $phoneLogs "$phoneRole-signer.log"
+      Invoke-Logged $phoneSignerLog { & $phoneApksigner verify --print-certs $phoneApk }
+      $phoneSigner = [regex]::Match((Get-Content -LiteralPath $phoneSignerLog -Raw), 'Signer #1 certificate SHA-256 digest:\s*(?<digest>[0-9A-Fa-f:]+)')
+      if ($LASTEXITCODE -ne 0 -or !$phoneSigner.Success) { throw 'The APK signer certificate digest could not be recorded.' }
       $phoneArtifact = Join-Path $phoneOutput "wind-$phoneRole.apk"
       Copy-Item -LiteralPath $phoneApk -Destination $phoneArtifact -Force
       $phoneHead = (& git -C $phoneSource rev-parse HEAD)
@@ -202,7 +209,9 @@ try {
       $phoneChanged = & git -C $phoneSource status --porcelain --untracked-files=all -- package.json package-lock.json app.json app.config.js metro.config.js index.js tsconfig.json src assets plugins modules vendor public
       if ($LASTEXITCODE -ne 0 -or $phoneChanged) { throw 'APK build inputs changed during the build.' }
       $phoneArtifacts += [pscustomobject]@{ revision = $phoneRevision; variant = $SignIn; runId = $phoneRunId; architecture = $Architecture;
-        role = $phoneRole; package = $phonePackage; apk = $phoneArtifact; sha256 = (Get-FileHash -LiteralPath $phoneArtifact -Algorithm SHA256).Hash }
+        role = $phoneRole; package = $phonePackage; versionCode = [int64]$phonePackageMatch.Groups['versionCode'].Value;
+        versionName = $phonePackageMatch.Groups['versionName'].Value; signerSha256 = $phoneSigner.Groups['digest'].Value.ToLowerInvariant();
+        apk = $phoneArtifact; sha256 = (Get-FileHash -LiteralPath $phoneArtifact -Algorithm SHA256).Hash }
       ConvertTo-Json -InputObject @($phoneArtifacts) -Depth 4 | Set-Content -LiteralPath $phoneArtifactsPath -Encoding utf8
       Write-Host "Built $phoneRole ($phonePackage), with an embedded bundle."
     }

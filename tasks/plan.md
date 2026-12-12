@@ -219,6 +219,60 @@ Keep parent open for missing device/provider evidence. Do not call a release “
 
 Before release: reconcile required issue register, all relevant platform criteria, money/custody totals, restore/rollback, provider delivery and monitored support. Then show the concrete image/binary/config/diff and ask final approval for the outward step. Do not automatically publish because a checklist is green.
 
+## Continuation plan — union checkpoint, design audit and release closure
+
+This continuation extends the existing plan in place. It uses the verified descendant checkpoints `16fa1d3b7d4b2334b4088c0aa7d9519c399a1c41` and `978b4d3685cc5497fc13a80ebedefb2d79284648` as the implementation source, with the current feature branch as the parent. The untracked `REA-HANDOFF.md` remains owner material and is preserved. The mobile UI review follows the canonical Wind design system and applies the taste-skill visual quality criteria where they fit a native app. Browser-site rules are not used to override the Wind system.
+
+### C56 — Adopt the verified union candidate
+
+Cherry-pick the two direct descendant commits onto the active feature branch, resolve any overlap without touching owner files, and record the resulting source revision. Preserve the reviewable history instead of rewriting the shared branch.
+
+Acceptance requires the retry, ETA, browser-harness, maps, GPS, place-search and phone-harness changes to be present at one candidate revision, with `REA-HANDOFF.md` still untracked and untouched.
+
+Verification uses `git diff --check`, source manifests, focused route, recipient, location, place-search, map and phone-evidence suites, then the Docker cloud gate.
+
+### C57 — Reconcile the remaining review findings
+
+Walk the union candidate against the latest independent review findings. Verify sender retry eligibility and support visibility, displayed-fix ETA invalidation, browser locator correctness, phone artifact provenance checks, and map/GPS privacy boundaries. Fix only findings reproduced in the candidate and add regression coverage for each change.
+
+The candidate must not report a successful retry at the three-failure ceiling, display an ETA for a replaced or expired fix, accept a stale phone XML dump, or treat browser harness evidence as native evidence.
+
+Verification runs focused unit and HTTP suites on SQLite and PostgreSQL, the five browser gates sequentially, and the phone-harness tests without claiming handset coverage.
+
+### C58 — Native design-system and accessibility audit
+
+Review every changed screen and map overlay against `docs/design/SYSTEM.md`, `docs/design/system-2026-12/`, `.agents/skills/wind-design/SKILL.md`, and the requested taste-skill criteria. Walk the source inventory for loading, empty, offline, error, permission and expiry states. Preserve required Arabic copy, Readex faces, 44 px targets, map camera ownership, provider attribution, reduced motion and screen-reader names. Change only concrete defects and update the design system when a new shared pattern is required.
+
+Acceptance requires the design checker and token tests to pass without increasing the text budget, screen captures to be readable in Arabic and English at 390 and 320 widths, and no local component to replace an existing kit component.
+
+Verification uses `node scripts/design-check.mjs`, `node tests/design-tokens.test.mjs`, `node tests/design-theme.test.mjs`, `node tests/type-face.test.mjs`, `npm run screens`, and the affected focused suites in the Docker cloud sandbox.
+
+### C59 — Full candidate verification in the dedicated cloud sandbox
+
+Run one serialized clean-checkout gate from the candidate revision in the existing dedicated Docker cloud worker. Reuse no earlier result for changed paths. Record lint, app and server typechecks, design, contracts, unit, PostgreSQL 18 persistence, PostgreSQL 16 parity, browser gates, load, audit, export and packaged dry-run evidence.
+
+Acceptance requires every requested phase to exit zero on the exact candidate revision, with failures classified instead of hidden and no production data or credentials in the workspace.
+
+### C60 — Physical Android acceptance when an exact artifact is available
+
+Use only a signed QA artifact built from the candidate revision, with a recorded package, role, version, signer, digest and isolated backend run. Keep the production package and existing sessions intact. Exercise the D01–D15 matrix that the device can support, including Arabic and English map flows, permission denial, GPS/ETA freshness, reconnect, retry, accessibility and screenshots.
+
+If the machine lacks an already-authorized Android build toolchain or exact artifact, record the smallest blocker and keep all handset checks open. Never accept SDK terms, install an unproven APK, or substitute browser evidence.
+
+### C61 — Release evidence and operational handoff
+
+Update the evidence register with the exact candidate revision, reviewer verdicts, cloud run, design results, artifact provenance, device results and blocked gates. Reconcile the active deployment target, backup, rollback and protected integration requirements from the runbook without changing production.
+
+Acceptance requires no stale claim that an export, browser run or old APK is a native or release result. Deployment, store submission, payment activation and production data operations remain gated by their documented credentials and target checks.
+
+### Final continuation checkpoint
+
+- [x] C56 and C57 are complete with independent review evidence. Codex Hub's maximum-effort final review approved the complete candidate after the phone provenance fix.
+- [ ] C58 design and accessibility checks pass without a text-budget increase. Design/static checks pass, but the latest cloud `npm run screens` run stopped in the driver setup flow at the parcel handover action before producing the required 390/320 EN/AR captures.
+- [ ] C59 cloud verification is green on the exact candidate revision. Browser and core reruns are green and the packaged `:4010` dry run now passes, while the complete screens sweep and a clean-checkout rerun of the reused 229/PG results remain open.
+- [x] C60 has a concrete artifact/toolchain blocker and leaves native handset checks open.
+- [x] C61 records every remaining gate and does not claim release readiness prematurely.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |

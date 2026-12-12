@@ -80,13 +80,16 @@ try {
     assert.equal(result().passed, false);
     assert.equal(result().results, undefined);
   }
-  const revision = 'a'.repeat(40), sha256 = 'b'.repeat(64);
-  const record = { role: 'customer', package: pkg, sha256, revision, variant: 'Scripted', runId: 'one' };
+  const revision = 'a'.repeat(40), sha256 = 'b'.repeat(64), signerSha256 = 'ab:'.repeat(31) + 'ab';
+  const record = { role: 'customer', package: pkg, sha256, revision, variant: 'Scripted', runId: 'one', versionCode: 7, versionName: '1.1.14', signerSha256 };
   const installed = (...args) => Buffer.from(args.includes('path') ? 'package:/data/app/abc-1/base.apk' : sha256);
-  const check = row => verifyInstalled([row], 'customer', revision, installed);
+  const inspect = () => ({ package: pkg, versionCode: 7, versionName: '1.1.14', signerSha256 });
+  const check = row => verifyInstalled([row], 'customer', revision, installed, inspect);
   assert.equal(check(record).sha256, sha256);
-  for (const edit of [{ role: 'admin' }, { package: other }, { sha256: 'c'.repeat(64) }, { revision: 'old' }, { variant: 'Ordinary' }])
+  for (const edit of [{ role: 'admin' }, { package: other }, { sha256: 'c'.repeat(64) }, { revision: 'old' }, { variant: 'Ordinary' }, { versionCode: 8 }, { versionName: '9.9.9' }, { signerSha256: 'cd:'.repeat(31) + 'cd' }])
     assert.throws(() => check({ ...record, ...edit }));
+  assert.throws(() => check({ ...record, versionCode: undefined }), /version code/);
+  assert.throws(() => check({ ...record, signerSha256: undefined }), /signer/);
   console.log('Phone evidence: precise role, bounded retry, recovery, diagnostic privacy and installed APK match passed.');
 } finally {
   rmSync(directory, { recursive: true, force: true });

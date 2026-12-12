@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { copy } from '../src/copy.ts';
 
 if (process.platform === 'win32') {
@@ -64,7 +65,31 @@ export async function snapshot(name, role, { run = adb, wait = pause, directory 
   } catch { /* The blocked result is more useful than a second ADB error. */ }
   throw new Error(`BLOCKED: no fresh ${pkg} hierarchy after 8 attempts; diagnostic screenshot: ${captured ? 'saved' : 'unavailable'}`);
 }
-export function verifyInstalled(entries, role, revision, run = adb) {
+function sdkTool(name, extension = process.platform === 'win32' ? '.bat' : '') {
+  const explicit = process.env[name === 'aapt' ? 'AAPT_COMMAND' : 'APKSIGNER_COMMAND']?.trim();
+  if (explicit) return explicit;
+  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if (!sdk) throw new Error(`Missing Android SDK for ${name} verification`);
+  const buildTools = join(sdk, 'build-tools');
+  // The phone gate pins 36.0.0. Keeping the fallback here makes local evidence fail closed if that SDK is absent.
+  const tool = join(buildTools, '36.0.0', `${name}${extension}`);
+  if (!existsSync(tool)) throw new Error(`Missing Android SDK ${name} at ${tool}`);
+  return tool;
+}
+function inspectInstalledApk(run, path) {
+  const temp = join(tmpdir(), `wind-installed-${randomUUID()}.apk`);
+  try {
+    run('pull', path, temp);
+    const aapt = execFileSync(sdkTool('aapt', process.platform === 'win32' ? '.exe' : ''), ['dump', 'badging', temp], { encoding: 'utf8', shell: process.platform === 'win32' });
+    const packageMatch = aapt.match(/package: name='([^']+)' versionCode='([^']+)' versionName='([^']*)'/);
+    assert.ok(packageMatch, 'Installed APK has no readable package/version metadata');
+    const signer = execFileSync(sdkTool('apksigner'), ['verify', '--print-certs', temp], { encoding: 'utf8', shell: process.platform === 'win32' });
+    const signerMatch = signer.match(/Signer #1 certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)/);
+    assert.ok(signerMatch, 'Installed APK has no readable signer certificate digest');
+    return { package: packageMatch[1], versionCode: Number(packageMatch[2]), versionName: packageMatch[3], signerSha256: signerMatch[1].toLowerCase() };
+  } finally { rmSync(temp, { force: true }); }
+}
+export function verifyInstalled(entries, role, revision, run = adb, inspect = inspectInstalledApk) {
   const pkg = packages[role];
   assert.ok(Object.hasOwn(packages, role) && Array.isArray(entries), 'Invalid role or APK manifest');
   const matches = entries.filter(entry => entry.role === role);
@@ -73,13 +98,21 @@ export function verifyInstalled(entries, role, revision, run = adb) {
   assert.equal(entry.package, pkg);
   assert.equal(entry.revision, revision, 'Artifact is not from the candidate revision');
   assert.equal(entry.variant, role === 'ordinary' ? 'Ordinary' : 'Scripted');
+  assert.ok(Number.isInteger(entry.versionCode) && entry.versionCode >= 0, 'Missing APK version code');
+  assert.equal(typeof entry.versionName, 'string', 'Missing APK version name');
+  assert.match(entry.signerSha256, /^[0-9a-f:]{95}$/i, 'Missing APK signer certificate digest');
   assert.match(entry.sha256, /^[0-9a-f]{64}$/i);
   assert.ok(entry.runId, 'Missing build run');
   const path = run('shell', 'pm', 'path', pkg).toString().trim().replace(/^package:/, '');
   assert.match(path, /^\/data\/app\/[a-zA-Z0-9_+=./~-]+\/base\.apk$/, 'Expected one installed base APK');
   const digest = run('shell', 'sha256sum', path).toString().trim().split(/\s+/)[0];
   assert.equal(digest.toLowerCase(), entry.sha256.toLowerCase(), 'Installed APK hash differs for ' + role);
-  return { revision, sha256: digest, runId: entry.runId, variant: entry.variant };
+  const installed = inspect(run, path);
+  assert.equal(installed.package, pkg, 'Installed APK package differs for ' + role);
+  assert.equal(installed.versionCode, entry.versionCode, 'Installed APK version code differs for ' + role);
+  assert.equal(installed.versionName, entry.versionName, 'Installed APK version name differs for ' + role);
+  assert.equal(installed.signerSha256, entry.signerSha256.toLowerCase(), 'Installed APK signer differs for ' + role);
+  return { revision, sha256: digest, runId: entry.runId, variant: entry.variant, versionCode: entry.versionCode, versionName: entry.versionName, signerSha256: entry.signerSha256.toLowerCase() };
 }
 const sandboxActivity = () => JSON.parse(readFileSync(resolve('.expo/phone-qa/request-evidence.json'), 'utf8'));
 function verifyActivity(before, role) {
