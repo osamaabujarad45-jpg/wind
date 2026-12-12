@@ -178,7 +178,7 @@ try {
   for (const [pattern, why] of [
     [/Set WIND_EXPECTED_QA_SIGNER_SHA256 to the trusted QA signer/, 'an absent or malformed trusted signer'],
     [/Set JAVA_HOME to a JDK 17 before building/, 'a missing JDK'],
-    [/-version 2>&1 \| Out-String/, 'a Java version probe'],
+    [/-version/, 'a Java version probe'],
     [/phoneJavaVersion -notmatch 'version\\s\+"17\(\?:\\\.\|-\)'/, 'a non-Java-17 toolchain'],
     [/'build-tools\\36\.0\.0\\aapt\.exe', 'build-tools\\36\.0\.0\\apksigner\.bat'/, 'missing pinned SDK tools'],
   ]) {

@@ -105,7 +105,9 @@ try {
   }
   $phoneJava = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\java.exe' } else { (Get-Command java.exe -ErrorAction SilentlyContinue).Source }
   if (!$phoneJava -or !(Test-Path -LiteralPath $phoneJava)) { throw 'Set JAVA_HOME to a JDK 17 before building: Gradle cannot run without java.exe.' }
-  $phoneJavaVersion = (& $phoneJava -version 2>&1 | Out-String)
+  $phoneJavaVersionLog = Join-Path $phoneLogs 'java-version.log'
+  Invoke-Logged $phoneJavaVersionLog { & $phoneJava -version }
+  $phoneJavaVersion = Get-Content -LiteralPath $phoneJavaVersionLog -Raw
   if ($LASTEXITCODE -ne 0 -or $phoneJavaVersion -notmatch 'version\s+"17(?:\.|-)') {
     throw 'Set JAVA_HOME to JDK 17 before building: the Android toolchain requires Java 17.'
   }
