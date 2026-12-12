@@ -223,6 +223,7 @@ export type Order = {
   pickupNote: string; dropoffNote: string; contact: string | null; pickupContact: string | null; detail: string;
   recipientName?: string; recipientPhone?: string | null; // parcels and loads (SPEC-parcel-recipient.md)
   returnRequestedAt?: number | null; // sender asked for the parcel back after pickup (Shiply pattern)
+  resendHold?: { attempt: number; allowed: boolean }; // sender view; ordinal excludes non-delivery support holds
   resendRequestedAt?: number | null; // sender asked for a reattempt after a failed delivery (Shiply pattern)
   option: string; loadingHelp: boolean; price: number; commission: number | null;
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;

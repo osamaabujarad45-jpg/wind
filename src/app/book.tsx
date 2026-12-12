@@ -722,8 +722,11 @@ function BookForm() {
 
   const located = !!pickupPoint && pickupPoint === gpsPoint;
   // Why Request waits, or what to do first (design §5, §10). Price shows only once it is quoted for this form: never dots or a guess.
-  const quoteFailure = quoted?.error instanceof ApiError && quoted.error.status !== undefined && quoted.error.status >= 400 && quoted.error.status < 500 && ![401, 408, 429].includes(quoted.error.status)
-    ? err(quoted.error) : c.quote_failed;
+  // A transient HTTP status is not a route decision, even if its body has a route
+  // error code. Keep the recovery action consistent with the message we show.
+  const quoteRefusal = quoted?.error instanceof ApiError && quoted.error.status !== undefined && quoted.error.status >= 400 && quoted.error.status < 500 && ![401, 408, 429].includes(quoted.error.status)
+    ? quoted.error : undefined;
+  const quoteFailure = quoteRefusal ? err(quoteRefusal) : c.quote_failed;
   const requestReason = !ready ? c.form_loading : locating ? c.locating : !available && !pending ? c.serviceUnavailable
     : !routeChosen ? c.quote_pick_route : freightPinsMissing ? c.err_freight_pins_required : parcelNeedsPin ? c.err_parcel_pin_required : scopeInvalid ? c.freightScopeInvalid
     : quoting ? c.quote_calculating : quoteFailed ? quoteFailure : checking ? c.promo_checking : null;
@@ -764,7 +767,7 @@ function BookForm() {
       : !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
       : !isValidPhone(contact) ? { section: 'contact', label: c.contact, reason: err('invalid_phone') }
       : null;
-  const quoteErrCode = quoteFailed ? errorCode(quoted?.error) : undefined;
+  const quoteErrCode = quoteFailed && quoteRefusal ? errorCode(quoteRefusal) : undefined;
   const routeUnavailableMode: RouteUnavailableMode | null = routeClosedNow ? 'closed'
     : quoteErrCode === 'invalid_city' ? 'not_open'
     : quoteErrCode === 'route_prohibited' ? 'prohibited'

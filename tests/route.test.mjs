@@ -213,9 +213,15 @@ try {
 
     // A fix that expires while routing is in flight must not produce an ETA.
     const expiringLatitude = latitude + 0.003;
-    setFix.run(expiringLatitude, Date.now() - 1_000, driver.user.id);
-    onNextRoute = async () => setFix.run(expiringLatitude, Date.now() - 31_000, driver.user.id);
-    noEstimate(await call(url));
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    try {
+      // Do not rewrite the sample in flight: this must exercise expiry, not identity mismatch.
+      setFix.run(expiringLatitude, Date.now() - 29_000, driver.user.id);
+      const started = calls;
+      onNextRoute = async () => mock.timers.tick(1_000);
+      noEstimate(await call(url));
+      assert.equal(calls, started + 1, 'the fix expires only after OSRM starts');
+    } finally { mock.timers.reset(); }
   }
   await call(`/track/${'0'.repeat(64)}/eta`, { expect: 404 });
   // A driver fix no road reaches (or OSRM down) gives no minutes, not an error; the cached trip line still shows.

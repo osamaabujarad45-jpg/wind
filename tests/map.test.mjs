@@ -1,5 +1,6 @@
 // Live map (SPEC-live-map.md): exact dropoff points with pickup-point visibility, driver heading/accuracy.
 import assert from 'node:assert/strict';
+import { mapStyle } from '../scripts/map-style.mjs';
 import { mkdirSync, rmSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -439,14 +440,21 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   // Android map page (SPEC-android-map.md): same vendored library, and its copy of the helpers behaves like map-math.ts.
   const page = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   assert.equal(page.match(/\/vendor\/maplibre-[\d.]+\//g).filter(p => p !== `/vendor/maplibre-${version}/`).length, 0, `map.html must point at /vendor/maplibre-${version}`);
+  const style = mapStyle(version);
+  assert.equal(readFileSync(style.file, 'utf8').replaceAll('\r', ''), style.css, 'regenerate Wind artwork subset with node scripts/map-style.mjs');
+  assert.ok(page.includes(`<link rel="stylesheet" href="${style.href}">`));
+  assert.ok(!page.includes('/maplibre-gl.css'), 'do not transfer the unused toolbar art as well');
+  assert.ok(style.css.includes('.maplibregl-ctrl-attrib-button{') && style.css.includes('.maplibregl-compact:after{'));
+  assert.doesNotMatch(page, /maplibreLogo\s*:\s*true|new ml\.(?:Logo|Navigation|Geolocate|Globe|Terrain|Fullscreen)Control\b/,
+    'restore the relevant optional artwork before mounting extra MapLibre controls');
   const helpers = page.slice(page.indexOf('// Same helpers'), page.indexOf('// End of helpers.'));
   const copy = new Function(`${helpers}; return { bearing, ease, fitBounds, glideMs, labelField, metersPerPixelAtCoordinate, onRoad, overviewFrame, routeFramePoints, turn };`)();
   assert.deepEqual(copy.onRoad({ latitude: 32.0002, longitude: 35.215 }, way), onRoad({ latitude: 32.0002, longitude: 35.215 }, way), 'map.html and map-math agree on road projection');
   assert.deepEqual(copy.onRoad({ latitude: 32.0005, longitude: 35.215 }, way), onRoad({ latitude: 32.0005, longitude: 35.215 }, way), 'map.html and map-math agree on wrong-turn threshold');
   assert.ok(page.includes("map.addLayer({ id: 'stop-guard', type: 'symbol'") && page.includes("map.getSource('stop-guard')?.setData("), 'stop markers reserve collision space over base place labels');
   // Maps Item 2: raw first-party cold-map weight ceiling (map.html + vendored MapLibre + RTL text plugin <= 1.45 MB uncompressed).
-  const coldRawBytes = ['../public/map.html', '../public/vendor/mapbox-gl-rtl-text.js',
-    ...['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl-worker.mjs', 'maplibre-gl.css'].map(f => `../public/vendor/maplibre-${version}/${f}`)]
+  const coldRawBytes = ['../public/map.html', '../public/vendor/mapbox-gl-rtl-text.js', `../public${style.href}`,
+    ...['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl-worker.mjs'].map(f => `../public/vendor/maplibre-${version}/${f}`)]
     .reduce((sum, relPath) => sum + readFileSync(new URL(relPath, import.meta.url)).byteLength, 0);
   assert.ok(coldRawBytes <= 1_450_000, `Cold map raw assets (${coldRawBytes} B) exceeded 1,450,000 B budget`);
   assert.ok(Math.abs(metersPerPixelAtCoordinate(0, 15, 2.8125) - 0.85) < 0.005, 'study A53 physical-pixel fixture at equator');

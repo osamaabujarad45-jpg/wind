@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { acceptJobLabel, cancelFree, pinLabel, priceLabel, visibleText } from './browser-labels.mjs';
 import { copy } from '../src/copy.ts';
 import { orderCode } from '../src/model.ts';
 import { apiCaller } from '../tests/support/api.mjs';
@@ -57,7 +58,7 @@ async function jobAccept(page, id) {
   await decision.or(choice).waitFor();
   if (await choice.count()) await choice.click();
   await decision.waitFor();
-  return button(page, c.accept);
+  return button(page, acceptJobLabel(c));
 }
 const field = (page, name) => page.getByLabel(name, { exact: true });
 const bookingField = (page, name) => page.getByRole('textbox', { name, exact: true });
@@ -220,8 +221,10 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
   return Number(new URL(page.url()).pathname.split('/').pop());
 }
 async function advance(page, id, current, next, code) {
-  if (code) await field(page, current === 'returning' ? c.codeFromSender : c.codeFromRecipient).fill(code); // booked parcels name a recipient
-  await button(page, c[`advance_${current}`]).click();
+  if (code) await field(page, current === 'at_pickup' ? c.pickupCodeLabel : current === 'returning' ? c.codeFromSender : c.codeFromRecipient).fill(code); // booked parcels name a recipient
+  const advance = button(page, c[`advance_${current}`]);
+  // The exact-cash screen names the amount collected instead of the transition.
+  await (current === 'at_pickup' || current === 'in_transit' ? advance.or(button(page, priceLabel(c.collectGotCash))) : advance).click();
   await atStatus(id, next);
 }
 try {
@@ -278,11 +281,11 @@ try {
   const customerToken = await signup(customerPage, '0599000701', 'QA Customer');
   await signup(driverPage, '0599000702', 'QA Driver', true);
   await driverPage.getByText(c.pendingTitle, { exact: true }).waitFor();
-  assert.equal(await button(driverPage, c.accept).count(), 0);
+  assert.equal(await button(driverPage, acceptJobLabel(c)).count(), 0);
   await login(adminPage, '0599000709');
   await adminPage.goto(base + '/admin/users');
   await field(adminPage, c.search).fill('QA Driver');
-  await button(adminPage, c.permanentlyApprove).click();
+  await button(adminPage, `${c.permanentlyApprove}: QA Driver`).click();
   await adminPage.getByText(c.permanentlyApproved, { exact: true }).waitFor();
   await driverPage.reload();
   // Approval may revoke the pending session; the same credentials must still work.
@@ -342,11 +345,11 @@ try {
 
     await adminPage.goto(base + '/admin/cash');
     await adminPage.getByText(/QA Cash Driver 18(?!\d)/).waitFor(); // the name is wrapped in direction marks
-    await button(adminPage, c.cashRecord).last().scrollIntoViewIfNeeded();
+    await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).scrollIntoViewIfNeeded();
     assert.ok((await adminPage.getByText(/QA Cash Driver 1(?!\d)/).boundingBox()).y < 0, 'Cash list must be scrolled down');
-    await button(adminPage, c.cashRecord).last().click();
+    await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).click();
     await field(adminPage, c.cashAmount).waitFor();
-    await button(adminPage, c.cashRecord).last().click();
+    await button(adminPage, c.cashRecord).click();
     const cashError = adminPage.getByText(c.err_route_prohibited, { exact: true });
     await cashError.waitFor();
     await until(() => cashError.boundingBox(), box => box && box.y >= 0 && box.y + box.height <= adminPage.viewportSize().height, 'Cash error is off-screen');
@@ -450,10 +453,10 @@ try {
   await button(driverPage, c.messages).and(driverPage.locator('[aria-expanded="false"]')).click();
   await field(customerPage, c.chatMessage).fill('Please use the shop entrance.');
   await button(customerPage, c.send).click();
-  await driverPage.getByText('Please use the shop entrance.', { exact: true }).waitFor();
+  await driverPage.getByText(visibleText('Please use the shop entrance.')).waitFor();
   await field(driverPage, c.chatMessage).fill('I am at the entrance.');
   await button(driverPage, c.send).click();
-  await customerPage.getByText('I am at the entrance.', { exact: true }).waitFor();
+  await customerPage.getByText(visibleText('I am at the entrance.')).waitFor();
   await button(customerPage, c.trackingLink).and(customerPage.locator('[aria-expanded="false"]')).click();
   const shareResponse = customerPage.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/orders/${id}/share`) && r.request().method() === 'POST');
   await button(customerPage, c.shareTracking).click();
@@ -478,7 +481,7 @@ try {
     if (new URL(route.request().url()).searchParams.get('status') === 'in_transit') { transitEtaWaiting = true; await transitEtaGate; }
     await route.continue();
   });
-  await advance(driverPage, id, 'at_pickup', 'in_transit');
+  await advance(driverPage, id, 'at_pickup', 'in_transit', (await call(`/orders/${id}`, { token: customerToken })).pickupCode);
   await until(() => transitEtaWaiting, Boolean, 'The new trip-stage ETA was not requested');
   assert.equal(await recipient.getByText(/^Arrives in /).count(), 0, 'The pickup estimate cannot be relabeled as a dropoff ETA');
   releaseTransitEta();
@@ -514,7 +517,7 @@ try {
   const beforeCash = await call('/driver/cash', { token: driverToken });
   assert.ok(beforeCash.owedCents > 0);
   await adminPage.goto(base + '/admin/cash');
-  await button(adminPage, c.cashRecord).click();
+  await button(adminPage, `${c.cashRecord}: QA Driver`).click();
   await field(adminPage, c.cashAmount).fill(String(beforeCash.owedCents / 100));
   await field(adminPage, c.problemNote).fill('QA cash handover at office.');
   const cashPrompts = [];
@@ -541,7 +544,7 @@ try {
   await customerPage.getByPlaceholder('QA pickup: shop entrance').waitFor();
   await customerPage.getByPlaceholder(c.whereTo).waitFor();
   const cancelId = await booking(customerPage);
-  await button(customerPage, c.cancelOrder).click();
+  await cancelFree(customerPage, c);
   await atStatus(cancelId, 'cancelled');
   pass('send another retains pickup only; customer cancellation reaches terminal state');
 
@@ -551,7 +554,7 @@ try {
   const scheduledSnapshot = await call(`/orders/${scheduledId}?journeyProtocol=1`, { token: customerToken });
   assert.ok(!(await call('/jobs', { token: driverToken })).some(o => o.id === scheduledId), 'Future jobs must not be dispatched immediately');
   await button(customerPage, c.sheetExpand).click();
-  await button(customerPage, c.cancelOrder).click();
+  await cancelFree(customerPage, c);
   await atStatus(scheduledId, 'cancelled');
   pass('scheduled booking stays out of immediate driver dispatch and can be cancelled');
 
@@ -582,7 +585,7 @@ try {
   prompts.length = 0;
   await driverPage.getByText(new RegExp(c.parcelPickupFar.replace('{km}', '[\\d.,]+'))).waitFor({ state: 'hidden' });
   await driverPage.getByText(new RegExp(c.parcelPickupFarCity.replace('{km}', '[\\d.,]+').replace('{city}', '.+'))).waitFor({ state: 'hidden' });
-  await advance(driverPage, returnId, 'at_pickup', 'in_transit');
+  await advance(driverPage, returnId, 'at_pickup', 'in_transit', (await call(`/orders/${returnId}`, { token: customerToken })).pickupCode);
   assert.deepEqual(prompts, [], 'near or unknown, the courier is not asked');
   pass('a courier far from the pickup is warned and asked, and can still continue');
   await driverPage.unroute(farPath);
@@ -614,7 +617,7 @@ try {
   const ride = await call(`/orders/${rideId}`, { token: customerToken });
   assert.match(ride.handoverCode, /^\d{4}$/, 'the rider receives a trip code to share after payment');
   await field(driverPage, c.codeFromRider).fill(ride.handoverCode);
-  await button(driverPage, c.advance_in_transit_ride).click();
+  await button(driverPage, priceLabel(c.tripCodeEndCollect)).click();
   await atStatus(rideId, 'completed');
   pass('enabled ride service: boarding and trip completion with the rider trip code');
 
@@ -761,7 +764,7 @@ try {
   await customerPage.context().setGeolocation({ latitude: 31.9038, longitude: 35.2034, accuracy: 15 });
   await customerPage.goto(base + '/book?from=ramallah&to=nablus');
   await openPickupPin(customerPage);
-  const confirmPin = button(customerPage, c.confirmPickupSpot);
+  const confirmPin = button(customerPage, pinLabel(c, c.confirmPickupSpot));
   await until(() => confirmPin.isEnabled(), Boolean, 'Pin map did not become ready');
   const canvas = mapOf(customerPage).locator('canvas.maplibregl-canvas').last();
   const box = await canvas.boundingBox();
@@ -781,7 +784,7 @@ try {
 
   await customerPage.setViewportSize({ width: 600, height: 320 });
   await openPickupPin(customerPage);
-  const landscapeConfirm = button(customerPage, c.confirmPickupSpot);
+  const landscapeConfirm = button(customerPage, pinLabel(c, c.confirmPickupSpot));
   await until(() => landscapeConfirm.isEnabled(), Boolean, 'Landscape pin map did not become ready');
   await landscapeConfirm.scrollIntoViewIfNeeded();
   const landscapeBox = await landscapeConfirm.boundingBox();
@@ -806,9 +809,9 @@ try {
   await login(recovery, '0599000701');
   await recovery.route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await recovery.goto(base + '/book?from=ramallah&to=nablus');
-  await button(recovery, c.retry).click({ trial: true });
+  await button(recovery, `${c.mapLoadFailed} — ${c.retry}`).click({ trial: true });
   await recovery.unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
-  await button(recovery, c.retry).click();
+  await button(recovery, `${c.mapLoadFailed} — ${c.retry}`).click();
   await mapOf(recovery).locator('.maplibregl-marker').first().waitFor();
   pass('failed map library download shows fallback and recovers with Retry');
 
@@ -821,7 +824,7 @@ try {
   await short.goto(`${base}/order/${coveredId}`);
   await short.getByText(c.findingTitle, { exact: true }).waitFor();
   // The top card names the service under the order number, also on a short window, unless Accept says it.
-  const topCard = page => page.getByText(orderCode(coveredId), { exact: true }).locator('xpath=..');
+  const topCard = page => page.getByText(visibleText(orderCode(coveredId))).locator('xpath=..');
   await topCard(short).getByText(c.parcel, { exact: true }).waitFor();
   const { column, columnRetry, between, placed, retryNow, wheel } = fallbackOn(short);
   await columnRetry.waitFor();
@@ -1046,7 +1049,7 @@ try {
   pass('Nearby and intercity cars, next stop and ETA stay visible after landscape rotation and Recenter on either side of the sheet');
 
   stage = 'cold map weight budget and warm HTTP cache';
-  // Maps Item 2: enforce cold Brotli wire ceiling (<= 330 KB first-party, measured 276,316 B on SM-A5360) and zero-wire warm cache reuse.
+  // Maps Item 2: enforce cold Brotli wire ceiling (<= 330 KB first-party, measured 276,316 B on SM-A5360) and zero warm payload bytes. The HTML shell must still validate its ETag.
   const budgetCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   const budgetPage = await budgetCtx.newPage();
   await budgetPage.addInitScript(() => {
@@ -1057,11 +1060,18 @@ try {
   await budgetCdp.send('Network.enable');
   const browse = { mode: 'browse', language: 'ar', center: pickup };
   const measureFirstPartyMap = async (cacheDisabled, config = browse, update = null) => {
-    const seen = new Map();
+    const seen = new Map(), networkStatus = new Map(), requested = new Map(), failed = new Map();
+    const onRequest = p => {
+      if (p.request.url.startsWith(`${base}/`)) requested.set(p.requestId, p.request.url.slice(base.length));
+    };
+    // Chromium exposes a revalidated document as 200 to JavaScript, but the actual
+    // HTTP status is carried in ExtraInfo (which can precede responseReceived).
+    const onExtra = p => networkStatus.set(p.requestId, p.statusCode);
     const onResp = p => {
-      if (p.response.url.startsWith(base)) {
+      if (p.response.url.startsWith(`${base}/`)) {
         seen.set(p.requestId, {
           path: new URL(p.response.url).pathname,
+          url: p.response.url,
           status: p.response.status,
           encoding: p.response.headers['content-encoding'] || p.response.headers['Content-Encoding'] || 'none',
           fromCache: !!(p.response.fromDiskCache || p.response.fromMemoryCache || p.response.status === 304),
@@ -1071,7 +1081,13 @@ try {
     };
     const done = new Set();
     const onFin = p => { const r = seen.get(p.requestId); if (r) r.bytes = p.encodedDataLength || 0; done.add(p.requestId); };
-    const onFail = p => done.add(p.requestId);
+    const onFail = p => {
+      const path = requested.get(p.requestId) || seen.get(p.requestId)?.path;
+      if (path) failed.set(path, p.errorText);
+      done.add(p.requestId);
+    };
+    budgetCdp.on('Network.requestWillBeSent', onRequest);
+    budgetCdp.on('Network.responseReceivedExtraInfo', onExtra);
     budgetCdp.on('Network.responseReceived', onResp);
     budgetCdp.on('Network.loadingFinished', onFin);
     budgetCdp.on('Network.loadingFailed', onFail);
@@ -1098,10 +1114,32 @@ try {
       await budgetPage.waitForLoadState('networkidle', { timeout: 20_000 })
         .catch(() => { throw new Error('map page never went network-idle: a request still pending would be missing from the wire budget'); });
       // Bytes land on loadingFinished: an asset still downloading at the cutoff would count as 0 B.
-      for (const until = Date.now() + 10_000; [...seen.keys()].some(id => !done.has(id)) && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
-      assert.ok([...seen.keys()].every(id => done.has(id)), `first-party map requests still downloading after 10 s: ${JSON.stringify([...seen].filter(([id]) => !done.has(id)).map(([, r]) => r.path))}`);
-      return [...seen.values()];
+      // Chromium reports the module preload and a separate start for a dedicated
+      // worker. The latter finishes on its own target, never on this page session.
+      // Require both the finished HTTP preload in the budget and the live worker.
+      const transferredWorker = id => {
+        const path = requested.get(id);
+        if (seen.has(id) || !path?.endsWith('/maplibre-gl-worker.mjs')) return;
+        if ([...requested].filter(([key, url]) => url === path && !seen.has(key)).length !== 1) return;
+        const preloads = [...seen].filter(([, asset]) => asset.url === base + path);
+        if (preloads.length !== 1) return;
+        const [[key, preload]] = preloads;
+        if (preload.status !== 200 || !done.has(key) || (cacheDisabled && !preload.bytes)) return;
+        return budgetPage.workers().find(worker => worker.url() === base + path);
+      };
+      const pending = () => [...new Set([...requested.keys(), ...seen.keys()])].filter(id => !done.has(id) && !transferredWorker(id));
+      for (const until = Date.now() + 10_000; pending().length && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
+      assert.deepEqual(pending().map(id => requested.get(id) || seen.get(id).path), [], 'first-party map requests still downloading after 10 s');
+      assert.deepEqual([...failed], [], 'failed first-party map requests must not count as zero-byte cache hits');
+      for (const [id, path] of requested) if (!seen.has(id)) {
+        const worker = transferredWorker(id);
+        assert.ok(worker, `missing first-party response for ${path}`);
+        assert.equal(await worker.evaluate(() => self.location.href), base + path, 'worker must answer on its own target');
+      }
+      return [...seen].map(([id, record]) => ({ ...record, wireStatus: networkStatus.get(id) }));
     } finally {
+      budgetCdp.off('Network.requestWillBeSent', onRequest);
+      budgetCdp.off('Network.responseReceivedExtraInfo', onExtra);
       budgetCdp.off('Network.responseReceived', onResp);
       budgetCdp.off('Network.loadingFinished', onFin);
       budgetCdp.off('Network.loadingFailed', onFail);
@@ -1113,11 +1151,17 @@ try {
   assert.ok(!coldAssets.some(a => a.path.endsWith('.woff2')), 'The browse map must not download route label fonts');
   assert.ok(coldAssets.every(a => a.encoding === 'br'), `Every first-party map asset must be Brotli-compressed: ${JSON.stringify(coldAssets)}`);
   assert.ok(coldWire > 0 && coldWire <= 330_000, `First-party cold map wire weight ${coldWire} B exceeded 330,000 B budget`);
-  const warmAssets = await measureFirstPartyMap(false);
+  await measureFirstPartyMap(false); // prime the cache after a disabled-cache measurement
   const warmAssetsSecond = await measureFirstPartyMap(false);
-  void warmAssets;
-  const warmWire = warmAssetsSecond.reduce((sum, a) => sum + a.bytes, 0);
-  assert.equal(warmWire, 0, `Warm map open must hit HTTP cache with 0 first-party wire bytes, saw ${warmWire} B: ${JSON.stringify(warmAssetsSecond)}`);
+  // server/main.ts and map-cache.test.mjs require no-cache + ETag, not stale immutable HTML.
+  const pagesOnWire = warmAssetsSecond.filter(asset => asset.path === '/map/v1/map.html');
+  assert.equal(pagesOnWire.length, 1, 'the map must revalidate exactly once');
+  const [pageOnWire] = pagesOnWire;
+  assert.equal(pageOnWire.wireStatus, 304, 'a 200 would redownload the map instead of revalidating');
+  assert.ok(pageOnWire.bytes > 0 && pageOnWire.bytes <= 2048, 'only bounded revalidation headers belong on the wire');
+  const warmStatic = warmAssetsSecond.filter(asset => asset !== pageOnWire);
+  assert.ok(warmStatic.length >= 4, 'the warm run must still exercise the module graph');
+  assert.equal(warmStatic.reduce((sum, asset) => sum + asset.bytes, 0), 0, 'immutable map assets must transfer zero bytes');
   // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
   const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
     { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
@@ -1129,7 +1173,7 @@ try {
   assert.ok(routeWire > coldWire && routeWire <= 330_000, `Labelled cold route wire weight ${routeWire} B exceeded the 330,000 B budget (browse ${coldWire} B)`);
   await budgetCtx.close();
   pass(`labelled cold route wire weight (${routeWire} B <= 330,000 B budget) with one label face`);
-  pass(`cold map Brotli wire weight (${coldWire} B <= 330,000 B budget) and 0 B warm cache reuse verified`);
+  pass(`page session incl. worker preload: cold map Brotli wire weight (${coldWire} B <= 330,000 B budget) and 0 B warm payload plus ${pageOnWire.bytes} B of 304 headers verified`);
 
   stage = 'map tile failure';
   const badTiles = await newPage();
@@ -1157,10 +1201,10 @@ try {
   await webBadTiles.goto(base + '/book?from=ramallah&to=nablus');
   await openPickupPin(webBadTiles);
   await webBadTiles.getByText(c.pinUnavailable, { exact: true }).waitFor();
-  assert.equal(await button(webBadTiles, c.confirmPickupSpot).count(), 0, 'A blank web map cannot confirm a pin');
+  assert.equal(await button(webBadTiles, pinLabel(c, c.confirmPickupSpot)).count(), 0, 'A blank web map cannot confirm a pin');
   await webBadTiles.unroute(basemapTile);
-  await webBadTiles.getByRole('button', { name: c.retry, exact: true }).last().click();
-  await until(() => button(webBadTiles, c.confirmPickupSpot).isEnabled(), Boolean, 'The web pin picker did not recover after tile service returned');
+  await button(webBadTiles, `${c.mapLoadFailed} — ${c.retry}`).click();
+  await until(() => button(webBadTiles, pinLabel(c, c.confirmPickupSpot)).isEnabled(), Boolean, 'The web pin picker did not recover after tile service returned');
   pass('web pin picker refuses blank tiles and recovers after Retry');
 
   stage = 'responsive role screens';
@@ -1209,13 +1253,15 @@ try {
   await pricePage.route(pricePath, route => route.fulfill({ status: 409, json: { error: 'route_prohibited' } }));
   await pricePage.goto(base + '/book?from=ramallah&to=nablus');
   await pricePage.getByText(c.err_route_prohibited, { exact: true }).waitFor();
-  assert.equal(await button(pricePage, c.request).count(), 0, 'A refused route offers Retry and cannot be requested');
-  assert.equal(await button(pricePage, c.retry).isEnabled(), true);
+  assert.equal(await button(pricePage, new RegExp(`^${c.request}`)).count(), 0, 'A prohibited route cannot be requested');
+  assert.equal(await button(pricePage, c.retry).count(), 0, 'A permanent refusal must not offer a blind retry');
+  await button(pricePage, c.routeChangeDestination).click();
+  await pricePage.getByRole('textbox', { name: `${c.dropoff}: Nablus`, exact: true }).waitFor();
   await pricePage.unroute(pricePath);
   await pricePage.route(pricePath, route => route.abort());
-  await button(pricePage, c.retry).click();
+  await pricePage.goto(base + '/book?from=ramallah&to=nablus');
   await pricePage.getByText(c.quote_failed, { exact: true }).waitFor();
-  assert.equal(await button(pricePage, c.request).count(), 0, 'A failed price offers Retry and cannot be requested');
+  assert.equal(await button(pricePage, new RegExp(`^${c.request}`)).count(), 0, 'A failed price offers Retry and cannot be requested');
   assert.equal(await button(pricePage, c.retry).isEnabled(), true);
   await pricePage.unroute(pricePath);
   for (const status of [401, 408, 429, 500]) {
@@ -1226,7 +1272,8 @@ try {
     // 300 ms quote debounce plus a mocked reply, and the sentence was already back (seen at 429 on the test PC).
     await response;
     await pricePage.getByText(c.quote_failed, { exact: true }).waitFor();
-    assert.equal(await button(pricePage, c.request).count(), 0, `${status} must leave Request unavailable`);
+    assert.equal(await button(pricePage, new RegExp(`^${c.request}`)).count(), 0, `${status} must leave Request unavailable`);
+    assert.equal(await button(pricePage, c.routeChangeDestination).count(), 0, `${status} must not block the route`);
     assert.equal(await button(pricePage, c.retry).isEnabled(), true);
     await pricePage.unroute(pricePath);
   }

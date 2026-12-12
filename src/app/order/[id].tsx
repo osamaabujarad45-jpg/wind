@@ -273,7 +273,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // A ride ends with the rider's trip code too, given once they have paid (owner, 23 Nov 2026), like a parcel's delivery code.
   // The server refuses every advance during a safety pause, so no code or PIN is asked for then.
   const needsCode = !order.safetyHold && (rideAction === 'boarding' || needsParcelPickupCode || order.status === 'in_transit' || (order.status === 'returning' && !order.supportHasGoods));
-  const codeLabel = rideAction === 'boarding' ? c.rideEnterCode : needsParcelPickupCode ? c.codeFromSender : order.status === 'returning' ? (order.service === 'shop' ? c.codeFromShop : c.codeFromSender) : order.service === 'ride' ? c.codeFromRider : codeFromRecipient ? c.codeFromRecipient : c.codeFromCustomer;
+  const codeLabel = rideAction === 'boarding' ? c.rideEnterCode : needsParcelPickupCode ? c.pickupCodeLabel : order.status === 'returning' ? (order.service === 'shop' ? c.codeFromShop : c.codeFromSender) : order.service === 'ride' ? c.codeFromRider : codeFromRecipient ? c.codeFromRecipient : c.codeFromCustomer;
   // A part-typed code must never start a command: the recovery path refuses it unsent and the field stayed locked. An empty
   // one is still sent, as before: the server completes an older ride saved without a code. Boarding and parcel pickup need all four.
   const codeShort = needsCode && !/^\d{4}$/.test(code) && (code !== '' || rideAction === 'boarding' || needsParcelPickupCode);
@@ -587,7 +587,9 @@ function OrderDetail({ me }: { me: Me | null }) {
     </View>}
     {isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning' && <View style={styles.section}>
       {!!order.returnRequestedAt && <Txt variant="caption">{c.returnRequested}</Txt>}
-      {!!order.resendRequestedAt && <Txt variant="caption">{c.resendRequested}</Txt>}
+      {order.status === 'on_hold' && (order.resendHold?.allowed === false
+        ? <Txt variant="caption">{c.err_reattempt_limit}</Txt>
+        : !!order.resendRequestedAt && <Txt variant="caption">{c.resendRequested}</Txt>)}
       {recipientOpen ? <View style={{ gap: 8, marginTop: order.returnRequestedAt ? 8 : 0 }}>
         <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} maxLength={60} />
         <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={setRecipientPhone} keyboardType="phone-pad" placeholder={c.recipientPhoneHint} />
@@ -602,9 +604,9 @@ function OrderDetail({ me }: { me: Me | null }) {
         {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <Button title={c.returnRequest} variant="outline" size="sm" icon="arrow-back-outline"
           loading={busy === 'return'} disabled={!!busy}
           onPress={() => act('return', `/orders/${order.id}/return-request`, {})} />}
-        {!order.resendRequestedAt && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' && <Button title={c.reattempt} variant="outline" size="sm" icon="refresh-outline"
+        {!order.resendRequestedAt && order.resendHold?.allowed !== false && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' && <Button title={c.reattempt} variant="outline" size="sm" icon="refresh-outline"
           loading={busy === 'resend'} disabled={!!busy}
-          onPress={() => act('resend', `/orders/${order.id}/resend-request`, {})} />}
+          onPress={() => act('resend', `/orders/${order.id}/resend-request`, { attempt: order.resendHold?.attempt })} />}
       </Row>}
     </View>}
     {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onChange={setData} />}
@@ -772,6 +774,8 @@ function OrderDetail({ me }: { me: Me | null }) {
         admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open. */}
     {isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
       <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
+      {!!order.returnRequestedAt && <Txt variant="label">{c.returnRequested}</Txt>}
+      {order.status === 'on_hold' && !!order.resendRequestedAt && order.reattemptAllowed !== false && <Txt variant="label">{c.resendRequested}</Txt>}
       <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
         onChangeText={reason => setDecision({ id, reason })} />
       {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>

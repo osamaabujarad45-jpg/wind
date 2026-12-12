@@ -29,7 +29,7 @@ import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
-import { registerOrderRecipientRoutes } from './domain/order-recipient.ts';
+import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -389,6 +389,10 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     ? await returnCustody(persistence, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && Date.now() - r.loc_at <= 120_000;
+  // SHIP-08: expose no event history to the sender; they need only this hold's decision.
+  const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
+    && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
+    ? await deliveryPolicy(r.id) : undefined;
   const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || Date.now() - r.updated_at <= DAY);
   const dispatchInfo = await dispatch.summary(r.id, viewer.role === 'driver' ? viewer.id : undefined);
   const rideInfo = await rideLifecycle.summary(r.id, viewer, r);
@@ -422,7 +426,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     sharing: personal && !!r.share_token_hash, scheduledFor: r.scheduled_for ?? null, discount: r.discount ?? 0,
     returnCode: personal && r.status === 'returning' && r.service !== 'shop' && !driverTrackingEnded ? r.return_code ?? null : null,
     returnRequestedAt: owner || assigned || viewer.role === 'admin' ? r.return_requested_at ?? null : null,
-    resendRequestedAt: owner || assigned || viewer.role === 'admin' ? r.resend_requested_at ?? null : null,
+    resendRequestedAt: (owner || assigned) && (r.status !== 'on_hold' || exceptionReasons.includes(r.exception_reason))
+      && (!delivery || r.resend_requested_at >= delivery.since) ? r.resend_requested_at ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
     exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
@@ -432,8 +437,10 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     ...(assigned && activeStatuses.includes(r.status) && r.safety_latest != null && !(r.safety_open > 0)
       && { proofVersion: Number(r.safety_latest) }),
     // SHIP-08: a parcel or freight delivery failure may be reattempted twice; a support hold is not a delivery attempt.
-    ...(viewer.role === 'admin' && r.status === 'on_hold' && (r.service === 'parcel' || r.service === 'freight') && exceptionReasons.includes(r.exception_reason)
-      && { reattemptAllowed: (await orderDeliveryAttempts(r.id)) < 3 }),
+    ...(viewer.role === 'admin' && delivery && { reattemptAllowed: delivery.allowed }),
+    ...(personal && r.service === 'parcel' && delivery && {
+      resendHold: { attempt: delivery.attempt, allowed: delivery.allowed },
+    }),
     // Support took the goods from this assignment's captain mid-return (CUSTODY_TAKEN): the captain's return code no longer closes
     // the order, and only office intake by support remains (Sol recheck of PR #101, HIGH 1).
     ...(custody && (viewer.role === 'admin' || assigned) && { supportHasGoods: custody.supportHasGoods }),
@@ -861,8 +868,11 @@ function auditDetail(event: Row): Row {
   try { return (JSON.parse(String(event.detail)) ?? {}) as Row; } catch { return {}; }
 }
 // SHIP-08: the reattempt limit is the order's, whichever captain failed; pay (below) counts the holding captain's attempts.
-const orderDeliveryAttempts = async (orderId: number) =>
-  Number((await one("SELECT COUNT(*) AS n FROM security_events WHERE order_id = ? AND action = 'DELIVERY_EXCEPTION'", orderId))?.n);
+async function deliveryPolicy(orderId: number) {
+  const event = await one("SELECT COUNT(*) AS n, MAX(created_at) AS since FROM security_events WHERE order_id = ? AND action = 'DELIVERY_EXCEPTION'", orderId);
+  const attempt = Number(event?.n);
+  return { attempt, allowed: attempt < DELIVERY_ATTEMPT_LIMIT, since: Number(event?.since ?? 0) };
+}
 async function shippingDeliveryAttempts(order: Row) {
   const events = await all("SELECT detail, created_at FROM security_events WHERE order_id = ? AND actor_id = ? AND action = 'DELIVERY_EXCEPTION'", order.id, order.driver_id);
   return events.filter(event => {
@@ -3925,7 +3935,12 @@ registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrd
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
   db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, wakeOrderLive, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
-registerOrderRecipientRoutes(route, { fail, text, normalizePhone, wakeOrderLive, getOrder, run });
+registerOrderRecipientRoutes(route, {
+  fail, text, normalizePhone, wakeOrderLive, getOrder, run, deliveryPolicy,
+  // PG and profile-mode SQLite already own the order write. Plain SQLite's atomic()
+  // is a request scope only; take BEGIN IMMEDIATE before the first authority read.
+  serializeResend: work => persistence.inTransaction ? work() : persistence.transaction(work, { commandId: randomUUID() }),
+});
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
 const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]> => {
@@ -4106,7 +4121,8 @@ async function reportException(user: User, id: number, body: Row) {
     return (await getOrder(r.id, user));
   }
   if (r.service === 'shop') await shop.recordSeals(r, body, 'fail', user.id);
-  (await run("UPDATE orders SET status = 'on_hold', exception_reason = ?, updated_at = ? WHERE id = ?", body.reason, now, r.id));
+  // A retry belongs to the preceding hold. Keep it replayable until a new failed delivery starts.
+  await run("UPDATE orders SET status = 'on_hold', exception_reason = ?, resend_requested_at = NULL, updated_at = ? WHERE id = ?", body.reason, now, r.id);
   (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'DELIVERY_EXCEPTION', ?, ?)`,
     user.id, r.id, JSON.stringify({ reason: body.reason, note: text(body.note, 200, false), assignmentEpoch: r.assignment_epoch }), now));
   await queuePush([r.customer_id], 'on_hold', r.id); // SPEC-exception-push.md
@@ -4162,7 +4178,7 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
     if (confirmsReturn && privateSqliteCustody()) await safetyFree(id);
     await shop.guardResolve(id, confirmsReturn ? 'confirm_return' : action);
     if (body.action === 'reattempt' && (order.service === 'parcel' || order.service === 'freight') && exceptionReasons.includes(order.exception_reason)) {
-      if (await orderDeliveryAttempts(id) >= 3) fail(409, 'reattempt_limit');
+      if (!(await deliveryPolicy(id)).allowed) fail(409, 'reattempt_limit');
     }
     // Each update re-checks the state it leaves, so two concurrent resolves (a double submit, two admins) decide once:
     // PostgreSQL's BEGIN does not lock the row read above.
