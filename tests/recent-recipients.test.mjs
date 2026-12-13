@@ -161,11 +161,11 @@ try {
   const repeater = await call('/auth/register', { body: { phone: '0599720088', name: 'Repeater', password: 'secret1' } });
   const nowMs = Date.now();
   await persistence.run(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,recipient_name,recipient_phone,created_at,updated_at)
-    VALUES(?,'parcel',0,'ramallah','nablus','A','B',?,'Box','small',0,20,3,'completed','Earlier Four','0599720201',?,?)`,
+    VALUES(?,'parcel',0,'ramallah','nablus','A','B',?,'Box','small',0,20,3,'searching','Earlier Four','0599720201',?,?)`,
     repeater.user.id, repeater.user.phone, nowMs - 10 * DAY, nowMs - 10 * DAY);
   for (let i = 0; i < 205; i++) {
     await persistence.run(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,recipient_name,recipient_phone,created_at,updated_at)
-      VALUES(?,'parcel',0,'ramallah','nablus','A','B',?,'Box','small',0,20,3,'completed','Repeat One','0599720200',?,?)`,
+      VALUES(?,'parcel',0,'ramallah','nablus','A','B',?,'Box','small',0,20,3,'searching','Repeat One','0599720200',?,?)`,
       repeater.user.id, repeater.user.phone, nowMs - 205_000 + i * 1_000, nowMs - 205_000 + i * 1_000);
   }
   const pagedPhones = phones(await recipients(repeater));

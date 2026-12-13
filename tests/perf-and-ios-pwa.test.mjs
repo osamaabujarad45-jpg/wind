@@ -225,6 +225,7 @@ test('useApi skips redundant setData on byte-identical polls and applies Retry-A
       export const useState=v=>[typeof v==='function'?v():v,n=>{s.sets.push(n);}];
       export const useEffect=fn=>fn(); export const useCallback=fn=>fn;`,
     'react-native': `const s=globalThis.__perfApiTest;export const Platform={OS:'web'};
+      export const Linking={getInitialURL:async()=>null,addEventListener:()=>({remove:()=>{}})};
       export const AppState={currentState:'active',addEventListener:(_e,fn)=>{s.listener=fn;return {remove:()=>{s.listener=null;}};}};`,
     'expo-constants': `export default {expoConfig:{}};`,
     'expo-router': `export const useFocusEffect=fn=>{globalThis.__perfApiTest.focus=fn;};`,
@@ -232,7 +233,8 @@ test('useApi skips redundant setData on byte-identical polls and applies Retry-A
       export class ApiError extends Error{constructor(m,status,f,r,retryAfterMs){super(m);this.status=status;this.retryAfterMs=retryAfterMs;}}
       export const errorCode=e=>e instanceof ApiError?e.message:'server_error';
       export const request=async ()=>{s.calls++;return s.response();};
-      export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const invalidateApiSessionActions=()=>{};`,
+      export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+    './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
     './offline-recovery': `export const cacheOrderSummaries=()=>Promise.resolve();`,
     './storage': `export const storage={get:async()=>null,set:async()=>{}};`,
     './wire-contracts': `export const readOrder=v=>v;`,

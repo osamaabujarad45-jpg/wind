@@ -23,12 +23,14 @@ export function isOwnerControlAndroidApp(): boolean {
   return isOwnerControlAndroidTarget(Platform.OS, Constants.expoConfig?.android?.package);
 }
 
-const ownerDeviceReady: Promise<void> = loadOrProvisionOwnerDeviceToken({
-  enabled: isOwnerControlAndroidApp(),
-  storage,
-  getInitialUrl: () => Linking.getInitialURL(),
-  configure: configureOwnerDeviceToken,
-});
+let ownerDeviceReady: Promise<void> | null = isOwnerControlAndroidApp()
+  ? loadOrProvisionOwnerDeviceToken({
+      enabled: true,
+      storage,
+      getInitialUrl: () => Linking.getInitialURL(),
+      configure: configureOwnerDeviceToken,
+    }).finally(() => { ownerDeviceReady = null; })
+  : null;
 
 if (isOwnerControlAndroidApp()) {
   Linking.addEventListener('url', ({ url }) => {
@@ -55,7 +57,7 @@ const updateLink = process.env.EXPO_PUBLIC_UPDATE_URL?.trim();
 export const UPDATE_URL = updateLink && updateLink.startsWith('https://') ? updateLink : null;
 
 export const api = async <T>(path: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> => {
-  await ownerDeviceReady;
+  if (ownerDeviceReady) await ownerDeviceReady;
   const revision = apiSessionRevision();
   const optIn = /^\/(?:orders|jobs|offers|route|price|admin\/orders)(?:[/?]|$)/.test(path);
   const requestPath = optIn && !/[?&]journeyProtocol=/.test(path) ? `${path}${path.includes('?') ? '&' : '?'}journeyProtocol=1` : path;
