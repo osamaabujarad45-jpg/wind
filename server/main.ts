@@ -2156,7 +2156,8 @@ async function profileNoticeCurrent(notice: ProfileNotice) {
       && enabledServices.includes(order.service) && servesFor(account.vehicle).includes(order.service)
       && (order.scheduled_for == null || order.scheduled_for <= Date.now() + RELEASE_BEFORE)
       && !await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', order.id, notice.userId)
-      && (order.service !== 'shop' || !await shop.driverExcluded(order.id, notice.userId));
+      && (order.service !== 'shop' || !await shop.driverExcluded(order.id, notice.userId))
+      && !await eligibility.documentExpired(notice.userId);
   }
   if (owner) return !!await one('SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_id = ?', order.id, owner.id);
   if (notice.kind === 'shop_consent' && !await one(`SELECT 1 FROM shop_orders s JOIN shop_changes c ON c.order_id = s.order_id
@@ -2211,6 +2212,8 @@ async function livePushSession(userId: number, sessionHash: string | null) {
 async function profilePushTarget(userId: number, sessionHash: string | null, kind: PushKind, orderId: number, url: string, context: PushContext) {
   // Existing browser and native subscriptions can belong to a device outside Wind Control.
   if (privateAdminEnabled() && await one("SELECT 1 FROM users WHERE id = ? AND role = 'admin'", userId)) return null;
+  // P63.3: a captain whose enrolled papers lapsed receives no job push or profile-update badge.
+  if (kind === 'job' && await eligibility.documentExpired(userId)) return null;
   // Preserve urgency from the source event kind even when cross-profile privacy rewrites target.kind.
   const urgent = isUrgentPushKind(kind);
   const full = { kind, order: orderId, url, urgent };
@@ -2416,9 +2419,11 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
       loads.set(Number(o.driver_id), [...(loads.get(Number(o.driver_id)) ?? []), { service: o.service as Service, shared: !!Number(o.shared ?? 0), option: o.option == null ? null : String(o.option) }]);
     drivers = candidates.filter(d => canTake(loads.get(Number(d.id)) ?? [], service, next, (d.vehicle ?? null) as Vehicle | null)).slice(0, 100);
   }
-  if (accountModes) {
-    const candidates = await Promise.all(drivers.map(async driver => await profileAssignmentRefusal({ id: orderId, service }, driver.id) ? null : driver));
-    drivers = candidates.filter(driver => driver !== null);
+  if (drivers.length) {
+    const eligible = await Promise.all(drivers.map(async driver =>
+      (accountModes && await profileAssignmentRefusal({ id: orderId, service }, driver.id))
+        || await eligibility.documentExpired(Number(driver.id)) ? null : driver));
+    drivers = eligible.filter((driver): driver is Row => driver !== null);
   }
   await queuePush(drivers.map(d => d.id as number), 'job', orderId);
   return true;
@@ -5813,7 +5818,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         && !(await durableProtocolAvailable(persistence))) fail(503, 'durable_schema_required');
       let failure: HttpError | undefined;
       payload = await persistence.atomic({ id: user?.id, correlationId, purpose: user ? undefined : url.pathname.startsWith('/api/partner/') ? 'partner_api' : 'http_public' }, async () => {
-        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; const driverWorkCommand = req.method === 'POST' && /^\/api\/jobs\/\d+\/(?:accept|offer)$/.test(url.pathname); return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, id => getOrder(id, user!, false, false, driverWorkCommand), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined }); }
+        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; const driverWorkCommand = req.method === 'POST' && /^\/api\/jobs\/\d+\/(?:accept|offer)$/.test(url.pathname); return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, (id, allowLapsed = false) => getOrder(id, user!, false, false, allowLapsed && driverWorkCommand), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined }); }
         catch (error) { if (!(error instanceof HttpError)) throw error; failure = error; }
       });
       if (failure) throw failure;

@@ -61,9 +61,13 @@ try {
 const g=await fixture('docexpiry');
 try {
   await g.setupCoverage();await g.verify();
+  const offeredBefore=await g.book({pricing:'smart'});await g.assess(offeredBefore);
+  const offerCmd=randomUUID(),offeredVer=(await g.db.one('SELECT version FROM orders WHERE id=?',offeredBefore.id)).version;
+  await g.call(`/jobs/${offeredBefore.id}/offer`,{token:g.d1.token,body:{price:offeredBefore.price,commandId:offerCmd,expectedVersion:offeredVer}});
   const carried=await g.book();await g.assess(carried);
   await g.call(`/jobs/${carried.id}/accept`,{token:g.d1.token,body:{}});
   const open=await g.book();await g.assess(open);
+  for(const driver of [g.d1,g.d2]) await g.call('/push/native/register',{token:driver.token,body:{expoPushToken:`ExpoPushToken[synthetic-p63-${driver.user.id}]`,deviceId:randomUUID(),platform:'android',lang:'en'}});
   assert.ok((await g.call('/jobs',{token:g.d1.token})).some(job=>job.id===open.id),'current papers: the open job is listed');
   await g.call(`/orders/${open.id}/scope`,{token:g.d1.token});
   assert.equal(await eligibility(g).documentRefusal(g.d1.user.id),null);
@@ -75,6 +79,12 @@ try {
   assert.deepEqual(await g.call('/jobs?page=1',{token:g.d1.token}),{version:1,jobs:[],nextCursor:null});
   await g.call(`/orders/${open.id}`,{token:g.d1.token,expect:404});
   await g.call(`/orders/${open.id}/live`,{token:g.d1.token,expect:404});
+  await g.call(`/jobs/${offeredBefore.id}/offer`,{token:g.d1.token,body:{price:offeredBefore.price,commandId:offerCmd,expectedVersion:offeredVer},expect:404});
+  const openVer=(await g.db.one('SELECT version FROM orders WHERE id=?',open.id)).version;
+  assert.equal((await g.call(`/jobs/${open.id}/accept`,{token:g.d1.token,body:{commandId:randomUUID(),expectedVersion:openVer},expect:409})).error,'driver_document_invalid');
+  const open2=await g.book();
+  assert.equal((await g.db.one(`SELECT count(*) n FROM outbox o JOIN domain_events e ON e.id=o.event_id WHERE e.order_id=? AND o.destination LIKE ?`,open2.id,`expon:${g.d1.user.id}:%`)).n,0,'lapsed enrolled captain receives no job push');
+  assert.equal((await g.db.one(`SELECT count(*) n FROM outbox o JOIN domain_events e ON e.id=o.event_id WHERE e.order_id=? AND o.destination LIKE ?`,open2.id,`expon:${g.d2.user.id}:%`)).n,1,'legacy captain still receives the job push');
   assert.equal((await g.call(`/orders/${carried.id}`,{token:g.d1.token})).id,carried.id,'the carried order stays readable');
   await g.call(`/orders/${open.id}/scope`,{token:g.d1.token,expect:404});
   assert.equal((await g.call(`/jobs/${open.id}/accept`,{token:g.d1.token,body:{},expect:409})).error,'driver_document_invalid');
