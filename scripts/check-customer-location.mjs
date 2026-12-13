@@ -87,6 +87,7 @@ try {
   await page.evaluate(() => { window.locationReview.permission = 'prompt'; window.locationReview.next = 0; });
   await pickupRow().click();
   await page.getByRole('button', { name: c.setOnMap, exact: true }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(f => f.contentWindow?.windMap?.loaded?.()));
   await page.getByRole('button', { name: c.useLocation, exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.locationReview.next), 0, 'opening an unconsented map never starts the provider');
   await page.getByRole('button', { name: c.useLocation, exact: true }).click();

@@ -11,7 +11,7 @@ import { layers, motion, sheet, sheetDepth, sizes, space } from './theme';
 import { aloud } from './model';
 
 const GRIP = sheet.grip.area;
-const HEADER_MIN = 120;
+const HEADER_MIN = 144;
 const nativeDriver = Platform.OS !== 'web';
 /** A sideways phone has no height to spare: the sheet stands beside the map instead of over it. */
 export const SIDE_SHEET = sheet.side;

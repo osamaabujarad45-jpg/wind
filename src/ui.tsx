@@ -179,8 +179,8 @@ export function Screen({ children, onRefresh, footer, scrollRef }: {
   // Android is edge-to-edge, so the keyboard no longer resizes the window: pad by the overlap instead. The ScrollView then
   // shrinks and Android scrolls the focused field into view, and the footer rides on the keyboard. iOS screens wrap their own.
   return <SafeAreaView edges={inTabs ? ['top'] : ['top', 'bottom']} style={[styles.safe, wide && styles.safeWide]}>
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
-      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+    <KeyboardAvoidingView style={{ flex: 1, overflow: 'hidden' }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+      <ScrollView ref={scrollRef} style={{ flex: 1, overflow: 'hidden' }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}>
         {children}
       </ScrollView>

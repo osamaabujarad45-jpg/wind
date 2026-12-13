@@ -978,7 +978,7 @@ function BookForm() {
   const quoteStatus = ready && available && !pending && !parcelNeedsPin && !routeUnavailableMode && (quoting || quoteFailed) ? requestReason : null;
   const parcelCashLine = parcelCashTerms(c, cashPayer, recipientName);
   const serviceControlsLocked = busy || !!pending || !ready || locating;
-  const holdReason = pending ? undefined : requestReason ?? (!missingStop ? missingField?.reason : undefined);
+  const holdReason = pending ? undefined : requestReason ?? (!missingStop && sheetOpen ? missingField?.reason : undefined);
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!ready && homeDestination) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen>
     <Header title={service === 'ride' ? c.whereTo : c.personalSendWhere} back />
@@ -1340,18 +1340,19 @@ function PriceLine({ label, value, strong }: { label: string; value: string; str
 function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: CityId; note: string; point: Point | null; saved: SavedPlace[]; onSave: (label: SavedPlace['label'], city: CityId, note: string, point: Point | null, pinOnly?: boolean) => Promise<void> }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, row } = useCopy();
+  const { c, row, rtl } = useCopy();
   const [open, setOpen] = useState(false);
   const trimmed = note.trim();
   const existing = saved.find(p => p.city === placeCity && p.note === trimmed);
   // Offered for an already-saved place only when it has no pin of its own and the customer placed one (not the pin it lent).
   const lent = !!point && !!existing?.point && existing.point.latitude === point.latitude && existing.point.longitude === point.longitude;
   if (!trimmed || (existing && (existing.pinSaved || !point || lent))) return null;
+  const startAlign = rtl ? 'flex-end' : 'flex-start';
   // One action that adds this pin and keeps the place's label.
-  if (existing) return <Press accessibilityLabel={c.savePin} onPress={() => void onSave(existing.label, placeCity, trimmed, point, true)} style={{ alignSelf: 'flex-start', marginTop: -6, marginBottom: 8 }}>
+  if (existing) return <Press accessibilityLabel={c.savePin} onPress={() => void onSave(existing.label, placeCity, trimmed, point, true)} style={{ alignSelf: startAlign, marginTop: -6, marginBottom: 8 }}>
     <Row gap={6} style={styles.textAction}><Ionicons name="pin-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePin}</Txt></Row>
   </Press>;
-  if (!open) return <Press accessibilityLabel={c.savePlace} onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start', marginTop: -6, marginBottom: 8 }}>
+  if (!open) return <Press accessibilityLabel={c.savePlace} onPress={() => setOpen(true)} style={{ alignSelf: startAlign, marginTop: -6, marginBottom: 8 }}>
     <Row gap={6} style={styles.textAction}><Ionicons name="bookmark-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePlace}</Txt></Row>
   </Press>;
   return <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginTop: -6, marginBottom: 8 }}>
