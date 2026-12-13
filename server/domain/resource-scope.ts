@@ -36,9 +36,13 @@ export async function scopeAvailable(db: Persistence): Promise<boolean> {
 }
 
 /** The declared row for an order, or null when migration 15 has not run. */
+const declaredScopeTablePresent = new WeakMap<Persistence, boolean>();
 export async function declaredScopeRow(db: Persistence, orderId: number): Promise<Row | null> {
   if (db.backend !== 'postgres') return null;
-  if (!(await db.one("SELECT to_regclass('order_declared_scope') AS t"))?.t) return null;
+  if (!declaredScopeTablePresent.get(db)) {
+    if (!(await db.one("SELECT to_regclass('order_declared_scope') AS t"))?.t) return null;
+    declaredScopeTablePresent.set(db, true);
+  }
   return (await db.one('SELECT * FROM order_declared_scope WHERE order_id=?', orderId)) ?? null;
 }
 

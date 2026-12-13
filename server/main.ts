@@ -391,25 +391,27 @@ async function canStartSupportReturn(order: Row) {
     && !!(await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", order.id));
 }
 
-async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: ShopBatch): Promise<Order> {
+async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: ShopBatch, destAvailable?: boolean): Promise<Order> {
   const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
   const owner = viewer.role === 'admin' || personal;
   const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
   const custody = (owner || assigned || r.service === 'shop') && r.status === 'returning' && r.service !== 'ride'
     ? await returnCustody(persistence, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
-  const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && Date.now() - r.loc_at <= 120_000;
+  const nowMs = Date.now();
+  const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && nowMs - r.loc_at <= 120_000;
   // SHIP-08: expose no event history to the sender; they need only this hold's decision.
   const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
     && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
     ? await deliveryPolicy(r.id) : undefined;
-  const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || Date.now() - r.updated_at <= DAY);
-  const dispatchInfo = await dispatch.summary(r.id, viewer.role === 'driver' ? viewer.id : undefined);
-  const rideInfo = await rideLifecycle.summary(r.id, viewer, r);
-  const scopeInfo = await resourceScope.summary(r.id, viewer, r);
+  const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || nowMs - r.updated_at <= DAY);
+  const isPg = persistence.backend === 'postgres';
+  const dispatchInfo = isPg ? await dispatch.summary(r.id, viewer.role === 'driver' ? viewer.id : undefined) : null;
+  const rideInfo = isPg ? await rideLifecycle.summary(r.id, viewer, r) : null;
+  const scopeInfo = isPg ? await resourceScope.summary(r.id, viewer, r) : null;
   // T33: destination-change visibility and pending card follow the capability, not the dialect.
   // One capability probe per request, not per order in a list.
-  const canChangeDest = (personal || assigned) && await persistence.memo('destinationAvailable', () => destinationAvailable(persistence));
+  const canChangeDest = (personal || assigned) && (destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
   const destinationChange = canChangeDest && destinationEligible(r)
     ? await pendingDestination(persistence, r) : null;
   return {
@@ -518,12 +520,15 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
 }
 
 async function toOrders(rows: Row[], viewer: User): Promise<Order[]> {
+  if (!rows.length) return [];
   const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
   const shopBatch = shopIds.length ? await shop.preload(shopIds) : undefined;
+  const destAvailable = await persistence.memo('destinationAvailable', () => destinationAvailable(persistence));
   const orders: Order[] = [];
-  // Bound database-backed serialization and leave room in the pool for other readers.
-  for (let start = 0; start < rows.length; start += 4) {
-    orders.push(...await Promise.all(rows.slice(start, start + 4).map(row => toOrder(row, viewer, undefined, shopBatch))));
+  // Bound PostgreSQL pool concurrency; on SQLite rows serialize without external pool contention.
+  const batchSize = persistence.backend === 'postgres' ? 4 : 32;
+  for (let start = 0; start < rows.length; start += batchSize) {
+    orders.push(...await Promise.all(rows.slice(start, start + batchSize).map(row => toOrder(row, viewer, undefined, shopBatch, destAvailable))));
   }
   return orders;
 }
@@ -3303,10 +3308,10 @@ route('GET', '/api/orders/:id', async ({ user, params, query }) => {
 });
 // Live driver fix (long-poll): answers the moment a fix newer than `since` lands, else after LIVE_HOLD with what it has.
 route('GET', '/api/orders/:id/live', async ({ user, params, query, req }) => {
-  let limited = false;
+  let limited = false, firstRead = true;
   return (await liveFix(async () => {
-    // A held request must not retain a session revoked while waiting for the next fix.
-    const viewer = (await authenticate(req)) ?? fail(401, 'unauthorized');
+    // Initial check reuses the already-authenticated session; wakeups after a hold re-authenticate so revoked sessions fail immediately.
+    const viewer = firstRead ? (firstRead = false, user) : ((await authenticate(req)) ?? fail(401, 'unauthorized'));
     const o = await getOrder(Number(params[0]), viewer, true);
     // Counted after the lookup: a stranger polling must not write to the database.
     if (!limited) { (await limit(identityKey('order-live', user.id), 2400, 10 * 60_000)); limited = true; }
@@ -5096,26 +5101,79 @@ route('POST', '/api/admin/orders/:id/proof-reset', async ({ user, params, body }
   });
   return { ok: true };
 });
+// Exact-epoch memo for the two expensive SQLite order-table scans in GET /api/admin/stats.
+// Keyed on (total_changes, data_version, local day start): any in-process or external write invalidates immediately (0 ms staleness).
+let sqliteOrderStatsCache: {
+  key: string;
+  orders: { completed: number; gmv: number; commission: number; discounts: number };
+  statuses: Record<string, number>;
+  services: Record<string, number>;
+  dailyCommissions: number[];
+} | null = null;
 route('GET', '/api/admin/stats', async ({ user }) => {
   need(user, 'admin');
-  const orders = (await one(`SELECT COUNT(*) completed, COALESCE(SUM(price), 0) gmv, COALESCE(SUM(commission), 0) commission,
-    COALESCE(SUM(CASE WHEN status = 'returned' AND ${noFareSql('orders')} THEN 0 ELSE discount END), 0) discounts FROM orders WHERE status IN (${finishedSql})`))!; // DRV-17 promo spend
-  const subs = (await one("SELECT COUNT(*) count, COALESCE(SUM(price), 0) revenue FROM subscriptions WHERE activated_at IS NOT NULL"))!;
   // Calendar days in server local time (set TZ), built with setDate so DST changes don't shift the buckets.
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   start.setDate(start.getDate() - 13);
   const boundaries = Array.from({ length: 15 }, (_, i) => new Date(start).setDate(start.getDate() + i));
   const daily = boundaries.slice(0, 14).map(ms => ({ date: new Date(ms).toLocaleDateString('en-CA'), commission: 0, subscriptions: 0 }));
-  // Group in the database instead of formatting every historical row on the event loop.
-  // Boundaries are local midnights, so a 23- or 25-hour DST day remains one bucket.
   const bucketCase = (column: string) => `CASE ${boundaries.slice(1, 14).map((_, i) => `WHEN ${column} < ? THEN ${i}`).join(' ')} ELSE 13 END`;
   const params = [...boundaries.slice(1, 14), boundaries[0], boundaries[14]];
-  const commissions = await all(`SELECT ${bucketCase('completed_at')} bucket, COALESCE(SUM(commission), 0) amount
-    FROM orders WHERE status IN (${finishedSql}) AND completed_at >= ? AND completed_at < ? GROUP BY bucket`, ...params);
+
+  let orders: { completed: number; gmv: number; commission: number; discounts: number };
+  let statuses: Record<string, number>;
+  let services: Record<string, number>;
+  let sqliteEpochKey: string | null = null;
+  if (db) {
+    const oc = (await one('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM orders'))!;
+    const dv = (await one('PRAGMA data_version'))!.data_version;
+    sqliteEpochKey = `${persistence.orderStatsEpoch}:${oc.n}:${oc.m}:${dv}:${boundaries[0]}:${boundaries[14]}`;
+  }
+  if (sqliteEpochKey && sqliteOrderStatsCache?.key === sqliteEpochKey) {
+    orders = { ...sqliteOrderStatsCache.orders };
+    statuses = { ...sqliteOrderStatsCache.statuses };
+    services = { ...sqliteOrderStatsCache.services };
+    for (let i = 0; i < 14; i++) daily[i].commission = sqliteOrderStatsCache.dailyCommissions[i];
+  } else {
+    // Single pass over orders computes finished totals, per-status counts, and finished per-service counts together.
+    const summaryRows = await all(`SELECT status, service, COUNT(*) n,
+      COALESCE(SUM(CASE WHEN status IN (${finishedSql}) THEN price ELSE 0 END), 0) gmv,
+      COALESCE(SUM(CASE WHEN status IN (${finishedSql}) THEN commission ELSE 0 END), 0) commission,
+      COALESCE(SUM(CASE WHEN status = 'completed' THEN discount WHEN status = 'returned' AND NOT ${noFareSql('orders')} THEN discount ELSE 0 END), 0) discounts
+      FROM orders GROUP BY status, service`);
+    orders = { completed: 0, gmv: 0, commission: 0, discounts: 0 };
+    statuses = {};
+    services = {};
+    for (const row of summaryRows) {
+      const status = String(row.status), service = String(row.service), count = Number(row.n);
+      statuses[status] = (statuses[status] ?? 0) + count;
+      if (finishedStatuses.includes(status as Order['status'])) {
+        orders.completed += count;
+        orders.gmv += Number(row.gmv);
+        orders.commission += Number(row.commission);
+        orders.discounts += Number(row.discounts);
+        services[service] = (services[service] ?? 0) + count;
+      }
+    }
+    // Group in the database instead of formatting every historical row on the event loop.
+    // Boundaries are local midnights, so a 23- or 25-hour DST day remains one bucket.
+    const commissions = await all(`SELECT ${bucketCase('completed_at')} bucket, COALESCE(SUM(commission), 0) amount
+      FROM orders WHERE status IN (${finishedSql}) AND completed_at >= ? AND completed_at < ? GROUP BY bucket`, ...params);
+    for (const row of commissions) daily[Number(row.bucket)].commission = Number(row.amount);
+    if (sqliteEpochKey) {
+      sqliteOrderStatsCache = {
+        key: sqliteEpochKey,
+        orders: { ...orders },
+        statuses: { ...statuses },
+        services: { ...services },
+        dailyCommissions: daily.map(d => d.commission),
+      };
+    }
+  }
+  const subs = (await one("SELECT COUNT(*) count, COALESCE(SUM(price), 0) revenue FROM subscriptions WHERE activated_at IS NOT NULL"))!;
   const subscriptions = await all(`SELECT ${bucketCase('activated_at')} bucket, COALESCE(SUM(price), 0) amount
     FROM subscriptions WHERE activated_at >= ? AND activated_at < ? GROUP BY bucket`, ...params);
-  for (const row of commissions) daily[Number(row.bucket)].commission = Number(row.amount);
   for (const row of subscriptions) daily[Number(row.bucket)].subscriptions = Number(row.amount);
   const pickupPayReviews = await openPickupPayReviews();
   return {
@@ -5123,8 +5181,8 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     // Promo discounts are Wind's cost (the driver's ledger credits them), so they come off the profit.
     profit: orders.commission - orders.discounts + subs.revenue,
     completed: orders.completed, activeSubscriptions: (await one("SELECT COUNT(*) n FROM subscriptions WHERE status = 'active' AND ends_at > ?", Date.now()))!.n,
-    statuses: Object.fromEntries((await all('SELECT status, COUNT(*) n FROM orders GROUP BY status')).map(r => [r.status, r.n])),
-    services: Object.fromEntries((await all(`SELECT service, COUNT(*) n FROM orders WHERE status IN (${finishedSql}) GROUP BY service`)).map(r => [r.service, r.n])),
+    statuses,
+    services,
     users: Object.fromEntries((await all("SELECT role, COUNT(*) n FROM users WHERE phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%' GROUP BY role")).map(r => [r.role, r.n])),
     pendingDrivers: (await one(`SELECT COUNT(*) n FROM users u WHERE (u.role = 'driver' AND u.status = 'pending')
       ${accountModes ? "OR (u.role = 'driver' AND u.status = 'active' AND u.captain_state = 'review') OR (u.role = 'customer' AND u.status = 'active' AND EXISTS (SELECT 1 FROM captain_profiles p WHERE p.user_id = u.id AND p.state = 'under_review'))" : ''}`))!.n,

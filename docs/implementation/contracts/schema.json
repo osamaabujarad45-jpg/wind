@@ -76,6 +76,12 @@
     },
     {
       "type": "index",
+      "name": "idx_orders_status_completed",
+      "tableName": "orders",
+      "sql": "CREATE INDEX idx_orders_status_completed ON orders(status, completed_at, commission)"
+    },
+    {
+      "type": "index",
       "name": "merchant_items_merchant",
       "tableName": "merchant_items",
       "sql": "CREATE INDEX merchant_items_merchant ON merchant_items(merchant_id, section, sort)"

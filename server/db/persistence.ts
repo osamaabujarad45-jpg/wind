@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import { Pool, types, type PoolClient, type PoolConfig } from 'pg';
 import { logServerError } from '../domain/diagnostics.ts';
 
@@ -28,29 +28,69 @@ const numeric = (value: string) => {
 const pgTypes = { getTypeParser: (oid: number, format?: 'text' | 'binary') =>
   oid === 20 && format !== 'binary' ? integer : oid === 1700 && format !== 'binary' ? numeric : types.getTypeParser(oid, format) };
 
+const PG_SQL_CACHE_LIMIT = 512;
+const pgSqlCache = new Map<string, string>();
+const SQLITE_STMT_CACHE_LIMIT = 256;
+const ORDER_STATS_TABLE_RE = /\b(?:orders|security_events)\b/i;
+
 /** Convert positional SQLite placeholders; quoted text, identifiers and comments stay literal. */
 export function postgresSql(sql: string) {
+  const cached = pgSqlCache.get(sql);
+  if (cached !== undefined) {
+    pgSqlCache.delete(sql);
+    pgSqlCache.set(sql, cached);
+    return cached;
+  }
+  const source = sql;
   let index = 0;
   sql = sql.replace(/\$(\w*)\$[\s\S]*?\$\1\$|'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\/|\?/g,
     token => token === '?' ? `$${++index}` : token);
   // Deliberately bounded adaptations for the inventoried legacy statements, not a general SQL parser.
-  return sql.replace(/([\w.]+)\s*=\s*(\$\d+)\s+COLLATE NOCASE\b/gi, 'lower($1) = lower($2)')
+  const translated = sql.replace(/([\w.]+)\s*=\s*(\$\d+)\s+COLLATE NOCASE\b/gi, 'lower($1) = lower($2)')
     .replace(/\bIS\s+NOT\s+(\$\d+)/gi, 'IS DISTINCT FROM $1')
     .replace(/\bIS\s+(\$\d+)/gi, 'IS NOT DISTINCT FROM $1')
     .replace(/(\$\d+)\s+IS NULL/gi, '$1::text IS NULL')
     .replace(/\bMIN\((discount|ends_at),/gi, 'LEAST($1,')
     .replace(/\bAS\s+([a-z_]+[A-Z]\w*)\b/g, 'AS "$1"')
     .replace(/([\w.]|\))\s+([a-z_]+[A-Z]\w*)\b(?=\s*(?:,|FROM\b))/g, '$1 "$2"');
+  if (pgSqlCache.size >= PG_SQL_CACHE_LIMIT) {
+    const oldest = pgSqlCache.keys().next().value;
+    if (oldest !== undefined) pgSqlCache.delete(oldest);
+  }
+  pgSqlCache.set(source, translated);
+  return translated;
 }
 
 export class Persistence {
   readonly backend: 'sqlite' | 'postgres';
   readonly pool?: Pool;
   private readonly sqlite?: DatabaseSync;
+  private readonly sqliteStatements = new Map<string, StatementSync>();
   private readonly owners = new AsyncLocalStorage<Owner | undefined>();
-  private sqliteTail: Promise<void> = Promise.resolve();
+  private sqliteLocked = false;
+  private readonly sqliteWaiters: Array<() => void> = [];
   private sqliteFailure?: Error;
   private readonly acquireTimeout: number;
+  private _orderStatsEpoch = 0;
+
+  /** Monotonic counter bumped whenever persistence.run() mutates orders or security_events. */
+  get orderStatsEpoch() { return this._orderStatsEpoch; }
+
+  private prepareSqlite(sql: string): StatementSync {
+    const cached = this.sqliteStatements.get(sql);
+    if (cached) {
+      this.sqliteStatements.delete(sql);
+      this.sqliteStatements.set(sql, cached);
+      return cached;
+    }
+    const stmt = this.sqlite!.prepare(sql);
+    if (this.sqliteStatements.size >= SQLITE_STMT_CACHE_LIMIT) {
+      const oldest = this.sqliteStatements.keys().next().value;
+      if (oldest !== undefined) this.sqliteStatements.delete(oldest);
+    }
+    this.sqliteStatements.set(sql, stmt);
+    return stmt;
+  }
 
   constructor(options: PersistenceOptions) {
     for (const value of [options.poolSize, options.acquireTimeoutMs, options.statementTimeoutMs, options.lockTimeoutMs])
@@ -126,19 +166,50 @@ export class Persistence {
   }
 
   private async sqliteLock() {
-    let release!: () => void;
-    const next = new Promise<void>(done => { release = done; });
-    const previous = this.sqliteTail;
-    this.sqliteTail = previous.then(() => next);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([previous, new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(Object.assign(new Error('SQLite acquisition timeout'), { code: 'DB_ACQUIRE_TIMEOUT' })), this.acquireTimeout);
-      })]);
+    if (!this.sqliteLocked) {
       if (this.sqliteFailure) throw this.sqliteFailure;
-      return release;
-    } catch (error) { release(); throw error; }
-    finally { clearTimeout(timer); }
+      this.sqliteLocked = true;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const next = this.sqliteWaiters.shift();
+        if (next) next();
+        else this.sqliteLocked = false;
+      };
+    }
+    return new Promise<() => void>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const grant = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (this.sqliteFailure) {
+          const next = this.sqliteWaiters.shift();
+          if (next) next();
+          else this.sqliteLocked = false;
+          reject(this.sqliteFailure);
+          return;
+        }
+        let released = false;
+        resolve(() => {
+          if (released) return;
+          released = true;
+          const next = this.sqliteWaiters.shift();
+          if (next) next();
+          else this.sqliteLocked = false;
+        });
+      };
+      this.sqliteWaiters.push(grant);
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const idx = this.sqliteWaiters.indexOf(grant);
+        if (idx >= 0) this.sqliteWaiters.splice(idx, 1);
+        reject(Object.assign(new Error('SQLite acquisition timeout'), { code: 'DB_ACQUIRE_TIMEOUT' }));
+      }, this.acquireTimeout);
+    });
   }
 
   private async query(sql: string, params: SQLInputValue[] = []) {
@@ -148,16 +219,28 @@ export class Persistence {
       const result = await (owner?.client ?? this.pool).query(postgresSql(sql), params);
       return { rows: (result.rows ?? []) as Row[], changes: result.rowCount ?? 0 };
     }
+    if (!owner?.active && !this.sqliteLocked && !this.sqliteFailure) {
+      try {
+        return { rows: this.prepareSqlite(sql).all(...params) as Row[], changes: 0 };
+      } catch (error) {
+        this.sqliteStatements.delete(sql);
+        throw error;
+      }
+    }
     const release = owner?.active ? undefined : await this.sqliteLock();
     try {
-      const statement = this.sqlite!.prepare(sql);
+      const statement = this.prepareSqlite(sql);
       return { rows: statement.all(...params) as Row[], changes: 0 };
+    } catch (error) {
+      this.sqliteStatements.delete(sql);
+      throw error;
     } finally { release?.(); }
   }
   async all(sql: string, ...params: SQLInputValue[]): Promise<Row[]> { return (await this.query(sql, params)).rows; }
   async one(sql: string, ...params: SQLInputValue[]): Promise<Row | undefined> { return (await this.all(sql, ...params))[0]; }
   async run(sql: string, ...params: SQLInputValue[]): Promise<WriteResult> {
     this.owner()?.memo.clear();
+    if (ORDER_STATS_TABLE_RE.test(sql)) this._orderStatsEpoch++;
     if (this.pool) {
       const ignore = /\bINSERT OR IGNORE\b/i.test(sql);
       sql = sql.replace(/\bINSERT OR IGNORE\b/i, 'INSERT');
@@ -167,8 +250,13 @@ export class Persistence {
       return { changes: result.changes, lastInsertRowid: result.rows[0]?.id ?? 0 };
     }
     const owner = this.owner();
+    if (!owner?.active && !this.sqliteLocked && !this.sqliteFailure) {
+      try { return this.prepareSqlite(sql).run(...params); }
+      catch (error) { this.sqliteStatements.delete(sql); throw error; }
+    }
     const release = owner?.active ? undefined : await this.sqliteLock();
-    try { return this.sqlite!.prepare(sql).run(...params); }
+    try { return this.prepareSqlite(sql).run(...params); }
+    catch (error) { this.sqliteStatements.delete(sql); throw error; }
     finally { release?.(); }
   }
 
@@ -370,5 +458,5 @@ export class Persistence {
       await work();
     }, { commandId: `migration:${key}` });
   }
-  async close() { await this.pool?.end(); }
+  async close() { this.sqliteStatements.clear(); await this.pool?.end(); }
 }

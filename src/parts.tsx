@@ -1,5 +1,5 @@
 // Pieces shared by the customer, driver and admin screens.
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Platform, Share, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -27,25 +27,41 @@ export const serviceMeta: Record<Service, { icon: IconName }> = {
 
 export { statusText };
 
+const dateTimeFormatters = {
+  ar: {
+    time: new Intl.DateTimeFormat('ar-PS-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Hebron' }),
+    date: new Intl.DateTimeFormat('ar-PS-u-nu-latn', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Hebron' }),
+    weekdayDay: new Intl.DateTimeFormat('ar-PS-u-nu-latn', { weekday: 'short', day: 'numeric', timeZone: HEBRON }),
+    shortTime: new Intl.DateTimeFormat('ar-PS-u-nu-latn', { hour: 'numeric', minute: '2-digit', timeZone: HEBRON }),
+  },
+  en: {
+    time: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Hebron' }),
+    date: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Hebron' }),
+    weekdayDay: new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', timeZone: HEBRON }),
+    shortTime: new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: '2-digit', timeZone: HEBRON }),
+  },
+};
+
 export function useFormat() {
   const { language } = useCopy();
-  const locale = language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB'; // Latin digits, like prices and order codes
-  const time = (ms: number) => new Date(ms).toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Hebron' });
-  return {
-    date: (ms: number) => new Date(ms).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Hebron' }),
-    time,
-    // chat bubbles: today's messages carry the time alone, older ones the date too
-    stamp: (ms: number) => dayKey(ms) === dayKey(Date.now()) ? timeLabel(ms, language) : time(ms),
-  };
+  return useMemo(() => {
+    const f = dateTimeFormatters[language];
+    const time = (ms: number) => f.time.format(ms);
+    return {
+      date: (ms: number) => f.date.format(ms),
+      time,
+      // chat bubbles: today's messages carry the time alone, older ones the date too
+      stamp: (ms: number) => dayKey(ms) === dayKey(Date.now()) ? f.shortTime.format(ms) : time(ms),
+    };
+  }, [language]);
 }
 
-const fmt = (language: 'ar' | 'en') => language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB';
 function dayLabel(ms: number, language: 'ar' | 'en', c: { today: string; tomorrow: string }) {
   const key = dayKey(ms);
   return key === dayKey(Date.now()) ? c.today : key === dayKey(Date.now() + 86_400_000) ? c.tomorrow
-    : new Date(ms).toLocaleDateString(fmt(language), { weekday: 'short', day: 'numeric', timeZone: HEBRON });
+    : dateTimeFormatters[language].weekdayDay.format(ms);
 }
-const timeLabel = (ms: number, language: 'ar' | 'en') => new Date(ms).toLocaleTimeString(fmt(language), { hour: 'numeric', minute: '2-digit', timeZone: HEBRON });
+const timeLabel = (ms: number, language: 'ar' | 'en') => dateTimeFormatters[language].shortTime.format(ms);
 
 // Day chips over that day's slots (scheduleSlots); picking a day picks its first slot. Booking and a parcel's reschedule share it.
 export function SlotPicker({ slots, value, onChange }: { slots: number[]; value: number; onChange: (slot: number) => void }) {
@@ -189,7 +205,7 @@ export function tripTitle(order: Pick<Order, 'pickupCity' | 'dropoffCity' | 'pic
   return `${rtl ? '\u200f' : '\u200e'}${place(here ? order.pickupNote! : city(order.pickupCity)[language])} ${rtl ? '←' : '→'} ${place(here ? order.dropoffNote! : city(order.dropoffCity)[language])}`;
 }
 
-export function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
+export const OrderRow = memo(function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
   order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean;
 }) {
   const { lines, palette, statusTone } = useTheme();
@@ -273,7 +289,7 @@ export function OrderRow({ order, index = 0, status = true, compact = false, gro
       </Press>
     </Card>
   </Appear>;
-}
+});
 
 // Web Push on/off for this browser (SPEC-web-push.md); the result is announced. Admins reach it from their dashboard, since
 // the alerts they get (SPEC-notification-audit.md) would otherwise have no way to be switched on.

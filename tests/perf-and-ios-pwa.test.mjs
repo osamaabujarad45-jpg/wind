@@ -159,6 +159,7 @@ test('sqlite-schema.ts adds composite customer/driver order indexes with user_ve
     const byName = new Map(indexes.map(row => [row.name, row.sql]));
     assert.equal(byName.get('idx_orders_customer_status_id'), 'CREATE INDEX idx_orders_customer_status_id ON orders(customer_id, status, id DESC)');
     assert.equal(byName.get('idx_orders_driver_status_id'), 'CREATE INDEX idx_orders_driver_status_id ON orders(driver_id, status, id DESC)');
+    assert.equal(byName.get('idx_orders_status_completed'), 'CREATE INDEX idx_orders_status_completed ON orders(status, completed_at, commission)');
 
     const now = Date.now();
     db.prepare("INSERT INTO users(id, phone, name, password, role, status, created_at) VALUES (1, '0599000001', 'Customer', 'pw', 'customer', 'active', ?)").run(now);
@@ -179,6 +180,10 @@ test('sqlite-schema.ts adds composite customer/driver order indexes with user_ve
       .all(2, 'assigned').map(r => r.detail).join(' | ');
     assert.match(driverPlan, /USING INDEX idx_orders_driver_status_id/, `driver feed plan: ${driverPlan}`);
     assert.doesNotMatch(driverPlan, /TEMP B-TREE FOR ORDER BY/, `driver feed avoids sort temp b-tree: ${driverPlan}`);
+
+    const dailyStatsPlan = db.prepare("EXPLAIN QUERY PLAN SELECT completed_at, commission FROM orders WHERE status IN ('completed','returned') AND completed_at >= ? AND completed_at < ?")
+      .all(now - 86_400_000, now + 86_400_000).map(r => r.detail).join(' | ');
+    assert.match(dailyStatsPlan, /USING COVERING INDEX idx_orders_status_completed/, `daily stats plan: ${dailyStatsPlan}`);
   } finally {
     db.close();
   }
@@ -485,4 +490,11 @@ test('shop catalogue pre-groups sections with useMemo, memoizes item rows, and w
   assert.match(mapPage, /export function webMapPath\(/);
   assert.match(mapPage, /return new URL\(apiUrl, pageOrigin\)\.origin === pageOrigin \? '\/map\/v1\/map\.html' : '\/map\.html'/);
   assert.match(mapPage, /\$\{webMapPath\(\)\}#\$\{encodeURIComponent/);
+});
+
+test('src/parts.tsx caches Intl.DateTimeFormat formatters and memoizes OrderRow and useFormat', () => {
+  const parts = read('../src/parts.tsx');
+  assert.match(parts, /const dateTimeFormatters = \{/);
+  assert.match(parts, /export const OrderRow = memo\(function OrderRow/);
+  assert.doesNotMatch(parts, /new Date\(ms\)\.toLocale(?:Date|Time)?String\(/);
 });

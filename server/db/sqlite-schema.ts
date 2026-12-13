@@ -270,7 +270,8 @@ db.exec(`CREATE TRIGGER IF NOT EXISTS orders_door_cash_write_once BEFORE UPDATE 
 // A table older than the rating column (it only ever lived in development) keeps the plain indexes.
 if ((db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === 'rating'))
   db.exec(`CREATE INDEX IF NOT EXISTS orders_driver_stats ON orders(driver_id, status, rating, price_rating);
-    CREATE INDEX IF NOT EXISTS orders_customer_stats ON orders(customer_id, status, customer_rating);`);
+    CREATE INDEX IF NOT EXISTS orders_customer_stats ON orders(customer_id, status, customer_rating);
+    CREATE INDEX IF NOT EXISTS idx_orders_status_completed ON orders(status, completed_at, commission);`);
 // good_lat/good_lng/good_at/good_acc keep the last *plausible* fix: the yardstick a new fix is measured against.
 // A wild fix may be shown once, but it must not become the reference (that froze the marker kilometres away).
 for (const [column, type] of [['heading', 'REAL'], ['accuracy', 'REAL'], ['good_lat', 'REAL'], ['good_lng', 'REAL'], ['good_at', 'INTEGER'], ['good_acc', 'REAL']]) {

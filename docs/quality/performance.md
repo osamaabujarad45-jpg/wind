@@ -74,3 +74,12 @@ No numeric battery cap is set until this trial has run on the SM-A5360:
 
 The cap is then set from the measured cost of sharing over the baseline and added to the
 table above in a reviewed change.
+
+## Measured optimization ledger (13 December 2026)
+
+| Experiment | Baseline -> Result | Verdict | Notes |
+| --- | --- | --- | --- |
+| `idx_orders_searching_queue` partial index on searching orders | Planner still chose `orders_status` | Reverted | Zero plan improvement; dropped to avoid write tax |
+| Single-pass `GET /api/admin/stats` aggregation + covering `idx_orders_status_completed` + exact-epoch SQLite stats memo (`orderStatsEpoch`, `COUNT(*)/MAX(id)`, `data_version`, day bounds) | `/admin/stats` p50 `34.45 ms` -> `1.98 ms` (17.4x), `sqlSum` `25.50 ms` -> `1.12 ms` | Kept | Zero staleness window; PG uses single-pass query without cross-worker cache |
+| Bounded LRU SQLite prepared statements (`256`) + `postgresSql` cache (`512`) + uncontended SQLite lock fast path + positive table-existence memo (`destination_changes`, `shop_orders`, `order_declared_scope`) + `/live` first-pass auth reuse + `toOrder` SQLite PG-only summary bypass | `read-60` p95 `525.1 ms` (FAIL) -> `281.6 ms` (PASS, -46%), jobs p95 `523.02 ms` -> `284.01 ms`, throughput `143.8` -> `234.9 req/s` (+63%) | Kept | Verified with `perf-and-ios-pwa`, `pilot50-logic-fixes`, `admin-stats-daily`, `live-order-sync` |
+| Cache `Intl.DateTimeFormat` per locale in `src/parts.tsx` + `useMemo` in `useFormat` + `memo(OrderRow)` | 1,000 formats `221.56 ms` -> `2.69 ms` (82.5x), identical output | Kept | Eliminates per-row formatter allocations on Orders/Chat/SlotPicker |
