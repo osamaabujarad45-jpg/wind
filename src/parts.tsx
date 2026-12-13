@@ -10,6 +10,7 @@ import { city, HISTORY_PAGE, isOpen, isolate, keepOlder, ltr, orderCode, withOld
 import { dayKey, HEBRON } from './booking';
 import { arrivingNow, etaBucket, kmLabel } from './map-math';
 import { useSession } from './session';
+import { useOnce } from './use-once';
 import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraRequest } from './entra-auth';
 import { statusText, type Copy } from './copy';
 import { openProfiles, ProfileDot, profilesLabel } from './profile-switch';
@@ -245,7 +246,7 @@ export function OrderRow({ order, index = 0, status = true, compact = false, gro
             <Txt variant="caption" style={{ flexShrink: 1 }}>{service}</Txt>
             <Txt variant="label" style={order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }}>{money(total)}</Txt>
           </Row>
-          <Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} />
+          <Row><Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /></Row>
           <Row gap={8} style={{ flexWrap: 'wrap' }}>
             <Txt variant="micro" style={{ flexShrink: 1 }}>{when}</Txt>
             <Txt variant="micro">{ltr(orderCode(order.id))}</Txt>
@@ -365,7 +366,7 @@ function InviteRow() {
 export function PlanCard({ disclosure = false }: { disclosure?: boolean } = {}) {
   const { palette, tones } = useTheme();
   const { me, refresh } = useSession();
-  const { c, err } = useCopy();
+  const { c, err, rtl } = useCopy();
   const { date } = useFormat();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -393,7 +394,7 @@ export function PlanCard({ disclosure = false }: { disclosure?: boolean } = {}) 
   const title = isPlus ? c.plusTitle : c.proTitle;
   const expiry = sub?.status === 'active' && sub.endsAt ? fill(c.subActive, { date: date(sub.endsAt) }) : undefined;
   const nextStep = c.subPending;
-  const action = !sub && <View style={{ marginTop: 10, alignSelf: 'flex-start' }}><Button title={c.subscribe} size="sm" icon="sparkles-outline"
+  const action = !sub && <View style={{ marginTop: 10, alignSelf: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.subscribe} size="sm" icon="sparkles-outline"
     variant={disclosure ? 'outline' : 'primary'} onPress={subscribe} loading={busy} /></View>;
   if (disclosure) return sub ? <Row gap={12} style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 8 }}>
     <Ionicons name="sparkles-outline" size={iconSize.lg} color={palette.secondary} />
@@ -458,26 +459,29 @@ export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const entra = useEntraReauth('/me/password/challenge', open);
+  const once = useOnce();
 
   async function save(microsoft = false) {
-    setBusy(true);
-    setError('');
-    try {
-      const proof = microsoft && entra.request ? await signInWithEntra(entra.request) : { current };
-      if (!proof) return;
-      await api('/me/password', { ...proof, password: next });
-      haptic.success();
-      setOpen(false);
-      setCurrent('');
-      setNext('');
-      setMessage(c.passwordChanged);
-    } catch (e) {
-      haptic.error();
-      setError(err(e));
-    } finally {
-      setBusy(false);
-      if (microsoft) entra.retry(); // a proof works once
-    }
+    await once(async () => {
+      setBusy(true);
+      setError('');
+      try {
+        const proof = microsoft && entra.request ? await signInWithEntra(entra.request) : { current };
+        if (!proof) return;
+        await api('/me/password', { ...proof, password: next });
+        haptic.success();
+        setOpen(false);
+        setCurrent('');
+        setNext('');
+        setMessage(c.passwordChanged);
+      } catch (e) {
+        haptic.error();
+        setError(err(e));
+      } finally {
+        setBusy(false);
+        if (microsoft) entra.retry(); // a proof works once
+      }
+    });
   }
 
   // A row inside a ListGroup; opens in place into the form.

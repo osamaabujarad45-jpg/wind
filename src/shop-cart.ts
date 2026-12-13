@@ -6,7 +6,7 @@ import { isCity, lineAgorot, shopPolicies, type CityId, type Merchant, type Merc
 
 export type CartLine = { itemId: number; nameAr: string; nameEn: string; unitAgorot: number; byWeight: boolean; qtyMilli: number; policy: ShopPolicy };
 export type Cart = { merchantId: number; merchantName: string; city: CityId; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
-  lines: CartLine[] };
+  open?: boolean; lines: CartLine[] };
 
 // Builds before the per-account cart (APK vc64 and older) kept one basket for the whole device under this key, with
 // no account on it. It is never read: the next account to open Shop may not be the one that filled it (a shared phone, a
@@ -76,6 +76,7 @@ const agorot = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
 export function readCart(raw: unknown): Cart | null {
   const c = raw as Cart;
   return !!c && Number.isSafeInteger(c.merchantId) && text(c.merchantName) && isCity(c.city)
+    && (c.open === undefined || typeof c.open === 'boolean')
     && [c.minOrderAgorot, c.deliveryFeeAgorot, c.serviceFeeAgorot].every(agorot) && Array.isArray(c.lines) && c.lines.length > 0
     && c.lines.every(l => !!l && Number.isSafeInteger(l.itemId) && text(l.nameAr) && text(l.nameEn) && agorot(l.unitAgorot)
       && typeof l.byWeight === 'boolean' && Number.isSafeInteger(l.qtyMilli) && l.qtyMilli > 0 && shopPolicies.includes(l.policy)) ? c : null;
@@ -188,6 +189,6 @@ export async function refreshCart(merchant: Merchant, items: MerchantItem[], cur
     return [{ ...line, nameAr: item.nameAr, nameEn: item.nameEn, unitAgorot: item.priceAgorot }];
   });
   await save({ ...cart, merchantName: merchant.name, minOrderAgorot: merchant.minOrderAgorot,
-    deliveryFeeAgorot: merchant.deliveryFeeAgorot, serviceFeeAgorot: merchant.serviceFeeAgorot, lines }, true);
+    deliveryFeeAgorot: merchant.deliveryFeeAgorot, serviceFeeAgorot: merchant.serviceFeeAgorot, open: merchant.open, lines }, true);
   return true;
 }

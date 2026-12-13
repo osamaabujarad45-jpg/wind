@@ -71,7 +71,8 @@ const allowedReasons = (collected: number, due: number) => varianceReasons.filte
 
 export default function OrderScreen() {
   const { me } = useSession();
-  return <OrderDetail key={`${me?.user.id}:${me?.user.role}:${me?.accountProfile?.revision ?? ''}`} me={me} />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <OrderDetail key={`${me?.user.id}:${me?.user.role}:${me?.accountProfile?.revision ?? ''}:${id ?? ''}`} me={me} />;
 }
 
 function OrderDetail({ me }: { me: Me | null }) {
@@ -464,7 +465,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     acting.current = true; setBusy(key); setActionError('');
     try {
       const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
-      if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); setData({ ...order, sharing: true }); }
+      if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); void reload(); }
       // WhatsApp first (+970/+972 alike); when it cannot open, the system share sheet takes the same text. The link stays visible to copy.
       await sendToRecipient(phone, shareMessage(c, order.service, url, withCode ? codeToShare : null),
         { open: link => Linking.openURL(link), share: message => Share.share({ message }).catch(() => undefined) });
@@ -926,7 +927,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {live && !order.recipientPhone && !!codeToShare && <Button title={c.shareWithCode} icon="share-social-outline" variant="ghost" loading={busy === 'share-code'} disabled={!!busy}
           onPress={() => shareOrder('share-code', true, null)} />}
         {order.sharing && <Button title={c.stopSharing} variant="ghost" size="sm" loading={busy === 'unshare'}
-          onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); setData({ ...order, sharing: false }); })} />}
+          onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); })} />}
         </View>
       </OrderSection>}
 

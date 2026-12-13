@@ -162,4 +162,21 @@ const fix=(timestamp,speed=0,accuracy=10)=>({timestamp,coords:{latitude:31.9,lon
   assert.equal(h.calls.filter(x=>x.path.endsWith('/location')).length,0,'old session cannot upload after account switch');
   assert.equal(await p.stopPresence(),false);assert.equal(h.record(),null,'foreign stored context is removed');
 }
+{
+  // Thrown start errors (malformed 200 online body or storage failure) must reset state from starting to offline so retry buttons stay usable.
+  const h=harness(),p=createPresenceController(h.io);
+  h.setHandler(path=>path==='/driver/presence'?{status:200,body:{state:'offline'}}:{status:200,body:{sessionId:'not-a-uuid',leaseUntil:1_060_000}});
+  await assert.rejects(()=>p.startPresence(true),/invalid_presence_response/);
+  assert.equal(h.states.at(-1),'offline','malformed 200 online body resets starting back to offline');
+  assert.equal(h.errors.at(-1),'invalid_presence_response');
+}
+{
+  const h=harness();const origWrite=h.io.write;h.io.write=async()=>{throw new Error('storage_unavailable');};
+  const p=createPresenceController(h.io);
+  await assert.rejects(()=>p.startPresence(true),/storage_unavailable/);
+  assert.equal(h.states.at(-1),'offline','storage failure during start resets starting back to offline');
+  assert.equal(h.errors.at(-1),'storage_unavailable');
+  h.io.write=origWrite;
+  assert.equal(await p.startPresence(true),true,'controller recovers and can start once storage is healthy again');
+}
 console.log('WP07 presence controller: explicit consent, durable command replay, restart, cadence, stale fixes and revoke races passed');

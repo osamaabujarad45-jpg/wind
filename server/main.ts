@@ -3584,6 +3584,7 @@ route('POST', '/api/orders/:id/sos', async ({ user, params, body }) => {
 
 route('GET', '/api/admin/incidents', async ({ user }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'support');
   return (await all(`SELECT si.id, si.order_id orderId, si.kind, si.note, si.status, si.resolution, si.reporter_role reporterRole,
     si.lat latitude, si.lng longitude, si.created_at createdAt, si.resolved_at resolvedAt, o.status orderStatus,
     rp.name reporterName, rp.phone reporterPhone, c.name customerName, c.phone customerPhone, o.contact orderContact, d.name driverName, d.phone driverPhone
@@ -3594,6 +3595,7 @@ route('GET', '/api/admin/incidents', async ({ user }) => {
 
 route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'support');
   const resolution = text(body.resolution, 1000);
   if (resolution.length < 5) fail(400, 'invalid_input');
   const incident = (await one('SELECT * FROM safety_incidents WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
@@ -3646,8 +3648,22 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
   }
   if (!active) fail(409, 'chat_closed');
   (await limit(identityKey('chat', user.id), 30, 10 * 60_000));
-  (await run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    r.id, user.id, r.driver_id, role, message, Date.now(), requestId));
+  const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    r.id, user.id, r.driver_id, role, message, Date.now(), requestId);
+  try {
+    await (persistence.inTransaction ? persistence.savepoint(insertMessage) : insertMessage());
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    const msg = String((error as { message?: unknown })?.message ?? '');
+    if (requestId && (code === '23505' || /UNIQUE constraint failed/i.test(msg))) {
+      const replayed = await one('SELECT order_id, body FROM order_messages WHERE sender_id = ? AND request_id = ?', user.id, requestId);
+      if (replayed) {
+        if (replayed.order_id !== r.id || replayed.body !== message) fail(409, 'idempotency_conflict');
+        return (await chat(user, r.id, r.driver_id));
+      }
+    }
+    throw error;
+  }
   await queuePush([role === 'customer' ? r.driver_id : r.customer_id], 'message', r.id);
   return (await chat(user, r.id, r.driver_id));
 });

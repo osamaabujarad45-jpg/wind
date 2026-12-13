@@ -33,6 +33,7 @@ export default function Approvals() {
   const waitingPlans = (plans.data ?? []).filter(s => s.status === 'pending').sort((a, b) => a.createdAt - b.createdAt);
   const waitingShops = (shops.data?.merchants ?? []).filter(m => m.status === 'pending');
   const waitingPlaces = placeSuggestions.data?.suggestions ?? [];
+  const anyLoaded = !!drivers.data || !!plans.data || !!shops.data || !!placeSuggestions.data;
   const ready = !!drivers.data && !!plans.data;
   // Shop tables not created yet (service_unavailable) means no shop applications, not an error.
   const shopMissing = shops.error === 'service_unavailable'; // useApi errors are the server's code
@@ -69,7 +70,7 @@ export default function Approvals() {
     <Header title={c.approvalsTitle} />
     <AdminActions><Button title={c.approvalsAllPlans} variant="ghost" size="sm" onPress={() => router.navigate('/admin/subscriptions')} /></AdminActions>
     <ErrorText>{failure || (loadError ? err(loadError) : shopError ? err(shopError) : placesError ? err(placesError) : '')}</ErrorText>
-    {!ready || (total === 0 && (!shopSettled || !placesSettled || !!shopError || !!placesError)) ? ((loadError || shopError || placesError) ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : total === 0 ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
+    {(!anyLoaded && !ready) || (total === 0 && (!ready || !shopSettled || !placesSettled || !!shopError || !!placesError)) ? ((loadError || shopError || placesError) ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : total === 0 ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
       {waitingDrivers.length > 0 && <>
         <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <Txt variant="h2" header style={{ flexShrink: 1 }}>{c.pendingDrivers} · {waitingDrivers.length}</Txt>

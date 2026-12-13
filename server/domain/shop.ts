@@ -176,7 +176,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       prepMinutes: Number(m.prep_minutes),
       hours: hours.map(h => ({ weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min) })),
       ...((operator || owner) && { commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at) }),
-      ...(operator && { ownerPhone: (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone }) };
+      ...(operator && { ownerPhone: (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone, updatedAt: Number(m.updated_at) }) };
   }
   const itemView = (i: Row): MerchantItem => ({ id: Number(i.id), section: i.section, nameAr: i.name_ar, nameEn: i.name_en,
     priceAgorot: Number(i.price_agorot), byWeight: !!i.by_weight, available: !!i.available });

@@ -78,6 +78,7 @@ export function createPresenceController(io:PresenceIO) {
     if(!consented)return Promise.reject(new Error('consent_required'));
     const epoch=++generation;cancelTimer();active=null;lastAttemptMonotonic=undefined;lastAcceptedMonotonic=undefined;io.error?.(null);io.state('starting');
     return serial(async()=>{
+      try {
       const token=await io.token();if(!token){if(epoch===generation)io.state('offline');return false;}if(!await same(token,epoch))return false;
       const deviceId=await io.deviceId();if(!uuid.test(deviceId))throw new Error('invalid_device_id');
       const loaded=await saved(token,deviceId);let record=loaded.record;
@@ -127,6 +128,13 @@ export function createPresenceController(io:PresenceIO) {
       if(!next)return false;
       if(!await same(token,epoch))return false;
       active=next;io.state('stale');startTimer();return true;
+      } catch(error) {
+        if(epoch===generation){
+          const code=error instanceof Error && /^[a-z_]{1,80}$/.test(error.message)?error.message:'server_error';
+          io.error?.(code);io.state('offline');
+        }
+        throw error;
+      }
     });
   };
   const startTimer=()=>{cancelTimer();timer=io.every(()=>{const epoch=generation;void heartbeatPresence().catch(()=>{

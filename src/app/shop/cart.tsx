@@ -96,7 +96,7 @@ export default function ShopCart() {
         await clearCheckout(current);
         if (current()) {
           setPending(null);
-          const needsReview = code === 'price_changed' || code === 'unavailable_item';
+          const needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed';
           setCartNeedsRefresh(needsReview);
           if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
         }
@@ -118,13 +118,17 @@ export default function ShopCart() {
       setLoadedKey(key); setPending(command);
       if (!command) return;
       let answer: ReturnType<typeof pendingOutcome> = { state: 'unknown' };
+      let receiptError: unknown = null;
       try {
         answer = pendingOutcome(await api<unknown>(`/orders/commands/${command.requestId}`), command);
-      } catch { /* Keep the command until an authoritative receipt can be read. */ }
+      } catch (e) { receiptError = e; /* Keep the command until an authoritative receipt can be read. */ }
       if (!current()) return;
       if (answer.state !== 'absent') setReenterRequestId(null);
       if (answer.state === 'present') { await finish(command, answer.orderId, current); return; }
-      if (answer.state === 'unknown' && (action !== 'retry' || Date.now() + serverOffset() >= command.commandExpiresAt)) return;
+      if (answer.state === 'unknown' && (action !== 'retry' || Date.now() + serverOffset() >= command.commandExpiresAt)) {
+        if (action === 'retry' && receiptError) setError(err(receiptError));
+        return;
+      }
       // A confirmed-absent command older than the draft lifetime can release the form even if the ciphertext will not open.
       const draftExpired = answer.state === 'absent' && Date.now() + serverOffset() >= command.commandExpiresAt + deliveryRecoveryMs;
       const reenter = answer.state === 'absent' && typeof action === 'object' && action.reenterFor === command.requestId;
@@ -155,7 +159,7 @@ export default function ShopCart() {
         await send(command, delivery, current, true);
       }
     }, key); } catch { if (current()) setError(c.bookingStorageError); }
-  }, [key, clearCheckout, finish, send, defaultContact, setDeliveryAddress, c.bookingStorageError, c.shopRecoveryReenter]);
+  }, [key, clearCheckout, finish, send, defaultContact, setDeliveryAddress, c.bookingStorageError, c.shopRecoveryReenter, err]);
   useFocusEffect(useCallback(() => {
     let focused = true;
     visible.current = true;
@@ -200,7 +204,7 @@ export default function ShopCart() {
   const reason = shortage || (outsideTown ? townRule : '') || (note.trim().length < 3 ? c.shopNoteNeeded : !deliveryContact ? c.err_invalid_phone : '');
   const openPin = () => setPinSelection({ accountId, address: { point, note } });
   const shopInfo = { merchantId: cart.merchantId, merchantName: cart.merchantName, city: cart.city, minOrderAgorot: cart.minOrderAgorot,
-    deliveryFeeAgorot: cart.deliveryFeeAgorot, serviceFeeAgorot: cart.serviceFeeAgorot };
+    deliveryFeeAgorot: cart.deliveryFeeAgorot, serviceFeeAgorot: cart.serviceFeeAgorot, ...(cart.open !== undefined ? { open: cart.open } : {}) };
   async function reviewCart() {
     if (!cart || placing.current) return;
     const revision = apiSessionRevision(), current = () => revision === apiSessionRevision();
@@ -210,7 +214,7 @@ export default function ShopCart() {
       const latest = await api<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${cart.merchantId}`);
       if (!await refreshCart(latest.merchant, latest.items, current) || !current()) return;
       setCartNeedsRefresh(false);
-      setError(c.shopCartReviewUpdated);
+      setError(latest.merchant.open === false ? c.err_shop_closed : c.shopCartReviewUpdated);
     } catch (e) { if (current()) setError(err(e)); }
     finally {
       if (current()) scroll.current?.scrollTo({ y: 0, animated: false });
@@ -243,7 +247,7 @@ export default function ShopCart() {
     } catch { if (current()) setError(c.bookingStorageError); }
     finally { placing.current = false; setBusy(false); }
   }
-  const footer = cartNeedsRefresh
+  const footer = cartNeedsRefresh || cart.open === false
     ? <Button title={c.shopCartReview} loading={busy} onPress={reviewCart} />
     : !point
       ? <Button title={c.shopPinSet} icon="location-outline" onPress={openPin} />
@@ -252,7 +256,7 @@ export default function ShopCart() {
         : undefined;
   return <Screen footer={footer} scrollRef={scroll}>
     <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
-    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error}</ErrorText>}
+    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error || (cart.open === false ? c.err_shop_closed : '')}</ErrorText>}
     {!!changes && <View style={{ marginBottom: space[4] }}><Note icon="information-circle-outline" tone="attention">{`${c.shopAgainChanged}: ${isolate(changes)}`}</Note></View>}
     <View style={{ marginBottom: space[5] }} onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
       <Section title={c.shopItems} />
@@ -264,7 +268,7 @@ export default function ShopCart() {
         return <View key={l.itemId} style={{ paddingTop: space[2], borderTopWidth: 1, borderTopColor: palette.line }}>
           <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
             <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}{l.byWeight ? ` · ${c.shopEstimateShort}` : ''}</Txt>
-            <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} onChange={q => setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q)} />
+            <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} canIncrease={cart.open !== false} onChange={q => setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q)} />
           </Row>
           <ListRow icon="swap-horizontal-outline" label={c.shopIfMissing} value={c[`shopPolicy_${l.policy}`]} expanded={expanded}
             onPress={() => setPolicyItem(expanded ? null : l.itemId)} />

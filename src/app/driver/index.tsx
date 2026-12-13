@@ -138,12 +138,15 @@ export default function Jobs() {
   const idleOffline = offline && !assigned;
   const earnings = useApi<{ today: { jobs: number; net: number; earnedNet?: number } }>(active && idleOffline ? '/driver/earnings' : null);
 
+  const availabilityOnce = useOnce();
   async function toggleAvailability() {
     if (!profile || availabilityPending) return;
-    setAvailabilityPending(true); setActionError('');
-    try { await setCaptainOnline(!profile.captainOnline); }
-    catch (e) { setActionError(err(e)); }
-    finally { setAvailabilityPending(false); }
+    await availabilityOnce(async () => {
+      setAvailabilityPending(true); setActionError('');
+      try { await setCaptainOnline(!profile.captainOnline); }
+      catch (e) { setActionError(err(e)); }
+      finally { setAvailabilityPending(false); }
+    });
   }
   // Null exactly when Accept can be pressed. The reason belongs to the selected job or the whole board.
   const acceptReason = (order: Order) => busy !== null ? c.accept_busy : order.dispatch?.myOffer && !clock.current ? c.accept_wait_status

@@ -80,7 +80,7 @@ export default function Earnings() {
       ];
       const bucket = data[period];
       const periodLabel = periods.find(p => p.key === period)?.label ?? c.today;
-      const pct = bucket.gross === 0 ? 15 : bucket.commission > 0 ? Math.round((bucket.commission / bucket.gross) * 100) : null;
+      const pct = bucket.gross > 0 && bucket.commission > 0 ? Math.round((bucket.commission / bucket.gross) * 100) : null;
       const heroLabel = pct !== null ? fill(c.earningsAfterCut, { period: periodLabel, pct }) : `${periodLabel} · ${c.earnedPay}`;
       const ledgerRows: [string, number][] = [
         [c.gross, bucket.gross],
@@ -152,7 +152,7 @@ export default function Earnings() {
             return <LedgerLine key={entry.id} label={[c[`entry_${entry.kind}`], reference(entry)].filter(Boolean).join(' · ')}
               detail={note ? `${time(entry.createdAt)} · ${note}` : time(entry.createdAt)}
               amount={money((entry.kind === 'remittance' ? -entry.amountCents : entry.amountCents) / 100)}
-              status={{ label: entry.status === 'pending' ? c.cashAwaitingYou : c[`entry_${entry.status}`], color: tones[entryTone[entry.status]].fg }} />;
+              status={{ label: entry.status === 'pending' ? c.cashAwaitingYou : (c[`entry_${entry.status}` as keyof typeof c] ?? c.cashAwaitingYou), color: (tones[entryTone[entry.status]] ?? tones.warn).fg }} />;
           })}
           {entriesOpen && balance.entries.length > shown && <Button title={c.showMore} variant="ghost" onPress={() => setShown(n => n + 20)} />}
         </View>}

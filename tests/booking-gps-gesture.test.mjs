@@ -1,10 +1,42 @@
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { isServiceStop } from '../src/model.ts';
 
 // Exercise the real booking callbacks with a GPS provider that replies after cancellation.
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+// A slow GPS label must not become the landmark of a swapped pickup.
+{
+  const handlers = source.slice(source.indexOf('  const describe ='), source.indexOf('  async function locate()'))
+    + source.slice(source.indexOf('  const swapStops ='), source.indexOf('  const edit_ ='));
+  const code = ts.transpileModule(handlers + '\nglobalThis.handlers = { adoptFix, swapStops };',
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const fail of [false, true]) for (const dropoffNote of ['', 'Nablus landmark']) {
+    const point = { latitude: 31.9, longitude: 35.2 };
+    const reply = Promise.withResolvers();
+    const noop = () => {};
+    let note = '';
+    const ctx = {
+      useRef: current => ({ current }), reversePlace: () => reply.promise, city: en => ({ en }), language: 'en',
+      pickupNow: { current: { city: 'ramallah', chosen: true } }, pickupTouched: { current: true },
+      pickupCity: 'ramallah', dropoffCity: 'nablus', pickupChosen: true, dropoffChosen: true, pickupNote: '', dropoffNote,
+      pickupPoint: point, dropoffPoint: { latitude: 32.22, longitude: 35.26 }, pickupTitle: '', dropoffTitle: '',
+      setPickupCity: noop, setPickupChosen: noop, setPickupPoint: noop, setGpsPoint: noop,
+      setPickupNote: value => { note = typeof value === 'function' ? value(note) : value; },
+      setDropoffCity: noop, setDropoffChosen: noop, setDropoffPoint: noop, setDropoffNote: noop,
+      haptic: { tap: noop }, setSwapNotice: noop, setInvalid: noop, invalid: {}, fill: noop, c: {},
+    };
+    runInNewContext(code, ctx);
+    ctx.handlers.adoptFix({ city: 'ramallah', point, accuracy: 9 });
+    ctx.handlers.swapStops();
+    if (fail) reply.reject(new Error('offline')); else reply.resolve({ name: 'Ramallah old market' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(note, dropoffNote, 'the old GPS label or town fallback cannot change the swapped pickup');
+  }
+}
+
 const locate = source.slice(source.indexOf('  async function locate() {'), source.indexOf('  // Opening the screen reuses consent'));
 const confirm = source.slice(source.indexOf('  function confirmPinSpot() {'), source.indexOf('  useEffect(() => {\n    const leave', source.indexOf('  function confirmPinSpot() {')));
 const gesture = source.match(/onGesture=\{(\(\) => \{[^\n]*\})\}/)?.[1];
@@ -39,7 +71,7 @@ for (const enter of ['openPin', 'town']) {
   let reply, requestSignal, loading = false, adopted = 0;
   const steps = [];
   const pin = {
-    useEffectEvent: callback => callback,
+    useEffectEvent: callback => callback, describeSeq: { current: 0 },
     AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'search', pinFor: 'pickup',
     pickupLocation: next => { requestSignal = next; return new Promise(resolve => { reply = resolve; }); },
     pickupChosen: true, dropoffChosen: true, pickupPoint: null, dropoffPoint: null, here: null,

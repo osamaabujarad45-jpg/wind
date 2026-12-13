@@ -330,8 +330,7 @@ function BookForm() {
     });
   };
   useEffect(() => { if (isCustomer) api<Referral>('/me/referral').then(r => setCredits(r.credits)).catch(() => undefined); }, [isCustomer]);
-  const [roads, setRoads] = useState<Road[]>([]);
-  useEffect(() => { api<Road[]>('/roads').then(setRoads).catch(() => undefined); }, []);
+  const roads = useApi<Road[]>('/roads', 60_000).data ?? [];
   const alerts = sortRoadsByUrgency(roadAlerts(roads, pickupCity, dropoffCity));
   const hasClosedAlert = alerts.some(r => r.status === 'closed');
   const alertCities = roadCityIds(alerts);
@@ -346,13 +345,17 @@ function BookForm() {
 
   // Cached per ~11 m cell and language (src/reverse-place.ts); a request the customer dragged away from is aborted.
   const describe = (point: Point, signal?: AbortSignal) => reversePlace(point, language, signal);
+  const describeSeq = useRef(0);
   // Where the customer is becomes the pickup until they choose another, like every ride app. A note they typed stays.
   const adoptFix = (fix: { city: CityId; point: Point; accuracy: number }) => {
+    const seq = ++describeSeq.current;
     setPickupCity(fix.city); setPickupChosen(true); setPickupPoint(fix.point); setGpsPoint(fix.point);
     setPickupNote(note => pickupNow.current.chosen && fix.city !== pickupNow.current.city ? '' : note);
     // The driver always gets words with the pin: the street or place if we know it, else the town.
     const town = city(fix.city)[language];
-    void describe(fix.point).then(label => setPickupNote(note => note || label.name || town)).catch(() => setPickupNote(note => note || town));
+    void describe(fix.point)
+      .then(label => { if (describeSeq.current === seq) setPickupNote(note => note || label.name || town); })
+      .catch(() => { if (describeSeq.current === seq) setPickupNote(note => note || town); });
   };
   async function locate() {
     cancelIncomingShare();
@@ -402,7 +405,7 @@ function BookForm() {
     cancelIncomingShare();
     if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
     locationRequest.current?.abort(); setLocating(false);
-    if (which === 'pickup') pickupTouched.current = true;
+    if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
       setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
       return;
@@ -421,7 +424,7 @@ function BookForm() {
   const openPin = (which: TripField, shared?: Point) => {
     cancelIncomingShare();
     locationRequest.current?.abort(); setLocating(false);
-    if (which === 'pickup') pickupTouched.current = true;
+    if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
     const current = here && hint && pickupHintMs(hint.capturedAt) > 0 ? here : null;
     const start = shared ?? chosen ?? current ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
@@ -903,6 +906,7 @@ function BookForm() {
   const minutes = quoteEta ?? (preview ? [preview.minutes, preview.minutes] as [number, number] : null);
   const eta = minutes !== null ? etaShort(c, minutes, slowRoute) : null;
   const swapStops = () => { // the landmark belongs to its place, so it travels with it
+    describeSeq.current++;
     haptic.tap(); setPickupCity(dropoffCity); setDropoffCity(pickupCity); setPickupPoint(dropoffPoint); setDropoffPoint(pickupPoint);
     setPickupChosen(dropoffChosen); setDropoffChosen(pickupChosen); pickupTouched.current = true;
     setPickupNote(dropoffNote); setDropoffNote(pickupNote); setInvalid({ ...invalid, pickupNote: invalid.dropoffNote, dropoffNote: invalid.pickupNote });
@@ -978,7 +982,7 @@ function BookForm() {
   const quoteStatus = ready && available && !pending && !parcelNeedsPin && !routeUnavailableMode && (quoting || quoteFailed) ? requestReason : null;
   const parcelCashLine = parcelCashTerms(c, cashPayer, recipientName);
   const serviceControlsLocked = busy || !!pending || !ready || locating;
-  const holdReason = pending ? undefined : requestReason ?? (!missingStop ? missingField?.reason : undefined);
+  const holdReason = pending ? undefined : requestReason ?? (!missingStop && sheetOpen ? missingField?.reason : undefined);
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!ready && homeDestination) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen>
     <Header title={service === 'ride' ? c.whereTo : c.personalSendWhere} back />
@@ -1340,18 +1344,19 @@ function PriceLine({ label, value, strong }: { label: string; value: string; str
 function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: CityId; note: string; point: Point | null; saved: SavedPlace[]; onSave: (label: SavedPlace['label'], city: CityId, note: string, point: Point | null, pinOnly?: boolean) => Promise<void> }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, row } = useCopy();
+  const { c, row, rtl } = useCopy();
   const [open, setOpen] = useState(false);
   const trimmed = note.trim();
   const existing = saved.find(p => p.city === placeCity && p.note === trimmed);
   // Offered for an already-saved place only when it has no pin of its own and the customer placed one (not the pin it lent).
   const lent = !!point && !!existing?.point && existing.point.latitude === point.latitude && existing.point.longitude === point.longitude;
   if (!trimmed || (existing && (existing.pinSaved || !point || lent))) return null;
+  const startAlign = rtl ? 'flex-end' : 'flex-start';
   // One action that adds this pin and keeps the place's label.
-  if (existing) return <Press accessibilityLabel={c.savePin} onPress={() => void onSave(existing.label, placeCity, trimmed, point, true)} style={{ alignSelf: 'flex-start', marginTop: -6, marginBottom: 8 }}>
+  if (existing) return <Press accessibilityLabel={c.savePin} onPress={() => void onSave(existing.label, placeCity, trimmed, point, true)} style={{ alignSelf: startAlign, marginTop: -6, marginBottom: 8 }}>
     <Row gap={6} style={styles.textAction}><Ionicons name="pin-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePin}</Txt></Row>
   </Press>;
-  if (!open) return <Press accessibilityLabel={c.savePlace} onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start', marginTop: -6, marginBottom: 8 }}>
+  if (!open) return <Press accessibilityLabel={c.savePlace} onPress={() => setOpen(true)} style={{ alignSelf: startAlign, marginTop: -6, marginBottom: 8 }}>
     <Row gap={6} style={styles.textAction}><Ionicons name="bookmark-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePlace}</Txt></Row>
   </Press>;
   return <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginTop: -6, marginBottom: 8 }}>

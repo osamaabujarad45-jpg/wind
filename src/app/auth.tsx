@@ -6,6 +6,7 @@ import { isValidPhone, normalizeEmail, vehicles, type Vehicle } from '../model';
 import { HelpLinks } from '../parts';
 import { InstallLink } from '../install-link';
 import { useSession, type Me } from '../session';
+import { useOnce } from '../use-once';
 import { PhoneRecovery } from '../phone-recovery';
 import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraRequest } from '../entra-auth';
 import { phoneApi } from '../phone/client';
@@ -19,6 +20,7 @@ export default function Auth() {
   const { palette } = useTheme();
   const { signIn, language, setLanguage } = useSession();
   const { c, err, rtl } = useCopy();
+  const once = useOnce();
   const [mode, setMode] = useState<'in' | 'up' | 'reset' | 'phone'>('in');
   // Forgot password by email (server has email): ask for a code, then code + new password.
   const [emailReset, setEmailReset] = useState(false);
@@ -92,27 +94,29 @@ export default function Auth() {
     if (!phone.trim()) return setError(err('invalid_input'));
     if (resetSent && !(emailResetLink ? /^[A-Za-z0-9_-]{32}$/.test(code.trim()) : code.length === 6)) return setError(err('wrong_email_code'));
     if (resetSent && (password.length < 12 || password.length > 100)) return setError(err('weak_password'));
-    setBusy(true);
-    setError('');
-    try {
-      if (!resetSent) {
-        await api(emailResetLink ? '/auth/reset/link/code' : '/auth/reset/code', emailResetLink ? { identifier: phone, lang: language } : { identifier: phone });
-        setResetSent(true);
+    await once(async () => {
+      setBusy(true);
+      setError('');
+      try {
+        if (!resetSent) {
+          await api(emailResetLink ? '/auth/reset/link/code' : '/auth/reset/code', emailResetLink ? { identifier: phone, lang: language } : { identifier: phone });
+          setResetSent(true);
+          setBusy(false);
+          return;
+        }
+        if (emailResetLink) await api('/auth/reset/link', { identifier: phone, mailboxProof: code.trim(), password });
+        else await api('/auth/reset', { identifier: phone, code, password });
+        // Then a normal sign-in, through every login gate. The code is spent either way: if this fails, say so on sign-in.
+        const data = await api<Me & { token: string }>('/auth/login', { identifier: phone, password }).catch(() => null);
+        haptic.success();
+        if (data) return await signIn(data);
+        setMode('in'); setResetSent(false); setCode(''); setNotice(c.resetDone); setBusy(false);
+      } catch (e) {
+        haptic.error();
+        showError(e);
         setBusy(false);
-        return;
       }
-      if (emailResetLink) await api('/auth/reset/link', { identifier: phone, mailboxProof: code.trim(), password });
-      else await api('/auth/reset', { identifier: phone, code, password });
-      // Then a normal sign-in, through every login gate. The code is spent either way: if this fails, say so on sign-in.
-      const data = await api<Me & { token: string }>('/auth/login', { identifier: phone, password }).catch(() => null);
-      haptic.success();
-      if (data) return await signIn(data);
-      setMode('in'); setResetSent(false); setCode(''); setNotice(c.resetDone); setBusy(false);
-    } catch (e) {
-      haptic.error();
-      showError(e);
-      setBusy(false);
-    }
+    });
   }
 
   // Create account waits with the first missing field as its reason (design review D-05); submit still checks on tap.
@@ -133,18 +137,20 @@ export default function Auth() {
       if (password.length < 12 || password.length > 100) return setError(err('weak_password'));
       if (!consent) return setError(err('consent_required'));
     }
-    setBusy(true);
-    setError('');
-    try {
-      const data = await api<Me & { token: string }>(mode === 'in' ? '/auth/login' : '/auth/register',
-        mode === 'in' ? { identifier: phone, password } : { phone, password, name, ...(registrationEmail && { email: registrationEmail }), consent, registrationRole: role, vehicle, plate: plate.trim() || null });
-      haptic.success();
-      await signIn(data);
-    } catch (e) {
-      haptic.error();
-      showError(e);
-      setBusy(false);
-    }
+    await once(async () => {
+      setBusy(true);
+      setError('');
+      try {
+        const data = await api<Me & { token: string }>(mode === 'in' ? '/auth/login' : '/auth/register',
+          mode === 'in' ? { identifier: phone, password } : { phone, password, name, ...(registrationEmail && { email: registrationEmail }), consent, registrationRole: role, vehicle, plate: plate.trim() || null });
+        haptic.success();
+        await signIn(data);
+      } catch (e) {
+        haptic.error();
+        showError(e);
+        setBusy(false);
+      }
+    });
   }
 
   async function entraSignIn() {
@@ -153,27 +159,29 @@ export default function Auth() {
     if (mode === 'up' && (!consent || !name.trim() || invalidEmail || !isValidPhone(phone) || (role === 'driver' && vehicle !== 'bicycle' && plate.trim().length < 2))) {
       return setError(err(!consent ? 'consent_required' : !name.trim() ? 'invalid_input' : invalidEmail ? 'invalid_email' : !isValidPhone(phone) ? 'invalid_phone' : 'invalid_plate'));
     }
-    setBusy(true);
-    setError('');
-    try {
-      const request = entraRequest;
-      setEntraRequest(null);
-      const tokens = await signInWithEntra(request);
-      if (!tokens) { setBusy(false); return; } // browser dismissed: stay on the form, no error noise
-      const data = await api<Me & { token: string }>('/auth/entra', {
-        idToken: tokens.idToken, nonce: tokens.nonce,
-        consent: mode === 'up' ? consent : false,
-        ...(mode === 'up' ? { registrationRole: role, vehicle, plate: plate.trim() || null, phone, name, ...(registrationEmail && { email: registrationEmail }) } : {}),
-      });
-      haptic.success();
-      await signIn(data);
-    } catch (e) {
-      haptic.error();
-      showError(e);
-      setBusy(false);
-    } finally {
-      setEntraTry(n => n + 1); // never reuse a nonce, state, or PKCE verifier
-    }
+    await once(async () => {
+      setBusy(true);
+      setError('');
+      try {
+        const request = entraRequest;
+        setEntraRequest(null);
+        const tokens = await signInWithEntra(request);
+        if (!tokens) { setBusy(false); return; } // browser dismissed: stay on the form, no error noise
+        const data = await api<Me & { token: string }>('/auth/entra', {
+          idToken: tokens.idToken, nonce: tokens.nonce,
+          consent: mode === 'up' ? consent : false,
+          ...(mode === 'up' ? { registrationRole: role, vehicle, plate: plate.trim() || null, phone, name, ...(registrationEmail && { email: registrationEmail }) } : {}),
+        });
+        haptic.success();
+        await signIn(data);
+      } catch (e) {
+        haptic.error();
+        showError(e);
+        setBusy(false);
+      } finally {
+        setEntraTry(n => n + 1); // never reuse a nonce, state, or PKCE verifier
+      }
+    });
   }
   const authBlocked = blocked && !!error && !!SUPPORT_URL;
   const supportUrl = SUPPORT_URL;

@@ -13,6 +13,7 @@ import { localAlert, useNewIds } from '../../local-alert';
 import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
+import { useOnce } from '../../use-once';
 import { shopAcceptDeadline, shopAcceptable, useCountdown } from '../../shop-ui';
 import { Badge, Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { space } from '../../theme';
@@ -178,23 +179,26 @@ function Apply({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [today] = useState(() => Date.now());
+  const once = useOnce();
   const expiresAt = licenceExpiryFromText(expiry);
   const expiryError = licenceExpiryError(expiry, today, expiryTouched) ? c.merchantExpiryNeeded : undefined;
   const reason = name.trim().length < 2 ? c.merchantNameNeeded : !point ? c.shopPinNeeded : licence.trim().length < 2 ? c.merchantLicenceNeeded
     : !(expiresAt > today) ? c.merchantExpiryNeeded : '';
   async function apply() {
-    setBusy(true); setError('');
-    try {
+    await once(async () => {
+      setBusy(true); setError('');
       try {
-        await api('/merchant/apply', { name: name.trim(), category, city: town, point, phone, licenceNo: licence.trim(), licenceExpiresAt: expiresAt });
-      } catch (error) {
-        if (!me?.accountProfile || !(error instanceof ApiError && error.message === 'merchant_exists')) throw error;
+        try {
+          await api('/merchant/apply', { name: name.trim(), category, city: town, point, phone, licenceNo: licence.trim(), licenceExpiresAt: expiresAt });
+        } catch (error) {
+          if (!me?.accountProfile || !(error instanceof ApiError && error.message === 'merchant_exists')) throw error;
+        }
+        if (me?.accountProfile) await switchMode('shop');
+        onDone();
       }
-      if (me?.accountProfile) await switchMode('shop');
-      onDone();
-    }
-    catch (e) { setError(err(e)); }
-    finally { setBusy(false); }
+      catch (e) { setError(err(e)); }
+      finally { setBusy(false); }
+    });
   }
   const centre = city(town);
   return <Screen>

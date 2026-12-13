@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
@@ -54,17 +54,18 @@ export type IconName = keyof typeof Ionicons.glyphMap;
 export function useCopy() {
   const { language } = useSession();
   const rtl = language === 'ar';
+  const openLink = useCallback((url: string) => launchLink(url, copy[language].err_link_open_failed), [language]);
+  const err = useCallback((error: unknown) => {
+    const text = errorText(language, typeof error === 'string' ? error : errorCode(error));
+    // A failure the server logged carries its id: the first eight characters are enough for support to find it.
+    return error instanceof ApiError && error.reference ? `${text} ${copy[language].errorRef} ${ltr(error.reference.slice(0, 8))}` : text;
+  }, [language]);
+  const money = useCallback((n: number) => formatMoney(n, language, copy[language].nis), [language]);
   return {
-    c: copy[language], language, rtl,
-    openLink: (url: string) => launchLink(url, copy[language].err_link_open_failed),
+    c: copy[language], language, rtl, openLink,
     row: rtl ? 'row-reverse' as const : 'row' as const,
     align: rtl ? 'right' as const : 'left' as const,
-    err: (error: unknown) => {
-      const text = errorText(language, typeof error === 'string' ? error : errorCode(error));
-      // A failure the server logged carries its id: the first eight characters are enough for support to find it.
-      return error instanceof ApiError && error.reference ? `${text} ${copy[language].errorRef} ${ltr(error.reference.slice(0, 8))}` : text;
-    },
-    money: (n: number) => formatMoney(n, language, copy[language].nis),
+    err, money,
   };
 }
 
@@ -179,8 +180,8 @@ export function Screen({ children, onRefresh, footer, scrollRef }: {
   // Android is edge-to-edge, so the keyboard no longer resizes the window: pad by the overlap instead. The ScrollView then
   // shrinks and Android scrolls the focused field into view, and the footer rides on the keyboard. iOS screens wrap their own.
   return <SafeAreaView edges={inTabs ? ['top'] : ['top', 'bottom']} style={[styles.safe, wide && styles.safeWide]}>
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
-      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+    <KeyboardAvoidingView style={{ flex: 1, overflow: 'hidden' }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+      <ScrollView ref={scrollRef} style={{ flex: 1, overflow: 'hidden' }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}>
         {children}
       </ScrollView>
