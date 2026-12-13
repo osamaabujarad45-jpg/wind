@@ -131,6 +131,7 @@ const suites = [
   "parcel-priority.test.mjs",
   "parcel-piece-count.test.mjs",
   "parcel-piece-count-ui.test.mjs",
+  "recent-recipients.test.mjs",
   "booking-recovery-actions.test.mjs",
   "booking-schedule-restore.test.mjs",
   "booking-freight-fields.test.mjs",

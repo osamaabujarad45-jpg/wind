@@ -182,6 +182,9 @@ CREATE INDEX IF NOT EXISTS checkpoint_reports_recent ON checkpoint_reports(check
 CREATE TABLE IF NOT EXISTS saved_places (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), label TEXT NOT NULL CHECK (label IN ('home','work','other')),
   city TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, city, note));
+-- SHIP-02: recipients a sender removed from their suggestions, for good (additive; user_version stays 3).
+CREATE TABLE IF NOT EXISTS hidden_recipients (
+  user_id INTEGER NOT NULL REFERENCES users(id), phone TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY (user_id, phone));
 CREATE TABLE IF NOT EXISTS place_suggestions (
   id INTEGER PRIMARY KEY, author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   name_ar TEXT NOT NULL CHECK (length(name_ar) BETWEEN 1 AND 90), name_en TEXT NOT NULL DEFAULT '' CHECK (length(name_en) <= 90),

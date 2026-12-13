@@ -424,6 +424,12 @@
     },
     {
       "type": "table",
+      "name": "hidden_recipients",
+      "tableName": "hidden_recipients",
+      "sql": "CREATE TABLE hidden_recipients (\n  user_id INTEGER NOT NULL REFERENCES users(id), phone TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY (user_id, phone))"
+    },
+    {
+      "type": "table",
       "name": "merchant_hours",
       "tableName": "merchant_hours",
       "sql": "CREATE TABLE merchant_hours (\n  merchant_id INTEGER NOT NULL REFERENCES merchants(id), weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),\n  open_min INTEGER NOT NULL CHECK (open_min BETWEEN 0 AND 1439), close_min INTEGER NOT NULL CHECK (close_min BETWEEN 0 AND 1440),\n  PRIMARY KEY (merchant_id, weekday, open_min))"
@@ -1877,6 +1883,47 @@
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "hidden_recipients",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "user_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "phone",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "hidden_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "user_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
           "match": "NONE"
         }
       ]

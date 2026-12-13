@@ -827,6 +827,15 @@
         { "method": "POST", "path": "/api/admin/place-withdrawals", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/place-withdrawals/:id/restore", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "rea-recent-recipients",
+      "source": "server/domain/recent-recipients.ts",
+      "registrar": "registerRecentRecipientRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/me/recipients", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/me/recipients/remove", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

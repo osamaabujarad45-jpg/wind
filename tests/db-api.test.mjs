@@ -99,7 +99,9 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(59, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'parcel piece count migration 60 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(60, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 60 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'recent recipients migration 61 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(61, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 61 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });

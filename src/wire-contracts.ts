@@ -122,6 +122,12 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     requireContract(object(value) && cityList(value.saved) && cityList(value.recent) && (value.shopDelivery == null || hasCity(value.shopDelivery)));
     return;
   }
+  if (path.endsWith('/api/me/recipients')) { // SHIP-02: at most five of the sender's own recent recipients
+    requireContract(object(value) && Array.isArray(value.recipients) && value.recipients.length <= 5 && value.recipients.every((item: unknown) =>
+      object(item) && typeof item.name === 'string' && typeof item.phone === 'string' && item.phone.length > 0 && integer(item.lastUsedAt)));
+    return;
+  }
+  if (path.endsWith('/api/me/recipients/remove')) { requireContract(object(value) && value.ok === true); return; }
   if (method === 'GET' && /\/api\/track\/[^/]+$/.test(path)) {
     requireContract(object(value) && isCity(value.pickupCity) && isCity(value.dropoffCity));
     return;

@@ -30,6 +30,7 @@ import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdT
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
+import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -1780,6 +1781,7 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
+    (await run('DELETE FROM hidden_recipients WHERE user_id = ?', user.id)); // the phones they hid are personal data too
     // Public place submissions are separate from private saved places. Approved rows keep their
     // content for other customers, while the deleted account and every audit actor are detached.
     // A deleted customer's unreviewed proposals leave the queue; places already published stay, without their author.
@@ -4008,6 +4010,8 @@ registerOrderRecipientRoutes(route, {
   // is a request scope only; take BEGIN IMMEDIATE before the first authority read.
   serializeResend: work => persistence.inTransaction ? work() : persistence.transaction(work, { commandId: randomUUID() }),
 });
+// SHIP-02: the sender's own recent parcel recipients, with a durable "remove". The contact window (partyPhones) is unchanged.
+registerRecentRecipientRoutes(route, { need, needActive, limit, identityKey, fail, normalizePhone, all, run });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
 const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]> => {

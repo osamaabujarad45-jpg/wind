@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../customer-location';
 import { pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, clampParcelPieceCount, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
+import { city, clampParcelPieceCount, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type RecentRecipient, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -251,6 +251,24 @@ function BookForm() {
     void request.then(result => { if (mounted) setPlaces(result); }).catch(() => undefined);
     return () => { mounted = false; placesRequest.current = null; };
   }, [isCustomer]);
+  // SHIP-02: the sender's own parcel recipients of the last 30 days, under the recipient fields; removal hides one for good.
+  const parcelForm = service === 'parcel';
+  const [pastRecipients, setPastRecipients] = useState<RecentRecipient[]>([]);
+  const loadRecipients = useCallback(() => api<{ recipients: RecentRecipient[] }>('/me/recipients').then(r => r.recipients), []);
+  useEffect(() => {
+    if (!isCustomer || !parcelForm) return;
+    let mounted = true;
+    void loadRecipients().then(list => { if (mounted) setPastRecipients(list); }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [isCustomer, parcelForm, loadRecipients]);
+  const pickRecipient = (item: RecentRecipient) => { haptic.tap(); setRecipientName(item.name); edit('recipientPhone', setRecipientPhone)(item.phone); };
+  const removeRecipient = (phone: string) => {
+    setPastRecipients(list => list.filter(item => item.phone !== phone));
+    api<{ ok: true }>('/me/recipients/remove', { phone }).catch(e => {
+      setError(err(e));
+      void loadRecipients().then(setPastRecipients).catch(() => undefined);
+    });
+  };
   useEffect(() => { if (isCustomer) api<Referral>('/me/referral').then(r => setCredits(r.credits)).catch(() => undefined); }, [isCustomer]);
   const [roads, setRoads] = useState<Road[]>([]);
   useEffect(() => { api<Road[]>('/roads').then(setRoads).catch(() => undefined); }, []);
@@ -1042,6 +1060,7 @@ function BookForm() {
           <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={edit('recipientPhone', setRecipientPhone)} placeholder={c.recipientPhoneHint}
             keyboardType="phone-pad" error={invalid.recipientPhone} disabled={locked} maxLength={20} />
           <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={v => { setRecipientName(v); if (invalid.recipientPhone && !v.trim() && !recipientPhone.trim()) edit('recipientPhone', () => {})(''); }} disabled={locked} maxLength={60} />
+          {isCustomer && parcelForm && !locked && !recipientPhone.trim() && <PastRecipients items={pastRecipients} onPick={pickRecipient} onRemove={removeRecipient} />}
         </View>
         {!locked && <View style={styles.group} onLayout={e => { offsets.current.goods = e.nativeEvent.layout.y; }}>
           <Txt variant="label">{c.prohibitedTitle}</Txt>
@@ -1192,11 +1211,36 @@ function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: City
   </View>;
 }
 
+// Rows on the ground, split by hairlines: tap fills the recipient fields, the trailing button removes the row for good.
+function PastRecipients({ items, onPick, onRemove }: { items: RecentRecipient[]; onPick: (item: RecentRecipient) => void; onRemove: (phone: string) => void }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, row, align } = useCopy();
+  if (!items.length) return null;
+  return <View style={styles.recipients}>
+    <Txt variant="caption" style={{ textAlign: align }}>{c.recentRecipients}</Txt>
+    {items.map(item => <View key={item.phone} style={[styles.recipientRow, { flexDirection: row }]}>
+      <Press containerStyle={{ flex: 1 }} accessibilityLabel={item.name ? `${item.name}, ${item.phone}` : item.phone} onPress={() => onPick(item)}
+        style={[styles.recipientPick, { flexDirection: row }]}>
+        <Ionicons name="person-outline" size={18} color={palette.secondary} />
+        <View style={{ flex: 1 }}>
+          {!!item.name && <Txt variant="label" numberOfLines={1} style={{ textAlign: align }}>{isolate(item.name)}</Txt>}
+          <Txt variant={item.name ? 'caption' : 'label'} style={{ textAlign: align }}>{ltr(item.phone)}</Txt>
+        </View>
+      </Press>
+      <IconButton icon="close" tone="muted" label={`${c.removeRecipient}: ${item.name || item.phone}`} onPress={() => onRemove(item.phone)} />
+    </View>)}
+  </View>;
+}
+
 const useStyles = themedStyles(palette => StyleSheet.create({
   services: { gap: space[2], marginBottom: space[2] },
   textAction: { minHeight: sizes.control, paddingHorizontal: space[2] },
   promo: { paddingVertical: space[2] },
   group: { paddingTop: space[3], borderTopWidth: 1, borderTopColor: palette.hair },
+  recipients: { marginTop: space[1], marginBottom: space[2] },
+  recipientRow: { alignItems: 'center', gap: space[2], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
+  recipientPick: { alignItems: 'center', gap: space[2], minHeight: sizes.control, paddingVertical: space[1] },
   section: { borderTopWidth: 1, borderTopColor: palette.hair },
   disclosure: { paddingBottom: space[4] },
   optionRows: { gap: space[2] },
