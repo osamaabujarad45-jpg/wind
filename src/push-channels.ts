@@ -3,20 +3,20 @@
 // an old phone keeps the channel it knows.
 
 export type PushChannelImportance = 'high' | 'default';
-export type PushChannel = { id: string; importance: PushChannelImportance; kinds: readonly string[] };
+export type PushChannel = { id: string; importance: PushChannelImportance; name: { ar: string; en: string }; kinds: readonly string[] };
 
-/** Every channel, its importance, and the delivered kinds it carries. A kind belongs to exactly one channel. */
+/** Every channel, its importance, localized OS channel name, and the delivered kinds it carries. A kind belongs to exactly one channel. */
 export const PUSH_CHANNELS: readonly PushChannel[] = [
-  { id: 'jobs.v1', importance: 'high', kinds: ['job', 'offer', 'offer_accepted', 'decided', 'approved', 'admin_assigned',
-    'admin_unassigned', 'destination_request', 'captain_offline', 'captain_idle'] },
-  { id: 'status.v1', importance: 'default', kinds: ['assigned', 'at_pickup', 'in_transit', 'completed', 'released',
-    'cancelled', 'on_hold', 'returning', 'returned', 'destination_accepted', 'destination_declined', 'dispatch_assigned',
+  { id: 'jobs.v1', importance: 'high', name: { ar: 'الطلبات والعروض', en: 'Jobs and offers' }, kinds: ['job', 'offer', 'offer_accepted', 'decided', 'approved', 'admin_assigned',
+    'admin_unassigned', 'destination_request', 'pickup_request', 'captain_offline', 'captain_idle'] },
+  { id: 'status.v1', importance: 'default', name: { ar: 'حالة الطلب', en: 'Order updates' }, kinds: ['assigned', 'at_pickup', 'in_transit', 'completed', 'released',
+    'cancelled', 'on_hold', 'returning', 'returned', 'destination_accepted', 'destination_declined', 'pickup_accepted', 'pickup_declined', 'dispatch_assigned',
     'office', 'shop_consent', 'shop_update', 'unaccepted', 'account_update', 'profile_update', 'captain_profile_update',
     'shop_profile_update'] },
-  { id: 'cash.v1', importance: 'default', kinds: ['cash', 'plan'] },
-  { id: 'attention.v1', importance: 'high', kinds: ['attention', 'safety'] },
-  { id: 'chat.v1', importance: 'high', kinds: ['message', 'support', 'support_reply'] },
-  { id: 'merchant_orders.v1', importance: 'high', kinds: ['merchant_order'] },
+  { id: 'cash.v1', importance: 'default', name: { ar: 'النقد والخطة', en: 'Cash and plan' }, kinds: ['cash', 'plan'] },
+  { id: 'attention.v1', importance: 'high', name: { ar: 'تنبيهات عاجلة', en: 'Urgent alerts' }, kinds: ['attention', 'safety'] },
+  { id: 'chat.v1', importance: 'high', name: { ar: 'الرسائل والدعم', en: 'Messages and support' }, kinds: ['message', 'support', 'support_reply'] },
+  { id: 'merchant_orders.v1', importance: 'high', name: { ar: 'طلبات المتجر', en: 'Store orders' }, kinds: ['merchant_order'] },
 ];
 
 /** The one channel every build has (src/native-push.ts creates it); a token without a channel set gets only this. */

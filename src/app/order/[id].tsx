@@ -13,7 +13,7 @@ import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
+import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
 import { isLiveWatchableStatus, orderLiveStateTag } from '../../order-live-state';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
@@ -23,6 +23,7 @@ import { CancelOrderCard, formatMmSs, NoShowDecisionCard, ProblemSheetCard, Trip
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
+import PinSheet from '../../pin-sheet';
 import { DestinationChangeCard } from '../../destination-change';
 import { FreightDetails } from '../../freight-details';
 import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, secondsUntil } from '../../ride-flow';
@@ -149,6 +150,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const accountId = me?.user.id ?? null;
   const [chatOpen, setChatOpen] = useState<{ id: string; open: boolean }>({ id, open: false });
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
+  const [pickupEditor, setPickupEditor] = useState<number | null>(null);
   const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
@@ -375,8 +377,9 @@ function OrderDetail({ me }: { me: Me | null }) {
         if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
       }
       // Reload the order before the next proof attempt when its snapshot has changed.
-      if (mine && e instanceof ApiError && (e.message === 'order_changed' || e.message === 'safety_hold'
-        || order.recovery && e.status && e.status < 500 && ![401, 408, 429].includes(e.status))) {
+      if (e instanceof ApiError && (e.message === 'pickup_expired' || e.message === 'pickup_change_unavailable'
+        || mine && (e.message === 'order_changed' || e.message === 'safety_hold'
+        || order.recovery && e.status && e.status < 500 && ![401, 408, 429].includes(e.status)))) {
         await reload();
         if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
       }
@@ -523,9 +526,41 @@ function OrderDetail({ me }: { me: Me | null }) {
     pendingMessage: c.err_driver_command_pending,
     otherOrderMessage: c.err_driver_command_other_order,
   });
-  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || showRideTripCode);
+  const pickupPin = order.pickupPoint;
+  const canFixPickup = !!customerView && pickupPin && !order.safetyHold && order.service !== 'shop'
+    && order.pickedUpAt == null && !arrived && isServiceCity(order.pickupCity)
+    && ['requested', 'searching', 'assigned'].includes(order.status);
+  const proposal = order.pendingPickup && !order.safetyHold && order.status === 'assigned' && !arrived
+    && secondsUntil(order.pendingPickup.expiresAt, now, order.journey) > 0 ? order.pendingPickup : null;
+  const decidePickup = (decision: 'accept' | 'decline') => proposal && act(`pickup-${decision}`,
+    `/orders/${order.id}/pickup/decision`, { id: proposal.id, decision });
+  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || showRideTripCode);
   const body = <>
     {!dockAccept && accept}
+    {mine && proposal && pickupPin && <Card>
+      <View style={{ gap: space[2] }}>
+        <Txt variant="title">{c.routeChangePickup}</Txt>
+        <Txt>{fill(c.mAway, { m: ltr(String(Math.round(crowKm(pickupPin, proposal.point) * 1000))) })}</Txt>
+        {!!proposal.note && proposal.note !== order.pickupNote && <Txt>{isolate(proposal.note)}</Txt>}
+        <Button title={c.openLocation} variant="ghost" icon="location-outline" size="sm"
+          onPress={() => openLink(`https://www.google.com/maps/search/?api=1&query=${proposal.point.latitude},${proposal.point.longitude}`)} />
+        <Button title={c.destinationAccept} variant="secondary" loading={busy === 'pickup-accept'} disabled={!!busy} onPress={() => decidePickup('accept')} />
+        <Button title={c.destinationDecline} variant="outline" loading={busy === 'pickup-decline'} disabled={!!busy} onPress={() => decidePickup('decline')} />
+      </View>
+    </Card>}
+    {canFixPickup && pickupPin && <View style={{ gap: space[2], marginBottom: space[2] }}>
+      {!!proposal && <Txt variant="caption">{c.entry_pending}</Txt>}
+      <Button title={c.fixPickup} icon="location-outline" variant="outline" size="sm" disabled={!!busy} loading={busy === 'pickup'}
+        onPress={() => setPickupEditor(order.id)} />
+      {pickupEditor === order.id && <PinSheet title={c.fixPickup} start={pickupPin} onClose={() => setPickupEditor(null)}
+        pointIssue={point => !withinPickupCorrection(order.bookedPickupPoint ?? pickupPin, point) ? c.err_pickup_too_far
+          : !withinCityRange(order.pickupCity, point) ? c.placeOutsideArea
+          : point.latitude === pickupPin.latitude && point.longitude === pickupPin.longitude ? c.guidePinDrag : undefined}
+        onConfirm={point => {
+          setPickupEditor(null);
+          void act('pickup', `/orders/${order.id}/pickup`, { point });
+        }} />}
+    </View>}
     {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
       open={safety?.id === id && safety.open} onClose={() => setSafety({ id, open: false })} />}
     {mine && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && problemSheet.mode === 'problem' &&

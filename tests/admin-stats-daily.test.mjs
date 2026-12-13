@@ -54,6 +54,10 @@ try {
   assert.equal(stats.daily.reduce((sum, day) => sum + day.subscriptions, 0), 12);
   assert.equal(stats.commission, 72, 'all-time totals still include rows outside the daily chart');
   assert.equal(stats.subscriptions, 21);
+  // Warm-cache invalidation: direct SQLite UPDATE on orders (same row count and max id) must immediately refresh /admin/stats.
+  db.prepare("UPDATE orders SET commission = commission + 10 WHERE id = (SELECT MAX(id) FROM orders)").run();
+  const afterDirectUpdate = await call('/admin/stats', { token: admin.token });
+  assert.equal(afterDirectUpdate.commission, 82, 'direct SQLite UPDATE invalidates /admin/stats immediately');
   console.log('Admin statistics: local-day boundaries, DST, empty days, totals and access passed');
 } finally {
   await shutdown();

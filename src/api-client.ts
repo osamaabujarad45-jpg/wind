@@ -33,14 +33,20 @@ export class ApiError extends Error {
 }
 
 /** app.json version as major·10000 + minor·100 + patch; tests keep the two equal. The server gates on it (426). */
-export const CLIENT_BUILD = 10116;
+export const CLIENT_BUILD = 10117;
 let updateRequired = false;
 const updateListeners = new Set<() => void>();
 export const clientUpdateRequired = () => updateRequired;
 export function subscribeClientUpdate(listener: () => void) { updateListeners.add(listener); return () => { updateListeners.delete(listener); }; }
 
 let token: string | null = null;
+let ownerDeviceToken: string | null = null;
 let modeRevision: number | undefined;
+const OWNER_DEVICE_TOKEN_FORMAT = /^[A-Za-z0-9_-]{32,256}$/;
+/** Private owner-device credential for the local-only ps.wind.app.control build; never logged or serialized. */
+export function configureOwnerDeviceToken(next: string | null) {
+  ownerDeviceToken = typeof next === 'string' && OWNER_DEVICE_TOKEN_FORMAT.test(next) ? next : null;
+}
 /** Internal protected-storage scope; never serialize or log this credential. */
 export const apiSessionCredential = () => token;
 let sessionRevision = 0;
@@ -91,6 +97,7 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     const send = () => fetch(url, {
       method: verb, signal: controller.signal,
       headers: { 'Content-Type': 'application/json', 'X-Wind-Client': String(CLIENT_BUILD), ...(requestToken && { Authorization: `Bearer ${requestToken}` }),
+        ...(ownerDeviceToken && { 'X-Wind-Control-Device': ownerDeviceToken }),
         ...(requestToken && verb !== 'GET' && requestMode !== undefined && { 'X-Wind-Mode-Revision': String(requestMode) }) },
       body: body && JSON.stringify(body),
     });

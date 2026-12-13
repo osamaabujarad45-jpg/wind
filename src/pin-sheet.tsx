@@ -19,8 +19,9 @@ export const PIN_SHEET_FLOAT = 76, PIN_SHEET_FLOAT_GROWTH = 18;
 const PIN_SHEET_ADDRESS = 48;
 const ZOOM = { start: 16, min: 8, max: 18 };
 
-export default function PinSheet({ title, hint, unavailable, start, onClose, onConfirm, onLocate, autoLocate = false }: {
+export default function PinSheet({ title, hint, unavailable, start, onClose, onConfirm, pointIssue, onLocate, autoLocate = false }: {
   title: string; hint?: string; unavailable?: string; start: Point; onClose: () => void; onConfirm: (point: Point) => void;
+  pointIssue?: (point: Point) => string | undefined;
   onLocate?: (signal: AbortSignal, canRequest: boolean) => Promise<Point>; autoLocate?: boolean;
 }) {
   const { palette, shadow } = useTheme();
@@ -96,7 +97,8 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const pinFloat = Math.round(PIN_SHEET_FLOAT + PIN_SHEET_FLOAT_GROWTH * (scale - 1)) + (safe?.bottom ?? 0);
   const dragging = positioning === 'gesture';
   const busy = locating || !!positioning || (!ready && !failed);
-  const confirmable = ready && !locating && !positioning && selected;
+  const issue = settled && selected ? pointIssue?.(point) : undefined;
+  const confirmable = settled && selected && !issue;
   const detail = label ? placeDetail(label, language) : '';
   const end = rtl ? { left: 10 } : { right: 10 };
   // English keeps MapLibre's (i) attribution in the bottom-right corner clear; a sideways phone lays the controls in one row.
@@ -123,12 +125,13 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
           <View style={[styles.topCard, shadow]}>
             <ScrollView style={{ flexGrow: 0, flexShrink: 1, height: Math.round(PIN_SHEET_ADDRESS * scale) }} keyboardShouldPersistTaps="handled">
               <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: Math.round(PIN_SHEET_ADDRESS * scale) }]}
-                accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. '))}>
+                accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : issue ? [title, issue, spoken].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. '))}>
                 {failed ? <Txt variant="caption" numberOfLines={2}>{unavailable ?? c.pinSheetUnavailable}</Txt>
                   : busy ? <>
                     <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
                     <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: 8, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
                   </>
+                  : issue ? <Txt variant="label" numberOfLines={2}>{issue}</Txt>
                   : <>
                     <Txt variant="label" header numberOfLines={1}>{label?.name ? isolate(label.name) : title}</Txt>
                     <Txt variant="caption" numberOfLines={label?.name ? 1 : 2}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
@@ -157,7 +160,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
         style={[styles.action, { paddingBottom: 12 + (safe?.bottom ?? 0) }, dragging && styles.hidden]}>
         <View pointerEvents="box-none" style={[styles.actionInner, shadow]}>
           <Button title={c.confirmPin} icon="checkmark" disabled={!confirmable}
-            hint={locating ? c.locating : !selected ? c.locationChooseOnMap : c.pin_wait} onPress={() => { if (confirmable) onConfirm(point); }} />
+            hint={issue ?? (locating ? c.locating : !selected ? c.locationChooseOnMap : c.pin_wait)} onPress={() => { if (confirmable) onConfirm(point); }} />
         </View>
       </View>}
     </View>

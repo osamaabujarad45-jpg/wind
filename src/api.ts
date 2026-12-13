@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { useFocusEffect } from 'expo-router';
-import { ApiError, apiSessionRevision, errorCode, request } from './api-client';
+import { ApiError, apiSessionRevision, configureOwnerDeviceToken, errorCode, request } from './api-client';
 import { cacheOrderSummaries } from './offline-recovery';
+import {
+  isOwnerControlAndroidTarget,
+  loadOrProvisionOwnerDeviceToken,
+  provisionOwnerDeviceTokenFromUrl,
+} from './owner-device';
+import { storage } from './storage';
 import { readOrder } from './wire-contracts';
 export { storage } from './storage';
 export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSessionActions } from './api-client';
@@ -11,6 +17,31 @@ export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSes
 // Dev: the API runs next to Metro on port 4000 (npm run server). Production: EXPO_PUBLIC_API_URL.
 const devHost = Constants.expoConfig?.hostUri?.split(':')[0];
 const controlOrigin = 'http://127.0.0.1:4142';
+
+/** Only the private locally-built Android Wind Control package may load or provision an owner-device token. */
+export function isOwnerControlAndroidApp(): boolean {
+  return isOwnerControlAndroidTarget(Platform.OS, Constants.expoConfig?.android?.package);
+}
+
+let ownerDeviceReady: Promise<void> | null = isOwnerControlAndroidApp()
+  ? loadOrProvisionOwnerDeviceToken({
+      enabled: true,
+      storage,
+      getInitialUrl: () => Linking.getInitialURL(),
+      configure: configureOwnerDeviceToken,
+    }).finally(() => { ownerDeviceReady = null; })
+  : null;
+
+if (isOwnerControlAndroidApp()) {
+  Linking.addEventListener('url', ({ url }) => {
+    void provisionOwnerDeviceTokenFromUrl({
+      enabled: true,
+      url,
+      storage,
+      configure: configureOwnerDeviceToken,
+    });
+  });
+}
 export const API_URL = typeof window !== 'undefined' && window.location?.origin === controlOrigin
   ? controlOrigin : (process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost ?? 'localhost'}:4000`).replace(/\/+$/, '');
 // One bilingual page, English first: Arabic readers land on their own section instead of scrolling past the English (A53, 12 Nov).
@@ -26,6 +57,7 @@ const updateLink = process.env.EXPO_PUBLIC_UPDATE_URL?.trim();
 export const UPDATE_URL = updateLink && updateLink.startsWith('https://') ? updateLink : null;
 
 export const api = async <T>(path: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> => {
+  if (ownerDeviceReady) await ownerDeviceReady;
   const revision = apiSessionRevision();
   const optIn = /^\/(?:orders|jobs|offers|route|price|admin\/orders)(?:[/?]|$)/.test(path);
   const requestPath = optIn && !/[?&]journeyProtocol=/.test(path) ? `${path}${path.includes('?') ? '&' : '?'}journeyProtocol=1` : path;

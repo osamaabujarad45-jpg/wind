@@ -182,6 +182,9 @@ CREATE INDEX IF NOT EXISTS checkpoint_reports_recent ON checkpoint_reports(check
 CREATE TABLE IF NOT EXISTS saved_places (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), label TEXT NOT NULL CHECK (label IN ('home','work','other')),
   city TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, city, note));
+-- SHIP-02: recipients a sender removed from their suggestions, for good (additive; user_version stays 3).
+CREATE TABLE IF NOT EXISTS hidden_recipients (
+  user_id INTEGER NOT NULL REFERENCES users(id), phone TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY (user_id, phone));
 CREATE TABLE IF NOT EXISTS place_suggestions (
   id INTEGER PRIMARY KEY, author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   name_ar TEXT NOT NULL CHECK (length(name_ar) BETWEEN 1 AND 90), name_en TEXT NOT NULL DEFAULT '' CHECK (length(name_en) <= 90),
@@ -231,6 +234,13 @@ CREATE TABLE IF NOT EXISTS order_offers (
   order_id INTEGER NOT NULL REFERENCES orders(id), driver_id INTEGER NOT NULL REFERENCES users(id), price INTEGER NOT NULL CHECK (price >= 1),
   created_at INTEGER NOT NULL, PRIMARY KEY (order_id, driver_id));
 -- The amount alone cannot recover the original commission rate after rounding.
+CREATE TABLE IF NOT EXISTS pickup_changes (
+  id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES users(id),
+  driver_id INTEGER NOT NULL REFERENCES users(id), original TEXT NOT NULL,
+  pickup_lat REAL NOT NULL, pickup_lng REAL NOT NULL, pickup_note TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending','accepted','declined','superseded')),
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, decided_at INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS pickup_changes_pending ON pickup_changes(order_id) WHERE state = 'pending';
 CREATE TABLE IF NOT EXISTS destination_changes (
   id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES users(id),
   driver_id INTEGER NOT NULL REFERENCES users(id), original TEXT NOT NULL, dropoff_city TEXT NOT NULL,
@@ -270,7 +280,8 @@ db.exec(`CREATE TRIGGER IF NOT EXISTS orders_door_cash_write_once BEFORE UPDATE 
 // A table older than the rating column (it only ever lived in development) keeps the plain indexes.
 if ((db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === 'rating'))
   db.exec(`CREATE INDEX IF NOT EXISTS orders_driver_stats ON orders(driver_id, status, rating, price_rating);
-    CREATE INDEX IF NOT EXISTS orders_customer_stats ON orders(customer_id, status, customer_rating);`);
+    CREATE INDEX IF NOT EXISTS orders_customer_stats ON orders(customer_id, status, customer_rating);
+    CREATE INDEX IF NOT EXISTS idx_orders_status_completed ON orders(status, completed_at, commission);`);
 // good_lat/good_lng/good_at/good_acc keep the last *plausible* fix: the yardstick a new fix is measured against.
 // A wild fix may be shown once, but it must not become the reference (that froze the marker kilometres away).
 for (const [column, type] of [['heading', 'REAL'], ['accuracy', 'REAL'], ['good_lat', 'REAL'], ['good_lng', 'REAL'], ['good_at', 'INTEGER'], ['good_acc', 'REAL']]) {
@@ -574,6 +585,8 @@ if (!orderCols.includes('cash_payer'))
   db.exec("ALTER TABLE orders ADD COLUMN cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
 if (!orderCols.includes('pickup_code'))
   db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
+for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
+  if (!orderCols.includes(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} REAL`);
 initializeSqliteAccountProfiles(db);
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.

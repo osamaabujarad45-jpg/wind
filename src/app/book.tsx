@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../customer-location';
 import { pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, clampParcelPieceCount, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
+import { city, clampParcelPieceCount, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, normalizePhone, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type RecentRecipient, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -20,7 +20,8 @@ import { parcelCashTerms, ParcelPinNeededCard, ParcelPinOverlay, ParcelPriceSect
 import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
-import { TripSearch, type TripField, type TripPlace } from '../trip-search';
+import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
+import { parseIncomingShareText, type SharedLocationError } from '../shared-location';
 import { pinCaption } from '../place-search';
 import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../place-detail';
 import { roadCityIds, sortRoadsByUrgency } from '../roads-utils';
@@ -40,7 +41,7 @@ import { themedStyles, useTheme } from '../theme-context';
 // from text scale and safe area, never measured dynamically during drag, so the pin never shifts under the finger.
 const PIN_FLOAT = 76, PIN_FLOAT_GROWTH = 18, PIN_ADDRESS = 54;
 
-type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'contact' | 'scope' | 'schedule';
+type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'rider' | 'contact' | 'scope' | 'schedule';
 
 export default function Book() {
   const { me } = useSession();
@@ -52,7 +53,7 @@ function BookForm() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   const focused = useIsFocused();
-  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
+  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string; sharedLat?: string; sharedLng?: string; sharedLink?: string; sharedError?: string; sharedSeq?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
   const { me, refresh } = useSession();
   const { c, language, money, err, row, rtl, openLink } = useCopy();
@@ -124,6 +125,11 @@ function BookForm() {
   const [goodsOk, setGoodsOk] = useState(false); // SHIP-16: the sender confirms each booking holds nothing prohibited
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
+  // G-U-04: a ride for someone else sends the rider's phone as the pickup contact, with the booker's word that they agreed.
+  const [forOther, setForOther] = useState(false);
+  const [riderPhone, setRiderPhone] = useState('');
+  const [riderOk, setRiderOk] = useState(false);
+  const forOtherRide = service === 'ride' && forOther;
   const [option, setOption] = useState(optionsFor(service)[0]);
   const [pieceCount, setPieceCount] = useState(1);
   const [shared, setShared] = useState(false); // RIDE-13: seats in a car that may pick up other riders going the same way
@@ -145,7 +151,18 @@ function BookForm() {
   const [locationError, setLocationError] = useState('');
   useEffect(() => { if (locationError && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(locationError)); }, [locationError]);
   const locationRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => locationRequest.current?.abort(), []);
+  const shareRequest = useRef<AbortController | null>(null);
+  const shareNoticeText = useRef<string | null>(null);
+  const cancelIncomingShare = useCallback(() => {
+    shareRequest.current?.abort();
+    shareRequest.current = null;
+    const notice = shareNoticeText.current;
+    if (notice !== null) {
+      shareNoticeText.current = null;
+      setError(cur => (cur === notice ? '' : cur));
+    }
+  }, []);
+  useEffect(() => () => { locationRequest.current?.abort(); shareRequest.current?.abort(); }, []);
   const [pending, setPending] = useState<PendingBooking | null>(null);
   const [outcome, setOutcome] = useState<PendingOutcome | null>(null); // the last read-only answer; null = not checked
   const [resolving, setResolving] = useState(false);
@@ -209,7 +226,7 @@ function BookForm() {
     finally { if (alive.current) setRefreshingAvailability(false); }
   }
   // Per-field problems, shown under each field; cleared as soon as that field is edited.
-  const [invalid, setInvalid] = useState<Partial<Record<'pickupNote' | 'dropoffNote' | 'detail' | 'contact' | 'recipientPhone' | 'goods', string>>>({});
+  const [invalid, setInvalid] = useState<Partial<Record<'pickupNote' | 'dropoffNote' | 'detail' | 'contact' | 'recipientPhone' | 'goods' | 'riderPhone' | 'rider', string>>>({});
   const scrollRef = useRef<ScrollView>(null);
   const offsets = useRef<Partial<Record<FormSection, number>>>({});
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -239,6 +256,21 @@ function BookForm() {
     setInvalid(next);
     if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); } // the header banner goes with the last marked field (A53, 8 Nov)
   };
+  const editConsentPhone = (key: 'contact' | 'riderPhone', current: string, set: (v: string) => void) => (next: string) => {
+    const prevNorm = normalizePhone(current), nextNorm = normalizePhone(next);
+    if (riderOk && (prevNorm !== nextNorm || (!prevNorm && next.trim() !== current.trim()))) setRiderOk(false);
+    edit(key, set)(next);
+  };
+  // G-U-04: turning "For someone else" off forgets the rider's phone and consent, and their marks.
+  const toggleForOther = (on: boolean) => {
+    setForOther(on);
+    if (on) return;
+    setRiderPhone(''); setRiderOk(false);
+    if (!invalid.riderPhone && !invalid.rider) return;
+    const next = { ...invalid, riderPhone: undefined, rider: undefined };
+    setInvalid(next);
+    if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); }
+  };
   // Saved and recent places: landmarks are the address here, so reuse them instead of retyping.
   const isCustomer = me?.user.role === 'customer';
   const [places, setPlaces] = useState<Places>({ saved: [], recent: [] });
@@ -251,6 +283,51 @@ function BookForm() {
     void request.then(result => { if (mounted) setPlaces(result); }).catch(() => undefined);
     return () => { mounted = false; placesRequest.current = null; };
   }, [isCustomer]);
+  // SHIP-02: the sender's own parcel recipients of the last 30 days, under the recipient fields; removal hides one for good.
+  const parcelForm = service === 'parcel';
+  const recipientUserId = me?.user.id;
+  const recipientUserIdRef = useRef(recipientUserId);
+  const [pastRecipientsState, setPastRecipientsState] = useState<{ userId: number | undefined; items: RecentRecipient[] }>({ userId: recipientUserId, items: [] });
+  const pastRecipients = pastRecipientsState.userId === recipientUserId ? pastRecipientsState.items : [];
+  const recipientsSeqRef = useRef(0);
+  const removedRecipientsRef = useRef<Set<string>>(new Set());
+  const loadRecipients = useCallback(() => api<{ recipients: RecentRecipient[] }>('/me/recipients').then(r => r.recipients), []);
+  useEffect(() => {
+    recipientUserIdRef.current = recipientUserId;
+    removedRecipientsRef.current.clear();
+    recipientsSeqRef.current++;
+  }, [recipientUserId]);
+  useEffect(() => {
+    if (!isCustomer || !parcelForm) return;
+    let mounted = true;
+    const ownerId = recipientUserId;
+    const seq = ++recipientsSeqRef.current;
+    void loadRecipients().then(list => {
+      if (mounted && seq === recipientsSeqRef.current && ownerId === recipientUserIdRef.current)
+        setPastRecipientsState({ userId: ownerId, items: list.filter(item => !removedRecipientsRef.current.has(item.phone)) });
+    }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [isCustomer, parcelForm, recipientUserId, loadRecipients]);
+  const pickRecipient = (item: RecentRecipient) => { haptic.tap(); setRecipientName(item.name); edit('recipientPhone', setRecipientPhone)(item.phone); };
+  const removeRecipient = (phone: string) => {
+    const ownerId = recipientUserId;
+    removedRecipientsRef.current.add(phone);
+    recipientsSeqRef.current++;
+    setPastRecipientsState(prev => ({
+      userId: ownerId,
+      items: (prev.userId === ownerId ? prev.items : []).filter(item => item.phone !== phone),
+    }));
+    api<{ ok: true }>('/me/recipients/remove', { phone }).catch(e => {
+      if (ownerId !== recipientUserIdRef.current) return;
+      removedRecipientsRef.current.delete(phone);
+      const seq = ++recipientsSeqRef.current;
+      setError(err(e));
+      void loadRecipients().then(list => {
+        if (seq === recipientsSeqRef.current && ownerId === recipientUserIdRef.current)
+          setPastRecipientsState({ userId: ownerId, items: list.filter(item => !removedRecipientsRef.current.has(item.phone)) });
+      }).catch(() => undefined);
+    });
+  };
   useEffect(() => { if (isCustomer) api<Referral>('/me/referral').then(r => setCredits(r.credits)).catch(() => undefined); }, [isCustomer]);
   const [roads, setRoads] = useState<Road[]>([]);
   useEffect(() => { api<Road[]>('/roads').then(setRoads).catch(() => undefined); }, []);
@@ -277,6 +354,7 @@ function BookForm() {
     void describe(fix.point).then(label => setPickupNote(note => note || label.name || town)).catch(() => setPickupNote(note => note || town));
   };
   async function locate() {
+    cancelIncomingShare();
     locationRequest.current?.abort();
     const request = new AbortController();
     locationRequest.current = request;
@@ -320,6 +398,7 @@ function BookForm() {
   }, [accountId]);
 
   const applyPlace = (which: TripField, place: TripPlace) => {
+    cancelIncomingShare();
     if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
@@ -339,6 +418,7 @@ function BookForm() {
   const applyHomePickup = useEffectEvent((place: TripPlace) => applyPlace('pickup', place)); // P-Place "Set as pickup"
   // A shared location (GEO-03) starts the pin at its point; the customer still confirms it on the map.
   const openPin = (which: TripField, shared?: Point) => {
+    cancelIncomingShare();
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
@@ -348,6 +428,64 @@ function BookForm() {
     setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
+  const openSharedPin = useEffectEvent((point: Point) => openPin('dropoff', point));
+  const showSharedError = useEffectEvent((code: SharedLocationError) => {
+    setStep('search');
+    const message = c[sharedMessage[code]];
+    shareNoticeText.current = message;
+    setError(message);
+  });
+  const handledShare = useRef<string | null>(null);
+  useEffect(() => {
+    const shareKey = params.sharedSeq
+      ?? (params.sharedLat || params.sharedLng ? `pt:${params.sharedLat},${params.sharedLng}`
+        : params.sharedLink ? `link:${params.sharedLink}`
+        : params.sharedError ? `err:${params.sharedError}` : null);
+    if (!shareKey || !ready || pending || handledShare.current === shareKey) return;
+    let live = true;
+    const asking = new AbortController();
+    shareRequest.current?.abort();
+    shareRequest.current = asking;
+    void Promise.resolve().then(async () => {
+      if (!live || asking.signal.aborted || handledShare.current === shareKey) return;
+      handledShare.current = shareKey;
+      if (params.sharedLat !== undefined || params.sharedLng !== undefined) {
+        const latitude = Number(params.sharedLat), longitude = Number(params.sharedLng);
+        const point = Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : null;
+        if (point && servedCity(point)) openSharedPin(point);
+        else showSharedError(point ? 'outside_area' : 'bad_link');
+        return;
+      }
+      if (params.sharedLink) {
+        const checked = parseIncomingShareText(params.sharedLink);
+        if ('point' in checked) { openSharedPin(checked.point); return; }
+        if (!('shortLink' in checked)) { showSharedError(checked.error); return; }
+        try {
+          const r = await api<Point>(`/places/resolve-link?url=${encodeURIComponent(checked.shortLink)}`, undefined, 'GET', asking.signal);
+          if (!live || asking.signal.aborted || shareRequest.current !== asking) return;
+          shareRequest.current = null;
+          const point = { latitude: r.latitude, longitude: r.longitude };
+          if (servedCity(point)) openSharedPin(point);
+          else showSharedError('outside_area');
+        } catch {
+          if (live && !asking.signal.aborted && shareRequest.current === asking) {
+            shareRequest.current = null;
+            showSharedError('bad_link');
+          }
+        }
+        return;
+      }
+      if (params.sharedError) {
+        const key: SharedLocationError = params.sharedError in sharedMessage ? params.sharedError as SharedLocationError : 'bad_link';
+        showSharedError(key);
+      }
+    });
+    return () => {
+      live = false;
+      if (shareRequest.current === asking) shareRequest.current = null;
+      try { asking.abort(); } catch { /* ignore */ }
+    };
+  }, [params.sharedSeq, params.sharedLat, params.sharedLng, params.sharedLink, params.sharedError, ready, pending]);
   const pinLine = pinCaption(pinLabel, pinNote, language);
   const pinPhone = pinLabel ? placePhone(pinLabel) : '', pinWebsite = pinLabel ? placeWebsite(pinLabel) : '';
   useEffect(() => {
@@ -432,6 +570,7 @@ function BookForm() {
           setLoadingHours((p.declaredScope.loadingBefore - p.declaredScope.loadingAfter) / 3_600_000);
         }
         setRecipientName(p.recipientName ?? ''); setRecipientPhone(p.recipientPhone ?? '');
+        setForOther(!!p.pickupContact); setRiderPhone(p.pickupContact ?? ''); setRiderOk(p.riderConsent === true);
         setCashPayer(p.cashPayer ?? 'sender');
         setWhen(p.scheduledFor ? 'later' : 'now'); setSlot(p.scheduledFor ?? null); // a retried booking keeps its time
         void checkPending(existing);
@@ -609,6 +748,7 @@ function BookForm() {
     setPriority('standard');
     setLoadingHelp(false);
     setShared(false);
+    setForOther(false); setRiderPhone(''); setRiderOk(false); // G-U-04: another service never carries the rider
     setError('');
     setSwapNotice('');
     setInvalid({});
@@ -632,6 +772,8 @@ function BookForm() {
       contact: isValidPhone(contact) ? undefined : err('invalid_phone'),
       recipientPhone: !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? err('invalid_phone') : undefined,
       goods: service === 'ride' || pending || goodsOk ? undefined : c.prohibitedNeeded, // a pending replay was confirmed when it was first sent
+      riderPhone: !pending && forOtherRide && !isValidPhone(riderPhone) ? err('invalid_phone') : undefined,
+      rider: !pending && forOtherRide && !riderOk ? c.fieldRequired : undefined,
     };
     if (Object.values(problems).some(Boolean)) {
       haptic.error();
@@ -660,6 +802,7 @@ function BookForm() {
           ...(service === 'parcel' && { cashPayer }),
           ...(service === 'parcel' && { pieceCount }),
           ...(service !== 'ride' && recipientPhone.trim() && { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }), ...(scheduledFor !== null && { scheduledFor }),
+          ...(forOtherRide && { pickupContact: riderPhone.trim(), riderConsent: true as const }),
           ...(applied && { promoCode: applied.code, expectedDiscount: applied.discount }), ...(smart && { pricing: 'smart' as const }), ...(smart?.quoteId && { quoteId: smart.quoteId }) });
       setOutcome(null); // a new attempt invalidates the answer that arrived before it
       await storage.set(savedKey, JSON.stringify(command), true);
@@ -687,7 +830,16 @@ function BookForm() {
         if (saved && latest.current) void checkPending(latest.current); // an unknown answer arms the deadline re-check
       } else {
         const confirmOffline = !retrying && errorCode(e) === 'captain_confirm_offline';
-        setError(confirmOffline ? '' : err(e));
+        const consentNeeded = errorCode(e) === 'rider_consent_needed';
+        if (consentNeeded) {
+          setForOther(true);
+          setInvalid(i => ({ ...i, rider: c.fieldRequired }));
+          setError(c.fixMarked);
+          fixMarked.current = true;
+          if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.fixMarked));
+        } else {
+          setError(confirmOffline ? '' : err(e));
+        }
         if (confirmOffline) setOfflineAskedFor(consentKey);
         if (e.status && e.status < 500 && ![401, 408, 426, 429].includes(e.status) && errorCode(e) !== 'idempotency_conflict'
           && (!retrying || errorCode(e) === 'priority_cutoff') && errorCode(e) !== 'booking_command_expired') {
@@ -774,6 +926,8 @@ function BookForm() {
       : service !== 'ride' && !detail.trim() ? { section: 'detail', label: c[`${service}Detail`], reason: c.fieldRequired }
       : service !== 'ride' && !goodsOk ? { section: 'goods', label: c.prohibitedTitle, reason: c.prohibitedNeeded }
       : !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
+      : !pending && forOtherRide && !isValidPhone(riderPhone) ? { section: 'rider', label: c.rideForOther, reason: err('invalid_phone') }
+      : !pending && forOtherRide && !riderOk ? { section: 'rider', label: c.rideForOther, reason: c.fieldRequired }
       : !isValidPhone(contact) ? { section: 'contact', label: c.contact, reason: err('invalid_phone') }
       : null;
   const quoteErrCode = quoteFailed && quoteRefusal ? errorCode(quoteRefusal) : undefined;
@@ -1042,6 +1196,7 @@ function BookForm() {
           <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={edit('recipientPhone', setRecipientPhone)} placeholder={c.recipientPhoneHint}
             keyboardType="phone-pad" error={invalid.recipientPhone} disabled={locked} maxLength={20} />
           <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={v => { setRecipientName(v); if (invalid.recipientPhone && !v.trim() && !recipientPhone.trim()) edit('recipientPhone', () => {})(''); }} disabled={locked} maxLength={60} />
+          {isCustomer && parcelForm && !locked && !recipientPhone.trim() && <PastRecipients items={pastRecipients} onPick={pickRecipient} onRemove={removeRecipient} />}
         </View>
         {!locked && <View style={styles.group} onLayout={e => { offsets.current.goods = e.nativeEvent.layout.y; }}>
           <Txt variant="label">{c.prohibitedTitle}</Txt>
@@ -1050,8 +1205,17 @@ function BookForm() {
             onChange={v => { setGoodsOk(v); if (v) setInvalid(i => ({ ...i, goods: undefined })); }} />
         </View>}
       </>}
+      {service === 'ride' && <View style={styles.group} onLayout={e => { offsets.current.rider = e.nativeEvent.layout.y; }}>
+        <Check checked={forOther} label={c.rideForOther} disabled={locked} onChange={toggleForOther} />
+        {forOther && <>
+          <Field label={c.phone} icon="call-outline" value={riderPhone} onChangeText={editConsentPhone('riderPhone', riderPhone, setRiderPhone)} placeholder={c.phoneHint}
+            keyboardType="phone-pad" error={invalid.riderPhone} disabled={locked} maxLength={20} />
+          <Check checked={riderOk} label={c.riderAgreed} error={invalid.rider} disabled={locked}
+            onChange={v => { setRiderOk(v); if (v) edit('rider', () => {})(''); }} />
+        </>}
+      </View>}
       <View style={styles.group} onLayout={e => { offsets.current.contact = e.nativeEvent.layout.y; }}>
-        <Field label={c.contact} icon="call-outline" value={contact} onChangeText={edit('contact', setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32} onSubmitEditing={Keyboard.dismiss} />
+        <Field label={c.contact} icon="call-outline" value={contact} onChangeText={editConsentPhone('contact', contact, setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32} onSubmitEditing={Keyboard.dismiss} />
       </View>
       {wantsScope && !pending && <View style={styles.group} onLayout={e => { offsets.current.scope = e.nativeEvent.layout.y; }}>
         <FreightScopeForm draft={freight} onChange={setFreight} disabled={locked} invalid={scopeInvalid} />
@@ -1192,11 +1356,36 @@ function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: City
   </View>;
 }
 
+// Rows on the ground, split by hairlines: tap fills the recipient fields, the trailing button removes the row for good.
+function PastRecipients({ items, onPick, onRemove }: { items: RecentRecipient[]; onPick: (item: RecentRecipient) => void; onRemove: (phone: string) => void }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, row, align } = useCopy();
+  if (!items.length) return null;
+  return <View style={styles.recipients}>
+    <Txt variant="caption" style={{ textAlign: align }}>{c.recentRecipients}</Txt>
+    {items.map(item => <View key={item.phone} style={[styles.recipientRow, { flexDirection: row }]}>
+      <Press containerStyle={{ flex: 1 }} accessibilityLabel={item.name ? `${item.name}, ${item.phone}` : item.phone} onPress={() => onPick(item)}
+        style={[styles.recipientPick, { flexDirection: row }]}>
+        <Ionicons name="person-outline" size={18} color={palette.secondary} />
+        <View style={{ flex: 1 }}>
+          {!!item.name && <Txt variant="label" numberOfLines={1} style={{ textAlign: align }}>{isolate(item.name)}</Txt>}
+          <Txt variant={item.name ? 'caption' : 'label'} style={{ textAlign: align }}>{ltr(item.phone)}</Txt>
+        </View>
+      </Press>
+      <IconButton icon="close" tone="muted" label={`${c.removeRecipient}: ${item.name ? `${item.name}, ${item.phone}` : item.phone}`} onPress={() => onRemove(item.phone)} />
+    </View>)}
+  </View>;
+}
+
 const useStyles = themedStyles(palette => StyleSheet.create({
   services: { gap: space[2], marginBottom: space[2] },
   textAction: { minHeight: sizes.control, paddingHorizontal: space[2] },
   promo: { paddingVertical: space[2] },
   group: { paddingTop: space[3], borderTopWidth: 1, borderTopColor: palette.hair },
+  recipients: { marginTop: space[1], marginBottom: space[2] },
+  recipientRow: { alignItems: 'center', gap: space[2], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
+  recipientPick: { alignItems: 'center', gap: space[2], minHeight: sizes.control, paddingVertical: space[1] },
   section: { borderTopWidth: 1, borderTopColor: palette.hair },
   disclosure: { paddingBottom: space[4] },
   optionRows: { gap: space[2] },

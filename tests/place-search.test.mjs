@@ -117,7 +117,7 @@ const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bo
 {
   let label = pharmacy, movedTo = null;
   const ctx = {
-    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, step: 'pin', pinFor: 'dropoff',
+    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'dropoff',
     pickupLocation: async () => ({ city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 }, accuracy: 12 }),
     accountId: 7, setLocating() {}, setLocationError() {}, setHere() {}, rememberHere: async () => {},
     setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving() {},
@@ -135,7 +135,7 @@ const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.in
 {
   let label = pharmacy, movedTo = null, step = 'search', moving = true;
   const ctx = {
-    locationRequest: { current: null }, pickupTouched: { current: false }, setLocating() {},
+    locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, setLocating() {},
     pickupChosen: false, pickupPoint: null, dropoffChosen: false, dropoffPoint: null, here: null, previewFrom: null,
     city: () => ({ latitude: 31.9, longitude: 35.2 }), pickupCity: 'ramallah', dropoffCity: 'ramallah',
     setPinFor() {}, setPinNote() {}, setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving(v) { moving = v; },

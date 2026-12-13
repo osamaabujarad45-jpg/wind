@@ -14,7 +14,7 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 // WP08 operational tables are PostgreSQL-only: quotes are 120s-ephemeral and road
 // restrictions/policy move only via the operator policy exchange, never snapshot import.
-export const NON_LEGACY_TABLES = new Set(['native_push_tokens', 'quotes', 'road_restrictions', 'road_restriction_policy', 'destination_changes', 'dispatch_rounds', 'dispatch_offers', 'assignment_history', 'ride_lifecycle', 'ride_boarding_attempts', 'order_declared_scope', 'custody_records', 'order_scope_checks', 'private_objects', 'private_object_reads', 'ledger_accounts', 'ledger_journals', 'ledger_entries', 'cash_receipts', 'cash_receipt_events','payment_intents','payment_attempts','payment_events','refunds','merchant_cod','merchant_cod_events','support_cases','support_case_events','staff_actions','financial_approvals']);
+export const NON_LEGACY_TABLES = new Set(['native_push_tokens', 'quotes', 'road_restrictions', 'road_restriction_policy', 'destination_changes', 'pickup_changes', 'dispatch_rounds', 'dispatch_offers', 'assignment_history', 'ride_lifecycle', 'ride_boarding_attempts', 'order_declared_scope', 'custody_records', 'order_scope_checks', 'private_objects', 'private_object_reads', 'ledger_accounts', 'ledger_journals', 'ledger_entries', 'cash_receipts', 'cash_receipt_events','payment_intents','payment_attempts','payment_events','refunds','merchant_cod','merchant_cod_events','support_cases','support_case_events','staff_actions','financial_approvals']);
 const NATIVE_PUSH_COLUMNS = ['token_hash','user_id','auth_session_hash','device_hash','platform','expo_push_token','lang','prefs_json','created_at','updated_at','disabled_at','channel_set'];
 // Optional operator CLI history is outside the delivery-data migration contract.
 // It stays in the source snapshot; the PostgreSQL API keeps this feature gated.
@@ -219,7 +219,7 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
       // Shop delivery tables (migration 33) are absent from a snapshot taken before the shop line; present rows import normally.
       const optionalLegacy = new Set(['order_command_rejections', 'merchants', 'merchant_hours', 'merchant_items', 'shop_orders', 'shop_lines', 'shop_snapshots',
         'shop_changes', 'shop_handover_checks', 'shop_seals', 'shop_faults', 'shop_ledger', 'courier_block_reviews', 'support_threads', 'support_messages', 'recovery_email_proofs',
-        'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit']);
+        'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit', 'hidden_recipients']);
       for (const name of new Set(legacyTables)) if (!optionalLegacy.has(name) && !snapshot.tables.some(t => t.name === name)) errors.push({ table: name, reason: 'required legacy table missing from snapshot' });
       if (errors.length) throw new Error('Snapshot preflight failed');
       // Users satisfy assignment guards, and reviews reference the already imported orders.

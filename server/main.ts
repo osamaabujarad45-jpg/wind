@@ -28,8 +28,10 @@ import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, r
 import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
+import { bookedPickup, pendingPickup, registerPickupRoutes } from './domain/pickup-change.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
+import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -391,25 +393,28 @@ async function canStartSupportReturn(order: Row) {
     && !!(await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", order.id));
 }
 
-async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: ShopBatch): Promise<Order> {
+async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: ShopBatch, destAvailable?: boolean): Promise<Order> {
   const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
   const owner = viewer.role === 'admin' || personal;
   const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
   const custody = (owner || assigned || r.service === 'shop') && r.status === 'returning' && r.service !== 'ride'
     ? await returnCustody(persistence, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
-  const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && Date.now() - r.loc_at <= 120_000;
+  const nowMs = Date.now();
+  const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && nowMs - r.loc_at <= 120_000;
   // SHIP-08: expose no event history to the sender; they need only this hold's decision.
   const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
     && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
     ? await deliveryPolicy(r.id) : undefined;
-  const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || Date.now() - r.updated_at <= DAY);
-  const dispatchInfo = await dispatch.summary(r.id, viewer.role === 'driver' ? viewer.id : undefined);
-  const rideInfo = await rideLifecycle.summary(r.id, viewer, r);
-  const scopeInfo = await resourceScope.summary(r.id, viewer, r);
+  const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || nowMs - r.updated_at <= DAY);
+  const isPg = persistence.backend === 'postgres';
+  const dispatchInfo = isPg ? await dispatch.summary(r.id, viewer.role === 'driver' ? viewer.id : undefined) : null;
+  const rideInfo = isPg ? await rideLifecycle.summary(r.id, viewer, r) : null;
+  const scopeInfo = isPg ? await resourceScope.summary(r.id, viewer, r) : null;
   // T33: destination-change visibility and pending card follow the capability, not the dialect.
   // One capability probe per request, not per order in a list.
-  const canChangeDest = (personal || assigned) && await persistence.memo('destinationAvailable', () => destinationAvailable(persistence));
+  const canChangeDest = (personal || assigned) && (destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
+  const pickupChange = (personal || assigned) && rideInfo?.arrivedAt == null ? await pendingPickup(persistence, r) : null;
   const destinationChange = canChangeDest && destinationEligible(r)
     ? await pendingDestination(persistence, r) : null;
   return {
@@ -425,6 +430,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones ? r.recipient_phone ?? null : null,
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
+    ...(personal && r.booked_pickup_lat != null && { bookedPickupPoint: bookedPickup(r) }),
+    ...(pickupChange && { pendingPickup: pickupChange }),
     ...(destinationChange && { destinationChange }),
     handoverCode: owner ? r.handover_code ?? null : null, // the customer gives it to the driver at delivery
     // SHIP-04: parcel pickup code is shown only to the sender; the assigned captain learns only that pickup requires one.
@@ -518,12 +525,15 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
 }
 
 async function toOrders(rows: Row[], viewer: User): Promise<Order[]> {
+  if (!rows.length) return [];
   const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
   const shopBatch = shopIds.length ? await shop.preload(shopIds) : undefined;
+  const destAvailable = await persistence.memo('destinationAvailable', () => destinationAvailable(persistence));
   const orders: Order[] = [];
-  // Bound database-backed serialization and leave room in the pool for other readers.
-  for (let start = 0; start < rows.length; start += 4) {
-    orders.push(...await Promise.all(rows.slice(start, start + 4).map(row => toOrder(row, viewer, undefined, shopBatch))));
+  // Bound PostgreSQL pool concurrency; on SQLite rows serialize without external pool contention.
+  const batchSize = persistence.backend === 'postgres' ? 4 : 32;
+  for (let start = 0; start < rows.length; start += batchSize) {
+    orders.push(...await Promise.all(rows.slice(start, start + batchSize).map(row => toOrder(row, viewer, undefined, shopBatch, destAvailable))));
   }
   return orders;
 }
@@ -1769,12 +1779,14 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     await run('DELETE FROM captain_profiles WHERE user_id = ?', user.id);
     await run('UPDATE users SET captain_state = NULL WHERE id = ?', user.id);
     await phoneIdentity.forget(user.id, current?.phone, actorId);
-    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
+    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
       WHERE customer_id = ?`, user.id));
+    await run('DELETE FROM pickup_changes WHERE customer_id = ?', user.id);
     // T33: the privacy scrub follows the capability on both backends (destination_changes hosts proposals).
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
+    (await run('DELETE FROM hidden_recipients WHERE user_id = ?', user.id)); // the phones they hid are personal data too
     // Public place submissions are separate from private saved places. Approved rows keep their
     // content for other customers, while the deleted account and every audit actor are detached.
     // A deleted customer's unreviewed proposals leave the queue; places already published stay, without their author.
@@ -2078,6 +2090,7 @@ type PushKind = 'assigned' | 'at_pickup' | 'in_transit' | 'completed' | 'returne
   | 'offer' | 'offer_accepted' // SPEC-offer-alerts.md
   | 'on_hold' | 'returning' | 'decided' // SPEC-exception-push.md
   | 'approved' | 'support' | 'support_reply' | 'cash' | 'attention' | 'safety' | 'plan'
+  | 'pickup_request' | 'pickup_accepted' | 'pickup_declined'
   | 'destination_request' | 'destination_accepted' | 'destination_declined' | 'admin_assigned' | 'admin_unassigned' | 'dispatch_assigned' // WP-02
   | 'merchant_order' | 'shop_consent' | 'shop_update' // shop delivery (SRS §7)
   | 'office' | 'captain_offline' | 'captain_idle'; // SHIP-19 returned goods at the office
@@ -2625,6 +2638,14 @@ function sharedRide(service: Service, value: unknown) {
   if (value !== true || service !== 'ride' || !enabledServices.includes('ride')) fail(409, 'pooling_unavailable');
   return true;
 }
+/** G-U-04: a ride booked for someone else names the rider's phone as its pickup contact, and only with the booker's word
+ *  that the rider agreed. The booker's own number needs none; nothing new is stored (orders.pickup_contact already holds it). */
+function riderConsent(user: User, service: unknown, contact: string | null, pickupContact: string | null, consent: unknown) {
+  const own = normalizePhone(String(user.phone ?? ''));
+  const effective = pickupContact ?? contact;
+  if (service === 'ride' && ((effective != null && effective !== own) || (contact != null && contact !== own)) && consent !== true)
+    fail(400, 'rider_consent_needed');
+}
 route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
@@ -2658,6 +2679,7 @@ route('POST', '/api/price', async ({ user, body }) => {
   const recipientPhone = body.recipientPhone == null || body.recipientPhone === '' ? null : normalizePhone(String(body.recipientPhone));
   const recipientName = recipientPhone ? String(body.recipientName ?? '').trim().slice(0,60) : '';
   const pickupContact = body.pickupContact == null ? null : normalizePhone(String(body.pickupContact));
+  riderConsent(user, service, contact || null, pickupContact, body.riderConsent);
   const scheduledFor = Number.isInteger(body.scheduledFor) ? body.scheduledFor as number : null;
   const tariffSnapshot = tariffSnapshotFor(settingsResponse(tariff, false).settings, service);
   // The quote records the category it priced (and the dataset it came from); localParcel stays for older readers.
@@ -2847,6 +2869,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (quoted.service !== 'ride' && !effDetail) fail(400, 'invalid_input');
     const effContact = fillPhone(quoted.contact, body.contact) ?? fail(400, 'invalid_phone');
     const effPickupContact = fillPhone(quoted.pickup_contact, body.pickupContact);
+    riderConsent(user, quoted.service, effContact, effPickupContact, body.riderConsent);
     // Added parcel pins can keep the immutable quote only within the same tariff category.
     const pickupPoint = quotePoint(quoted.pickup_lat, quoted.pickup_lng, pickupCity), dropoffPoint = quotePoint(quoted.dropoff_lat, quoted.dropoff_lng, dropoffCity);
     const effPoint = fillPoint(pickupPoint, body.pickupPoint, pickupCity);
@@ -2958,6 +2981,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(body.option)) ? String(body.option) : fail(400, 'invalid_option');
   const contact = normalizePhone(String(body.contact ?? '')) ?? fail(400, 'invalid_phone');
+  const pickupContact = body.pickupContact == null ? null : normalizePhone(String(body.pickupContact)) ?? fail(400, 'invalid_phone');
+  riderConsent(user, service, contact, pickupContact, body.riderConsent);
   const point = bookedPoint(body.pickupPoint, body.pickupCity), dropoff = bookedPoint(body.dropoffPoint, body.dropoffCity);
   if (service === 'freight' && body.declaredScope != null && (!point || !dropoff)) fail(400, 'freight_pins_required');
   if (!allowUnpinnedLocal && service === 'parcel' && body.pickupCity === body.dropoffCity && (!point || !dropoff)) fail(400, 'parcel_pin_required');
@@ -3013,7 +3038,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     user.id, service, shared ? 1 : 0, body.pickupCity, body.dropoffCity,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     text(body.pickupNote, 200), text(body.dropoffNote, 200), contact,
-    body.pickupContact == null ? contact : normalizePhone(String(body.pickupContact)) ?? fail(400, 'invalid_phone'),
+    pickupContact ?? contact,
     text(body.detail, 500, service !== 'ride'),
     // Every order gets its code; a ride's ends the trip once the rider has paid (owner, 23 Nov 2026, D-7).
     option, loadingHelp ? 1 : 0, price, handoverCode, pickupCode, now, now, scheduledFor, promo?.discount ?? null,
@@ -3303,10 +3328,10 @@ route('GET', '/api/orders/:id', async ({ user, params, query }) => {
 });
 // Live driver fix (long-poll): answers the moment a fix newer than `since` lands, else after LIVE_HOLD with what it has.
 route('GET', '/api/orders/:id/live', async ({ user, params, query, req }) => {
-  let limited = false;
+  let limited = false, firstRead = true;
   return (await liveFix(async () => {
-    // A held request must not retain a session revoked while waiting for the next fix.
-    const viewer = (await authenticate(req)) ?? fail(401, 'unauthorized');
+    // Initial check reuses the already-authenticated session; wakeups after a hold re-authenticate so revoked sessions fail immediately.
+    const viewer = firstRead ? (firstRead = false, user) : ((await authenticate(req)) ?? fail(401, 'unauthorized'));
     const o = await getOrder(Number(params[0]), viewer, true);
     // Counted after the lookup: a stranger polling must not write to the database.
     if (!limited) { (await limit(identityKey('order-live', user.id), 2400, 10 * 60_000)); limited = true; }
@@ -3994,6 +4019,9 @@ async function restoredDiscount(orderId: number, price: number, current: number 
 }
 
 registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrderLive });
+registerPickupRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
+  db: persistence, safetyFree, queuePush, wakeOrderLive, getOrder,
+  arrived: async (r, user) => r.service === 'ride' && (await rideLifecycle.summary(r.id, user, r))?.arrivedAt != null });
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
   db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, wakeOrderLive, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
@@ -4003,6 +4031,8 @@ registerOrderRecipientRoutes(route, {
   // is a request scope only; take BEGIN IMMEDIATE before the first authority read.
   serializeResend: work => persistence.inTransaction ? work() : persistence.transaction(work, { commandId: randomUUID() }),
 });
+// SHIP-02: the sender's own recent parcel recipients, with a durable "remove". The contact window (partyPhones) is unchanged.
+registerRecentRecipientRoutes(route, { db: persistence, need, needActive, limit, identityKey, fail, normalizePhone, all, one, run });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
 const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]> => {
@@ -5096,26 +5126,78 @@ route('POST', '/api/admin/orders/:id/proof-reset', async ({ user, params, body }
   });
   return { ok: true };
 });
+// Exact-epoch memo for the two expensive SQLite order-table scans in GET /api/admin/stats.
+// Keyed on (total_changes, data_version, local day start): any in-process or external write invalidates immediately (0 ms staleness).
+let sqliteOrderStatsCache: {
+  key: string;
+  orders: { completed: number; gmv: number; commission: number; discounts: number };
+  statuses: Record<string, number>;
+  services: Record<string, number>;
+  dailyCommissions: number[];
+} | null = null;
 route('GET', '/api/admin/stats', async ({ user }) => {
   need(user, 'admin');
-  const orders = (await one(`SELECT COUNT(*) completed, COALESCE(SUM(price), 0) gmv, COALESCE(SUM(commission), 0) commission,
-    COALESCE(SUM(CASE WHEN status = 'returned' AND ${noFareSql('orders')} THEN 0 ELSE discount END), 0) discounts FROM orders WHERE status IN (${finishedSql})`))!; // DRV-17 promo spend
-  const subs = (await one("SELECT COUNT(*) count, COALESCE(SUM(price), 0) revenue FROM subscriptions WHERE activated_at IS NOT NULL"))!;
   // Calendar days in server local time (set TZ), built with setDate so DST changes don't shift the buckets.
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   start.setDate(start.getDate() - 13);
   const boundaries = Array.from({ length: 15 }, (_, i) => new Date(start).setDate(start.getDate() + i));
   const daily = boundaries.slice(0, 14).map(ms => ({ date: new Date(ms).toLocaleDateString('en-CA'), commission: 0, subscriptions: 0 }));
-  // Group in the database instead of formatting every historical row on the event loop.
-  // Boundaries are local midnights, so a 23- or 25-hour DST day remains one bucket.
   const bucketCase = (column: string) => `CASE ${boundaries.slice(1, 14).map((_, i) => `WHEN ${column} < ? THEN ${i}`).join(' ')} ELSE 13 END`;
   const params = [...boundaries.slice(1, 14), boundaries[0], boundaries[14]];
-  const commissions = await all(`SELECT ${bucketCase('completed_at')} bucket, COALESCE(SUM(commission), 0) amount
-    FROM orders WHERE status IN (${finishedSql}) AND completed_at >= ? AND completed_at < ? GROUP BY bucket`, ...params);
+
+  let orders: { completed: number; gmv: number; commission: number; discounts: number };
+  let statuses: Record<string, number>;
+  let services: Record<string, number>;
+  let sqliteEpochKey: string | null = null;
+  if (persistence.backend === 'sqlite') {
+    const dv = (await one('PRAGMA data_version'))!.data_version;
+    sqliteEpochKey = `${persistence.sqliteOrderStatsVersion()}:${dv}:${boundaries[0]}:${boundaries[14]}`;
+  }
+  if (sqliteEpochKey && sqliteOrderStatsCache?.key === sqliteEpochKey) {
+    orders = { ...sqliteOrderStatsCache.orders };
+    statuses = { ...sqliteOrderStatsCache.statuses };
+    services = { ...sqliteOrderStatsCache.services };
+    for (let i = 0; i < 14; i++) daily[i].commission = sqliteOrderStatsCache.dailyCommissions[i];
+  } else {
+    // Single pass over orders computes finished totals, per-status counts, and finished per-service counts together.
+    const summaryRows = await all(`SELECT status, service, COUNT(*) n,
+      COALESCE(SUM(CASE WHEN status IN (${finishedSql}) THEN price ELSE 0 END), 0) gmv,
+      COALESCE(SUM(CASE WHEN status IN (${finishedSql}) THEN commission ELSE 0 END), 0) commission,
+      COALESCE(SUM(CASE WHEN status = 'completed' THEN discount WHEN status = 'returned' AND NOT ${noFareSql('orders')} THEN discount ELSE 0 END), 0) discounts
+      FROM orders GROUP BY status, service`);
+    orders = { completed: 0, gmv: 0, commission: 0, discounts: 0 };
+    statuses = {};
+    services = {};
+    for (const row of summaryRows) {
+      const status = String(row.status), service = String(row.service), count = Number(row.n);
+      statuses[status] = (statuses[status] ?? 0) + count;
+      if (finishedStatuses.includes(status as Order['status'])) {
+        orders.completed += count;
+        orders.gmv += Number(row.gmv);
+        orders.commission += Number(row.commission);
+        orders.discounts += Number(row.discounts);
+        services[service] = (services[service] ?? 0) + count;
+      }
+    }
+    // Group in the database instead of formatting every historical row on the event loop.
+    // Boundaries are local midnights, so a 23- or 25-hour DST day remains one bucket.
+    const commissions = await all(`SELECT ${bucketCase('completed_at')} bucket, COALESCE(SUM(commission), 0) amount
+      FROM orders WHERE status IN (${finishedSql}) AND completed_at >= ? AND completed_at < ? GROUP BY bucket`, ...params);
+    for (const row of commissions) daily[Number(row.bucket)].commission = Number(row.amount);
+    if (sqliteEpochKey) {
+      sqliteOrderStatsCache = {
+        key: sqliteEpochKey,
+        orders: { ...orders },
+        statuses: { ...statuses },
+        services: { ...services },
+        dailyCommissions: daily.map(d => d.commission),
+      };
+    }
+  }
+  const subs = (await one("SELECT COUNT(*) count, COALESCE(SUM(price), 0) revenue FROM subscriptions WHERE activated_at IS NOT NULL"))!;
   const subscriptions = await all(`SELECT ${bucketCase('activated_at')} bucket, COALESCE(SUM(price), 0) amount
     FROM subscriptions WHERE activated_at >= ? AND activated_at < ? GROUP BY bucket`, ...params);
-  for (const row of commissions) daily[Number(row.bucket)].commission = Number(row.amount);
   for (const row of subscriptions) daily[Number(row.bucket)].subscriptions = Number(row.amount);
   const pickupPayReviews = await openPickupPayReviews();
   return {
@@ -5123,8 +5205,8 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     // Promo discounts are Wind's cost (the driver's ledger credits them), so they come off the profit.
     profit: orders.commission - orders.discounts + subs.revenue,
     completed: orders.completed, activeSubscriptions: (await one("SELECT COUNT(*) n FROM subscriptions WHERE status = 'active' AND ends_at > ?", Date.now()))!.n,
-    statuses: Object.fromEntries((await all('SELECT status, COUNT(*) n FROM orders GROUP BY status')).map(r => [r.status, r.n])),
-    services: Object.fromEntries((await all(`SELECT service, COUNT(*) n FROM orders WHERE status IN (${finishedSql}) GROUP BY service`)).map(r => [r.service, r.n])),
+    statuses,
+    services,
     users: Object.fromEntries((await all("SELECT role, COUNT(*) n FROM users WHERE phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%' GROUP BY role")).map(r => [r.role, r.n])),
     pendingDrivers: (await one(`SELECT COUNT(*) n FROM users u WHERE (u.role = 'driver' AND u.status = 'pending')
       ${accountModes ? "OR (u.role = 'driver' AND u.status = 'active' AND u.captain_state = 'review') OR (u.role = 'customer' AND u.status = 'active' AND EXISTS (SELECT 1 FROM captain_profiles p WHERE p.user_id = u.id AND p.state = 'under_review'))" : ''}`))!.n,

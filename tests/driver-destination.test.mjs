@@ -45,7 +45,7 @@ try {
     const trip = { service: 'ride', pickupCity: 'ramallah', dropoffCity: to, option: '1', pickupPoint: points.ramallah, dropoffPoint: points[to] };
     const { price } = await call('/price', { token: rider.token, body: trip });
     return call('/orders', { token: rider.token, body: { ...trip, shared: false, pickupNote: 'Manara', dropoffNote: 'Centre',
-      contact: '0599600002', detail: '', pricing: 'smart', quotedPrice: price, requestId: randomUUID() } });
+      contact: rider.user.phone, detail: '', pricing: 'smart', quotedPrice: price, requestId: randomUUID() } });
   };
   const jobs = async who => (await call('/jobs', { token: who.token })).map(j => j.dropoffCity).sort();
 

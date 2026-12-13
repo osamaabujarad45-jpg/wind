@@ -11,7 +11,7 @@ const gesture = source.match(/onGesture=\{(\(\) => \{[^\n]*\})\}/)?.[1];
 assert.ok(locate.includes('pickupLocation') && confirm.includes('applyPlace') && gesture, 'booking callbacks must be present');
 let resolveFix, signal, cameraWrites = 0, confirmed = 0, locating = false;
 const context = {
-  AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, step: 'pin', pinFor: 'pickup',
+  AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'pickup',
   pickupLocation: next => { signal = next; return new Promise(resolve => { resolveFix = resolve; }); },
   get locating() { return locating; }, mapReady: true, pinMoving: false, pinPoint: { latitude: 31.9, longitude: 35.2 }, pinServed: 'ramallah', pinNote: 'Manual',
   setLocating: value => { locating = value; }, setLocationError() {}, setPinMoving() {}, setPinLabel() {},
@@ -40,7 +40,7 @@ for (const enter of ['openPin', 'town']) {
   const steps = [];
   const pin = {
     useEffectEvent: callback => callback,
-    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, step: 'search', pinFor: 'pickup',
+    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'search', pinFor: 'pickup',
     pickupLocation: next => { requestSignal = next; return new Promise(resolve => { reply = resolve; }); },
     pickupChosen: true, dropoffChosen: true, pickupPoint: null, dropoffPoint: null, here: null,
     pickupCity: 'ramallah', dropoffCity: 'nablus', previewFrom: { latitude: 31.9, longitude: 35.2 },

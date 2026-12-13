@@ -97,11 +97,15 @@ export function evaluateChange(o: { goodsAfter: number; fees: number; ceiling: n
   return 'apply';
 }
 
+const shopTablesPresent = new WeakMap<Persistence, boolean>();
 /** The tables exist on this database (SQLite creates them at start; PostgreSQL after migration 33). */
 export async function shopTables(db: Persistence) {
-  return db.memo('shopTables', async () => db.backend === 'postgres'
+  if (shopTablesPresent.get(db)) return true;
+  const present = await db.memo('shopTables', async () => db.backend === 'postgres'
     ? !!(await db.one("SELECT to_regclass('shop_orders') AS t"))?.t
     : !!(await db.one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shop_orders'")));
+  if (present) shopTablesPresent.set(db, true);
+  return present;
 }
 
 export async function pendingShopRequests(db: Persistence, ownerId: number, orderId?: number) {

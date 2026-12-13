@@ -46,12 +46,13 @@ function harness(overrides = {}) {
     parcelNeedsPin: false, routeClosedNow: false,
     checking: false, resolving: false, scopeInvalid: false, freightPinsMissing: false, routeChosen: true, pickupChosen: true, scheduledFor: null,
     service: 'parcel', priority: 'standard', cashPayer: 'sender', sameDayOpen: true, pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: POINT_A, dropoffPoint: POINT_B,
-    pickupNote: 'Gate 3', dropoffNote: 'Door B', detail: 'Fragile box', contact: '0599123456', recipientPhone: '', recipientName: '', goodsOk: true,
-    option: 'small', pieceCount: 1, loadingHelp: false, sharedSeats: false, declaredScope: undefined, price: 48, applied: null, smart: null, error: '',
+    pickupNote: 'Gate 3', dropoffNote: 'Door B', detail: 'Fragile box', contact: '0599123456', recipientPhone: '', recipientName: '', goodsOk: true, forOther: false, riderPhone: '', riderOk: false,
+    option: 'small', pieceCount: 1, loadingHelp: false, sharedSeats: false, askCaptainOffline: false, declaredScope: undefined, price: 48, applied: null, smart: null, error: '',
     ...overrides,
   };
   // Derived like book.tsx: same day is booked now, never with a scheduled slot.
   state.scopeIncomplete = state.scopeInvalid || state.freightPinsMissing;
+  state.forOtherRide = state.service === 'ride' && state.forOther;
   state.sameDayAllowed ??= state.sameDayOpen && state.scheduledFor == null;
   const calls = { writes: [], posts: [], setChecking: [], setPromo: [], navigations: [] };
   const context = {
@@ -73,7 +74,7 @@ function harness(overrides = {}) {
     Platform: { OS: 'web' }, AccessibilityInfo: { announceForAccessibility() {} }, aloud,
     fill: template => template, money: value => `${value}NIS`, err: e => (typeof e === 'string' ? e : e?.message ?? String(e)),
     c: new Proxy({}, { get: (_t, key) => String(key) }),
-    setError: () => {}, setField: () => {}, setPriority: () => {}, setStep: () => {}, setSlot: () => {}, setSheetOpen: () => {}, setInvalid: () => {},
+    setError: () => {}, setField: () => {}, setPriority: () => {}, setStep: () => {}, setSlot: () => {}, setSheetOpen: () => {}, setInvalid: () => {}, setForOther: () => {},
     setBusy: () => {}, setOutcome: () => {}, setPromoInput: () => {}, setPromoError: () => {}, setCredits: () => {},
     setPending: value => { state.pending = value; }, setPromo: v => { calls.setPromo.push(structuredClone(v)); },
     setChecking: v => { calls.setChecking.push(v); state.checking = v; },
@@ -124,6 +125,50 @@ await check('same-day submit before the cutoff stores and posts the attribute', 
   assert.equal(stored.payload.priority, 'same_day');
   assert.deepEqual(h.calls.posts, [{ path: '/orders', body: orderRequest(stored) }]);
 });
+// G-U-04: a ride for someone else needs a valid rider phone and the booker's consent before anything is stored or sent.
+const rideFor = { service: 'ride', option: '1', detail: '', goodsOk: false, cashPayer: undefined, forOther: true };
+await check('G-U-04: a ride for someone else without a rider phone: zero storage writes, zero POSTs', async () => { const h = harness({ ...rideFor, riderOk: true }); await h.submit(); noWrites(h); });
+await check('G-U-04: a ride for someone else with an invalid rider phone: zero storage writes, zero POSTs', async () => { const h = harness({ ...rideFor, riderPhone: '12345', riderOk: true }); await h.submit(); noWrites(h); });
+await check('G-U-04: a ride for someone else without consent: zero storage writes, zero POSTs', async () => { const h = harness({ ...rideFor, riderPhone: '0599740101' }); await h.submit(); noWrites(h); });
+await check('G-U-04: a ride for someone else sends the rider phone and consent; a ride for oneself sends neither', async () => {
+  const h = harness({ ...rideFor, riderPhone: ' 0599740101 ', riderOk: true });
+  await h.submit();
+  const stored = readBooking(h.calls.writes[0].value);
+  assert.equal(stored.payload.pickupContact, '0599740101');
+  assert.equal(stored.payload.riderConsent, true);
+  assert.deepEqual(h.calls.posts, [{ path: '/orders', body: orderRequest(stored) }]);
+  assert.equal(h.calls.posts[0].body.riderConsent, true);
+  const self = harness({ ...rideFor, forOther: false, riderPhone: '0599740101', riderOk: true });
+  await self.submit();
+  const own = readBooking(self.calls.writes[0].value);
+  assert.ok(!('pickupContact' in own.payload) && !('riderConsent' in own.payload), 'switched off: no rider travels');
+  const parcel = harness({ forOther: true, riderPhone: '0599740101', riderOk: true });
+  await parcel.submit();
+  const sent = readBooking(parcel.calls.writes[0].value);
+  assert.ok(!('pickupContact' in sent.payload) && !('riderConsent' in sent.payload), 'a parcel never carries a rider');
+  // Recovery validation: malformed or empty persisted pickupContact must be rejected by readBooking even with riderConsent: true.
+  const validSaved = JSON.parse(h.calls.writes[0].value);
+  for (const badPhone of ['', '   ', '12345', 'not-a-phone']) {
+    const tampered = JSON.stringify({ ...validSaved, payload: { ...validSaved.payload, pickupContact: badPhone, riderConsent: true } });
+    assert.throws(() => readBooking(tampered), /invalid_pending_booking/, `readBooking rejects invalid persisted rider phone ${JSON.stringify(badPhone)}`);
+  }
+  // Server rider_consent_needed error reveals the rider section, marks rider invalid, and shows c.riderAgreed (no generic fallback).
+  const shown = { forOther: null, invalid: null, error: null, announced: [] };
+  const consentH = harness({ ...rideFor, riderPhone: '0599740101', riderOk: true });
+  consentH.context.api = async () => { throw new consentH.context.ApiError('rider_consent_needed', 400); };
+  consentH.context.errorCode = e => e?.message;
+  consentH.context.Platform = { OS: 'android' };
+  consentH.context.setForOther = v => { shown.forOther = v; };
+  consentH.context.setInvalid = fn => { shown.invalid = typeof fn === 'function' ? fn({}) : fn; };
+  consentH.context.setError = v => { shown.error = v; };
+  consentH.context.AccessibilityInfo = { announceForAccessibility: v => shown.announced.push(v) };
+  await consentH.submit();
+  assert.equal(shown.forOther, true, 'rider_consent_needed reveals rider section');
+  assert.equal(shown.invalid?.rider, 'fieldRequired', 'rider_consent_needed marks rider consent invalid');
+  assert.equal(shown.error, 'fixMarked', 'rider_consent_needed shows actionable fixMarked error without affirming consent');
+  assert.equal(shown.announced.length, 1, 'rider_consent_needed announces error for screen readers');
+});
+
 // Legitimate valid submission.
 await check('valid submission: command stored, POST /orders with its exact wire body, slot cleared, navigates', async () => {
   const h = harness();

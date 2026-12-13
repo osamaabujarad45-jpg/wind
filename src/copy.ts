@@ -82,6 +82,8 @@ const ar = {
   rideBoardingPinWrong: 'رمز الركوب غير صحيح',
   codeFourDigits: 'أدخل أرقام الرمز الأربعة.',
   err_boarding_locked: 'توقف التحقق. تواصل مع الدعم.',
+  fixPickup: 'تصحيح نقطة الاستلام',
+  err_pickup_too_far: 'ضمن 150 م من الدبوس الأصلي',
   changeDestination: 'تغيير الوجهة',
   changeDestinationIntro: 'السعر والوجهة الحاليان يبقيان كما هما حتى يوافق السائق.',
   changeDestinationUnavailable: 'لا يمكن تغيير وجهة هذا الطلب في التطبيق. تواصل مع الدعم.',
@@ -385,6 +387,8 @@ const ar = {
   recipientPhone: 'هاتف المستلم (اختياري)',
   recipientPhoneHint: 'يتصل به السائق عند التسليم',
   recipientName: 'اسم المستلم (اختياري)',
+  recentRecipients: 'مستلمون سابقون', removeRecipient: 'إزالة',
+  rideForOther: 'الرحلة لشخص آخر', riderAgreed: 'الراكب موافق على الرحلة', // G-U-04
   editRecipient: 'تعديل المستلم', returnRequest: 'طلب الإرجاع', resendRequested: 'طُلبت إعادة المحاولة.', returnRequested: 'الإرجاع بانتظار الدعم.',
   shareRecipient: 'أرسل رابط التتبع للمستلم على واتساب',
   details: 'التفاصيل',
@@ -2396,6 +2400,8 @@ const en: Copy = {
   rideBoardingPinWrong: 'Incorrect boarding PIN',
   codeFourDigits: 'Enter all four digits.',
   err_boarding_locked: 'Boarding is locked. Contact support.',
+  fixPickup: 'Fix pickup',
+  err_pickup_too_far: 'Max 150 m from the booked pin',
   changeDestination: 'Change destination',
   changeDestinationIntro: 'The current destination and fare remain in force until the driver agrees.',
   changeDestinationUnavailable: 'This order cannot be changed in the app. Contact support.',
@@ -2699,6 +2705,8 @@ const en: Copy = {
   recipientPhone: 'Recipient phone (optional)',
   recipientPhoneHint: 'The driver calls them at drop-off',
   recipientName: 'Recipient name (optional)',
+  recentRecipients: 'Recent recipients', removeRecipient: 'Remove',
+  rideForOther: 'For someone else', riderAgreed: 'They agreed to this ride', // G-U-04
   editRecipient: 'Edit recipient', returnRequest: 'Request return', resendRequested: 'Retry requested.', returnRequested: 'Return awaiting support.',
   shareRecipient: 'Send the tracking link to the recipient on WhatsApp',
   details: 'Details',
@@ -4603,6 +4611,8 @@ export const copy = { ar: ar as Copy, en };
 /** The message for an API error code. Fable SCOPE: a capability the pilot keeps switched off (409 *_unavailable) reads as
  *  "not available in this stage", never as a fault; any other unknown code is the generic retry message. */
 export function errorText(language: keyof typeof copy, code: string): string {
+  if (code === 'pickup_unchanged') return copy[language].guidePinDrag;
+  if (code === 'pickup_expired' || code === 'pickup_change_unavailable') return copy[language].err_order_changed;
   return copy[language][`err_${code}` as CopyKey] ?? (code.endsWith('_unavailable') ? copy[language].err_feature_unavailable : copy[language].err_generic);
 }
 

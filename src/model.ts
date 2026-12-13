@@ -6,6 +6,8 @@ import { isSameTownParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-
 export { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM };
 export type { CityId, Point };
 
+export const withinPickupCorrection = (booked: Point, point: Point) => crowKm(booked, point) * 1000 <= 150;
+
 export const isServiceCity = (id: unknown): id is CityId => serviceCities.some(item => item.id === id);
 
 export type Service = 'parcel' | 'ride' | 'freight' | 'shop';
@@ -88,6 +90,8 @@ export const roadAlerts = (roads: Road[], ...on: CityId[]) =>
   roads.filter(r => (r.status === 'slow' || r.status === 'closed') && r.cities.some(c => on.includes(c)));
 export type SavedPlace = { id: number; label: 'home' | 'work' | 'other'; city: CityId; note: string; point?: Point; pinSaved?: boolean };
 export type ShopDeliveryAddress = { id: number; city: CityId; note: string; point: Point };
+/** SHIP-02: one of the sender's own parcel recipients of the last 30 days (GET /api/me/recipients, at most five). */
+export type RecentRecipient = { name: string; phone: string; lastUsedAt: number };
 export type Places = { saved: SavedPlace[]; recent: { city: CityId; note: string; point?: Point }[]; shopDelivery?: ShopDeliveryAddress | null };
 export type SafetyKind = 'unsafe_driving' | 'harassment' | 'accident' | 'threat' | 'other';
 // "other" leads: it is the preselected chip, and a chip rail's far end starts off-screen (Safety in order/[id].tsx)
@@ -240,6 +244,8 @@ export type Order = {
   resendHold?: { attempt: number; allowed: boolean }; // sender view; ordinal excludes non-delivery support holds
   resendRequestedAt?: number | null; // sender asked for a reattempt after a failed delivery (Shiply pattern)
   option: string; loadingHelp: boolean; price: number; commission: number | null;
+  pendingPickup?: { id: string; point: Point; note: string; expiresAt: number } | null;
+  bookedPickupPoint?: Point | null;
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;
   status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; rating: number | null;
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only

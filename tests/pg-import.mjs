@@ -65,6 +65,7 @@ sqlite.prepare("INSERT INTO checkpoints(name,cities,created_by,created_at,lat,ln
 const checkpoint=sqlite.prepare('SELECT max(id) id FROM checkpoints').get().id;
 sqlite.prepare("INSERT INTO checkpoint_reports(checkpoint_id,reporter_id,status,note,created_at) VALUES(?,?,'slow','تجربة',?)").run(checkpoint,driver,now);
 sqlite.prepare("INSERT INTO saved_places(user_id,label,city,note,lat,lng,created_at) VALUES(?,'other','ramallah','العنوان التجريبي',31.9,35.2,?)").run(user,now);
+sqlite.prepare('INSERT INTO hidden_recipients(user_id,phone,hidden_at) VALUES(?,?,?)').run(user,'0599720101',now);
 sqlite.prepare("INSERT INTO promo_codes(code,amount,max_uses,expires_at,created_by,created_at) VALUES('WP03X',1,10,?,?,?)").run(now+86400000,admin,now);
 const promo=sqlite.prepare("SELECT id FROM promo_codes WHERE code='WP03X'").get().id;
 sqlite.prepare('INSERT INTO promo_owners(promo_id,user_id) VALUES(?,?)').run(promo,user);
@@ -190,6 +191,8 @@ try {
   assert.deepEqual(await database.one('SELECT target_key,scope,status FROM place_withdrawals WHERE id=?',placeWithdrawal),
     { target_key: 'osm:n100001', scope: 'phone', status: 'active' }, 'runtime place withdrawal survives the import');
   assert.deepEqual((await database.all('SELECT action FROM place_withdrawal_audit WHERE withdrawal_id=? ORDER BY id',placeWithdrawal)).map(r=>r.action),['withdraw']);
+  assert.deepEqual(await database.all('SELECT phone,hidden_at FROM hidden_recipients WHERE user_id=?',user), [{ phone: '0599720101', hidden_at: now }],
+    "a sender's removed recipient stays removed after the import (SHIP-02)");
   const redemptions=report.reconciliation.tables.find(t=>t.table==='promo_redemptions');
   assert.deepEqual(redemptions.keyColumns,['order_id'],'PK-less table uses its non-null unique natural key');
   assert.equal(redemptions.sourceRows,2);assert.equal(redemptions.targetRows,2);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 // GEO-03: shared locations. Plus Code vectors are from the Open Location Code test data
 // (google/open-location-code test_data: decodingTests, encodingTests, shortCodeTests, validityTests).
-const { parseSharedLocation, decodePlusCode, plusCodeArea, encodePlusCode, recoverPlusCode, isAllowedMapHost } = await import('../src/shared-location.ts');
+const { parseSharedLocation, parseIncomingShareText, incomingShareBookPath, decodePlusCode, plusCodeArea, encodePlusCode, recoverPlusCode, isAllowedMapHost } = await import('../src/shared-location.ts');
 const { LIVE_FIX_FRESH_MS, LIVE_FIX_STALE_MS, PUBLIC_FIX_RETENTION_MS, locationState, publicEtaRemainingMs, retainedPublicFix } = await import('../src/location-state.ts');
 const near = (actual, expected, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
 const pointOf = text => parseSharedLocation(text)?.point;
@@ -146,5 +146,48 @@ assert.equal(publicEtaRemainingMs(fix, undefined, route, 100_001, 0), 29_999, 'f
 assert.equal(publicEtaRemainingMs(fix, undefined, route, 130_000, 0), 0, 'ETA expiry is strict');
 assert.equal(retainedPublicFix(fix, 220_000), fix, 'public marker is retained through the retention window');
 assert.equal(retainedPublicFix(fix, 220_001), null, 'public marker drops after retention');
+
+// REA 07 (G-U-52): Android text/plain shares (bare links, coordinates, WhatsApp/Google Maps captions, unparseable text).
+assert.deepEqual(parseIncomingShareText('31.9038, 35.2034'), { point: RAMALLAH, source: 'coordinates' });
+assert.deepEqual(parseIncomingShareText('Dropped pin\nhttps://maps.app.goo.gl/AbC1234'), { shortLink: 'https://maps.app.goo.gl/AbC1234' });
+assert.deepEqual(parseIncomingShareText('Al-Manara Square\nhttps://maps.google.com/?q=31.9038,35.2034'), { point: RAMALLAH, source: 'map_link' });
+assert.deepEqual(parseIncomingShareText('Location: https://maps.google.com/?q=32.3116,35.0279.'), { point: TULKARM, source: 'map_link' });
+assert.deepEqual(parseIncomingShareText('Hello from Ramallah, see you at 5'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('Two links https://maps.app.goo.gl/AbC1234 and https://maps.app.goo.gl/XyZ9876'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('https://www.google.com/maps/@31.9038,35.2034,17z https://www.google.com/maps/@32.3116,35.0279,17z'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('www.google.com/maps/@31.9038,35.2034,17z www.google.com/maps/@32.3116,35.0279,17z'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('https://maps.app.goo.gl/AbC1234 maps.app.goo.gl/XyZ9876'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('Pin (https://maps.app.goo.gl/AbC1234) maps.app.goo.gl/XyZ9876'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('Outside area\nhttps://maps.google.com/?q=32.7940,34.9896'), { error: 'outside_area' });
+// Verify +native-intent.ts restricts getSharedPayloads to Android only (iOS throws without an app group in SDK 57).
+const { readFileSync } = await import('node:fs');
+const nativeIntentSrc = readFileSync(new URL('../src/app/+native-intent.ts', import.meta.url), 'utf8');
+assert.match(nativeIntentSrc, /Platform\.OS === 'android'/, '+native-intent.ts must restrict incoming sharing to Android');
+assert.equal(incomingShareBookPath('31.9038, 35.2034', 42), '/book?sharedLat=31.9038&sharedLng=35.2034&sharedSeq=42');
+assert.equal(incomingShareBookPath('Dropped pin\nhttps://maps.app.goo.gl/AbC1234', 43), '/book?sharedLink=https%3A%2F%2Fmaps.app.goo.gl%2FAbC1234&sharedSeq=43');
+assert.equal(incomingShareBookPath('not a location at all', 44), '/book?sharedError=bad_link&sharedSeq=44');
+
+// Verify public app.config.js registers expo-sharing with Android text/plain SEND intent filter.
+const { createRequire } = await import('node:module');
+const req = createRequire(import.meta.url);
+const baseExpo = req('../app.json').expo;
+const prevApiUrl = process.env.EXPO_PUBLIC_API_URL;
+const prevOwner = process.env.WIND_OWNER_APP;
+delete process.env.WIND_OWNER_APP;
+process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io';
+try {
+  const publicCfg = req('../app.config.js')({ config: baseExpo });
+  const sharingPlugin = publicCfg.plugins.find(p => Array.isArray(p) && p[0] === 'expo-sharing');
+  assert.ok(sharingPlugin, 'public app.config.js enables expo-sharing');
+  assert.deepEqual(sharingPlugin[1], { android: { enabled: true, singleShareMimeTypes: ['text/plain'] } });
+  const { parseIntentFilters } = req('expo-sharing/plugin/build/android/parseIntentFilters');
+  const filter = parseIntentFilters(sharingPlugin[1].android.singleShareMimeTypes, 'single');
+  assert.equal(filter.action, 'android.intent.action.SEND');
+  assert.equal(filter.category, 'android.intent.category.DEFAULT');
+  assert.deepEqual(filter.data, [{ mimeType: 'text/plain' }]);
+} finally {
+  if (prevApiUrl === undefined) delete process.env.EXPO_PUBLIC_API_URL; else process.env.EXPO_PUBLIC_API_URL = prevApiUrl;
+  if (prevOwner === undefined) delete process.env.WIND_OWNER_APP; else process.env.WIND_OWNER_APP = prevOwner;
+}
 
 console.log('Shared location checks passed');
