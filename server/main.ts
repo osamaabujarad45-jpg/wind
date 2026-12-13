@@ -5125,10 +5125,9 @@ route('GET', '/api/admin/stats', async ({ user }) => {
   let statuses: Record<string, number>;
   let services: Record<string, number>;
   let sqliteEpochKey: string | null = null;
-  if (db) {
-    const oc = (await one('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM orders'))!;
+  if (persistence.backend === 'sqlite') {
     const dv = (await one('PRAGMA data_version'))!.data_version;
-    sqliteEpochKey = `${persistence.orderStatsEpoch}:${oc.n}:${oc.m}:${dv}:${boundaries[0]}:${boundaries[14]}`;
+    sqliteEpochKey = `${persistence.sqliteOrderStatsVersion()}:${dv}:${boundaries[0]}:${boundaries[14]}`;
   }
   if (sqliteEpochKey && sqliteOrderStatsCache?.key === sqliteEpochKey) {
     orders = { ...sqliteOrderStatsCache.orders };

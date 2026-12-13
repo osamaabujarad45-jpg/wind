@@ -1,5 +1,5 @@
 // Pieces shared by the customer, driver and admin screens.
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Platform, Share, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -205,7 +205,7 @@ export function tripTitle(order: Pick<Order, 'pickupCity' | 'dropoffCity' | 'pic
   return `${rtl ? '\u200f' : '\u200e'}${place(here ? order.pickupNote! : city(order.pickupCity)[language])} ${rtl ? '←' : '→'} ${place(here ? order.dropoffNote! : city(order.dropoffCity)[language])}`;
 }
 
-export const OrderRow = memo(function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
+export function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
   order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean;
 }) {
   const { lines, palette, statusTone } = useTheme();
@@ -289,7 +289,7 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
       </Press>
     </Card>
   </Appear>;
-});
+}
 
 // Web Push on/off for this browser (SPEC-web-push.md); the result is announced. Admins reach it from their dashboard, since
 // the alerts they get (SPEC-notification-audit.md) would otherwise have no way to be switched on.

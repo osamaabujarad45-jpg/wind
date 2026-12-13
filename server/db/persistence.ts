@@ -32,6 +32,7 @@ const PG_SQL_CACHE_LIMIT = 512;
 const pgSqlCache = new Map<string, string>();
 const SQLITE_STMT_CACHE_LIMIT = 256;
 const ORDER_STATS_TABLE_RE = /\b(?:orders|security_events)\b/i;
+const SQL_WRITE_RE = /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i;
 
 /** Convert positional SQLite placeholders; quoted text, identifiers and comments stay literal. */
 export function postgresSql(sql: string) {
@@ -71,10 +72,27 @@ export class Persistence {
   private readonly sqliteWaiters: Array<() => void> = [];
   private sqliteFailure?: Error;
   private readonly acquireTimeout: number;
-  private _orderStatsEpoch = 0;
+  private _nonOrderChanges = 0;
 
-  /** Monotonic counter bumped whenever persistence.run() mutates orders or security_events. */
-  get orderStatsEpoch() { return this._orderStatsEpoch; }
+  /** SQLite rows modified on this connection excluding known non-order/non-security_events writes through Persistence. */
+  sqliteOrderStatsVersion(): number {
+    if (!this.sqlite) return 0;
+    return this.sqliteTotalChanges() - this._nonOrderChanges;
+  }
+
+  private sqliteTotalChanges(): number {
+    return Number((this.prepareSqlite('SELECT total_changes() AS tc').get() as Row).tc);
+  }
+
+  private drainSqliteWaiters() {
+    while (this.sqliteWaiters.length) {
+      const next = this.sqliteWaiters.shift()!;
+      if (this.sqliteFailure) { next(); continue; }
+      next();
+      return;
+    }
+    this.sqliteLocked = false;
+  }
 
   private prepareSqlite(sql: string): StatementSync {
     const cached = this.sqliteStatements.get(sql);
@@ -173,9 +191,7 @@ export class Persistence {
       return () => {
         if (released) return;
         released = true;
-        const next = this.sqliteWaiters.shift();
-        if (next) next();
-        else this.sqliteLocked = false;
+        this.drainSqliteWaiters();
       };
     }
     return new Promise<() => void>((resolve, reject) => {
@@ -186,9 +202,6 @@ export class Persistence {
         settled = true;
         clearTimeout(timer);
         if (this.sqliteFailure) {
-          const next = this.sqliteWaiters.shift();
-          if (next) next();
-          else this.sqliteLocked = false;
           reject(this.sqliteFailure);
           return;
         }
@@ -196,9 +209,7 @@ export class Persistence {
         resolve(() => {
           if (released) return;
           released = true;
-          const next = this.sqliteWaiters.shift();
-          if (next) next();
-          else this.sqliteLocked = false;
+          this.drainSqliteWaiters();
         });
       };
       this.sqliteWaiters.push(grant);
@@ -212,6 +223,32 @@ export class Persistence {
     });
   }
 
+  private execSqliteAll(sql: string, params: SQLInputValue[]) {
+    const trackNonOrder = SQL_WRITE_RE.test(sql) && !ORDER_STATS_TABLE_RE.test(sql);
+    const before = trackNonOrder ? this.sqliteTotalChanges() : 0;
+    try {
+      const rows = this.prepareSqlite(sql).all(...params) as Row[];
+      if (trackNonOrder) this._nonOrderChanges += this.sqliteTotalChanges() - before;
+      return { rows, changes: 0 };
+    } catch (error) {
+      this.sqliteStatements.delete(sql);
+      throw error;
+    }
+  }
+
+  private execSqliteRun(sql: string, params: SQLInputValue[]) {
+    const trackNonOrder = !ORDER_STATS_TABLE_RE.test(sql);
+    const before = trackNonOrder ? this.sqliteTotalChanges() : 0;
+    try {
+      const result = this.prepareSqlite(sql).run(...params);
+      if (trackNonOrder) this._nonOrderChanges += this.sqliteTotalChanges() - before;
+      return result;
+    } catch (error) {
+      this.sqliteStatements.delete(sql);
+      throw error;
+    }
+  }
+
   private async query(sql: string, params: SQLInputValue[] = []) {
     const owner = this.owner();
     if (this.pool) {
@@ -220,27 +257,17 @@ export class Persistence {
       return { rows: (result.rows ?? []) as Row[], changes: result.rowCount ?? 0 };
     }
     if (!owner?.active && !this.sqliteLocked && !this.sqliteFailure) {
-      try {
-        return { rows: this.prepareSqlite(sql).all(...params) as Row[], changes: 0 };
-      } catch (error) {
-        this.sqliteStatements.delete(sql);
-        throw error;
-      }
+      return this.execSqliteAll(sql, params);
     }
     const release = owner?.active ? undefined : await this.sqliteLock();
     try {
-      const statement = this.prepareSqlite(sql);
-      return { rows: statement.all(...params) as Row[], changes: 0 };
-    } catch (error) {
-      this.sqliteStatements.delete(sql);
-      throw error;
+      return this.execSqliteAll(sql, params);
     } finally { release?.(); }
   }
   async all(sql: string, ...params: SQLInputValue[]): Promise<Row[]> { return (await this.query(sql, params)).rows; }
   async one(sql: string, ...params: SQLInputValue[]): Promise<Row | undefined> { return (await this.all(sql, ...params))[0]; }
   async run(sql: string, ...params: SQLInputValue[]): Promise<WriteResult> {
     this.owner()?.memo.clear();
-    if (ORDER_STATS_TABLE_RE.test(sql)) this._orderStatsEpoch++;
     if (this.pool) {
       const ignore = /\bINSERT OR IGNORE\b/i.test(sql);
       sql = sql.replace(/\bINSERT OR IGNORE\b/i, 'INSERT');
@@ -251,12 +278,10 @@ export class Persistence {
     }
     const owner = this.owner();
     if (!owner?.active && !this.sqliteLocked && !this.sqliteFailure) {
-      try { return this.prepareSqlite(sql).run(...params); }
-      catch (error) { this.sqliteStatements.delete(sql); throw error; }
+      return this.execSqliteRun(sql, params);
     }
     const release = owner?.active ? undefined : await this.sqliteLock();
-    try { return this.prepareSqlite(sql).run(...params); }
-    catch (error) { this.sqliteStatements.delete(sql); throw error; }
+    try { return this.execSqliteRun(sql, params); }
     finally { release?.(); }
   }
 

@@ -492,9 +492,9 @@ test('shop catalogue pre-groups sections with useMemo, memoizes item rows, and w
   assert.match(mapPage, /\$\{webMapPath\(\)\}#\$\{encodeURIComponent/);
 });
 
-test('src/parts.tsx caches Intl.DateTimeFormat formatters and memoizes OrderRow and useFormat', () => {
+test('src/parts.tsx caches Intl.DateTimeFormat formatters and memoizes useFormat', () => {
   const parts = read('../src/parts.tsx');
   assert.match(parts, /const dateTimeFormatters = \{/);
-  assert.match(parts, /export const OrderRow = memo\(function OrderRow/);
+  assert.match(parts, /return useMemo\(\(\) => \{/);
   assert.doesNotMatch(parts, /new Date\(ms\)\.toLocale(?:Date|Time)?String\(/);
 });
