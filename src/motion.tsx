@@ -1,6 +1,7 @@
 // Web stand-in for the slice of Reanimated the app uses (SPEC-web-bundle.md part 2): browsers already run CSS
 // animations off the main thread, so this maps the same props onto CSS and keeps ~450 kB of Reanimated out of the
 // web bundle. Native keeps the real library through motion.native.ts.
+import { useSyncExternalStore } from 'react';
 import { StyleSheet, View, type ViewProps, type ViewStyle } from 'react-native';
 import { motion as themeMotion } from './theme';
 
@@ -81,7 +82,10 @@ export const css = {
   })) as T),
 };
 
-const reduced = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-  && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-/** Read once, like Reanimated's hook. */
-export const useReducedMotion = () => reduced;
+const reduced = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : undefined;
+function subscribe(listener: () => void) {
+  reduced?.addEventListener('change', listener);
+  return () => reduced?.removeEventListener('change', listener);
+}
+const prefersReducedMotion = () => reduced?.matches ?? false;
+export const useReducedMotion = () => useSyncExternalStore(subscribe, prefersReducedMotion, () => true);

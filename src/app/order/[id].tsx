@@ -235,6 +235,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     : mine && order.status === 'returning' && order.service === 'shop' ? c.driver_next_returning_shop
     : (c as Record<string, string | undefined>)[`${mine ? 'driver_' : ''}${order.service === 'ride' ? 'ride_' : ''}next_${order.status}`];
   const live = order.status === 'searching' || activeStatuses.includes(order.status);
+  const railLive = live && order.status !== 'on_hold' && order.status !== 'returning';
   const rate = me.settings.commission;
   const captainShare = order.price - (order.commission ?? commissionOn(order.price, rate));
   const resetReason = proofReset.id === id ? proofReset.reason : '';
@@ -1015,7 +1016,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             <Row gap={8} style={{ flexWrap: 'wrap' }}>
               <Badge label={statusText(c, order, mine, now)} status={order.status} />
             </Row>
-            <JourneyRail step={railStep} label={c.tripProgress} />
+            <JourneyRail step={railStep} label={c.tripProgress} live={railLive} />
           </View>
           {etaLeads && eta &&
             <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero />}

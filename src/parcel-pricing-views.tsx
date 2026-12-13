@@ -2,7 +2,7 @@
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
 import { IN_CITY_DELIVERY_FARE, isolate, offerRange, PARCEL_PIECE_MAX, PARCEL_PIECE_MIN, type CashPayer, type Point } from './model';
-import { themedStyles } from './theme-context';
+import { themedStyles, useTheme } from './theme-context';
 import { Badge, Button, Card, Choices, fill, Row, Stepper, Txt, useCopy } from './ui';
 import { OptionRow, SafetyRow } from './wind-kit';
 import type { Copy } from './copy';
@@ -88,23 +88,24 @@ export function ParcelPinNeededCard({ cityName, parcelPrice, onAskWind, disabled
 }
 
 /** B-PinNeeded map overlay on the pin step: dashed town boundary ring + live area price chips. */
-export function ParcelPinOverlay({ townName, insideTown, parcelPrice }: {
-  townName: string; insideTown: boolean; parcelPrice: number;
+export function ParcelPinOverlay({ townName, insideTown, parcelPrice, compact, bottomOffset = 138 }: {
+  townName: string; insideTown: boolean; parcelPrice: number; compact?: boolean; bottomOffset?: number;
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
+  const { floatShadow } = useTheme();
   return <>
     <View pointerEvents="none" style={styles.boundaryWrap}>
       <View style={styles.boundaryRing} />
     </View>
-    <View pointerEvents="none" style={styles.pinChips}>
+    <View pointerEvents="none" style={[styles.pinChips, { bottom: bottomOffset }]}>
       <Row gap={8} style={styles.chipsRow}>
-        <View style={[styles.areaChip, insideTown && styles.areaChipOn]}>
+        {(!compact || insideTown) && <View style={[styles.areaChip, floatShadow, insideTown && styles.areaChipOn]}>
           <Txt variant="caption" style={insideTown ? styles.areaChipOnText : undefined}>{`${townName} · ${money(IN_CITY_DELIVERY_FARE)}`}</Txt>
-        </View>
-        <View style={[styles.areaChip, !insideTown && styles.areaChipOn]}>
+        </View>}
+        {(!compact || !insideTown) && <View style={[styles.areaChip, floatShadow, !insideTown && styles.areaChipOn]}>
           <Txt variant="caption" style={!insideTown ? styles.areaChipOnText : undefined}>{`${c.parcelTierInter} · ${money(parcelPrice)}`}</Txt>
-        </View>
+        </View>}
       </Row>
     </View>
   </>;
@@ -159,5 +160,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   areaChipOnText: { color: palette.card },
   boundaryWrap: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
   boundaryRing: { width: 220, height: 220, borderRadius: 110, borderWidth: 2, borderStyle: 'dashed', borderColor: palette.secondary, opacity: 0.7 },
-  pinChips: { position: 'absolute', left: 16, right: 16, bottom: 138, alignItems: 'center' },
+  pinChips: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
 }));

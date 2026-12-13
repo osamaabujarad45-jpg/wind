@@ -84,6 +84,10 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **PersonRow** — 64: avatar (forest with lime initial), name and rating, plate (LTR, outlined) and vehicle, message and call as 44 round buttons on the sunken fill.
 
+**JourneyRail** — five 6 px segments (radius 3) shared by Ride, Send and Shop (`booked`, `matched`, `on the way`, `arrived`, `done`). When `live` is true on an active, non-held order, the current segment shows a subtle lime `Pulse` (suppressed under reduced motion).
+
+**ParcelPinOverlay** (`src/parcel-pricing-views.tsx`) — floating parcel-pricing chips over the pin map (`floatShadow`, start/end RTL placement). Takes `bottomOffset` from the measured pin action dock so chips clear the dock cleanly, and `compact` to show one chip at large OS text sizes (`>= 1.5×`).
+
 **Countdown** — label and mm:ss (a multi-day hold, such as the office hold: minutes, then hours) in the state's colour, a 6 px meter, and the outcome sentence: what happens at zero ("If time runs out, it goes to another captain."). Server clock (`serverOffset()`), never the device clock (finding §7.1).
 
 **Banner** — 48 min, radius 12: icon, one line, the fix as a text action. Attention (amber) for things the person can fix now; neutral for information; problem (solid red) only for a real failure.

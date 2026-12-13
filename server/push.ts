@@ -35,7 +35,7 @@ export const isDeviceNotRegistered = (error: unknown) => {
 
 /** What the lock screen says: the event only, never a name, address or price. Details stay in the app, which re-checks authority when opened. */
 const pushWords: Record<string, { ar: string; en: string }> = {
-  job: { ar: 'طلب توصيل جديد متاح. افتح ويند لقبوله.', en: 'New delivery job available. Open Wind to take it.' },
+  job: { ar: 'طلب جديد متاح. افتح ويند لقبوله.', en: 'New delivery job available. Open Wind to take it.' },
   offer: { ar: 'عرض سعر جديد. افتح ويند للرد.', en: 'A new price offer. Open Wind to respond.' },
   offer_accepted: { ar: 'قُبل عرضك. افتح ويند للتفاصيل.', en: 'Your offer was accepted. Open Wind for details.' },
   assigned: { ar: 'قبل سائق طلبك وهو في الطريق.', en: 'A driver took your order and is on the way.' },
@@ -49,8 +49,8 @@ const pushWords: Record<string, { ar: string; en: string }> = {
   on_hold: { ar: 'طلبك متوقف مؤقتاً. افتح ويند للتفاصيل.', en: 'Your order is on hold. Open Wind for details.' },
   returning: { ar: 'يعود طلبك إلى المرسل. جهّز رمز الإرجاع.', en: 'Your order is coming back. Have the return code ready.' },
   returned: { ar: 'اكتمل إرجاع الطلب.', en: 'The return is complete.' },
-  decided: { ar: 'صدر قرار بخصوص طلبك. افتح ويند.', en: 'A decision was made on your job. Open Wind.' },
-  approved: { ar: 'تمت الموافقة على حسابك. يمكنك استلام الطلبات الآن.', en: 'Your account is approved. You can take jobs now.' },
+  decided: { ar: 'قرّر الدعم بشأن طلبك. افتح ويند.', en: 'A decision was made on your job. Open Wind.' },
+  approved: { ar: 'تمت الموافقة على حسابك. يمكنك قبول الطلبات الآن.', en: 'Your account is approved. You can take jobs now.' },
   attention: { ar: 'أمر يحتاج إلى مراجعتك. افتح ويند.', en: 'Something needs your review. Open Wind.' },
   plan: { ar: 'تحديث على اشتراكك. افتح ويند للتفاصيل.', en: 'An update to your plan. Open Wind for details.' },
   support: { ar: 'تحديث من الدعم بخصوص طلبك.', en: 'An update from support about your order.' },
@@ -72,9 +72,9 @@ const pushWords: Record<string, { ar: string; en: string }> = {
   shop_update: { ar: 'تحديث على طلب التسوق. افتح ويند للتفاصيل.', en: 'An update on a shop order. Open Wind for details.' },
   profile_update: { ar: 'لديك تحديث. افتح ويند لاختيار ملفك.', en: 'You have an update. Open Wind to choose your profile.' },
   captain_profile_update: { ar: 'لديك تحديث في ملف السائق. افتح ويند للتفاصيل.', en: 'You have a Captain update. Open Wind to see it.' },
-  shop_profile_update: { ar: 'لديك تحديث للمتجر. افتح ويند للتفاصيل.', en: 'You have a shop update. Open Wind to see it.' },
+  shop_profile_update: { ar: 'لديك تحديث لمحلك. افتح ويند للتفاصيل.', en: 'You have a shop update. Open Wind to see it.' },
   captain_offline: { ar: 'توقّف استقبال الطلبات. لديك مشوار قريب.', en: 'You went offline because you have a ride coming up.' },
-  captain_idle: { ar: 'توقّف استقبال الطلبات بعد ٣٠ دقيقة من عدم النشاط.', en: 'You went offline after 30 minutes of inactivity.' },
+  captain_idle: { ar: 'توقّف استقبال الطلبات بعد 30 دقيقة من عدم النشاط.', en: 'You went offline after 30 minutes of inactivity.' },
   // SHIP-19: returned goods wait at the Wind office (said daily until collected).
   office: { ar: 'غرضك المُرجَع في مكتب ويند. افتح ويند لمعرفة موعد الاستلام قبل انتهاء المهلة.', en: 'Your returned item is at the Wind office. Open Wind to see how long it is kept.' },
 };
@@ -102,7 +102,7 @@ export async function sendExpoPush(token: { expo_push_token?: unknown; user_id?:
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}) },
     // channelId names the per-event channel only for a phone that registered its channel set, so Android shows the
     // right importance; an older build has only src/native-push.ts's 'default'. priority wakes a dozing phone.
-    body: JSON.stringify([{ to: String(token.expo_push_token), title: 'Wind', body: pushBody(data.kind, data.lang),
+    body: JSON.stringify([{ to: String(token.expo_push_token), title: data.lang === 'en' ? 'Wind' : 'ويند', body: pushBody(data.kind, data.lang),
       sound: 'default', ttl, priority: urgent ? 'high' : 'normal', channelId: expoChannelId(token, data.kind),
       data: { kind: data.kind, order: data.order, url: data.url, eventId: data.eventId, recipient: token.user_id } }]) });
   const tickets = await response.json().catch(() => null) as { data?: { status?: string; details?: { error?: string } }[] } | null;

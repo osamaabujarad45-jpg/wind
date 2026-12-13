@@ -112,6 +112,7 @@ function BookForm() {
   const [sheetPeek, setSheetPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const [pinTopHeight, setPinTopHeight] = useState(0);
+  const [pinActionHeight, setPinActionHeight] = useState(0);
   // MAP-3 (design system 2026-12): the pin panel has one height. It is never measured, so nothing it shows (an address
   // arriving, a skeleton, an error) changes the map's padding and moves the pin under the customer's finger.
   const safe = useSafeAreaInsets();
@@ -912,6 +913,9 @@ function BookForm() {
   const side = useSideSheet();
   const pinScale = Math.min(fontScale, maxScale);
   const pinFloat = Math.round(PIN_FLOAT + PIN_FLOAT_GROWTH * (pinScale - 1)) + safe.bottom;
+  // The parcel price chips float above the action dock. Measure the real stack so wrapping labels and safe-area
+  // insets remain clear at large text sizes. The first layout is intentionally withheld until that measurement exists.
+  const parcelPinBottom = pinActionHeight + space[3];
   function reveal(section: FormSection) {
     setSheetOpen(true);
     if (section === 'schedule') setScheduleOpen(true);
@@ -1054,10 +1058,11 @@ function BookForm() {
       {mapReady && !mapFailed && !side && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: pinFloat + 12 }]}>
         <PinDragCoach moving={pinMoving} />
       </View>}
-      {service === 'parcel' && mapReady && !mapFailed && !pinMoving && <ParcelPinOverlay
-        townName={city(pinOtherCity)[language]} insideTown={pinInSameTown} parcelPrice={settings.parcelPrice} />}
+      {service === 'parcel' && mapReady && !mapFailed && !pinMoving && pinActionHeight > 0 && <ParcelPinOverlay
+        townName={city(pinOtherCity)[language]} insideTown={pinInSameTown} parcelPrice={settings.parcelPrice}
+        compact={pinScale >= 1.5} bottomOffset={parcelPinBottom} />}
       <SafeAreaView edges={['bottom']} pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-        style={[styles.pinAction, pinMoving && styles.pinHidden]}>
+        onLayout={event => setPinActionHeight(event.nativeEvent.layout.height)} style={[styles.pinAction, pinMoving && styles.pinHidden]}>
         <View pointerEvents="box-none" style={styles.pinActionInner}>
           {mapFailed ? <View style={[styles.pinUnavailableCard, shadow]}>
             <Txt variant="caption">{c.pinUnavailable}</Txt>
