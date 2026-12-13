@@ -7,20 +7,19 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { announce } from '../announcements';
 import { api, useApi } from '../api';
 import { newRequestId } from '../command-id';
-import { isolate } from '../model';
+import { isolate, ltr, orderCode } from '../model';
 import { useFormat } from '../parts';
-import { radius, sizes, space } from '../theme';
-import { Button, Card, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../ui';
-import { themedStyles, useTheme } from '../theme-context';
+import { radius, space } from '../theme';
+import { Button, Card, Check, ErrorText, Field, fill, haptic, Header, Loading, Screen, Txt, useCopy } from '../ui';
+import { useTheme } from '../theme-context';
 import { SkeletonList } from '../wind-kit';
 
 type Message = { id: number; fromStaff: boolean; mine: boolean; body: string; orderId: number | null; createdAt: number };
 type Thread = { thread: { id: number; status: 'open' | 'closed'; orderId: number | null } | null; messages: Message[]; more: boolean };
-const code = (id: number) => `W-${String(id).padStart(5, '0')}`;
+const code = (id: number) => ltr(orderCode(id));
 
 export default function SupportScreen() {
   const { palette } = useTheme();
-  const styles = useStyles();
   const { c, err, rtl } = useCopy();
   const { stamp } = useFormat();
   const params = useLocalSearchParams<{ order?: string; draft?: string; topic?: string }>();
@@ -94,12 +93,7 @@ export default function SupportScreen() {
   }
 
   const composer = <View style={{ gap: space[2] }}>
-    {offerOrder && <Press accessibilityRole="checkbox" accessibilityState={{ checked: attach }} onPress={() => setAttach(!attach)} style={styles.attach}>
-      <Row gap={space[2]}>
-        <View style={[styles.box, attach && styles.boxOn]}>{attach && <Txt variant="micro" style={{ color: palette.onFill }}>✓</Txt>}</View>
-        <Txt variant="label" style={{ flex: 1 }}>{fill(c.supportAttachOrder, { order: code(orderId) })}</Txt>
-      </Row>
-    </Press>}
+    {offerOrder && <Check checked={attach} onChange={setAttach} label={fill(c.supportAttachOrder, { order: code(orderId) })} />}
     <Field label={c.supportMessage} value={draft} onChangeText={value => { setDraft(value); requestId.current = null; }} placeholder={c.supportPlaceholder} multiline maxLength={1000} />
     <Button title={c.supportSend} icon="send" onPress={send} loading={busy} disabled={!draft.trim()} />
     <ErrorText>{failure}</ErrorText>
@@ -126,9 +120,6 @@ export default function SupportScreen() {
   </Screen>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const styles = StyleSheet.create({
   bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },
-  attach: { minHeight: sizes.touchMin, justifyContent: 'center' },
-  box: { width: 22, height: 22, borderRadius: radius.sm, borderWidth: 1.5, borderColor: palette.field, alignItems: 'center', justifyContent: 'center' },
-  boxOn: { backgroundColor: palette.forest, borderColor: palette.forest },
-}));
+});
