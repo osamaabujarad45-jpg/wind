@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
@@ -54,17 +54,18 @@ export type IconName = keyof typeof Ionicons.glyphMap;
 export function useCopy() {
   const { language } = useSession();
   const rtl = language === 'ar';
+  const openLink = useCallback((url: string) => launchLink(url, copy[language].err_link_open_failed), [language]);
+  const err = useCallback((error: unknown) => {
+    const text = errorText(language, typeof error === 'string' ? error : errorCode(error));
+    // A failure the server logged carries its id: the first eight characters are enough for support to find it.
+    return error instanceof ApiError && error.reference ? `${text} ${copy[language].errorRef} ${ltr(error.reference.slice(0, 8))}` : text;
+  }, [language]);
+  const money = useCallback((n: number) => formatMoney(n, language, copy[language].nis), [language]);
   return {
-    c: copy[language], language, rtl,
-    openLink: (url: string) => launchLink(url, copy[language].err_link_open_failed),
+    c: copy[language], language, rtl, openLink,
     row: rtl ? 'row-reverse' as const : 'row' as const,
     align: rtl ? 'right' as const : 'left' as const,
-    err: (error: unknown) => {
-      const text = errorText(language, typeof error === 'string' ? error : errorCode(error));
-      // A failure the server logged carries its id: the first eight characters are enough for support to find it.
-      return error instanceof ApiError && error.reference ? `${text} ${copy[language].errorRef} ${ltr(error.reference.slice(0, 8))}` : text;
-    },
-    money: (n: number) => formatMoney(n, language, copy[language].nis),
+    err, money,
   };
 }
 
@@ -644,12 +645,12 @@ export function Badge({ label, status, tone, icon }: { label: string; status?: O
   // the state comes from the status even when a caller recolours it; a status newer than this build gets no glyph, never a check
   const state = status ? journeyState[status] : undefined;
   const glyph = icon ?? (state ? stateIcon[state] : undefined);
-  const { row, rtl } = useCopy(); // the live dot or state icon leads the label in both languages
+  const { row } = useCopy(); // the live dot or state icon leads the label in both languages
   // A filled pill is kept for what needs the eye now (live, problem). Waiting, attention and finished are an icon and their
   // word in the state's plain-surface colour (theme.ts `mark`): every state in a pill read as decoration (wind-design §3).
   const quiet = state && state !== 'live' && state !== 'problem' && 'mark' in t ? (t as { mark: string }).mark : undefined;
   const fg = quiet ?? t.fg;
-  return <View style={[styles.badge, { flexDirection: row, alignSelf: rtl ? 'flex-end' : 'flex-start' }, quiet ? styles.badgeQuiet : { backgroundColor: t.bg }, !quiet && !!t.edge && { borderWidth: 1, borderColor: t.edge, paddingVertical: 2 }]}>
+  return <View style={[styles.badge, { flexDirection: row }, quiet ? styles.badgeQuiet : { backgroundColor: t.bg }, !quiet && !!t.edge && { borderWidth: 1, borderColor: t.edge, paddingVertical: 2 }]}>
     {state === 'live' && <Pulse color={fg} size={6} />}
     {glyph && <Ionicons name={glyph} size={12} color={fg} />}
     <Text maxFontSizeMultiplier={maxScale} style={[styles.badgeText, { color: fg }]}>{tailRoom(label, inkFit)}</Text>

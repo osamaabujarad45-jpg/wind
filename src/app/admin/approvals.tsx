@@ -70,7 +70,7 @@ export default function Approvals() {
     <Header title={c.approvalsTitle} />
     <AdminActions><Button title={c.approvalsAllPlans} variant="ghost" size="sm" onPress={() => router.navigate('/admin/subscriptions')} /></AdminActions>
     <ErrorText>{failure || (loadError ? err(loadError) : shopError ? err(shopError) : placesError ? err(placesError) : '')}</ErrorText>
-    {(!anyLoaded && !ready) || (total === 0 && (!ready || !shopSettled || !placesSettled || !!loadError || !!shopError || !!placesError)) ? ((loadError || shopError || placesError) ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : total === 0 ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
+    {(!anyLoaded && !ready) || (total === 0 && (!ready || !shopSettled || !placesSettled || !!shopError || !!placesError)) ? ((loadError || shopError || placesError) ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : total === 0 ? <Empty icon="checkmark-done-outline" title={c.approvalsNone} /> : <View style={{ gap: 8 }}>
       {waitingDrivers.length > 0 && <>
         <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <Txt variant="h2" header style={{ flexShrink: 1 }}>{c.pendingDrivers} · {waitingDrivers.length}</Txt>

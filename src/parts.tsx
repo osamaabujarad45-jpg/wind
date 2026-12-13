@@ -246,7 +246,7 @@ export function OrderRow({ order, index = 0, status = true, compact = false, gro
             <Txt variant="caption" style={{ flexShrink: 1 }}>{service}</Txt>
             <Txt variant="label" style={order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }}>{money(total)}</Txt>
           </Row>
-          <Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} />
+          <Row><Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /></Row>
           <Row gap={8} style={{ flexWrap: 'wrap' }}>
             <Txt variant="micro" style={{ flexShrink: 1 }}>{when}</Txt>
             <Txt variant="micro">{ltr(orderCode(order.id))}</Txt>

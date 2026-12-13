@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
-import { api, useApi } from '../../api';
+import { api, errorCode, useApi } from '../../api';
 import { newRequestId } from '../../booking';
 import { useOnce } from '../../use-once';
 import { city, isolate, licenceExpiryFromText, listSep, ltr, minorFromText, orderCode, type Merchant, type Order } from '../../model';
@@ -76,7 +76,7 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
       if (key === 'payout') { setPayout(''); setReference(''); setPayoutId(newRequestId()); }
       else if (saved && typeof saved.minOrderAgorot === 'number') syncFrom(saved);
       onChange();
-    } catch (e) { setError(err(e)); onChange(); }
+    } catch (e) { setError(err(e)); if (errorCode(e) === 'settings_changed') setOpen(false); onChange(); }
     finally { setBusy(''); }
   });
   const terms = () => {

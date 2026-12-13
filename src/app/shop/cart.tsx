@@ -214,7 +214,7 @@ export default function ShopCart() {
       const latest = await api<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${cart.merchantId}`);
       if (!await refreshCart(latest.merchant, latest.items, current) || !current()) return;
       setCartNeedsRefresh(false);
-      setError(c.shopCartReviewUpdated);
+      setError(latest.merchant.open === false ? c.err_shop_closed : c.shopCartReviewUpdated);
     } catch (e) { if (current()) setError(err(e)); }
     finally {
       if (current()) scroll.current?.scrollTo({ y: 0, animated: false });
@@ -247,7 +247,7 @@ export default function ShopCart() {
     } catch { if (current()) setError(c.bookingStorageError); }
     finally { placing.current = false; setBusy(false); }
   }
-  const footer = cartNeedsRefresh
+  const footer = cartNeedsRefresh || cart.open === false
     ? <Button title={c.shopCartReview} loading={busy} onPress={reviewCart} />
     : !point
       ? <Button title={c.shopPinSet} icon="location-outline" onPress={openPin} />
@@ -256,7 +256,7 @@ export default function ShopCart() {
         : undefined;
   return <Screen footer={footer} scrollRef={scroll}>
     <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
-    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error}</ErrorText>}
+    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error || (cart.open === false ? c.err_shop_closed : '')}</ErrorText>}
     {!!changes && <View style={{ marginBottom: space[4] }}><Note icon="information-circle-outline" tone="attention">{`${c.shopAgainChanged}: ${isolate(changes)}`}</Note></View>}
     <View style={{ marginBottom: space[5] }} onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
       <Section title={c.shopItems} />

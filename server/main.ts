@@ -4961,7 +4961,7 @@ async function settleableDriver(driverId: number) {
 const needCashFinance = async (user: User) => needStaff(await staffActor(persistence, user), fail, 'finance');
 const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction ? persistence.savepoint(work) : emailTransaction(work);
 registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, settle: cashSettlement });
-registerCashReceiptRoutes(route, { need, needCashFinance, fail, uuid, one, cashEntry });
+registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
 // In-app support inbox (SPEC-support-inbox.md): people write to support; admins with the support scope answer, close and tag.
 const supportScoped = async (user: User) => ['support', 'platform_admin'].includes(staffRoleOf(await staffActor(persistence, user)) ?? '');
 registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),

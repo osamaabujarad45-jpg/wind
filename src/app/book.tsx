@@ -906,6 +906,7 @@ function BookForm() {
   const minutes = quoteEta ?? (preview ? [preview.minutes, preview.minutes] as [number, number] : null);
   const eta = minutes !== null ? etaShort(c, minutes, slowRoute) : null;
   const swapStops = () => { // the landmark belongs to its place, so it travels with it
+    describeSeq.current++;
     haptic.tap(); setPickupCity(dropoffCity); setDropoffCity(pickupCity); setPickupPoint(dropoffPoint); setDropoffPoint(pickupPoint);
     setPickupChosen(dropoffChosen); setDropoffChosen(pickupChosen); pickupTouched.current = true;
     setPickupNote(dropoffNote); setDropoffNote(pickupNote); setInvalid({ ...invalid, pickupNote: invalid.dropoffNote, dropoffNote: invalid.pickupNote });

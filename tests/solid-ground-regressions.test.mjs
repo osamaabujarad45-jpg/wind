@@ -28,10 +28,11 @@ hooks.deregister();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = rel => readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
-// 1. Orders search: per-account preset isolation + Arabic/Indic folding.
+// 1. Orders search: per-account preset isolation, hydration gate + Arabic/Indic folding.
 const ordersSrc = read('src/app/(customer)/orders.tsx');
 assert.ok(ordersSrc.includes('`wind.orderPresets.${me.user.id}.v1`'), 'orders presets are namespaced per account');
 assert.ok(ordersSrc.includes("storage.set('wind.orderPresets.v1', null)"), 'legacy unscoped presets key is dropped');
+assert.ok(ordersSrc.includes('presetState.key !== presetsKey'), 'orders presets wait for hydration before saving');
 assert.ok(ordersSrc.includes('foldPlace(query)'), 'orders search folds Arabic variants and Arabic-Indic digits');
 assert.equal(foldPlace('أريحا'), foldPlace('اريحا'), 'hamza-less Arabic search matches Jericho');
 assert.equal(foldPlace('٠٥٩٩١٢٣٤٥٦'), foldPlace('0599123456'), 'Arabic-Indic phone search matches Latin digits');
@@ -52,10 +53,11 @@ assert.ok(earningsSrc.includes('(tones[entryTone[entry.status]] ?? tones.warn).f
 const captainApplySrc = read('src/app/captain-apply.tsx');
 assert.ok(captainApplySrc.includes('await refresh().catch(() => undefined);'), 'captain-apply tolerates transient /me refresh failure after POST');
 
-// 5. RTL mirroring for Badge and PlanCard action.
+// 5. RTL mirroring for OrderRow Badge and PlanCard action + stable useCopy callbacks.
 const uiSrc = read('src/ui.tsx');
-assert.ok(uiSrc.includes("alignSelf: rtl ? 'flex-end' : 'flex-start'"), 'Badge mirrors alignSelf in RTL');
+assert.ok(uiSrc.includes('const err = useCallback('), 'useCopy memoizes err callback by language so focus effects do not restart on rerender');
 const partsSrc = read('src/parts.tsx');
+assert.ok(partsSrc.includes('<Row><Badge label={state}'), 'OrderRow wraps Badge in Row so RTL right-aligns without shifting horizontal rows vertically');
 assert.ok(partsSrc.includes("alignSelf: rtl ? 'flex-end' : 'flex-start'"), 'PlanCard action mirrors alignSelf in RTL');
 
 // 6. Double-tap useOnce guards on auth, PasswordCard, driver availability, and merchant apply.
@@ -77,10 +79,11 @@ assert.ok(adminUsersSrc.includes("editing.vehicle === 'bicycle' ? null : editing
 const adminApprovalsSrc = read('src/app/admin/approvals.tsx');
 assert.ok(adminApprovalsSrc.includes('const anyLoaded ='), 'admin approvals renders loaded sections even when a sibling endpoint fails');
 
-// 8. Booking & search: reverse-geocode sequence guard, 60s /roads polling, and saved-place POI dedupe.
+// 8. Booking & search: reverse-geocode sequence guard (including swapStops), 60s /roads polling, and saved-place POI dedupe.
 const bookSrc = read('src/app/book.tsx');
 assert.ok(bookSrc.includes("useApi<Road[]>('/roads', 60_000)"), 'book screen polls /roads every 60s');
 assert.ok(bookSrc.includes('const describeSeq = useRef(0);') && bookSrc.includes('if (describeSeq.current === seq)'), 'book screen guards late GPS reverse-geocode against overwriting newer pickup notes');
+assert.match(bookSrc, /const swapStops = \(\) => \{[^\n]*\n\s*describeSeq\.current\+\+;/, 'swapStops invalidates pending GPS reverse-geocode');
 const tripSearchSrc = read('src/trip-search.tsx');
 assert.ok(tripSearchSrc.includes('const shownHits = shown?.hits.filter('), 'trip-search dedupes server POI hits against saved places');
 
@@ -97,9 +100,9 @@ assert.deepEqual(readCart(baseCart), baseCart, 'legacy cart without open flag st
 assert.deepEqual(readCart({ ...baseCart, open: false }), { ...baseCart, open: false }, 'cart with open: false parses cleanly');
 assert.equal(readCart({ ...baseCart, open: 'yes' }), null, 'invalid open flag is rejected');
 
-// 10. Server authz & chat idempotency: finance scope on cash receipts, support scope on incidents, savepoint-safe chat unique-violation replay.
+// 10. Server authz & chat idempotency: recorder-scoped cash receipts (A-01), support scope on incidents, savepoint-safe chat unique-violation replay.
 const cashReceiptsSrc = read('server/domain/cash-receipts.ts');
-assert.ok(cashReceiptsSrc.includes('await deps.needCashFinance(user);'), 'cash receipt route enforces finance staff scope');
+assert.ok(cashReceiptsSrc.includes('WHERE request_id = ? AND recorded_by = ?'), 'cash receipt route stays scoped to the recording admin for A-01 recovery');
 const serverMainSrc = read('server/main.ts');
 assert.ok(serverMainSrc.includes("route('GET', '/api/admin/incidents', async ({ user }) => {\n  need(user, 'admin');\n  needStaff(await staffActor(persistence, user), fail, 'support');"), 'GET /api/admin/incidents requires support scope');
 assert.ok(serverMainSrc.includes("route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body }) => {\n  need(user, 'admin');\n  needStaff(await staffActor(persistence, user), fail, 'support');"), 'POST /api/admin/incidents/:id/resolve requires support scope');

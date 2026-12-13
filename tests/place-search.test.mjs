@@ -88,8 +88,20 @@ assert.equal(samePlace(nour, { name: 'صيدليه النور', latitude: 32.311
 assert.equal(samePlace(nour, { ...nour, latitude: 31.9038, longitude: 35.2034 }), false, 'its namesake in Ramallah is another place');
 assert.equal(samePlace(nour, { name: 'مخبز الأمل', latitude: 32.3105, longitude: 35.0287 }), false, 'a different place next door stays');
 const sheet = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8');
-assert.ok(sheet.includes('wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit)))') && sheet.includes('{wideHits?.map('),
-  'the search sheet lists the wider results filtered with samePlace');
+const filterSource = sheet.slice(sheet.indexOf('  const shownHits ='), sheet.indexOf('  const searchWider ='));
+assert.ok(filterSource && sheet.includes('{wideHits?.map('), 'the search sheet renders filtered wider hits');
+const nearby = { name: 'مخبز الأمل', latitude: 32.3105, longitude: 35.0287 };
+const namesake = { ...nour, latitude: 31.9038, longitude: 35.2034 };
+const savedPoint = { latitude: 32.313, longitude: 35.032 };
+const savedHit = { ...savedPoint, name: 'Library' };
+const filtered = runInNewContext(filterSource + '\n({ shownHits, wideHits })', {
+  shown: { hits: [nour, savedHit] },
+  wide: { hits: [{ ...nour, name: 'صيدليه النور' }, nearby, namesake, savedHit] },
+  saved: [{ note: 'Library', saved: { point: savedPoint } }],
+  samePlace,
+});
+assert.deepEqual([...filtered.shownHits], [nour], 'suggestions do not duplicate a saved point');
+assert.deepEqual([...filtered.wideHits], [nearby, namesake], 'only copies of suggestions and saved points are skipped');
 
 // The pin's caption keeps the mapped place's facts whenever there are any (full project review 2 Dec, L8).
 const bare = text => text.replace(/[⁦-⁩‎‏]/g, '');

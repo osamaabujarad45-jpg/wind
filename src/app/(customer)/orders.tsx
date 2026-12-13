@@ -23,7 +23,7 @@ export default function Orders() {
   const [selectedService, setService] = useState<PersonalService | 'all'>('all');
   const [query, setQuery] = useState(''); // Shiply-pattern parcel search: recipient, phone, city or code
   const presetsKey = me?.user.id ? `wind.orderPresets.${me.user.id}.v1` : null;
-  const [presetState, setPresetState] = useState<{ key: string | null; items: string[] }>({ key: presetsKey, items: [] }); // Shiply saved search presets, kept per account on this device only
+  const [presetState, setPresetState] = useState<{ key: string | null; items: string[] }>({ key: null, items: [] }); // Shiply saved search presets, kept per account on this device only
   const presets = presetState.key === presetsKey ? presetState.items : [];
   useEffect(() => {
     let active = true;
@@ -35,13 +35,13 @@ export default function Orders() {
         const arr = raw ? JSON.parse(raw) : [];
         setPresetState({ key: presetsKey, items: Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string').slice(0, 8) : [] });
       } catch { setPresetState({ key: presetsKey, items: [] }); /* a damaged preset list starts empty */ }
-    }).catch(() => {});
+    }).catch(() => { if (active) setPresetState({ key: presetsKey, items: [] }); });
     return () => { active = false; };
   }, [presetsKey]);
   // Presets are optimistic: the list updates immediately and a storage failure only loses it on next launch.
   const savePreset = () => {
     const q = query.trim();
-    if (!q || !presetsKey || presets.includes(q)) return;
+    if (!q || !presetsKey || presetState.key !== presetsKey || presets.includes(q)) return;
     const next = [q, ...presets].slice(0, 8);
     setPresetState({ key: presetsKey, items: next });
     void storage.set(presetsKey, JSON.stringify(next)).catch(() => {});
@@ -77,7 +77,7 @@ export default function Orders() {
     {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
       value={service} onChange={setService} />}
     <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} />
-    {(query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
+    {(presetsKey && presetState.key === presetsKey && query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
     {presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: space[1] }}>
         <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space[2] }}><Txt variant="label">{isolate(p)}</Txt></Press>
