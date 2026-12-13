@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-6TwWwu/DRkN5oY47hjhuZRdlUNdeV22vRWIdicdDbL8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-VN8e98v63pwkWXzHNgcec1v7/6vV3OPUT3DfLLXXH8E='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -492,7 +492,7 @@ if (config.language === 'ar') { tilt.style.right = 'auto'; tilt.style.left = 'ca
 function drawTilt() {
   tilt.hidden = !state.tilt || pinning() || still() || webglLost || failed || (ready && !buildingLayers.length);
   tilt.textContent = threeD ? '2D' : '3D';
-  tilt.setAttribute('aria-label', threeD ? String(config.flat ?? 'Flat map') : String(config.buildings ?? '3D buildings'));
+  tilt.setAttribute('aria-label', String(config.buildings ?? '3D buildings'));
   tilt.setAttribute('aria-pressed', String(threeD));
 }
 tilt.onclick = () => { threeD = !threeD; applyThreeD(); };

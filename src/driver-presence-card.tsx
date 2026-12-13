@@ -62,13 +62,12 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
   const showDisconnect = state === 'online' || state === 'stale' || state === 'reconnecting' || state === 'busy' || state === 'starting';
   const connectHeld = waiting || !!blocker || startDisabled;
   const connectReason = waiting ? c.presence_reason_pending : blocker ? c[blocker] : startDisabled ? startReason : undefined;
-  const statusTone = view.tone === 'error' ? 'problem' : view.tone === 'warn' ? 'attention' : 'neutral';
 
   const status = <View accessibilityLiveRegion="polite">
-    {lead ? <Row gap={space[2]}>
+    <Row gap={space[2]}>
       <Ionicons name={view.icon} size={18} color={tone.fg} />
-      <Txt variant="h1" header style={{ flex: 1, color: tone.fg }}>{c[view.title]}</Txt>
-    </Row> : <Banner icon={view.icon} tone={statusTone} text={c[view.title]} role={view.tone === 'error' ? 'alert' : undefined} />}
+      <Txt variant={lead ? 'h1' : 'title'} header={lead} style={{ flex: 1, color: tone.fg }}>{c[view.title]}</Txt>
+    </Row>
     <Txt variant="caption">{c[view.body]}</Txt>
     {state === 'online' && <Txt variant="caption">{requestsOn ? c.presence_requests_on : c.presence_requests_off}</Txt>}
     {!!error && <Banner icon="alert-circle-outline" tone="problem" role="alert" text={error} />}
@@ -77,13 +76,13 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
 
   const disclosure = consenting && <View style={styles.consent}>
     <Txt variant="label" style={styles.gap}>{c.presence_consent_before_h}</Txt>
-    <Note icon="information-circle-outline">{c.presence_consent_before_body}</Note>
+    <Txt variant="body">{c.presence_consent_before_body}</Txt>
     <Txt variant="label" style={styles.gap}>{c.presence_consent_job_h}</Txt>
-    <Note icon="briefcase-outline">{c.presence_consent_job_body}</Note>
+    <Txt variant="body">{c.presence_consent_job_body}</Txt>
     <Txt variant="label" style={styles.gap}>{c.presence_consent_permission_h}</Txt>
-    <Note icon="location-outline">{c.presence_consent_foreground}</Note>
+    <Txt variant="body">{c.presence_consent_foreground}</Txt>
     <Txt variant="label" style={styles.gap}>{c.presence_consent_background_h}</Txt>
-    <Note icon="navigate-outline">{c.presence_consent_background}</Note>
+    <Txt variant="body">{c.presence_consent_background}</Txt>
     <View style={styles.actions}>
       <Button title={c.presence_consent_agree} icon="checkmark-circle-outline" disabled={connectHeld || state !== 'offline'}
         reason={connectReason} onPress={() => { onConsentOpenChange(false); onConsentAndEnable(); }} />
@@ -122,7 +121,7 @@ export function BackgroundLocationAction({ onRequest, onOpenSettings }: {
   return <View>
     <CaptainDisclosure icon="location-outline" label={c.presence_bg_title} expanded={open} onPress={() => setOpen(value => !value)} />
     {open && <View style={styles.consent}>
-      <Note icon="location-outline">{c.presence_bg_body}</Note>
+      <Txt variant="body">{c.presence_bg_body}</Txt>
       {Platform.OS === 'android' && <Txt variant="caption">{c.presence_bg_android}</Txt>}
       <Button title={c.presence_bg_action} icon="location-outline" variant="outline" loading={asking} onPress={() => { void ask(); }} />
       {result && <View accessibilityLiveRegion="polite">
