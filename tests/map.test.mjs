@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { defaultSettings, quote } from '../src/model.ts';
+import { deadlineSeconds, noteResponseClock } from '../src/api-clock.ts';
 import { arrivingNow, backtracks, bearing, ease, etaBucket, etaRange, fitBounds, fromLngLat, kmLabel, fromDriver, glideMs, glider, labelField, metersPerPixelAtCoordinate, nearLine, onRoad, overviewFrame, roadPath, routeFramePoints, shownApproach, toLngLat, turn, validPrivateApproach } from '../src/map-math.ts';
 import { SIGNIFICANT_MOVEMENT_METRES, approachKey, canShowOnRenderer, googleApproachPath, googlePreviewPath, resolveMapProvider, routeProvider, selectRenderer } from '../src/map-provider.ts';
 import { apiCaller } from './support/api.mjs';
@@ -187,9 +188,23 @@ try {
   const remaining = (expiresAt, clock, at) => expiresAt - at + clock.serverTime - 100;
   assert.equal(validPrivateApproach(privateEta, 29_999, 100, remaining), privateEta, 'fresh fix and ETA are shown');
   assert.equal(validPrivateApproach(privateEta, 30_000, 100, remaining), undefined, 'the 30 second boundary drops ETA');
-  assert.equal(validPrivateApproach(privateEta, -1, 100, remaining), undefined, 'future fix age is rejected');
+  assert.equal(validPrivateApproach(privateEta, -1, 100, remaining), undefined, 'negative fix age input is rejected');
   assert.equal(validPrivateApproach(privateEta, NaN, 100, remaining), undefined, 'unknown fix age is rejected');
   assert.equal(validPrivateApproach({ ...privateEta, eta: { ...privateEta.eta, validity: { expiresAt: 0 } } }, 1, 100, remaining), undefined, 'expired ETA is rejected');
+  // WeakMap server-time anchor test: validPrivateApproach must pass the original eta envelope (by identity) to deadlineSeconds.
+  const anchoredEta = { serverTime: 100_000, validity: { expiresAt: 130_000 } };
+  noteResponseClock(anchoredEta, 500, 1_000);
+  const anchoredApproach = { eta: anchoredEta, line: [] };
+  assert.equal(
+    validPrivateApproach(anchoredApproach, 1_000, 0, (expiresAt, clock, wall) => deadlineSeconds(expiresAt, clock, wall, 1_500)),
+    anchoredApproach,
+    'anchored ETA stays valid using monotonic server-time anchor even when wall clock is skewed',
+  );
+  assert.equal(
+    validPrivateApproach(anchoredApproach, 1_000, 0, (expiresAt, clock, wall) => deadlineSeconds(expiresAt, clock, wall, 31_000)),
+    undefined,
+    'anchored ETA expires on monotonic elapsed time even when phone wall clock lags behind',
+  );
   const legacyApproach = { serverTime: 0, line: [] };
   assert.equal(validPrivateApproach(legacyApproach, 29_999, 100, remaining), legacyApproach, 'legacy route remains available while fix is fresh');
   assert.equal(validPrivateApproach(legacyApproach, 30_000, 100, remaining), undefined, 'legacy route also expires with its fix');

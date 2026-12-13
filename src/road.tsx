@@ -9,14 +9,14 @@ import { useApi } from './api';
 import { approachKey, canShowOnRenderer, googleApproachPath, routeProvider, selectRenderer, SIGNIFICANT_MOVEMENT_METRES } from './map-provider';
 import { useMapMode } from './map-mode';
 import { LIVE_FIX_FRESH_MS, publicFixAgeMs, publicFixClock } from './location-state';
-import { etaRange, fromDriver, nearLine, roadPath, shownApproach, validPrivateApproach, type LngLatTuple } from './map-math';
+import { etaRange, fromDriver, nearLine, roadPath, shownApproach, validPrivateApproach } from './map-math';
 import { activeStatuses, city, type Order, type Point } from './model';
 import { fill, Row, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
 
 type Anchor = { key: string; fix: (Point & { heading?: number | null }) | null; metres: number; at: number };
 
-export type RoadRoute = { km: number; minutes: number; line: LngLatTuple[]; avoids?: string[]; through?: string[]; closed?: Point[]; provider?: string; eta?: JourneyEta; steps?: NavStep[] };
+export type RoadRoute = { km: number; minutes: number; line: [number, number][]; avoids?: string[]; through?: string[]; closed?: Point[]; provider?: string; eta?: JourneyEta; steps?: NavStep[] };
 
 /** The app's foreground state: a billable reroute may only be triggered while the user is watching. */
 function useForeground() {

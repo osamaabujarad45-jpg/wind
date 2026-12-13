@@ -50,8 +50,14 @@ for (const [from, contract] of Object.entries(PARCEL_JOURNEY_TRANSITIONS)) {
     assert.equal(canTransitionParcel(from, to, 'system'), false, `${from} is terminal`);
 }
 assert.equal(canTransitionParcel('searching', 'assigned', 'customer'), true);
+assert.equal(canTransitionParcel('searching', 'assigned', 'system'), false);
 assert.equal(canTransitionParcel('searching', 'in_transit', 'customer'), false);
 assert.equal(canTransitionParcel('assigned', 'cancelled', 'driver'), false);
+assert.equal(canTransitionParcel('assigned', 'searching', 'admin'), true);
+assert.equal(canTransitionParcel('at_pickup', 'assigned', 'admin'), true);
+assert.equal(canTransitionParcel('at_pickup', 'searching', 'admin'), true);
+assert.equal(canTransitionParcel('at_pickup', 'cancelled', 'driver'), true);
+assert.equal(canTransitionParcel('in_transit', 'on_hold', 'admin'), true);
 assert.equal(canTransitionParcel('in_transit', 'completed', 'customer'), false);
 assert.equal(canTransitionParcel('on_hold', 'in_transit', 'driver'), false);
 for (const [verb, contract] of Object.entries(JOURNEY_COMMAND_CONTRACTS)) {
@@ -62,4 +68,8 @@ for (const [verb, contract] of Object.entries(JOURNEY_COMMAND_CONTRACTS)) {
 assert.equal(JOURNEY_COMMAND_CONTRACTS.book.idempotency, 'request_id');
 assert.equal(JOURNEY_COMMAND_CONTRACTS.accept.idempotency, 'cas');
 assert.equal(JOURNEY_COMMAND_CONTRACTS.return_decide.uncertainResponse, 'reconcile_authoritative_read');
+assert.equal(JOURNEY_COMMAND_CONTRACTS.return_complete.idempotency, 'request_id');
+assert.deepEqual(JOURNEY_COMMAND_CONTRACTS.return_complete.actorRoles, ['driver']);
+assert.equal(JOURNEY_COMMAND_CONTRACTS.admin_confirm_return.idempotency, 'cas');
+assert.deepEqual(JOURNEY_COMMAND_CONTRACTS.admin_confirm_return.actorRoles, ['admin']);
 console.log('Journey ETA validity, monotonic deadlines, safe money and per-verb failure projections passed');

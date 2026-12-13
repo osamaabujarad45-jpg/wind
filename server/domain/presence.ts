@@ -64,7 +64,7 @@ export class Presence {
       }
       // A live heartbeat must not retain an old precise pin indefinitely.
       const stale=await this.db.run(`WITH old_fixes AS (SELECT driver_id FROM driver_latest_locations WHERE effective_at<? ORDER BY effective_at LIMIT 100 FOR UPDATE SKIP LOCKED)
-        DELETE FROM driver_latest_locations USING old_fixes WHERE driver_latest_locations.driver_id=old_fixes.driver_id`,now-30000);
+        DELETE FROM driver_latest_locations USING old_fixes WHERE driver_latest_locations.driver_id=old_fixes.driver_id`,now-LIVE_FIX_FRESH_MS);
       return removed+Number(stale.changes);
     });
   }
