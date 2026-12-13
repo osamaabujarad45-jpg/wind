@@ -23,8 +23,10 @@ export default function SupportScreen() {
   const styles = useStyles();
   const { c, err, rtl } = useCopy();
   const { stamp } = useFormat();
-  const params = useLocalSearchParams<{ order?: string; draft?: string }>();
+  const params = useLocalSearchParams<{ order?: string; draft?: string; topic?: string }>();
   const orderId = params.order && /^\d+$/.test(params.order) ? Number(params.order) : undefined;
+  // TRK-11: a lost-item report always names its order (the server needs it to open the case and tell the captain).
+  const lostItem = params.topic === 'lost_item' && orderId != null;
   const { data, error, reload, setData } = useApi<Thread>('/support/thread', 15_000);
   const [draft, setDraft] = useState(() => typeof params.draft === 'string' ? params.draft.slice(0, 500) : '');
   const [attach, setAttach] = useState(true);
@@ -53,7 +55,7 @@ export default function SupportScreen() {
   const thread = data?.thread ?? null;
   const linked = thread?.status === 'open' ? thread.orderId : null;
   // Offer the order from the help entry unless the open conversation is already about it.
-  const offerOrder = orderId != null && linked !== orderId;
+  const offerOrder = !lostItem && orderId != null && linked !== orderId;
   const earlier = older && older.thread === thread?.id ? older : null;
   const latest = data?.messages ?? [];
   const shown = earlier ? [...earlier.messages.filter(m => !latest.some(l => l.id === m.id)), ...latest] : latest;
@@ -75,7 +77,8 @@ export default function SupportScreen() {
     requestId.current ??= newRequestId();
     const withOrder = offerOrder && attach;
     try {
-      const reply = await api<Thread>('/support/messages', { body, requestId: requestId.current, ...(withOrder ? { orderId } : {}) });
+      const reply = await api<Thread>('/support/messages', { body, requestId: requestId.current,
+        ...(lostItem ? { orderId, topic: 'lost_item' } : withOrder ? { orderId } : {}) });
       setData(reply);
       setDraft(current => current === sent ? '' : current); // keep anything typed while it was sending
       requestId.current = null;
