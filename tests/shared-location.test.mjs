@@ -154,7 +154,12 @@ assert.deepEqual(parseIncomingShareText('Al-Manara Square\nhttps://maps.google.c
 assert.deepEqual(parseIncomingShareText('Location: https://maps.google.com/?q=32.3116,35.0279.'), { point: TULKARM, source: 'map_link' });
 assert.deepEqual(parseIncomingShareText('Hello from Ramallah, see you at 5'), { error: 'bad_link' });
 assert.deepEqual(parseIncomingShareText('Two links https://maps.app.goo.gl/AbC1234 and https://maps.app.goo.gl/XyZ9876'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('https://www.google.com/maps/@31.9038,35.2034,17z https://www.google.com/maps/@32.3116,35.0279,17z'), { error: 'bad_link' });
 assert.deepEqual(parseIncomingShareText('Outside area\nhttps://maps.google.com/?q=32.7940,34.9896'), { error: 'outside_area' });
+// Verify +native-intent.ts restricts getSharedPayloads to Android only (iOS throws without an app group in SDK 57).
+const { readFileSync } = await import('node:fs');
+const nativeIntentSrc = readFileSync(new URL('../src/app/+native-intent.ts', import.meta.url), 'utf8');
+assert.match(nativeIntentSrc, /Platform\.OS === 'android'/, '+native-intent.ts must restrict incoming sharing to Android');
 assert.equal(incomingShareBookPath('31.9038, 35.2034', 42), '/book?sharedLat=31.9038&sharedLng=35.2034&sharedSeq=42');
 assert.equal(incomingShareBookPath('Dropped pin\nhttps://maps.app.goo.gl/AbC1234', 43), '/book?sharedLink=https%3A%2F%2Fmaps.app.goo.gl%2FAbC1234&sharedSeq=43');
 assert.equal(incomingShareBookPath('not a location at all', 44), '/book?sharedError=bad_link&sharedSeq=44');

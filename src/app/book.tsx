@@ -151,7 +151,14 @@ function BookForm() {
   const [locationError, setLocationError] = useState('');
   useEffect(() => { if (locationError && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(locationError)); }, [locationError]);
   const locationRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => locationRequest.current?.abort(), []);
+  const shareRequest = useRef<AbortController | null>(null);
+  const shareNoticeActive = useRef(false);
+  const cancelIncomingShare = useCallback(() => {
+    shareRequest.current?.abort();
+    shareRequest.current = null;
+    if (shareNoticeActive.current) { shareNoticeActive.current = false; setError(''); }
+  }, []);
+  useEffect(() => () => { locationRequest.current?.abort(); shareRequest.current?.abort(); }, []);
   const [pending, setPending] = useState<PendingBooking | null>(null);
   const [outcome, setOutcome] = useState<PendingOutcome | null>(null); // the last read-only answer; null = not checked
   const [resolving, setResolving] = useState(false);
@@ -343,6 +350,7 @@ function BookForm() {
     void describe(fix.point).then(label => setPickupNote(note => note || label.name || town)).catch(() => setPickupNote(note => note || town));
   };
   async function locate() {
+    cancelIncomingShare();
     locationRequest.current?.abort();
     const request = new AbortController();
     locationRequest.current = request;
@@ -386,6 +394,7 @@ function BookForm() {
   }, [accountId]);
 
   const applyPlace = (which: TripField, place: TripPlace) => {
+    cancelIncomingShare();
     if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
@@ -405,6 +414,7 @@ function BookForm() {
   const applyHomePickup = useEffectEvent((place: TripPlace) => applyPlace('pickup', place)); // P-Place "Set as pickup"
   // A shared location (GEO-03) starts the pin at its point; the customer still confirms it on the map.
   const openPin = (which: TripField, shared?: Point) => {
+    cancelIncomingShare();
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') pickupTouched.current = true;
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
@@ -416,6 +426,7 @@ function BookForm() {
   const openSharedPin = useEffectEvent((point: Point) => openPin('dropoff', point));
   const showSharedError = useEffectEvent((code: SharedLocationError) => {
     setStep('search');
+    shareNoticeActive.current = true;
     setError(c[sharedMessage[code]]);
   });
   const handledShare = useRef<string | null>(null);
@@ -427,8 +438,10 @@ function BookForm() {
     if (!shareKey || !ready || pending || handledShare.current === shareKey) return;
     let live = true;
     const asking = new AbortController();
+    shareRequest.current?.abort();
+    shareRequest.current = asking;
     void Promise.resolve().then(async () => {
-      if (!live || handledShare.current === shareKey) return;
+      if (!live || asking.signal.aborted || handledShare.current === shareKey) return;
       handledShare.current = shareKey;
       if (params.sharedLat !== undefined || params.sharedLng !== undefined) {
         const latitude = Number(params.sharedLat), longitude = Number(params.sharedLng);
@@ -443,12 +456,16 @@ function BookForm() {
         if (!('shortLink' in checked)) { showSharedError(checked.error); return; }
         try {
           const r = await api<Point>(`/places/resolve-link?url=${encodeURIComponent(checked.shortLink)}`, undefined, 'GET', asking.signal);
-          if (!live || asking.signal.aborted) return;
+          if (!live || asking.signal.aborted || shareRequest.current !== asking) return;
+          shareRequest.current = null;
           const point = { latitude: r.latitude, longitude: r.longitude };
           if (servedCity(point)) openSharedPin(point);
           else showSharedError('outside_area');
         } catch {
-          if (live && !asking.signal.aborted) showSharedError('bad_link');
+          if (live && !asking.signal.aborted && shareRequest.current === asking) {
+            shareRequest.current = null;
+            showSharedError('bad_link');
+          }
         }
         return;
       }
@@ -457,7 +474,11 @@ function BookForm() {
         showSharedError(key);
       }
     });
-    return () => { live = false; try { asking.abort(); } catch { /* ignore */ } };
+    return () => {
+      live = false;
+      if (shareRequest.current === asking) shareRequest.current = null;
+      try { asking.abort(); } catch { /* ignore */ }
+    };
   }, [params.sharedSeq, params.sharedLat, params.sharedLng, params.sharedLink, params.sharedError, ready, pending]);
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
   const pinLine = pinCaption(pinLabel, pinNote, language);

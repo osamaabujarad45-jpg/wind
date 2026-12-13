@@ -264,9 +264,10 @@ const SHARE_URL_TOKEN = /https?:\/\/[^\s<>()]+/gi;
 export function parseIncomingShareText(raw: string): SharedLocation {
   const t = clean(raw);
   if (!t || t.length > LINK_INPUT_LIMIT) return badLink();
+  const urls = t.match(SHARE_URL_TOKEN) ?? [];
+  if (urls.length > 1) return badLink();
   const direct = parseSharedLocation(t);
   if (direct) return direct;
-  const urls = t.match(SHARE_URL_TOKEN) ?? [];
   if (urls.length === 1) {
     const cleanedUrl = urls[0]!.replace(/[.,;:!?)]+$/, '');
     const parsed = parseSharedLocation(cleanedUrl);

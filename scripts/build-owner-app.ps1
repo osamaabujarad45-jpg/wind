@@ -1,14 +1,23 @@
 # Builds the private locally-signed Android Wind Control owner app (ps.wind.app.control)
 # without spending EAS cloud builds and without embedding any secret token in the APK.
+# Uses the repo's existing plugins/with-release-guard.js WIND_* signing contract (zero plaintext
+# passwords written to gradle.properties).
 # After installing, provision the 256-bit owner-device token once via Android Keystore:
 #   adb -s <serial> shell am start -a android.intent.action.VIEW -d "wind-control://provision#token=<SECRET>" ps.wind.app.control
 param(
   [string]$ApiUrl = 'https://20.217.202.98.sslip.io',
-  [string]$BuildRoot = 'C:\w-owner-app',
   [string]$DeviceSerial = 'R5CTB0FJP9Z',
   [switch]$Install
 )
 $ErrorActionPreference = 'Stop'
+
+# Refuse incompatible environments BEFORE any filesystem operations (never bypass app.config.js guards).
+foreach ($forbidden in @('EAS_BUILD', 'WIND_LOCAL_TEST', 'WIND_TEST_ROLE', 'WIND_TEST_SANDBOX')) {
+  $val = [Environment]::GetEnvironmentVariable($forbidden)
+  if (-not [string]::IsNullOrWhiteSpace($val) -and $val -ne '0') {
+    throw "Refusing to build Wind Control: incompatible environment variable $forbidden is set."
+  }
+}
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $controlDir = Join-Path $env:LOCALAPPDATA 'Wind Control'
@@ -33,79 +42,78 @@ if (-not (Test-Path $keystorePath)) {
 }
 $storePass = (Get-Content $keyPassPath -Raw).Trim()
 
-Write-Host "Preparing isolated short-path build workspace at $BuildRoot..."
-if (Test-Path $BuildRoot) { Remove-Item -Recurse -Force $BuildRoot }
-New-Item -ItemType Directory -Force -Path $BuildRoot | Out-Null
-$robocopyArgs = @(
-  $repoRoot, $BuildRoot, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP',
-  '/XD', '.git', 'node_modules', 'android', 'ios', 'dist', '.expo', '.fleet', '.scratch', 'docs', 'tests', 'infra', 'server'
-)
-& robocopy @robocopyArgs | Out-Null
-if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
-cmd /c mklink /J "$BuildRoot\node_modules" "$repoRoot\node_modules" | Out-Null
+# Create a unique, validated short-path workspace (avoids Windows MAX_PATH in CMake/Ninja and never touches caller paths).
+$buildId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$buildRoot = Join-Path $env:SystemDrive "w-oa-$buildId"
+if (Test-Path $buildRoot) { throw "Refusing to overwrite existing path: $buildRoot" }
+$markerFile = Join-Path $buildRoot '.wind-owner-app-build'
 
-$env:WIND_OWNER_APP = '1'
-$env:EXPO_PUBLIC_API_URL = $ApiUrl
-$env:NODE_ENV = 'production'
-Remove-Item Env:EAS_BUILD -ErrorAction SilentlyContinue
-Remove-Item Env:WIND_LOCAL_TEST -ErrorAction SilentlyContinue
-Remove-Item Env:WIND_TEST_ROLE -ErrorAction SilentlyContinue
-Remove-Item Env:WIND_TEST_SANDBOX -ErrorAction SilentlyContinue
+$prevEnv = @{
+  WIND_OWNER_APP      = $env:WIND_OWNER_APP
+  EXPO_PUBLIC_API_URL = $env:EXPO_PUBLIC_API_URL
+  NODE_ENV            = $env:NODE_ENV
+  WIND_KEYSTORE       = $env:WIND_KEYSTORE
+  WIND_STORE_PASSWORD = $env:WIND_STORE_PASSWORD
+  WIND_KEY_ALIAS      = $env:WIND_KEY_ALIAS
+  WIND_KEY_PASSWORD   = $env:WIND_KEY_PASSWORD
+}
 
-Push-Location $BuildRoot
 try {
-  npx expo prebuild --platform android --clean --no-install
-  if ($LASTEXITCODE -ne 0) { throw 'expo prebuild failed' }
+  Write-Host "Creating isolated short-path build workspace at $buildRoot..."
+  New-Item -ItemType Directory -Path $buildRoot | Out-Null
+  [System.IO.File]::WriteAllText($markerFile, $buildId, [System.Text.UTF8Encoding]::new($false))
 
-  $gradleProps = Join-Path $BuildRoot 'android\gradle.properties'
-  $escapedStore = $keystorePath.Replace('\', '\\')
-  $signingProps = @"
+  $robocopyArgs = @(
+    $repoRoot, $buildRoot, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP',
+    '/XD', '.git', 'node_modules', 'android', 'ios', 'dist', '.expo', '.fleet', '.scratch', 'docs', 'tests', 'infra', 'server'
+  )
+  & robocopy @robocopyArgs | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+  cmd /c mklink /J "$buildRoot\node_modules" "$repoRoot\node_modules" | Out-Null
 
-MYAPP_UPLOAD_STORE_FILE=$escapedStore
-MYAPP_UPLOAD_KEY_ALIAS=$keyAlias
-MYAPP_UPLOAD_STORE_PASSWORD=$storePass
-MYAPP_UPLOAD_KEY_PASSWORD=$storePass
-"@
-  Add-Content -Path $gradleProps -Value $signingProps
+  $env:WIND_OWNER_APP = '1'
+  $env:EXPO_PUBLIC_API_URL = $ApiUrl
+  $env:NODE_ENV = 'production'
+  $env:WIND_KEYSTORE = $keystorePath
+  $env:WIND_STORE_PASSWORD = $storePass
+  $env:WIND_KEY_ALIAS = $keyAlias
+  $env:WIND_KEY_PASSWORD = $storePass
 
-  $appGradle = Join-Path $BuildRoot 'android\app\build.gradle'
-  $gradleText = Get-Content $appGradle -Raw
-  $releaseSigning = @"
-        release {
-            if (project.hasProperty('MYAPP_UPLOAD_STORE_FILE')) {
-                storeFile file(MYAPP_UPLOAD_STORE_FILE)
-                storePassword MYAPP_UPLOAD_STORE_PASSWORD
-                keyAlias MYAPP_UPLOAD_KEY_ALIAS
-                keyPassword MYAPP_UPLOAD_KEY_PASSWORD
-            }
-        }
-"@
-  $gradleText = $gradleText -replace '(?s)(signingConfigs\s*\{\s*debug\s*\{[^}]*\})', "`$1`n$releaseSigning"
-  $gradleText = $gradleText -replace '(?s)(release\s*\{[^}]*?)signingConfig\s+signingConfigs\.debug', '$1signingConfig signingConfigs.release'
-  [System.IO.File]::WriteAllText($appGradle, $gradleText, [System.Text.UTF8Encoding]::new($false))
-
-  Push-Location (Join-Path $BuildRoot 'android')
+  Push-Location $buildRoot
   try {
-    .\gradlew.bat assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
-    if ($LASTEXITCODE -ne 0) { throw 'Gradle assembleRelease failed' }
-  } finally { Pop-Location }
+    npx expo prebuild --platform android --clean --no-install
+    if ($LASTEXITCODE -ne 0) { throw 'expo prebuild failed' }
 
-  $builtApk = Join-Path $BuildRoot 'android\app\build\outputs\apk\release\app-release.apk'
-  $outApk = Join-Path $controlDir 'wind-control-owner.apk'
-  Copy-Item -Force $builtApk $outApk
-  $hash = (Get-FileHash $outApk -Algorithm SHA256).Hash.ToLowerInvariant()
-  Write-Host "Built signed Wind Control APK: $outApk"
-  Write-Host "SHA256: $hash"
+    Push-Location (Join-Path $buildRoot 'android')
+    try {
+      .\gradlew.bat assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+      if ($LASTEXITCODE -ne 0) { throw 'Gradle assembleRelease failed' }
+    } finally { Pop-Location }
 
-  if ($Install) {
-    $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-    if (-not (Test-Path $adb)) { $adb = 'adb' }
-    & $adb -s $DeviceSerial install -r $outApk
-    if ($LASTEXITCODE -ne 0) { throw 'adb install failed' }
-    Write-Host "Installed ps.wind.app.control on device $DeviceSerial"
+    $builtApk = Join-Path $buildRoot 'android\app\build\outputs\apk\release\app-release.apk'
+    $outApk = Join-Path $controlDir 'wind-control-owner.apk'
+    Copy-Item -Force $builtApk $outApk
+    $hash = (Get-FileHash $outApk -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Host "Built signed Wind Control APK: $outApk"
+    Write-Host "SHA256: $hash"
+
+    if ($Install) {
+      $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+      if (-not (Test-Path $adb)) { $adb = 'adb' }
+      & $adb -s $DeviceSerial install -r $outApk
+      if ($LASTEXITCODE -ne 0) { throw 'adb install failed' }
+      Write-Host "Installed ps.wind.app.control on device $DeviceSerial"
+    }
+  } finally {
+    Pop-Location
   }
 } finally {
-  Pop-Location
-  Remove-Item Env:WIND_OWNER_APP -ErrorAction SilentlyContinue
-  Remove-Item Env:NODE_ENV -ErrorAction SilentlyContinue
+  foreach ($k in $prevEnv.Keys) {
+    if ($null -eq $prevEnv[$k]) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+    else { Set-Item "Env:$k" $prevEnv[$k] }
+  }
+  if ((Test-Path $markerFile) -and ((Get-Content $markerFile -Raw).Trim() -eq $buildId)) {
+    if (Test-Path (Join-Path $buildRoot 'node_modules')) { cmd /c rmdir "$buildRoot\node_modules" | Out-Null }
+    Remove-Item -Recurse -Force $buildRoot -ErrorAction SilentlyContinue
+  }
 }
