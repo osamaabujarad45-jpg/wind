@@ -50,7 +50,7 @@ export function ServiceTabs({ value, onChange, items, label: groupLabel }: { val
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
         onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
         style={({ pressed }) => [webNoOutline, styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }, focused === line && focusRing(colors.focus),
-          !reduced && pressed && { transform: [{ scale: 0.985 }] }]}>
+          !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
         <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
         <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
         {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
@@ -89,8 +89,7 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const attention = waitsOnYou || journeyState[status] === 'attention';
-  const accent = attention ? stateLook.attention.mark : stateLook[journeyState[status]].mark;
-  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} tilt style={[styles.strip, shadow, { flexDirection: row, borderColor: accent }]}>
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, { flexDirection: row }]}>
     {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={2} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
@@ -104,7 +103,7 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
 export function OptionRow({ service, icon, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
   service?: Service; icon?: IconName; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
 }) {
-  const { palette, lines, shadow } = useTheme();
+  const { palette, lines } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
   const large = useWindowDimensions().fontScale > wrapAbove;
@@ -113,7 +112,7 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
   const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
-    style={[styles.option, selected && shadow, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row, backgroundColor: selected ? palette.card : palette.muted,
+    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row,
       borderColor: selected ? palette.forest : palette.field, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
     {(line || icon) && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
       <Ionicons name={icon ?? lineIcon[line as Line]} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
@@ -157,7 +156,6 @@ export function JourneyRail({ step, label }: { step: 0 | 1 | 2 | 3 | 4; label: s
   const { row } = useCopy();
   return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={{ flexDirection: row, gap: 4 }}>
     {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: i <= step ? palette.forest : palette.muted, overflow: 'hidden' }}>
-      {i === step && <Pulse color={palette.lime} size={6} />}
     </View>)}
   </View>;
 }

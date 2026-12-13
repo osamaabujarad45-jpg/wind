@@ -88,8 +88,8 @@ export function ParcelPinNeededCard({ cityName, parcelPrice, onAskWind, disabled
 }
 
 /** B-PinNeeded map overlay on the pin step: dashed town boundary ring + live area price chips. */
-export function ParcelPinOverlay({ townName, insideTown, parcelPrice, bottomOffset = 138 }: {
-  townName: string; insideTown: boolean; parcelPrice: number; bottomOffset?: number;
+export function ParcelPinOverlay({ townName, insideTown, parcelPrice, compact, bottomOffset = 138 }: {
+  townName: string; insideTown: boolean; parcelPrice: number; compact?: boolean; bottomOffset?: number;
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
@@ -100,12 +100,12 @@ export function ParcelPinOverlay({ townName, insideTown, parcelPrice, bottomOffs
     </View>
     <View pointerEvents="none" style={[styles.pinChips, { bottom: bottomOffset }]}>
       <Row gap={8} style={styles.chipsRow}>
-        <View style={[styles.areaChip, floatShadow, insideTown && styles.areaChipOn]}>
+        {(!compact || insideTown) && <View style={[styles.areaChip, floatShadow, insideTown && styles.areaChipOn]}>
           <Txt variant="caption" style={insideTown ? styles.areaChipOnText : undefined}>{`${townName} · ${money(IN_CITY_DELIVERY_FARE)}`}</Txt>
-        </View>
-        <View style={[styles.areaChip, floatShadow, !insideTown && styles.areaChipOn]}>
+        </View>}
+        {(!compact || !insideTown) && <View style={[styles.areaChip, floatShadow, !insideTown && styles.areaChipOn]}>
           <Txt variant="caption" style={!insideTown ? styles.areaChipOnText : undefined}>{`${c.parcelTierInter} · ${money(parcelPrice)}`}</Txt>
-        </View>
+        </View>}
       </Row>
     </View>
   </>;

@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-gEwgwCHx6uZnnl8dcpo8mRKIRMogorGkWBZsDZXKE40='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/Ss5d601dt44HDi9lLoshObfvqmvcLmAA+f5qHWg14w='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -59,16 +59,21 @@
   .night #tilt { background: #1C1814; color: #F3ECE1; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
   #tilt[aria-pressed="true"] { background: #1A1612; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   .night #tilt[aria-pressed="true"] { background: #FF9466; color: #1A1612; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
-  #recenter:active, #tilt:active, .stop:active .stop-label { box-shadow: 0 1px 3px rgba(0,0,0,.24); }
+  #recenter:active, #tilt:active { box-shadow: 0 1px 3px rgba(0,0,0,.24); }
   @media (prefers-reduced-motion: no-preference) {
-    html:not(.still) :is(#recenter, #tilt, .stop-label) { transition: transform .12s cubic-bezier(.23,1,.32,1); }
+    html:not(.still) :is(#recenter, #tilt) { transition: transform .12s cubic-bezier(.23,1,.32,1); }
     html:not(.still) #recenter:active, html:not(.still) #tilt:active { transform: scale(.97); }
-    html:not(.still) .stop:active .stop-label { transform: translateX(-50%) scale(.97); }
   }
   #recenter:focus-visible, #tilt:focus-visible { outline: 2px solid #2A5FBF; outline-offset: 2px; }
   .night #recenter:focus-visible, .night #tilt:focus-visible { outline-color: #93B6F2; }
   html.still #pin, html.still #pin-base { transition: none; }
+  html.still #pin.lift { transform: none; }
+  html.still #pin-base:has(+ #pin.lift) { transform: none; opacity: 1; box-shadow: none; }
   @media (prefers-reduced-motion: reduce) { html.pin-snap #pin, #pin, #pin-base { transition: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    #pin.lift { transform: none; }
+    #pin-base:has(+ #pin.lift) { transform: none; opacity: 1; box-shadow: none; }
+  }
 </style>
 </head>
 <body>
@@ -93,7 +98,7 @@ const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback])
 const NIGHT = config.theme === 'night';
 // Both palettes stay loaded: the app switches Day and Night on a live map (window.wind({ theme })) without reloading it.
 const THEMES = {
-  night: { land: '#15120E', block: '#1D1914', blockLine: '#0E0C09', resid: '#191510', park: '#182013', water: '#0F1A22', road: '#2C2620', major: '#3D342A', casing: '#0E0C09', label: '#A99D8C', route: '#FF9466', routeCasing: '#12100D', approach: '#93B6F2', ring: '#F3ECE1', control: '#FF9466', building: '#231E18', buildingLow: '#15120E', buildingHigh: '#332A22', buildingOpacity: 0.68 },
+  night: { land: '#15120E', block: '#1D1914', blockLine: '#0E0C09', resid: '#191510', park: '#182013', water: '#0F1A22', road: '#2C2620', major: '#3D342A', casing: '#0E0C09', label: '#A99D8C', route: '#FF9466', routeCasing: '#12100D', approach: '#93B6F2', ring: '#F3ECE1', control: '#FF9466', building: '#231E18', buildingLow: '#211B16', buildingHigh: '#332A22', buildingOpacity: 0.68 },
   day: { land: '#F1EADD', block: '#E7DECF', blockLine: '#D9CFBE', resid: '#EDE5D7', park: '#DFE6CF', water: '#C9DBE6', road: '#FFFFFF', major: '#FCEFD3', casing: '#D9CFBE', label: '#5E554B', route: C.forest, routeCasing: '#FFFFFF', approach: C.blue, ring: C.forest, control: C.blue, building: '#E7DECF', buildingLow: '#F5EFE5', buildingHigh: '#D7B58A', buildingOpacity: 0.72 },
 };
 let night = NIGHT;
