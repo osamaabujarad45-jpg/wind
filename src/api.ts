@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { useFocusEffect } from 'expo-router';
-import { ApiError, apiSessionRevision, errorCode, request } from './api-client';
+import { ApiError, apiSessionRevision, configureOwnerDeviceToken, errorCode, request } from './api-client';
 import { cacheOrderSummaries } from './offline-recovery';
 import { readOrder } from './wire-contracts';
 export { storage } from './storage';
@@ -11,6 +11,10 @@ export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSes
 // Dev: the API runs next to Metro on port 4000 (npm run server). Production: EXPO_PUBLIC_API_URL.
 const devHost = Constants.expoConfig?.hostUri?.split(':')[0];
 const controlOrigin = 'http://127.0.0.1:4142';
+const ownerDeviceToken = Platform.OS !== 'web'
+  ? (Constants.expoConfig?.extra as { ownerControlDeviceToken?: unknown } | undefined)?.ownerControlDeviceToken
+  : undefined;
+configureOwnerDeviceToken(typeof ownerDeviceToken === 'string' ? ownerDeviceToken : null);
 export const API_URL = typeof window !== 'undefined' && window.location?.origin === controlOrigin
   ? controlOrigin : (process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost ?? 'localhost'}:4000`).replace(/\/+$/, '');
 // One bilingual page, English first: Arabic readers land on their own section instead of scrolling past the English (A53, 12 Nov).
