@@ -916,6 +916,7 @@ function BookForm() {
   // The parcel price chips float above the action dock. Measure the real stack so wrapping labels and safe-area
   // insets remain clear at large text sizes. The first layout is intentionally withheld until that measurement exists.
   const parcelPinBottom = pinActionHeight + space[3];
+  const pinDockClearance = Math.max(0, pinActionHeight - pinFloat);
   function reveal(section: FormSection) {
     setSheetOpen(true);
     if (section === 'schedule') setScheduleOpen(true);
@@ -1038,7 +1039,7 @@ function BookForm() {
         </View>
       </SafeAreaView>
       <View pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-        style={[styles.locate, rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
+        style={[styles.locate, rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat + pinDockClearance + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
         {/* The mapped place's phone and site live in the end-corner stack so the address keeps full width even at 320dp. */}
         {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
         {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
@@ -1055,7 +1056,7 @@ function BookForm() {
         </View>
       </View>}
       {/* First pin on this device: one line on dragging the map, clearing the controls edge; the first drag puts it away. */}
-      {mapReady && !mapFailed && !side && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: pinFloat + 12 }]}>
+      {mapReady && !mapFailed && !side && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: service === 'parcel' && pinActionHeight > 0 ? parcelPinBottom + 44 : pinFloat + pinDockClearance + 12 }]}>
         <PinDragCoach moving={pinMoving} />
       </View>}
       {service === 'parcel' && mapReady && !mapFailed && !pinMoving && pinActionHeight > 0 && <ParcelPinOverlay
