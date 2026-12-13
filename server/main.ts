@@ -250,6 +250,16 @@ class HttpError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 const fail = (status: number, message: string): never => { throw new HttpError(status, message); };
+/** SHIP-01: pieces describe a parcel for the captain and never affect its fare. */
+function parcelPieceCount(service: unknown, value: unknown): number | null {
+  if (service !== 'parcel') {
+    if (value != null) fail(400, 'invalid_input');
+    return null;
+  }
+  if (value == null) return 1;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 9) fail(400, 'invalid_input');
+  return value as number;
+}
 function logAccountCommandFailure(error: unknown) {
   const operatorAction = error instanceof HttpError && error.message === 'cannot_change_self' ? 'cannot_change_self'
     : error instanceof HttpError && error.message === 'verify phone ownership through operator enrollment first' ? 'Verify phone ownership' : undefined;
@@ -465,6 +475,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
     recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
     ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
+    ...(r.service === 'parcel' && (owner || assigned || (viewer.role === 'driver' && r.status === 'searching')) ? { pieceCount: Number(r.piece_count ?? 1) } : {}),
     ...(viewer.role === 'driver' && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null
       && await (async () => {
         const codMinor = cards?.codGoods ? cards.codGoods.get(Number(r.id)) ?? 0 : await codGoodsMinor(persistence, Number(r.id));
@@ -2618,6 +2629,7 @@ route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
   (await limit(identityKey('price', user.id), 120, 10 * 60_000));
+  parcelPieceCount(body.service, body.pieceCount);
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
   // Ticket 11: one classification per in-app parcel price, from the declared cities and the pins, recorded on the quote.
   // It keeps today's contract: needs_pin refuses only within one served declared town (B-PinNeeded, 7 Dec 2026);
@@ -2764,6 +2776,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   const searching = (await one("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status IN ('searching','requested') AND scheduled_for IS NULL", user.id)) as { n: number };
   if (Number(searching.n) >= SEARCHING_LIMIT) fail(409, 'too_many_searching');
   if (body.service === 'shop') {
+    parcelPieceCount('shop', body.pieceCount);
     if (body.quoteId != null || body.quotedPrice != null) fail(400, 'invalid_input'); // the server prices a basket itself
     if (authorize) user = await authorize();
     return (await getOrder(await shop.place(user, body), user));
@@ -2863,6 +2876,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const service = quoted.service as Service;
     if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
     if (Number(quoted.shared) === 1) sharedRide(service, true);
+    const pieceCount = parcelPieceCount(service, body.pieceCount);
     const priority = bookingPriority(quoted.service, body.priority, fail, quoted.scheduled_for ?? null);
     if (priority !== (quoted.priority ?? 'standard')) fail(409, 'itinerary_changed');
     const price = Number(quoted.price_minor) / 100;
@@ -2901,15 +2915,15 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (authorize) user = await authorize();
     const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
-    recipient_name, recipient_phone, quote_id, priority, cash_payer)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${persistence.backend === 'postgres' ? '?::uuid' : '?'}, ?, ?)`,
+    recipient_name, recipient_phone, quote_id, priority, cash_payer, piece_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${persistence.backend === 'postgres' ? '?::uuid' : '?'}, ?, ?, ?)`,
     user.id, service, Number(quoted.shared), quoted.pickup_city, quoted.dropoff_city,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     effPickupNote, effDropoffNote, contact,
     pickupContact ?? contact,
     effDetail,
     quoted.option as string, Number(quoted.loading_help), price, handoverCode, pickupCode, nowTs, nowTs, scheduledFor, promo?.discount ?? null,
-    price, null, recipientName, recipientPhone, quoteId, priority, cashPayer)).lastInsertRowid);
+    price, null, recipientName, recipientPhone, quoteId, priority, cashPayer, pieceCount)).lastInsertRowid);
     if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, nowTs));
     else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, nowTs));
@@ -2936,6 +2950,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     return (await getOrder(id, user));
   }
   const service = services.includes(body.service) && body.service !== 'shop' ? body.service as Service : fail(400, 'invalid_service');
+  const pieceCount = parcelPieceCount(service, body.pieceCount);
   // Smart in-app bookings (including parcels, 7 Dec 2026) enable 80–125% captain offers; Souq partner and legacy fixed bookings keep recommended = undefined.
   const recommended = smart?.price;
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
@@ -2993,8 +3008,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   }
   const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
-    recipient_name, recipient_phone, priority, cash_payer)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    recipient_name, recipient_phone, priority, cash_payer, piece_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     user.id, service, shared ? 1 : 0, body.pickupCity, body.dropoffCity,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     text(body.pickupNote, 200), text(body.dropoffNote, 200), contact,
@@ -3002,7 +3017,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     text(body.detail, 500, service !== 'ride'),
     // Every order gets its code; a ride's ends the trip once the rider has paid (owner, 23 Nov 2026, D-7).
     option, loadingHelp ? 1 : 0, price, handoverCode, pickupCode, now, now, scheduledFor, promo?.discount ?? null,
-    recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority, cashPayer)).lastInsertRowid); // the km the price used, shown on the driver's job card
+    recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority, cashPayer, pieceCount)).lastInsertRowid); // the km the price used, shown on the driver's job card
   if (body.declaredScope !== undefined && body.declaredScope !== null) {
     if (!(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
     await saveDeclaredScope(persistence, fail, id, service, validateDeclaredScope(service, body.declaredScope, fail));
@@ -3154,6 +3169,7 @@ route('GET', '/api/partner/config', ({ req }) => {
 route('POST', '/api/partner/quotes', async ({ req, body }) => {
   partner(req);
   if (!enabledServices.includes('parcel')) fail(409, 'service_unavailable');
+  parcelPieceCount('parcel', body.pieceCount);
   if (body.shared !== false && body.shared != null) fail(409, 'pooling_unavailable');
   if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity) || !['small', 'medium', 'large'].includes(String(body.option))) fail(400, 'invalid_input');
   // Optional pins are refused here, before the seller agrees, rather than at booking where the buyer can no longer fix them.

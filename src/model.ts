@@ -253,6 +253,8 @@ export type Order = {
   recommendedPrice?: number | null; priceRating?: number | null; routeKm?: number | null; // road km the recommended price used
   codGoodsMinor?: number; // open goods COD (agorot) on a searching order, counted toward orderCashCeiling (ADM-12)
   pickupArea?: string; dropoffArea?: string; pickupKm?: number | null; // job cards: the neighbourhoods, and how far the pickup is from the driver
+  /** SHIP-01: parcel piece count (1-9, default 1), shown to sender and assigned captain; never changes price. */
+  pieceCount?: number;
   myOffer?: { price: number; createdAt: number } | null; // the viewing driver's pending offer
   offers?: Offer[]; // the customer's open offers, cheapest first
   /** Uncapped promo/credit amount on a searching order when an earlier lower offer capped order.discount (O-Offers/O-PriceChanged/D-OfferRange). */
