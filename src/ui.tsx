@@ -12,6 +12,7 @@ import { BottomTabBarHeightContext, type BottomTabBarProps } from 'expo-router/j
 import { linesFor, maxScale, tailRoom, wrapAbove } from './text-scale';
 import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
+import { activeMarket } from './market-pack';
 import { ApiError, errorCode } from './api';
 import { useSession } from './session';
 import { isolate, ltr, type OrderStatus, aloud } from './model';
@@ -52,7 +53,8 @@ const EASE_OUT = cubicBezier(...themeMotion.ease);
 export type IconName = keyof typeof Ionicons.glyphMap;
 
 export function useCopy() {
-  const { language } = useSession();
+  const { language, market: sessionMarket } = useSession();
+  const market = sessionMarket ?? activeMarket();
   const rtl = language === 'ar';
   const openLink = useCallback((url: string) => launchLink(url, copy[language].err_link_open_failed), [language]);
   const err = useCallback((error: unknown) => {
@@ -60,9 +62,12 @@ export function useCopy() {
     // A failure the server logged carries its id: the first eight characters are enough for support to find it.
     return error instanceof ApiError && error.reference ? `${text} ${copy[language].errorRef} ${ltr(error.reference.slice(0, 8))}` : text;
   }, [language]);
-  const money = useCallback((n: number) => formatMoney(n, language, copy[language].nis), [language]);
+  const money = useCallback(
+    (n: number) => formatMoney(n, language, market.currency.symbol[language], { exponent: market.currency.exponent }),
+    [language, market],
+  );
   return {
-    c: copy[language], language, rtl, openLink,
+    c: copy[language], language, rtl, market, openLink,
     row: rtl ? 'row-reverse' as const : 'row' as const,
     align: rtl ? 'right' as const : 'left' as const,
     err, money,

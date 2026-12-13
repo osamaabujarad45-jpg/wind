@@ -15,6 +15,7 @@ import {
   normalizeMarketPhone,
   publicMarketSummary,
   resolveMarketForPoint,
+  resolveSessionMarket,
   sameDayOpenForMarket,
   toMinorUnits,
 } from '../src/market-pack.ts';
@@ -31,6 +32,12 @@ assert.equal(isMarketId('xx'), false);
 assert.equal(activeMarket().id, 'ps');
 assert.equal(activeMarket('unknown').id, 'ps');
 assert.equal(activeMarket('JO').id, 'jo');
+assert.equal(resolveSessionMarket(null).id, 'ps');
+assert.equal(resolveSessionMarket({}).id, 'ps');
+assert.equal(resolveSessionMarket({ activeMarket: { id: 'unknown' } }).id, 'ps');
+assert.equal(resolveSessionMarket({ activeMarket: { id: 'jo' } }).id, 'jo');
+assert.equal(resolveSessionMarket({ activeMarket: { id: 'AE' } }).id, 'ae');
+assert.equal(resolveSessionMarket({ activeMarket: { id: 'sa' } }).id, 'sa');
 
 const ps = marketById('ps');
 assert.ok(ps);
@@ -134,6 +141,7 @@ const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
 try {
   const list = await call('/markets');
   assert.equal(list.activeMarket.id, 'ps');
+  assert.equal(resolveSessionMarket(list).id, 'ps');
   assert.deepEqual(list.markets.map(m => m.id), ['ps', 'jo', 'ae', 'sa']);
   assert.deepEqual(list.activeMarket, publicMarketSummary(ps));
   const jordan = await call('/markets/jo');

@@ -5,7 +5,7 @@ import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, errorCode } from './api';
-import { city, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
+import { city, crowKm, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
 import { ServiceIcon } from './parts';
 import { searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
@@ -26,22 +26,33 @@ const kindIcons: Record<string, IconName> = { town: 'business-outline', area: 'm
 export const sharedMessage = { out_of_range: 'sharedLocationRange', outside_area: 'sharedLocationOutside', short_plus_code: 'sharedLocationShortCode',
   bad_plus_code: 'sharedLocationBadCode', bad_link: 'sharedLocationNoLink' } as const satisfies Record<SharedLocationError, CopyKey>;
 
+/** Formats straight-line distance from the user's current anchor to a search result row (SCREENS.md P-Search). */
+export function formatSearchDistance(from: Point | null, to: Point | null | undefined, unit: string): string {
+  if (!from || !to) return '';
+  if (!Number.isFinite(from.latitude) || !Number.isFinite(from.longitude) || !Number.isFinite(to.latitude) || !Number.isFinite(to.longitude)) return '';
+  const km = crowKm(from, to);
+  if (!Number.isFinite(km) || km < 0) return '';
+  const shown = km < 10 ? km.toFixed(1) : String(Math.round(km));
+  return `${shown}\u00a0${unit}`;
+}
+
 // Without onPress the row is shown but cannot be chosen: a saved stop outside the served area keeps only its Remove control.
 // It is plain text then, not a dimmed disabled button: a 50% wash fell below AA contrast and still read as a control.
 // `detailLine` is a line placeDetail() already built with a direction mark on every part; it is shown as it is, because
 // isolate() would strip those marks and an Arabic line would then reverse its phones and times.
-function Row({ icon, title, detail, detailLine, phone, website, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; phone?: string; website?: string; onPress?: () => void; onForget?: () => void }) {
+function Row({ icon, title, detail, detailLine, distance, phone, website, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; distance?: string; phone?: string; website?: string; onPress?: () => void; onForget?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row, align, openLink } = useCopy();
   const shownDetail = detailLine || (detail ? isolate(detail) : '');
-  const label = shownDetail ? `${title}, ${spoken(shownDetail)}` : title;
+  const label = [title, shownDetail ? spoken(shownDetail) : '', distance ?? ''].filter(Boolean).join(', ');
   const content = <>
     <Ionicons name={icon} size={iconSize.md} color={palette.secondary} />
     <View style={{ flex: 1 }}>
       <Txt variant="label" numberOfLines={2} style={{ textAlign: align, ...(!onPress && { color: palette.secondary }) }}>{isolate(title)}</Txt>
       {!!shownDetail && <Txt variant="caption" numberOfLines={2} style={{ textAlign: align }}>{shownDetail}</Txt>}
     </View>
+    {!!distance && <Txt variant="caption" style={styles.distance}>{distance}</Txt>}
   </>;
   return <View style={[styles.rowWrap, { flexDirection: row }]}>
     {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
@@ -143,11 +154,22 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
       .catch(e => setWider(w => w === request ? { ...request, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w));
   };
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
-  const input = (which: TripField, placeholder: string, value: string) => <TextInput maxFontSizeMultiplier={maxScale} autoFocus={which === field} ref={r => { inputs.current[which] = r; }}
-    accessibilityLabel={aloud(`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`)}
-    value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={LINK_INPUT_LIMIT + 1}
-    onChangeText={text => { setWider(null); setQuery(q => ({ ...q, [which]: placeInputValue(text) })); }} returnKeyType="search" autoCorrect={false}
-    style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />;
+  const clearField = (which: TripField) => {
+    suggestSeq.current++;
+    setAnswer(null);
+    setWider(null);
+    setQuery(q => ({ ...q, [which]: '' }));
+    onField(which);
+    inputs.current[which]?.focus();
+  };
+  const input = (which: TripField, placeholder: string, value: string) => <View style={[styles.inputWrap, { flexDirection: row }, field === which && styles.inputWrapOn]}>
+    <TextInput maxFontSizeMultiplier={maxScale} autoFocus={which === field} ref={r => { inputs.current[which] = r; }}
+      accessibilityLabel={aloud(`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`)}
+      value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={LINK_INPUT_LIMIT + 1}
+      onChangeText={text => { setWider(null); setQuery(q => ({ ...q, [which]: placeInputValue(text) })); }} returnKeyType="search" autoCorrect={false}
+      style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />
+    {!!query[which] && <IconButton icon="close" tone="muted" compact label={`${c.close}: ${which === 'pickup' ? c.pickup : c.dropoff}`} onPress={() => clearField(which)} />}
+  </View>;
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <KeyboardAvoidingView style={styles.column} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
       <View style={styles.top}>
@@ -183,20 +205,20 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {!!sharedError && <Txt variant="caption" style={{ marginVertical: 8, textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
         {!inputText && <>
           {savedStops.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}
-            detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
+            detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} distance={formatSearchDistance(near, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
           {outsideStops.map(p => <Row key={`x${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)} detail={c.placeOutsideArea} onForget={() => onForget(p.id)} />)}
-          {recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
+          {recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(near, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
           {!savedStops.length && !recentStops.length && serviceCities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
         </>}
-        {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
+        {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(near, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
         {shownHits?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
-          detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(near, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => pick({ city: p.city, point: null, note: '' })} />)}
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
         {wideHits?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
-          detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(near, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
           <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
@@ -223,8 +245,11 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   square: { width: 12, height: 12, borderRadius: 2, backgroundColor: palette.clay },
   service: { alignItems: 'center', gap: 8, flexShrink: 1 },
   // Let the input scroll its own text, never the whole page, on a narrow phone.
-  input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 8, borderBottomWidth: 1, borderColor: palette.hair, fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
-  inputOn: { minHeight: 54, borderBottomWidth: 2, borderColor: palette.olive, fontSize: 22, lineHeight: 38, fontFamily: face.semibold },
+  inputWrap: { flex: 1, minWidth: 0, alignItems: 'center', borderBottomWidth: 1, borderColor: palette.hair },
+  inputWrapOn: { borderBottomWidth: 2, borderColor: palette.olive },
+  input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 8, fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
+  inputOn: { minHeight: 54, fontSize: 22, lineHeight: 38, fontFamily: face.semibold },
+  distance: { fontVariant: ['tabular-nums'], flexShrink: 0 },
   rowWrap: { alignItems: 'center', gap: 4, borderBottomWidth: 1, borderBottomColor: palette.hair },
   row: { alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8 },
   rowLine: { borderBottomWidth: 1, borderBottomColor: palette.hair },

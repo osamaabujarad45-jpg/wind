@@ -123,7 +123,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
     './theme': { face: { medium: 'ReadexPro_500Medium' } },
   };
 
-  const { TripSearch } = compileModule('src/trip-search.tsx', mocks, {
+  const { TripSearch, formatSearchDistance } = compileModule('src/trip-search.tsx', mocks, {
     setTimeout: fakeSetTimeout,
     clearTimeout: fakeClearTimeout,
     AbortController: AbortControllerCtor,
@@ -151,7 +151,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
     }
   }
 
-  return { render, unmount, flushTimers };
+  return { render, unmount, flushTimers, formatSearchDistance };
 }
 
 // Failing AbortController: abort() throws and signal.aborted stays false, simulating a runtime where cancellation fails.
@@ -549,6 +549,68 @@ for (const language of ['en', 'ar']) for (const transition of ['same-text-other-
   tree = h.render(pickup);
   const stale = collect(tree).some(n => n.props?.title === 'Old dropoff');
   assert.ok(!stale && widerButton(tree), 'a delayed reply cannot replace a new search or hide the wider-search action');
+  h.unmount();
+}
+
+// P-Search (SCREENS.md:24): trailing row distance from `near` and 1-tap field Clear button with stale-reply protection.
+for (const language of ['en', 'ar']) {
+  const pendingSuggest = deferred();
+  const h = createTripSearchHarness({
+    language,
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: () => pendingSuggest.promise,
+  });
+  const near = { latitude: 31.9038, longitude: 35.2034 }; // Ramallah center
+  const nablus = { latitude: 32.2211, longitude: 35.2544 }; // ~35 km north
+  const nearby = { latitude: 31.9165, longitude: 35.2034 }; // ~1.4 km north
+  const unit = copy[language].km;
+  assert.equal(h.formatSearchDistance(near, nearby, unit), `1.4\u00a0${unit}`);
+  assert.equal(h.formatSearchDistance(near, nablus, unit), `36\u00a0${unit}`);
+  assert.equal(h.formatSearchDistance(null, nearby, unit), '');
+  assert.equal(h.formatSearchDistance(near, null, unit), '');
+  assert.equal(h.formatSearchDistance({ latitude: Number.NaN, longitude: 35.2 }, nearby, unit), '');
+
+  const focused = [];
+  const props = {
+    service: 'parcel',
+    field: 'dropoff',
+    onField: which => focused.push(which),
+    pickupText: '',
+    dropoffText: '',
+    near,
+    places: { saved: [{ id: 1, label: 'home', city: 'ramallah', note: 'Al-Manara', point: nearby }], recent: [] },
+    locating: false,
+    onPick() {},
+    onMap() {},
+    onLocate() {},
+    onClose() {},
+    onForget() {},
+  };
+
+  let tree = h.render(props);
+  // Empty field hides the clear button; saved stop with pin renders distance.
+  const closeIcons = t => collect(t).filter(n => n.type === 'IconButton' && n.props?.icon === 'close');
+  assert.equal(closeIcons(tree).length, 0, 'empty route fields hide the clear button');
+  const savedRow = collect(tree).find(n => typeof n.type === 'function' && n.props?.title === copy[language].place_home);
+  assert.equal(savedRow?.props?.distance, `1.4\u00a0${unit}`, 'saved place row includes formatted distance when near is known');
+
+  // Typing shows the clear button and starts a suggest request.
+  const dropoff = t => collect(t).filter(n => n.type === 'TextInput')[1];
+  dropoff(tree).props.onChangeText('Nablus');
+  tree = h.render(props);
+  assert.equal(closeIcons(tree).length, 1, 'non-empty dropoff field displays its clear button');
+  h.flushTimers();
+
+  // Tapping Clear empties the field, refocuses it, and drops the late suggest response even when abort() throws.
+  closeIcons(tree)[0].props.onPress();
+  tree = h.render(props);
+  assert.equal(dropoff(tree).props.value, '', 'clear button empties the typed query');
+  assert.equal(closeIcons(tree).length, 0, 'clear button hides again once emptied');
+  assert.equal(focused.at(-1), 'dropoff', 'clear button keeps focus on the cleared field');
+  pendingSuggest.resolve({ hits: [{ name: 'Late Nablus', detail: 'Nablus', ...nablus }] });
+  await Promise.resolve(); await Promise.resolve();
+  tree = h.render(props);
+  assert.equal(collect(tree).some(n => n.props?.title === 'Late Nablus'), false, 'late suggest reply after clear is ignored');
   h.unmount();
 }
 
