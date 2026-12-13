@@ -253,27 +253,23 @@ export function parseSharedLocation(text: string): SharedLocation | null {
   return head.includes('+') ? plusCodeRead(head, others.join(' ')) : null;
 }
 
-const SHARE_URL_TOKEN = /https?:\/\/[^\s<>()]+/gi;
-const shareUrlTokens = (text: string) => text.split(/\s+/).map(token => token.replace(/[.,;:!?)]+$/, ''))
-  .filter(token => /^https?:\/\//i.test(token) || URL_SHAPED.test(token));
+const SHARE_ANY_URL = /https?:\/\/[^\s<>()[\]"']+|(?:[\w-]+\.)+[a-z]{2,}\/[^\s<>()[\]"']*/gi;
 
 /**
  * REA 07 (G-U-52): text shared into Wind from another app (e.g. WhatsApp or Google Maps).
  * Accepts a direct coordinate pair, map link or Plus Code, or a short caption wrapping a single
  * unambiguous map URL (e.g. "Dropped pin\nhttps://maps.app.goo.gl/..."). Never guesses from prose
- * or multiple URLs (scheme-qualified or scheme-less): unparseable text always yields `{ error: 'bad_link' }`.
+ * or multiple URLs (scheme-qualified, scheme-less, or wrapped in punctuation): unparseable text always yields `{ error: 'bad_link' }`.
  */
 export function parseIncomingShareText(raw: string): SharedLocation {
   const t = clean(raw);
   if (!t || t.length > LINK_INPUT_LIMIT) return badLink();
-  const explicitUrls = t.match(SHARE_URL_TOKEN) ?? [];
-  const urlTokens = shareUrlTokens(t);
-  if (explicitUrls.length > 1 || urlTokens.length > 1) return badLink();
+  const urls = (t.match(SHARE_ANY_URL) ?? []).map(u => u.replace(/[.,;:!?)\]"'>]+$/, ''));
+  if (urls.length > 1) return badLink();
   const direct = parseSharedLocation(t);
   if (direct) return direct;
-  const candidate = explicitUrls[0]?.replace(/[.,;:!?)]+$/, '') ?? urlTokens[0];
-  if (candidate) {
-    const parsed = parseSharedLocation(candidate);
+  if (urls.length === 1) {
+    const parsed = parseSharedLocation(urls[0]!);
     if (parsed) return parsed;
   }
   return badLink();
