@@ -252,3 +252,38 @@ export function parseSharedLocation(text: string): SharedLocation | null {
   const [head = '', ...others] = t.split(/[\s,،]+/);
   return head.includes('+') ? plusCodeRead(head, others.join(' ')) : null;
 }
+
+const SHARE_URL_TOKEN = /https?:\/\/[^\s<>()]+/gi;
+
+/**
+ * REA 07 (G-U-52): text shared into Wind from another app (e.g. WhatsApp or Google Maps).
+ * Accepts a direct coordinate pair, map link or Plus Code, or a short caption wrapping a single
+ * unambiguous map URL (e.g. "Dropped pin\nhttps://maps.app.goo.gl/..."). Never guesses from prose
+ * or multiple URLs: unparseable text always yields `{ error: 'bad_link' }`.
+ */
+export function parseIncomingShareText(raw: string): SharedLocation {
+  const t = clean(raw);
+  if (!t || t.length > LINK_INPUT_LIMIT) return badLink();
+  const direct = parseSharedLocation(t);
+  if (direct) return direct;
+  const urls = t.match(SHARE_URL_TOKEN) ?? [];
+  if (urls.length === 1) {
+    const cleanedUrl = urls[0]!.replace(/[.,;:!?)]+$/, '');
+    const parsed = parseSharedLocation(cleanedUrl);
+    if (parsed) return parsed;
+  }
+  return badLink();
+}
+
+/** Builds the Expo Router `/book` path for an Android incoming `text/plain` share. */
+export function incomingShareBookPath(raw: string, seq = Date.now()): string {
+  const parsed = parseIncomingShareText(raw);
+  const tag = `sharedSeq=${encodeURIComponent(String(seq))}`;
+  if ('point' in parsed) {
+    return `/book?sharedLat=${encodeURIComponent(String(parsed.point.latitude))}&sharedLng=${encodeURIComponent(String(parsed.point.longitude))}&${tag}`;
+  }
+  if ('shortLink' in parsed) {
+    return `/book?sharedLink=${encodeURIComponent(parsed.shortLink)}&${tag}`;
+  }
+  return `/book?sharedError=${encodeURIComponent(parsed.error)}&${tag}`;
+}

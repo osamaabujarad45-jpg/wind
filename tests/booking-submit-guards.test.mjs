@@ -165,7 +165,7 @@ await check('G-U-04: a ride for someone else sends the rider phone and consent; 
   await consentH.submit();
   assert.equal(shown.forOther, true, 'rider_consent_needed reveals rider section');
   assert.equal(shown.invalid?.rider, 'fieldRequired', 'rider_consent_needed marks rider consent invalid');
-  assert.equal(shown.error, 'riderAgreed', 'rider_consent_needed shows existing riderAgreed label');
+  assert.equal(shown.error, 'fixMarked', 'rider_consent_needed shows actionable fixMarked error without affirming consent');
   assert.equal(shown.announced.length, 1, 'rider_consent_needed announces error for screen readers');
 });
 

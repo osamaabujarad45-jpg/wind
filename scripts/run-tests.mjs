@@ -207,6 +207,7 @@ const suites = [
   "native-push-sqlite.mjs",
   "native-push-channel-set.test.mjs",
   "native-push-channels.test.mjs",
+  "native-push-channel-list.test.mjs",
   "native-push-session.test.mjs",
   "native-push-navigation.test.mjs",
   "install-locale.test.mjs",

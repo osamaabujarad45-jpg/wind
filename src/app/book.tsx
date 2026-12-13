@@ -20,7 +20,8 @@ import { parcelCashTerms, ParcelPinNeededCard, ParcelPinOverlay, ParcelPriceSect
 import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
-import { TripSearch, type TripField, type TripPlace } from '../trip-search';
+import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
+import { parseIncomingShareText, type SharedLocationError } from '../shared-location';
 import { pinCaption } from '../place-search';
 import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../place-detail';
 import { roadCityIds, sortRoadsByUrgency } from '../roads-utils';
@@ -52,7 +53,7 @@ function BookForm() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   const focused = useIsFocused();
-  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
+  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string; sharedLat?: string; sharedLng?: string; sharedLink?: string; sharedError?: string; sharedSeq?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
   const { me, refresh } = useSession();
   const { c, language, money, err, row, rtl, openLink } = useCopy();
@@ -244,6 +245,11 @@ function BookForm() {
     setInvalid(next);
     if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); } // the header banner goes with the last marked field (A53, 8 Nov)
   };
+  const editConsentPhone = (key: 'contact' | 'riderPhone', current: string, set: (v: string) => void) => (next: string) => {
+    const prevNorm = normalizePhone(current), nextNorm = normalizePhone(next);
+    if (riderOk && (prevNorm !== nextNorm || (!prevNorm && next.trim() !== current.trim()))) setRiderOk(false);
+    edit(key, set)(next);
+  };
   // G-U-04: turning "For someone else" off forgets the rider's phone and consent, and their marks.
   const toggleForOther = (on: boolean) => {
     setForOther(on);
@@ -407,6 +413,52 @@ function BookForm() {
     const at = { latitude: start.latitude, longitude: start.longitude };
     setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
+  const openSharedPin = useEffectEvent((point: Point) => openPin('dropoff', point));
+  const showSharedError = useEffectEvent((code: SharedLocationError) => {
+    setStep('search');
+    setError(c[sharedMessage[code]]);
+  });
+  const handledShare = useRef<string | null>(null);
+  useEffect(() => {
+    const shareKey = params.sharedSeq
+      ?? (params.sharedLat || params.sharedLng ? `pt:${params.sharedLat},${params.sharedLng}`
+        : params.sharedLink ? `link:${params.sharedLink}`
+        : params.sharedError ? `err:${params.sharedError}` : null);
+    if (!shareKey || !ready || pending || handledShare.current === shareKey) return;
+    let live = true;
+    const asking = new AbortController();
+    void Promise.resolve().then(async () => {
+      if (!live || handledShare.current === shareKey) return;
+      handledShare.current = shareKey;
+      if (params.sharedLat !== undefined || params.sharedLng !== undefined) {
+        const latitude = Number(params.sharedLat), longitude = Number(params.sharedLng);
+        const point = Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : null;
+        if (point && servedCity(point)) openSharedPin(point);
+        else showSharedError(point ? 'outside_area' : 'bad_link');
+        return;
+      }
+      if (params.sharedLink) {
+        const checked = parseIncomingShareText(params.sharedLink);
+        if ('point' in checked) { openSharedPin(checked.point); return; }
+        if (!('shortLink' in checked)) { showSharedError(checked.error); return; }
+        try {
+          const r = await api<Point>(`/places/resolve-link?url=${encodeURIComponent(checked.shortLink)}`, undefined, 'GET', asking.signal);
+          if (!live || asking.signal.aborted) return;
+          const point = { latitude: r.latitude, longitude: r.longitude };
+          if (servedCity(point)) openSharedPin(point);
+          else showSharedError('outside_area');
+        } catch {
+          if (live && !asking.signal.aborted) showSharedError('bad_link');
+        }
+        return;
+      }
+      if (params.sharedError) {
+        const key: SharedLocationError = params.sharedError in sharedMessage ? params.sharedError as SharedLocationError : 'bad_link';
+        showSharedError(key);
+      }
+    });
+    return () => { live = false; try { asking.abort(); } catch { /* ignore */ } };
+  }, [params.sharedSeq, params.sharedLat, params.sharedLng, params.sharedLink, params.sharedError, ready, pending]);
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
   const pinLine = pinCaption(pinLabel, pinNote, language);
   const pinPhone = pinLabel ? placePhone(pinLabel) : '', pinWebsite = pinLabel ? placeWebsite(pinLabel) : '';
@@ -756,8 +808,9 @@ function BookForm() {
         if (consentNeeded) {
           setForOther(true);
           setInvalid(i => ({ ...i, rider: c.fieldRequired }));
-          setError(c.riderAgreed);
-          if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.riderAgreed));
+          setError(c.fixMarked);
+          fixMarked.current = true;
+          if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.fixMarked));
         } else {
           setError(confirmOffline ? '' : err(e));
         }
@@ -1129,20 +1182,14 @@ function BookForm() {
       {service === 'ride' && <View style={styles.group} onLayout={e => { offsets.current.rider = e.nativeEvent.layout.y; }}>
         <Check checked={forOther} label={c.rideForOther} disabled={locked} onChange={toggleForOther} />
         {forOther && <>
-          <Field label={c.phone} icon="call-outline" value={riderPhone}
-            onChangeText={next => {
-              const prevNorm = normalizePhone(riderPhone), nextNorm = normalizePhone(next);
-              if (riderOk && (prevNorm !== nextNorm || (!prevNorm && next.trim() !== riderPhone.trim()))) setRiderOk(false);
-              edit('riderPhone', setRiderPhone)(next);
-            }}
-            placeholder={c.phoneHint}
+          <Field label={c.phone} icon="call-outline" value={riderPhone} onChangeText={editConsentPhone('riderPhone', riderPhone, setRiderPhone)} placeholder={c.phoneHint}
             keyboardType="phone-pad" error={invalid.riderPhone} disabled={locked} maxLength={20} />
           <Check checked={riderOk} label={c.riderAgreed} error={invalid.rider} disabled={locked}
             onChange={v => { setRiderOk(v); if (v) edit('rider', () => {})(''); }} />
         </>}
       </View>}
       <View style={styles.group} onLayout={e => { offsets.current.contact = e.nativeEvent.layout.y; }}>
-        <Field label={c.contact} icon="call-outline" value={contact} onChangeText={edit('contact', setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32} onSubmitEditing={Keyboard.dismiss} />
+        <Field label={c.contact} icon="call-outline" value={contact} onChangeText={editConsentPhone('contact', contact, setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32} onSubmitEditing={Keyboard.dismiss} />
       </View>
       {wantsScope && !pending && <View style={styles.group} onLayout={e => { offsets.current.scope = e.nativeEvent.layout.y; }}>
         <FreightScopeForm draft={freight} onChange={setFreight} disabled={locked} invalid={scopeInvalid} />
