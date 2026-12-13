@@ -47,7 +47,7 @@ function harness(overrides = {}) {
     checking: false, resolving: false, scopeInvalid: false, freightPinsMissing: false, routeChosen: true, pickupChosen: true, scheduledFor: null,
     service: 'parcel', priority: 'standard', cashPayer: 'sender', sameDayOpen: true, pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: POINT_A, dropoffPoint: POINT_B,
     pickupNote: 'Gate 3', dropoffNote: 'Door B', detail: 'Fragile box', contact: '0599123456', recipientPhone: '', recipientName: '', goodsOk: true,
-    option: 'small', loadingHelp: false, sharedSeats: false, declaredScope: undefined, price: 48, applied: null, smart: null, error: '',
+    option: 'small', pieceCount: 1, loadingHelp: false, sharedSeats: false, declaredScope: undefined, price: 48, applied: null, smart: null, error: '',
     ...overrides,
   };
   // Derived like book.tsx: same day is booked now, never with a scheduled slot.
@@ -133,6 +133,7 @@ await check('valid submission: command stored, POST /orders with its exact wire 
   const stored = readBooking(h.calls.writes[0].value);
   assert.equal(stored.payload.service, 'parcel');
   assert.equal(stored.payload.cashPayer, 'sender');
+  assert.equal(stored.payload.pieceCount, 1);
   assert.equal(stored.payload.quotedPrice, 48);
   assert.equal(stored.payload.contact, '0599123456');
   assert.deepEqual(h.calls.posts, [{ path: '/orders', body: orderRequest(stored) }]);
