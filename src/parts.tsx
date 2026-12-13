@@ -212,6 +212,15 @@ export function OrderRow({ order, index = 0, status = true, compact = false, gro
   const { c, language, money, rtl } = useCopy();
   const { time } = useFormat();
   const { me } = useSession();
+  // An unchanged polling payload skips parent setState (src/api.ts); schedule one timer for the 30-min bookedAhead boundary.
+  const [, setReleaseTick] = useState(0);
+  useEffect(() => {
+    if (order.status !== 'searching' || !order.scheduledFor) return;
+    const wait = order.scheduledFor - 30 * 60_000 - Date.now();
+    if (wait <= 0) return;
+    const timer = setTimeout(() => setReleaseTick(n => n + 1), Math.min(wait + 50, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [order.status, order.scheduledFor]);
   const mine = me?.user.role === 'driver' && order.driverId === me.user.id;
   // A shop order's door cash, as on its detail page; the captain's own trips keep the fare, which is what they earn from.
   const total = order.shop && !mine ? order.shop.cashAgorot / 100 : order.price;
