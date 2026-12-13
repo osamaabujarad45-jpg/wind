@@ -11,7 +11,7 @@ import { Realtime } from '../server/domain/realtime.ts';
 const dir = mkdtempSync(join(tmpdir(), 'wind-share-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
-const { shutdown, server, db, promote, liveWatcherCount } = await import('../server/main.ts');
+const { shutdown, server, db, persistence, promote, liveWatcherCount } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
@@ -29,9 +29,9 @@ async function call(path, { token, body, expect = 200 } = {}) {
 const advance = (token, order, extra = {}) =>
   call(`/orders/${order.id}/advance`, { token, body: { expectedStatus: order.status, requestId: randomUUID(), ...extra } });
 // Per-address counters of the public share routes (the key hashes the caller's address, so match on the kind).
-const addressCounter = kind => db.prepare('SELECT key, count FROM request_limits WHERE key LIKE ?').all(`${kind}:%`);
-const exhaustAddress = kind => db.prepare('UPDATE request_limits SET count = ? WHERE key LIKE ?').run(1_000_000, `${kind}:%`);
-const resetAddress = kind => db.prepare('DELETE FROM request_limits WHERE key LIKE ?').run(`${kind}:%`);
+const addressCounter = async kind => db.prepare('SELECT key, count FROM request_limits WHERE key LIKE ?').all(`${kind}:%`);
+const exhaustAddress = async kind => db.prepare('UPDATE request_limits SET count = ? WHERE key LIKE ?').run(1_000_000, `${kind}:%`);
+const resetAddress = async kind => db.prepare('DELETE FROM request_limits WHERE key LIKE ?').run(`${kind}:%`);
 const until = async (condition, label) => {
   const deadline = Date.now() + 5_000;
   while (!condition()) {
@@ -161,17 +161,21 @@ try {
   const madeUp = 'e'.repeat(64);
   let tracked = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
   const link = await call(`/orders/${tracked.id}/share`, { token: customer.token, body: {} });
-  for (const [kind, suffix, open] of [['track-live-address', '/live?since=0', 200], ['track-eta-address', '/eta', 200],
-    ['track-realtime-address', '/realtime', 409]]) { // SQLite has no durable realtime protocol: 409 after the throttle
-    resetAddress(kind);
-    await call(`/track/${madeUp}${suffix}`, { expect: kind === 'track-realtime-address' ? 409 : 404 });
-    assert.deepEqual(addressCounter(kind).map(row => row.count), [1], `${kind} counted the made-up token before its lookup`);
-    exhaustAddress(kind);
+  const hasRealtime = persistence.backend === 'postgres';
+  for (const [kind, suffix, missing, open] of [
+    ['track-live-address', '/live?since=0', 404, 200],
+    ['track-eta-address', '/eta', 404, 200],
+    ['track-realtime-address', '/realtime', hasRealtime ? 404 : 409, hasRealtime ? 200 : 409],
+  ]) {
+    await resetAddress(kind);
+    await call(`/track/${madeUp}${suffix}`, { expect: missing });
+    assert.deepEqual((await addressCounter(kind)).map(row => Number(row.count)), [1], `${kind} counted the made-up token before its lookup`);
+    await exhaustAddress(kind);
     for (const token of [madeUp, link.token]) {
       const refused = await call(`/track/${token}${suffix}`, { expect: 429 });
       assert.equal(refused.error, 'too_many_attempts', `${kind} refuses ${token === madeUp ? 'a made-up token' : 'a real link'}`);
     }
-    resetAddress(kind);
+    await resetAddress(kind);
     await call(`/track/${link.token}${suffix}`, { expect: open });
   }
   assert.ok((await call(`/track/${link.token}`)).status, 'the page view keeps its own budget');
