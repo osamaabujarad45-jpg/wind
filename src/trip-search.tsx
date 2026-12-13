@@ -70,7 +70,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const shared = location === 'pending' ? null : location;
   const term = location ? '' : inputText;
   const [answer, setAnswer] = useState<{ term: string; field: TripField; hits: Hit[]; failed?: boolean } | null>(null);
-  const [wider, setWider] = useState<{ term: string; hits: Hit[] | null; failed?: string } | null>(null);
+  const [wider, setWider] = useState<{ key: string; hits: Hit[] | null; failed?: string } | null>(null);
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
   const suggestSeq = useRef(0);
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
@@ -128,23 +128,25 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     const point = { latitude: hit.latitude, longitude: hit.longitude }, near_ = servedCity(point);
     if (near_) pick({ city: near_, point, note: hit.name });
   };
-  const wide = wider?.term === term ? wider : null;
+  const wideKey = JSON.stringify([term, field, language, nearText]);
+  const wide = wider?.key === wideKey ? wider : null;
   // Drop server POI hits that duplicate a matching saved place (same name within 0.3 km).
   const shownHits = shown?.hits.filter(hit => !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   // The wider search repeats places already listed; only those copies are dropped, never a namesake elsewhere or a neighbour.
   const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit))
     && !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   const searchWider = () => {
-    setWider({ term, hits: null });
+    const request = { key: wideKey, hits: null };
+    setWider(request);
     api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
-      .then(r => setWider(w => w?.term === term ? { term, hits: r.hits.filter(hit => servedCity(hit)) } : w))
-      .catch(e => setWider(w => w?.term === term ? { term, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w));
+      .then(r => setWider(w => w === request ? { ...request, hits: r.hits.filter(hit => servedCity(hit)) } : w))
+      .catch(e => setWider(w => w === request ? { ...request, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w));
   };
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
   const input = (which: TripField, placeholder: string, value: string) => <TextInput maxFontSizeMultiplier={maxScale} autoFocus={which === field} ref={r => { inputs.current[which] = r; }}
     accessibilityLabel={aloud(`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`)}
     value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={LINK_INPUT_LIMIT + 1}
-    onChangeText={text => setQuery(q => ({ ...q, [which]: placeInputValue(text) }))} returnKeyType="search" autoCorrect={false}
+    onChangeText={text => { setWider(null); setQuery(q => ({ ...q, [which]: placeInputValue(text) })); }} returnKeyType="search" autoCorrect={false}
     style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />;
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <KeyboardAvoidingView style={styles.column} behavior={Platform.OS === 'web' ? undefined : 'padding'}>

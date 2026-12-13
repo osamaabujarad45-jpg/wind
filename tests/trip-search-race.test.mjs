@@ -492,4 +492,40 @@ for (const language of ['ar', 'en']) {
   harness.unmount();
 }
 
+// A wider result belongs to the exact search intent, not to any future field with the same text.
+for (const language of ['en', 'ar']) for (const transition of ['same-text-other-field', 'near-changed', 'edit-away-and-back']) {
+  const pending = deferred();
+  const h = createTripSearchHarness({
+    language, AbortControllerCtor: FailingAbortController,
+    apiImpl: path => path.startsWith('/places/search?') ? pending.promise : Promise.resolve({ hits: [] }),
+  });
+  const props = { service: 'ride', field: 'dropoff', onField() {}, pickupText: '', dropoffText: '',
+    near: { latitude: 31.9038, longitude: 35.2034 }, places: { saved: [], recent: [] }, locating: false,
+    onPick() {}, onMap() {}, onLocate() {}, onClose() {}, onForget() {} };
+  const query = language === 'en' ? 'Library' : 'المكتبة';
+  const fieldInput = (tree, i) => collect(tree).filter(n => n.type === 'TextInput')[i];
+  fieldInput(h.render(props), 1).props.onChangeText(query);
+  h.render(props); h.flushTimers(); await Promise.resolve();
+  let tree = h.render(props);
+  const widerButton = t => collect(t).find(n => n.type === 'Button' && n.props.icon === 'map-outline');
+  assert.ok(widerButton(tree));
+  widerButton(tree).props.onPress();
+  h.render(props);
+  const pickup = transition === 'same-text-other-field' ? { ...props, field: 'pickup' }
+    : transition === 'near-changed' ? { ...props, near: null } : props;
+  if (transition === 'same-text-other-field') fieldInput(h.render(pickup), 0).props.onChangeText(query);
+  if (transition === 'edit-away-and-back') {
+    fieldInput(h.render(props), 1).props.onChangeText('Cafe');
+    fieldInput(h.render(props), 1).props.onChangeText(query);
+  }
+  h.render(pickup); h.flushTimers(); await Promise.resolve();
+  pending.resolve({ hits: [{ name: 'Old dropoff', detail: 'Ramallah', latitude: 31.9038, longitude: 35.2034 }] });
+  await Promise.resolve(); await Promise.resolve();
+  tree = h.render(pickup);
+  const stale = collect(tree).some(n => n.props?.title === 'Old dropoff');
+  console.log({ language, transition, stale, canSearchAgain: !!widerButton(tree) });
+  assert.ok(!stale && widerButton(tree), 'a delayed reply cannot replace a new search or hide the wider-search action');
+  h.unmount();
+}
+
 console.log('trip-search-race: deterministic client regression fixture passed (not a device test)');

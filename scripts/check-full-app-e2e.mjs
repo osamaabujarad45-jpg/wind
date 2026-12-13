@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -27,6 +28,7 @@ process.env.WIND_PROFILE_SWITCHING = '1';
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight,shop';
 process.env.WIND_DRIVER_PRESENCE = 'off';
 delete process.env.WIND_DATABASE_URL;
+delete process.env.WIND_POSTGRES_STAGING;
 delete process.env.WIND_POSTGRES_TEST_ONLY;
 delete process.env.WIND_POSTGRES_TEST_SCHEMA;
 delete process.env.DATABASE_URL;
@@ -106,7 +108,7 @@ await call(`/admin/merchants/${merchantApply.merchant.id}`, { token: admin.token
 const merchantMode = await call('/session/mode', { token: merchantAccount.token, body: { mode: 'shop', expectedRevision: 0 } });
 assert.equal(merchantMode.accountProfile?.mode, 'shop', 'Merchant profile did not activate');
 const merchantItem = await modeCall('/merchant/items', { token: merchantAccount.token, revision: merchantMode.accountProfile.revision, body: {
-  section: 'Breads', nameAr: 'خبز تجريبي', nameEn: 'E2E Bread', priceAgorot: 500, requestId: randomUUID(),
+  section: 'Breads', nameAr: 'خبز تجريبي', nameEn: 'E2E Bread', priceAgorot: 3500, requestId: randomUUID(),
 } });
 const allDay = [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, openMinute: 0, closeMinute: 1440 }));
 await modeCall('/merchant/settings', { token: merchantAccount.token, revision: merchantMode.accountProfile.revision, body: { hours: allDay } });
@@ -185,14 +187,15 @@ assert.equal(routes.length, 41, 'Route inventory changed. Update this gate with 
 
 const credentials = { customer: customer.token, driver: driver.token, merchant: merchantAccount.token, admin: admin.token };
 const roleFor = role => credentials[role] ?? null;
-const contextFor = async (language, role) => {
+const contextFor = async (language, role, fresh = false) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', locale: language === 'ar' ? 'ar' : 'en', permissions: ['geolocation'], geolocation: { latitude: point.latitude, longitude: point.longitude, accuracy: 10 } });
-  await context.addInitScript(({ language: selected, token }) => {
+  await context.addInitScript(({ language: selected, token, freshInstall }) => {
     localStorage.setItem('language', selected);
-    localStorage.setItem('onboarded', '1');
+    if (freshInstall) localStorage.removeItem('onboarded');
+    else localStorage.setItem('onboarded', '1');
     if (token) localStorage.setItem('token', token);
     else localStorage.removeItem('token');
-  }, { language, token: roleFor(role) });
+  }, { language, token: roleFor(role), freshInstall: fresh });
   return context;
 };
 
@@ -207,23 +210,33 @@ async function inspect(page, route, language) {
   page.setDefaultTimeout(5_000);
   stage = `${language}:${route.id}`;
   await page.goto(`${base}${route.path}`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.body.innerText.trim().length > 0, null, { timeout: 5_000 });
   await page.waitForTimeout(350);
+  const c = copy[language];
+  if (route.id === 'welcome') {
+    await page.getByText(c.welcomeTitle, { exact: true }).waitFor();
+    await page.getByRole('button', { name: c.welcomeStart, exact: true }).waitFor();
+  }
+  if (route.id === 'auth') await page.getByLabel(c.identifier, { exact: true }).waitFor();
+  const path = new URL(page.url()).pathname;
+  const expected = new URL(route.path, base).pathname;
+  assert.equal(path.replace(/\/$/, ''), expected.replace(/\/$/, ''), `${route.id} did not reach the requested route`);
   const bodyText = await page.locator('body').innerText();
   assert.ok(bodyText.trim().length > 0, `${route.id} rendered an empty document`);
-  const unnamed = await page.locator('button:visible').evaluateAll(buttons => buttons.filter(button => {
+  const unnamed = await page.getByRole('button').evaluateAll(buttons => buttons.filter(button => {
     const label = (button.textContent ?? '').trim() || button.getAttribute('aria-label') || button.getAttribute('title');
     return !label;
   }).length);
   assert.equal(unnamed, 0, `${route.id} has an unnamed visible control`);
   assert.deepEqual(errors, [], `${route.id} emitted page errors`);
   assert.deepEqual(fiveHundreds, [], `${route.id} received HTTP 5xx responses`);
-  checks.push({ route: route.id, language, path: new URL(page.url()).pathname });
+  checks.push({ route: route.id, language, path });
 }
 
 try {
   for (const language of ['en', 'ar']) {
     for (const route of routes) {
-      const context = await contextFor(language, route.role);
+      const context = await contextFor(language, route.role, route.id === 'welcome');
       const page = await context.newPage();
       activePage = page;
       await inspect(page, route, language);
@@ -237,15 +250,12 @@ try {
   const page = await context.newPage();
   activePage = page;
   await page.goto(`${base}/auth`, { waitUntil: 'domcontentloaded' });
-  const inputs = page.locator('input');
-  if (await inputs.count() >= 2) {
-    await inputs.nth(0).fill(customer.user.phone);
-    await inputs.nth(1).fill('wrong-password');
-    const submit = page.locator('button').filter({ hasText: /sign|log|دخول|تسجيل/i }).first();
-    if (await submit.count()) await submit.click();
-    await page.waitForTimeout(150);
-    assert.ok((await page.locator('body').innerText()).trim().length > 0, 'Invalid login removed auth content');
-  }
+  stage = 'en:auth:invalid-login';
+  await page.getByLabel(copy.en.identifier, { exact: true }).fill(customer.user.phone);
+  await page.getByLabel(copy.en.password, { exact: true }).fill('wrong-password');
+  await page.getByRole('button', { name: copy.en.signIn, exact: true }).click();
+  await page.getByText(copy.en.err_wrong_credentials, { exact: false }).waitFor();
+  assert.equal(new URL(page.url()).pathname.replace(/\/$/, ''), '/auth', 'A refused sign-in must remain on Auth');
   activePage = null;
   await context.close();
 
