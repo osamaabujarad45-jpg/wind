@@ -845,6 +845,15 @@
         { "method": "GET", "path": "/api/me/recipients", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/me/recipients/remove", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "horizon1-markets",
+      "source": "server/domain/markets.ts",
+      "registrar": "registerMarketRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/markets", "anonymousStatus": 200 },
+        { "method": "GET", "path": "/api/markets/([^/]+)", "anonymousStatus": 404 }
+      ]
     }
   ]
 }

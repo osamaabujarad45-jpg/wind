@@ -172,6 +172,31 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
+// A map-only result is a positive answer. Do not show an empty-state instruction alongside it.
+for (const language of ['en', 'ar']) {
+  const query = language === 'en' ? 'Library' : 'المكتبة';
+  const pending = deferred();
+  const h = createTripSearchHarness({ language, AbortControllerCtor: FailingAbortController,
+    apiImpl: path => path.startsWith('/places/search?') ? pending.promise : Promise.resolve({ hits: [] }) });
+  const props = { service: 'ride', field: 'dropoff', onField() {}, pickupText: '', dropoffText: '', near: null,
+    places: { saved: [], recent: [] }, locating: false, onPick() {}, onMap() {}, onLocate() {}, onClose() {}, onForget() {} };
+  collect(h.render(props)).filter(n => n.type === 'TextInput')[1].props.onChangeText(query);
+  h.render(props); h.flushTimers(); await Promise.resolve();
+  const before = collect(h.render(props));
+  assert.ok(before.some(n => n.props?.children === copy[language].searchMapNone));
+  before.find(n => n.type === 'Button' && n.props.icon === 'map-outline').props.onPress();
+  const loading = collect(h.render(props));
+  assert.ok(loading.some(n => n.type === 'ActivityIndicator'));
+  pending.resolve({ hits: [{ name: query, detail: 'Ramallah', latitude: 31.9038, longitude: 35.2034 }] });
+  await Promise.resolve(); await Promise.resolve();
+  const result = collect(h.render(props));
+  const found = result.some(n => n.props?.title === query);
+  const noMatch = result.some(n => n.props?.children === copy[language].searchMapNone);
+  const credited = result.some(n => n.props?.children === copy[language].mapCredit);
+  assert.ok(found && !noMatch && credited, 'a map-only hit must replace the no-results warning and show map attribution');
+  h.unmount();
+}
+
 // Scenario 1: Query A delayed 800 ms, Query B arrives first, confirm B's pin before A returns (with abort() failing).
 {
   const requests = new Map();
@@ -523,7 +548,6 @@ for (const language of ['en', 'ar']) for (const transition of ['same-text-other-
   await Promise.resolve(); await Promise.resolve();
   tree = h.render(pickup);
   const stale = collect(tree).some(n => n.props?.title === 'Old dropoff');
-  console.log({ language, transition, stale, canSearchAgain: !!widerButton(tree) });
   assert.ok(!stale && widerButton(tree), 'a delayed reply cannot replace a new search or hide the wider-search action');
   h.unmount();
 }
