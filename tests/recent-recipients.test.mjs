@@ -113,11 +113,35 @@ try {
   assert.equal((await call(`/orders/${latest.id}`, { token: sender.token })).recipientPhone, null, 'the order view keeps its window too');
   assert.equal((await recipients(sender))[0].phone, '0599720101', "the sender's own list still offers the recipient");
 
-  // Account deletion scrubs the deleted account's removals.
+  // Account deletion scrubs the deleted account's removals and rejects concurrent/post-deletion removals.
   await call(`/orders/${othersOrder.id}/cancel`, { token: other.token, body: {} });
+  const raceUser = await call('/auth/register', { body: { phone: '0599720099', name: 'Race User', password: 'secret1' } });
+  const [delRes, remRes] = await Promise.allSettled([
+    call('/me/delete', { token: raceUser.token, body: { password: 'secret1' } }),
+    call('/me/recipients/remove', { token: raceUser.token, body: { phone: '0599720199' } }),
+  ]);
+  assert.equal(delRes.status, 'fulfilled', 'account deletion succeeds under concurrent recipient removal');
+  assert.equal(await hiddenFor(raceUser.user.id), 0, 'concurrent deletion leaves zero hidden_recipients rows');
+  if (remRes.status === 'fulfilled') {
+    assert.equal(await hiddenFor(raceUser.user.id), 0, 'if remove ran first, delete still scrubbed hidden_recipients');
+  }
   await call('/me/delete', { token: other.token, body: { password: 'secret1' } });
   assert.equal(await hiddenFor(other.user.id), 0, 'deleting an account removes its hidden recipients');
   assert.equal(await hiddenFor(sender.user.id), 1, "another account's removals stay");
+
+  // Backward pagination: >200 repeated orders to one recipient still discover earlier distinct recipients inside 30 days.
+  const repeater = await call('/auth/register', { body: { phone: '0599720088', name: 'Repeater', password: 'secret1' } });
+  const nowMs = Date.now();
+  await persistence.run(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,recipient_name,recipient_phone,created_at,updated_at)
+    VALUES(?,'parcel',0,'ramallah','nablus','A','B',?,'Box','small',0,20,3,'completed','Earlier Four','0599720201',?,?)`,
+    repeater.user.id, repeater.user.phone, nowMs - 10 * DAY, nowMs - 10 * DAY);
+  for (let i = 0; i < 205; i++) {
+    await persistence.run(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,recipient_name,recipient_phone,created_at,updated_at)
+      VALUES(?,'parcel',0,'ramallah','nablus','A','B',?,'Box','small',0,20,3,'completed','Repeat One','0599720200',?,?)`,
+      repeater.user.id, repeater.user.phone, nowMs - 205_000 + i * 1_000, nowMs - 205_000 + i * 1_000);
+  }
+  const pagedPhones = phones(await recipients(repeater));
+  assert.deepEqual(pagedPhones, ['0599720200', '0599720201'], 'backward paging looks past >200 duplicate rows to find distinct recipients');
 
   console.log(`Recent recipients: ${target ? 'PostgreSQL' : 'SQLite'} own-orders, 30-day window, removal, isolation and deletion passed`);
 } finally {

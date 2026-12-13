@@ -4011,7 +4011,7 @@ registerOrderRecipientRoutes(route, {
   serializeResend: work => persistence.inTransaction ? work() : persistence.transaction(work, { commandId: randomUUID() }),
 });
 // SHIP-02: the sender's own recent parcel recipients, with a durable "remove". The contact window (partyPhones) is unchanged.
-registerRecentRecipientRoutes(route, { need, needActive, limit, identityKey, fail, normalizePhone, all, run });
+registerRecentRecipientRoutes(route, { db: persistence, need, needActive, limit, identityKey, fail, normalizePhone, all, one, run });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
 const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]> => {

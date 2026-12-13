@@ -253,20 +253,44 @@ function BookForm() {
   }, [isCustomer]);
   // SHIP-02: the sender's own parcel recipients of the last 30 days, under the recipient fields; removal hides one for good.
   const parcelForm = service === 'parcel';
-  const [pastRecipients, setPastRecipients] = useState<RecentRecipient[]>([]);
+  const recipientUserId = me?.user.id;
+  const [pastRecipientsState, setPastRecipientsState] = useState<{ userId: number | undefined; items: RecentRecipient[] }>({ userId: recipientUserId, items: [] });
+  const pastRecipients = pastRecipientsState.userId === recipientUserId ? pastRecipientsState.items : [];
+  const recipientsSeqRef = useRef(0);
+  const removedRecipientsRef = useRef<Set<string>>(new Set());
   const loadRecipients = useCallback(() => api<{ recipients: RecentRecipient[] }>('/me/recipients').then(r => r.recipients), []);
+  useEffect(() => {
+    removedRecipientsRef.current.clear();
+    recipientsSeqRef.current++;
+  }, [recipientUserId]);
   useEffect(() => {
     if (!isCustomer || !parcelForm) return;
     let mounted = true;
-    void loadRecipients().then(list => { if (mounted) setPastRecipients(list); }).catch(() => undefined);
+    const ownerId = recipientUserId;
+    const seq = ++recipientsSeqRef.current;
+    void loadRecipients().then(list => {
+      if (mounted && seq === recipientsSeqRef.current)
+        setPastRecipientsState({ userId: ownerId, items: list.filter(item => !removedRecipientsRef.current.has(item.phone)) });
+    }).catch(() => undefined);
     return () => { mounted = false; };
-  }, [isCustomer, parcelForm, loadRecipients]);
+  }, [isCustomer, parcelForm, recipientUserId, loadRecipients]);
   const pickRecipient = (item: RecentRecipient) => { haptic.tap(); setRecipientName(item.name); edit('recipientPhone', setRecipientPhone)(item.phone); };
   const removeRecipient = (phone: string) => {
-    setPastRecipients(list => list.filter(item => item.phone !== phone));
+    const ownerId = recipientUserId;
+    removedRecipientsRef.current.add(phone);
+    recipientsSeqRef.current++;
+    setPastRecipientsState(prev => ({
+      userId: ownerId,
+      items: (prev.userId === ownerId ? prev.items : []).filter(item => item.phone !== phone),
+    }));
     api<{ ok: true }>('/me/recipients/remove', { phone }).catch(e => {
+      removedRecipientsRef.current.delete(phone);
+      const seq = ++recipientsSeqRef.current;
       setError(err(e));
-      void loadRecipients().then(setPastRecipients).catch(() => undefined);
+      void loadRecipients().then(list => {
+        if (seq === recipientsSeqRef.current)
+          setPastRecipientsState({ userId: ownerId, items: list.filter(item => !removedRecipientsRef.current.has(item.phone)) });
+      }).catch(() => undefined);
     });
   };
   useEffect(() => { if (isCustomer) api<Referral>('/me/referral').then(r => setCredits(r.credits)).catch(() => undefined); }, [isCustomer]);
@@ -1228,7 +1252,7 @@ function PastRecipients({ items, onPick, onRemove }: { items: RecentRecipient[];
           <Txt variant={item.name ? 'caption' : 'label'} style={{ textAlign: align }}>{ltr(item.phone)}</Txt>
         </View>
       </Press>
-      <IconButton icon="close" tone="muted" label={`${c.removeRecipient}: ${item.name || item.phone}`} onPress={() => onRemove(item.phone)} />
+      <IconButton icon="close" tone="muted" label={`${c.removeRecipient}: ${item.name ? `${item.name}, ${item.phone}` : item.phone}`} onPress={() => onRemove(item.phone)} />
     </View>)}
   </View>;
 }
