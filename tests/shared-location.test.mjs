@@ -155,6 +155,8 @@ assert.deepEqual(parseIncomingShareText('Location: https://maps.google.com/?q=32
 assert.deepEqual(parseIncomingShareText('Hello from Ramallah, see you at 5'), { error: 'bad_link' });
 assert.deepEqual(parseIncomingShareText('Two links https://maps.app.goo.gl/AbC1234 and https://maps.app.goo.gl/XyZ9876'), { error: 'bad_link' });
 assert.deepEqual(parseIncomingShareText('https://www.google.com/maps/@31.9038,35.2034,17z https://www.google.com/maps/@32.3116,35.0279,17z'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('www.google.com/maps/@31.9038,35.2034,17z www.google.com/maps/@32.3116,35.0279,17z'), { error: 'bad_link' });
+assert.deepEqual(parseIncomingShareText('https://maps.app.goo.gl/AbC1234 maps.app.goo.gl/XyZ9876'), { error: 'bad_link' });
 assert.deepEqual(parseIncomingShareText('Outside area\nhttps://maps.google.com/?q=32.7940,34.9896'), { error: 'outside_area' });
 // Verify +native-intent.ts restricts getSharedPayloads to Android only (iOS throws without an app group in SDK 57).
 const { readFileSync } = await import('node:fs');

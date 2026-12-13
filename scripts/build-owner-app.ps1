@@ -11,11 +11,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# Refuse incompatible environments BEFORE any filesystem operations (never bypass app.config.js guards).
-foreach ($forbidden in @('EAS_BUILD', 'WIND_LOCAL_TEST', 'WIND_TEST_ROLE', 'WIND_TEST_SANDBOX')) {
-  $val = [Environment]::GetEnvironmentVariable($forbidden)
-  if (-not [string]::IsNullOrWhiteSpace($val) -and $val -ne '0') {
-    throw "Refusing to build Wind Control: incompatible environment variable $forbidden is set."
+# Refuse incompatible environments BEFORE any filesystem operations (matches app.config.js truthiness rules).
+foreach ($truthyVar in @('EAS_BUILD', 'WIND_TEST_ROLE')) {
+  if (-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($truthyVar))) {
+    throw "Refusing to build Wind Control: incompatible environment variable $truthyVar is set."
+  }
+}
+foreach ($flagVar in @('WIND_LOCAL_TEST', 'WIND_TEST_SANDBOX')) {
+  if ([Environment]::GetEnvironmentVariable($flagVar) -eq '1') {
+    throw "Refusing to build Wind Control: incompatible environment variable $flagVar=1 is set."
   }
 }
 
@@ -113,7 +117,17 @@ try {
     else { Set-Item "Env:$k" $prevEnv[$k] }
   }
   if ((Test-Path $markerFile) -and ((Get-Content $markerFile -Raw).Trim() -eq $buildId)) {
-    if (Test-Path (Join-Path $buildRoot 'node_modules')) { cmd /c rmdir "$buildRoot\node_modules" | Out-Null }
-    Remove-Item -Recurse -Force $buildRoot -ErrorAction SilentlyContinue
+    $nmJunction = Join-Path $buildRoot 'node_modules'
+    $junctionSafe = $true
+    if (Test-Path $nmJunction) {
+      cmd /c rmdir "$nmJunction" | Out-Null
+      if ($LASTEXITCODE -ne 0 -or (Test-Path $nmJunction)) {
+        $junctionSafe = $false
+        Write-Warning "Skipping cleanup of $buildRoot because node_modules junction could not be safely detached."
+      }
+    }
+    if ($junctionSafe) {
+      Remove-Item -Recurse -Force $buildRoot -ErrorAction SilentlyContinue
+    }
   }
 }

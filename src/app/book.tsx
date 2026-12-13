@@ -152,11 +152,15 @@ function BookForm() {
   useEffect(() => { if (locationError && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(locationError)); }, [locationError]);
   const locationRequest = useRef<AbortController | null>(null);
   const shareRequest = useRef<AbortController | null>(null);
-  const shareNoticeActive = useRef(false);
+  const shareNoticeText = useRef<string | null>(null);
   const cancelIncomingShare = useCallback(() => {
     shareRequest.current?.abort();
     shareRequest.current = null;
-    if (shareNoticeActive.current) { shareNoticeActive.current = false; setError(''); }
+    const notice = shareNoticeText.current;
+    if (notice !== null) {
+      shareNoticeText.current = null;
+      setError(cur => (cur === notice ? '' : cur));
+    }
   }, []);
   useEffect(() => () => { locationRequest.current?.abort(); shareRequest.current?.abort(); }, []);
   const [pending, setPending] = useState<PendingBooking | null>(null);
@@ -426,8 +430,9 @@ function BookForm() {
   const openSharedPin = useEffectEvent((point: Point) => openPin('dropoff', point));
   const showSharedError = useEffectEvent((code: SharedLocationError) => {
     setStep('search');
-    shareNoticeActive.current = true;
-    setError(c[sharedMessage[code]]);
+    const message = c[sharedMessage[code]];
+    shareNoticeText.current = message;
+    setError(message);
   });
   const handledShare = useRef<string | null>(null);
   useEffect(() => {
