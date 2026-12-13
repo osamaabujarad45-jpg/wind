@@ -1,9 +1,9 @@
 // Wind 4 cash pricing views for parcel booking: B-ParcelPrice, B-PinNeeded, B-Unavailable.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
-import { IN_CITY_DELIVERY_FARE, isolate, offerRange, type CashPayer, type Point } from './model';
+import { IN_CITY_DELIVERY_FARE, isolate, offerRange, PARCEL_PIECE_MAX, PARCEL_PIECE_MIN, type CashPayer, type Point } from './model';
 import { themedStyles } from './theme-context';
-import { Badge, Button, Card, Choices, fill, Row, Txt, useCopy } from './ui';
+import { Badge, Button, Card, Choices, fill, Row, Stepper, Txt, useCopy } from './ui';
 import { OptionRow, SafetyRow } from './wind-kit';
 import type { Copy } from './copy';
 
@@ -24,11 +24,11 @@ export function routeSupportDraft(c: Copy, fromLabel: string, toLabel: string) {
 
 /** B-ParcelPrice: area tier summary, effective-tariff size rows, who-pays chips, and truthful area-price assurance. */
 export function ParcelPriceSection({ local, option, parcelPrice, parcelLarge, smallPrice, largePrice, payAmount, plus, offersAllowed,
-  cashPayer, recipientName, disabled, onSelectOption, onSelectPayer }: {
+  cashPayer, recipientName, pieceCount, disabled, onSelectOption, onSelectPayer, onPieceCount }: {
   local: boolean; option: string; parcelPrice: number; parcelLarge: number;
   smallPrice: number; largePrice: number; payAmount: number; plus?: boolean; offersAllowed?: boolean;
-  cashPayer: CashPayer; recipientName: string;
-  disabled?: boolean; onSelectOption: (next: 'small' | 'large') => void; onSelectPayer: (next: CashPayer) => void;
+  cashPayer: CashPayer; recipientName: string; pieceCount: number;
+  disabled?: boolean; onSelectOption: (next: 'small' | 'large') => void; onSelectPayer: (next: CashPayer) => void; onPieceCount: (next: number) => void;
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
@@ -51,6 +51,10 @@ export function ParcelPriceSection({ local, option, parcelPrice, parcelLarge, sm
       <OptionRow service="parcel" title={c.large} subtitle={fill(c.parcelSizeLargeDesc, { extra: money(parcelLarge) })}
         price={money(largePrice)} selected={large} disabled={disabled} onPress={() => onSelectOption('large')} />
     </View>
+    <Row gap={12} style={styles.pieces}>
+      <Txt variant="label" style={{ flex: 1 }}>{c.parcelPieces}</Txt>
+      <Stepper value={pieceCount} min={PARCEL_PIECE_MIN} max={PARCEL_PIECE_MAX} onChange={onPieceCount} label={c.parcelPieces} disabled={disabled} />
+    </Row>
     {plus && <Txt variant="caption">{c.plusApplied}</Txt>}
     <View style={styles.payer}>
       <Txt variant="label">{fill(c.parcelWhoPays, { p: money(payAmount) })}</Txt>
@@ -147,6 +151,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tierRow: { flexWrap: 'wrap', justifyContent: 'space-between', paddingTop: 6, borderTopWidth: 1, borderTopColor: palette.hair },
   options: { gap: 8 },
   payer: { gap: 6, paddingTop: 4 },
+  pieces: { alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 },
   card: { gap: 8 },
   chipsRow: { flexWrap: 'wrap' },
   areaChip: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, justifyContent: 'center' },

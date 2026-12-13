@@ -15,6 +15,20 @@ export const parcelPriorities: ParcelPriority[] = ['standard', 'same_day'];
 /** Parcels only: an omitted or known value. Rides and loads carry no priority at all. */
 export const validParcelPriority = (service: unknown, priority: unknown) =>
   priority === undefined || service === 'parcel' && parcelPriorities.includes(priority as ParcelPriority);
+
+export const PARCEL_PIECE_MIN = 1;
+export const PARCEL_PIECE_MAX = 9;
+export const validParcelPieceCount = (service: unknown, count: unknown) =>
+  count === undefined || service === 'parcel' && typeof count === 'number' && Number.isInteger(count) && count >= PARCEL_PIECE_MIN && count <= PARCEL_PIECE_MAX;
+export function clampParcelPieceCount(value: number): number {
+  if (!Number.isFinite(value)) return PARCEL_PIECE_MIN;
+  return Math.min(PARCEL_PIECE_MAX, Math.max(PARCEL_PIECE_MIN, Math.trunc(value)));
+}
+/** A compact parcel count for the sender, captain and order details. One piece is the default and stays implicit. */
+export function parcelPieceCountText(template: string, count?: number | null): string | null {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= PARCEL_PIECE_MIN) return null;
+  return template.replace('{n}', ltr(String(Math.trunc(count))));
+}
 const jerusalemHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' });
 /** Same-day booking closes at 12:00 Jerusalem time. Intl follows daylight saving; a fixed offset would be wrong half the year. */
 export const sameDayBookingOpen = (at: number) => Number.isFinite(at) && Math.abs(at) <= 8.64e15 && Number(jerusalemHour.format(at)) < 12;

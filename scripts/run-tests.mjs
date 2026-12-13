@@ -130,6 +130,7 @@ const suites = [
   "booking-retry-receipt.test.mjs",
   "parcel-priority.test.mjs",
   "parcel-piece-count.test.mjs",
+  "parcel-piece-count-ui.test.mjs",
   "booking-recovery-actions.test.mjs",
   "booking-schedule-restore.test.mjs",
   "booking-freight-fields.test.mjs",
