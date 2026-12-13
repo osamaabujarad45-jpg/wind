@@ -41,6 +41,7 @@ export function ServiceTabs({ value, onChange, items, label: groupLabel }: { val
   const styles = useStyles();
   const { row } = useCopy();
   const [focused, setFocused] = useState<Line | null>(null);
+  const reduced = useReducedMotion();
   // Large text: tabs take the width their words need and wrap, instead of squeezing three labels into thirds.
   const large = useWindowDimensions().fontScale > wrapAbove;
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tabs, { flexDirection: row }, large && { flexWrap: 'wrap' }]}>
@@ -48,7 +49,8 @@ export function ServiceTabs({ value, onChange, items, label: groupLabel }: { val
       const on = line === value;
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
         onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
-        style={[webNoOutline, styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }, focused === line && focusRing(colors.focus)]}>
+        style={({ pressed }) => [webNoOutline, styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }, focused === line && focusRing(colors.focus),
+          !reduced && pressed && { transform: [{ scale: 0.985 }] }]}>
         <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
         <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
         {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
@@ -87,7 +89,8 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const attention = waitsOnYou || journeyState[status] === 'attention';
-  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, { flexDirection: row }]}>
+  const accent = attention ? stateLook.attention.mark : stateLook[journeyState[status]].mark;
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} tilt style={[styles.strip, shadow, { flexDirection: row, borderColor: accent }]}>
     {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={2} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
@@ -101,7 +104,7 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
 export function OptionRow({ service, icon, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
   service?: Service; icon?: IconName; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
 }) {
-  const { palette, lines } = useTheme();
+  const { palette, lines, shadow } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
   const large = useWindowDimensions().fontScale > wrapAbove;
@@ -110,8 +113,8 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
   const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
-    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row, borderColor: selected ? palette.forest : palette.field, borderWidth: edge,
-      paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
+    style={[styles.option, selected && shadow, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row, backgroundColor: selected ? palette.card : palette.muted,
+      borderColor: selected ? palette.forest : palette.field, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
     {(line || icon) && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
       <Ionicons name={icon ?? lineIcon[line as Line]} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
     <View style={{ flex: 1, minWidth: 0 }}>
@@ -153,7 +156,9 @@ export function JourneyRail({ step, label }: { step: 0 | 1 | 2 | 3 | 4; label: s
   const { palette } = useTheme();
   const { row } = useCopy();
   return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={{ flexDirection: row, gap: 4 }}>
-    {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= step ? palette.forest : palette.muted }} />)}
+    {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: i <= step ? palette.forest : palette.muted, overflow: 'hidden' }}>
+      {i === step && <Pulse color={palette.lime} size={6} />}
+    </View>)}
   </View>;
 }
 
@@ -170,7 +175,7 @@ export function Countdown({ label, left, total, outcome, tone = 'attention' }: {
     </View>
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={{ height: 6, borderRadius: 3, backgroundColor: palette.muted, marginTop: space[2], overflow: 'hidden' }}>
-      <View style={{ width: `${Math.round(Math.max(0, Math.min(1, total)) * 100)}%` as `${number}%`, height: 6, borderRadius: 3, backgroundColor: color }} />
+      <Animated.View style={{ width: `${Math.round(Math.max(0, Math.min(1, total)) * 100)}%` as `${number}%`, height: 6, borderRadius: 3, backgroundColor: color, opacity: 0.96 }} />
     </View>
     {!!outcome && <Txt variant="caption" style={{ marginTop: space[2] }}>{outcome}</Txt>}
   </View>;
@@ -326,7 +331,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tabLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
   search: { minHeight: 52, borderRadius: radius.pill, backgroundColor: palette.muted, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] }, // room for Arabic descenders and hamzas
-  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
+  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, borderWidth: 1, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   person: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },

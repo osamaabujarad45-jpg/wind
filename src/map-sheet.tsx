@@ -1,6 +1,6 @@
 // The sheet over a full-screen map: a summary and its action stay on screen, drag up (or tap the grip) for everything else.
 // Height comes from what the summary needs, so large text and a pending-booking card grow it instead of clipping it.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from 'expo-router';
@@ -18,6 +18,15 @@ export const SIDE_SHEET = sheet.side;
 export function useSideSheet() {
   const { width, height } = useWindowDimensions();
   return width > height && height < 520;
+}
+
+// Keep the same interpolation attached through drags, reversals and both spring directions.
+function SheetDim({ y, travel }: { y: Animated.Value; travel: number }) {
+  const opacity = useMemo(() => y.interpolate({
+    inputRange: [0, travel], outputRange: [1, 0], extrapolate: 'clamp',
+  }), [y, travel]);
+  return <Animated.View pointerEvents="none" accessible={false} aria-hidden
+    style={[StyleSheet.absoluteFill, { backgroundColor: sheetDepth.dim, zIndex: layers.mapOverlay, opacity }]} />;
 }
 
 export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = sheet.full, onRefresh, scrollHeader = false, expandable = true }: {
@@ -57,7 +66,9 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const expanded = !expandable ? peek : Math.min((room || screen) - insets.top, side ? screen : Math.max(peek, Math.round(screen * expandedRatio)));
   const travel = Math.max(0, expanded - peek);
   const keyboardUp = room > 0 && room < screen - 150; // only footers read this, and no sheet with a footer sits inside tabs
-  const [y] = useState(() => new Animated.Value(0)); // 0 is fully open
+  const [y] = useState(() => new Animated.Value(open ? 0 : travel)); // 0 is fully open
+  const canDim = expandable && !side;
+  const animateDim = canDim && !still && travel > 0;
   const latest = useRef({ travel, open, onOpenChange, still });
   useEffect(() => { latest.current = { travel, open, onOpenChange, still }; });
   const at = useRef(0);
@@ -74,7 +85,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   // The body stays mounted for the slide. On web, inert keeps its hidden controls out of the tab order.
   const webBody = nativeDriver ? undefined : { inert: !open };
   const measured = headerHeight > 0;
-  useEffect(() => { if (measured) settleRef.current(open, false); }, [measured, travel]); // eslint-disable-line react-hooks/exhaustive-deps -- a remeasure repositions; it never animates
+  useEffect(() => { if (measured) settleRef.current(open, false); }, [measured, travel, still]); // eslint-disable-line react-hooks/exhaustive-deps -- remeasure or motion preference changes snap to the current detent
   useEffect(() => { if (measured) settleRef.current(open); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of state animates
   // COMPONENTS.md §4: Back (Android) collapses an open sheet first, only while this route is focused.
   useEffect(() => {
@@ -119,8 +130,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     {/* Open, the map behind dims a little and a tap on it collapses the sheet (COMPONENTS §4). The grip already names that
         action for screen readers, so the dim stays out of the accessibility tree. A side sheet leaves the map undimmed.
         layers.mapOverlay (1) sits behind screen top bars (layers.topBar, 4) and the sheet container (layers.sheet, 5), so visible top controls stay tappable. */}
-    {open && expandable && !side && <Pressable testID="map-sheet-dim" onPress={() => onOpenChange(false)} focusable={false} accessible={false}
-      importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden style={[StyleSheet.absoluteFill, styles.dim, { zIndex: layers.mapOverlay }]} />}
+    {animateDim && <SheetDim y={y} travel={travel} />}
+    {open && canDim && <Pressable testID="map-sheet-dim" onPress={() => onOpenChange(false)} focusable={false} accessible={false}
+      importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden
+      style={[StyleSheet.absoluteFill, !animateDim && styles.dim, { zIndex: layers.mapOverlay }]} />}
     <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior="padding">
     <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end' }} onLayout={e => setRoom(Math.floor(e.nativeEvent.layout.height))}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>

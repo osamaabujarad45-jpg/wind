@@ -355,14 +355,15 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   const [pressed, setPressed] = useState(false);
   const [ring, setRing] = useState(false);
   const { colors } = useTheme();
-  const still = useReducedMotion(); // reduced motion: the scale press only, no lean in depth
-  const lean = tilt && !still;
+  const still = useReducedMotion();
+  const resting = tilt ? motion.tiltable : motion.pressable;
+  const feedback = still ? motion.stillPressed : tilt ? motion.tilted : motion.pressed;
   const lang = Platform.OS === 'web' && accessibilityLanguage ? { lang: accessibilityLanguage } : {}; // react-native-web forwards `lang`
   return <Pressable style={[Platform.OS === 'web' && ({ outlineStyle: 'none' } as unknown as ViewStyle), containerStyle]} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={aloud(accessibilityLabel)} accessibilityState={accessibilityState} hitSlop={hitSlop}
     accessibilityHint={aloud(accessibilityHint)} accessibilityLanguage={accessibilityLanguage} {...lang}
     aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => { setPressed(true); if (!keyboardFocus) setRing(false); }} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
     onFocus={() => setRing(Platform.OS === 'web' && keyboardFocus)} onBlur={() => setRing(false)}>
-    <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), ring && focusRing(focusColor ?? colors.focus), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
+    <Animated.View style={[!still && resting, style, pressed && !disabled && feedback, ring && focusRing(focusColor ?? colors.focus), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
   </Pressable>;
 }
 
@@ -439,6 +440,7 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
   const styles = useStyles();
   const { row } = useCopy();
   const choiceMotion = useChoiceMotion();
+  const still = useReducedMotion();
   const [focusedKey, setFocusedKey] = useState<K | null>(null);
   const wraps = items.length > 3; // five vehicles in one row split words: "Motorc/ycle"
   const underline = tabs === 'underline';
@@ -450,7 +452,8 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
         onPress={() => onChange(item.key)} onFocus={() => setFocusedKey(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocusedKey(cur => cur === item.key ? null : cur)}
         onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
         style={[webNoOutline, wraps ? { flexGrow: 1, flexBasis: '30%' } : { flex: 1 }]}>
-        <Animated.View style={[underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
+        <Animated.View style={[!still && !underline && choiceMotion.transition,
+          underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
           : [choiceMotion.choice, on && choiceMotion.choiceOn], focusedKey === item.key && focusRing(colors.focus)]}>
           <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{ownText(tailRoom(item.label, inkFit))}</Text>
@@ -841,14 +844,17 @@ export const tabIcon =(name: IconName) => function TabIcon({ color, size: s, foc
 const motion = css.create({
   pressable: { transform: [{ scale: 1 }], transitionProperty: 'transform', transitionDuration: `${themeMotion.press.ms}ms`, transitionTimingFunction: EASE_OUT },
   pressed: { transform: [{ scale: themeMotion.press.scale }] },
-  // Same transform list in both states, so the transition interpolates each part. Press uses these only without reduced motion.
+  stillPressed: { opacity: 0.8 },
+  // Match the regular press on contact. Give only the return from depth the longer tilt duration.
   tiltable: { transform: [{ perspective: 600 }, { rotateX: '0deg' }, { scale: 1 }], transitionProperty: 'transform', transitionDuration: `${themeMotion.tilt.ms}ms`, transitionTimingFunction: EASE_OUT },
-  tilted: { transform: [{ perspective: 600 }, { rotateX: `${themeMotion.tilt.deg}deg` }, { scale: 0.96 }] },
+  tilted: { transform: [{ perspective: 600 }, { rotateX: `${themeMotion.tilt.deg}deg` }, { scale: themeMotion.press.scale }], transitionDuration: `${themeMotion.press.ms}ms` },
 });
 const useChoiceMotion = themedStyles(palette => css.create({
   choice: {
     minHeight: sizes.control, borderRadius: radius.md, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2], paddingVertical: space[2],
     borderWidth: 1.5, borderColor: palette.field,
+  },
+  transition: {
     transitionProperty: ['backgroundColor', 'borderColor'], transitionDuration: `${themeMotion.choice}ms`, transitionTimingFunction: EASE_OUT,
   },
   choiceOn: { backgroundColor: palette.forest, borderColor: palette.forest }, // selected is filled: a white tile with a hairline read as unselected

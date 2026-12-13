@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-VN8e98v63pwkWXzHNgcec1v7/6vV3OPUT3DfLLXXH8E='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-gEwgwCHx6uZnnl8dcpo8mRKIRMogorGkWBZsDZXKE40='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -24,14 +24,15 @@
   #map canvas:active { cursor: grabbing; }
   /* The pin's point sits at the centre of the map's padding (--pin-*, set with the padding itself), so it moves only when the map does. */
   #pin { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 44px; height: 44px;
-    margin: -42px 0 0 -22px; pointer-events: none; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
+    margin: -42px 0 0 -22px; pointer-events: none; transform-origin: 50% 42px; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
   #pin[hidden], #pin-base[hidden] { display: none; }
   #pin svg { width: 100%; height: 100%; }
-  #pin.lift { transform: translateY(-12px); }
+  #pin.lift { transform: translateY(-14px) scale(1.04); }
   #pin-base { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 10px; height: 4px; margin: -2px 0 0 -5px;
-    border-radius: 50%; background: rgba(0,0,0,.35); pointer-events: none; transition: top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
+    border-radius: 50%; background: rgba(0,0,0,.35); pointer-events: none; transition: transform .16s ease-out, opacity .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
+  #pin-base:has(+ #pin.lift) { transform: scale(.7); opacity: .55; box-shadow: 0 0 3px rgba(0,0,0,.4); }
   html.pin-snap #pin { transition: transform .16s ease-out; }
-  html.pin-snap #pin-base { transition: none; }
+  html.pin-snap #pin-base { transition-property: transform, opacity; }
   #recenter { position: absolute; bottom: calc(var(--inset-bottom) + 34px); right: calc(var(--inset-right) + 10px); width: 48px; height: 48px; border-radius: 24px; border: 0; background: #fff;
     box-shadow: 0 2px 8px rgba(0,0,0,.18); display: none; align-items: center; justify-content: center; padding: 0; }
   .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: var(--inset-bottom); }
@@ -56,8 +57,17 @@
     background: #fff; color: #1A1612; font: 600 13px/1.7 "Readex Pro", system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
   #tilt[hidden] { display: none; }
   .night #tilt { background: #1C1814; color: #F3ECE1; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  #tilt[aria-pressed="true"] { background: #1A1612; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  .night #tilt[aria-pressed="true"] { background: #FF9466; color: #1A1612; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
+  #recenter:active, #tilt:active, .stop:active .stop-label { box-shadow: 0 1px 3px rgba(0,0,0,.24); }
+  @media (prefers-reduced-motion: no-preference) {
+    html:not(.still) :is(#recenter, #tilt, .stop-label) { transition: transform .12s cubic-bezier(.23,1,.32,1); }
+    html:not(.still) #recenter:active, html:not(.still) #tilt:active { transform: scale(.97); }
+    html:not(.still) .stop:active .stop-label { transform: translateX(-50%) scale(.97); }
+  }
   #recenter:focus-visible, #tilt:focus-visible { outline: 2px solid #2A5FBF; outline-offset: 2px; }
   .night #recenter:focus-visible, .night #tilt:focus-visible { outline-color: #93B6F2; }
+  html.still #pin, html.still #pin-base { transition: none; }
   @media (prefers-reduced-motion: reduce) { html.pin-snap #pin, #pin, #pin-base { transition: none; } }
 </style>
 </head>
@@ -83,14 +93,15 @@ const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback])
 const NIGHT = config.theme === 'night';
 // Both palettes stay loaded: the app switches Day and Night on a live map (window.wind({ theme })) without reloading it.
 const THEMES = {
-  night: { land: '#15120E', block: '#1D1914', blockLine: '#0E0C09', resid: '#191510', park: '#182013', water: '#0F1A22', road: '#2C2620', major: '#3D342A', casing: '#0E0C09', label: '#A99D8C', route: '#FF9466', routeCasing: '#12100D', approach: '#93B6F2', ring: '#F3ECE1', control: '#FF9466', building: '#231E18', buildingOpacity: 0.68 },
-  day: { land: '#F1EADD', block: '#E7DECF', blockLine: '#D9CFBE', resid: '#EDE5D7', park: '#DFE6CF', water: '#C9DBE6', road: '#FFFFFF', major: '#FCEFD3', casing: '#D9CFBE', label: '#5E554B', route: C.forest, routeCasing: '#FFFFFF', approach: C.blue, ring: C.forest, control: C.blue, building: '#E7DECF', buildingOpacity: 0.72 },
+  night: { land: '#15120E', block: '#1D1914', blockLine: '#0E0C09', resid: '#191510', park: '#182013', water: '#0F1A22', road: '#2C2620', major: '#3D342A', casing: '#0E0C09', label: '#A99D8C', route: '#FF9466', routeCasing: '#12100D', approach: '#93B6F2', ring: '#F3ECE1', control: '#FF9466', building: '#231E18', buildingLow: '#15120E', buildingHigh: '#332A22', buildingOpacity: 0.68 },
+  day: { land: '#F1EADD', block: '#E7DECF', blockLine: '#D9CFBE', resid: '#EDE5D7', park: '#DFE6CF', water: '#C9DBE6', road: '#FFFFFF', major: '#FCEFD3', casing: '#D9CFBE', label: '#5E554B', route: C.forest, routeCasing: '#FFFFFF', approach: C.blue, ring: C.forest, control: C.blue, building: '#E7DECF', buildingLow: '#F5EFE5', buildingHigh: '#D7B58A', buildingOpacity: 0.72 },
 };
 let night = NIGHT;
 const M = { ...THEMES[night ? 'night' : 'day'] };
 const paintGround = () => { for (const el of [document.documentElement, document.body, document.getElementById?.('map')]) if (el?.style) el.style.background = M.land; }; // no light flash before Night tiles draw
 paintGround();
 if (night) document.documentElement.classList?.add('night');
+if (config.still) document.documentElement.classList.add('still');
 // The live camera: the car is centred at street level (Uber keeps it in the middle, not zoomed in and out).
 const FOLLOW_ZOOM = 15;
 const validPoint = p => !!p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180;
@@ -460,22 +471,26 @@ function setTheme(next) {
   if (!free()) drawStops();
 }
 // 3D buildings (OpenFreeMap's extrusion layer): only while the 3D control is on, never in pin mode, with reduced motion,
-// or after the GPU context is lost. Day limestone and Night pine fade in from zoom 15 to 16.
+// or after the GPU context is lost. Day limestone and Night charcoal fade in from zoom 15 to 16.
 let threeD = false;
 const extrude = () => threeD && !!state.tilt && state.mode !== 'pin' && !still() && !webglLost && !failed;
 const LIGHTS = {
-  day: { anchor: 'map', color: '#FFE4BD', intensity: 0.42, position: [1.5, 210, 55] },
-  night: { anchor: 'map', color: '#A9C4D8', intensity: 0.3, position: [1.5, 220, 45] },
+  day: { anchor: 'map', color: '#FFE4BD', intensity: 0.38, position: [1.5, 210, 55] },
+  night: { anchor: 'map', color: '#A9C4D8', intensity: 0.26, position: [1.5, 220, 45] },
   flat: { anchor: 'viewport', color: '#FFFFFF', intensity: 0.25, position: [1.5, 180, 30] },
 };
 function applyThreeD(animate = true) {
   const on = extrude();
+  // One paint expression for all existing extrusion layers. Missing heights use the low-rise shade.
+  const color = on && M.buildingLow && M.buildingHigh
+    ? ['interpolate', ['linear'], ['to-number', ['get', 'render_height'], 0], 0, M.buildingLow, 12, M.building, 48, M.buildingHigh]
+    : M.building;
   if (!webglLost) try { map.setLight?.(on ? LIGHTS[night ? 'night' : 'day'] : LIGHTS.flat); } catch { /* styles without light support stay flat */ }
   for (const buildingLayer of buildingLayers) if (map.getLayer(buildingLayer)) {
     map.setLayoutProperty(buildingLayer, 'visibility', on ? 'visible' : 'none');
     if (on) {
       map.setLayerZoomRange(buildingLayer, 15, 24);
-      map.setPaintProperty(buildingLayer, 'fill-extrusion-color', M.building);
+      map.setPaintProperty(buildingLayer, 'fill-extrusion-color', color);
       map.setPaintProperty(buildingLayer, 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 15, 0, 16, M.buildingOpacity]);
       map.setPaintProperty(buildingLayer, 'fill-extrusion-vertical-gradient', true);
     }

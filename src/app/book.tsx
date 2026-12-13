@@ -912,6 +912,10 @@ function BookForm() {
   const side = useSideSheet();
   const pinScale = Math.min(fontScale, maxScale);
   const pinFloat = Math.round(PIN_FLOAT + PIN_FLOAT_GROWTH * (pinScale - 1)) + safe.bottom;
+  // The parcel price chips float above the action dock. The primary and optional "Ask Wind" action
+  // both occupy a full control row, so the overlay clears the real stack at every text scale.
+  const parcelPinActions = service === 'parcel' && mapReady && !locating && !pinMoving;
+  const parcelPinBottom = pinFloat + space[3] + sizes.control + (parcelPinActions ? sizes.control + space[2] : 0);
   function reveal(section: FormSection) {
     setSheetOpen(true);
     if (section === 'schedule') setScheduleOpen(true);
@@ -1055,7 +1059,7 @@ function BookForm() {
         <PinDragCoach moving={pinMoving} />
       </View>}
       {service === 'parcel' && mapReady && !mapFailed && !pinMoving && <ParcelPinOverlay
-        townName={city(pinOtherCity)[language]} insideTown={pinInSameTown} parcelPrice={settings.parcelPrice} />}
+        townName={city(pinOtherCity)[language]} insideTown={pinInSameTown} parcelPrice={settings.parcelPrice} bottomOffset={parcelPinBottom} />}
       <SafeAreaView edges={['bottom']} pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
         style={[styles.pinAction, pinMoving && styles.pinHidden]}>
         <View pointerEvents="box-none" style={styles.pinActionInner}>
