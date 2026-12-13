@@ -100,15 +100,27 @@ try {
     process.env.WIND_CONTROL_DEVICE_TOKEN_HASH = deviceHash;
     try {
       assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': 'wrong-token-value-with-enough-length-for-check' })).status, 403);
+      assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': [deviceSecret, deviceSecret] })).status, 403);
+      assert.equal(adminRequestAllowed(admin.user.id, 'admin', {
+        socket: { remoteAddress: '198.51.100.10' },
+        headers: { host: '20.217.202.98.sslip.io', 'x-wind-control-device': `${deviceSecret}, ${deviceSecret}` },
+        headersDistinct: { 'x-wind-control-device': [deviceSecret, deviceSecret] },
+      }, 'active'), false, 'duplicate X-Wind-Control-Device headers must be rejected');
       assert.equal((await controlLogin('0599810008', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
       assert.equal((await controlCash(demotedAdmin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
       assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 200);
       assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 200);
-      db.prepare("UPDATE users SET status='pending' WHERE id=?").run(admin.user.id);
-      try {
-        assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
-        assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
-      } finally { db.prepare("UPDATE users SET status='active' WHERE id=?").run(admin.user.id); }
+      for (const badStatus of ['pending', 'blocked']) {
+        db.prepare('UPDATE users SET status=? WHERE id=?').run(badStatus, admin.user.id);
+        try {
+          assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+          assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
+        } finally { db.prepare("UPDATE users SET status='active' WHERE id=?").run(admin.user.id); }
+      }
+      // Public ps.wind.app and web builds must never embed or load an owner-device token.
+      const apiSource = readFileSync(new URL('src/api.ts', root), 'utf8');
+      assert.match(apiSource, /Platform\.OS === 'android' && Constants\.expoConfig\?\.android\?\.package === OWNER_CONTROL_PACKAGE/);
+      assert.doesNotMatch(apiSource, /expoConfig\?\.extra/);
     } finally { delete process.env.WIND_CONTROL_DEVICE_TOKEN_HASH; }
     const request = { socket: { remoteAddress: '127.0.0.1' }, headers: { host: privateHeaders.Host, 'x-wind-control': 'owner-pc' } };
     assert.equal(adminRequestAllowed(admin.user.id, 'admin', { ...request, socket: { remoteAddress: '192.0.2.3' } }, 'active'), false);

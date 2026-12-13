@@ -42,9 +42,10 @@ export function subscribeClientUpdate(listener: () => void) { updateListeners.ad
 let token: string | null = null;
 let ownerDeviceToken: string | null = null;
 let modeRevision: number | undefined;
+const OWNER_DEVICE_TOKEN_FORMAT = /^[A-Za-z0-9_-]{32,256}$/;
 /** Private owner-device credential for the local-only ps.wind.app.control build; never logged or serialized. */
 export function configureOwnerDeviceToken(next: string | null) {
-  ownerDeviceToken = typeof next === 'string' && next.length >= 32 && next.length <= 256 ? next : null;
+  ownerDeviceToken = typeof next === 'string' && OWNER_DEVICE_TOKEN_FORMAT.test(next) ? next : null;
 }
 /** Internal protected-storage scope; never serialize or log this credential. */
 export const apiSessionCredential = () => token;

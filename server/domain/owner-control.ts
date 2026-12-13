@@ -6,12 +6,15 @@ export const privateAdminEnabled = () => process.env.NODE_ENV === 'production' |
 export const suppressAdminPush = (role: string) => role === 'admin' && privateAdminEnabled();
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const DEVICE_TOKEN_FORMAT = /^[A-Za-z0-9_-]{32,256}$/;
 
 function ownerDeviceTokenValid(req: IncomingMessage): boolean {
   const expected = process.env.WIND_CONTROL_DEVICE_TOKEN_HASH?.trim().toLowerCase();
   if (!expected || !SHA256_HEX.test(expected)) return false;
-  const supplied = req.headers['x-wind-control-device'];
-  if (typeof supplied !== 'string' || supplied.length < 32 || supplied.length > 256) return false;
+  const distinct = req.headersDistinct?.['x-wind-control-device'];
+  if (distinct !== undefined && distinct.length !== 1) return false;
+  const supplied = distinct ? distinct[0] : req.headers['x-wind-control-device'];
+  if (typeof supplied !== 'string' || !DEVICE_TOKEN_FORMAT.test(supplied)) return false;
   const actual = createHash('sha256').update(supplied).digest();
   const want = Buffer.from(expected, 'hex');
   return actual.length === want.length && timingSafeEqual(actual, want);

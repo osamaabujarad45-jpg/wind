@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { useFocusEffect } from 'expo-router';
 import { ApiError, apiSessionRevision, configureOwnerDeviceToken, errorCode, request } from './api-client';
 import { cacheOrderSummaries } from './offline-recovery';
+import { storage } from './storage';
 import { readOrder } from './wire-contracts';
 export { storage } from './storage';
 export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSessionActions } from './api-client';
@@ -11,10 +12,47 @@ export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSes
 // Dev: the API runs next to Metro on port 4000 (npm run server). Production: EXPO_PUBLIC_API_URL.
 const devHost = Constants.expoConfig?.hostUri?.split(':')[0];
 const controlOrigin = 'http://127.0.0.1:4142';
-const ownerDeviceToken = Platform.OS !== 'web'
-  ? (Constants.expoConfig?.extra as { ownerControlDeviceToken?: unknown } | undefined)?.ownerControlDeviceToken
-  : undefined;
-configureOwnerDeviceToken(typeof ownerDeviceToken === 'string' ? ownerDeviceToken : null);
+const OWNER_CONTROL_PACKAGE = 'ps.wind.app.control';
+const OWNER_DEVICE_TOKEN_KEY = 'wind.ownerControlDeviceToken';
+const OWNER_PROVISION_PREFIX = 'wind-control://provision#token=';
+const OWNER_DEVICE_TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
+
+/** Only the private locally-built Android Wind Control package may load or provision an owner-device token. */
+export function isOwnerControlAndroidApp(): boolean {
+  return Platform.OS === 'android' && Constants.expoConfig?.android?.package === OWNER_CONTROL_PACKAGE;
+}
+
+const ownerDeviceReady: Promise<void> = isOwnerControlAndroidApp()
+  ? (async () => {
+      try {
+        const stored = await storage.get(OWNER_DEVICE_TOKEN_KEY);
+        if (stored && OWNER_DEVICE_TOKEN_RE.test(stored)) {
+          configureOwnerDeviceToken(stored);
+          return;
+        }
+        const initialUrl = await Linking.getInitialURL();
+        if (initialUrl?.startsWith(OWNER_PROVISION_PREFIX)) {
+          const candidate = initialUrl.slice(OWNER_PROVISION_PREFIX.length).trim();
+          if (OWNER_DEVICE_TOKEN_RE.test(candidate)) {
+            await storage.set(OWNER_DEVICE_TOKEN_KEY, candidate);
+            configureOwnerDeviceToken(candidate);
+          }
+        }
+      } catch { /* fail closed: never grant owner-device access without a verified keystore read */ }
+    })()
+  : Promise.resolve();
+
+if (isOwnerControlAndroidApp()) {
+  Linking.addEventListener('url', ({ url }) => {
+    if (!url?.startsWith(OWNER_PROVISION_PREFIX)) return;
+    const candidate = url.slice(OWNER_PROVISION_PREFIX.length).trim();
+    if (!OWNER_DEVICE_TOKEN_RE.test(candidate)) return;
+    void storage.get(OWNER_DEVICE_TOKEN_KEY).then(existing => {
+      if (existing && OWNER_DEVICE_TOKEN_RE.test(existing)) return; // one-time provisioning only; never overwrite an existing key
+      return storage.set(OWNER_DEVICE_TOKEN_KEY, candidate).then(() => configureOwnerDeviceToken(candidate));
+    }).catch(() => undefined);
+  });
+}
 export const API_URL = typeof window !== 'undefined' && window.location?.origin === controlOrigin
   ? controlOrigin : (process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost ?? 'localhost'}:4000`).replace(/\/+$/, '');
 // One bilingual page, English first: Arabic readers land on their own section instead of scrolling past the English (A53, 12 Nov).
@@ -30,6 +68,7 @@ const updateLink = process.env.EXPO_PUBLIC_UPDATE_URL?.trim();
 export const UPDATE_URL = updateLink && updateLink.startsWith('https://') ? updateLink : null;
 
 export const api = async <T>(path: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> => {
+  await ownerDeviceReady;
   const revision = apiSessionRevision();
   const optIn = /^\/(?:orders|jobs|offers|route|price|admin\/orders)(?:[/?]|$)/.test(path);
   const requestPath = optIn && !/[?&]journeyProtocol=/.test(path) ? `${path}${path.includes('?') ? '&' : '?'}journeyProtocol=1` : path;
