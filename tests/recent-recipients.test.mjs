@@ -122,7 +122,7 @@ try {
   ]);
   assert.equal(delRes.status, 'fulfilled', 'account deletion succeeds under concurrent recipient removal');
   if (remRes.status === 'rejected') {
-    assert.match(String(remRes.reason?.message ?? remRes.reason), /\b401\b/, 'concurrent removal after deletion must fail with 401, not 500');
+    assert.equal(remRes.reason?.actual, 401, 'concurrent removal after deletion must fail with 401, not 500');
   }
   assert.equal(await hiddenFor(raceUser.user.id), 0, 'concurrent deletion leaves zero hidden_recipients rows');
   await call('/me/recipients/remove', { token: raceUser.token, body: { phone: '0599720198' }, expect: 401 });
