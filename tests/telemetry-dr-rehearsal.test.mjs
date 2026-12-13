@@ -264,6 +264,10 @@ try {
   assert.equal(restoredOrder.status, 'assigned');
   assert.equal(restoredOrder.driverId, driverId);
   const restoredCash = await call('/driver/cash', { token: restoredDriver.token });
+  assert.equal(restoredCash.owedCents, 700, 'restored cash balance preserves owedCents');
+  assert.equal(restoredCash.adjustmentsCents, 700, 'restored cash balance preserves adjustmentsCents');
+  assert.equal(restoredCash.remittedCents, 0, 'restored cash balance starts with zero remittedCents');
+  assert.equal(restoredCash.pendingCents, 0, 'restored cash balance starts with zero pendingCents');
   assert.ok(restoredCash.entries.some(entry => entry.id === charge.id && entry.amountCents === 700), JSON.stringify(restoredCash.entries));
   // Authoritative mutations on the restored copy: the driver advances the job and settles a cash handover.
   const atPickup = await call(`/orders/${booked.id}/advance`, { token: restoredDriver.token, body: { expectedStatus: 'assigned', requestId: randomUUID() } });
@@ -274,6 +278,10 @@ try {
   assert.equal(remittance.status, 'pending');
   const confirmed = await call(`/driver/cash/${remittance.id}/confirm`, { token: restoredDriver.token, body: { decision: 'confirm' } });
   assert.equal(confirmed.status, 'confirmed');
+  const settledCash = await call('/driver/cash', { token: restoredDriver.token });
+  assert.equal(settledCash.owedCents, 400, 'confirmed remittance lowers restored owedCents');
+  assert.equal(settledCash.remittedCents, 300, 'confirmed remittance updates restored remittedCents');
+  assert.equal(settledCash.adjustmentsCents, 700, 'restored adjustmentsCents stays intact after remittance');
   await journeyApi.stop();
   journeyApi = undefined;
   api = undefined;

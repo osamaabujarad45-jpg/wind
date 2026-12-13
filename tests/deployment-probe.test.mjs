@@ -36,7 +36,8 @@ const server = createServer((request, response) => {
     return response.end(`<script src="${source}"></script>`);
   }
   if (path === '/_expo/static/js/web/index.js') return response.end(`const api = "${defect === 'wrong-origin' ? 'https://old.example' : origin}"`
-    + (defect === 'retired-host' ? `; const fallback = "https://${retiredHosts[0].toUpperCase()}"` : ''));
+    + (defect === 'retired-host' ? `; const fallback = "https://${retiredHosts[0].toUpperCase()}:8443/api"` : '')
+    + (defect === 'partial-host' ? `; const decoy = "https://${retiredHosts[0]}.evil.example"; const prefix = "https://not-${retiredHosts[0]}"` : ''));
   response.setHeader('content-type', 'text/html'); response.end('<html>' + 'content'.repeat(20) + '</html>');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -63,15 +64,18 @@ try {
   defect = 'wrong-origin';
   assert.equal((await run('--api-origin', 'https://old.example')).status, 0, 'an HTTPS alias may use the existing bundled API origin');
   assert.equal((await run('--api-origin', 'https://old.example/path')).status, 1, 'the alternate API origin has the same validation');
-  // A retired public origin or API origin is refused before any request is made (Q16).
+  // A retired public origin or API origin (including trailing-dot FQDN) is refused before any request is made (Q16).
   defect = '';
-  for (const host of retiredHosts) for (const flags of [['--origin', `https://${host}`], ['--api-origin', `https://${host.toUpperCase()}`]]) {
+  for (const host of retiredHosts) for (const flags of [['--origin', `https://${host}`], ['--origin', `https://${host}.`], ['--api-origin', `https://${host.toUpperCase()}`]]) {
     const before = requests, result = await run(...flags);
     assert.equal(result.status, 1, flags.join(' '));
     assert.ok(result.output.includes(`FAIL retired API host: ${flags[0]}`), result.output);
     assert.ok(!result.output.includes('PASS'), result.output);
     if (flags[0] === '--api-origin') assert.equal(requests, before, 'no request reaches a deployment named by a retired API origin');
   }
+  defect = 'partial-host';
+  assert.equal((await run()).status, 0, 'host-boundary bundle scan ignores partial-host decoys like <retired>.evil.example');
+  defect = '';
   assert.equal((await run()).status, 0, 'the clean local fixture origin still passes');
   console.log('Deployment probe: healthy fixture, alias, retired-host refusal, and stale, unsafe or unavailable deployment failures passed');
 } finally { await new Promise(resolve => server.close(resolve)); }

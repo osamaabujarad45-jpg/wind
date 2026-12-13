@@ -3344,7 +3344,7 @@ async function shareOrder(id: number, customerId: number) {
   if (!['requested', 'searching', ...activeStatuses].includes(r.status)) fail(409, 'cannot_share');
   const token = randomBytes(32).toString('hex');
   (await run('UPDATE orders SET share_token_hash = ?, share_created_at = ? WHERE id = ?', sha(token), Date.now(), r.id));
-  wakeOrderLive(r.id); // a listener held on the rotated-out link re-reads now and gets 404, as after a revoke
+  wakeOrderLive(r.id, true); // wake every listener (state-aware and legacy) held on the rotated-out link so it gets 404 at once
   return { token, path: `/track/${token}` };
 }
 route('POST', '/api/orders/:id/share', async ({ user, params }) => {
@@ -3358,7 +3358,7 @@ route('POST', '/api/orders/:id/share/revoke', async ({ user, params }) => {
   if (user.accountMode) need(user, 'customer');
   if (!(await run('UPDATE orders SET share_token_hash = NULL, share_created_at = NULL WHERE id = ? AND customer_id = ?', Number(params[0]), user.id)).changes)
     fail(404, 'not_found');
-  wakeOrderLive(Number(params[0]));
+  wakeOrderLive(Number(params[0]), true);
   return { ok: true };
 });
 const shareRefKey = randomBytes(32); // in memory only: public driver refs must not be invertible from the link itself
@@ -3373,7 +3373,7 @@ route('GET', '/api/track/([a-f0-9]{64})/live', async ({ params, query, req }) =>
   let limited = false;
   return (await liveFix(async () => {
     const t = (await trackView(params[0]!)); // 404 for a made-up token: it leaves no per-token row behind
-    // Counted after the lookup, so an unauthenticated flood cannot write to the database.
+    // Counted after the lookup, so an unauthenticated flood cannot create per-token rows in the database.
     if (!limited) { (await limit(identityKey('track-live', sha(params[0]!)), 3600, 10 * 60_000)); limited = true; }
     return { orderId: t.orderId, driverId: t.driverId, driverKey: t.view.driver?.ref ?? null, fix: t.view.driverLocation,
       stateTag: trackLiveStateTag(t.view), holdOpen: isLiveWatchableStatus(t.view.status) };
@@ -4445,9 +4445,9 @@ const fixWaiters = new Map<number, Set<LiveWaiter>>(); // keyed by order id: a r
 let liveTotal = 0;
 // In-process observation for deterministic lifecycle tests; it exposes no coordinates or API route.
 export const liveWatcherCount = (orderId: number) => fixWaiters.get(orderId)?.size ?? 0;
-function wakeOrderLive(orderId: number) {
+function wakeOrderLive(orderId: number, wakeAll = false) {
   if (!Number.isSafeInteger(orderId) || orderId <= 0) return;
-  persistence.defer(() => { fixWaiters.get(orderId)?.forEach(waiter => { if (waiter.stateAware) waiter.wake(); }); });
+  persistence.defer(() => { fixWaiters.get(orderId)?.forEach(waiter => { if (wakeAll || waiter.stateAware) waiter.wake(); }); });
 }
 type LiveRead = { orderId: number; driverId: number | null; driverKey: string | null; assignmentEpoch?: number; fix: { updatedAt: number } | null;
   stateTag?: string; holdOpen?: boolean };

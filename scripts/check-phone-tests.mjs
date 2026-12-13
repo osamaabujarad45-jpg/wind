@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { copy } from '../src/copy.ts';
@@ -78,6 +78,9 @@ export async function snapshot(name, role, { run = adb, wait = pause, directory 
   assert.ok(Object.hasOwn(packages, role), 'Name the expected test role');
   const pkg = packages[role], nonce = randomUUID(), attempts = SNAPSHOT_RETRY_DELAYS_MS.length + 1;
   mkdirSync(directory, { recursive: true });
+  // Clear prior captures for this name up front so a failed rerun can never leave stale evidence on disk.
+  const xmlFile = join(directory, `${name}.xml`), pngFile = join(directory, `${name}.png`), blockedFile = join(directory, `${name}-blocked.png`);
+  for (const stale of [xmlFile, pngFile, blockedFile]) rmSync(stale, { force: true });
   let last = 'no attempt', killed = false;
   for (let attempt = 0; attempt < attempts; attempt++) {
     const path = `/sdcard/wind-${nonce}-${attempt}.xml`;
@@ -99,13 +102,24 @@ export async function snapshot(name, role, { run = adb, wait = pause, directory 
       // One focus check before the capture keeps another app off disk; the check after it proves the picture is ours.
       if (!foreground(run, pkg)) last = 'not foreground before capture';
       else {
-        const image = run('exec-out', 'screencap', '-p');
-        if (foreground(run, pkg)) {
-          writeFileSync(join(directory, `${name}.xml`), xml);
-          writeFileSync(join(directory, `${name}.png`), image);
-          return ui;
+        let image;
+        try { image = run('exec-out', 'screencap', '-p'); } catch { last = 'capture failed'; }
+        if (image !== undefined) {
+          if (foreground(run, pkg)) {
+            const xmlTmp = join(directory, `${name}.xml.${nonce}.tmp`), pngTmp = join(directory, `${name}.png.${nonce}.tmp`);
+            try {
+              writeFileSync(xmlTmp, xml);
+              writeFileSync(pngTmp, image);
+              renameSync(xmlTmp, xmlFile);
+              renameSync(pngTmp, pngFile);
+            } catch (error) {
+              for (const partial of [xmlTmp, pngTmp, xmlFile, pngFile]) rmSync(partial, { force: true });
+              throw error;
+            }
+            return ui;
+          }
+          last = 'focus changed during capture';
         }
-        last = 'focus changed during capture';
       }
     }
     if (attempt < SNAPSHOT_RETRY_DELAYS_MS.length) await wait(SNAPSHOT_RETRY_DELAYS_MS[attempt]);
@@ -115,8 +129,12 @@ export async function snapshot(name, role, { run = adb, wait = pause, directory 
     if (foreground(run, pkg)) {
       const image = run('exec-out', 'screencap', '-p');
       if (foreground(run, pkg)) {
-        writeFileSync(join(directory, `${name}-blocked.png`), image);
-        captured = true;
+        const blockedTmp = join(directory, `${name}-blocked.png.${nonce}.tmp`);
+        try {
+          writeFileSync(blockedTmp, image);
+          renameSync(blockedTmp, blockedFile);
+          captured = true;
+        } finally { rmSync(blockedTmp, { force: true }); }
       }
     }
   } catch { /* The blocked result is more useful than a second ADB error. */ }

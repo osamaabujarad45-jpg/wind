@@ -26,8 +26,8 @@ single `--phase=mixed-1`, `mixed-10` or `mixed-30` still applies the booking gat
 The booking budget stops at 30-way, which is more concurrent bookers than the 50-user
 pilot produces. At 60-way the paced harness saturates the single server process, so the
 latency measured there is queueing. That phase is held to the 500 ms API and 1,000 ms
-command gates; on 13 December 2026 a local Windows run measured a 60-way booking p95 of
-335 ms.
+command gates (an unrecorded local Windows observation on 13 December 2026 saw a 60-way
+booking p95 of 335 ms).
 Under machine contention, compare isolated `--phase=` runs before calling a regression.
 
 ## Tracking freshness (Q10 safety thresholds)

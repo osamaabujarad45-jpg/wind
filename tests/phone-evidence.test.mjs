@@ -1,6 +1,6 @@
 // No ADB device needed: inject a failing dump, stale XML, a mismatched window and an installed hash.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copy } from '../src/copy.ts';
@@ -77,6 +77,44 @@ try {
   assert.deepEqual(dumpFailure(Object.assign(new Error('Command failed'), { status: 1, stderr: Buffer.from('ERROR: null root node returned by UiTestAutomationBridge.\n') })),
     { killed: false, summary: 'exit 1 (ERROR: null root node returned by UiTestAutomationBridge.)' });
   assert.deepEqual(dumpFailure(Object.assign(new Error('spawnSync adb ETIMEDOUT'), { status: null, signal: 'SIGTERM' })), { killed: false, summary: 'signal SIGTERM' });
+  // Stale prior evidence for the same snapshot name must be cleared before a rerun, and a transient screencap error
+  // retries cleanly instead of throwing raw out of snapshot().
+  const staleXml = join(directory, 'stale-rerun.xml'), stalePng = join(directory, 'stale-rerun.png');
+  writeFileSync(staleXml, '<hierarchy><node package="ps.wind.app.testcustomer" text="old" /></hierarchy>');
+  writeFileSync(stalePng, 'old-png');
+  const blockedRerun = snapshot('stale-rerun', 'customer', {
+    directory,
+    wait: async () => {},
+    run: (...args) => {
+      if (args.includes('uiautomator')) throw Object.assign(new Error('exit 137'), { status: 137 });
+      if (args.includes('rm')) return;
+      if (args.includes('dumpsys')) return Buffer.from(`mCurrentFocus=Window{abc u0 ${other}/.MainActivity}`);
+      throw new Error('Unexpected ADB operation');
+    },
+  });
+  await assert.rejects(blockedRerun, /BLOCKED: no fresh.*last attempt: dump exit 137/);
+  assert.equal(existsSync(staleXml), false, 'failed rerun removes prior .xml evidence');
+  assert.equal(existsSync(stalePng), false, 'failed rerun removes prior .png evidence');
+  let capTries = 0;
+  const capRecover = await snapshot('cap-recover', 'customer', {
+    directory,
+    wait: async () => {},
+    run: (...args) => {
+      if (args.includes('uiautomator')) return Buffer.from('success');
+      if (args.includes('rm')) return;
+      if (args.includes('cat')) return Buffer.from(`<hierarchy><node package="${pkg}" text="fresh" /></hierarchy>`);
+      if (args.includes('dumpsys')) return Buffer.from(`mCurrentFocus=Window{abc u0 ${pkg}/.MainActivity}`);
+      if (args.includes('screencap')) {
+        capTries++;
+        if (capTries === 1) throw new Error('screencap transient error');
+        return Buffer.from('recovered image');
+      }
+      throw new Error('Unexpected ADB operation');
+    },
+  });
+  assert.equal(capRecover[0].text, 'fresh');
+  assert.equal(capTries, 2, 'transient screencap error retried cleanly');
+  assert.equal(readFileSync(join(directory, 'cap-recover.png'), 'utf8'), 'recovered image');
   // Android 16 (SM-A5360): no focus line in `dumpsys window windows`; per-display focus, mirror display first.
   const displays = (mirror, physical) => [
     '  Display: mDisplayId=218', `  mCurrentFocus=${mirror ? `Window{9 u0 ${mirror}/.MainActivity}` : 'null'}`,

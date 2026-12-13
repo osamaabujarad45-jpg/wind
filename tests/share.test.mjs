@@ -116,10 +116,33 @@ try {
   await call(`/track/${second.token}/live?since=0`, { expect: 404 });
   assert.equal((await call(`/track/${rotated.token}`)).status, 'assigned', 'the new link carries on');
 
+  // Legacy listeners (no state= query parameter) also wake immediately with 404 on both rotation and revocation.
+  const legacyFixAt = Date.now();
+  db.prepare('UPDATE driver_locations SET updated_at = ?').run(legacyFixAt);
+  const rotatedView = await call(`/track/${rotated.token}`);
+  const legacyRotStarted = Date.now();
+  const legacyRot = fetch(`${base}/track/${rotated.token}/live?since=${legacyFixAt}&driver=${rotatedView.driver.ref}`)
+    .then(async res => ({ status: res.status, body: await res.json(), at: Date.now() }));
+  await until(() => liveWatcherCount(order.id) === 1, 'legacy listener to hold before rotation');
+  const rotatedAgain = await call(`/orders/${order.id}/share`, { token: customer.token, body: {} });
+  const legacyRotRes = await legacyRot;
+  assert.equal(legacyRotRes.status, 404, `legacy listener answers 404 on rotation: ${JSON.stringify(legacyRotRes.body)}`);
+  assert.ok(legacyRotRes.at - legacyRotStarted < 6_000, `rotation woke legacy listener (${legacyRotRes.at - legacyRotStarted} ms)`);
+  assert.equal(liveWatcherCount(order.id), 0);
+
   // Revoke, re-share, then finish: status only, then expiry.
   await call(`/orders/${order.id}/share/revoke`, { token: stranger.token, body: {}, expect: 404 });
+  const rotatedAgainView = await call(`/track/${rotatedAgain.token}`);
+  const legacyRevStarted = Date.now();
+  const legacyRev = fetch(`${base}/track/${rotatedAgain.token}/live?since=${legacyFixAt}&driver=${rotatedAgainView.driver.ref}`)
+    .then(async res => ({ status: res.status, body: await res.json(), at: Date.now() }));
+  await until(() => liveWatcherCount(order.id) === 1, 'legacy listener to hold before revoke');
   await call(`/orders/${order.id}/share/revoke`, { token: customer.token, body: {} });
-  await call(`/track/${rotated.token}`, { expect: 404 });
+  const legacyRevRes = await legacyRev;
+  assert.equal(legacyRevRes.status, 404, `legacy listener answers 404 on revoke: ${JSON.stringify(legacyRevRes.body)}`);
+  assert.ok(legacyRevRes.at - legacyRevStarted < 6_000, `revoke woke legacy listener (${legacyRevRes.at - legacyRevStarted} ms)`);
+  assert.equal(liveWatcherCount(order.id), 0);
+  await call(`/track/${rotatedAgain.token}`, { expect: 404 });
   const third = await call(`/orders/${order.id}/share`, { token: customer.token, body: {} });
   order = await advance(driver.token, await advance(driver.token, order));
   const { handoverCode } = await call(`/orders/${order.id}`, { token: customer.token });
