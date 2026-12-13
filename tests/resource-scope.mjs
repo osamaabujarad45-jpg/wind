@@ -331,7 +331,7 @@ try {
   // before these guards (the guard is switched off here to stand in for one) never has its parcel declaration re-issued as
   // its certificate (the next assignment on the vehicle would trip over it).
   const relabelAndReissue = `DO $$ BEGIN
-    UPDATE orders SET service='freight' WHERE id=${fourth.id};
+    UPDATE orders SET service='freight', piece_count=NULL WHERE id=${fourth.id};
     UPDATE order_declared_scope SET mass_grams=1100,revision=revision+1 WHERE order_id=${fourth.id};
     PERFORM wp12_resync_declared_certificate(${fourth.id});
   END $$`;
