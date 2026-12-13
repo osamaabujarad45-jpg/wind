@@ -40,7 +40,7 @@ import { themedStyles, useTheme } from '../theme-context';
 // from text scale and safe area, never measured dynamically during drag, so the pin never shifts under the finger.
 const PIN_FLOAT = 76, PIN_FLOAT_GROWTH = 18, PIN_ADDRESS = 54;
 
-type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'contact' | 'scope' | 'schedule';
+type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'rider' | 'contact' | 'scope' | 'schedule';
 
 export default function Book() {
   const { me } = useSession();
@@ -124,6 +124,11 @@ function BookForm() {
   const [goodsOk, setGoodsOk] = useState(false); // SHIP-16: the sender confirms each booking holds nothing prohibited
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
+  // G-U-04: a ride for someone else sends the rider's phone as the pickup contact, with the booker's word that they agreed.
+  const [forOther, setForOther] = useState(false);
+  const [riderPhone, setRiderPhone] = useState('');
+  const [riderOk, setRiderOk] = useState(false);
+  const forOtherRide = service === 'ride' && forOther;
   const [option, setOption] = useState(optionsFor(service)[0]);
   const [pieceCount, setPieceCount] = useState(1);
   const [shared, setShared] = useState(false); // RIDE-13: seats in a car that may pick up other riders going the same way
@@ -209,7 +214,7 @@ function BookForm() {
     finally { if (alive.current) setRefreshingAvailability(false); }
   }
   // Per-field problems, shown under each field; cleared as soon as that field is edited.
-  const [invalid, setInvalid] = useState<Partial<Record<'pickupNote' | 'dropoffNote' | 'detail' | 'contact' | 'recipientPhone' | 'goods', string>>>({});
+  const [invalid, setInvalid] = useState<Partial<Record<'pickupNote' | 'dropoffNote' | 'detail' | 'contact' | 'recipientPhone' | 'goods' | 'riderPhone' | 'rider', string>>>({});
   const scrollRef = useRef<ScrollView>(null);
   const offsets = useRef<Partial<Record<FormSection, number>>>({});
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -238,6 +243,16 @@ function BookForm() {
     const next = { ...invalid, [key]: undefined };
     setInvalid(next);
     if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); } // the header banner goes with the last marked field (A53, 8 Nov)
+  };
+  // G-U-04: turning "For someone else" off forgets the rider's phone and consent, and their marks.
+  const toggleForOther = (on: boolean) => {
+    setForOther(on);
+    if (on) return;
+    setRiderPhone(''); setRiderOk(false);
+    if (!invalid.riderPhone && !invalid.rider) return;
+    const next = { ...invalid, riderPhone: undefined, rider: undefined };
+    setInvalid(next);
+    if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); }
   };
   // Saved and recent places: landmarks are the address here, so reuse them instead of retyping.
   const isCustomer = me?.user.role === 'customer';
@@ -477,6 +492,7 @@ function BookForm() {
           setLoadingHours((p.declaredScope.loadingBefore - p.declaredScope.loadingAfter) / 3_600_000);
         }
         setRecipientName(p.recipientName ?? ''); setRecipientPhone(p.recipientPhone ?? '');
+        setForOther(!!p.pickupContact); setRiderPhone(p.pickupContact ?? ''); setRiderOk(p.riderConsent === true);
         setCashPayer(p.cashPayer ?? 'sender');
         setWhen(p.scheduledFor ? 'later' : 'now'); setSlot(p.scheduledFor ?? null); // a retried booking keeps its time
         void checkPending(existing);
@@ -654,6 +670,7 @@ function BookForm() {
     setPriority('standard');
     setLoadingHelp(false);
     setShared(false);
+    setForOther(false); setRiderPhone(''); setRiderOk(false); // G-U-04: another service never carries the rider
     setError('');
     setSwapNotice('');
     setInvalid({});
@@ -677,6 +694,8 @@ function BookForm() {
       contact: isValidPhone(contact) ? undefined : err('invalid_phone'),
       recipientPhone: !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? err('invalid_phone') : undefined,
       goods: service === 'ride' || pending || goodsOk ? undefined : c.prohibitedNeeded, // a pending replay was confirmed when it was first sent
+      riderPhone: !pending && forOtherRide && !isValidPhone(riderPhone) ? err('invalid_phone') : undefined,
+      rider: !pending && forOtherRide && !riderOk ? c.fieldRequired : undefined,
     };
     if (Object.values(problems).some(Boolean)) {
       haptic.error();
@@ -705,6 +724,7 @@ function BookForm() {
           ...(service === 'parcel' && { cashPayer }),
           ...(service === 'parcel' && { pieceCount }),
           ...(service !== 'ride' && recipientPhone.trim() && { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }), ...(scheduledFor !== null && { scheduledFor }),
+          ...(forOtherRide && { pickupContact: riderPhone.trim(), riderConsent: true as const }),
           ...(applied && { promoCode: applied.code, expectedDiscount: applied.discount }), ...(smart && { pricing: 'smart' as const }), ...(smart?.quoteId && { quoteId: smart.quoteId }) });
       setOutcome(null); // a new attempt invalidates the answer that arrived before it
       await storage.set(savedKey, JSON.stringify(command), true);
@@ -819,6 +839,8 @@ function BookForm() {
       : service !== 'ride' && !detail.trim() ? { section: 'detail', label: c[`${service}Detail`], reason: c.fieldRequired }
       : service !== 'ride' && !goodsOk ? { section: 'goods', label: c.prohibitedTitle, reason: c.prohibitedNeeded }
       : !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
+      : !pending && forOtherRide && !isValidPhone(riderPhone) ? { section: 'rider', label: c.rideForOther, reason: err('invalid_phone') }
+      : !pending && forOtherRide && !riderOk ? { section: 'rider', label: c.rideForOther, reason: c.fieldRequired }
       : !isValidPhone(contact) ? { section: 'contact', label: c.contact, reason: err('invalid_phone') }
       : null;
   const quoteErrCode = quoteFailed && quoteRefusal ? errorCode(quoteRefusal) : undefined;
@@ -1096,6 +1118,15 @@ function BookForm() {
             onChange={v => { setGoodsOk(v); if (v) setInvalid(i => ({ ...i, goods: undefined })); }} />
         </View>}
       </>}
+      {service === 'ride' && <View style={styles.group} onLayout={e => { offsets.current.rider = e.nativeEvent.layout.y; }}>
+        <Check checked={forOther} label={c.rideForOther} disabled={locked} onChange={toggleForOther} />
+        {forOther && <>
+          <Field label={c.phone} icon="call-outline" value={riderPhone} onChangeText={edit('riderPhone', setRiderPhone)} placeholder={c.phoneHint}
+            keyboardType="phone-pad" error={invalid.riderPhone} disabled={locked} maxLength={20} />
+          <Check checked={riderOk} label={c.riderAgreed} error={invalid.rider} disabled={locked}
+            onChange={v => { setRiderOk(v); if (v) edit('rider', () => {})(''); }} />
+        </>}
+      </View>}
       <View style={styles.group} onLayout={e => { offsets.current.contact = e.nativeEvent.layout.y; }}>
         <Field label={c.contact} icon="call-outline" value={contact} onChangeText={edit('contact', setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32} onSubmitEditing={Keyboard.dismiss} />
       </View>

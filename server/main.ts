@@ -2638,6 +2638,12 @@ function sharedRide(service: Service, value: unknown) {
   if (value !== true || service !== 'ride' || !enabledServices.includes('ride')) fail(409, 'pooling_unavailable');
   return true;
 }
+/** G-U-04: a ride booked for someone else names the rider's phone as its pickup contact, and only with the booker's word
+ *  that the rider agreed. The booker's own number needs none; nothing new is stored (orders.pickup_contact already holds it). */
+function riderConsent(user: User, service: unknown, pickupContact: string | null, consent: unknown) {
+  if (service === 'ride' && pickupContact != null && pickupContact !== normalizePhone(String(user.phone ?? '')) && consent !== true)
+    fail(400, 'rider_consent_needed');
+}
 route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
@@ -2860,6 +2866,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (quoted.service !== 'ride' && !effDetail) fail(400, 'invalid_input');
     const effContact = fillPhone(quoted.contact, body.contact) ?? fail(400, 'invalid_phone');
     const effPickupContact = fillPhone(quoted.pickup_contact, body.pickupContact);
+    riderConsent(user, quoted.service, effPickupContact, body.riderConsent);
     // Added parcel pins can keep the immutable quote only within the same tariff category.
     const pickupPoint = quotePoint(quoted.pickup_lat, quoted.pickup_lng, pickupCity), dropoffPoint = quotePoint(quoted.dropoff_lat, quoted.dropoff_lng, dropoffCity);
     const effPoint = fillPoint(pickupPoint, body.pickupPoint, pickupCity);
@@ -2971,6 +2978,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(body.option)) ? String(body.option) : fail(400, 'invalid_option');
   const contact = normalizePhone(String(body.contact ?? '')) ?? fail(400, 'invalid_phone');
+  const pickupContact = body.pickupContact == null ? null : normalizePhone(String(body.pickupContact)) ?? fail(400, 'invalid_phone');
+  riderConsent(user, service, pickupContact, body.riderConsent);
   const point = bookedPoint(body.pickupPoint, body.pickupCity), dropoff = bookedPoint(body.dropoffPoint, body.dropoffCity);
   if (service === 'freight' && body.declaredScope != null && (!point || !dropoff)) fail(400, 'freight_pins_required');
   if (!allowUnpinnedLocal && service === 'parcel' && body.pickupCity === body.dropoffCity && (!point || !dropoff)) fail(400, 'parcel_pin_required');
@@ -3026,7 +3035,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     user.id, service, shared ? 1 : 0, body.pickupCity, body.dropoffCity,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     text(body.pickupNote, 200), text(body.dropoffNote, 200), contact,
-    body.pickupContact == null ? contact : normalizePhone(String(body.pickupContact)) ?? fail(400, 'invalid_phone'),
+    pickupContact ?? contact,
     text(body.detail, 500, service !== 'ride'),
     // Every order gets its code; a ride's ends the trip once the rider has paid (owner, 23 Nov 2026, D-7).
     option, loadingHelp ? 1 : 0, price, handoverCode, pickupCode, now, now, scheduledFor, promo?.discount ?? null,

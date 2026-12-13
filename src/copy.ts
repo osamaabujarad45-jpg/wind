@@ -388,6 +388,7 @@ const ar = {
   recipientPhoneHint: 'يتصل به السائق عند التسليم',
   recipientName: 'اسم المستلم (اختياري)',
   recentRecipients: 'مستلمون سابقون', removeRecipient: 'إزالة',
+  rideForOther: 'الرحلة لشخص آخر', riderAgreed: 'الراكب موافق على الرحلة', // G-U-04
   editRecipient: 'تعديل المستلم', returnRequest: 'طلب الإرجاع', resendRequested: 'طُلبت إعادة المحاولة.', returnRequested: 'الإرجاع بانتظار الدعم.',
   shareRecipient: 'أرسل رابط التتبع للمستلم على واتساب',
   details: 'التفاصيل',
@@ -2705,6 +2706,7 @@ const en: Copy = {
   recipientPhoneHint: 'The driver calls them at drop-off',
   recipientName: 'Recipient name (optional)',
   recentRecipients: 'Recent recipients', removeRecipient: 'Remove',
+  rideForOther: 'For someone else', riderAgreed: 'They agreed to this ride', // G-U-04
   editRecipient: 'Edit recipient', returnRequest: 'Request return', resendRequested: 'Retry requested.', returnRequested: 'Return awaiting support.',
   shareRecipient: 'Send the tracking link to the recipient on WhatsApp',
   details: 'Details',

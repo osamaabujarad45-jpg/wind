@@ -73,6 +73,7 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     c: { orderAgainFailed: 'copy failed', bookingStorageError: 'storage failed', placeUnavailable: 'place unavailable',
       err_invalid_city: 'invalid city', bookingOfflineSaved: 'saved offline' }, err: error => error.message,
     get pending() { return state.pending; },
+    get forOtherRide() { return state.service === 'ride' && !!state.forOther; },
     get releasable() { return pendingReleasable(state.outcome); },
     busy: false, sending: { current: false }, alive: { current: true },
     submitBlocked: false, fixMarked: { current: false }, haptic: { tap() {}, error() {}, success() {} },
@@ -84,7 +85,8 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     setRefreshingAvailability: value => { state.refreshingAvailability = value; }, setStorageAttempt: fn => { state.attempts = fn(state.attempts); },
   };
   for (const name of ['Pending', 'Service', 'PickupCity', 'DropoffCity', 'PickupChosen', 'DropoffChosen', 'Step', 'PickupPoint', 'DropoffPoint',
-    'PickupNote', 'DropoffNote', 'Contact', 'Detail', 'Option', 'PieceCount', 'LoadingHelp', 'Freight', 'LoadingHours', 'RecipientName', 'RecipientPhone', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
+    'PickupNote', 'DropoffNote', 'Contact', 'Detail', 'Option', 'PieceCount', 'LoadingHelp', 'Freight', 'LoadingHours', 'RecipientName', 'RecipientPhone',
+    'ForOther', 'RiderPhone', 'RiderOk', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
     const key = name[0].toLowerCase() + name.slice(1);
     if (name !== 'Pending') Object.defineProperty(context, key, { get: () => state[key] });
     context[`set${name}`] = value => { state[key] = value; };
@@ -121,6 +123,22 @@ assert.equal(recovery.state.copies, 0, 'stored commands take precedence over ord
 assert.equal(recovery.state.checks, 1);
 await recovery.context.availability();
 assert.equal(recovery.state.quotes, 0, 'availability Retry cannot re-quote a frozen command');
+
+// G-U-04: a pending ride for someone else comes back with the rider's phone and the booker's consent, still frozen.
+const forOther = newBooking({ service: 'ride', option: '1', pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: null,
+  pickupNote: 'Gate', dropoffNote: 'Square', contact: '0599123456', detail: '', loadingHelp: false, shared: false, quotedPrice: 20,
+  pickupContact: '0599740101', riderConsent: true });
+const riderRecovery = screen(JSON.stringify(forOther)); riderRecovery.mount(); await settle();
+assert.equal(riderRecovery.state.checks, 1, 'the stored ride command is recovered');
+assert.deepEqual([riderRecovery.state.forOther, riderRecovery.state.riderPhone, riderRecovery.state.riderOk], [true, '0599740101', true]);
+const plainRecovery = screen(JSON.stringify(pending)); plainRecovery.mount(); await settle();
+assert.deepEqual([plainRecovery.state.forOther, plainRecovery.state.riderPhone, plainRecovery.state.riderOk], [false, '', false],
+  'a command without a rider restores the section off');
+for (const bad of [{ pickupContact: '0599740101' }, { riderConsent: true }, { pickupContact: '0599740101', riderConsent: 'yes' }])
+  assert.throws(() => readBooking(JSON.stringify({ ...forOther, payload: { ...forOther.payload, pickupContact: undefined, riderConsent: undefined, ...bad } })),
+    /invalid_pending_booking/, `a rider phone never restores without consent, nor consent without a phone: ${JSON.stringify(bad)}`);
+assert.throws(() => readBooking(JSON.stringify({ ...pending, payload: { ...pending.payload, pickupContact: '0599740101', riderConsent: true } })),
+  /invalid_pending_booking/, 'only a ride carries a rider');
 
 const shortcut = screen(JSON.stringify(pending), { saved: '3' }, 'saved:3');
 shortcut.mount(); await settle();
