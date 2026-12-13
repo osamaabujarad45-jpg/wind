@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 // GEO-03: shared locations. Plus Code vectors are from the Open Location Code test data
 // (google/open-location-code test_data: decodingTests, encodingTests, shortCodeTests, validityTests).
 const { parseSharedLocation, decodePlusCode, plusCodeArea, encodePlusCode, recoverPlusCode, isAllowedMapHost } = await import('../src/shared-location.ts');
+const { LIVE_FIX_FRESH_MS, LIVE_FIX_STALE_MS, PUBLIC_FIX_RETENTION_MS, locationState, publicEtaRemainingMs, retainedPublicFix } = await import('../src/location-state.ts');
 const near = (actual, expected, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
 const pointOf = text => parseSharedLocation(text)?.point;
 const TULKARM = { latitude: 32.3116, longitude: 35.0279 };
@@ -135,5 +136,15 @@ assert.deepEqual(parseSharedLocation('FFFFFFFF+FF'), { error: 'bad_plus_code' })
 // Full codes served by the app: a point on the Tulkarm side, and one outside the area.
 assert.equal(parseSharedLocation(encodePlusCode(TULKARM)).source, 'plus_code');
 assert.deepEqual(parseSharedLocation(encodePlusCode({ latitude: 32.794, longitude: 34.9896 })), { error: 'outside_area' });
+
+assert.deepEqual([LIVE_FIX_FRESH_MS, LIVE_FIX_STALE_MS, PUBLIC_FIX_RETENTION_MS], [30_000, 60_000, 120_000]);
+assert.deepEqual(locationState({ updatedAt: 1_000 }, 30_000), { ageSeconds: 29, stale: false, reconnecting: false });
+assert.deepEqual(locationState({ updatedAt: 1_000 }, 61_000), { ageSeconds: 60, stale: true, reconnecting: false });
+const fix = { updatedAt: 100_000 };
+const route = { fixUpdatedAt: 100_000, eta: { serverTime: 100_000, validity: { expiresAt: 130_000 } } };
+assert.equal(publicEtaRemainingMs(fix, undefined, route, 100_001, 0), 29_999, 'fresh public fix keeps ETA');
+assert.equal(publicEtaRemainingMs(fix, undefined, route, 130_000, 0), 0, 'ETA expiry is strict');
+assert.equal(retainedPublicFix(fix, 220_000), fix, 'public marker is retained through the retention window');
+assert.equal(retainedPublicFix(fix, 220_001), null, 'public marker drops after retention');
 
 console.log('Shared location checks passed');

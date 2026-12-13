@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { Eligibility, dispatchEnabled } from './eligibility.ts';
+import { LIVE_FIX_FRESH_MS } from '../../src/location-state.ts';
 
 type Actor = { id:number; role:string; status:string };
 type Context = { user:Actor; body:Row; req:IncomingMessage };
@@ -115,7 +116,7 @@ export class Presence {
     if(await this.db.one("SELECT 1 FROM orders WHERE driver_id=? AND status IN ('assigned','at_pickup','in_transit','on_hold','returning') LIMIT 1",ctx.user.id))
       return {state:'busy',sessionId:s.id,leaseUntil:s.lease_until,eligibleForMatching:false,reason:'dispatch_not_enabled'};
     const fix=await this.db.one('SELECT effective_at FROM driver_latest_locations WHERE driver_id=? AND session_id=?::uuid',ctx.user.id,s.id);
-    const fresh=!!(fix&&fix.effective_at>=now-30000);
+    const fresh=!!(fix&&fix.effective_at>=now-LIVE_FIX_FRESH_MS);
     if(dispatchEnabled()&&fresh)return {state:'online',sessionId:s.id,leaseUntil:s.lease_until,eligibleForMatching:true};
     return {state:fresh?'online':'location_stale',sessionId:s.id,leaseUntil:s.lease_until,eligibleForMatching:false,reason:'dispatch_not_enabled'};
   }
@@ -171,7 +172,7 @@ export class Presence {
     if(seq<=s.location_seq)return {accepted:false,reason:'sequence_old'};
     await this.db.run('UPDATE driver_presence_sessions SET location_seq=? WHERE id=?::uuid',seq,sessionId);
     const last=await this.db.one('SELECT * FROM driver_latest_locations WHERE driver_id=?',ctx.user.id);
-    if(age>30000||at<s.started_at)return {accepted:false,reason:'stale'};
+    if(age>LIVE_FIX_FRESH_MS||at<s.started_at)return {accepted:false,reason:'stale'};
     if(last && (now-last.received_at<2000||at<=last.effective_at))return {accepted:false,reason:'rate_or_age'};
     // Accuracy is client-supplied and cannot authorize an otherwise impossible jump.
     // A rejected fix never advances the reference, so the next real fix can recover.

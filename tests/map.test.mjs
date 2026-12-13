@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { defaultSettings, quote } from '../src/model.ts';
-import { arrivingNow, backtracks, bearing, ease, etaBucket, etaRange, fitBounds, kmLabel, fromDriver, glideMs, glider, labelField, metersPerPixelAtCoordinate, nearLine, onRoad, overviewFrame, roadPath, routeFramePoints, shownApproach, turn } from '../src/map-math.ts';
+import { arrivingNow, backtracks, bearing, ease, etaBucket, etaRange, fitBounds, fromLngLat, kmLabel, fromDriver, glideMs, glider, labelField, metersPerPixelAtCoordinate, nearLine, onRoad, overviewFrame, roadPath, routeFramePoints, shownApproach, toLngLat, turn, validPrivateApproach } from '../src/map-math.ts';
 import { SIGNIFICANT_MOVEMENT_METRES, approachKey, canShowOnRenderer, googleApproachPath, googlePreviewPath, resolveMapProvider, routeProvider, selectRenderer } from '../src/map-provider.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -181,6 +181,18 @@ try {
   assert.equal(Math.round(bearing({ latitude: 31.9, longitude: 35.2 }, { latitude: 31.9, longitude: 35.3 })), 90);
   assert.deepEqual(ease({ latitude: 0, longitude: 0 }, { latitude: 10, longitude: 20 }, 0.5), { latitude: 5, longitude: 10 });
   assert.deepEqual(ease({ latitude: 0, longitude: 0 }, { latitude: 10, longitude: 20 }, 2), { latitude: 10, longitude: 20 });
+  assert.deepEqual(toLngLat({ latitude: 32, longitude: 35 }), [35, 32]);
+  assert.deepEqual(fromLngLat([35, 32]), { latitude: 32, longitude: 35 });
+  const privateEta = { serverTime: 100, eta: { serverTime: 100, validity: { expiresAt: 130 } }, line: [] };
+  const remaining = (expiresAt, clock, at) => expiresAt - at + clock.serverTime - 100;
+  assert.equal(validPrivateApproach(privateEta, 29_999, 100, remaining), privateEta, 'fresh fix and ETA are shown');
+  assert.equal(validPrivateApproach(privateEta, 30_000, 100, remaining), undefined, 'the 30 second boundary drops ETA');
+  assert.equal(validPrivateApproach(privateEta, -1, 100, remaining), undefined, 'future fix age is rejected');
+  assert.equal(validPrivateApproach(privateEta, NaN, 100, remaining), undefined, 'unknown fix age is rejected');
+  assert.equal(validPrivateApproach({ ...privateEta, eta: { ...privateEta.eta, validity: { expiresAt: 0 } } }, 1, 100, remaining), undefined, 'expired ETA is rejected');
+  const legacyApproach = { serverTime: 0, line: [] };
+  assert.equal(validPrivateApproach(legacyApproach, 29_999, 100, remaining), legacyApproach, 'legacy route remains available while fix is fresh');
+  assert.equal(validPrivateApproach(legacyApproach, 30_000, 100, remaining), undefined, 'legacy route also expires with its fix');
   assert.deepEqual(fitBounds([{ latitude: 32, longitude: 35 }, { latitude: 31, longitude: 35.5 }]), [[35, 31], [35.5, 32]]);
   // A single point still produces a usable box instead of a zero-size one.
   const [[w, s], [e, n]] = fitBounds([{ latitude: 32, longitude: 35 }]);
