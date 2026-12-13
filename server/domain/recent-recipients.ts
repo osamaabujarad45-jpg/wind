@@ -79,7 +79,8 @@ export function registerRecentRecipientRoutes(route: Register, deps: RecentRecip
     return inTx(async () => {
       const lockClause = deps.db.backend === 'postgres' ? ' FOR UPDATE' : '';
       const current = await deps.one(`SELECT role, status, phone FROM users WHERE id = ?${lockClause}`, user.id);
-      if (!current || current.role !== 'customer' || current.status !== 'active' || String(current.phone).startsWith('deleted-'))
+      const effectiveCustomer = !!current && (current.role === 'customer' || (user.accountMode === 'personal' && current.role === 'driver'));
+      if (!effectiveCustomer || current.status !== 'active' || String(current.phone).startsWith('deleted-'))
         deps.fail(401, 'unauthorized');
       await deps.run(`INSERT INTO hidden_recipients (user_id, phone, hidden_at) VALUES (?, ?, ?)
         ON CONFLICT (user_id, phone) DO UPDATE SET hidden_at = excluded.hidden_at`, user.id, phone, Date.now());

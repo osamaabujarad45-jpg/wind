@@ -254,12 +254,14 @@ function BookForm() {
   // SHIP-02: the sender's own parcel recipients of the last 30 days, under the recipient fields; removal hides one for good.
   const parcelForm = service === 'parcel';
   const recipientUserId = me?.user.id;
+  const recipientUserIdRef = useRef(recipientUserId);
   const [pastRecipientsState, setPastRecipientsState] = useState<{ userId: number | undefined; items: RecentRecipient[] }>({ userId: recipientUserId, items: [] });
   const pastRecipients = pastRecipientsState.userId === recipientUserId ? pastRecipientsState.items : [];
   const recipientsSeqRef = useRef(0);
   const removedRecipientsRef = useRef<Set<string>>(new Set());
   const loadRecipients = useCallback(() => api<{ recipients: RecentRecipient[] }>('/me/recipients').then(r => r.recipients), []);
   useEffect(() => {
+    recipientUserIdRef.current = recipientUserId;
     removedRecipientsRef.current.clear();
     recipientsSeqRef.current++;
   }, [recipientUserId]);
@@ -269,7 +271,7 @@ function BookForm() {
     const ownerId = recipientUserId;
     const seq = ++recipientsSeqRef.current;
     void loadRecipients().then(list => {
-      if (mounted && seq === recipientsSeqRef.current)
+      if (mounted && seq === recipientsSeqRef.current && ownerId === recipientUserIdRef.current)
         setPastRecipientsState({ userId: ownerId, items: list.filter(item => !removedRecipientsRef.current.has(item.phone)) });
     }).catch(() => undefined);
     return () => { mounted = false; };
@@ -284,11 +286,12 @@ function BookForm() {
       items: (prev.userId === ownerId ? prev.items : []).filter(item => item.phone !== phone),
     }));
     api<{ ok: true }>('/me/recipients/remove', { phone }).catch(e => {
+      if (ownerId !== recipientUserIdRef.current) return;
       removedRecipientsRef.current.delete(phone);
       const seq = ++recipientsSeqRef.current;
       setError(err(e));
       void loadRecipients().then(list => {
-        if (seq === recipientsSeqRef.current)
+        if (seq === recipientsSeqRef.current && ownerId === recipientUserIdRef.current)
           setPastRecipientsState({ userId: ownerId, items: list.filter(item => !removedRecipientsRef.current.has(item.phone)) });
       }).catch(() => undefined);
     });

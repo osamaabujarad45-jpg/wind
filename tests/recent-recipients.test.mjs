@@ -121,13 +121,41 @@ try {
     call('/me/recipients/remove', { token: raceUser.token, body: { phone: '0599720199' } }),
   ]);
   assert.equal(delRes.status, 'fulfilled', 'account deletion succeeds under concurrent recipient removal');
-  assert.equal(await hiddenFor(raceUser.user.id), 0, 'concurrent deletion leaves zero hidden_recipients rows');
-  if (remRes.status === 'fulfilled') {
-    assert.equal(await hiddenFor(raceUser.user.id), 0, 'if remove ran first, delete still scrubbed hidden_recipients');
+  if (remRes.status === 'rejected') {
+    assert.match(String(remRes.reason?.message ?? remRes.reason), /\b401\b/, 'concurrent removal after deletion must fail with 401, not 500');
   }
+  assert.equal(await hiddenFor(raceUser.user.id), 0, 'concurrent deletion leaves zero hidden_recipients rows');
+  await call('/me/recipients/remove', { token: raceUser.token, body: { phone: '0599720198' }, expect: 401 });
+  assert.equal(await hiddenFor(raceUser.user.id), 0, 'post-deletion removal is rejected and leaves zero hidden_recipients rows');
   await call('/me/delete', { token: other.token, body: { password: 'secret1' } });
   assert.equal(await hiddenFor(other.user.id), 0, 'deleting an account removes its hidden recipients');
   assert.equal(await hiddenFor(sender.user.id), 1, "another account's removals stay");
+
+  // Profile-switching regression: an active captain in personal mode (stored role='driver', accountMode='personal') can remove a recipient.
+  {
+    const { registerRecentRecipientRoutes } = await import('../server/domain/recent-recipients.ts');
+    const handlers = new Map();
+    const reg = (m, p, h) => handlers.set(`${m} ${p}`, h);
+    registerRecentRecipientRoutes(reg, {
+      db: persistence,
+      need: () => {},
+      needActive: () => {},
+      limit: async () => {},
+      identityKey: (k, v) => `${k}:${v}`,
+      fail: (s, msg) => { throw Object.assign(new Error(`${s} ${msg}`), { status: s }); },
+      normalizePhone: v => /^05[69]\d{7}$/.test(v) ? v : null,
+      all: (sql, ...args) => persistence.all(sql, ...args),
+      one: (sql, ...args) => persistence.one(sql, ...args),
+      run: (sql, ...args) => persistence.run(sql, ...args),
+    });
+    const removeHandler = handlers.get('POST /api/me/recipients/remove');
+    await persistence.scope(() => removeHandler({
+      user: { id: captain.user.id, role: 'customer', status: 'active', accountMode: 'personal', phone: captain.user.phone, name: captain.user.name },
+      body: { phone: '0599720177' },
+    }));
+    assert.equal(await hiddenFor(captain.user.id), 1, 'captain in personal mode can hide a recent recipient');
+    await persistence.run('DELETE FROM hidden_recipients WHERE user_id = ?', captain.user.id);
+  }
 
   // Backward pagination: >200 repeated orders to one recipient still discover earlier distinct recipients inside 30 days.
   const repeater = await call('/auth/register', { body: { phone: '0599720088', name: 'Repeater', password: 'secret1' } });
