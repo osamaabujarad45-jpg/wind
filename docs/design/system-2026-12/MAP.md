@@ -29,7 +29,7 @@ Detents (`MapSheet`): **peek** = grip + header + footer, never more than `PEEK_M
 | State | Pin | Top floating pill — line 1 (`label`, 1 line) | Top floating pill — line 2 (`caption`, 1 line) | Bottom floating control |
 | --- | --- | --- | --- | --- |
 | Resolved | rests | place name, or the saved landmark | category · hours · phone, or the street | Floating Confirm pickup / Confirm destination pill (no bottom sheet) |
-| Moving | lifts 14 px | skeleton 62% × 16 | skeleton 38% × 11 | Confirm and map controls fade out (`opacity: 0`, `pointerEvents: 'none'`) so 100% of the map is open |
+| Moving | lifts 14 px, scales 1.04× (suppressed under reduced motion) | skeleton 62% × 16 | skeleton 38% × 11 | Confirm and map controls fade out (`opacity: 0`, `pointerEvents: 'none'`) so 100% of the map is open |
 | Resolving (100 ms after drop until the answer) | rests | the town ("Tulkarm"), replaced by the place name when it arrives | empty | enabled: the point is the pickup, the words follow |
 | Locating (locate pressed) | rests | skeleton | skeleton | disabled |
 | Outside the area | rests | `pinOutsideArea` as a two-line label | — | Confirm disabled; Search icon in top pill |

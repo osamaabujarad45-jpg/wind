@@ -174,7 +174,7 @@ export function Countdown({ label, left, total, outcome, tone = 'attention' }: {
     </View>
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={{ height: 6, borderRadius: 3, backgroundColor: palette.muted, marginTop: space[2], overflow: 'hidden' }}>
-      <Animated.View style={{ width: `${Math.round(Math.max(0, Math.min(1, total)) * 100)}%` as `${number}%`, height: 6, borderRadius: 3, backgroundColor: color, opacity: 0.96 }} />
+      <View style={{ width: `${Math.round(Math.max(0, Math.min(1, total)) * 100)}%` as `${number}%`, height: 6, borderRadius: 3, backgroundColor: color }} />
     </View>
     {!!outcome && <Txt variant="caption" style={{ marginTop: space[2] }}>{outcome}</Txt>}
   </View>;
@@ -330,7 +330,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tabLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
   search: { minHeight: 52, borderRadius: radius.pill, backgroundColor: palette.muted, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] }, // room for Arabic descenders and hamzas
-  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, borderWidth: 1, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
+  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   person: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },
