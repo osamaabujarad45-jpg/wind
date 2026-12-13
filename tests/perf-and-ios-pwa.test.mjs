@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { ApiError, parseRetryAfterMs, request } from '../src/api-client.ts';
+import * as marketPack from '../src/market-pack.ts';
 import { initializeSqlite } from '../server/db/sqlite-schema.ts';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -350,7 +351,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     'expo-constants': { __esModule: true, default: { expoConfig: {} } },
     './api': {
       API_URL: 'http://localhost', ApiError, errorCode: () => 'server_error',
-      api: async path => path === '/runtime/configuration' ? runtimePayload() : mePayload(),
+      api: async path => path === '/runtime/configuration' ? runtimePayload() : path === '/markets' ? { activeMarket: { id: 'ps' } } : mePayload(),
       configureApi(next) { if (credential !== next) revision++; credential = next; },
       invalidateApiSessionActions() { revision++; },
       storage: { exclusive: fn => fn(), get: async key => key === 'token' ? 'tok-1' : null, set: noop },
@@ -375,6 +376,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     './native-push': { registerNativePush: noop, unregisterNativePush: noop },
     './background-location': { stopBackgroundLocation: noop },
     './driver-presence-runtime': { stopPresence: noop, suspendPresence() {}, validatePresenceContextOnLaunch: noop },
+    './market-pack': marketPack,
   };
   const sandbox = {
     exports: {},

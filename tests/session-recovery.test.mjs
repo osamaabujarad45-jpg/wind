@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as notice from '../src/phone/notice.ts'; // pure, so the real one runs
 import { createProtectedRecovery } from '../src/protected-recovery.ts';
 import * as chatOutbox from '../src/chat-outbox.ts'; // pure, so the real one runs
+import * as marketPack from '../src/market-pack.ts'; // pure, so the real one runs
 
 const source = ts.transpileModule(readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -70,6 +71,7 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
       if (profileRead && accounts[credential]) return accounts[credential];
       if (path === '/session/mode' && switchResponse) return switchResponse();
       if (path === '/runtime/configuration') return {};
+      if (path === '/markets') return { activeMarket: { id: 'ps' } };
       throw failure; }, errorCode: e => e instanceof ApiError ? e.message : 'server_error',
       configureApi(next, onUnauthorized) { if (credential !== next) { modeRevision = undefined; revision++; } credential = next; unauthorized = onUnauthorized; }, invalidateApiSessionActions() { revision++; }, storage },
     './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision,
@@ -107,6 +109,7 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
       if (pauseTracking) { const held = pauseTracking; pauseTracking = null; held.started(); await held.promise; }
       if (trackingError) throw trackingError;
     } }, './driver-presence-runtime': { suspendPresence() {}, stopPresence: async () => { if (pausePresence) { pausePresence.started(); await pausePresence.promise; } }, validatePresenceContextOnLaunch: noop },
+    './market-pack': marketPack,
   };
   const context = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; }, Date,
     window: { addEventListener: (event, fn) => listeners.set(event, fn), removeEventListener: event => listeners.delete(event) }, document: { documentElement: {} },

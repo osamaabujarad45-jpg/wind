@@ -187,6 +187,17 @@ export function activeMarket(configured?: string | null): MarketPack {
   return found ?? packIndex.get(DEFAULT_MARKET_ID)!;
 }
 
+/** Safely resolves the active MarketPack from a GET /api/markets payload (defaults to `ps`). */
+export function resolveSessionMarket(payload: unknown): MarketPack {
+  if (payload && typeof payload === 'object' && 'activeMarket' in payload) {
+    const active = (payload as { activeMarket?: unknown }).activeMarket;
+    if (active && typeof active === 'object' && 'id' in active && typeof (active as { id?: unknown }).id === 'string') {
+      return activeMarket((active as { id: string }).id);
+    }
+  }
+  return activeMarket();
+}
+
 /** Converts integer minor units (agorot / fils / halalas) to major units using the market's exact currency scale. */
 export function fromMinorUnits(minor: number, market: Pick<MarketPack, 'currency'>): number {
   if (!Number.isFinite(minor)) return Number.NaN;

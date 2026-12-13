@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { copy } from '../src/copy.ts';
+import * as marketPack from '../src/market-pack.ts';
 import * as model from '../src/model.ts';
 
 class FakeApiError extends Error {
@@ -384,6 +385,7 @@ function createSessionHarness({
     './native-push': { registerNativePush: noop, unregisterNativePush: noop },
     './background-location': { stopBackgroundLocation: noop },
     './driver-presence-runtime': { stopPresence: stopPresenceImpl ?? noop, suspendPresence() {}, validatePresenceContextOnLaunch: noop },
+    './market-pack': marketPack,
   };
   const sessionSandbox = {
     module: { exports: {} }, exports: {},
