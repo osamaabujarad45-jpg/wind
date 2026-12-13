@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, statSync, utimesSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,7 @@ const dbPath = join(dir, 'wind.db');
 const marker = join(dir, 'last-ok');
 writeFileSync(marker, 'ok');
 let api;
+let journeyApi;
 let openWalWriter;
 try {
   const fixture = new DatabaseSync(dbPath);
@@ -211,9 +213,88 @@ try {
     assert.equal(res.status, 2, `args ${JSON.stringify(badArgs)} must exit 2 (got ${res.status})`);
   }
 
-  console.log('Operational telemetry and isolated SQLite DR rehearsal passed');
+  // 4. P65.3: one business journey from a restored copy. The live server writes the journey, an online backup is taken
+  // while it still runs, the rehearsal must say GO, and a fresh server process on the restored copy serves real traffic.
+  const journeyPath = join(dir, 'journey.db'), restoredPath = join(dir, 'restored.db');
+  const journeyPassword = 'Synthetic-restore-12345';
+  const seed = new DatabaseSync(journeyPath);
+  let driverId;
+  try {
+    initializeSqlite(seed);
+    const hashed = await hashPassword(journeyPassword), at = Date.now();
+    const insert = seed.prepare('INSERT INTO users (phone,name,password,role,status,vehicle,created_at) VALUES (?,?,?,?,?,?,?)');
+    insert.run('0599182001', 'Restore admin', hashed, 'admin', 'active', null, at);
+    insert.run('0599182002', 'Restore customer', hashed, 'customer', 'active', null, at);
+    driverId = Number(insert.run('0599182003', 'Restore driver', hashed, 'driver', 'pending', 'car', at).lastInsertRowid);
+  } finally { seed.close(); }
+  const signIn = phone => call('/auth/login', { body: { phone, password: journeyPassword } });
+  journeyApi = await startApiProcess({ DB_PATH: journeyPath });
+  api = journeyApi;
+  const journeyAdmin = await signIn('0599182001');
+  const approved = await call(`/admin/users/${driverId}/approve`, { token: journeyAdmin.token, body: {} });
+  assert.equal(approved.status, 'active', 'the operator approves the pending driver through the API');
+  const journeyCustomer = await signIn('0599182002'), journeyDriver = await signIn('0599182003');
+  const booked = await call('/orders', { token: journeyCustomer.token, body: { requestId: randomUUID(), service: 'parcel', pickupCity: 'ramallah',
+    dropoffCity: 'nablus', option: 'small', shared: false, contact: '0599182002', detail: 'Synthetic restore box', pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic dropoff' } });
+  const accepted = await call(`/jobs/${booked.id}/accept`, { token: journeyDriver.token, body: {} });
+  assert.equal(accepted.status, 'assigned');
+  assert.equal(accepted.driverId, driverId);
+  const charge = await call('/admin/cash/adjustment', { token: journeyAdmin.token,
+    body: { driverId, amountCents: 700, reason: 'Synthetic restore charge', intent: 'charge', requestId: randomUUID() } });
+  assert.equal(charge.amountCents, 700);
+  // Online backup of the database the live server still holds open (WAL), then the source server goes away.
+  const live = new DatabaseSync(journeyPath, { readOnly: true });
+  try { await backup(live, restoredPath); } finally { live.close(); }
+  await journeyApi.stop();
+  journeyApi = undefined;
+  api = undefined;
+  const restoredRehearsal = await runSqliteDrRehearsal(restoredPath);
+  assert.equal(restoredRehearsal.stopGo, 'GO', JSON.stringify(restoredRehearsal));
+  assert.equal(restoredRehearsal.users, 3);
+  assert.equal(restoredRehearsal.activeOrders, 1);
+  assert.equal(restoredRehearsal.cashEntries, 1);
+  assert.equal(restoredRehearsal.totalCashEntriesCents, 700);
+
+  journeyApi = await startApiProcess({ DB_PATH: restoredPath });
+  api = journeyApi;
+  // A session issued before the backup still authenticates, and the persisted passwords sign in again.
+  assert.equal((await call('/me', { token: journeyCustomer.token })).user.phone, '0599182002');
+  const restoredCustomer = await signIn('0599182002'), restoredDriver = await signIn('0599182003'), restoredAdmin = await signIn('0599182001');
+  const restoredOrder = await call(`/orders/${booked.id}`, { token: restoredCustomer.token });
+  assert.equal(restoredOrder.status, 'assigned');
+  assert.equal(restoredOrder.driverId, driverId);
+  const restoredCash = await call('/driver/cash', { token: restoredDriver.token });
+  assert.ok(restoredCash.entries.some(entry => entry.id === charge.id && entry.amountCents === 700), JSON.stringify(restoredCash.entries));
+  // Authoritative mutations on the restored copy: the driver advances the job and settles a cash handover.
+  const atPickup = await call(`/orders/${booked.id}/advance`, { token: restoredDriver.token, body: { expectedStatus: 'assigned', requestId: randomUUID() } });
+  assert.equal(atPickup.status, 'at_pickup');
+  assert.equal((await call(`/orders/${booked.id}`, { token: restoredCustomer.token })).status, 'at_pickup');
+  const remittance = await call('/admin/cash/remittance', { token: restoredAdmin.token,
+    body: { driverId, amountCents: 300, note: 'Synthetic restore handover', requestId: randomUUID() } });
+  assert.equal(remittance.status, 'pending');
+  const confirmed = await call(`/driver/cash/${remittance.id}/confirm`, { token: restoredDriver.token, body: { decision: 'confirm' } });
+  assert.equal(confirmed.status, 'confirmed');
+  await journeyApi.stop();
+  journeyApi = undefined;
+  api = undefined;
+  const restoredDb = new DatabaseSync(restoredPath, { readOnly: true });
+  try {
+    assert.equal(restoredDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.deepEqual(restoredDb.prepare('PRAGMA foreign_key_check').all(), []);
+    assert.equal(restoredDb.prepare('SELECT status FROM orders WHERE id=?').get(booked.id).status, 'at_pickup');
+    assert.equal(restoredDb.prepare("SELECT COUNT(*) AS count FROM cash_entries WHERE status='confirmed'").get().count, 2);
+  } finally { restoredDb.close(); }
+  const sourceDb = new DatabaseSync(journeyPath, { readOnly: true });
+  try {
+    assert.equal(sourceDb.prepare('SELECT status FROM orders WHERE id=?').get(booked.id).status, 'assigned', 'restored-copy traffic never reaches the source');
+    assert.equal(sourceDb.prepare('SELECT COUNT(*) AS count FROM cash_entries').get().count, 1);
+  } finally { sourceDb.close(); }
+  assert.equal((await runSqliteDrRehearsal(restoredPath)).stopGo, 'GO', 'the restored copy stays consistent after live traffic');
+
+  console.log('Operational telemetry, isolated SQLite DR rehearsal and restored-copy business journey passed');
 } finally {
   try { openWalWriter?.close(); } catch { /* ignore */ }
+  if (journeyApi && journeyApi !== api) await journeyApi.stop();
   if (api) await api.stop();
   rmSync(dir, { recursive: true, force: true });
 }

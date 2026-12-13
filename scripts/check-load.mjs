@@ -253,6 +253,13 @@ if (process.argv.includes('--serve')) {
       const p95 = percentile(commands.map(record => record.ms), .95);
       performanceGates.push({ gate: 'critical command acknowledgment p95 < 1000ms', actualMs: p95, passed: p95 < 1000 });
     }
+    // Q13 budget (docs/quality/performance.md): local booking p95 < 300ms over every idempotent booking request. Any run
+    // that includes a mixed phase must have measured bookings; none at all fails instead of passing silently.
+    if (!selectedPhase || selectedPhase.startsWith('mixed-')) {
+      const bookings = records.filter(record => record.operation === 'book-idempotent');
+      const p95 = percentile(bookings.map(record => record.ms), .95);
+      performanceGates.push({ gate: `local booking p95 < 300ms (${bookings.length} book-idempotent requests)`, actualMs: p95, passed: p95 !== null && p95 < 300 });
+    }
     for (const gate of performanceGates) console.log(`${gate.passed ? 'PASS' : 'FAIL'} ${gate.gate}: ${gate.actualMs}ms`);
     assert.deepEqual(performanceGates.filter(gate => !gate.passed), [], 'Handoff performance targets were not met');
   } finally {

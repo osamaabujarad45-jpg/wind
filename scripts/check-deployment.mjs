@@ -16,6 +16,14 @@ function readOrigin(flag, fallback) {
 }
 const origin = readOrigin('--origin');
 const apiOrigin = readOrigin('--api-origin', origin);
+// Installed builds keep calling a retired API host forever (scripts/retired-api-hosts.json): never certify one.
+const retiredHosts = JSON.parse(await readFile(new URL('./retired-api-hosts.json', import.meta.url), 'utf8')).map(host => host.toLowerCase());
+const retiredTargets = [['--origin', origin], ['--api-origin', apiOrigin]].filter(([, value]) => retiredHosts.includes(new URL(value).hostname.toLowerCase()));
+if (retiredTargets.length) {
+  for (const [flag, value] of retiredTargets) console.log(`FAIL retired API host: ${flag} ${value} is listed in scripts/retired-api-hosts.json`);
+  console.log('Refused before any request; use the current public API origin.');
+  process.exit(1);
+}
 const checks = [];
 const record = (name, ok, detail = '') => checks.push({ name, ok, detail });
 async function get(path) {
@@ -66,8 +74,9 @@ await check('web bundle API origin', async () => {
     .map(match => match[1]).filter(path => path.includes('/_expo/static/js/web/'));
   if (home.status !== 200 || !scripts.length) return record('web bundle API origin', false, 'Web bundle is missing');
   const bundles = await Promise.all(scripts.map(get));
-  record('web bundle API origin', bundles.every(bundle => bundle.status === 200) && bundles.some(bundle => bundle.body.includes(apiOrigin)),
-    `Expected ${apiOrigin} in the served bundle`);
+  const retired = retiredHosts.filter(host => bundles.some(bundle => bundle.body.toLowerCase().includes(host)));
+  record('web bundle API origin', bundles.every(bundle => bundle.status === 200) && bundles.some(bundle => bundle.body.includes(apiOrigin)) && !retired.length,
+    retired.length ? `Served bundle names retired API host ${retired.join(', ')}` : `Expected ${apiOrigin} in the served bundle`);
 });
 for (const result of checks) console.log(`${result.ok ? 'PASS' : 'FAIL'} ${result.name}${result.detail ? `: ${result.detail}` : ''}`);
 if (checks.some(result => !result.ok)) process.exitCode = 1;

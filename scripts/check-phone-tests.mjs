@@ -60,29 +60,55 @@ function foreground(run, pkg) {
     return focus ? namesPackage(focus, pkg) : false;
   } catch { return false; }
 }
+// Waits between hierarchy attempts: short first, so a transient UIAutomation hiccup recovers quickly, then longer, so a
+// competing accessibility or mirroring session has time to let go. One more attempt than waits.
+export const SNAPSHOT_RETRY_DELAYS_MS = Object.freeze([500, 1000, 1500, 2000, 2500, 3000, 3500]);
+const oneLine = value => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+// Why one `uiautomator dump` attempt produced no evidence. On Android 16 a dump killed by the system (UIAutomation
+// already bound by another client) comes back as exit 137 through ADB's shell protocol.
+export function dumpFailure(error) {
+  const output = [error?.stderr, error?.stdout].map(part => part?.toString() ?? '').join('\n');
+  const reported = output.split('\n').find(line => /error:/i.test(line));
+  const killed = error?.status === 137 || /\bexit(?:ed)?(?: with)?(?: code| status)? 137\b/i.test(`${error?.message ?? ''}\n${output}`);
+  const detail = killed ? 'exit 137' : error?.status != null ? `exit ${error.status}` : error?.signal ? `signal ${error.signal}` : 'failed';
+  return { killed, summary: reported ? `${detail} (${oneLine(reported)})` : detail };
+}
 export async function snapshot(name, role, { run = adb, wait = pause, directory = output } = {}) {
   assert.match(name, /^[a-z0-9_-]+$/i);
   assert.ok(Object.hasOwn(packages, role), 'Name the expected test role');
-  const pkg = packages[role], nonce = randomUUID();
+  const pkg = packages[role], nonce = randomUUID(), attempts = SNAPSHOT_RETRY_DELAYS_MS.length + 1;
   mkdirSync(directory, { recursive: true });
-  for (let attempt = 0; attempt < 8; attempt++) {
+  let last = 'no attempt', killed = false;
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const path = `/sdcard/wind-${nonce}-${attempt}.xml`;
     let xml;
     try {
-      const report = run('shell', 'uiautomator', 'dump', '--compressed', path).toString();
-      if (!/error:/i.test(report)) xml = run('shell', 'cat', path).toString();
-    } catch { /* A failed dump is never evidence. A fresh path is used on every try. */ }
-    finally { try { run('shell', 'rm', '-f', path); } catch { /* only this attempt's temporary file */ } }
+      let report;
+      try { report = run('shell', 'uiautomator', 'dump', '--compressed', path).toString(); }
+      catch (error) { const failure = dumpFailure(error); killed ||= failure.killed; last = `dump ${failure.summary}`; }
+      // A dump that reports an error may leave nothing or an old file behind: never read it as evidence.
+      if (report !== undefined && /error:/i.test(report)) last = `dump ${oneLine(report.split('\n').find(line => /error:/i.test(line)))}`;
+      else if (report !== undefined) {
+        try { xml = run('shell', 'cat', path).toString(); } catch { last = 'hierarchy file unreadable'; }
+      }
+    } finally { try { run('shell', 'rm', '-f', path); } catch { /* only this attempt's temporary file */ } }
     const ui = xml?.includes('</hierarchy>') ? nodes(xml) : [];
-    if (ui[0]?.package === pkg && foreground(run, pkg)) {
-      const image = run('exec-out', 'screencap', '-p');
-      if (foreground(run, pkg)) {
-        writeFileSync(join(directory, `${name}.xml`), xml);
-        writeFileSync(join(directory, `${name}.png`), image);
-        return ui;
+    if (xml !== undefined && !ui.length) last = 'incomplete hierarchy';
+    else if (ui.length && ui[0].package !== pkg) last = `hierarchy belongs to ${ui[0].package ?? 'unknown'}`;
+    else if (ui.length) {
+      // One focus check before the capture keeps another app off disk; the check after it proves the picture is ours.
+      if (!foreground(run, pkg)) last = 'not foreground before capture';
+      else {
+        const image = run('exec-out', 'screencap', '-p');
+        if (foreground(run, pkg)) {
+          writeFileSync(join(directory, `${name}.xml`), xml);
+          writeFileSync(join(directory, `${name}.png`), image);
+          return ui;
+        }
+        last = 'focus changed during capture';
       }
     }
-    if (attempt < 7) await wait(1500);
+    if (attempt < SNAPSHOT_RETRY_DELAYS_MS.length) await wait(SNAPSHOT_RETRY_DELAYS_MS[attempt]);
   }
   let captured = false;
   try {
@@ -96,7 +122,8 @@ export async function snapshot(name, role, { run = adb, wait = pause, directory 
   } catch { /* The blocked result is more useful than a second ADB error. */ }
   const holder = focusedPackage(run);
   const prompt = /permissioncontroller/.test(holder) ? ' (answer the Android permission prompt on the phone)' : '';
-  throw new Error(`BLOCKED: no fresh ${pkg} hierarchy after 8 attempts; diagnostic screenshot: ${captured ? 'saved' : 'unavailable'}; foreground: ${holder}${prompt}`);
+  const hint = killed ? '; uiautomator exited 137 — close any competing accessibility/mirroring session or unlock/retry' : '';
+  throw new Error(`BLOCKED: no fresh ${pkg} hierarchy after ${attempts} attempts; last attempt: ${last}; diagnostic screenshot: ${captured ? 'saved' : 'unavailable'}; foreground: ${holder}${prompt}${hint}`);
 }
 function sdkTool(name, extension = process.platform === 'win32' ? '.bat' : '') {
   const explicit = process.env[name === 'aapt' ? 'AAPT_COMMAND' : 'APKSIGNER_COMMAND']?.trim();

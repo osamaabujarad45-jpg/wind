@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copy } from '../src/copy.ts';
-import { captureRun, displayFocus, ordinarySignIn, roleIdentityShown, snapshot, verifyInstalled } from '../scripts/check-phone-tests.mjs';
+import { captureRun, displayFocus, dumpFailure, ordinarySignIn, roleIdentityShown, snapshot, SNAPSHOT_RETRY_DELAYS_MS, verifyInstalled } from '../scripts/check-phone-tests.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'wind-phone-evidence-'));
 const pkg = 'ps.wind.app.testcustomer', other = 'ps.wind.app.testdriver';
@@ -44,6 +44,39 @@ try {
     }
     assert.deepEqual(removed, dumps);
   }
+  // Android 16 exit 137: the reason reaches the BLOCKED message, retries back off progressively, and a matching
+  // foreground never turns a failed dump (or an error report next to a stale file) into evidence.
+  for (const failure of ['killed', 'reported']) {
+    const waits = [];
+    let reads = 0, dumps = 0;
+    const run = (...args) => {
+      if (args.includes('uiautomator')) {
+        dumps++;
+        if (failure === 'reported') return Buffer.from('ERROR: could not get idle state.\n');
+        throw Object.assign(new Error('Command failed: adb shell uiautomator dump'), { status: 137, signal: null, stderr: Buffer.from(''), stdout: Buffer.from('') });
+      }
+      if (args.includes('rm')) return;
+      if (args.includes('cat')) { reads++; return Buffer.from(`<hierarchy><node package="${pkg}" text="stale" /></hierarchy>`); }
+      if (args.includes('dumpsys')) return Buffer.from(`mCurrentFocus=Window{abc u0 ${pkg}/.MainActivity}`);
+      if (args.includes('screencap')) return Buffer.from('test image');
+      throw new Error('Unexpected ADB operation');
+    };
+    const attempt = snapshot(`dump-${failure}`, 'customer', { directory, run, wait: async ms => { waits.push(ms); } });
+    await assert.rejects(attempt, failure === 'killed'
+      ? /after 8 attempts; last attempt: dump exit 137;.*uiautomator exited 137 — close any competing accessibility\/mirroring session or unlock\/retry$/
+      : /last attempt: dump ERROR: could not get idle state\.;(?!.*exited 137)/);
+    assert.equal(dumps, 8);
+    assert.equal(reads, 0, 'a failed dump never reads XML, even when the app holds the screen');
+    assert.deepEqual(waits, [...SNAPSHOT_RETRY_DELAYS_MS]);
+    assert.deepEqual(waits, [500, 1000, 1500, 2000, 2500, 3000, 3500], 'bounded progressive backoff');
+    assert.equal(existsSync(join(directory, `dump-${failure}.xml`)), false);
+    assert.equal(existsSync(join(directory, `dump-${failure}.png`)), false, 'no evidence image without a fresh hierarchy');
+    assert.equal(existsSync(join(directory, `dump-${failure}-blocked.png`)), true, 'only the labelled diagnostic capture');
+  }
+  assert.deepEqual(dumpFailure(Object.assign(new Error('Command failed'), { status: 137 })), { killed: true, summary: 'exit 137' });
+  assert.deepEqual(dumpFailure(Object.assign(new Error('Command failed'), { status: 1, stderr: Buffer.from('ERROR: null root node returned by UiTestAutomationBridge.\n') })),
+    { killed: false, summary: 'exit 1 (ERROR: null root node returned by UiTestAutomationBridge.)' });
+  assert.deepEqual(dumpFailure(Object.assign(new Error('spawnSync adb ETIMEDOUT'), { status: null, signal: 'SIGTERM' })), { killed: false, summary: 'signal SIGTERM' });
   // Android 16 (SM-A5360): no focus line in `dumpsys window windows`; per-display focus, mirror display first.
   const displays = (mirror, physical) => [
     '  Display: mDisplayId=218', `  mCurrentFocus=${mirror ? `Window{9 u0 ${mirror}/.MainActivity}` : 'null'}`,
