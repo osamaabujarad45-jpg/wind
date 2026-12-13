@@ -730,7 +730,7 @@ type Ctx = { user: User | null; body: Row; params: string[]; query: URLSearchPar
 type Handler = (ctx: Ctx & { user: User }) => unknown;
 const routes: [string, RegExp, Handler, boolean?][] = [];
 const route = (method: string, path: string, handler: Handler, isPublic = false) =>
-  routes.push([method, new RegExp(`^${path.replace(/:\w+/g, '(\\d+)')}$`), handler, isPublic]);
+  routes.push([method, new RegExp(`^${method === 'PATCH' && path === '/api/me/places/:id' ? '/api/me/places/([^/]*)' : path.replace(/:\w+/g, '(\\d+)')}$`), handler, isPublic]);
 
 export const eligibility = new Eligibility(persistence, fail); // exported for the admin-assign test seam
 registerEligibilityRoutes(route, eligibility, async (order, action, actorId, officeLeg = false) => {
@@ -1913,6 +1913,37 @@ route('POST', '/api/me/places', async ({ user, body }) => {
       if ((await one('SELECT COUNT(*) n FROM saved_places WHERE user_id = ?', user.id))!.n >= MAX_PLACES) fail(409, 'places_full');
       (await run('INSERT INTO saved_places (user_id, label, city, note, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', user.id, body.label, body.city, note, point?.latitude ?? null, point?.longitude ?? null, Date.now()));
     }
+    (await persistence.exec('COMMIT'));
+  } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
+  return (await places(user));
+});
+route('PATCH', '/api/me/places/:id', async ({ user, params, body }) => {
+  need(user, 'customer');
+  const id = Number(params[0]);
+  if (!Number.isSafeInteger(id) || id <= 0) fail(400, 'invalid_input');
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'invalid_input');
+  if (Object.keys(body).some(key => !['label', 'note', 'point'].includes(key))) fail(400, 'invalid_input');
+  const hasLabel = Object.prototype.hasOwnProperty.call(body, 'label');
+  const hasNote = Object.prototype.hasOwnProperty.call(body, 'note');
+  const hasPoint = Object.prototype.hasOwnProperty.call(body, 'point');
+  if (!hasLabel && !hasNote && !hasPoint) fail(400, 'invalid_input');
+  if (hasLabel && !['home', 'work', 'other'].includes(body.label)) fail(400, 'invalid_input');
+  const noteInput = hasNote ? text(body.note, 200) : undefined;
+  if (hasPoint && body.point !== null && (typeof body.point !== 'object' || Array.isArray(body.point)
+    || Object.keys(body.point).some(key => !['latitude', 'longitude'].includes(key)))) fail(400, 'invalid_input');
+  (await persistence.exec('BEGIN IMMEDIATE'));
+  try {
+    if (persistence.backend === 'postgres') await all('SELECT id FROM saved_places WHERE user_id = ? FOR UPDATE', user.id);
+    const current = (await one('SELECT id, label, city, note, lat, lng FROM saved_places WHERE id = ? AND user_id = ?', id, user.id)) ?? fail(404, 'not_found');
+    const label = hasLabel ? body.label : current.label;
+    const note = noteInput ?? current.note;
+    const point = hasPoint ? bookedPoint(body.point, current.city) : undefined;
+    if (await one('SELECT id FROM saved_places WHERE user_id = ? AND city = ? AND note = ? AND id <> ?', user.id, current.city, note, id)) fail(409, 'place_exists');
+    if (label !== 'other') (await run('DELETE FROM saved_places WHERE user_id = ? AND label = ? AND id <> ?', user.id, label, id));
+    const result = hasPoint
+      ? await run('UPDATE saved_places SET label = ?, note = ?, lat = ?, lng = ? WHERE id = ? AND user_id = ?', label, note, point?.latitude ?? null, point?.longitude ?? null, id, user.id)
+      : await run('UPDATE saved_places SET label = ?, note = ? WHERE id = ? AND user_id = ?', label, note, id, user.id);
+    if (!result.changes) fail(404, 'not_found');
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return (await places(user));

@@ -678,13 +678,13 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
   const { row, rtl, align, language } = useCopy();
   const { fontScale } = useWindowDimensions();
   const stacked = !!value && (!!below || fontScale > wrapAbove);
-  return <Press accessibilityLabel={value ? `${label}: ${value}` : label} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
+  return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
     <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
       <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(1, fontScale)}
-        style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{label}</Text>
-      {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{value}</Text>}
+        style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{ownText(label)}</Text>
+      {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{ownText(value)}</Text>}
     </View>
     {!danger && !action && <Ionicons name={expanded === undefined ? rtl ? 'chevron-back' : 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'}
       size={16} color={palette.faint} />}

@@ -198,6 +198,17 @@
       }
     },
     {
+      "id": "boundary:PATCH:/api/me/places/:id",
+      "role": "anonymous",
+      "method": "PATCH",
+      "path": "/me/places/999999999",
+      "request": {},
+      "httpStatus": 401,
+      "response": {
+        "error": "unauthorized"
+      }
+    },
+    {
       "id": "boundary:DELETE:/api/me/places/:id",
       "role": "anonymous",
       "method": "DELETE",

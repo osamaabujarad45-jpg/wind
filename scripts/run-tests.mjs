@@ -99,6 +99,7 @@ const suites = [
   "safety.test.mjs",
   "order-announcements.test.mjs",
   "places.test.mjs",
+  "saved-places-edit.test.mjs",
   "schedule.test.mjs",
   "cancel-race.test.mjs",
   "roads.test.mjs",

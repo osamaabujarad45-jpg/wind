@@ -598,6 +598,7 @@ export function AccountScreen() {
       <PasswordCard inline />
     </ListGroup>
     <ListGroup bare>
+      {user.role === 'customer' && profile?.mode !== 'shop' && <ListRow icon="bookmark-outline" label={c.savedPlaces} onPress={() => router.push('/places')} />}
       <ListRow icon="language-outline" label={c.languageTitle} value={c.language} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
       <ThemeRow captain={user.role === 'driver'} />
       {pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
