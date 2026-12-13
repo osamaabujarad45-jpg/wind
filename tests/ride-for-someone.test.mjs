@@ -68,9 +68,22 @@ try {
     }
     // Any spelling of another person's number is still another person.
     assert.equal((await book(booker, { pickupContact: '+970 599 740 101' }, { quote, expect: 400 })).error, 'rider_consent_needed');
+    // Putting another person's phone in `contact` (omitted pickupContact, or own pickupContact + foreign contact) also requires consent.
+    // Price without contact (as the app does) so the quote leaves contact open until commit.
+    const openContactInput = { ...rideInput(booker), contact: undefined };
+    const beforeBypass = await orderCount(booker.user.id);
+    assert.equal((await book(booker, { contact: RIDER }, { quote, expect: 400, input: openContactInput })).error, 'rider_consent_needed', `quote=${quote} foreign contact without pickupContact`);
+    assert.equal((await book(booker, { contact: RIDER, pickupContact: booker.user.phone }, { quote, expect: 400, input: openContactInput })).error, 'rider_consent_needed', `quote=${quote} foreign contact with own pickupContact`);
+    assert.equal(await orderCount(booker.user.id), beforeBypass, 'refused foreign-contact bypass stores no order');
+    const allowedForeignContact = await book(booker, { contact: RIDER, riderConsent: true }, { quote, input: openContactInput });
+    assert.equal(allowedForeignContact.pickupContact, RIDER, `quote=${quote} foreign contact succeeds with consent`);
+    await cancel(allowedForeignContact);
     // An invalid rider phone stays invalid_phone, consent or not.
     assert.equal((await book(booker, { pickupContact: '12345', riderConsent: true }, { quote, expect: 400 })).error, 'invalid_phone');
   }
+  // /price itself must not store a rider phone on a quote without consent.
+  assert.equal((await call('/price', { token: booker.token, body: { ...rideInput(booker), pickupContact: RIDER }, expect: 400 })).error, 'rider_consent_needed');
+  assert.equal((await call('/price', { token: booker.token, body: { ...rideInput(booker), contact: RIDER }, expect: 400 })).error, 'rider_consent_needed');
 
   // ---- for self: the booker's own phone (any spelling) or no pickupContact needs no consent ----
   for (const quote of [false, true]) {

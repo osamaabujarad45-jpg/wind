@@ -1,4 +1,4 @@
-import { isCity, optionsFor, services, validParcelPieceCount, validParcelPriority, type CashPayer, type CityId, type Order, type ParcelPriority, type Point, type Role, type Service } from './model.ts';
+import { isCity, isValidPhone, optionsFor, services, validParcelPieceCount, validParcelPriority, type CashPayer, type CityId, type Order, type ParcelPriority, type Point, type Role, type Service } from './model.ts';
 import { validFreightScope, type FreightScope } from './freight-scope.ts';
 import { newRequestId } from './command-id.ts';
 import { serverOffset } from './api-clock.ts';
@@ -89,7 +89,7 @@ export function readBooking(saved: string | null): PendingBooking | null {
     || !validParcelPriority(p.service, p.priority)
     || !validParcelPieceCount(p.service, p.pieceCount)
     || (p.cashPayer !== undefined && (p.service !== 'parcel' || (p.cashPayer !== 'sender' && p.cashPayer !== 'recipient')))
-    || (p.pickupContact !== undefined && (p.service !== 'ride' || typeof p.pickupContact !== 'string' || p.riderConsent !== true))
+    || (p.pickupContact !== undefined && (p.service !== 'ride' || typeof p.pickupContact !== 'string' || !isValidPhone(p.pickupContact) || p.riderConsent !== true))
     || (p.riderConsent !== undefined && (p.riderConsent !== true || p.pickupContact === undefined))
     || (p.quoteId !== undefined && !uuid.test(p.quoteId))
     || (p.declaredScope !== undefined && (p.service !== 'freight' || !validFreightScope(p.declaredScope)))

@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../customer-location';
 import { pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, clampParcelPieceCount, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type RecentRecipient, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
+import { city, clampParcelPieceCount, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, normalizePhone, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type RecentRecipient, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -752,7 +752,15 @@ function BookForm() {
         if (saved && latest.current) void checkPending(latest.current); // an unknown answer arms the deadline re-check
       } else {
         const confirmOffline = !retrying && errorCode(e) === 'captain_confirm_offline';
-        setError(confirmOffline ? '' : err(e));
+        const consentNeeded = errorCode(e) === 'rider_consent_needed';
+        if (consentNeeded) {
+          setForOther(true);
+          setInvalid(i => ({ ...i, rider: c.fieldRequired }));
+          setError(c.riderAgreed);
+          if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.riderAgreed));
+        } else {
+          setError(confirmOffline ? '' : err(e));
+        }
         if (confirmOffline) setOfflineAskedFor(consentKey);
         if (e.status && e.status < 500 && ![401, 408, 426, 429].includes(e.status) && errorCode(e) !== 'idempotency_conflict'
           && (!retrying || errorCode(e) === 'priority_cutoff') && errorCode(e) !== 'booking_command_expired') {
@@ -1121,7 +1129,13 @@ function BookForm() {
       {service === 'ride' && <View style={styles.group} onLayout={e => { offsets.current.rider = e.nativeEvent.layout.y; }}>
         <Check checked={forOther} label={c.rideForOther} disabled={locked} onChange={toggleForOther} />
         {forOther && <>
-          <Field label={c.phone} icon="call-outline" value={riderPhone} onChangeText={edit('riderPhone', setRiderPhone)} placeholder={c.phoneHint}
+          <Field label={c.phone} icon="call-outline" value={riderPhone}
+            onChangeText={next => {
+              const prevNorm = normalizePhone(riderPhone), nextNorm = normalizePhone(next);
+              if (riderOk && (prevNorm !== nextNorm || (!prevNorm && next.trim() !== riderPhone.trim()))) setRiderOk(false);
+              edit('riderPhone', setRiderPhone)(next);
+            }}
+            placeholder={c.phoneHint}
             keyboardType="phone-pad" error={invalid.riderPhone} disabled={locked} maxLength={20} />
           <Check checked={riderOk} label={c.riderAgreed} error={invalid.rider} disabled={locked}
             onChange={v => { setRiderOk(v); if (v) edit('rider', () => {})(''); }} />

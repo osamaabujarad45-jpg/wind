@@ -74,7 +74,7 @@ function harness(overrides = {}) {
     Platform: { OS: 'web' }, AccessibilityInfo: { announceForAccessibility() {} }, aloud,
     fill: template => template, money: value => `${value}NIS`, err: e => (typeof e === 'string' ? e : e?.message ?? String(e)),
     c: new Proxy({}, { get: (_t, key) => String(key) }),
-    setError: () => {}, setField: () => {}, setPriority: () => {}, setStep: () => {}, setSlot: () => {}, setSheetOpen: () => {}, setInvalid: () => {},
+    setError: () => {}, setField: () => {}, setPriority: () => {}, setStep: () => {}, setSlot: () => {}, setSheetOpen: () => {}, setInvalid: () => {}, setForOther: () => {},
     setBusy: () => {}, setOutcome: () => {}, setPromoInput: () => {}, setPromoError: () => {}, setCredits: () => {},
     setPending: value => { state.pending = value; }, setPromo: v => { calls.setPromo.push(structuredClone(v)); },
     setChecking: v => { calls.setChecking.push(v); state.checking = v; },
@@ -146,6 +146,27 @@ await check('G-U-04: a ride for someone else sends the rider phone and consent; 
   await parcel.submit();
   const sent = readBooking(parcel.calls.writes[0].value);
   assert.ok(!('pickupContact' in sent.payload) && !('riderConsent' in sent.payload), 'a parcel never carries a rider');
+  // Recovery validation: malformed or empty persisted pickupContact must be rejected by readBooking even with riderConsent: true.
+  const validSaved = JSON.parse(h.calls.writes[0].value);
+  for (const badPhone of ['', '   ', '12345', 'not-a-phone']) {
+    const tampered = JSON.stringify({ ...validSaved, payload: { ...validSaved.payload, pickupContact: badPhone, riderConsent: true } });
+    assert.throws(() => readBooking(tampered), /invalid_pending_booking/, `readBooking rejects invalid persisted rider phone ${JSON.stringify(badPhone)}`);
+  }
+  // Server rider_consent_needed error reveals the rider section, marks rider invalid, and shows c.riderAgreed (no generic fallback).
+  const shown = { forOther: null, invalid: null, error: null, announced: [] };
+  const consentH = harness({ ...rideFor, riderPhone: '0599740101', riderOk: true });
+  consentH.context.api = async () => { throw new consentH.context.ApiError('rider_consent_needed', 400); };
+  consentH.context.errorCode = e => e?.message;
+  consentH.context.Platform = { OS: 'android' };
+  consentH.context.setForOther = v => { shown.forOther = v; };
+  consentH.context.setInvalid = fn => { shown.invalid = typeof fn === 'function' ? fn({}) : fn; };
+  consentH.context.setError = v => { shown.error = v; };
+  consentH.context.AccessibilityInfo = { announceForAccessibility: v => shown.announced.push(v) };
+  await consentH.submit();
+  assert.equal(shown.forOther, true, 'rider_consent_needed reveals rider section');
+  assert.equal(shown.invalid?.rider, 'fieldRequired', 'rider_consent_needed marks rider consent invalid');
+  assert.equal(shown.error, 'riderAgreed', 'rider_consent_needed shows existing riderAgreed label');
+  assert.equal(shown.announced.length, 1, 'rider_consent_needed announces error for screen readers');
 });
 
 // Legitimate valid submission.
