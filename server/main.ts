@@ -28,6 +28,7 @@ import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, r
 import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
 import { registerActiveGpsRoutes } from './domain/active-gps-routes.ts';
+import { bookedPickup, pendingPickup, registerPickupRoutes } from './domain/pickup-change.ts';
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
@@ -413,6 +414,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
   // T33: destination-change visibility and pending card follow the capability, not the dialect.
   // One capability probe per request, not per order in a list.
   const canChangeDest = (personal || assigned) && (destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
+  const pickupChange = (personal || assigned) && rideInfo?.arrivedAt == null ? await pendingPickup(persistence, r) : null;
   const destinationChange = canChangeDest && destinationEligible(r)
     ? await pendingDestination(persistence, r) : null;
   return {
@@ -428,6 +430,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones ? r.recipient_phone ?? null : null,
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
+    ...(personal && r.booked_pickup_lat != null && { bookedPickupPoint: bookedPickup(r) }),
+    ...(pickupChange && { pendingPickup: pickupChange }),
     ...(destinationChange && { destinationChange }),
     handoverCode: owner ? r.handover_code ?? null : null, // the customer gives it to the driver at delivery
     // SHIP-04: parcel pickup code is shown only to the sender; the assigned captain learns only that pickup requires one.
@@ -1775,8 +1779,9 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     await run('DELETE FROM captain_profiles WHERE user_id = ?', user.id);
     await run('UPDATE users SET captain_state = NULL WHERE id = ?', user.id);
     await phoneIdentity.forget(user.id, current?.phone, actorId);
-    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
+    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
       WHERE customer_id = ?`, user.id));
+    await run('DELETE FROM pickup_changes WHERE customer_id = ?', user.id);
     // T33: the privacy scrub follows the capability on both backends (destination_changes hosts proposals).
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
@@ -2085,6 +2090,7 @@ type PushKind = 'assigned' | 'at_pickup' | 'in_transit' | 'completed' | 'returne
   | 'offer' | 'offer_accepted' // SPEC-offer-alerts.md
   | 'on_hold' | 'returning' | 'decided' // SPEC-exception-push.md
   | 'approved' | 'support' | 'support_reply' | 'cash' | 'attention' | 'safety' | 'plan'
+  | 'pickup_request' | 'pickup_accepted' | 'pickup_declined'
   | 'destination_request' | 'destination_accepted' | 'destination_declined' | 'admin_assigned' | 'admin_unassigned' | 'dispatch_assigned' // WP-02
   | 'merchant_order' | 'shop_consent' | 'shop_update' // shop delivery (SRS §7)
   | 'office' | 'captain_offline' | 'captain_idle'; // SHIP-19 returned goods at the office
@@ -4001,6 +4007,9 @@ async function restoredDiscount(orderId: number, price: number, current: number 
 }
 
 registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrderLive });
+registerPickupRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
+  db: persistence, safetyFree, queuePush, wakeOrderLive, getOrder,
+  arrived: async (r, user) => r.service === 'ride' && (await rideLifecycle.summary(r.id, user, r))?.arrivedAt != null });
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
   db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, wakeOrderLive, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });

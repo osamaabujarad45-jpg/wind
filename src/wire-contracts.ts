@@ -54,7 +54,7 @@ export function readOrder(value: unknown): Order {
   requireContract(integer(o.id,1) && services.includes(o.service) && statuses.includes(o.status) && isCity(o.pickupCity) && isCity(o.dropoffCity)
     && finite(o.price) && integer(o.createdAt) && integer(o.updatedAt) && typeof o.pickupNote === 'string' && typeof o.dropoffNote === 'string');
   for (const id of [o.customerId,o.driverId]) requireContract(id === null || integer(id,1));
-  for (const point of [o.pickupPoint,o.dropoffPoint,o.driverLocation]) if (point != null) requireContract(object(point)
+  for (const point of [o.pickupPoint,o.bookedPickupPoint,o.pendingPickup?.point,o.dropoffPoint,o.driverLocation]) if (point != null) requireContract(object(point)
     && typeof point.latitude === 'number' && Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90
     && typeof point.longitude === 'number' && Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180);
   if (o.recovery !== undefined) requireContract(object(o.recovery) && o.recovery.schemaVersion === 1
@@ -68,6 +68,10 @@ export function readOrder(value: unknown): Order {
   if (o.ride != null) requireContract(object(o.ride) && nullableTime(o.ride.arrivedAt) && nullableTime(o.ride.graceUntil)
     && typeof o.ride.boardingRequired === 'boolean' && typeof o.ride.boardingLocked === 'boolean'
     && (o.ride.boardingCode === undefined || typeof o.ride.boardingCode === 'string' && /^\d{4}$/.test(o.ride.boardingCode)));
+  if (o.pendingPickup != null) {
+    const p = o.pendingPickup;
+    requireContract(object(p) && uuid(p.id) && object(p.point) && typeof p.note === 'string' && integer(p.expiresAt, 1));
+  }
   if (o.destinationChange != null) requireContract(hasCity(o.destinationChange));
   if (o.journey !== undefined) readJourney(o.journey);
   if (o.collected !== undefined) requireContract(object(o.collected) && integer(o.collected.cents) && (o.collected.reason === null || varianceReasons.includes(o.collected.reason)));

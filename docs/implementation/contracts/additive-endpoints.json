@@ -3,6 +3,15 @@
   "scope": "Additive protocols after the frozen WP01 installed-client inventory; each anonymous boundary executes on SQLite and PostgreSQL.",
   "modules": [
     {
+      "packet": "pickup-correction",
+      "source": "server/domain/pickup-change.ts",
+      "registrar": "registerPickupRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/orders/:id/pickup", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/orders/:id/pickup/decision", "anonymousStatus": 401 }
+      ]
+    },
+    {
       "packet": "verified-email-reset",
       "source": "server/domain/firebase-email.ts",
       "registrar": "registerRecoveryEmailRoutes",

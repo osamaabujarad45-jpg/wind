@@ -234,6 +234,13 @@ CREATE TABLE IF NOT EXISTS order_offers (
   order_id INTEGER NOT NULL REFERENCES orders(id), driver_id INTEGER NOT NULL REFERENCES users(id), price INTEGER NOT NULL CHECK (price >= 1),
   created_at INTEGER NOT NULL, PRIMARY KEY (order_id, driver_id));
 -- The amount alone cannot recover the original commission rate after rounding.
+CREATE TABLE IF NOT EXISTS pickup_changes (
+  id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES users(id),
+  driver_id INTEGER NOT NULL REFERENCES users(id), original TEXT NOT NULL,
+  pickup_lat REAL NOT NULL, pickup_lng REAL NOT NULL, pickup_note TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending','accepted','declined','superseded')),
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, decided_at INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS pickup_changes_pending ON pickup_changes(order_id) WHERE state = 'pending';
 CREATE TABLE IF NOT EXISTS destination_changes (
   id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES users(id),
   driver_id INTEGER NOT NULL REFERENCES users(id), original TEXT NOT NULL, dropoff_city TEXT NOT NULL,
@@ -578,6 +585,8 @@ if (!orderCols.includes('cash_payer'))
   db.exec("ALTER TABLE orders ADD COLUMN cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
 if (!orderCols.includes('pickup_code'))
   db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
+for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
+  if (!orderCols.includes(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} REAL`);
 initializeSqliteAccountProfiles(db);
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.

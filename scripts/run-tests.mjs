@@ -147,6 +147,7 @@ const suites = [
   "subscription-migration.test.mjs",
   "schema-parity.test.mjs",
   "change-destination.test.mjs",
+  "pickup-change.test.mjs",
   "cash-ceiling.test.mjs",
   "shop-accept-deadline.test.mjs",
   "shop-flow.test.mjs",

@@ -6,6 +6,8 @@ import { isSameTownParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-
 export { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM };
 export type { CityId, Point };
 
+export const withinPickupCorrection = (booked: Point, point: Point) => crowKm(booked, point) * 1000 <= 150;
+
 export const isServiceCity = (id: unknown): id is CityId => serviceCities.some(item => item.id === id);
 
 export type Service = 'parcel' | 'ride' | 'freight' | 'shop';
@@ -242,6 +244,8 @@ export type Order = {
   resendHold?: { attempt: number; allowed: boolean }; // sender view; ordinal excludes non-delivery support holds
   resendRequestedAt?: number | null; // sender asked for a reattempt after a failed delivery (Shiply pattern)
   option: string; loadingHelp: boolean; price: number; commission: number | null;
+  pendingPickup?: { id: string; point: Point; note: string; expiresAt: number } | null;
+  bookedPickupPoint?: Point | null;
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;
   status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; rating: number | null;
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only

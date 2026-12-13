@@ -101,7 +101,9 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(60, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'recent recipients migration 61 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(61, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 61 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'pickup correction migration 62 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(62, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 62 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });
