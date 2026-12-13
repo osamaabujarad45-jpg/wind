@@ -35,12 +35,14 @@ assert.equal(channelOf.size, PUSH_KINDS.length + DELIVERED_REWRITES.length + DEL
 assert.equal(expoChannelId({}, 'job'), DEFAULT_PUSH_CHANNEL, 'a token with no channel set keeps the default channel');
 assert.equal(expoChannelId({ channel_set: null }, 'job'), DEFAULT_PUSH_CHANNEL);
 assert.equal(expoChannelId({ channel_set: 0 }, 'job'), DEFAULT_PUSH_CHANNEL, '0 is not a channel set');
+assert.equal(expoChannelId({ channel_set: 2 }, 'job'), DEFAULT_PUSH_CHANNEL, 'unsupported future channel set falls back to default');
+assert.equal(expoChannelId({ channel_set: 99 }, 'job'), DEFAULT_PUSH_CHANNEL, 'unknown channel set falls back to default');
 assert.equal(expoChannelId({ channel_set: '1' }, 'job'), DEFAULT_PUSH_CHANNEL, 'only a stored integer counts');
 assert.equal(expoChannelId({ channel_set: 1 }, 'job'), channelOf.get('job'));
 assert.equal(expoChannelId({ channel_set: 1 }, 'merchant_order'), 'merchant_orders.v1');
 assert.equal(expoChannelId({ channel_set: 1 }, 'not-a-kind'), DEFAULT_PUSH_CHANNEL, 'an unknown kind never names a channel the phone may not have');
 
-// Register stores the optional channel set, overwrites it both ways, and refuses anything outside 1..1000.
+// Register stores the supported channel set, clears it when omitted, and refuses unsupported values.
 const dir = mkdtempSync(join(tmpdir(), 'wind-push-channels-'));
 const sqlite = new DatabaseSync(join(dir, 'test.db'));
 initializeSqlite(sqlite);
@@ -58,13 +60,13 @@ try {
   assert.equal(stored(), 1, 'a new build stores its channel set');
   await push.register(ctx({ expoPushToken: token, deviceId, platform: 'android' }));
   assert.equal(stored(), null, 'an older build registering again stores NULL');
-  await push.register(ctx({ expoPushToken: token, deviceId, platform: 'android', channels: 1000 }));
-  assert.equal(stored(), 1000, 'the whole allowed range is stored');
-  for (const channels of [0, 1001, 1.5, '1', null, true]) {
+  await push.register(ctx({ expoPushToken: token, deviceId, platform: 'android', channels: 1 }));
+  assert.equal(stored(), 1, 're-registering supported channel set restores 1');
+  for (const channels of [0, 2, 99, 1000, 1001, 1.5, '1', null, true]) {
     await assert.rejects(push.register(ctx({ expoPushToken: token, deviceId, platform: 'android', channels })),
       error => error.status === 400 && error.message === 'invalid_input', `channels ${JSON.stringify(channels)} is refused`);
   }
-  assert.equal(stored(), 1000, 'a refused registration writes nothing');
+  assert.equal(stored(), 1, 'a refused registration writes nothing');
   console.log('native push channels: one channel per kind, old-build fallback, register stores and clears the channel set');
 } finally {
   await db.close();

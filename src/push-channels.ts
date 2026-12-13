@@ -22,6 +22,10 @@ export const PUSH_CHANNELS: readonly PushChannel[] = [
 /** The one channel every build has (src/native-push.ts creates it); a token without a channel set gets only this. */
 export const DEFAULT_PUSH_CHANNEL = 'default';
 
+/** Currently supported per-event Android channel-set version; future versions register explicitly before routing. */
+export const PUSH_CHANNEL_SET = 1;
+export const isSupportedPushChannelSet = (value: unknown): value is number => value === PUSH_CHANNEL_SET;
+
 const channelByKind = new Map(PUSH_CHANNELS.flatMap(channel => channel.kinds.map(kind => [kind, channel.id] as const)));
 
 /** The channel a delivered kind belongs to, or the default when the phone cannot have the per-event one. */

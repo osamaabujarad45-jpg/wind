@@ -115,6 +115,8 @@ try {
   await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android' } });
   assert.equal((await channelRow()).channel_set, null, 'an older build registering again stores NULL');
   await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android', channels: 0 }, expect: 400 });
+  await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android', channels: 2 }, expect: 400 });
+  await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android', channels: 99 }, expect: 400 });
   await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android', channels: 1 } });
 
   // Native-only driver is reachable for a new job (no Web Push subscription).

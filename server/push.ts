@@ -1,6 +1,6 @@
 // Web Push without a provider account (SPEC-web-push.md): VAPID (RFC 8292) + aes128gcm payload encryption (RFC 8291).
 import { createECDH, createHmac, createCipheriv, randomBytes, sign, type KeyObject } from 'node:crypto';
-import { DEFAULT_PUSH_CHANNEL, pushChannelFor } from '../src/push-channels.ts';
+import { DEFAULT_PUSH_CHANNEL, isSupportedPushChannelSet, pushChannelFor } from '../src/push-channels.ts';
 
 export const b64url = (b: Buffer) => b.toString('base64url');
 // An older active service worker uses its generic fallback for this kind instead of claiming sender handback.
@@ -86,7 +86,7 @@ export const expoPushDelivering = () => process.env.WIND_EXPO_PUSH_ENABLED === '
  * channel set (native_push_tokens.channel_set); every older token keeps 'default', and an unknown kind never names a
  * channel the phone may not have. */
 export const expoChannelId = (token: { channel_set?: unknown }, kind: unknown): string =>
-  typeof token.channel_set === 'number' && Number.isSafeInteger(token.channel_set) && token.channel_set >= 1
+  isSupportedPushChannelSet(token.channel_set)
     ? pushChannelFor(String(kind))
     : DEFAULT_PUSH_CHANNEL;
 

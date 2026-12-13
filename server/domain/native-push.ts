@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
+import { isSupportedPushChannelSet } from '../../src/push-channels.ts';
 import { expoPushDelivering } from '../push.ts';
 
 type Actor = { id: number; role: string; status: string };
@@ -96,8 +97,8 @@ export class NativePush {
   }
   private channelSet(value: unknown): number | null {
     if (value === undefined) return null;
-    if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 1000) this.fail(400, 'invalid_input');
-    return value as number;
+    if (!isSupportedPushChannelSet(value)) this.fail(400, 'invalid_input');
+    return value;
   }
   private prefsInput(value: unknown): NativePrefs {
     if (value === undefined) return defaultPrefs();
