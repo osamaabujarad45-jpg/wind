@@ -54,8 +54,32 @@ export async function measuredScopes(db: Persistence, orderIds: number[]) {
     pickupAfter:r.pickup_after,pickupBefore:r.pickup_before,dropoffBefore:r.dropoff_before})]));
 }
 
+export type DocumentRefusal = 'driver_document_invalid' | 'vehicle_document_invalid';
+
+/** P63.3: the first lapsed document of an enrolled captain, or null. The rules are base()'s: the latest record of each kind must be
+ *  approved, already valid and not yet expired, and vehicle papers must match the linked vehicle's current revision. A captain outside
+ *  the measured cohort, SQLite and a schema without the eligibility tables keep the legacy flow. Read-only: base() re-checks under its
+ *  locks, so this only refuses earlier (browsing, offers, admin lists), never approves. */
+export async function driverDocumentRefusal(db: Persistence, driverId: number, now = Date.now()): Promise<DocumentRefusal | null> {
+  if (db.backend !== 'postgres') return null;
+  const tables = await db.memo('documentTables', () => db.one("SELECT to_regclass('driver_eligibility') d,to_regclass('verification_checks') c"));
+  if (!tables?.d || !tables.c) return null;
+  const cohort = await db.one('SELECT vehicle_id,enrolled FROM driver_eligibility WHERE driver_id=?', driverId);
+  if (!cohort || !Number(cohort.enrolled)) return null;
+  const latest = (subject: 'driver_id' | 'vehicle_id', id: number, kind: string) =>
+    db.one(`SELECT outcome,valid_from,expires_at,vehicle_revision FROM verification_checks WHERE ${subject}=? AND kind=? AND permit_key='' ORDER BY id DESC LIMIT 1`, id, kind);
+  const valid = (c: Row | undefined, vehicleRevision?: unknown) => !!c && c.outcome === 'approved' && Number(c.valid_from) <= now
+    && Number(c.expires_at) > now && (vehicleRevision === undefined || Number(c.vehicle_revision) === Number(vehicleRevision));
+  if (!valid(await latest('driver_id', driverId, 'driver_license'))) return 'driver_document_invalid';
+  const vehicle = await db.one('SELECT id,revision FROM vehicles WHERE id=?', cohort.vehicle_id);
+  for (const kind of ['vehicle_registration', 'vehicle_inspection'])
+    if (!vehicle || !valid(await latest('vehicle_id', Number(vehicle.id), kind), vehicle.revision)) return 'vehicle_document_invalid';
+  return null;
+}
+
 /** The open pool is browsable only by an active driver whose own vehicle may carry the
- *  service, once a scheduled order is released, and never by a driver who released it. */
+ *  service, once a scheduled order is released, and never by a driver who released it
+ *  or an enrolled captain whose papers lapsed (P63.3). Parties read their orders without it. */
 export async function openToDriver(db: Persistence, driver: { id: number; role: string; status?: string; vehicle?: string | null },
   order: Row, now = Date.now()): Promise<boolean> {
   if (driver.role !== 'driver' || driver.status !== 'active' || order.status !== 'searching') return false;
@@ -63,6 +87,7 @@ export async function openToDriver(db: Persistence, driver: { id: number; role: 
   if (!services.includes(order.service) || !enabled.includes(order.service)) return false;
   if (!(vehicleServices[driver.vehicle as Vehicle] ?? []).includes(order.service)) return false;
   if (order.scheduled_for != null && Number(order.scheduled_for) > now + eligibilityDefaults.scheduleReleaseMinutes * 60_000) return false;
+  if (await driverDocumentRefusal(db, driver.id, now)) return false;
   return !(await db.one('SELECT 1 FROM order_releases WHERE order_id=? AND driver_id=?', order.id, driver.id));
 }
 
@@ -88,6 +113,9 @@ export class Eligibility {
   reason(body: Row) { const s=this.str(body.reason,500); if (s.length<5) this.fail(400,'reason_required'); return s; }
   ref(body: Row) { const s=this.str(body.evidenceRef); if (!/^[A-Za-z0-9][A-Za-z0-9_.:/-]{2,159}$/.test(s)) this.fail(400,'invalid_evidence_ref'); return s; }
   async available() { if (!(await measuredCapability(this.db))) this.fail(409,'measured_protocol_unavailable'); }
+  /** P63.3 seam for every new-work path (guard, the job board, driverRefusal); advanceOrder never asks, so carried work finishes. */
+  documentRefusal(driverId: number, now = Date.now()) { return driverDocumentRefusal(this.db,driverId,now); }
+  async documentExpired(driverId: number, now = Date.now()) { return (await this.documentRefusal(driverId,now))!==null; }
   /** Timed dispatch locks captain, vehicle and run before the policy row; the measured guard takes the vehicle and its run first too, so
    * two captains sharing a vehicle cannot hold them in opposite orders (Sol R2-H1). base() re-reads them under the same locks. */
   async lockResources(vehicleId: number) {
@@ -256,6 +284,10 @@ export class Eligibility {
   async guard(driverId: number, orderId: number, kind: 'offer'|'accept'|'offer_accept', requested: unknown, offeredPrice?: unknown, expectedRequirementsRevision?: unknown) {
     if (requested!==undefined && requested!==1) this.fail(400,'invalid_capacity_protocol');
     if (expectedRequirementsRevision!==undefined) this.int(expectedRequirementsRevision,1,Number.MAX_SAFE_INTEGER);
+    // P63.3: a lapsed document refuses accept, offer, offer acceptance, dispatch and admin assign before any capability branch,
+    // so a partially upgraded schema cannot skip it.
+    const lapsed=await this.documentRefusal(driverId);
+    if (lapsed) this.fail(409,lapsed);
     if (!(await measuredCapability(this.db))) {
       if (requested!==undefined) this.fail(409,'measured_protocol_unavailable');
       // A partially upgraded PostgreSQL schema may already contain enrolled drivers or

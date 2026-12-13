@@ -3686,7 +3686,9 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
   const paging = query.get('page') === '1';
   const pageSize = paging ? 20 : 50; // keep legacy responses stable while bounding mobile rendering and per-request work
   if (accountModes) await captainActivity(persistence, user.id, sha(bearer(req)!));
-  if (!allowed.length || (accountModes && !await captainOnline(persistence, user.id, Date.now(), sha(bearer(req)!))))
+  // P63.3: an enrolled captain with a lapsed licence or vehicle papers browses no open work; their own orders stay readable.
+  if (!allowed.length || await eligibility.documentExpired(user.id)
+    || (accountModes && !await captainOnline(persistence, user.id, Date.now(), sha(bearer(req)!))))
     return paging ? { version: 1, jobs: [], nextCursor: null } : [];
   // Scheduled orders wait until shortly before pickup, then queue by pickup time like any other.
   // A driver heading somewhere sees only jobs going there (SPEC-driver-destination.md). Once the device says where it is, that
@@ -3817,7 +3819,8 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   if (order.status !== 'searching') fail(409, 'already_taken'); // say so before any cash message; the UPDATE below still decides
   const { effectivePrice, loweredAgorot } = resolveShopAcceptFee(order, body.deliveryFee);
   // The driver checks shared with the admin assign (driver-refusal.ts). Parcels stack up to PARCEL_LOAD; rides and freight are exclusive.
-  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal },
+  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal,
+    documentRefusal: id => eligibility.documentRefusal(id) },
     { id: order.id, service: order.service, price: effectivePrice, scheduled_for: order.scheduledFor, shared: order.shared, option: order.option }, freshDriver!, rate);
   if (refused) fail(409, refused);
   await guardRideAssignment(order.id);
@@ -4880,7 +4883,7 @@ registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, 
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: id => dispatch.hasOpenOffer(id), guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
   permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
-  modeRefusal: profileAssignmentRefusal, orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
+  modeRefusal: profileAssignmentRefusal, documentRefusal: id => eligibility.documentRefusal(id), orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
   profileSwitching: accountModes, eligibility, measured: () => measuredCapability(persistence) });
 
 route('GET', '/api/driver/cash', async ({ user, query }) => {

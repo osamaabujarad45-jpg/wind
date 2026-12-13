@@ -15,6 +15,8 @@ export type RefusalDeps = {
   // scheduled orders reach drivers this long before pickup (server/main.ts RELEASE_BEFORE)
   releaseBefore: number;
   modeRefusal?: (order: RefusalOrder, driverId: number) => Promise<string | null>;
+  // P63.3: an enrolled captain's lapsed licence or vehicle papers (Eligibility.documentRefusal, read-only); null on SQLite
+  documentRefusal?: (driverId: number) => Promise<string | null>;
 };
 
 /** The order fields the checks read. The admin passes its row; the driver accept passes its model with the same names. */
@@ -25,6 +27,8 @@ export async function driverRefusal(deps: RefusalDeps, order: RefusalOrder, driv
   if (driver.role !== 'driver') return 'not_found';
   if (driver.status !== 'active') return driver.status === 'pending' ? 'pending_approval' : 'blocked';
   if (deps.permanentApprovalRequired && !driver.approved_at) return 'pending_approval';
+  const lapsed = await deps.documentRefusal?.(Number(driver.id));
+  if (lapsed) return lapsed;
   const modeRefusal = await deps.modeRefusal?.(order, Number(driver.id));
   if (modeRefusal) return modeRefusal;
   if (!deps.enabledServices.includes(order.service)) return 'service_unavailable';
