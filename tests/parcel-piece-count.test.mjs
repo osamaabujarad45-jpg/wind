@@ -80,9 +80,26 @@ try {
   assert.equal((await call('/orders', { token: sender.token, expect: 400,
     body: { ...input, service: 'ride', option: '1', pieceCount: 2, requestId: randomUUID() } })).error, 'invalid_input');
 
+  const defaultReqId = randomUUID();
   const defaultOrder = await call('/orders', { token: sender.token, body: {
-    ...input, quotedPrice: one.price, requestId: randomUUID(),
+    ...input, quotedPrice: one.price, requestId: defaultReqId,
   } });
+  // Idempotency replay: omitted, null, and explicit 1 normalize to the same command; a different count conflicts.
+  assert.equal((await call('/orders', { token: sender.token, body: { ...input, quotedPrice: one.price, pieceCount: null, requestId: defaultReqId } })).id, defaultOrder.id);
+  assert.equal((await call('/orders', { token: sender.token, body: { ...input, quotedPrice: one.price, pieceCount: 1, requestId: defaultReqId } })).id, defaultOrder.id);
+  assert.equal((await call('/orders', { token: sender.token, expect: 409, body: { ...input, quotedPrice: one.price, pieceCount: 2, requestId: defaultReqId } })).error, 'idempotency_conflict');
+
+  const partnerKey = process.env.SOUQ_PARTNER_KEY;
+  const partnerRef = `piece-ref-${randomUUID()}`;
+  const partnerBody = { externalRef: partnerRef, pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small',
+    pickupNote: 'Gate', dropoffNote: 'Door', contact: sender.user.phone, detail: 'Partner box', quotedPrice: one.price };
+  assert.equal((await call('/partner/orders', { partnerKey, expect: 400, body: { ...partnerBody, externalRef: `bad-${partnerRef}`, pieceCount: 10 } })).error, 'invalid_input');
+  const partnerOrder = await call('/partner/orders', { partnerKey, body: partnerBody });
+  assert.equal(partnerOrder.pieceCount, 1);
+  assert.equal((await call('/partner/orders', { partnerKey, body: { ...partnerBody, pieceCount: null } })).id, partnerOrder.id);
+  assert.equal((await call('/partner/orders', { partnerKey, body: { ...partnerBody, pieceCount: 1 } })).id, partnerOrder.id);
+  assert.equal((await call('/partner/orders', { partnerKey, expect: 409, body: { ...partnerBody, pieceCount: 3 } })).error, 'idempotency_conflict');
+
   const nineOrder = await call('/orders', { token: sender.token, body: {
     ...input, quoteId: nine.quoteId, pieceCount: 9, requestId: randomUUID(),
   } });
