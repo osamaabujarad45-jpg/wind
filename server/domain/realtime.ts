@@ -9,10 +9,14 @@ type Actor = { id: number; role: string; status: string };
 type Context = { user: Actor | null; params: string[]; req: IncomingMessage };
 type Register = (method: string, path: string, handler: (ctx: Context) => Promise<unknown>, isPublic?: boolean) => unknown;
 type Fail = (status: number, message: string) => never;
+/** beforeShareLookup throttles a public share request (per address) before the token lookup reads the database. */
+type RealtimeOptions = { beforeShareLookup?: (req: IncomingMessage) => Promise<void> };
 
 export const REALTIME_TTL_MS = 5 * 60_000;
 const SHARE_GRACE_MS = 86_400_000;
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+// Same open set as trackView() in server/main.ts: a link stays live from booking until the trip ends.
+const shareOpen = (status: unknown) => status === 'requested' || status === 'searching' || activeStatuses.includes(status as never);
 let processSecret: Buffer | undefined;
 function signingKey(): Buffer {
   const configured = process.env.WIND_REALTIME_SECRET?.trim();
@@ -30,7 +34,8 @@ type CredentialPayload = {
 export class Realtime {
   private db: Persistence;
   private fail: Fail;
-  constructor(db: Persistence, fail: Fail) { this.db = db; this.fail = fail; }
+  private options: RealtimeOptions;
+  constructor(db: Persistence, fail: Fail, options: RealtimeOptions = {}) { this.db = db; this.fail = fail; this.options = options; }
   private async available() { if (!(await durableProtocolAvailable(this.db))) this.fail(409, 'durable_protocol_unavailable'); }
   private sessionHash(req: IncomingMessage) {
     const raw = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1];
@@ -83,14 +88,14 @@ export class Realtime {
     return this.issue(order!, { subjectType: 'user', subjectId: ctx.user!.id, sessionHash }, await this.cursor(orderId), now);
   }
   async forShare(ctx: Context) {
-    await this.available();
     const shareToken = ctx.params[0] ?? '';
     if (!/^[a-f0-9]{64}$/.test(shareToken)) this.fail(404, 'not_found');
+    await this.options.beforeShareLookup?.(ctx.req); // before any database read: made-up tokens cannot flood lookups
+    await this.available();
     const shareHash = sha256(shareToken);
     const order = await this.db.one('SELECT id,customer_id,driver_id,version,assignment_epoch,status,updated_at FROM orders WHERE share_token_hash=?', shareHash);
     if (!order) this.fail(404, 'not_found');
-    const open = order!.status === 'searching' || activeStatuses.includes(order!.status as never);
-    if (!open && Date.now() - Number(order!.updated_at) > SHARE_GRACE_MS) this.fail(404, 'not_found');
+    if (!shareOpen(order!.status) && Date.now() - Number(order!.updated_at) > SHARE_GRACE_MS) this.fail(404, 'not_found');
     const now = Date.now();
     // Scoped to the public tracking allowlist: the credential names only the
     // order group and cursor, never a participant identity.
@@ -122,8 +127,7 @@ export class Realtime {
         this.fail(401, 'realtime_revoked');
     } else if (payload!.subjectType === 'share') {
       if (!payload!.shareHash || order!.share_token_hash !== payload!.shareHash) this.fail(401, 'realtime_revoked');
-      const open = order!.status === 'searching' || activeStatuses.includes(order!.status as never);
-      if (!open && now - Number(order!.updated_at) > SHARE_GRACE_MS) this.fail(401, 'realtime_revoked');
+      if (!shareOpen(order!.status) && now - Number(order!.updated_at) > SHARE_GRACE_MS) this.fail(401, 'realtime_revoked');
     } else this.fail(401, 'realtime_invalid');
     return {
       orderId: payload!.orderId, group: payload!.group, subjectType: payload!.subjectType, subjectId: payload!.subjectId,

@@ -100,6 +100,9 @@ export class DurableWorker {
         && !(order.service==='shop' && user.role==='customer' // merchant authority is a customer account owning the shop (Sol R3-L5)
           && await this.db.one('SELECT 1 FROM shop_orders s JOIN merchants m ON m.id=s.merchant_id WHERE s.order_id=? AND m.owner_user_id=?',order.id,userId))) return;
       if (kind==='offer_accepted' && (order.status!=='assigned' || userId!==order.driver_id)) return;
+      // "No captain yet" and "your captain dropped out" are true only while the order still waits on the board:
+      // an accept or cancel inside the hour-long TTL makes them stale.
+      if ((kind==='unaccepted' || kind==='released') && order.status!=='searching') return;
       if (['assigned','at_pickup','in_transit','completed','returned','on_hold','returning','cancelled'].includes(kind) && order.status!==kind) return;
     }
     return { user, remaining };

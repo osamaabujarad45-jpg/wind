@@ -626,6 +626,8 @@ async function limit(key: string, maximum: number, windowMs: number, consume = t
   if (row && row.count >= maximum + (consume ? 1 : 0)) fail(429, 'too_many_attempts');
 }
 const identityKey = (kind: string, value: string | number) => `${kind}:${sha(String(value))}`;
+// Public share-link routes: per address before the lookup, so made-up tokens cannot flood database reads; generous enough for shared mobile addresses.
+const limitTrackAddress = (kind: string, req: IncomingMessage, maximum: number) => limit(identityKey(kind, clientAddress(req)), maximum, 10 * 60_000);
 
 // Entra External ID exchange: the app completes PKCE in the system browser, then trades the
 // ID token here. The server verifies signature/issuer/audience/expiry itself and only then
@@ -1001,7 +1003,7 @@ registerCustodyRoutes(route, { db: persistence, fail });
 registerOfficeRoutes(route, { db: persistence, fail, need, text, push: (ids, kind, order, path) => queuePush(ids, kind, order, path) });
 const nativePush = new NativePush(persistence, fail);
 registerNativePushRoutes(route, nativePush);
-const realtime = new Realtime(persistence, fail);
+const realtime = new Realtime(persistence, fail, { beforeShareLookup: req => limitTrackAddress('track-realtime-address', req, 1200) });
 registerRealtimeRoutes(route, realtime);
 export const phoneIdentity = new PhoneIdentity(persistence, fail, value => hashPassword(newPassword(value, 12)), checkPassword);
 registerPhoneRoutes(route, phoneIdentity);
@@ -3342,10 +3344,12 @@ async function shareOrder(id: number, customerId: number) {
   if (!['requested', 'searching', ...activeStatuses].includes(r.status)) fail(409, 'cannot_share');
   const token = randomBytes(32).toString('hex');
   (await run('UPDATE orders SET share_token_hash = ?, share_created_at = ? WHERE id = ?', sha(token), Date.now(), r.id));
+  wakeOrderLive(r.id); // a listener held on the rotated-out link re-reads now and gets 404, as after a revoke
   return { token, path: `/track/${token}` };
 }
 route('POST', '/api/orders/:id/share', async ({ user, params }) => {
   if (user.accountMode) need(user, 'customer');
+  (await limit(identityKey('order-share', user.id), 60, 10 * 60_000)); // each call rotates the link: no spam rotation
   return shareOrder(Number(params[0]), user.id);
 });
 // Souq keeps the returned link for its buyer and seller; a new call rotates it.
@@ -3361,13 +3365,14 @@ const shareRefKey = randomBytes(32); // in memory only: public driver refs must 
 // Per link and per assignment: A, then B, then A again gives a new ref, so a follower never redraws A's earlier fix (Sol M5).
 const shareDriverRef = (token: string, r: Row) => createHmac('sha256', shareRefKey).update(`${token}:${r.driver_id}:${r.assigned_at ?? ''}`).digest('hex').slice(0, 12);
 route('GET', '/api/track/([a-f0-9]{64})', async ({ params, req }) => {
-  (await limit(identityKey('track-view', clientAddress(req)), 600, 10 * 60_000));
+  (await limitTrackAddress('track-view', req, 600));
   return (await trackView(params[0]!)).view;
 }, true);
 route('GET', '/api/track/([a-f0-9]{64})/live', async ({ params, query, req }) => {
+  (await limitTrackAddress('track-live-address', req, 3600));
   let limited = false;
   return (await liveFix(async () => {
-    const t = (await trackView(params[0]!)); // 404 for a made-up token: it leaves no row behind
+    const t = (await trackView(params[0]!)); // 404 for a made-up token: it leaves no per-token row behind
     // Counted after the lookup, so an unauthenticated flood cannot write to the database.
     if (!limited) { (await limit(identityKey('track-live', sha(params[0]!)), 3600, 10 * 60_000)); limited = true; }
     return { orderId: t.orderId, driverId: t.driverId, driverKey: t.view.driver?.ref ?? null, fix: t.view.driverLocation,
@@ -4683,10 +4688,11 @@ registerGoogleRouteRoutes(route, googleRoutes, { fail, limit, budgetKey: id => i
 
 
 // Public trip page: minutes and road lines from the fresh driver fix to the next stop's city (it never sees exact pins).
-route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query }) => {
+route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query, req }) => {
+  (await limitTrackAddress('track-eta-address', req, 1200));
   const token = params[0]!, hash = sha(token);
   const { row: r, view } = await trackView(token); // validate the link and reuse the same snapshot
-  (await limit(identityKey('track-eta', hash), 300, 10 * 60_000)); // after one lookup (a made-up token leaves no row)
+  (await limit(identityKey('track-eta', hash), 300, 10 * 60_000)); // after one lookup (a made-up token leaves no per-token row)
   const driverKey = view.driver?.ref ?? null;
   if (query.has('driver') && query.get('driver') !== driverKey) return { minutes: null };
   if (query.has('status') && query.get('status') !== r.status) return { minutes: null };

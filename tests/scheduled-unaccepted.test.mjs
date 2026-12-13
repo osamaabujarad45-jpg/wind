@@ -141,6 +141,30 @@ try {
   assert.equal(await marker(shop), null, 'shop order is not marked');
   assert.equal(await marker(immediate), null, 'immediate ride is not marked');
   assert.equal(await notices(), 1, 'other services add no unaccepted push');
+
+  // The durable worker (PostgreSQL outbox) delivers up to an hour after the sweep, so it re-reads the order at
+  // delivery: a notice queued while searching is dropped once the ride is accepted or cancelled, even when the
+  // assignment epoch has not moved, and still goes out while the ride waits. "released" follows the same rule.
+  // Driven through the worker's one authority check (validate, shared by web and native push) on a persistence double.
+  const { DurableWorker } = await import('../server/worker.ts');
+  const rider = { id: 71, role: 'customer', status: 'active' };
+  let current;
+  const worker = new DurableWorker({ backend: 'postgres', async one(sql, ...args) {
+    if (sql.startsWith('SELECT * FROM users WHERE id=?')) return args[0] === rider.id ? rider : undefined;
+    if (sql.startsWith('SELECT * FROM orders WHERE id=?')) return args[0] === current.id ? current : undefined;
+    throw new Error(`unexpected query: ${sql}`);
+  } }, { payments: {} });
+  const deliverable = async (kind, status, driverId = null) => {
+    current = { id: 72, service: 'ride', customer_id: rider.id, driver_id: driverId, assignment_epoch: 0, status, scheduled_for: Date.now() + 60_000 };
+    const work = { order_id: current.id, occurred_at: Date.now() - 60_000, payload: { kind, order: current.id, assignmentEpoch: 0 } };
+    return Boolean(await worker.validate(work, rider.id));
+  };
+  for (const kind of ['unaccepted', 'released']) {
+    assert.equal(await deliverable(kind, 'searching'), true, `${kind} is delivered while the ride still waits`);
+    assert.equal(await deliverable(kind, 'assigned', captain.user.id), false, `${kind} is stale once a captain accepted`);
+    assert.equal(await deliverable(kind, 'cancelled'), false, `${kind} is stale once the ride was cancelled`);
+  }
+  assert.equal(await deliverable('message', 'assigned', captain.user.id), true, 'other order kinds keep their own rules');
   console.log(`${postgres ? 'PostgreSQL' : 'SQLite'} scheduled unaccepted: ok`);
 } finally {
   globalThis.fetch = realFetch;
