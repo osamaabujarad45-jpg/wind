@@ -151,11 +151,12 @@ export function PersonRow({ title, name, initial, detail, plate, approved, appro
 }
 
 /** Five beats shared by Ride, Send and Shop: booked, matched, on the way, arrived, done. */
-export function JourneyRail({ step, label }: { step: 0 | 1 | 2 | 3 | 4; label: string }) {
+export function JourneyRail({ step, label, live = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean }) {
   const { palette } = useTheme();
   const { row } = useCopy();
   return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={{ flexDirection: row, gap: 4 }}>
     {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: i <= step ? palette.forest : palette.muted, overflow: 'hidden' }}>
+      {i === step && live && <Pulse color={palette.lime} size={6} />}
     </View>)}
   </View>;
 }
