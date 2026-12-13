@@ -193,10 +193,25 @@ export function fromMinorUnits(minor: number, market: Pick<MarketPack, 'currency
   return minor / market.currency.minorUnit;
 }
 
-/** Converts major currency units to rounded integer minor units without binary-float drift. */
+/** Converts major currency units to rounded integer minor units without binary-float drift (half away from zero). */
 export function toMinorUnits(major: number, market: Pick<MarketPack, 'currency'>): number {
   if (!Number.isFinite(major)) return Number.NaN;
-  return Math.round(major * market.currency.minorUnit);
+  if (major === 0) return 0;
+  const sign = major < 0 ? -1 : 1;
+  const [mantissa, expStr] = Math.abs(major).toExponential().split('e');
+  const dot = mantissa.indexOf('.');
+  const digits = dot === -1 ? mantissa : mantissa.slice(0, dot) + mantissa.slice(dot + 1);
+  const fracLen = dot === -1 ? 0 : mantissa.length - dot - 1;
+  const shift = Number(expStr) - fracLen + market.currency.exponent;
+  if (shift >= 0) {
+    return sign * Number(`${digits}${'0'.repeat(shift)}`);
+  }
+  const cut = digits.length + shift;
+  if (cut < 0) return 0;
+  const whole = cut === 0 ? 0 : Number(digits.slice(0, cut));
+  const roundUp = digits.charCodeAt(cut) >= 53; // '5'..'9' -> half away from zero
+  const rounded = whole + (roundUp ? 1 : 0);
+  return rounded === 0 ? 0 : sign * rounded;
 }
 
 const hourFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -221,24 +236,49 @@ function toAsciiDigits(raw: string): string {
     .replace(/[\u06F0-\u06F9]/g, ch => String(ch.charCodeAt(0) - 0x06F0));
 }
 
+const BIDI_MARKS = /[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const PHONE_BODY = /^[\d(][\d\s().-]*[\d)]$/;
+
 /**
  * Normalizes a phone number into canonical E.164 (`+<cc><nsn>`) for the target market.
- * Handles Arabic-Indic / Persian digits, `00` international prefixes, leading `0` national numbers,
- * and Palestine's dual `+970`/`+972` prefixes cleanly. Returns null when invalid.
+ * Validates strict phone grammar first (allowing only digits, standard separators, balanced
+ * non-empty parentheses, and at most one leading `+` or `00` international prefix), then handles
+ * Arabic-Indic / Persian digits, leading `0` national numbers, and Palestine's dual `+970`/`+972`
+ * prefixes cleanly. Returns null when invalid.
  */
 export function normalizeMarketPhone(raw: string, marketId: MarketId = DEFAULT_MARKET_ID): string | null {
   if (typeof raw !== 'string') return null;
   const pack = marketById(marketId);
   if (!pack) return null;
-  const ascii = toAsciiDigits(raw).trim();
+  const ascii = toAsciiDigits(raw.replace(BIDI_MARKS, '')).trim();
   if (!ascii) return null;
   const hasPlus = ascii.startsWith('+');
-  const digits = ascii.replace(/[^\d]/g, '');
-  if (!digits) return null;
+  const body = hasPlus ? ascii.slice(1) : ascii;
+  if (!PHONE_BODY.test(body)) return null;
 
-  const stripIntl = (d: string): string => (d.startsWith('00') ? d.slice(2) : d);
-  const intlDigits = hasPlus ? digits : stripIntl(digits);
-  const explicitIntl = hasPlus || digits.startsWith('00');
+  let parenDepth = 0;
+  let parenHasDigit = false;
+  for (const ch of body) {
+    if (ch === '(') {
+      if (parenDepth > 0) return null;
+      parenDepth = 1;
+      parenHasDigit = false;
+    } else if (ch === ')') {
+      if (parenDepth !== 1 || !parenHasDigit) return null;
+      parenDepth = 0;
+    } else if (parenDepth === 1 && ch >= '0' && ch <= '9') {
+      parenHasDigit = true;
+    }
+  }
+  if (parenDepth !== 0) return null;
+
+  const digits = body.replace(/[^\d]/g, '');
+  if (!digits) return null;
+  if (hasPlus && digits.startsWith('0')) return null;
+
+  const hasDoubleZero = !hasPlus && body.startsWith('00');
+  const explicitIntl = hasPlus || hasDoubleZero;
+  const intlDigits = hasDoubleZero ? digits.slice(2) : digits;
 
   const [minLen, maxLen] = pack.phone.nationalLength;
   const validNational = (nsn: string): boolean => {
