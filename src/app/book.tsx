@@ -330,8 +330,7 @@ function BookForm() {
     });
   };
   useEffect(() => { if (isCustomer) api<Referral>('/me/referral').then(r => setCredits(r.credits)).catch(() => undefined); }, [isCustomer]);
-  const [roads, setRoads] = useState<Road[]>([]);
-  useEffect(() => { api<Road[]>('/roads').then(setRoads).catch(() => undefined); }, []);
+  const roads = useApi<Road[]>('/roads', 60_000).data ?? [];
   const alerts = sortRoadsByUrgency(roadAlerts(roads, pickupCity, dropoffCity));
   const hasClosedAlert = alerts.some(r => r.status === 'closed');
   const alertCities = roadCityIds(alerts);
@@ -346,13 +345,17 @@ function BookForm() {
 
   // Cached per ~11 m cell and language (src/reverse-place.ts); a request the customer dragged away from is aborted.
   const describe = (point: Point, signal?: AbortSignal) => reversePlace(point, language, signal);
+  const describeSeq = useRef(0);
   // Where the customer is becomes the pickup until they choose another, like every ride app. A note they typed stays.
   const adoptFix = (fix: { city: CityId; point: Point; accuracy: number }) => {
+    const seq = ++describeSeq.current;
     setPickupCity(fix.city); setPickupChosen(true); setPickupPoint(fix.point); setGpsPoint(fix.point);
     setPickupNote(note => pickupNow.current.chosen && fix.city !== pickupNow.current.city ? '' : note);
     // The driver always gets words with the pin: the street or place if we know it, else the town.
     const town = city(fix.city)[language];
-    void describe(fix.point).then(label => setPickupNote(note => note || label.name || town)).catch(() => setPickupNote(note => note || town));
+    void describe(fix.point)
+      .then(label => { if (describeSeq.current === seq) setPickupNote(note => note || label.name || town); })
+      .catch(() => { if (describeSeq.current === seq) setPickupNote(note => note || town); });
   };
   async function locate() {
     cancelIncomingShare();
@@ -402,7 +405,7 @@ function BookForm() {
     cancelIncomingShare();
     if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
     locationRequest.current?.abort(); setLocating(false);
-    if (which === 'pickup') pickupTouched.current = true;
+    if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
       setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
       return;
@@ -421,7 +424,7 @@ function BookForm() {
   const openPin = (which: TripField, shared?: Point) => {
     cancelIncomingShare();
     locationRequest.current?.abort(); setLocating(false);
-    if (which === 'pickup') pickupTouched.current = true;
+    if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
     const current = here && hint && pickupHintMs(hint.capturedAt) > 0 ? here : null;
     const start = shared ?? chosen ?? current ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));

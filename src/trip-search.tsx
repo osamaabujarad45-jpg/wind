@@ -129,8 +129,11 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     if (near_) pick({ city: near_, point, note: hit.name });
   };
   const wide = wider?.term === term ? wider : null;
+  // Drop server POI hits that duplicate a matching saved place (same name within 0.3 km).
+  const shownHits = shown?.hits.filter(hit => !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   // The wider search repeats places already listed; only those copies are dropped, never a namesake elsewhere or a neighbour.
-  const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit)));
+  const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit))
+    && !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   const searchWider = () => {
     setWider({ term, hits: null });
     api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
@@ -184,7 +187,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
           {!savedStops.length && !recentStops.length && serviceCities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
         </>}
         {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
-        {shown?.hits.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
+        {shownHits?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
           detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => pick({ city: p.city, point: null, note: '' })} />)}
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}

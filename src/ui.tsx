@@ -644,12 +644,12 @@ export function Badge({ label, status, tone, icon }: { label: string; status?: O
   // the state comes from the status even when a caller recolours it; a status newer than this build gets no glyph, never a check
   const state = status ? journeyState[status] : undefined;
   const glyph = icon ?? (state ? stateIcon[state] : undefined);
-  const { row } = useCopy(); // the live dot or state icon leads the label in both languages
+  const { row, rtl } = useCopy(); // the live dot or state icon leads the label in both languages
   // A filled pill is kept for what needs the eye now (live, problem). Waiting, attention and finished are an icon and their
   // word in the state's plain-surface colour (theme.ts `mark`): every state in a pill read as decoration (wind-design §3).
   const quiet = state && state !== 'live' && state !== 'problem' && 'mark' in t ? (t as { mark: string }).mark : undefined;
   const fg = quiet ?? t.fg;
-  return <View style={[styles.badge, { flexDirection: row }, quiet ? styles.badgeQuiet : { backgroundColor: t.bg }, !quiet && !!t.edge && { borderWidth: 1, borderColor: t.edge, paddingVertical: 2 }]}>
+  return <View style={[styles.badge, { flexDirection: row, alignSelf: rtl ? 'flex-end' : 'flex-start' }, quiet ? styles.badgeQuiet : { backgroundColor: t.bg }, !quiet && !!t.edge && { borderWidth: 1, borderColor: t.edge, paddingVertical: 2 }]}>
     {state === 'live' && <Pulse color={fg} size={6} />}
     {glyph && <Ionicons name={glyph} size={12} color={fg} />}
     <Text maxFontSizeMultiplier={maxScale} style={[styles.badgeText, { color: fg }]}>{tailRoom(label, inkFit)}</Text>

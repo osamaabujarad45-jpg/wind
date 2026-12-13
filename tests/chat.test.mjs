@@ -48,7 +48,10 @@ try {
   await call(`/orders/${order.id}/messages`, { token: stranger.token, expect: 404 });
   // A resend after a lost reply replays instead of posting twice.
   const resend = { body: 'At the gate now', requestId: randomUUID() };
-  const once = await call(`/orders/${order.id}/messages`, { token: customer.token, body: resend });
+  const concurrent = await Promise.all([1, 2, 3].map(() => call(`/orders/${order.id}/messages`, { token: customer.token, body: resend })));
+  const once = concurrent[0];
+  assert.deepEqual(concurrent[1], once);
+  assert.deepEqual(concurrent[2], once);
   assert.deepEqual(await call(`/orders/${order.id}/messages`, { token: customer.token, body: resend }), once);
   assert.equal(once.length, 3);
   await call(`/orders/${order.id}/messages`, { token: customer.token, body: { ...resend, body: 'Somewhere else' }, expect: 409 });

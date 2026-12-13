@@ -85,7 +85,7 @@ export default function ShopStore() {
     const { merchant: m, cart: currentCart, c: copyNow } = latest.current;
     if (!m) return;
     const shopInfo = {
-      merchantId: m.id, merchantName: m.name, city: m.city,
+      merchantId: m.id, merchantName: m.name, city: m.city, open: m.open,
       minOrderAgorot: m.minOrderAgorot, deliveryFeeAgorot: m.deliveryFeeAgorot, serviceFeeAgorot: m.serviceFeeAgorot,
     };
     if (otherShop(m.id)) {
