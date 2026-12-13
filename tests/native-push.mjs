@@ -179,8 +179,9 @@ try {
   await drain(new DurableWorker(conn, { expoTransport: async (token, message) => { chSeen.push({ channelSet: token.channel_set, channel: expoChannelId(token, JSON.parse(message).kind) }); } }));
   assert.deepEqual(chSeen, [{ channelSet: 1, channel: 'chat.v1' }], 'a new build gets its per-event channel');
   assert.equal((await outboxRow(chRow.event_id, chRow.destination)).status, 'delivered');
-  const rawOld = await addToken(ch.user.id, await addSession(ch.user.id), rawToken('old-build')), oldSeen = [];
-  await enqueueDest(ch.user.id, 'message', chOrder, destOf(rawOld)(ch.user.id));
+  const oldUser = await addUser(), oldOrder = await addOrder(oldUser);
+  const rawOld = await addToken(oldUser, await addSession(oldUser), rawToken('old-build')), oldSeen = [];
+  await enqueueDest(oldUser, 'message', oldOrder, destOf(rawOld)(oldUser));
   await drain(new DurableWorker(conn, { expoTransport: async (token, message) => { oldSeen.push(expoChannelId(token, JSON.parse(message).kind)); } }));
   assert.deepEqual(oldSeen, ['default'], 'an old build keeps the default channel');
 
