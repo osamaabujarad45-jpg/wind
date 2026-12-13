@@ -95,7 +95,9 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(57, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'unaccepted notice migration 58 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(58, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 58 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'native push channel set migration 59 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(59, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 59 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });

@@ -7,6 +7,7 @@ import { apiCaller } from './support/api.mjs';
 import { DurableWorker } from '../server/worker.ts';
 import { enqueuePush, expoDestination } from '../server/domain/events.ts';
 import { nativeDeviceHash, nativeTokenHash } from '../server/domain/native-push.ts';
+import { expoChannelId } from '../server/push.ts';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid'; // T37: the worker refuses an unconfigured VAPID subject
 
 const { schema, database: setupDb } = await freshPostgres('native_push');
@@ -106,6 +107,16 @@ try {
   await conn.run('DELETE FROM sessions WHERE user_id=?', phoneUser.user.id);
   assert.equal(await countTokens(phoneUser.user.id), 0, 'phone/reset session-deletion cascade');
 
+  // NTF-01 (08b): a newer build stores its channel set; an older build registering again clears it.
+  const ch = await reg(13), channelDevice = randomUUID(), channelToken = rawToken('channels');
+  const channelRow = () => conn.one('SELECT channel_set FROM native_push_tokens WHERE token_hash=?', nativeTokenHash(channelToken));
+  await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android', channels: 1 } });
+  assert.equal((await channelRow()).channel_set, 1, 'a new build stores its channel set');
+  await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android' } });
+  assert.equal((await channelRow()).channel_set, null, 'an older build registering again stores NULL');
+  await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android', channels: 0 }, expect: 400 });
+  await call('/push/native/register', { token: ch.token, body: { expoPushToken: channelToken, deviceId: channelDevice, platform: 'android', channels: 1 } });
+
   // Native-only driver is reachable for a new job (no Web Push subscription).
   const customer = await reg(10);
   const driver = await reg(11, { role: 'driver', vehicle: 'car' });
@@ -158,6 +169,18 @@ try {
   assert.equal(seen[0].message.kind, 'message'); assert.equal(seen[0].message.order, dOrder);
   assert.equal((await outboxRow(deliveredRow.event_id, deliveredRow.destination)).status, 'delivered');
   assert.equal((await conn.one('SELECT count(*) n FROM consumer_inbox WHERE event_id=?::uuid AND destination=?', deliveredRow.event_id, deliveredRow.destination)).n, 1);
+
+  // NTF-01 (08b): the reader loads channel_set, and the payload names the channel it registered (or 'default').
+  await isolate();
+  const chOrder = await addOrder(ch.user.id), chSeen = [];
+  const chRow = await enqueueDest(ch.user.id, 'message', chOrder, destOf(channelToken)(ch.user.id));
+  await drain(new DurableWorker(conn, { expoTransport: async (token, message) => { chSeen.push({ channelSet: token.channel_set, channel: expoChannelId(token, JSON.parse(message).kind) }); } }));
+  assert.deepEqual(chSeen, [{ channelSet: 1, channel: 'chat.v1' }], 'a new build gets its per-event channel');
+  assert.equal((await outboxRow(chRow.event_id, chRow.destination)).status, 'delivered');
+  const rawOld = await addToken(ch.user.id, await addSession(ch.user.id), rawToken('old-build')), oldSeen = [];
+  await enqueueDest(ch.user.id, 'message', chOrder, destOf(rawOld)(ch.user.id));
+  await drain(new DurableWorker(conn, { expoTransport: async (token, message) => { oldSeen.push(expoChannelId(token, JSON.parse(message).kind)); } }));
+  assert.deepEqual(oldSeen, ['default'], 'an old build keeps the default channel');
 
   // A captain awaiting approval receives an inbox reply without becoming eligible for job alerts.
   const pendingDriver = await reg(12, { role: 'driver', vehicle: 'car' });

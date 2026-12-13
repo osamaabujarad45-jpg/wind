@@ -1,5 +1,6 @@
 // Web Push without a provider account (SPEC-web-push.md): VAPID (RFC 8292) + aes128gcm payload encryption (RFC 8291).
 import { createECDH, createHmac, createCipheriv, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { DEFAULT_PUSH_CHANNEL, pushChannelFor } from '../src/push-channels.ts';
 
 export const b64url = (b: Buffer) => b.toString('base64url');
 // An older active service worker uses its generic fallback for this kind instead of claiming sender handback.
@@ -81,16 +82,25 @@ const pushBody = (kind: unknown, lang: unknown) => { const words = pushWords[Str
  * test phone has the Firebase build, and announces push only once a test push lands there (step 6). */
 export const expoPushDelivering = () => process.env.WIND_EXPO_PUSH_ENABLED === '1';
 
+/** NTF-01: the Android channel the payload names. The per-event channel exists only on a phone that registered its
+ * channel set (native_push_tokens.channel_set); every older token keeps 'default', and an unknown kind never names a
+ * channel the phone may not have. */
+export const expoChannelId = (token: { channel_set?: unknown }, kind: unknown): string =>
+  typeof token.channel_set === 'number' && Number.isSafeInteger(token.channel_set) && token.channel_set >= 1
+    ? pushChannelFor(String(kind))
+    : DEFAULT_PUSH_CHANNEL;
+
 /** One Expo push.
  * Real delivery waits for the owner's FCM/APNs credentials and WIND_EXPO_PUSH_ENABLED=1; until then this throws. */
-export async function sendExpoPush(token: { expo_push_token?: unknown; user_id?: unknown }, message: string, ttl: number, urgent: boolean) {
+export async function sendExpoPush(token: { expo_push_token?: unknown; user_id?: unknown; channel_set?: unknown }, message: string, ttl: number, urgent: boolean) {
   if (!expoPushDelivering()) throw Object.assign(new Error('expo_not_configured'), { providerStatus: 503 });
   const data = JSON.parse(message) as { kind: unknown; order: unknown; url: unknown; lang: unknown; eventId?: unknown };
   const response = await fetch('https://exp.host/--/api/v2/push/send', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}) },
-    // channelId names the high-importance channel src/native-push.ts creates, so Android shows a heads-up; priority wakes a dozing phone.
+    // channelId names the per-event channel only for a phone that registered its channel set, so Android shows the
+    // right importance; an older build has only src/native-push.ts's 'default'. priority wakes a dozing phone.
     body: JSON.stringify([{ to: String(token.expo_push_token), title: 'Wind', body: pushBody(data.kind, data.lang),
-      sound: 'default', ttl, priority: urgent ? 'high' : 'normal', channelId: 'default',
+      sound: 'default', ttl, priority: urgent ? 'high' : 'normal', channelId: expoChannelId(token, data.kind),
       data: { kind: data.kind, order: data.order, url: data.url, eventId: data.eventId, recipient: token.user_id } }]) });
   const tickets = await response.json().catch(() => null) as { data?: { status?: string; details?: { error?: string } }[] } | null;
   await response.body?.cancel().catch(() => {});
