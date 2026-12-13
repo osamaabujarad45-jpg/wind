@@ -368,7 +368,7 @@ try {
     await call(`/jobs/${parcel.id}/accept`, captain.token, {}, back.revision);
   }
   await call(`/orders/${parcel.id}`, phone, undefined, undefined, 404, 'not_found');
-  await call('/orders', phone, requestOrder('ride'), 2, 409, 'work_in_hand');
+  await call('/orders', phone, requestOrder('ride', { contact: application.user.phone }), 2, 409, 'work_in_hand');
   await call('/session/other-phones', phone, { password: 'wrong' }, undefined, 401, 'wrong_credentials');
   let snapshotRead, continueChange;
   const holding = new Promise(resolve => { snapshotRead = resolve; });
@@ -570,8 +570,8 @@ try {
   const ownParcel = await call('/orders', personal.token, requestOrder('parcel', { option: 'small' }), 0);
   assert.ok(!(await call('/jobs', phone)).some(job => job.id === ownParcel.id));
   await call(`/orders/${ownParcel.id}`, phone, undefined, undefined, 404, 'not_found');
-  await call('/orders', personal.token, requestOrder('ride'), 0, 409, 'captain_confirm_offline');
-  const ownRide = await call('/orders', personal.token, requestOrder('ride', { confirmCaptainOffline: true }), 0);
+  await call('/orders', personal.token, requestOrder('ride', { contact: application.user.phone }), 0, 409, 'captain_confirm_offline');
+  const ownRide = await call('/orders', personal.token, requestOrder('ride', { contact: application.user.phone, confirmCaptainOffline: true }), 0);
   assert.equal(ownRide.service, 'ride');
   assert.equal((await call('/me', phone)).accountProfile.captainOnline, false);
   await call('/session/captain/availability', phone, { online: true, expectedRevision: finalCaptain.revision }, undefined, 409, 'captain_ride_due');

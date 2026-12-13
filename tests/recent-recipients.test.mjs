@@ -9,7 +9,7 @@ import { apiCaller } from './support/api.mjs';
 
 const postgres = process.argv.includes('--postgres') ? await import('./pg-support.mjs') : null;
 const directory = mkdtempSync(join(tmpdir(), 'wind-recent-recipients-'));
-const target = postgres && await postgres.freshPostgres('recentrecipients');
+const target = postgres && await postgres.freshPostgres('recent_rcpt');
 if (target) {
   await target.database.close();
   postgres.selectRuntime(target.schema);

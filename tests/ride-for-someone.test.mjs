@@ -10,7 +10,7 @@ import { apiCaller } from './support/api.mjs';
 
 const postgres = process.argv.includes('--postgres') ? await import('./pg-support.mjs') : null;
 const directory = mkdtempSync(join(tmpdir(), 'wind-ride-for-someone-'));
-const target = postgres && await postgres.freshPostgres('rideforsomeone');
+const target = postgres && await postgres.freshPostgres('ride_other');
 if (target) {
   await target.database.close();
   postgres.selectRuntime(target.schema);
