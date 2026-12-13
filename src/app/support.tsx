@@ -54,6 +54,7 @@ export default function SupportScreen() {
 
   const thread = data?.thread ?? null;
   const linked = thread?.status === 'open' ? thread.orderId : null;
+  const captionOrder = lostItem ? orderId : linked;
   // Offer the order from the help entry unless the open conversation is already about it.
   const offerOrder = !lostItem && orderId != null && linked !== orderId;
   const earlier = older && older.thread === thread?.id ? older : null;
@@ -107,7 +108,7 @@ export default function SupportScreen() {
   return <Screen onRefresh={reload} footer={composer}>
     <Header title={c.supportInbox} back />
     <Txt style={{ marginBottom: space[3] }}>{c.supportIntro}</Txt>
-    {linked != null && <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.supportAboutOrder, { order: code(linked) })}</Txt>}
+    {captionOrder != null && <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.supportAboutOrder, { order: code(captionOrder) })}</Txt>}
     {!data ? (error ? <><ErrorText>{err(error)}</ErrorText><Loading failed onRetry={reload} /></> : <SkeletonList rows={3} />) : <Card>
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
       {shown.length === 0 ? <Txt variant="caption">{c.supportEmpty}</Txt> : <View style={{ gap: space[2] }}>

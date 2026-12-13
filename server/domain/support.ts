@@ -148,16 +148,18 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
         last_from = 'user', updated_at = ?, order_id = COALESCE(order_id, ?) WHERE id = ? AND status = 'open'`, now, now, orderId, open.id)).changes) thread = open;
     }
     if (!thread) return fail(409, 'try_again');
+    // Re-read tags after the thread row lock (UPDATE above) so concurrent PostgreSQL sends serialize cleanly.
+    const currentTags = lostOrder ? tagsOf((await one('SELECT tags FROM support_threads WHERE id = ?', thread.id))?.tags) : [];
     // One captain push per lost-item case: the first lost-item message about this order in this conversation.
-    const newCase = !!lostOrder && !(tagsOf(thread.tags).includes('lost_item')
+    const newCase = !!lostOrder && !(currentTags.includes('lost_item')
       && await one('SELECT 1 FROM support_messages WHERE thread_id = ? AND order_id = ?', thread.id, lostOrder.id));
     // The message keeps its own order: a second order raised in the same conversation stays visible to staff.
     await run('INSERT INTO support_messages (thread_id, sender_id, from_staff, body, created_at, request_id, order_id) VALUES (?, ?, 0, ?, ?, ?, ?)',
       thread.id, user.id, text, now, requestId, orderId);
     if (lostOrder) {
-      const current = tagsOf((await one('SELECT tags FROM support_threads WHERE id = ?', thread.id))?.tags);
-      const tags = SUPPORT_TAGS.filter(tag => tag === 'lost_item' || current.includes(tag));
+      const tags = SUPPORT_TAGS.filter(tag => tag === 'lost_item' || currentTags.includes(tag));
       await run('UPDATE support_threads SET tags = ? WHERE id = ?', tags.join(','), thread.id);
+      // Reuse the existing 'support' push kind (preserving the locked push text budget and installed-client compatibility).
       if (newCase && lostOrder.driverId != null) await deps.queuePush([lostOrder.driverId], 'support', lostOrder.id);
     }
     // A new conversation tells the staff once; follow-ups show in the inbox count instead of a push each.

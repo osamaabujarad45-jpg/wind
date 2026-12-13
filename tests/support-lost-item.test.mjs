@@ -89,6 +89,12 @@ try {
   await call('/support/messages', { token: customer.token, body: {
     body: 'Unknown topic', requestId: randomUUID(), topic: 'other_case', orderId: finished.id,
   }, expect: 400 });
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'Missing order for lost item', requestId: randomUUID(), topic: 'lost_item',
+  }, expect: 400 });
+  await call('/support/messages', { token: customer.token, body: {
+    body: 'Invalid order for lost item', requestId: randomUUID(), topic: 'lost_item', orderId: 0,
+  }, expect: 400 });
 
   const first = await call('/support/messages', { token: customer.token, body: {
     body: 'I left my keys in the car', requestId, topic: 'lost_item', orderId: finished.id,
@@ -103,11 +109,15 @@ try {
   await settle();
   const pushed = await supportPushes(captain.user.id);
   assert.deepEqual(pushed.map(data => data.order), [finished.id], 'one captain push for the case');
-  assert.equal(JSON.stringify(pushed).includes('0599160002'), false, 'no phone number in the push');
+  const pushedJson = JSON.stringify(pushed);
+  assert.equal(pushedJson.includes('0599160002'), false, 'no customer phone number in the push');
+  assert.equal(pushedJson.includes('0599160004'), false, 'no captain phone number in the push');
   if (!postgres) {
     const push = sent.flat().find(message => message.data?.kind === 'support');
     assert.equal(push.to, 'ExpoPushToken[synthetic-lost-item]');
     assert.equal(push.data.url, `/order/${finished.id}`);
+    assert.equal(JSON.stringify(push).includes('0599160002'), false, 'no customer phone in Expo push');
+    assert.equal(JSON.stringify(push).includes('0599160004'), false, 'no captain phone in Expo push');
   }
 
   await call('/support/messages', { token: customer.token, body: {

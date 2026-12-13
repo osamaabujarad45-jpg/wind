@@ -17,8 +17,10 @@ for (const service of ['ride', 'parcel', 'shop']) for (const status of statuses)
 assert.equal(copy.ar.lostItem, 'غرض مفقود');
 assert.equal(copy.en.lostItem, 'Lost item');
 
-// The composer sends the topic with its order, and never offers to detach the order from a lost-item report.
+// The composer shows the target order caption, sends the topic with its order, and never offers to detach it.
 const support = readFileSync(new URL('../src/app/support.tsx', import.meta.url), 'utf8');
+assert.match(support, /const captionOrder = lostItem \? orderId : linked;/);
+assert.match(support, /\{captionOrder != null &&[\s\S]*code\(captionOrder\)/);
 assert.match(support, /lostItem \? \{ orderId, topic: 'lost_item' \}/);
 assert.match(support, /const offerOrder = !lostItem && /);
 console.log('receipt actions: lost item only for a finished order\'s customer, sent with its order and topic');
