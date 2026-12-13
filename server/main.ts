@@ -1905,6 +1905,7 @@ route('POST', '/api/me/places', async ({ user, body }) => {
   const point = bookedPoint(body.point, body.city); // optional; a pin must sit inside the city it is saved under
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    if (persistence.backend === 'postgres') await one('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', `saved-places:${user.id}`);
     const existing = (await one('SELECT id FROM saved_places WHERE user_id = ? AND city = ? AND note = ?', user.id, body.city, note));
     if (body.label !== 'other') (await run('DELETE FROM saved_places WHERE user_id = ? AND label = ? AND id IS NOT ?', user.id, body.label, existing?.id ?? null)); // one Home, one Work
     // Re-saving without a pin keeps the pin the place already has.
@@ -1933,7 +1934,7 @@ route('PATCH', '/api/me/places/:id', async ({ user, params, body }) => {
     || Object.keys(body.point).some(key => !['latitude', 'longitude'].includes(key)))) fail(400, 'invalid_input');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
-    if (persistence.backend === 'postgres') await all('SELECT id FROM saved_places WHERE user_id = ? FOR UPDATE', user.id);
+    if (persistence.backend === 'postgres') await one('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', `saved-places:${user.id}`);
     const current = (await one('SELECT id, label, city, note, lat, lng FROM saved_places WHERE id = ? AND user_id = ?', id, user.id)) ?? fail(404, 'not_found');
     const label = hasLabel ? body.label : current.label;
     const note = noteInput ?? current.note;

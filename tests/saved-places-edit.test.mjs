@@ -62,6 +62,14 @@ try {
   for (const [path, body] of [[`/me/places/not-an-id`, { note: 'bad' }], [`/me/places/${place.id}`, { unknown: true }], [`/me/places/${place.id}`, { note: 'x'.repeat(201) }], [`/me/places/${place.id}`, { point: { latitude: Infinity, longitude: 35.2 } }]])
     await call(path, { token: owner.token, method: 'PATCH', body, expect: 400 });
 
+  // Concurrent POST and PATCH targeting the same unique label ('work') must never leave two Work places.
+  await Promise.all([
+    call('/me/places', { token: owner.token, body: { label: 'work', city: 'ramallah', note: 'Racing office', point: moved } }),
+    call(`/me/places/${place.id}`, { token: owner.token, method: 'PATCH', body: { label: 'work' } }),
+  ]);
+  const afterRace = await call('/me/places', { token: owner.token });
+  assert.equal(afterRace.saved.filter(item => item.label === 'work').length, 1, 'concurrent POST and PATCH keep at most one Work place');
+
   console.log('saved places edit: ok');
 } finally {
   await shutdown();
