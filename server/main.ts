@@ -582,7 +582,7 @@ const offersFor = async (orderId: number): Promise<Offer[]> => {
     .map(async f => ({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at, revision: f.revision as string, ...(await driverStats(f.driver_id)) })));
 };
 
-async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false): Promise<Order> {
+async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false, allowLapsedSearching = false): Promise<Order> {
   const r = (await one(`${orderSelect} WHERE o.id = ?`, id)) ?? fail(404, 'not_found');
   const released = viewer.role === 'driver' && r.status === 'searching' &&
     !!(await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', r.id, viewer.id));
@@ -590,7 +590,8 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   const captain = (!viewer.accountMode || viewer.accountMode === 'captain') && r.driver_id === viewer.id;
   const canSee = viewer.role === 'admin' || personal || captain ||
     (viewer.role === 'driver' && viewer.status === 'active' && r.status === 'searching' && enabledServices.includes(r.service) && servesFor(viewer.vehicle).includes(r.service)
-      && (r.scheduled_for == null || r.scheduled_for <= Date.now() + RELEASE_BEFORE) && !await profileAssignmentRefusal({ id: r.id, service: r.service }, viewer.id)) ||
+      && (r.scheduled_for == null || r.scheduled_for <= Date.now() + RELEASE_BEFORE) && !await profileAssignmentRefusal({ id: r.id, service: r.service }, viewer.id)
+      && (allowLapsedSearching || !await eligibility.documentExpired(viewer.id))) ||
     (await shop.merchantSees(r, viewer));
   if (!canSee || released) fail(404, 'not_found');
   const order = await toOrder(r, viewer);
@@ -5726,7 +5727,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         need(user!, 'driver'); needActive(user!);
         // Lock order everywhere: order row (above), then the rider's ride fence, then the eligibility policy row (Dispatch.acceptOffer
         // and admin assign do the same). The fence also refuses before eligibility.guard writes any reservation (review 19 Nov).
-        const work = await getOrder(Number(driverWork[1]), user!); // authorize first: a hidden ride answers 404, never the fence (Sol R2-M1)
+        // P63.3: allowLapsedSearching keeps hidden/wrong-vehicle rides 404 here (Sol R2-M1) while lapsed papers hit 409 in eligibility.guard below.
+        const work = await getOrder(Number(driverWork[1]), user!, false, false, true);
         if (driverWork[2] === 'accept') await guardRideAssignment(Number(driverWork[1]));
         const legacyWork = driverWork[2] === 'offer' || (body.offerId === undefined && body.leaseNonce === undefined);
         if (legacyWork && boundary) {
@@ -5811,7 +5813,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         && !(await durableProtocolAvailable(persistence))) fail(503, 'durable_schema_required');
       let failure: HttpError | undefined;
       payload = await persistence.atomic({ id: user?.id, correlationId, purpose: user ? undefined : url.pathname.startsWith('/api/partner/') ? 'partner_api' : 'http_public' }, async () => {
-        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, id => getOrder(id, user!), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined }); }
+        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; const driverWorkCommand = req.method === 'POST' && /^\/api\/jobs\/\d+\/(?:accept|offer)$/.test(url.pathname); return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, id => getOrder(id, user!, false, false, driverWorkCommand), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined }); }
         catch (error) { if (!(error instanceof HttpError)) throw error; failure = error; }
       });
       if (failure) throw failure;

@@ -175,6 +175,9 @@ try {
     assert.ok((await call('/jobs', { token: d1.token })).some(job => job.id === open.id), 'a captain with current papers still sees the job');
     assert.deepEqual(await call('/jobs', { token: lapsed.token }), [], 'the open board is empty, in the legacy shape');
     assert.deepEqual(await call('/jobs?page=1', { token: lapsed.token }), { version: 1, jobs: [], nextCursor: null }, 'and in the paged shape');
+    await call(`/orders/${open.id}`, { token: lapsed.token, expect: 404 });
+    await call(`/orders/${open.id}/live`, { token: lapsed.token, expect: 404 });
+    assert.equal((await call(`/orders/${carried.id}`, { token: lapsed.token })).id, carried.id, 'the carried order remains readable');
     assert.equal((await call(`/jobs/${open.id}/accept`, { token: lapsed.token, body: {}, expect: 409 })).error, 'driver_document_invalid');
     assert.equal((await call(`/jobs/${open.id}/offer`, { token: lapsed.token, body: { price: 49 }, expect: 409 })).error, 'driver_document_invalid');
     assert.equal((await assign(open, lapsed.user.id, {}, 409)).error, 'driver_document_invalid');

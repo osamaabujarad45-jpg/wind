@@ -73,6 +73,9 @@ try {
   assert.equal(await eligibility(g).documentExpired(g.d1.user.id),true);
   assert.deepEqual(await g.call('/jobs',{token:g.d1.token}),[],'no open work to browse');
   assert.deepEqual(await g.call('/jobs?page=1',{token:g.d1.token}),{version:1,jobs:[],nextCursor:null});
+  await g.call(`/orders/${open.id}`,{token:g.d1.token,expect:404});
+  await g.call(`/orders/${open.id}/live`,{token:g.d1.token,expect:404});
+  assert.equal((await g.call(`/orders/${carried.id}`,{token:g.d1.token})).id,carried.id,'the carried order stays readable');
   await g.call(`/orders/${open.id}/scope`,{token:g.d1.token,expect:404});
   assert.equal((await g.call(`/jobs/${open.id}/accept`,{token:g.d1.token,body:{},expect:409})).error,'driver_document_invalid');
   assert.equal((await g.call(`/jobs/${open.id}/offer`,{token:g.d1.token,body:{price:open.price},expect:409})).error,'driver_document_invalid');
@@ -92,6 +95,7 @@ try {
   assert.equal((await g.call(`/jobs/${open.id}/accept`,{token:g.d1.token,body:{},expect:409})).error,'vehicle_document_invalid');
   await g.check('vehicle_inspection',{vehicleId:g.vehicle.id});
   assert.equal(await eligibility(g).documentRefusal(g.d1.user.id),null);
+  assert.equal((await g.call(`/orders/${open.id}`,{token:g.d1.token})).id,open.id,'renewed papers restore direct order reads');
   assert.ok((await g.call('/jobs',{token:g.d1.token})).some(job=>job.id===open.id),'renewed papers restore the board');
   console.log('P63.3 document expiry: enrolled captain loses board, scope, offer, accept and admin assign, keeps custody to completion; legacy driver untouched passed');
 } finally {await g.close();}
