@@ -63,10 +63,13 @@ function Row({ icon, title, detail, detailLine, distance, phone, website, onPres
   </View>;
 }
 
-export function TripSearch({ service, field, onField, pickupText, dropoffText, near, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest }: {
+export function TripSearch({ service, field, onField, pickupText, dropoffText, near, distanceFrom, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest }: {
   service?: Service; // named above the fields: the sheet looked the same for a ride and a parcel (UI review 23 Nov)
   field: TripField; onField: (field: TripField) => void;
-  pickupText: string; dropoffText: string; near: Point | null; places: Places;
+  pickupText: string; dropoffText: string; near: Point | null;
+  /** On-device display anchor for row distances; never sent in /places/suggest or /places/search network requests. */
+  distanceFrom?: Point | null;
+  places: Places;
   locating: boolean; locationError?: string; notice?: string; onRetry?: () => void;
   onPick: (field: TripField, place: TripPlace) => void; onMap: (field: TripField, at?: Point) => void; onLocate: () => void; onClose: () => void; onForget: (id: number) => void;
   onSuggest?: (field: TripField, name: string) => void; // a typed place the index does not know can be proposed for the public map
@@ -86,6 +89,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const suggestSeq = useRef(0);
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
   const nearText = near ? `&near=${near.latitude.toFixed(4)},${near.longitude.toFixed(4)}` : '';
+  const distanceOrigin = distanceFrom !== undefined ? distanceFrom : near;
   useEffect(() => {
     const seq = ++suggestSeq.current;
     if (!term) return;
@@ -205,20 +209,20 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {!!sharedError && <Txt variant="caption" style={{ marginVertical: 8, textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
         {!inputText && <>
           {savedStops.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}
-            detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} distance={formatSearchDistance(near, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
+            detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} distance={formatSearchDistance(distanceOrigin, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
           {outsideStops.map(p => <Row key={`x${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)} detail={c.placeOutsideArea} onForget={() => onForget(p.id)} />)}
-          {recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(near, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
+          {recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
           {!savedStops.length && !recentStops.length && serviceCities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
         </>}
-        {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(near, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
+        {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
         {shownHits?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
-          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(near, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => pick({ city: p.city, point: null, note: '' })} />)}
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
         {wideHits?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
-          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(near, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
           <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
