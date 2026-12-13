@@ -1058,10 +1058,12 @@ function BookForm() {
             <Txt variant="label" style={{ marginBottom: 6 }}>{c.size}</Txt>
             {service === 'freight' && canChangeSendSize && <Choices label={c.size} items={[{ key: 'parcel', label: c.parcel }, { key: 'freight', label: c.freight }]}
               value={service} onChange={next => { if (next !== service) switchService(next); }} disabled={locked} />}
-            <Choices label={service === 'freight' && canChangeSendSize ? c.freight : c.size}
-              items={[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
-                ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])]}
-              value={option} onChange={next => next === 'freight' ? switchService('freight') : setOption(next)} disabled={locked} />
+            <View accessibilityRole="radiogroup" accessibilityLabel={aloud(service === 'freight' && canChangeSendSize ? c.freight : c.size)} style={styles.optionRows}>
+              {[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
+                ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])].map(item =>
+                  <OptionRow key={item.key} title={item.label} selected={item.key === option}
+                    disabled={locked} onPress={() => item.key === 'freight' ? switchService('freight') : setOption(item.key)} />)}
+            </View>
             {service === 'parcel' && !enabledServices.includes('freight') && <Txt variant="caption">{c.personalFreightUnavailable}</Txt>}
           </>
           {service === 'parcel' && <>
@@ -1192,6 +1194,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   group: { paddingTop: space[3], borderTopWidth: 1, borderTopColor: palette.hair },
   section: { borderTopWidth: 1, borderTopColor: palette.hair },
   disclosure: { paddingBottom: space[4] },
+  optionRows: { gap: space[2] },
   tariff: { paddingVertical: space[2], gap: space[1] },
   breakdown: { gap: space[1], paddingBottom: space[1] },
   quoteWindow: { minHeight: sizes.control, flexGrow: 0 },

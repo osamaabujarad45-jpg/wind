@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-gqM8gVIy8NLly5dKXJplgAkGYMmZpLoapzR4KCgExj4='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-6TwWwu/DRkN5oY47hjhuZRdlUNdeV22vRWIdicdDbL8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -403,8 +403,9 @@ drawPin();
 // The style's own paint, kept the first time a theme overrides it, so going back to Day restores it exactly.
 const stylePaint = new Map(), hiddenAtNight = new Map();
 const OWN_LAYERS = new Set(['road', 'road-casing', 'approach', 'approach-casing', 'accuracy', 'user-accuracy', 'cars', 'stop-guard']);
-let buildingLayer = null, labelsDone = false;
+let buildingLayers = [], labelsDone = false;
 function restyle() {
+  buildingLayers = [];
   const set = (id, property, value) => { try { map.setPaintProperty(id, property, value); } catch { /* the style changed: leave its own colour */ } };
   for (const [key, value] of stylePaint) { const cut = key.indexOf('\n'); set(key.slice(0, cut), key.slice(cut + 1), value); }
   for (const [id, shown] of hiddenAtNight) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', shown);
@@ -420,7 +421,7 @@ function restyle() {
     if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
       map.setLayoutProperty(id, 'text-field', config.language === 'ar' && layer['source-layer'] === 'transportation_name'
         ? ['coalesce', ['get', 'name:ar'], ''] : labelField(config.language));
-    if (type === 'fill-extrusion' && !buildingLayer && /building/.test(id)) buildingLayer = id; // shown only by the 3D control (applyThreeD)
+    if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id); // shown only by the 3D control (applyThreeD)
     if (type === 'fill-extrusion' || id.includes('shield')) { map.setLayoutProperty(id, 'visibility', 'none'); continue; }
     if (type === 'background') paint(id, 'background-color', M.land);
     else if (type === 'fill' && id.startsWith('building')) { paint(id, 'fill-color', M.block); paint(id, 'fill-outline-color', M.blockLine); }
@@ -462,9 +463,15 @@ function setTheme(next) {
 // or after the GPU context is lost. Day limestone and Night pine fade in from zoom 15 to 16.
 let threeD = false;
 const extrude = () => threeD && !!state.tilt && state.mode !== 'pin' && !still() && !webglLost && !failed;
+const LIGHTS = {
+  day: { anchor: 'map', color: '#FFE4BD', intensity: 0.42, position: [1.5, 210, 55] },
+  night: { anchor: 'map', color: '#A9C4D8', intensity: 0.3, position: [1.5, 220, 45] },
+  flat: { anchor: 'viewport', color: '#FFFFFF', intensity: 0.25, position: [1.5, 180, 30] },
+};
 function applyThreeD(animate = true) {
   const on = extrude();
-  if (buildingLayer && map.getLayer(buildingLayer)) {
+  if (!webglLost) try { map.setLight?.(on ? LIGHTS[night ? 'night' : 'day'] : LIGHTS.flat); } catch { /* styles without light support stay flat */ }
+  for (const buildingLayer of buildingLayers) if (map.getLayer(buildingLayer)) {
     map.setLayoutProperty(buildingLayer, 'visibility', on ? 'visible' : 'none');
     if (on) {
       map.setLayerZoomRange(buildingLayer, 15, 24);
@@ -483,9 +490,10 @@ function applyThreeD(animate = true) {
 const tilt = document.getElementById('tilt');
 if (config.language === 'ar') { tilt.style.right = 'auto'; tilt.style.left = 'calc(var(--inset-left) + 10px)'; }
 function drawTilt() {
-  tilt.hidden = !state.tilt || pinning() || still() || webglLost || failed;
+  tilt.hidden = !state.tilt || pinning() || still() || webglLost || failed || (ready && !buildingLayers.length);
   tilt.textContent = threeD ? '2D' : '3D';
   tilt.setAttribute('aria-label', threeD ? String(config.flat ?? 'Flat map') : String(config.buildings ?? '3D buildings'));
+  tilt.setAttribute('aria-pressed', String(threeD));
 }
 tilt.onclick = () => { threeD = !threeD; applyThreeD(); };
 
