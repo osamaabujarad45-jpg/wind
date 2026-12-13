@@ -161,6 +161,39 @@ try {
   assert.equal(rows(race.id).length, adminWins, 'only a winning admin request is audited');
   assert.equal(rows(a.id).length, total);
 
+  // ---- P63.3: a captain whose licence lapsed takes no new work, yet finishes the load already carried ----
+  const lapsed = await driver('0599400009', 'Lapsed', 'car');
+  await call(`/admin/users/${lapsed.user.id}/approve`, { token: admin.token, body: {} });
+  assert.equal(await eligibility.documentRefusal(lapsed.user.id), null, 'SQLite keeps the legacy flow: it holds no documents to lapse');
+  assert.equal(await eligibility.documentExpired(lapsed.user.id), false);
+  const carried = await book();
+  const custody = await assign(carried, lapsed.user.id);
+  const open = await book();
+  // SQLite has no document records, so the lapse is a seam on the one check every new-work path consults.
+  eligibility.documentRefusal = async driverId => driverId === lapsed.user.id ? 'driver_document_invalid' : null;
+  try {
+    assert.ok((await call('/jobs', { token: d1.token })).some(job => job.id === open.id), 'a captain with current papers still sees the job');
+    assert.deepEqual(await call('/jobs', { token: lapsed.token }), [], 'the open board is empty, in the legacy shape');
+    assert.deepEqual(await call('/jobs?page=1', { token: lapsed.token }), { version: 1, jobs: [], nextCursor: null }, 'and in the paged shape');
+    await call(`/orders/${open.id}`, { token: lapsed.token, expect: 404 });
+    await call(`/orders/${open.id}/live`, { token: lapsed.token, expect: 404 });
+    assert.equal((await call(`/orders/${carried.id}`, { token: lapsed.token })).id, carried.id, 'the carried order remains readable');
+    assert.equal((await call(`/jobs/${open.id}/accept`, { token: lapsed.token, body: {}, expect: 409 })).error, 'driver_document_invalid');
+    assert.equal((await call(`/jobs/${open.id}/offer`, { token: lapsed.token, body: { price: 49 }, expect: 409 })).error, 'driver_document_invalid');
+    assert.equal((await assign(open, lapsed.user.id, {}, 409)).error, 'driver_document_invalid');
+    const listed = (await call(`/admin/orders/${open.id}/assignable-drivers`, { token: admin.token })).find(d => d.id === lapsed.user.id);
+    assert.deepEqual([listed.eligible, listed.reason], [false, 'driver_document_invalid'], 'the admin list says why, instead of offering them');
+    assert.equal((await call(`/orders/${open.id}`, { token: customer.token })).status, 'searching', 'every refusal leaves the order searching');
+    assert.equal(rows(open.id).length, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM order_offers WHERE order_id = ?').get(open.id).n, 0, 'the refused offer wrote nothing');
+    // Custody already taken is never stranded by a lapse mid-trip: the captain still advances and completes it.
+    const pickedUp = await advance(lapsed.token, await advance(lapsed.token, custody));
+    assert.equal(pickedUp.status, 'in_transit');
+    assert.equal((await advance(lapsed.token, pickedUp, { code: carried.handoverCode })).status, 'completed');
+  } finally {
+    delete eligibility.documentRefusal; // back to the prototype check
+  }
+
   console.log('admin-assign: ok');
 } finally {
   await shutdown();

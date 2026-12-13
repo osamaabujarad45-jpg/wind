@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16888,
+    "copyWords": 16868,
     "pushWords": 589,
     "workerWords": 427
   },
@@ -182,7 +182,7 @@
     },
     "src/app/order/[id].tsx": {
       "explanations": 93,
-      "words": 2041,
+      "words": 2037,
       "reasons": 15
     },
     "src/app/place-suggest.tsx": {
@@ -387,7 +387,7 @@
     },
     "src/office-ui.tsx": {
       "explanations": 7,
-      "words": 148,
+      "words": 147,
       "reasons": 2
     },
     "src/parcel-pricing-views.tsx": {

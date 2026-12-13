@@ -15,6 +15,20 @@ export const parcelPriorities: ParcelPriority[] = ['standard', 'same_day'];
 /** Parcels only: an omitted or known value. Rides and loads carry no priority at all. */
 export const validParcelPriority = (service: unknown, priority: unknown) =>
   priority === undefined || service === 'parcel' && parcelPriorities.includes(priority as ParcelPriority);
+
+export const PARCEL_PIECE_MIN = 1;
+export const PARCEL_PIECE_MAX = 9;
+export const validParcelPieceCount = (service: unknown, count: unknown) =>
+  count === undefined || service === 'parcel' && typeof count === 'number' && Number.isInteger(count) && count >= PARCEL_PIECE_MIN && count <= PARCEL_PIECE_MAX;
+export function clampParcelPieceCount(value: number): number {
+  if (!Number.isFinite(value)) return PARCEL_PIECE_MIN;
+  return Math.min(PARCEL_PIECE_MAX, Math.max(PARCEL_PIECE_MIN, Math.trunc(value)));
+}
+/** A compact parcel count for the sender, captain and order details. One piece is the default and stays implicit. */
+export function parcelPieceCountText(template: string, count?: number | null): string | null {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= PARCEL_PIECE_MIN) return null;
+  return template.replace('{n}', ltr(String(Math.trunc(count))));
+}
 const jerusalemHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' });
 /** Same-day booking closes at 12:00 Jerusalem time. Intl follows daylight saving; a fixed offset would be wrong half the year. */
 export const sameDayBookingOpen = (at: number) => Number.isFinite(at) && Math.abs(at) <= 8.64e15 && Number(jerusalemHour.format(at)) < 12;
@@ -253,6 +267,8 @@ export type Order = {
   recommendedPrice?: number | null; priceRating?: number | null; routeKm?: number | null; // road km the recommended price used
   codGoodsMinor?: number; // open goods COD (agorot) on a searching order, counted toward orderCashCeiling (ADM-12)
   pickupArea?: string; dropoffArea?: string; pickupKm?: number | null; // job cards: the neighbourhoods, and how far the pickup is from the driver
+  /** SHIP-01: parcel piece count (1-9, default 1), shown to sender and assigned captain; never changes price. */
+  pieceCount?: number;
   myOffer?: { price: number; createdAt: number } | null; // the viewing driver's pending offer
   offers?: Offer[]; // the customer's open offers, cheapest first
   /** Uncapped promo/credit amount on a searching order when an earlier lower offer capped order.discount (O-Offers/O-PriceChanged/D-OfferRange). */

@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { againForm, newBooking, orderRequest, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, readBooking } from '../src/booking.ts';
 import { noteServerDate } from '../src/api-clock.ts';
-import { isServiceStop, isValidPhone } from '../src/model.ts';
+import { clampParcelPieceCount, isServiceStop, isValidPhone } from '../src/model.ts';
 
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const slice = (from, to) => {
@@ -53,7 +53,7 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
   let post = async () => ({ id: 42 });
   let cachedPlaces = null;
   const context = {
-    readBooking, pendingOutcome, orderRequest, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
+    readBooking, pendingOutcome, orderRequest, clampParcelPieceCount, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
     readHomeDestination: () => null, loadHomePlacesCache: async () => cachedPlaces, accountId: 1, savedKey: 'booking.1', params, homeDestination,
     copied: { current: null }, latest: { current: null }, pickupTouched: { current: false },
     placesRequest: { current: Promise.resolve({ saved: [{ id: 3, city: 'nablus', note: 'Saved gate' }] }) },
@@ -84,7 +84,7 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     setRefreshingAvailability: value => { state.refreshingAvailability = value; }, setStorageAttempt: fn => { state.attempts = fn(state.attempts); },
   };
   for (const name of ['Pending', 'Service', 'PickupCity', 'DropoffCity', 'PickupChosen', 'DropoffChosen', 'Step', 'PickupPoint', 'DropoffPoint',
-    'PickupNote', 'DropoffNote', 'Contact', 'Detail', 'Option', 'LoadingHelp', 'Freight', 'LoadingHours', 'RecipientName', 'RecipientPhone', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
+    'PickupNote', 'DropoffNote', 'Contact', 'Detail', 'Option', 'PieceCount', 'LoadingHelp', 'Freight', 'LoadingHours', 'RecipientName', 'RecipientPhone', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
     const key = name[0].toLowerCase() + name.slice(1);
     if (name !== 'Pending') Object.defineProperty(context, key, { get: () => state[key] });
     context[`set${name}`] = value => { state[key] = value; };

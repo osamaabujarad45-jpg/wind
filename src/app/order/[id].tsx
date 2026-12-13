@@ -13,7 +13,7 @@ import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
+import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
 import { isLiveWatchableStatus, orderLiveStateTag } from '../../order-live-state';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
@@ -642,7 +642,8 @@ function OrderDetail({ me }: { me: Me | null }) {
         </Row>}
         {showEta && eta && !etaLeads &&
           <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} />}
-        {live && order.sharedRun && location && !location.stale && <Row gap={8} style={styles.infoRow}>
+        {/* Tells the people following the courier why there is no ETA; the courier's own screen does not need it. */}
+        {live && order.sharedRun && !mine && location && !location.stale && <Row gap={8} style={styles.infoRow}>
           <Ionicons name="layers-outline" size={16} color={palette.olive} />
           <Txt variant="caption" style={{ flex: 1 }}>{order.service === 'ride' ? c.sharedRideRun : c.courierRun}</Txt>
         </Row>}
@@ -727,6 +728,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           {!!order.detail && <Detail label={c.details} value={isolate(order.detail)} />}
           {order.service === 'ride' && order.shared && <Detail label={c.rideKind} value={c.rideShared} />}
           {order.service !== 'shop' && <Detail label={order.service === 'ride' ? order.shared ? c.seats : c.passengers : c.size} value={order.service === 'ride' ? order.option : c[order.option as 'small']} />}
+          {order.service === 'parcel' && parcelPieceCountText(c.parcelPiecesValue, order.pieceCount) && <Detail label={c.parcelPieces} value={parcelPieceCountText(c.parcelPiecesValue, order.pieceCount)!} />}
           {order.service === 'parcel' && <Detail label={c.parcelPriority} value={order.priority === 'same_day' ? c.priority_same_day : c.priority_standard} />}
           {order.loadingHelp && <Detail label={c.loadingHelp} value={c.yes} />}
           <Detail label={c.payWith} value={c.cash} />

@@ -97,6 +97,23 @@ try {
   $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
   $phoneJdk = Join-Path $env:USERPROFILE 'scoop\apps\temurin17-jdk\current'
   if (Test-Path -LiteralPath (Join-Path $phoneJdk 'bin\java.exe')) { $env:JAVA_HOME = $phoneJdk }
+  # Preflight: fail before npm ci, prebuild and a long Gradle run when the trusted signer, the JDK or the
+  # pinned SDK tools are missing. Otherwise the build ends only after Gradle with "JAVA_HOME is not set".
+  $phoneExpectedSigner = ([string]$env:WIND_EXPECTED_QA_SIGNER_SHA256).Trim().ToLowerInvariant().Replace(':', '')
+  if ($phoneExpectedSigner -notmatch '^[0-9a-f]{64}$') {
+    throw 'Set WIND_EXPECTED_QA_SIGNER_SHA256 to the trusted QA signer certificate SHA-256 before building (docs/QA-WORKFLOW-2026-10-21.md, step 4).'
+  }
+  $phoneJava = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\java.exe' } else { (Get-Command java.exe -ErrorAction SilentlyContinue).Source }
+  if (!$phoneJava -or !(Test-Path -LiteralPath $phoneJava)) { throw 'Set JAVA_HOME to a JDK 17 before building: Gradle cannot run without java.exe.' }
+  $phoneJavaVersionLog = Join-Path $phoneLogs 'java-version.log'
+  Invoke-Logged $phoneJavaVersionLog { & $phoneJava -version }
+  $phoneJavaVersion = Get-Content -LiteralPath $phoneJavaVersionLog -Raw
+  if ($LASTEXITCODE -ne 0 -or $phoneJavaVersion -notmatch 'version\s+"17(?:\.|-)') {
+    throw 'Set JAVA_HOME to JDK 17 before building: the Android toolchain requires Java 17.'
+  }
+  foreach ($phoneSdkTool in @('build-tools\36.0.0\aapt.exe', 'build-tools\36.0.0\apksigner.bat')) {
+    if (!(Test-Path -LiteralPath (Join-Path $env:ANDROID_HOME $phoneSdkTool))) { throw "The Android SDK at ANDROID_HOME lacks $phoneSdkTool, which records the APK version and signer." }
+  }
   $env:CI = '1'
   $env:NODE_ENV = 'production'
   $env:EXPO_NO_GIT_STATUS = '1'
@@ -202,6 +219,11 @@ try {
       Invoke-Logged $phoneSignerLog { & $phoneApksigner verify --print-certs $phoneApk }
       $phoneSigner = [regex]::Match((Get-Content -LiteralPath $phoneSignerLog -Raw), 'Signer #1 certificate SHA-256 digest:\s*(?<digest>[0-9A-Fa-f:]+)')
       if ($LASTEXITCODE -ne 0 -or !$phoneSigner.Success) { throw 'The APK signer certificate digest could not be recorded.' }
+      $phoneSignerDigest = $phoneSigner.Groups['digest'].Value.ToLowerInvariant().Replace(':', '')
+      $phoneExpectedSigner = ([string]$env:WIND_EXPECTED_QA_SIGNER_SHA256).Trim().ToLowerInvariant().Replace(':', '')
+      if ($phoneExpectedSigner -notmatch '^[0-9a-f]{64}$' -or $phoneSignerDigest -ne $phoneExpectedSigner) {
+        throw 'The APK signer does not match the independently configured WIND_EXPECTED_QA_SIGNER_SHA256.'
+      }
       $phoneArtifact = Join-Path $phoneOutput "wind-$phoneRole.apk"
       Copy-Item -LiteralPath $phoneApk -Destination $phoneArtifact -Force
       $phoneHead = (& git -C $phoneSource rev-parse HEAD)
@@ -210,7 +232,7 @@ try {
       if ($LASTEXITCODE -ne 0 -or $phoneChanged) { throw 'APK build inputs changed during the build.' }
       $phoneArtifacts += [pscustomobject]@{ revision = $phoneRevision; variant = $SignIn; runId = $phoneRunId; architecture = $Architecture;
         role = $phoneRole; package = $phonePackage; versionCode = [int64]$phonePackageMatch.Groups['versionCode'].Value;
-        versionName = $phonePackageMatch.Groups['versionName'].Value; signerSha256 = $phoneSigner.Groups['digest'].Value.ToLowerInvariant();
+        versionName = $phonePackageMatch.Groups['versionName'].Value; signerSha256 = $phoneSignerDigest;
         apk = $phoneArtifact; sha256 = (Get-FileHash -LiteralPath $phoneArtifact -Algorithm SHA256).Hash }
       ConvertTo-Json -InputObject @($phoneArtifacts) -Depth 4 | Set-Content -LiteralPath $phoneArtifactsPath -Encoding utf8
       Write-Host "Built $phoneRole ($phonePackage), with an embedded bundle."

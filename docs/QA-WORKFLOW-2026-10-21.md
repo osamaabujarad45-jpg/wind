@@ -42,6 +42,25 @@ are tested with explicit local opt-in and remain operationally gated.
    API, so a store build can never carry a test role or a test credential
    (`tests/phone-test-build.test.mjs`). `WIND_PHONE_SERIAL` overrides the
    device serial.
+
+   Before building, set these for the build process only:
+   - `JAVA_HOME` to a JDK 17.
+   - `ANDROID_HOME` to an SDK with `build-tools\36.0.0` and no spaces in its
+     path. The QA toolchain under `C:\w\wind-tools\android-pilot-1127` has both.
+   - `WIND_EXPECTED_QA_SIGNER_SHA256` to the trusted QA signer.
+
+   The build stops before `npm ci` when any of the three is missing. Take the
+   signer value from an independent source: pull an installed
+   `ps.wind.app.test*` base APK from the phone and read it with
+   `apksigner verify --print-certs`. After prebuild, confirm that the
+   generated `android\app\debug.keystore` has the same SHA-256
+   (`keytool -list -v`). That keystore is the public Android debug
+   certificate, so the signer proves only "QA debug build, not the production
+   signer". Provenance comes from the revision, run ID and APK digest that
+   `phone:check` checks on the installed app. Point `phone:check` at another
+   output folder with `WIND_PHONE_MANIFEST`. Set `JAVA_HOME` and
+   `ANDROID_HOME` for `phone:check` too: it verifies the installed APK with
+   the same build-tools, and `apksigner` needs Java.
 5. Execute the physical-device matrix below: real tiles, pinning, delivery, GPS,
    background/lock/resume, permission changes, logout and network recovery.
 6. Before a public launch, verify the deployed revision, routing service and map

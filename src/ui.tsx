@@ -342,7 +342,7 @@ export const focusRing = (color: string): ViewStyle => ({ outlineStyle: 'solid',
 
 export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityHint, accessibilityLanguage, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt, focusColor }: {
   children: React.ReactNode; onPress?: () => void; style?: StyleProp<ViewStyle>; containerStyle?: StyleProp<ViewStyle>; disabled?: boolean;
-  accessibilityLabel?: string; accessibilityRole?: 'button' | 'link' | 'radio' | 'checkbox'; accessibilityState?: { checked?: boolean; busy?: boolean; expanded?: boolean };
+  accessibilityLabel?: string; accessibilityRole?: 'button' | 'link' | 'radio' | 'checkbox'; accessibilityState?: { checked?: boolean; busy?: boolean; expanded?: boolean; selected?: boolean };
   accessibilityHint?: string; // read after the label on iOS and Android (the web has no equivalent and reads the text beside it)
   /** BCP 47 tag of a label in another language than the screen (the language switch): iOS voices it, the web sets `lang`. */
   accessibilityLanguage?: string;
@@ -358,7 +358,7 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   const still = useReducedMotion(); // reduced motion: the scale press only, no lean in depth
   const lean = tilt && !still;
   const lang = Platform.OS === 'web' && accessibilityLanguage ? { lang: accessibilityLanguage } : {}; // react-native-web forwards `lang`
-  return <Pressable style={[Platform.OS === 'web' && ({ outlineStyle: 'none' } as unknown as ViewStyle), containerStyle]} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={aloud(accessibilityLabel)} hitSlop={hitSlop}
+  return <Pressable style={[Platform.OS === 'web' && ({ outlineStyle: 'none' } as unknown as ViewStyle), containerStyle]} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={aloud(accessibilityLabel)} accessibilityState={accessibilityState} hitSlop={hitSlop}
     accessibilityHint={aloud(accessibilityHint)} accessibilityLanguage={accessibilityLanguage} {...lang}
     aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => { setPressed(true); if (!keyboardFocus) setRing(false); }} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
     onFocus={() => setRing(Platform.OS === 'web' && keyboardFocus)} onBlur={() => setRing(false)}>
@@ -678,13 +678,13 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
   const { row, rtl, align, language } = useCopy();
   const { fontScale } = useWindowDimensions();
   const stacked = !!value && (!!below || fontScale > wrapAbove);
-  return <Press accessibilityLabel={value ? `${label}: ${value}` : label} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
+  return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
     <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
       <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(1, fontScale)}
-        style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{label}</Text>
-      {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{value}</Text>}
+        style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{ownText(label)}</Text>
+      {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{ownText(value)}</Text>}
     </View>
     {!danger && !action && <Ionicons name={expanded === undefined ? rtl ? 'chevron-back' : 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'}
       size={16} color={palette.faint} />}
@@ -775,7 +775,7 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       const focused = state.index === index, here = route.key === marked;
       const color = here ? palette.forest : palette.secondary;
       const label = String(options.title ?? route.name);
-      return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} aria-selected={here}
+      return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: here }} aria-selected={here}
         onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
         onPress={() => {
           const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
@@ -813,7 +813,7 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
         const focused = state.index === index;
         const color = focused ? colors.onActionSoft : palette.secondary; // 7.2:1 on olivePale (action-soft) by day
         const label = String(options.title ?? route.name);
-        return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} aria-selected={focused}
+        return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: focused }} aria-selected={focused}
           onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
           onPress={() => {
             const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });

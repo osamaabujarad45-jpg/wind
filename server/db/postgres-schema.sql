@@ -130,6 +130,7 @@ CREATE TABLE orders (
   return_requested_at BIGINT CHECK (return_requested_at BETWEEN -9007199254740991 AND 9007199254740991),
   resend_requested_at BIGINT CHECK (resend_requested_at BETWEEN -9007199254740991 AND 9007199254740991),
   unaccepted_notified_at BIGINT CHECK (unaccepted_notified_at BETWEEN -9007199254740991 AND 9007199254740991),
+  piece_count INTEGER CHECK (piece_count IS NULL OR (piece_count BETWEEN 1 AND 9 AND service = 'parcel')),
   exception_reason TEXT,
   share_token_hash TEXT,
   share_created_at BIGINT CHECK (share_created_at BETWEEN -9007199254740991 AND 9007199254740991),

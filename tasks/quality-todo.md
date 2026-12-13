@@ -65,8 +65,9 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 
 ### Q04: Define enabled journey state and command contracts
 
-- [ ] Description: Add or update typed transition tables for parcel booking,
+- [x] Description: Add or update typed transition tables for parcel booking,
   assignment, pickup, delivery, hold, return, cancellation and terminal reads.
+  (Completed in `577d98d2` + `7e569c78`: `PARCEL_JOURNEY_TRANSITIONS`, `JOURNEY_COMMAND_CONTRACTS`, `tests/journey-contracts.test.mjs`; double-approved & cloud-verified.)
 - Acceptance: Allowed transitions, actor rules, idempotency identity, conflict
   behavior and uncertain-response recovery are explicit and fixture-tested.
 - Verify: `npm run typecheck`, `npm run test:contracts`, focused journey tests.
@@ -86,8 +87,9 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 - Dependencies: Q04.
 - Files likely touched: `server/main.ts`, `server/push.ts`, `src/offline-recovery.ts`,
   `src/push.ts`, `tests/push.test.mjs`.
-- [ ] Q05a Reconcile a lost command response against one authoritative read.
-- [ ] Q05b Verify post-commit delivery, reconnect and terminal suppression.
+- [x] Q05a Reconcile a lost command response against one authoritative read.
+- [x] Q05b Verify post-commit delivery, reconnect and terminal suppression.
+  (Verified in `5bbdceb9`, `bbadb0e1`, `c21b8d1b`, plus PG18 `commands.mjs`, `outbox.mjs`, `realtime-auth.mjs`, `pg-scheduled-unaccepted.mjs` on `ba4a78c8`.)
 
 ### Q06: Complete the authorization and public-privacy matrix
 
@@ -101,8 +103,9 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 - Files likely touched: `server/domain/resource-scope.ts`, `server/main.ts`,
   `server/domain/private-objects.ts`, `tests/authz-matrix.test.mjs`,
   `tests/privacy-location.test.mjs`.
-- [ ] Q06a Check role and resource scope on authenticated routes.
-- [ ] Q06b Verify share rotation, revocation, expiry, limits and redaction.
+- [x] Q06a Check role and resource scope on authenticated routes.
+- [x] Q06b Verify share rotation, revocation, expiry, limits and redaction.
+  (Verified in `5bbdceb9`, `bbadb0e1`, `41f0935b..c21b8d1b`, `2980c7be`, plus `authz-matrix`, `share`, `eligibility.mjs`, `resource-scope.mjs` on `ba4a78c8`.)
 
 ### Q07: Prove cash and custody fail-closed behavior
 
@@ -116,19 +119,21 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 - Dependencies: Q05, Q06.
 - Files likely touched: `server/domain/ledger.ts`, `server/domain/payments.ts`,
   `server/domain/cash-ops.ts`, `tests/ledger.mjs`, `tests/payments.mjs`.
-- [ ] Q07a Exercise cash, commission and append-only ledger invariants.
-- [ ] Q07b Exercise refunds, approval boundaries and disabled payment paths.
+- [x] Q07a Exercise cash, commission and append-only ledger invariants.
+- [x] Q07b Exercise refunds, approval boundaries and disabled payment paths.
+  (Verified via PG18 `ledger.mjs`, `payments.mjs`, `ops.mjs`, `parcel-piece-count.test.mjs`, and `test:contracts` on `ba4a78c8`; live payment provider remains externally gated.)
 
 ### Checkpoint B
 
-- [ ] Q04–Q07 contract, recovery, privacy and money evidence is recorded.
+- [x] Q04–Q07 contract, recovery, privacy and money evidence is recorded (`tasks/evidence.md`, revision `ba4a78c8`).
 
 ## Phase 3 — maps, tracking, design and performance
 
 ### Q08: Canonicalize the map and route contract
 
-- [ ] Description: Define coordinate tuple order, route source, ETA units,
+- [x] Description: Define coordinate tuple order, route source, ETA units,
   provider availability, camera ownership, pin panel and fallback semantics.
+  (Completed in `577d98d2` + `7e569c78`: `LngLatTuple`, `toLngLat`/`fromLngLat`, `map-provider.ts`, `map-failures.ts` LRU; double-approved & cloud-verified.)
 - Acceptance: Web and Android consumers use the same typed boundary and no
   provider content is mixed across renderers.
 - Verify: `npm run typecheck`, map contract tests, `npm run test:contracts`.
@@ -164,7 +169,7 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 - Files likely touched: `src/location-state.ts`, `src/background-location.ts`,
   `src/location-delivery.ts`, `server/domain/presence.ts`,
   `tests/background-location.test.mjs`.
-- [ ] Q10a Verify private and public marker age and ETA validity.
+- [x] Q10a Verify private and public marker age and ETA validity (`577d98d2`, `7e569c78`: `LIVE_FIX_FRESH_MS` shared across client/server + anchored `validPrivateApproach` tests).
 - [ ] Q10b Verify capture, send intervals and retry bounds.
 
 ### Q11: Enforce presence and dispatch stop rules
@@ -179,7 +184,7 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 - Files likely touched: `server/domain/dispatch.ts`, `server/domain/presence.ts`,
   `src/driver-presence.ts`, `tests/dispatch-races.mjs`,
   `tests/driver-presence.test.mjs`.
-- [ ] Q11a Exercise presence, reassignment and dispatch races on the server.
+- [x] Q11a Exercise presence, reassignment and dispatch races on the server (PG18 `dispatch-races.mjs`, `eligibility.mjs`, `resource-scope.mjs` passed on `ba4a78c8`).
 - [ ] Q11b Verify background delivery and terminal stop on the phone.
 
 ### Q12: Walk the design and accessibility inventory

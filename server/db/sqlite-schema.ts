@@ -253,7 +253,7 @@ if (!(db.prepare('PRAGMA table_info(order_offers)').all() as Row[]).some(r => r.
     updateRevision.run(randomUUID(), row.order_id, row.driver_id);
 }
 // Additive columns only, without a user_version bump, so the previous build can still open this database.
-for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'], ['exception_reason', 'TEXT'], ['share_token_hash', 'TEXT'], ['share_created_at', 'INTEGER'], ['scheduled_for', 'INTEGER'], ['discount', 'REAL'], ['job_alerted_at', 'INTEGER'], ['dropoff_lat', 'REAL'], ['dropoff_lng', 'REAL'], ['recommended_price', 'REAL'], ['price_rating', 'INTEGER'], ['route_km', 'REAL'], ['customer_rating', 'INTEGER'], ['recipient_name', 'TEXT'], ['recipient_phone', 'TEXT'], ['assigned_at', 'INTEGER'], ['picked_up_at', 'INTEGER'], ['commission_rate', 'REAL'], ['collected_cents', 'INTEGER'], ['variance_reason', 'TEXT'], ['door_expected_cents', 'INTEGER'], ['door_collected_by', 'INTEGER REFERENCES users(id)'], ['door_request_id', 'TEXT'], ['exception_detail', 'TEXT'], ['accepted_offer_revision', 'TEXT'], ['return_requested_at', 'INTEGER'], ['quote_id', 'TEXT REFERENCES quotes(id)'], ['resend_requested_at', 'INTEGER'], ['unaccepted_notified_at', 'INTEGER']]) {
+for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'], ['exception_reason', 'TEXT'], ['share_token_hash', 'TEXT'], ['share_created_at', 'INTEGER'], ['scheduled_for', 'INTEGER'], ['discount', 'REAL'], ['job_alerted_at', 'INTEGER'], ['dropoff_lat', 'REAL'], ['dropoff_lng', 'REAL'], ['recommended_price', 'REAL'], ['price_rating', 'INTEGER'], ['route_km', 'REAL'], ['customer_rating', 'INTEGER'], ['recipient_name', 'TEXT'], ['recipient_phone', 'TEXT'], ['assigned_at', 'INTEGER'], ['picked_up_at', 'INTEGER'], ['commission_rate', 'REAL'], ['collected_cents', 'INTEGER'], ['variance_reason', 'TEXT'], ['door_expected_cents', 'INTEGER'], ['door_collected_by', 'INTEGER REFERENCES users(id)'], ['door_request_id', 'TEXT'], ['exception_detail', 'TEXT'], ['accepted_offer_revision', 'TEXT'], ['return_requested_at', 'INTEGER'], ['quote_id', 'TEXT REFERENCES quotes(id)'], ['resend_requested_at', 'INTEGER'], ['unaccepted_notified_at', 'INTEGER'], ['piece_count', 'INTEGER']]) {
   if (!(db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === column)) {
     db.exec(`ALTER TABLE orders ADD COLUMN ${column} ${type}`);
     // Scheduled orders already visible to drivers before release alerts existed must not all alert at once on upgrade.
@@ -545,6 +545,9 @@ CREATE TABLE IF NOT EXISTS native_push_tokens (
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, disabled_at INTEGER,
   FOREIGN KEY(auth_session_hash, user_id) REFERENCES sessions(token_hash, user_id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS native_push_tokens_user ON native_push_tokens(user_id, created_at);`);
+// NTF-01 (08a): the per-event channel set a device registered; NULL is an older build with only 'default'. Additive.
+if (!(db.prepare('PRAGMA table_info(native_push_tokens)').all() as Row[]).some(r => r.name === 'channel_set'))
+  db.exec('ALTER TABLE native_push_tokens ADD COLUMN channel_set INTEGER CHECK (channel_set IS NULL OR channel_set BETWEEN 1 AND 1000)');
 db.exec(sqliteShopSchema); // shop delivery, additive (SRS §7)
 // Restaurants (owner, 23 Nov 2026): the merchants category check gains 'restaurant'. SQLite cannot alter a CHECK and other shop
 // tables reference merchants, so the rows move to a new table, the old one is dropped and the new one renamed into its place (the

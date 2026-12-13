@@ -1,4 +1,4 @@
-import { isCity, optionsFor, services, validParcelPriority, type CashPayer, type CityId, type Order, type ParcelPriority, type Point, type Role, type Service } from './model.ts';
+import { isCity, optionsFor, services, validParcelPieceCount, validParcelPriority, type CashPayer, type CityId, type Order, type ParcelPriority, type Point, type Role, type Service } from './model.ts';
 import { validFreightScope, type FreightScope } from './freight-scope.ts';
 import { newRequestId } from './command-id.ts';
 import { serverOffset } from './api-clock.ts';
@@ -20,6 +20,7 @@ export type BookingPayload = {
   pricing?: 'smart'; // the server's recommended price (SPEC-driver-offers.md); absent = fixed tariff
   priority?: ParcelPriority; // A12: parcels only; absent is standard
   cashPayer?: CashPayer; // parcels only: sender pays at pickup vs recipient pays at delivery (7 Dec 2026)
+  pieceCount?: number; // SHIP-01: parcels only; absent is one piece
   confirmCaptainOffline?: true;
 };
 export type PendingBooking = {
@@ -41,8 +42,9 @@ export const pendingKey = (userId: number) => `booking.${userId}`;
 /** Wire body for POST /orders: a locked quote travels by id alone (quotedPrice beside it is a 400). */
 export function orderRequest(command: PendingBooking) {
   const deadline = command.commandExpiresAt === undefined ? {} : { commandExpiresAt: command.commandExpiresAt };
-  if (!command.payload.quoteId) return { ...command.payload, requestId: command.requestId, ...deadline };
   const rest: BookingPayload & { requestId: string } = { ...command.payload, requestId: command.requestId, ...deadline };
+  if (rest.service !== 'parcel') delete rest.pieceCount;
+  if (!command.payload.quoteId) return rest;
   delete (rest as { quotedPrice?: number }).quotedPrice;
   return rest;
 }
@@ -84,6 +86,7 @@ export function readBooking(saved: string | null): PendingBooking | null {
     || ['recipientName', 'recipientPhone'].some(key => p[key as 'recipientName'] !== undefined && typeof p[key as 'recipientName'] !== 'string')
     || (p.pricing !== undefined && p.pricing !== 'smart')
     || !validParcelPriority(p.service, p.priority)
+    || !validParcelPieceCount(p.service, p.pieceCount)
     || (p.cashPayer !== undefined && (p.service !== 'parcel' || (p.cashPayer !== 'sender' && p.cashPayer !== 'recipient')))
     || (p.quoteId !== undefined && !uuid.test(p.quoteId))
     || (p.declaredScope !== undefined && (p.service !== 'freight' || !validFreightScope(p.declaredScope)))

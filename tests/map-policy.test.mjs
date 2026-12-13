@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { configureRuntime, resetRuntime } from '../src/runtime-config.ts';
 import { effectiveMapProvider, canShowOnRenderer, selectRenderer } from '../src/map-provider.ts';
-import { recordMapFailure, retryMapProviders } from '../src/map-failures.ts';
+import { failedRenderers, recordMapFailure, retryMapProviders } from '../src/map-failures.ts';
 import { clientConfiguration } from '../server/domain/runtime-readiness.ts';
 resetRuntime(); retryMapProviders();
 assert.equal(effectiveMapProvider('android', { android:true }).renderer, 'maplibre', 'missing preference/configuration retains the safe baked baseline');
@@ -18,6 +18,15 @@ retryMapProviders(selected.key); assert.equal(effectiveMapProvider('android', { 
 recordMapFailure(selected.key, 'google', previousGeneration);
 assert.equal(effectiveMapProvider('android', {android:true}).renderer,'google','late callback cannot poison explicit retry');
 assert.equal(canShowOnRenderer('osrm',null),false);
+// The failed-scope registry is LRU-aware on reads. A live scope touched before the ninth
+// probe remains active, while the oldest untouched scope is the one evicted.
+retryMapProviders();
+const lruKeys = Array.from({ length: 8 }, (_, index) => `lru-${index}`);
+for (const key of lruKeys) recordMapFailure(key, 'maplibre');
+assert.deepEqual(failedRenderers(lruKeys[0]), ['maplibre']);
+recordMapFailure('lru-8', 'maplibre');
+assert.deepEqual(failedRenderers(lruKeys[0]), ['maplibre']);
+assert.deepEqual(failedRenderers(lruKeys[1]), []);
 selected = effectiveMapProvider('android', { android:true }, 'google', true); assert.equal(selected.renderer, 'maplibre');
 recordMapFailure(selected.key, 'maplibre'); assert.equal(effectiveMapProvider('android', { android:true }, 'google', true).renderer, null, 'public maps never fall back to paid provider');
 resetRuntime(); retryMapProviders();

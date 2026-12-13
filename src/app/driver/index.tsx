@@ -3,7 +3,7 @@ import { Linking, Platform, StyleSheet, View, type ScrollView } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { api, ApiError, apiSessionRevision, SUPPORT_URL, useApi } from '../../api';
-import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, poolable, seatsOf, shopDeliveryFeeChips, type CityId, type Order, type Point } from '../../model';
+import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, parcelPieceCountText, poolable, seatsOf, shopDeliveryFeeChips, type CityId, type Order, type Point } from '../../model';
 import { CaptainOfferBreakdown } from '../../offer-pricing-views';
 import { CaptainSharedJobCard } from '../../ride-pricing-views';
 import { CaptainShopFeePanel } from '../../shop-pricing-views';
@@ -498,7 +498,7 @@ export default function Jobs() {
                 {selected.service === 'ride'
                   ? fill(seatsOf(selected) === 1 ? c.jobRideSeatTag : c.jobRideSeatsTag, { n: seatsOf(selected) })
                   : selected.service === 'parcel' && selected.option in c
-                    ? `${c[selected.service]} · ${c[selected.option as 'small']}`
+                    ? `${c[selected.service]} · ${c[selected.option as 'small']}${parcelPieceCountText(c.parcelPiecesValue, selected.pieceCount) ? ` · ${parcelPieceCountText(c.parcelPiecesValue, selected.pieceCount)}` : ''}`
                     : c[selected.service]}
               </Txt>
             </Row>

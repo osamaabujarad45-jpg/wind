@@ -200,21 +200,33 @@ try {
     });
     assert.equal(drvRes.status, 403, `driver must receive 403 on customer route ${ep.method} ${ep.path}, got ${drvRes.status}`);
   }
+  // Owner-only mutations (share links, recipient, return, offer choice, cancel) included: the order must not change.
+  const orderState = () => db.prepare(`SELECT status, driver_id, share_token_hash, share_created_at, recipient_name, recipient_phone,
+    return_requested_at, accepted_offer_revision, updated_at FROM orders WHERE id = ?`).get(order.id);
+  const before = orderState();
   for (const [actorLabel, actor] of [['foreign-customer', foreignCustomer], ['unassigned-driver', spareDriver]]) {
-    for (const [method, path] of [
+    for (const [method, path, body] of [
       ['GET', `/orders/${order.id}`],
       ['GET', `/orders/${order.id}/live`],
       ['GET', `/orders/${order.id}/messages`],
-      ['POST', `/orders/${order.id}/messages`],
+      ['POST', `/orders/${order.id}/messages`, { body: 'probe' }],
+      ['POST', `/orders/${order.id}/share`, {}],
+      ['POST', `/orders/${order.id}/share/revoke`, {}],
+      ['POST', `/orders/${order.id}/recipient`, { recipientName: 'Probe', recipientPhone: '0599810099' }],
+      ['POST', `/orders/${order.id}/return-request`, {}],
+      ['POST', `/orders/${order.id}/offers/${driver.user.id}/accept`, {}],
+      ['POST', `/orders/${order.id}/cancel`, {}],
     ]) {
       const res = await fetch(`${base}${path}`, {
         method,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${actor.token}` },
-        ...(method === 'POST' ? { body: JSON.stringify({ body: 'probe' }) } : {}),
+        ...(body ? { body: JSON.stringify(body) } : {}),
       });
       assert.ok([403, 404].includes(res.status), `${actorLabel} must not read/mutate foreign order via ${method} ${path}, got ${res.status}`);
     }
   }
+  assert.deepEqual(orderState(), before, 'foreign probes leave the order, its share link and recipient untouched');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_messages WHERE order_id = ?').get(order.id).n, 0, 'no foreign message was stored');
 
   // 5. Phase 2 design-token guard: no raw hex literals in src/ outside the token files (src/ui.tsx palette, src/theme.ts
   // design system v2 roles) and documented chart/map-ground constants.

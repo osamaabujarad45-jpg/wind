@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes, scryptSync } from 'node:crypto';
+import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { fixture } from './eligibility-support.mjs';
 import { startApiProcess } from './support/api-process.mjs';
 import { apiCaller } from './support/api.mjs';
+import { Eligibility } from '../server/domain/eligibility.ts';
+const eligibility=fx=>new Eligibility(fx.db,(status,message)=>{throw Object.assign(new Error(message),{status});});
 const f=await fixture('eligibility');
 const {db,call,d1,admin}=f;
 try {
@@ -54,4 +56,57 @@ try {
   }finally{await sqlite.stop();}
   console.log('WP05 eligibility: separate approval/documents, latest invalid/expired evidence, no scan ingestion, missing measurements, vehicle edit fences and legacy ten-minute offers, SQLite fail-closed passed');
 } finally {await f.close();}
+
+// P63.3: an enrolled captain whose licence lapses loses the open board and every new-work path, never the load already carried.
+const g=await fixture('docexpiry');
+try {
+  await g.setupCoverage();await g.verify();
+  const offeredBefore=await g.book({pricing:'smart'});await g.assess(offeredBefore);
+  const offerCmd=randomUUID(),offeredVer=(await g.db.one('SELECT version FROM orders WHERE id=?',offeredBefore.id)).version;
+  await g.call(`/jobs/${offeredBefore.id}/offer`,{token:g.d1.token,body:{price:offeredBefore.price,commandId:offerCmd,expectedVersion:offeredVer}});
+  const carried=await g.book();await g.assess(carried);
+  await g.call(`/jobs/${carried.id}/accept`,{token:g.d1.token,body:{}});
+  const open=await g.book();await g.assess(open);
+  for(const driver of [g.d1,g.d2]) await g.call('/push/native/register',{token:driver.token,body:{expoPushToken:`ExpoPushToken[synthetic-p63-${driver.user.id}]`,deviceId:randomUUID(),platform:'android',lang:'en'}});
+  assert.ok((await g.call('/jobs',{token:g.d1.token})).some(job=>job.id===open.id),'current papers: the open job is listed');
+  await g.call(`/orders/${open.id}/scope`,{token:g.d1.token});
+  assert.equal(await eligibility(g).documentRefusal(g.d1.user.id),null);
+  assert.equal(await eligibility(g).documentRefusal(g.d2.user.id),null,'a driver outside the measured cohort is never checked');
+  await g.check('driver_license',{driverId:g.d1.user.id},{validFrom:g.now-10000,validUntil:g.now-1});
+  assert.equal(await eligibility(g).documentRefusal(g.d1.user.id),'driver_document_invalid','the latest licence record has expired');
+  assert.equal(await eligibility(g).documentExpired(g.d1.user.id),true);
+  assert.deepEqual(await g.call('/jobs',{token:g.d1.token}),[],'no open work to browse');
+  assert.deepEqual(await g.call('/jobs?page=1',{token:g.d1.token}),{version:1,jobs:[],nextCursor:null});
+  await g.call(`/orders/${open.id}`,{token:g.d1.token,expect:404});
+  await g.call(`/orders/${open.id}/live`,{token:g.d1.token,expect:404});
+  await g.call(`/jobs/${offeredBefore.id}/offer`,{token:g.d1.token,body:{price:offeredBefore.price,commandId:offerCmd,expectedVersion:offeredVer},expect:404});
+  const openVer=(await g.db.one('SELECT version FROM orders WHERE id=?',open.id)).version;
+  assert.equal((await g.call(`/jobs/${open.id}/accept`,{token:g.d1.token,body:{commandId:randomUUID(),expectedVersion:openVer},expect:409})).error,'driver_document_invalid');
+  const open2=await g.book();
+  assert.equal((await g.db.one(`SELECT count(*) n FROM outbox o JOIN domain_events e ON e.id=o.event_id WHERE e.order_id=? AND o.destination LIKE ?`,open2.id,`expon:${g.d1.user.id}:%`)).n,0,'lapsed enrolled captain receives no job push');
+  assert.equal((await g.db.one(`SELECT count(*) n FROM outbox o JOIN domain_events e ON e.id=o.event_id WHERE e.order_id=? AND o.destination LIKE ?`,open2.id,`expon:${g.d2.user.id}:%`)).n,1,'legacy captain still receives the job push');
+  assert.equal((await g.call(`/orders/${carried.id}`,{token:g.d1.token})).id,carried.id,'the carried order stays readable');
+  await g.call(`/orders/${open.id}/scope`,{token:g.d1.token,expect:404});
+  assert.equal((await g.call(`/jobs/${open.id}/accept`,{token:g.d1.token,body:{},expect:409})).error,'driver_document_invalid');
+  assert.equal((await g.call(`/jobs/${open.id}/offer`,{token:g.d1.token,body:{price:open.price},expect:409})).error,'driver_document_invalid');
+  assert.equal((await g.call(`/admin/orders/${open.id}/assign`,{token:g.admin.token,body:{driverId:g.d1.user.id,reason:'Synthetic stuck search'},expect:409})).error,'driver_document_invalid');
+  const listed=await g.call(`/admin/orders/${open.id}/assignable-drivers`,{token:g.admin.token});
+  assert.deepEqual(listed.filter(d=>[g.d1.user.id,g.d2.user.id].includes(d.id)).map(d=>[d.id,d.eligible,d.reason]).sort((a,b)=>a[0]-b[0]),
+    [[g.d1.user.id,false,'driver_document_invalid'],[g.d2.user.id,true,null]],'the lapsed captain is marked ineligible; the legacy driver is untouched');
+  assert.equal((await g.db.one('SELECT status FROM orders WHERE id=?',open.id)).status,'searching');
+  assert.equal((await g.db.one('SELECT count(*) n FROM eligibility_offers WHERE order_id=?',open.id)).n,0,'the refused offer wrote no evidence snapshot');
+  // The carried parcel still reaches its recipient: advancing custody never asks about documents.
+  for(const expectedStatus of ['assigned','at_pickup'])await g.call(`/orders/${carried.id}/advance`,{token:g.d1.token,body:{requestId:randomUUID(),expectedStatus}});
+  assert.equal((await g.call(`/orders/${carried.id}/advance`,{token:g.d1.token,body:{requestId:randomUUID(),expectedStatus:'in_transit',code:carried.handoverCode}})).status,'completed');
+  // Vehicle papers follow the same rules: a newer rejected inspection lapses them, a renewed licence alone does not restore the board.
+  await g.check('driver_license',{driverId:g.d1.user.id});
+  await g.check('vehicle_inspection',{vehicleId:g.vehicle.id},{outcome:'rejected'});
+  assert.equal(await eligibility(g).documentRefusal(g.d1.user.id),'vehicle_document_invalid');
+  assert.equal((await g.call(`/jobs/${open.id}/accept`,{token:g.d1.token,body:{},expect:409})).error,'vehicle_document_invalid');
+  await g.check('vehicle_inspection',{vehicleId:g.vehicle.id});
+  assert.equal(await eligibility(g).documentRefusal(g.d1.user.id),null);
+  assert.equal((await g.call(`/orders/${open.id}`,{token:g.d1.token})).id,open.id,'renewed papers restore direct order reads');
+  assert.ok((await g.call('/jobs',{token:g.d1.token})).some(job=>job.id===open.id),'renewed papers restore the board');
+  console.log('P63.3 document expiry: enrolled captain loses board, scope, offer, accept and admin assign, keeps custody to completion; legacy driver untouched passed');
+} finally {await g.close();}
 

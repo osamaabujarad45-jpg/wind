@@ -250,6 +250,16 @@ class HttpError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 const fail = (status: number, message: string): never => { throw new HttpError(status, message); };
+/** SHIP-01: pieces describe a parcel for the captain and never affect its fare. */
+function parcelPieceCount(service: unknown, value: unknown): number | null {
+  if (service !== 'parcel') {
+    if (value != null) fail(400, 'invalid_input');
+    return null;
+  }
+  if (value == null) return 1;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 9) fail(400, 'invalid_input');
+  return value as number;
+}
 function logAccountCommandFailure(error: unknown) {
   const operatorAction = error instanceof HttpError && error.message === 'cannot_change_self' ? 'cannot_change_self'
     : error instanceof HttpError && error.message === 'verify phone ownership through operator enrollment first' ? 'Verify phone ownership' : undefined;
@@ -465,6 +475,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
     recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
     ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
+    ...(r.service === 'parcel' && (owner || assigned || (viewer.role === 'driver' && r.status === 'searching')) ? { pieceCount: Number(r.piece_count ?? 1) } : {}),
     ...(viewer.role === 'driver' && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null
       && await (async () => {
         const codMinor = cards?.codGoods ? cards.codGoods.get(Number(r.id)) ?? 0 : await codGoodsMinor(persistence, Number(r.id));
@@ -582,7 +593,7 @@ const offersFor = async (orderId: number): Promise<Offer[]> => {
     .map(async f => ({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at, revision: f.revision as string, ...(await driverStats(f.driver_id)) })));
 };
 
-async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false): Promise<Order> {
+async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false, allowLapsedSearching = false): Promise<Order> {
   const r = (await one(`${orderSelect} WHERE o.id = ?`, id)) ?? fail(404, 'not_found');
   const released = viewer.role === 'driver' && r.status === 'searching' &&
     !!(await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', r.id, viewer.id));
@@ -590,7 +601,8 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   const captain = (!viewer.accountMode || viewer.accountMode === 'captain') && r.driver_id === viewer.id;
   const canSee = viewer.role === 'admin' || personal || captain ||
     (viewer.role === 'driver' && viewer.status === 'active' && r.status === 'searching' && enabledServices.includes(r.service) && servesFor(viewer.vehicle).includes(r.service)
-      && (r.scheduled_for == null || r.scheduled_for <= Date.now() + RELEASE_BEFORE) && !await profileAssignmentRefusal({ id: r.id, service: r.service }, viewer.id)) ||
+      && (r.scheduled_for == null || r.scheduled_for <= Date.now() + RELEASE_BEFORE) && !await profileAssignmentRefusal({ id: r.id, service: r.service }, viewer.id)
+      && (allowLapsedSearching || !await eligibility.documentExpired(viewer.id))) ||
     (await shop.merchantSees(r, viewer));
   if (!canSee || released) fail(404, 'not_found');
   const order = await toOrder(r, viewer);
@@ -626,6 +638,8 @@ async function limit(key: string, maximum: number, windowMs: number, consume = t
   if (row && row.count >= maximum + (consume ? 1 : 0)) fail(429, 'too_many_attempts');
 }
 const identityKey = (kind: string, value: string | number) => `${kind}:${sha(String(value))}`;
+// Public share-link routes: per address before the lookup, so made-up tokens cannot flood database reads; generous enough for shared mobile addresses.
+const limitTrackAddress = (kind: string, req: IncomingMessage, maximum: number) => limit(identityKey(kind, clientAddress(req)), maximum, 10 * 60_000);
 
 // Entra External ID exchange: the app completes PKCE in the system browser, then trades the
 // ID token here. The server verifies signature/issuer/audience/expiry itself and only then
@@ -727,7 +741,7 @@ type Ctx = { user: User | null; body: Row; params: string[]; query: URLSearchPar
 type Handler = (ctx: Ctx & { user: User }) => unknown;
 const routes: [string, RegExp, Handler, boolean?][] = [];
 const route = (method: string, path: string, handler: Handler, isPublic = false) =>
-  routes.push([method, new RegExp(`^${path.replace(/:\w+/g, '(\\d+)')}$`), handler, isPublic]);
+  routes.push([method, new RegExp(`^${method === 'PATCH' && path === '/api/me/places/:id' ? '/api/me/places/([^/]*)' : path.replace(/:\w+/g, '(\\d+)')}$`), handler, isPublic]);
 
 export const eligibility = new Eligibility(persistence, fail); // exported for the admin-assign test seam
 registerEligibilityRoutes(route, eligibility, async (order, action, actorId, officeLeg = false) => {
@@ -1001,7 +1015,7 @@ registerCustodyRoutes(route, { db: persistence, fail });
 registerOfficeRoutes(route, { db: persistence, fail, need, text, push: (ids, kind, order, path) => queuePush(ids, kind, order, path) });
 const nativePush = new NativePush(persistence, fail);
 registerNativePushRoutes(route, nativePush);
-const realtime = new Realtime(persistence, fail);
+const realtime = new Realtime(persistence, fail, { beforeShareLookup: req => limitTrackAddress('track-realtime-address', req, 1200) });
 registerRealtimeRoutes(route, realtime);
 export const phoneIdentity = new PhoneIdentity(persistence, fail, value => hashPassword(newPassword(value, 12)), checkPassword);
 registerPhoneRoutes(route, phoneIdentity);
@@ -1902,6 +1916,7 @@ route('POST', '/api/me/places', async ({ user, body }) => {
   const point = bookedPoint(body.point, body.city); // optional; a pin must sit inside the city it is saved under
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    if (persistence.backend === 'postgres') await one('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', `saved-places:${user.id}`);
     const existing = (await one('SELECT id FROM saved_places WHERE user_id = ? AND city = ? AND note = ?', user.id, body.city, note));
     if (body.label !== 'other') (await run('DELETE FROM saved_places WHERE user_id = ? AND label = ? AND id IS NOT ?', user.id, body.label, existing?.id ?? null)); // one Home, one Work
     // Re-saving without a pin keeps the pin the place already has.
@@ -1910,6 +1925,37 @@ route('POST', '/api/me/places', async ({ user, body }) => {
       if ((await one('SELECT COUNT(*) n FROM saved_places WHERE user_id = ?', user.id))!.n >= MAX_PLACES) fail(409, 'places_full');
       (await run('INSERT INTO saved_places (user_id, label, city, note, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', user.id, body.label, body.city, note, point?.latitude ?? null, point?.longitude ?? null, Date.now()));
     }
+    (await persistence.exec('COMMIT'));
+  } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
+  return (await places(user));
+});
+route('PATCH', '/api/me/places/:id', async ({ user, params, body }) => {
+  need(user, 'customer');
+  const id = Number(params[0]);
+  if (!Number.isSafeInteger(id) || id <= 0) fail(400, 'invalid_input');
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'invalid_input');
+  if (Object.keys(body).some(key => !['label', 'note', 'point'].includes(key))) fail(400, 'invalid_input');
+  const hasLabel = Object.prototype.hasOwnProperty.call(body, 'label');
+  const hasNote = Object.prototype.hasOwnProperty.call(body, 'note');
+  const hasPoint = Object.prototype.hasOwnProperty.call(body, 'point');
+  if (!hasLabel && !hasNote && !hasPoint) fail(400, 'invalid_input');
+  if (hasLabel && !['home', 'work', 'other'].includes(body.label)) fail(400, 'invalid_input');
+  const noteInput = hasNote ? text(body.note, 200) : undefined;
+  if (hasPoint && body.point !== null && (typeof body.point !== 'object' || Array.isArray(body.point)
+    || Object.keys(body.point).some(key => !['latitude', 'longitude'].includes(key)))) fail(400, 'invalid_input');
+  (await persistence.exec('BEGIN IMMEDIATE'));
+  try {
+    if (persistence.backend === 'postgres') await one('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', `saved-places:${user.id}`);
+    const current = (await one('SELECT id, label, city, note, lat, lng FROM saved_places WHERE id = ? AND user_id = ?', id, user.id)) ?? fail(404, 'not_found');
+    const label = hasLabel ? body.label : current.label;
+    const note = noteInput ?? current.note;
+    const point = hasPoint ? bookedPoint(body.point, current.city) : undefined;
+    if (await one('SELECT id FROM saved_places WHERE user_id = ? AND city = ? AND note = ? AND id <> ?', user.id, current.city, note, id)) fail(409, 'place_exists');
+    if (label !== 'other') (await run('DELETE FROM saved_places WHERE user_id = ? AND label = ? AND id <> ?', user.id, label, id));
+    const result = hasPoint
+      ? await run('UPDATE saved_places SET label = ?, note = ?, lat = ?, lng = ? WHERE id = ? AND user_id = ?', label, note, point?.latitude ?? null, point?.longitude ?? null, id, user.id)
+      : await run('UPDATE saved_places SET label = ?, note = ? WHERE id = ? AND user_id = ?', label, note, id, user.id);
+    if (!result.changes) fail(404, 'not_found');
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return (await places(user));
@@ -2153,7 +2199,8 @@ async function profileNoticeCurrent(notice: ProfileNotice) {
       && enabledServices.includes(order.service) && servesFor(account.vehicle).includes(order.service)
       && (order.scheduled_for == null || order.scheduled_for <= Date.now() + RELEASE_BEFORE)
       && !await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', order.id, notice.userId)
-      && (order.service !== 'shop' || !await shop.driverExcluded(order.id, notice.userId));
+      && (order.service !== 'shop' || !await shop.driverExcluded(order.id, notice.userId))
+      && !await eligibility.documentExpired(notice.userId);
   }
   if (owner) return !!await one('SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_id = ?', order.id, owner.id);
   if (notice.kind === 'shop_consent' && !await one(`SELECT 1 FROM shop_orders s JOIN shop_changes c ON c.order_id = s.order_id
@@ -2208,6 +2255,8 @@ async function livePushSession(userId: number, sessionHash: string | null) {
 async function profilePushTarget(userId: number, sessionHash: string | null, kind: PushKind, orderId: number, url: string, context: PushContext) {
   // Existing browser and native subscriptions can belong to a device outside Wind Control.
   if (privateAdminEnabled() && await one("SELECT 1 FROM users WHERE id = ? AND role = 'admin'", userId)) return null;
+  // P63.3: a captain whose enrolled papers lapsed receives no job push or profile-update badge.
+  if (kind === 'job' && await eligibility.documentExpired(userId)) return null;
   // Preserve urgency from the source event kind even when cross-profile privacy rewrites target.kind.
   const urgent = isUrgentPushKind(kind);
   const full = { kind, order: orderId, url, urgent };
@@ -2413,9 +2462,11 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
       loads.set(Number(o.driver_id), [...(loads.get(Number(o.driver_id)) ?? []), { service: o.service as Service, shared: !!Number(o.shared ?? 0), option: o.option == null ? null : String(o.option) }]);
     drivers = candidates.filter(d => canTake(loads.get(Number(d.id)) ?? [], service, next, (d.vehicle ?? null) as Vehicle | null)).slice(0, 100);
   }
-  if (accountModes) {
-    const candidates = await Promise.all(drivers.map(async driver => await profileAssignmentRefusal({ id: orderId, service }, driver.id) ? null : driver));
-    drivers = candidates.filter(driver => driver !== null);
+  if (drivers.length) {
+    const eligible = await Promise.all(drivers.map(async driver =>
+      (accountModes && await profileAssignmentRefusal({ id: orderId, service }, driver.id))
+        || await eligibility.documentExpired(Number(driver.id)) ? null : driver));
+    drivers = eligible.filter((driver): driver is Row => driver !== null);
   }
   await queuePush(drivers.map(d => d.id as number), 'job', orderId);
   return true;
@@ -2578,6 +2629,7 @@ route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
   (await limit(identityKey('price', user.id), 120, 10 * 60_000));
+  parcelPieceCount(body.service, body.pieceCount);
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
   // Ticket 11: one classification per in-app parcel price, from the declared cities and the pins, recorded on the quote.
   // It keeps today's contract: needs_pin refuses only within one served declared town (B-PinNeeded, 7 Dec 2026);
@@ -2724,6 +2776,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   const searching = (await one("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status IN ('searching','requested') AND scheduled_for IS NULL", user.id)) as { n: number };
   if (Number(searching.n) >= SEARCHING_LIMIT) fail(409, 'too_many_searching');
   if (body.service === 'shop') {
+    parcelPieceCount('shop', body.pieceCount);
     if (body.quoteId != null || body.quotedPrice != null) fail(400, 'invalid_input'); // the server prices a basket itself
     if (authorize) user = await authorize();
     return (await getOrder(await shop.place(user, body), user));
@@ -2823,6 +2876,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const service = quoted.service as Service;
     if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
     if (Number(quoted.shared) === 1) sharedRide(service, true);
+    const pieceCount = parcelPieceCount(service, body.pieceCount);
     const priority = bookingPriority(quoted.service, body.priority, fail, quoted.scheduled_for ?? null);
     if (priority !== (quoted.priority ?? 'standard')) fail(409, 'itinerary_changed');
     const price = Number(quoted.price_minor) / 100;
@@ -2861,15 +2915,15 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (authorize) user = await authorize();
     const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
-    recipient_name, recipient_phone, quote_id, priority, cash_payer)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${persistence.backend === 'postgres' ? '?::uuid' : '?'}, ?, ?)`,
+    recipient_name, recipient_phone, quote_id, priority, cash_payer, piece_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${persistence.backend === 'postgres' ? '?::uuid' : '?'}, ?, ?, ?)`,
     user.id, service, Number(quoted.shared), quoted.pickup_city, quoted.dropoff_city,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     effPickupNote, effDropoffNote, contact,
     pickupContact ?? contact,
     effDetail,
     quoted.option as string, Number(quoted.loading_help), price, handoverCode, pickupCode, nowTs, nowTs, scheduledFor, promo?.discount ?? null,
-    price, null, recipientName, recipientPhone, quoteId, priority, cashPayer)).lastInsertRowid);
+    price, null, recipientName, recipientPhone, quoteId, priority, cashPayer, pieceCount)).lastInsertRowid);
     if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, nowTs));
     else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, nowTs));
@@ -2896,6 +2950,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     return (await getOrder(id, user));
   }
   const service = services.includes(body.service) && body.service !== 'shop' ? body.service as Service : fail(400, 'invalid_service');
+  const pieceCount = parcelPieceCount(service, body.pieceCount);
   // Smart in-app bookings (including parcels, 7 Dec 2026) enable 80–125% captain offers; Souq partner and legacy fixed bookings keep recommended = undefined.
   const recommended = smart?.price;
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
@@ -2953,8 +3008,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   }
   const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
-    recipient_name, recipient_phone, priority, cash_payer)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    recipient_name, recipient_phone, priority, cash_payer, piece_count)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     user.id, service, shared ? 1 : 0, body.pickupCity, body.dropoffCity,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     text(body.pickupNote, 200), text(body.dropoffNote, 200), contact,
@@ -2962,7 +3017,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     text(body.detail, 500, service !== 'ride'),
     // Every order gets its code; a ride's ends the trip once the rider has paid (owner, 23 Nov 2026, D-7).
     option, loadingHelp ? 1 : 0, price, handoverCode, pickupCode, now, now, scheduledFor, promo?.discount ?? null,
-    recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority, cashPayer)).lastInsertRowid); // the km the price used, shown on the driver's job card
+    recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority, cashPayer, pieceCount)).lastInsertRowid); // the km the price used, shown on the driver's job card
   if (body.declaredScope !== undefined && body.declaredScope !== null) {
     if (!(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
     await saveDeclaredScope(persistence, fail, id, service, validateDeclaredScope(service, body.declaredScope, fail));
@@ -3114,6 +3169,7 @@ route('GET', '/api/partner/config', ({ req }) => {
 route('POST', '/api/partner/quotes', async ({ req, body }) => {
   partner(req);
   if (!enabledServices.includes('parcel')) fail(409, 'service_unavailable');
+  parcelPieceCount('parcel', body.pieceCount);
   if (body.shared !== false && body.shared != null) fail(409, 'pooling_unavailable');
   if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity) || !['small', 'medium', 'large'].includes(String(body.option))) fail(400, 'invalid_input');
   // Optional pins are refused here, before the seller agrees, rather than at booking where the buyer can no longer fix them.
@@ -3342,10 +3398,12 @@ async function shareOrder(id: number, customerId: number) {
   if (!['requested', 'searching', ...activeStatuses].includes(r.status)) fail(409, 'cannot_share');
   const token = randomBytes(32).toString('hex');
   (await run('UPDATE orders SET share_token_hash = ?, share_created_at = ? WHERE id = ?', sha(token), Date.now(), r.id));
+  wakeOrderLive(r.id, true); // wake every listener (state-aware and legacy) held on the rotated-out link so it gets 404 at once
   return { token, path: `/track/${token}` };
 }
 route('POST', '/api/orders/:id/share', async ({ user, params }) => {
   if (user.accountMode) need(user, 'customer');
+  (await limit(identityKey('order-share', user.id), 60, 10 * 60_000)); // each call rotates the link: no spam rotation
   return shareOrder(Number(params[0]), user.id);
 });
 // Souq keeps the returned link for its buyer and seller; a new call rotates it.
@@ -3354,21 +3412,22 @@ route('POST', '/api/orders/:id/share/revoke', async ({ user, params }) => {
   if (user.accountMode) need(user, 'customer');
   if (!(await run('UPDATE orders SET share_token_hash = NULL, share_created_at = NULL WHERE id = ? AND customer_id = ?', Number(params[0]), user.id)).changes)
     fail(404, 'not_found');
-  wakeOrderLive(Number(params[0]));
+  wakeOrderLive(Number(params[0]), true);
   return { ok: true };
 });
 const shareRefKey = randomBytes(32); // in memory only: public driver refs must not be invertible from the link itself
 // Per link and per assignment: A, then B, then A again gives a new ref, so a follower never redraws A's earlier fix (Sol M5).
 const shareDriverRef = (token: string, r: Row) => createHmac('sha256', shareRefKey).update(`${token}:${r.driver_id}:${r.assigned_at ?? ''}`).digest('hex').slice(0, 12);
 route('GET', '/api/track/([a-f0-9]{64})', async ({ params, req }) => {
-  (await limit(identityKey('track-view', clientAddress(req)), 600, 10 * 60_000));
+  (await limitTrackAddress('track-view', req, 600));
   return (await trackView(params[0]!)).view;
 }, true);
 route('GET', '/api/track/([a-f0-9]{64})/live', async ({ params, query, req }) => {
+  (await limitTrackAddress('track-live-address', req, 3600));
   let limited = false;
   return (await liveFix(async () => {
-    const t = (await trackView(params[0]!)); // 404 for a made-up token: it leaves no row behind
-    // Counted after the lookup, so an unauthenticated flood cannot write to the database.
+    const t = (await trackView(params[0]!)); // 404 for a made-up token: it leaves no per-token row behind
+    // Counted after the lookup, so an unauthenticated flood cannot create per-token rows in the database.
     if (!limited) { (await limit(identityKey('track-live', sha(params[0]!)), 3600, 10 * 60_000)); limited = true; }
     return { orderId: t.orderId, driverId: t.driverId, driverKey: t.view.driver?.ref ?? null, fix: t.view.driverLocation,
       stateTag: trackLiveStateTag(t.view), holdOpen: isLiveWatchableStatus(t.view.status) };
@@ -3681,7 +3740,9 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
   const paging = query.get('page') === '1';
   const pageSize = paging ? 20 : 50; // keep legacy responses stable while bounding mobile rendering and per-request work
   if (accountModes) await captainActivity(persistence, user.id, sha(bearer(req)!));
-  if (!allowed.length || (accountModes && !await captainOnline(persistence, user.id, Date.now(), sha(bearer(req)!))))
+  // P63.3: an enrolled captain with a lapsed licence or vehicle papers browses no open work; their own orders stay readable.
+  if (!allowed.length || await eligibility.documentExpired(user.id)
+    || (accountModes && !await captainOnline(persistence, user.id, Date.now(), sha(bearer(req)!))))
     return paging ? { version: 1, jobs: [], nextCursor: null } : [];
   // Scheduled orders wait until shortly before pickup, then queue by pickup time like any other.
   // A driver heading somewhere sees only jobs going there (SPEC-driver-destination.md). Once the device says where it is, that
@@ -3812,7 +3873,8 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   if (order.status !== 'searching') fail(409, 'already_taken'); // say so before any cash message; the UPDATE below still decides
   const { effectivePrice, loweredAgorot } = resolveShopAcceptFee(order, body.deliveryFee);
   // The driver checks shared with the admin assign (driver-refusal.ts). Parcels stack up to PARCEL_LOAD; rides and freight are exclusive.
-  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal },
+  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal,
+    documentRefusal: id => eligibility.documentRefusal(id) },
     { id: order.id, service: order.service, price: effectivePrice, scheduled_for: order.scheduledFor, shared: order.shared, option: order.option }, freshDriver!, rate);
   if (refused) fail(409, refused);
   await guardRideAssignment(order.id);
@@ -4440,9 +4502,9 @@ const fixWaiters = new Map<number, Set<LiveWaiter>>(); // keyed by order id: a r
 let liveTotal = 0;
 // In-process observation for deterministic lifecycle tests; it exposes no coordinates or API route.
 export const liveWatcherCount = (orderId: number) => fixWaiters.get(orderId)?.size ?? 0;
-function wakeOrderLive(orderId: number) {
+function wakeOrderLive(orderId: number, wakeAll = false) {
   if (!Number.isSafeInteger(orderId) || orderId <= 0) return;
-  persistence.defer(() => { fixWaiters.get(orderId)?.forEach(waiter => { if (waiter.stateAware) waiter.wake(); }); });
+  persistence.defer(() => { fixWaiters.get(orderId)?.forEach(waiter => { if (wakeAll || waiter.stateAware) waiter.wake(); }); });
 }
 type LiveRead = { orderId: number; driverId: number | null; driverKey: string | null; assignmentEpoch?: number; fix: { updatedAt: number } | null;
   stateTag?: string; holdOpen?: boolean };
@@ -4683,10 +4745,11 @@ registerGoogleRouteRoutes(route, googleRoutes, { fail, limit, budgetKey: id => i
 
 
 // Public trip page: minutes and road lines from the fresh driver fix to the next stop's city (it never sees exact pins).
-route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query }) => {
+route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query, req }) => {
+  (await limitTrackAddress('track-eta-address', req, 1200));
   const token = params[0]!, hash = sha(token);
   const { row: r, view } = await trackView(token); // validate the link and reuse the same snapshot
-  (await limit(identityKey('track-eta', hash), 300, 10 * 60_000)); // after one lookup (a made-up token leaves no row)
+  (await limit(identityKey('track-eta', hash), 300, 10 * 60_000)); // after one lookup (a made-up token leaves no per-token row)
   const driverKey = view.driver?.ref ?? null;
   if (query.has('driver') && query.get('driver') !== driverKey) return { minutes: null };
   if (query.has('status') && query.get('status') !== r.status) return { minutes: null };
@@ -4874,7 +4937,7 @@ registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, 
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: id => dispatch.hasOpenOffer(id), guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
   permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
-  modeRefusal: profileAssignmentRefusal, orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
+  modeRefusal: profileAssignmentRefusal, documentRefusal: id => eligibility.documentRefusal(id), orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
   profileSwitching: accountModes, eligibility, measured: () => measuredCapability(persistence) });
 
 route('GET', '/api/driver/cash', async ({ user, query }) => {
@@ -5717,7 +5780,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         need(user!, 'driver'); needActive(user!);
         // Lock order everywhere: order row (above), then the rider's ride fence, then the eligibility policy row (Dispatch.acceptOffer
         // and admin assign do the same). The fence also refuses before eligibility.guard writes any reservation (review 19 Nov).
-        const work = await getOrder(Number(driverWork[1]), user!); // authorize first: a hidden ride answers 404, never the fence (Sol R2-M1)
+        // P63.3: allowLapsedSearching keeps hidden/wrong-vehicle rides 404 here (Sol R2-M1) while lapsed papers hit 409 in eligibility.guard below.
+        const work = await getOrder(Number(driverWork[1]), user!, false, false, true);
         if (driverWork[2] === 'accept') await guardRideAssignment(Number(driverWork[1]));
         const legacyWork = driverWork[2] === 'offer' || (body.offerId === undefined && body.leaseNonce === undefined);
         if (legacyWork && boundary) {
@@ -5802,7 +5866,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         && !(await durableProtocolAvailable(persistence))) fail(503, 'durable_schema_required');
       let failure: HttpError | undefined;
       payload = await persistence.atomic({ id: user?.id, correlationId, purpose: user ? undefined : url.pathname.startsWith('/api/partner/') ? 'partner_api' : 'http_public' }, async () => {
-        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, id => getOrder(id, user!), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined }); }
+        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; const driverWorkCommand = req.method === 'POST' && /^\/api\/jobs\/\d+\/(?:accept|offer)$/.test(url.pathname); return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, (id, allowLapsed = false) => getOrder(id, user!, false, false, allowLapsed && driverWorkCommand), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined }); }
         catch (error) { if (!(error instanceof HttpError)) throw error; failure = error; }
       });
       if (failure) throw failure;

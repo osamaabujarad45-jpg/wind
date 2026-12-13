@@ -170,6 +170,22 @@ try {
   assert.match(buildScript, /check-test-apk.mjs/, 'ordinary APK is scanned by the tested Node module');
   assert.match(buildScript, /must carry no credentials and its own application ID/, 'ordinary APK is checked for credentials');
   assert.match(buildScript, /'app\.config\.js', 'metro\.config\.js', 'index\.js'/, 'phone APKs bundle with the same Metro configuration as the EAS release');
+  assert.match(buildScript, /WIND_EXPECTED_QA_SIGNER_SHA256/, 'the build requires the independently configured signer');
+  assert.match(buildScript, /phoneSignerDigest.*Replace\(':', ''\)/s, 'the build canonicalizes the APK signer digest');
+  assert.match(buildScript, /phoneExpectedSigner -notmatch '\^\[0-9a-f\]\{64\}\$' -or \$phoneSignerDigest -ne \$phoneExpectedSigner/, 'the build fails closed on an absent or mismatched signer');
+  // A missing JDK once surfaced only after npm ci, prebuild and Gradle startup. The preflight runs before any of them.
+  const installAt = buildScript.indexOf('npm.cmd ci');
+  for (const [pattern, why] of [
+    [/Set WIND_EXPECTED_QA_SIGNER_SHA256 to the trusted QA signer/, 'an absent or malformed trusted signer'],
+    [/Set JAVA_HOME to a JDK 17 before building/, 'a missing JDK'],
+    [/-version/, 'a Java version probe'],
+    [/phoneJavaVersion -notmatch 'version\\s\+"17\(\?:\\\.\|-\)'/, 'a non-Java-17 toolchain'],
+    [/'build-tools\\36\.0\.0\\aapt\.exe', 'build-tools\\36\.0\.0\\apksigner\.bat'/, 'missing pinned SDK tools'],
+  ]) {
+    const at = buildScript.search(pattern);
+    assert.ok(at > 0 && at < installAt, `the build fails on ${why} before installing dependencies`);
+  }
+  assert.doesNotMatch(buildScript, /\?\?|\?\.[^\s]/, 'phone build script stays compatible with Windows PowerShell 5.1');
   console.log('Phone build boundaries passed: isolated role IDs/cache, loopback-only Debug policy, embedded bundle and intact Release guards; Google opt-in fails early without a restricted platform key and never leaks key strings into public config');
 } finally {
   for (const key of variables) {

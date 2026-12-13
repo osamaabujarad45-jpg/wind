@@ -50,7 +50,8 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
     const driverDeps = { ...deps, modeRefusal: undefined };
     for (const driver of drivers) {
       if (deps.profileSwitching && deps.modeRefusal && await deps.modeRefusal(refusalOrder(order), Number(driver.id))) continue;
-      // Advisory: the legacy checks only. The measured guard writes reservations, so it runs on assign, not in this read.
+      // Advisory: the driver checks, a lapsed document included (read-only). The measured guard writes reservations, so it runs on
+      // assign, not in this read.
       const reason = await driverRefusal(driverDeps, refusalOrder(order), driver, await deps.driverRate(Number(driver.id)));
       rows.push({ id: driver.id, name: driver.name, phone: driver.phone, vehicle: driver.vehicle, plate: driver.plate ?? null, eligible: reason === null, reason, advisory: true });
       if (rows.length === 100) break;

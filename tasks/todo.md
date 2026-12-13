@@ -1782,6 +1782,173 @@ Implementation children:
 - [x] C60 has a concrete artifact/toolchain blocker and leaves handset checks open.
 - [x] C61 records the remaining gates without calling the app release-ready.
 
+## Pilot-readiness continuation — controlled 50-user launch
+
+These tasks extend the existing checklist. Historical T01–T55 items remain open until their own acceptance evidence exists. Do not bulk-close them because a related pilot task passes.
+
+## P62: Build the pilot gap register
+
+- [ ] Classify every open historical task and requirement as implemented with current evidence, actionable, externally blocked, or deferred with a reason.
+- [ ] Link each row to source, test/evidence, next command, owner and pilot impact.
+- [ ] Keep duplicate or superseded findings reconciled with the historical checklist.
+
+**Verification:** read-only source/test inventory; `git diff --check`.
+
+**Dependencies:** C61.
+
+## P63: Close account and onboarding blockers
+
+- [ ] Exercise customer/driver registration, sign-in, recovery, session revocation, approval, blocked-account and account-switch paths.
+- [ ] Fix reproduced privacy, recovery, malformed-credential or lost-response defects with focused Arabic/English regression coverage.
+- [ ] Verify SQLite and PostgreSQL behavior where the path persists state.
+
+**Verification:** focused auth, registration, account-profile, recovery and booking-recovery suites.
+
+**Dependencies:** P62.
+
+### P63.1: Registration and session privacy
+
+- [ ] Verify registration, sign-in, logout, revocation, account switching and blocked-account responses for both languages.
+- [ ] Confirm no account can read another account's pending or recovery state.
+
+**Verification:** `npm run test -- --filter=registration`; `npm run test -- --filter=authz-matrix`.
+
+### P63.2: Recovery and uncertain-booking replay
+
+- [ ] Verify phone/email recovery capability honesty, lost-response replay and duplicate prevention.
+- [ ] Keep physical recovery evidence separate until an exact artifact is available.
+
+**Verification:** `npm run test -- --filter=session-recovery`; `npm run test -- --filter=booking-auth`.
+
+### P63.3: Driver approval and document eligibility
+
+- [ ] Verify missing, expired and valid driver documents on every selected job visibility, offer, accept and assignment path.
+- [ ] Preserve custody and current-job behavior when a document expires.
+
+**Verification:** focused eligibility and admin-assignment suites on the intended SQLite/PostgreSQL path.
+
+### Checkpoint P63
+
+- [ ] P63.1–P63.3 have evidence or an explicit external blocker.
+- [ ] No fixture or browser result is reported as provider or native acceptance.
+
+## P64: Close core journey and money-safety blockers
+
+- [ ] Exercise ride, parcel, shop, cash, custody, proof, return, support and uncertain-booking journeys.
+- [ ] Verify quote expiry, destination changes, retry/idempotency, exact-cash, handover proof and dispute boundaries.
+- [ ] Keep digital-payment and COD expansion behind their rollout gates.
+
+**Verification:** affected unit, HTTP, contract and persistence suites plus deterministic failure fixtures.
+
+**Dependencies:** P63.
+
+### P64.1: Core journey recovery
+
+- [ ] Exercise parcel, ride and shop recovery only where the selected backend is authoritative.
+- [ ] Keep unavailable service lines hidden or explicitly unavailable.
+
+**Verification:** affected journey suites and `npm run test:readiness`.
+
+### P64.2: Cash, custody and settlement reconciliation
+
+- [ ] Reconcile synthetic collection, remittance, refund and merchant balances with stable references.
+- [ ] Verify retry and dispute paths do not double-post.
+
+**Verification:** `npm run test:persistence -- --filter=payments`; `npm run test:persistence -- --filter=ledger`.
+
+### P64.3: Quote and payment boundaries
+
+- [ ] Verify expiry, changed destination, idempotency and payment-method boundaries.
+- [ ] Keep digital payment activation behind its provider gate.
+
+**Verification:** `npm run test:contracts`; focused quote and booking suites.
+
+### Checkpoint P64
+
+- [ ] P64.1–P64.3 pass on the selected backend and money/custody totals reconcile in an isolated fixture.
+
+## P65: Close operations, reliability and privacy gates
+
+- [ ] Verify notifications, reconnect/relaunch, driver presence/dispatch, GPS/ETA freshness and support/admin authority.
+- [ ] Verify telemetry, rate limits, backup/restore and rollback evidence on isolated targets.
+- [ ] Keep provider credentials and production data out of test workspaces.
+
+**Verification:** dedicated cloud suites, load budget, audit threshold and runbook evidence.
+
+**Dependencies:** P64.
+
+### P65.1: Notifications, reconnect and presence
+
+- [ ] Verify notification authorization, deduplication, reconnect, relaunch and presence expiry.
+
+**Verification:** native-push, live-order-sync, realtime-auth and presence suites.
+
+### P65.2: Telemetry, limits and privacy retention
+
+- [ ] Verify correlation identifiers, bounded retries, rate limits and stale/revoked data removal.
+
+**Verification:** audit, load and privacy-focused suites.
+
+### P65.3: Backup, restore and rollback rehearsal
+
+- [ ] Run an isolated backup/restore rehearsal and one business journey from the restored copy.
+- [ ] Record RPO/RTO and owner responsibilities.
+
+**Verification:** `node scripts/dr-rehearsal-check.mjs --db <scratch-db>` and the deployment runbook checks.
+
+### Checkpoint P65
+
+- [ ] P65.1–P65.3 pass or have explicit owner/provider blockers before invitations.
+
+## P66: Complete design and physical preflight
+
+- [ ] Walk pilot-critical screens through the Wind design inventory for Arabic/English, RTL, large text, loading, empty, offline, error, permission and expiry states.
+- [ ] Pass design/token/type-face checks and localized 390/320 captures.
+- [ ] Prepare an exact signed QA artifact manifest and fail closed when the artifact or authorized Android toolchain is missing.
+
+**Verification:** design checks in the cloud worker; physical Samsung only with an exact authorized artifact.
+
+**Dependencies:** P65.
+
+### P66.1: Design and accessibility inventory
+
+- [ ] Walk loading, empty, offline, error, permission, expiry, Arabic/English, RTL, large-text and reduced-motion states.
+- [ ] Keep kit components, Readex faces, spoken labels and 44 px targets intact.
+
+**Verification:** design-check, token/theme/type-face tests and 390/320 screen captures.
+
+### P66.2: Exact artifact and device preflight
+
+- [ ] Verify revision, package, role, version, signer, digest and isolated backend before any install or launch.
+- [ ] Record the smallest blocker when the authorized toolchain or artifact is absent.
+
+**Verification:** `npm run phone:check` and the physical Samsung device gate with no emulator.
+
+### Checkpoint P66
+
+- [ ] P66.1 passes software/design gates.
+- [ ] P66.2 is either evidenced on the exact artifact or explicitly blocked.
+
+## P67: Rehearse the controlled 50-user pilot
+
+- [ ] Define cohort, invitation, consent, support ownership, feature flags, operating area, reconciliation, incident severity and stop criteria.
+- [ ] Run isolated rehearsal scenarios for customer, driver, recipient, shop and support roles, including offline/reconnect and Arabic/English.
+- [ ] Record rollback rehearsal and synthetic-versus-field evidence boundaries.
+
+**Verification:** isolated rehearsal report and runbook review.
+
+**Dependencies:** P66.
+
+## P68: Final readiness decision
+
+- [ ] Re-run affected checks on the exact candidate and reconcile reviewer verdicts and evidence paths.
+- [ ] Publish pass, blocked, deferred and untested states with concrete artifacts and target revision.
+- [ ] Keep release, store, deployment, payment and live-message actions as separate owner decisions.
+
+**Verification:** final cloud gate, evidence pointer checks and readiness table.
+
+**Dependencies:** P62–P67.
+
 # Preserved historical checklist
 
 Original check states below are historical; use current task evidence before repeating work.

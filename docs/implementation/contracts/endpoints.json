@@ -276,6 +276,19 @@
       ]
     },
     {
+      "id": "E019A",
+      "method": "PATCH",
+      "path": "/api/me/places/:id",
+      "roles": "customer",
+      "guard": "bearer customer; saved place ownership enforced",
+      "sourceLine": 1919,
+      "anonymousStatus": 401,
+      "boundaryFixture": "boundary:PATCH:/api/me/places/:id",
+      "behaviorSuites": [
+        "tests/saved-places-edit.test.mjs"
+      ]
+    },
+    {
       "id": "E019",
       "method": "DELETE",
       "path": "/api/me/places/:id",

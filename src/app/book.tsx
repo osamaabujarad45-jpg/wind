@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '.
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
 import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../customer-location';
 import { pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
+import { city, clampParcelPieceCount, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -125,6 +125,7 @@ function BookForm() {
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [option, setOption] = useState(optionsFor(service)[0]);
+  const [pieceCount, setPieceCount] = useState(1);
   const [shared, setShared] = useState(false); // RIDE-13: seats in a car that may pick up other riders going the same way
   const pooling = !!me?.capabilities?.pooling;
   const sharedCorridor = sharedRideAllowed(pickupCity, dropoffCity);
@@ -425,7 +426,7 @@ function BookForm() {
         setPending(existing); setService(p.service); setPickupCity(p.pickupCity); setDropoffCity(p.dropoffCity);
         setPickupChosen(true); setDropoffChosen(true); setStep('trip'); pickupTouched.current = true;
         setPickupPoint(p.pickupPoint); setDropoffPoint(p.dropoffPoint ?? null); setPickupNote(p.pickupNote); setDropoffNote(p.dropoffNote);
-        setContact(p.contact); setDetail(p.detail); setOption(p.option); setLoadingHelp(p.loadingHelp); setShared(p.shared); setPriority(p.priority ?? 'standard');
+        setContact(p.contact); setDetail(p.detail); setOption(p.option); setPieceCount(p.service === 'parcel' ? clampParcelPieceCount(p.pieceCount ?? 1) : 1); setLoadingHelp(p.loadingHelp); setShared(p.shared); setPriority(p.priority ?? 'standard');
         if (p.declaredScope) {
           setFreight(freightDraftFromScope(p.declaredScope));
           setLoadingHours((p.declaredScope.loadingBefore - p.declaredScope.loadingAfter) / 3_600_000);
@@ -472,6 +473,7 @@ function BookForm() {
         if (!mounted) return;
         const unsupportedPickup = old && params.keep !== 'dropoff' && !isServiceStop(old.pickupCity, old.pickupPoint);
         const unsupportedDropoff = old && params.keep !== 'pickup' && !isServiceStop(old.dropoffCity, old.dropoffPoint);
+        if (old) setPieceCount(1); // Order again starts a fresh booking; a retry restores the stored payload above.
         if (unsupportedPickup || unsupportedDropoff) {
           setError(homeDestination ? c.placeUnavailable : c.err_invalid_city);
         } else if (old && params.keep === 'dropoff') {
@@ -603,6 +605,7 @@ function BookForm() {
     haptic.tap();
     setService(next);
     setOption(optionsFor(next)[0]);
+    setPieceCount(1);
     setPriority('standard');
     setLoadingHelp(false);
     setShared(false);
@@ -655,6 +658,7 @@ function BookForm() {
           ...(declaredScope && { declaredScope }), ...(service === 'ride' && askCaptainOffline && { confirmCaptainOffline: true as const }),
           ...(service === 'parcel' && priority === 'same_day' && sameDayAllowed && { priority }),
           ...(service === 'parcel' && { cashPayer }),
+          ...(service === 'parcel' && { pieceCount }),
           ...(service !== 'ride' && recipientPhone.trim() && { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }), ...(scheduledFor !== null && { scheduledFor }),
           ...(applied && { promoCode: applied.code, expectedDiscount: applied.discount }), ...(smart && { pricing: 'smart' as const }), ...(smart?.quoteId && { quoteId: smart.quoteId }) });
       setOutcome(null); // a new attempt invalidates the answer that arrived before it
@@ -1004,7 +1008,8 @@ function BookForm() {
         local={parcelLocal} option={option} parcelPrice={settings.parcelPrice} parcelLarge={settings.parcelLarge}
         smallPrice={parcelSmallPrice} largePrice={parcelLargePrice} payAmount={pay} plus={plus} offersAllowed={!!smart}
         cashPayer={cashPayer} recipientName={recipientName} disabled={locked}
-        onSelectOption={next => { haptic.tap(); setOption(next); }} onSelectPayer={next => { haptic.tap(); setCashPayer(next); }} />}
+        pieceCount={pieceCount} onSelectOption={next => { haptic.tap(); setOption(next); }} onSelectPayer={next => { haptic.tap(); setCashPayer(next); }}
+        onPieceCount={next => setPieceCount(clampParcelPieceCount(next))} />}
       {!routeUnavailableMode && !pending && service === 'ride' && routeChosen && <RideReviewSection
         dropoffTitle={dropoffTitle || city(dropoffCity)[language]} km={rideKm} etaText={eta}
         privatePrice={ridePrivatePrice} seatPrice={rideSeatPrice} quotedTotal={price} seats={Number(option) || 1}
@@ -1058,10 +1063,12 @@ function BookForm() {
             <Txt variant="label" style={{ marginBottom: 6 }}>{c.size}</Txt>
             {service === 'freight' && canChangeSendSize && <Choices label={c.size} items={[{ key: 'parcel', label: c.parcel }, { key: 'freight', label: c.freight }]}
               value={service} onChange={next => { if (next !== service) switchService(next); }} disabled={locked} />}
-            <Choices label={service === 'freight' && canChangeSendSize ? c.freight : c.size}
-              items={[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
-                ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])]}
-              value={option} onChange={next => next === 'freight' ? switchService('freight') : setOption(next)} disabled={locked} />
+            <View accessibilityRole="radiogroup" accessibilityLabel={aloud(service === 'freight' && canChangeSendSize ? c.freight : c.size)} style={styles.optionRows}>
+              {[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
+                ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])].map(item =>
+                  <OptionRow key={item.key} title={item.label} selected={item.key === option}
+                    disabled={locked} onPress={() => item.key === 'freight' ? switchService('freight') : setOption(item.key)} />)}
+            </View>
             {service === 'parcel' && !enabledServices.includes('freight') && <Txt variant="caption">{c.personalFreightUnavailable}</Txt>}
           </>
           {service === 'parcel' && <>
@@ -1192,6 +1199,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   group: { paddingTop: space[3], borderTopWidth: 1, borderTopColor: palette.hair },
   section: { borderTopWidth: 1, borderTopColor: palette.hair },
   disclosure: { paddingBottom: space[4] },
+  optionRows: { gap: space[2] },
   tariff: { paddingVertical: space[2], gap: space[1] },
   breakdown: { gap: space[1], paddingBottom: space[1] },
   quoteWindow: { minHeight: sizes.control, flexGrow: 0 },
