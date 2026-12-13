@@ -125,7 +125,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
           <View style={[styles.topCard, shadow]}>
             <ScrollView style={{ flexGrow: 0, flexShrink: 1, height: Math.round(PIN_SHEET_ADDRESS * scale) }} keyboardShouldPersistTaps="handled">
               <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: Math.round(PIN_SHEET_ADDRESS * scale) }]}
-                accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : [title, issue || label?.name, !issue && (detail || hint || c.pinSheetHint), spoken].filter(Boolean).join('. '))}>
+                accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : issue ? [title, issue, spoken].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. '))}>
                 {failed ? <Txt variant="caption" numberOfLines={2}>{unavailable ?? c.pinSheetUnavailable}</Txt>
                   : busy ? <>
                     <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />

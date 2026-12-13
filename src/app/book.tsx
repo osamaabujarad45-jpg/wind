@@ -427,6 +427,7 @@ function BookForm() {
     const at = { latitude: start.latitude, longitude: start.longitude };
     setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
+  const pinServed = pinPoint ? servedCity(pinPoint) : null;
   const openSharedPin = useEffectEvent((point: Point) => openPin('dropoff', point));
   const showSharedError = useEffectEvent((code: SharedLocationError) => {
     setStep('search');
@@ -485,7 +486,6 @@ function BookForm() {
       try { asking.abort(); } catch { /* ignore */ }
     };
   }, [params.sharedSeq, params.sharedLat, params.sharedLng, params.sharedLink, params.sharedError, ready, pending]);
-  const pinServed = pinPoint ? servedCity(pinPoint) : null;
   const pinLine = pinCaption(pinLabel, pinNote, language);
   const pinPhone = pinLabel ? placePhone(pinLabel) : '', pinWebsite = pinLabel ? placeWebsite(pinLabel) : '';
   useEffect(() => {

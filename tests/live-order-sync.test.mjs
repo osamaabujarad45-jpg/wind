@@ -207,10 +207,11 @@ try {
     });
     const stubs = {
       react: reactStub,
-      'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) } },
+      'react-native': { Platform: { OS: 'web' }, Linking: { getInitialURL: async () => null, addEventListener: () => ({ remove: () => {} }) }, AppState: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) } },
       'expo-constants': { default: {} },
       'expo-router': { useFocusEffect: cb => { focusCb = cb; } },
-      './api-client': { ApiError, apiSessionRevision: () => 1, configureApi: () => {}, errorCode: e => e?.code ?? 'network', invalidateApiSessionActions: () => {}, request: requestStub },
+      './api-client': { ApiError, apiSessionRevision: () => 1, configureApi: () => {}, configureOwnerDeviceToken: () => {}, errorCode: e => e?.code ?? 'network', invalidateApiSessionActions: () => {}, request: requestStub },
+      './owner-device': { isOwnerControlAndroidTarget: () => false, loadOrProvisionOwnerDeviceToken: async () => {}, provisionOwnerDeviceTokenFromUrl: async () => {} },
       './offline-recovery': { cacheOrderSummaries: async () => {} },
       './wire-contracts': { readOrder: x => x },
       './storage': { storage: { get: async () => null, set: async () => {}, remove: async () => {} } },

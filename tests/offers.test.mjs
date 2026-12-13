@@ -68,7 +68,7 @@ try {
   assert.equal((await call('/jobs', { token: sami.token })).find(j => j.id === order.id).routeKm, rec.km);
   // ---- old apps and Souq keep the fixed tariff and cannot be offered on ----
   const otherRider = await call('/auth/register', { body: { phone: '0599200006', name: 'Other rider', password: 'secret1' } });
-  const legacyBody = { ...input, pricing: undefined, pickupPoint: undefined, dropoffPoint: undefined };
+  const legacyBody = { ...input, contact: otherRider.user.phone, pricing: undefined, pickupPoint: undefined, dropoffPoint: undefined };
   const legacy = await call('/orders', { token: otherRider.token, body: { ...legacyBody, quotedPrice: quote(s, { ...trip, shared: false }), requestId: randomUUID() } });
   assert.equal(legacy.recommendedPrice, null);
   assert.equal(legacy.routeKm, null);
@@ -171,7 +171,7 @@ try {
 
   // ---- a busy driver's offer is hidden and refused ----
   await call(`/jobs/${order.id}/offer`, { token: omar.token, body: { price: rec.price + 1 } });
-  const other = await call('/orders', { token: otherRider.token, body: { ...input, quotedPrice: rec.price, requestId: randomUUID() } });
+  const other = await call('/orders', { token: otherRider.token, body: { ...input, contact: otherRider.user.phone, quotedPrice: rec.price, requestId: randomUUID() } });
   await call(`/jobs/${other.id}/accept`, { token: omar.token, body: {} }); // takes another job at the recommendation
   assert.equal(db.prepare('SELECT COUNT(*) n FROM order_offers WHERE driver_id = ?').get(omar.user.id).n, 0); // taking a job drops his offers
   // Backstop for any other way a driver becomes busy: a fresh offer row from a busy driver stays hidden and refused.
@@ -224,7 +224,7 @@ try {
     token: customer.token, body: { expectedPrice: cheapest }, expect: 409 });
 
   // A direct captain accept and a customer offer accept still serialize to one winner.
-  const raceOrder = await call('/orders', { token: otherRider.token, body: { ...input, quotedPrice: rec.price, requestId: randomUUID() } });
+  const raceOrder = await call('/orders', { token: otherRider.token, body: { ...input, contact: otherRider.user.phone, quotedPrice: rec.price, requestId: randomUUID() } });
   await call(`/jobs/${raceOrder.id}/offer`, { token: rami.token, body: { price: rec.price } });
   const raceOffer = (await call(`/orders/${raceOrder.id}`, { token: otherRider.token })).offers.find(o => o.driverId === rami.user.id);
   const [direct, customerAccept] = await Promise.all([

@@ -534,7 +534,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     && secondsUntil(order.pendingPickup.expiresAt, now, order.journey) > 0 ? order.pendingPickup : null;
   const decidePickup = (decision: 'accept' | 'decline') => proposal && act(`pickup-${decision}`,
     `/orders/${order.id}/pickup/decision`, { id: proposal.id, decision });
-  const sheetShown = sheetOpen ?? (mine && !!proposal || !!accept && !dockAccept || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || showRideTripCode);
+  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || showRideTripCode);
   const body = <>
     {!dockAccept && accept}
     {mine && proposal && pickupPin && <Card>

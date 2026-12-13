@@ -17,6 +17,8 @@ const context = {
   route: (_method, _path, callback) => { handler = callback; }, HISTORY_PAGE: 200, activeSql: "'assigned'", orderSelect: 'SELECT orders',
   need: (user, ...roles) => assert.ok(roles.includes(user.role)),
   all: async () => rows,
+  persistence: { backend: 'postgres', memo: async (_key, fn) => fn() },
+  destinationAvailable: async () => false,
   toOrder: async row => {
     active++; maximum = Math.max(maximum, active);
     try {
