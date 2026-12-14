@@ -230,6 +230,10 @@ export function normalizeEmail(input: unknown): string | null {
 export type Subscription = { id: number; userId: number; plan: Plan; status: 'pending' | 'active' | 'expired' | 'rejected'; price: number; endsAt: number | null; createdAt: number; userName?: string; userPhone?: string };
 
 export type CashPayer = 'sender' | 'recipient';
+/** A digital rail's payment intent as the provider last reported it (Horizon 2 Pillar 5). Only `captured` is settled money. */
+export const paymentSettlementStates = ['pending', 'captured', 'partially_refunded', 'refunded', 'failed', 'voided'] as const;
+export type PaymentSettlementState = typeof paymentSettlementStates[number];
+export type OrderPaymentSettlement = { state: PaymentSettlementState; amountMinor: number; currency: string; updatedAt: number };
 export type Order = {
   journey?: import('./journey-contracts.ts').Journey;
   recovery?: { schemaVersion: 1; version: number | null; assignmentEpoch: number | null };
@@ -237,6 +241,9 @@ export type Order = {
   priority?: ParcelPriority; // parcels only; orders from before A12 read as standard
   cashPayer?: CashPayer; // parcels only: sender pays at pickup vs recipient pays at delivery (7 Dec 2026)
   paymentMethod?: import('./payment-rails.ts').PaymentRailId; // the booked rail (Horizon 2 Pillar 4); absent from older servers means cash
+  // The digital rail's provider evidence, to the order's parties and admins; absent when there is no intent (or no PostgreSQL).
+  // A non-cash rail without a captured settlement is selected, never paid.
+  paymentSettlement?: OrderPaymentSettlement | null;
   shop?: ShopView; // shop orders only, for the customer, the merchant, the assigned captain and support
   pickupCity: CityId; dropoffCity: CityId; pickupPoint: Point | null; dropoffPoint?: Point | null;
   pickupNote: string; dropoffNote: string; contact: string | null; pickupContact: string | null; detail: string;

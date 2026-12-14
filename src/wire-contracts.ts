@@ -1,4 +1,4 @@
-import { isCity, parcelPriorities, pricePartKeys, services, validParcelPriority, varianceReasons, type Order, type PriceQuote } from './model.ts';
+import { isCity, parcelPriorities, paymentSettlementStates, pricePartKeys, services, validParcelPriority, varianceReasons, type Order, type PriceQuote } from './model.ts';
 import { readRuntimeConfiguration } from './runtime-config.ts';
 import { isPaymentRailId } from './payment-rails.ts';
 import type { DriverReceipt } from './driver-command.ts';
@@ -76,6 +76,8 @@ export function readOrder(value: unknown): Order {
   }
   if (o.destinationChange != null) requireContract(hasCity(o.destinationChange));
   if (o.journey !== undefined) readJourney(o.journey);
+  if (o.paymentSettlement != null) requireContract(object(o.paymentSettlement) && (paymentSettlementStates as readonly unknown[]).includes(o.paymentSettlement.state)
+    && integer(o.paymentSettlement.amountMinor) && typeof o.paymentSettlement.currency === 'string' && integer(o.paymentSettlement.updatedAt));
   if (o.collected !== undefined) requireContract(object(o.collected) && integer(o.collected.cents) && (o.collected.reason === null || varianceReasons.includes(o.collected.reason)));
   if (o.protocol !== undefined) {
     const p = o.protocol;

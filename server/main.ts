@@ -21,7 +21,7 @@ import { registerPickupPayRoutes } from './domain/pickup-pay-review.ts';
 import { ResourceScope, registerResourceScopeRoutes, validateDeclaredScope, saveDeclaredScope, scopeAvailable, scopePayloadHash } from './domain/resource-scope.ts';
 import { createPrivateObjects, registerPrivateObjectRoutes } from './domain/private-objects.ts';
 import { Ledger, ledgerAvailable, registerLedgerRoutes, RETURN_NO_FARE } from './domain/ledger.ts';
-import { codGoodsMinor, codGoodsMinorBatch, createPayments, paymentsConfig, registerPaymentsRoutes } from './domain/payments.ts';
+import { codGoodsMinor, codGoodsMinorBatch, createPayments, orderPaymentSettlementBatch, paymentSettlementField, paymentsConfig, registerPaymentsRoutes } from './domain/payments.ts';
 import { activeMarket } from '../src/market-pack.ts';
 import { validateOrderPaymentRail, type PaymentRailId } from '../src/payment-rails.ts';
 import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
@@ -80,7 +80,7 @@ import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
   alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, SHOP_DELIVERY_MIN_FARE, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
-  type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
+  type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type OrderPaymentSettlement, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
 import { classifyParcelForPricing, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
@@ -397,7 +397,8 @@ async function canStartSupportReturn(order: Row) {
     && !!(await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", order.id));
 }
 
-async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: ShopBatch, destAvailable?: boolean): Promise<Order> {
+async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: ShopBatch, destAvailable?: boolean,
+  settlements?: Map<number, OrderPaymentSettlement>): Promise<Order> {
   const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
   const owner = viewer.role === 'admin' || personal;
   const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
@@ -487,6 +488,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
     ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
     paymentMethod: (r.payment_method ?? 'cash') as PaymentRailId, // Horizon 2 Pillar 4: rows before the column read as cash
+    // Pillar 5: a digital rail's provider evidence, read-only, to the parties and admins; cash orders never carry the field.
+    ...(await paymentSettlementField(persistence, r as { id: number; payment_method?: unknown }, owner || assigned, settlements)),
     ...(r.service === 'parcel' && (owner || assigned || (viewer.role === 'driver' && r.status === 'searching')) ? { pieceCount: Number(r.piece_count ?? 1) } : {}),
     ...(viewer.role === 'driver' && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null
       && await (async () => {
@@ -534,11 +537,14 @@ async function toOrders(rows: Row[], viewer: User): Promise<Order[]> {
   const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
   const shopBatch = shopIds.length ? await shop.preload(shopIds) : undefined;
   const destAvailable = await persistence.memo('destinationAvailable', () => destinationAvailable(persistence));
+  // One intent read for the page's digital orders; a cash-only page reads nothing new.
+  const digitalIds = rows.filter(row => row.payment_method != null && row.payment_method !== 'cash').map(row => Number(row.id));
+  const settlements = digitalIds.length ? await orderPaymentSettlementBatch(persistence, digitalIds) : undefined;
   const orders: Order[] = [];
   // Bound PostgreSQL pool concurrency; on SQLite rows serialize without external pool contention.
   const batchSize = persistence.backend === 'postgres' ? 4 : 32;
   for (let start = 0; start < rows.length; start += batchSize) {
-    orders.push(...await Promise.all(rows.slice(start, start + batchSize).map(row => toOrder(row, viewer, undefined, shopBatch, destAvailable))));
+    orders.push(...await Promise.all(rows.slice(start, start + batchSize).map(row => toOrder(row, viewer, undefined, shopBatch, destAvailable, settlements))));
   }
   return orders;
 }
