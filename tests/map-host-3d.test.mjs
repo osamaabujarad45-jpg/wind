@@ -107,6 +107,18 @@ function load(file, modules, extra = {}) {
   api.receive(JSON.stringify({ type: 'center', ...shifted }));
   assert.equal(moving, false, 'first keyboard arrow pan settles and re-enables Confirm');
   assert.deepEqual(plain(centers), [target, shifted], 'keyboard arrow pan reports the shifted center');
+  // No-echo case: Locate re-arms expectedCenter within 1e-6 (so map.html skips jumpTo/center echo);
+  // a programmatic stale center is still dropped, while user-only moving (keyboard arrow pan) disarms it so Confirm settles.
+  const microShift = { latitude: shifted.latitude + 0.0000004, longitude: shifted.longitude };
+  const afterArrow = { latitude: shifted.latitude + 0.001, longitude: shifted.longitude + 0.001 };
+  render({ mode: 'pin', center: microShift, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'center', latitude: 31.9038, longitude: 35.2034 }));
+  assert.equal(centers.length, 2, 'stale pre-arrival viewport is still dropped while microShift is armed');
+  api.receive(JSON.stringify({ type: 'moving' }));
+  assert.equal(moving, true, 'keyboard arrow pan starts moving even with no prior center echo');
+  api.receive(JSON.stringify({ type: 'center', ...afterArrow }));
+  assert.equal(moving, false, 'no-echo keyboard arrow pan settles and re-enables Confirm');
+  assert.deepEqual(plain(centers), [target, shifted, afterArrow], 'no-echo keyboard arrow pan reports the new center');
   h.unmount();
 }
 

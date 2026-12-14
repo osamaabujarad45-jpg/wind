@@ -101,7 +101,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
       setState('drawing');
     }
     else if (m.type === 'gesture') { expectedCenter.current = null; events.onGesture?.(); }
-    else if (m.type === 'moving') events.onMoving?.();
+    else if (m.type === 'moving') { expectedCenter.current = null; events.onMoving?.(); }
     else if (m.type === 'zoom' && Number.isFinite(m.zoom)) { reportedZoom.current = m.zoom; events.onZoom?.(m.zoom); }
     else if (m.type === 'poi' && typeof m.name === 'string' && m.name.trim() && Number.isFinite(m.latitude) && Number.isFinite(m.longitude))
       events.onPoi?.({ name: m.name.trim().slice(0, 120), latitude: m.latitude, longitude: m.longitude, class: typeof m.class === 'string' ? m.class.slice(0, 40) : '' });
