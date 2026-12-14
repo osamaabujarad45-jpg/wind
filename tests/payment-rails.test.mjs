@@ -50,17 +50,28 @@ for (const market of [ps, jo, ae, sa]) {
   }
 }
 
-// 3. Regional rail isolation when a provider is active: mada activates ONLY in SA, apple_pay never in PS.
+// 3. Regional rail isolation when a provider is active:
+// Palestine stays strictly cash-only (`paymentMethods: ['cash']`), Jordan stays cash-first,
+// UAE defaults to card, and Saudi defaults to mada.
 const psDigital = resolveMarketPaymentRails(ps, { digitalProviderActive: true });
-assert.deepEqual(psDigital.methods.filter(m => m.available).map(m => m.id), ['cash', 'card']);
-assert.equal(psDigital.defaultMethod, 'cash', 'Palestine stays cash-first even when card is enabled');
+assert.deepEqual(psDigital.methods.filter(m => m.available).map(m => m.id), ['cash']);
+assert.equal(psDigital.defaultMethod, 'cash', 'Palestine stays strictly cash-only');
+
+const joDigital = resolveMarketPaymentRails(jo, { digitalProviderActive: true });
+assert.deepEqual(joDigital.methods.filter(m => m.available).map(m => m.id), ['cash', 'card', 'apple_pay', 'google_pay']);
+assert.equal(joDigital.defaultMethod, 'cash', 'Jordan stays cash-first even when digital rails are active');
+
+const aeDigital = resolveMarketPaymentRails(ae, { digitalProviderActive: true });
+assert.deepEqual(aeDigital.methods.filter(m => m.available).map(m => m.id), ['card', 'apple_pay', 'google_pay', 'cash']);
+assert.equal(aeDigital.defaultMethod, 'card', 'UAE defaults to card when digital provider is active');
 
 const saDigital = resolveMarketPaymentRails(sa, { digitalProviderActive: true });
-assert.deepEqual(saDigital.methods.filter(m => m.available).map(m => m.id), ['cash', 'mada', 'card', 'apple_pay', 'google_pay']);
+assert.deepEqual(saDigital.methods.filter(m => m.available).map(m => m.id), ['mada', 'apple_pay', 'card', 'cash']);
+assert.equal(saDigital.defaultMethod, 'mada', 'Saudi Arabia defaults to mada when digital provider is active');
 
-const saCardOnly = resolveMarketPaymentRails(sa, { digitalProviderActive: true, enabledRails: ['cash', 'mada'] });
-assert.deepEqual(saCardOnly.methods.filter(m => m.available).map(m => m.id), ['cash', 'mada']);
-assert.equal(saCardOnly.methods.find(m => m.id === 'apple_pay')?.available, false);
+const saMadaOnly = resolveMarketPaymentRails(sa, { digitalProviderActive: true, enabledRails: ['cash', 'mada'] });
+assert.deepEqual(saMadaOnly.methods.filter(m => m.available).map(m => m.id), ['mada', 'cash']);
+assert.equal(saMadaOnly.methods.find(m => m.id === 'apple_pay')?.available, false);
 
 // Even if a caller passes a synthetic market listing mada in PS, the descriptor's market allowlist refuses it.
 const forged = resolveMarketPaymentRails({ ...ps, paymentMethods: ['cash', 'mada'] }, { digitalProviderActive: true });
@@ -108,13 +119,14 @@ try {
   assert.equal(psLive.currency.code, 'ILS');
   assert.equal(psLive.defaultMethod, 'cash');
   assert.deepEqual(psLive.methods.filter(m => m.available).map(m => m.id), ['cash']);
-  assert.equal(psLive.methods.find(m => m.id === 'card')?.status, 'planned');
+  assert.deepEqual(psLive.methods.map(m => m.id), ['cash']);
 
   const joLive = await call('/payments/methods?market=jo');
   assert.equal(joLive.marketId, 'jo');
   assert.equal(joLive.currency.code, 'JOD');
   assert.equal(joLive.currency.exponent, 3);
   assert.deepEqual(joLive.methods.filter(m => m.available).map(m => m.id), ['cash']);
+  assert.equal(joLive.methods.find(m => m.id === 'card')?.status, 'planned');
 
   const saLive = await call('/payments/methods?market=sa');
   assert.equal(saLive.marketId, 'sa');
