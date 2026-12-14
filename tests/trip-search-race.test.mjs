@@ -41,7 +41,7 @@ function collect(node, out = []) {
   return out;
 }
 
-function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en' }) {
+function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en', openLink = () => {}, onInputFocus }) {
   const states = [];
   const refs = [];
   const effectDeps = [];
@@ -75,6 +75,12 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
         if (!(idx in states)) states[idx] = typeof initial === 'function' ? initial() : initial;
         return [states[idx], next => { states[idx] = typeof next === 'function' ? next(states[idx]) : next; }];
       },
+      useMemo(fn, deps) {
+        const idx = stateCursor++;
+        if (!states[idx] || deps.some((d, k) => !Object.is(d, states[idx].deps[k]))) states[idx] = { deps, value: fn() };
+        return states[idx].value;
+      },
+      useLayoutEffect(fn, deps) { mocks.react.useEffect(fn, deps); },
       useRef(initial) {
         const idx = refCursor++;
         if (!(idx in refs)) refs[idx] = { current: initial };
@@ -117,7 +123,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
       maxScale: 2,
       Press: 'Press',
       Txt: 'Txt',
-      useCopy: () => ({ c: copy[language], language, row: language === 'ar' ? 'row-reverse' : 'row', rtl: language === 'ar', align: language === 'ar' ? 'right' : 'left', openLink() {} }),
+      useCopy: () => ({ c: copy[language], language, row: language === 'ar' ? 'row-reverse' : 'row', rtl: language === 'ar', align: language === 'ar' ? 'right' : 'left', openLink }),
     },
     './theme-context': { useTheme: () => ({ palette: {} }), themedStyles: fn => () => fn({}) },
     './theme': { face: { medium: 'ReadexPro_500Medium' } },
@@ -129,13 +135,15 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
     AbortController: AbortControllerCtor,
   });
 
-  function render(props) {
+  function render(props, nextLanguage = language) {
+    language = nextLanguage;
     assert.ok(mounted, 'cannot render after unmount');
     stateCursor = 0;
     refCursor = 0;
     effectCursor = 0;
     pendingEffects = [];
     const tree = TripSearch(props);
+    if (onInputFocus) collect(tree).filter(n => n.type === 'TextInput').forEach((n, i) => n.props.ref({ focus: () => onInputFocus(i) }));
     for (const { idx, fn } of pendingEffects) {
       if (typeof effectCleanups[idx] === 'function') effectCleanups[idx]();
       effectCleanups[idx] = fn();
@@ -581,6 +589,95 @@ for (const language of ['ar', 'en']) {
   assert.equal(requests.length, 4);
   assert.match(requests[3].path, /^\/places\/suggest\?q=Bidya&/);
   harness.unmount();
+}
+
+// The same field and text can describe a different request. Keep identical A URLs as separate
+// promises: a URL-keyed Map would silently replace the first A in this A -> B -> A regression.
+for (const change of ['language', 'near']) for (const first of ['hit', 'offline', 'pending']) {
+  const requests = [], focused = [], links = [], stalePresses = [], picks = [];
+  const h = createTripSearchHarness({
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: path => {
+      const request = { path, ...deferred() };
+      requests.push(request);
+      return request.promise;
+    },
+    openLink: url => links.push(url), onInputFocus: i => focused.push(i),
+  });
+  const near = { latitude: 31.9038, longitude: 35.2034 };
+  const props = { service: 'ride', field: 'dropoff', onField() {}, pickupText: '', dropoffText: '', near,
+    places: { saved: [], recent: [] }, locating: false, onLocate() {}, onClose() {}, onForget() {},
+    onMap() { assert.fail('stale locality opened a map'); }, onSuggest() { assert.fail('stale public suggestion'); },
+    onPick: (field, place) => picks.push([field, place.note]) };
+  const render = (changed = false) => collect(h.render(changed && change === 'near' ? { ...props, near: null } : props,
+    changed && change === 'language' ? 'ar' : 'en'));
+  const input = nodes => nodes.filter(n => n.type === 'TextInput')[1].props;
+  const row = (nodes, title) => nodes.find(n => n.type?.name === 'Row' && n.props.title === title);
+  const wider = nodes => nodes.find(n => n.type === 'Button' && n.props.icon === 'map-outline');
+  const assertWaiting = nodes => {
+    assert.equal(input(nodes).value, 'Ramallah');
+    assert.equal(input(nodes).autoFocus, true);
+    assert.ok(nodes.some(n => n.type === 'ActivityIndicator'));
+    assert.ok(!nodes.some(n => n.type?.name === 'Row') && !wider(nodes), 'no old result, recovery or suggestion while waiting');
+    for (const c of [copy.en, copy.ar])
+      assert.ok(!nodes.some(n => [c.searchOffline, c.searchMapNone, c.mapCredit].includes(n.props.children)));
+  };
+
+  input(render()).onChangeText('Ramallah');
+  assertWaiting(render());
+  h.flushTimers();
+  const a = requests[0];
+  assert.equal(a.path, '/places/suggest?q=Ramallah&lang=en&near=31.9038,35.2034');
+  if (first === 'hit') {
+    a.resolve({ hits: [{ ...near, name: 'Old clinic', kind: 'health', phone: '+970 9 267 1234', website: 'https://example.org' }] });
+    await Promise.resolve();
+    const ready = render(), hit = row(ready, 'Old clinic');
+    const contacts = collect(hit.type(hit.props)).filter(n => n.type === 'IconButton').map(n => n.props.onPress);
+    for (const tap of contacts) tap();
+    assert.deepEqual(links.splice(0), ['tel:+97092671234', 'https://example.org']);
+    stalePresses.push(...contacts, wider(ready).props.onPress, row(ready, copy.en.placeSuggest).props.onPress, hit.props.onPress);
+    wider(ready).props.onPress();
+    assert.match(requests[1].path, /^\/places\/search\?/);
+    requests[1].resolve({ hits: [{ ...near, name: 'Old town', kind: 'town' }] });
+    await Promise.resolve();
+    stalePresses.push(row(render(), 'Old town').props.onPress);
+  } else if (first === 'offline') {
+    a.reject(new Error('offline'));
+    await Promise.resolve(); await Promise.resolve();
+    const offline = render();
+    assert.ok(offline.some(n => n.props.children === copy.en.searchOffline));
+    stalePresses.push(row(offline, 'Ramallah').props.onPress);
+  }
+
+  const before = requests.length;
+  assertWaiting(render(true));
+  for (const press of stalePresses) press();
+  assert.equal(requests.length, before, 'queued wider search cannot run in a new context');
+  h.flushTimers();
+  const b = requests[before];
+  assert.equal(b.path, change === 'language' ? '/places/suggest?q=Ramallah&lang=ar&near=31.9038,35.2034' : '/places/suggest?q=Ramallah&lang=en');
+  assertWaiting(render());
+  h.flushTimers();
+  const fresh = requests[before + 1];
+  assert.equal(fresh.path, a.path);
+  assert.notEqual(fresh.promise, a.promise);
+  fresh.resolve({ hits: [{ ...near, name: 'Current clinic', kind: 'health' }] });
+  await Promise.resolve();
+  if (first === 'pending') a.resolve({ hits: [{ ...near, name: 'Late clinic', kind: 'health' }] });
+  b.reject(new Error('late failure'));
+  await Promise.resolve(); await Promise.resolve();
+  for (const press of stalePresses) press();
+  const current = collect(h.render({ ...props, near: { ...near, latitude: 31.903801 }, distanceFrom: null }));
+  h.flushTimers();
+  assert.equal(requests.length, before + 2, 'no stale searches or refetch for local distance / unchanged rounded near');
+  assert.ok(wider(current) && !row(current, 'Old town') && !row(current, 'Late clinic'));
+  assert.ok(!current.some(n => n.props.children === copy.en.searchOffline));
+  assert.deepEqual(focused, [1], 'changing request context does not refocus a field');
+  assert.deepEqual(links, []);
+  assert.deepEqual(picks, []);
+  row(current, 'Current clinic').props.onPress();
+  assert.deepEqual(picks, [['dropoff', 'Current clinic']]);
+  h.unmount();
 }
 
 // A wider result belongs to the exact search intent, not to any future field with the same text.

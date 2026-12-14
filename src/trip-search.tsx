@@ -1,6 +1,6 @@
 // "Where to?": pickup and destination fields over instant suggestions from the server's Palestine place index, with saved
 // and recent places first. Works offline for towns and saved places. The fallback asks OpenStreetMap's wider search.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -40,10 +40,11 @@ export function formatSearchDistance(from: Point | null, to: Point | null | unde
 // It is plain text then, not a dimmed disabled button: a 50% wash fell below AA contrast and still read as a control.
 // `detailLine` is a line placeDetail() already built with a direction mark on every part; it is shown as it is, because
 // isolate() would strip those marks and an Arabic line would then reverse its phones and times.
-function Row({ icon, title, detail, detailLine, distance, phone, website, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; distance?: string; phone?: string; website?: string; onPress?: () => void; onForget?: () => void }) {
+function Row({ icon, title, detail, detailLine, distance, phone, website, isCurrent, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; distance?: string; phone?: string; website?: string; isCurrent?: () => boolean; onPress?: () => void; onForget?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row, align, openLink } = useCopy();
+  const visit = (url: string) => { if (!isCurrent || isCurrent()) openLink(url); };
   const shownDetail = detailLine || (detail ? isolate(detail) : '');
   const label = [title, shownDetail ? spoken(shownDetail) : '', distance ?? ''].filter(Boolean).join(', ');
   const content = <>
@@ -57,8 +58,8 @@ function Row({ icon, title, detail, detailLine, distance, phone, website, onPres
   return <View style={[styles.rowWrap, { flexDirection: row }]}>
     {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
       : <View accessible accessibilityLabel={aloud(label)} style={[styles.row, { flex: 1, flexDirection: row }]}>{content}</View>}
-    {phone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${phone}`} onPress={() => openLink(`tel:${phone}`)} />}
-    {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => openLink(website)} />}
+    {phone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${phone}`} onPress={() => visit(`tel:${phone}`)} />}
+    {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => visit(website)} />}
     {onForget && <IconButton icon="trash-outline" tone="muted" label={`${c.forgetPlace}: ${title}`} onPress={onForget} />}
   </View>;
 }
@@ -83,30 +84,35 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const location = sharedSearchInput(inputText);
   const shared = location === 'pending' ? null : location;
   const term = location ? '' : inputText;
-  const [answer, setAnswer] = useState<{ term: string; field: TripField; hits: Hit[]; failed?: boolean } | null>(null);
-  const [wider, setWider] = useState<{ key: string; hits: Hit[] | null; failed?: string } | null>(null);
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
   const suggestSeq = useRef(0);
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
   const nearText = near ? `&near=${near.latitude.toFixed(4)},${near.longitude.toFixed(4)}` : '';
   const distanceOrigin = distanceFrom !== undefined ? distanceFrom : near;
-  useEffect(() => {
+  // Identity changes even on A -> B -> A. Local distance updates do not start another search.
+  const intent = useMemo(() => ({ term, field, language, nearText }), [term, field, language, nearText]);
+  const [answer, setAnswer] = useState<{ intent: typeof intent; seq: number; hits: Hit[]; failed?: boolean } | null>(null);
+  const [wider, setWider] = useState<{ key: number; hits: Hit[] | null; failed?: string } | null>(null);
+  // Retire old taps at commit, before the next debounce or a queued press can run.
+  useLayoutEffect(() => {
     const seq = ++suggestSeq.current;
-    if (!term) return;
+    if (!intent.term) return;
     let live = true;
     const asking = new AbortController();
     const timer = setTimeout(() => {
-      api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(term)}&lang=${language}${nearText}`, undefined, 'GET', asking.signal)
-        .then(r => { if (live && suggestSeq.current === seq) setAnswer({ term, field, hits: r.hits.filter(hit => servedCity(hit)) }); })
-        .catch(() => { if (live && suggestSeq.current === seq && !asking.signal.aborted) setAnswer({ term, field, hits: [], failed: true }); });
+      api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(intent.term)}&lang=${intent.language}${intent.nearText}`, undefined, 'GET', asking.signal)
+        .then(r => { if (live && suggestSeq.current === seq) setAnswer({ intent, seq, hits: r.hits.filter(hit => servedCity(hit)) }); })
+        .catch(() => { if (live && suggestSeq.current === seq && !asking.signal.aborted) setAnswer({ intent, seq, hits: [], failed: true }); });
     }, 120);
     return () => {
       live = false;
+      if (suggestSeq.current === seq) suggestSeq.current++;
       clearTimeout(timer);
       try { asking.abort(); } catch { /* ignore runtime abort errors; seq + live still drop stale answers */ }
     };
-  }, [term, field, language, nearText]);
-  const shown = answer?.term === term && answer.field === field ? answer : null;
+  }, [intent]);
+  const shown = answer?.intent === intent ? answer : null;
+  const isCurrent = () => shown?.seq === suggestSeq.current;
   // GEO-03: a coordinate pair, map link or Plus Code read here; a short link is read by the server, once the typing pauses.
   const linkUrl = shared && 'shortLink' in shared ? shared.shortLink : '';
   const [link, setLink] = useState<{ url: string; point?: Point; failed?: boolean } | null>(null);
@@ -148,7 +154,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
       onMap(field, point, hit);
     } else pick({ city: near_, point, note: hit.name });
   };
-  const wideKey = JSON.stringify([term, field, language, nearText]);
+  const wideKey = shown?.seq;
   const wide = wider?.key === wideKey ? wider : null;
   // Drop server POI hits that duplicate a matching saved place (same name within 0.3 km).
   const shownHits = shown?.hits.filter(hit => !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
@@ -156,6 +162,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit))
     && !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   const searchWider = () => {
+    if (wideKey === undefined || !isCurrent()) return;
     const request = { key: wideKey, hits: null };
     setWider(request);
     api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
@@ -221,18 +228,18 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         </>}
         {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
         {shownHits?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
-          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
-        {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => pick({ city: p.city, point: null, note: '' })} />)}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
+        {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => { if (isCurrent()) pick({ city: p.city, point: null, note: '' }); }} />)}
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
         {wideHits?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
-          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
           <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
         {wide && !wide.hits && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
-        {onSuggest && !!term && !!shown && !shown.failed && <Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { Keyboard.dismiss(); onSuggest(field, term); }} />}
+        {onSuggest && !!term && !!shown && !shown.failed && <Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { if (!isCurrent()) return; Keyboard.dismiss(); onSuggest(field, term); }} />}
         {(!!shown?.hits.length || !!wideHits?.length) && <Txt variant="micro" style={{ marginTop: 12, textAlign: align }}>{c.mapCredit}</Txt>}
       </ScrollView>
       <View style={styles.footer}>
