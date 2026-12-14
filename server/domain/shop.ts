@@ -10,6 +10,7 @@
 // PostgreSQL, off-host backup and a restore drill are in place.
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
+import type { PaymentRailId } from '../../src/payment-rails.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { officeState, returnCustody } from './office.ts';
 import {
@@ -487,7 +488,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id IS NULL AND e.action = 'SHOP_CASH_REVIEWED' AND e.detail = ? AND e.created_at > o.updated_at)`,
     customerId, now - 30 * DAY, JSON.stringify({ customerId })))!.n) >= 2;
 
-  async function place(user: User, body: Row): Promise<number> {
+  /** `paymentMethod` is the rail createOrder already validated against the market (Horizon 2 Pillar 4); omitted is cash. */
+  async function place(user: User, body: Row, paymentMethod: PaymentRailId = 'cash'): Promise<number> {
     await available();
     if (body.promoCode != null) fail(409, 'promo_wrong_service'); // CON-06: promo codes carry no service list yet
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(body.merchantId)) ?? fail(404, 'not_found');
@@ -518,10 +520,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const cap = Math.min(goodsCapFor(estimate, agree), await ceilingAgorot() - fees);
     if (estimate + fees > await ceilingAgorot()) fail(409, 'over_cash_ceiling');
     const id = Number((await db.run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
-      pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, created_at, updated_at, recipient_name, recipient_phone, priority)
-      VALUES (?, 'shop', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'shop', 0, ?, 'requested', ?, ?, ?, '', NULL, 'standard')`,
+      pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, created_at, updated_at, recipient_name, recipient_phone, priority, payment_method)
+      VALUES (?, 'shop', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'shop', 0, ?, 'requested', ?, ?, ?, '', NULL, 'standard', ?)`,
       user.id, m.city, m.city, m.lat, m.lng, dropoff.latitude, dropoff.longitude, m.name, text(body.dropoffNote, 200), contact, m.phone ?? contact,
-      text(body.detail ?? '', 300, false), Number(m.delivery_fee_agorot) / 100, code4(), now, now)).lastInsertRowid);
+      text(body.detail ?? '', 300, false), Number(m.delivery_fee_agorot) / 100, code4(), now, now, paymentMethod)).lastInsertRowid);
     const acceptMs = s.shopAcceptMinutes * MINUTE;
     await db.run(`INSERT INTO shop_orders (order_id, merchant_id, accept_deadline, accept_extended, goods_estimate_agorot, goods_cap_agorot,
       delivery_fee_agorot, service_fee_agorot, agree_limit, pickup_code, pickup_failures, paused_ms)

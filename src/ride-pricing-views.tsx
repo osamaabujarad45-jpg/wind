@@ -9,10 +9,12 @@ import { OptionRow } from './wind-kit';
 
 /** B-RideReview: private vs shared-seat cards (shared shown only on Tulkarm <-> Nablus), seat stepper, and cash/offer rule. */
 export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, seatPrice, quotedTotal, seats, shared, sharedEligible,
-  payAmount, disabled, onSelectShared, onSeats }: {
+  payAmount, disabled, onSelectShared, onSeats, cashPayment = true }: {
   dropoffTitle: string; km: number | null; etaText: string | null;
   privatePrice: number; seatPrice: number; quotedTotal: number; seats: number; shared: boolean; sharedEligible: boolean;
   payAmount: number; disabled?: boolean; onSelectShared: (next: boolean) => void; onSeats: (next: number) => void;
+  /** False for a non-cash rail (Horizon 2 Pillar 4): the rule keeps the offers and checkpoint facts without the cash terms. */
+  cashPayment?: boolean;
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
@@ -37,7 +39,7 @@ export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, sea
     </Row>
     <View style={styles.ruleBox}>
       <Txt variant="caption" style={styles.ruleText}>
-        {fill(c.rideReviewRule, { lo: money(lo), hi: money(hi), p: money(payAmount) })}
+        {cashPayment ? fill(c.rideReviewRule, { lo: money(lo), hi: money(hi), p: money(payAmount) }) : fill(c.rideRuleRail, { lo: money(lo), hi: money(hi) })}
       </Txt>
     </View>
   </View>;

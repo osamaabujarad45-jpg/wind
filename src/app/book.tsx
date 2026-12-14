@@ -27,6 +27,8 @@ import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../p
 import { roadCityIds, sortRoadsByUrgency } from '../roads-utils';
 import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
+import { PaymentMethodSelector } from '../payment-method-selector';
+import { effectivePaymentRail, paymentRailLabel, type PaymentRailId } from '../payment-rails';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
 import { PinDragCoach } from '../guide-coach';
@@ -55,7 +57,7 @@ function BookForm() {
   const focused = useIsFocused();
   const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string; sharedLat?: string; sharedLng?: string; sharedLink?: string; sharedError?: string; sharedSeq?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
-  const { me, refresh } = useSession();
+  const { me, refresh, paymentMethods } = useSession();
   const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
   const { fontScale } = useWindowDimensions();
@@ -165,6 +167,12 @@ function BookForm() {
   }, []);
   useEffect(() => () => { locationRequest.current?.abort(); shareRequest.current?.abort(); }, []);
   const [pending, setPending] = useState<PendingBooking | null>(null);
+  // Horizon 2 Pillar 4: the checkout rail. A saved command keeps the rail it was sent with; a new one uses the selection,
+  // fail-closed to the market's active rails. Cash (every Palestine order) keeps the cash-only button and terms verbatim.
+  const [railChoice, setRailChoice] = useState<PaymentRailId | null>(null);
+  const selectedRail: PaymentRailId = pending ? pending.payload.paymentMethod ?? 'cash' : effectivePaymentRail(paymentMethods, railChoice) ?? 'cash';
+  const payCash = selectedRail === 'cash';
+  const railName = paymentRailLabel(paymentMethods, selectedRail, language);
   const [outcome, setOutcome] = useState<PendingOutcome | null>(null); // the last read-only answer; null = not checked
   const [resolving, setResolving] = useState(false);
   const reading = useRef(false);
@@ -575,7 +583,7 @@ function BookForm() {
         }
         setRecipientName(p.recipientName ?? ''); setRecipientPhone(p.recipientPhone ?? '');
         setForOther(!!p.pickupContact); setRiderPhone(p.pickupContact ?? ''); setRiderOk(p.riderConsent === true);
-        setCashPayer(p.cashPayer ?? 'sender');
+        setCashPayer(p.cashPayer ?? 'sender'); setRailChoice(p.paymentMethod ?? null);
         setWhen(p.scheduledFor ? 'later' : 'now'); setSlot(p.scheduledFor ?? null); // a retried booking keeps its time
         void checkPending(existing);
       } else if (selectedPlace) {
@@ -803,7 +811,8 @@ function BookForm() {
           contact, detail, option, loadingHelp, shared: sharedSeats, quotedPrice: price,
           ...(declaredScope && { declaredScope }), ...(service === 'ride' && askCaptainOffline && { confirmCaptainOffline: true as const }),
           ...(service === 'parcel' && priority === 'same_day' && sameDayAllowed && { priority }),
-          ...(service === 'parcel' && { cashPayer }),
+          ...(service === 'parcel' && payCash && { cashPayer }), // who pays cash; a non-cash rail is paid by the booker
+          ...(!payCash && { paymentMethod: selectedRail }),
           ...(service === 'parcel' && { pieceCount }),
           ...(service !== 'ride' && recipientPhone.trim() && { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }), ...(scheduledFor !== null && { scheduledFor }),
           ...(forOtherRide && { pickupContact: riderPhone.trim(), riderConsent: true as const }),
@@ -973,8 +982,8 @@ function BookForm() {
   } } as never);
   const requestTitle = askCaptainOffline ? c.bookAndGoOffline
     : scheduledFor !== null ? c.scheduleRequest
-    : service === 'parcel' && hasQuote ? fill(c.parcelRequestCash, { p: money(pay) })
-    : service === 'ride' && hasQuote ? fill(c.rideRequestCash, { p: money(pay) })
+    : service === 'parcel' && hasQuote ? payCash ? fill(c.parcelRequestCash, { p: money(pay) }) : fill(c.parcelRequestPay, { p: money(pay), m: railName })
+    : service === 'ride' && hasQuote ? payCash ? fill(c.rideRequestCash, { p: money(pay) }) : fill(c.rideRequestPay, { p: money(pay), m: railName })
     : c.request;
   const reviewing = hasQuote && !missingField && !missingStop;
   const showFare = hasQuote && (!sheetOpen || reviewing) && !keyboardInset;
@@ -1141,8 +1150,10 @@ function BookForm() {
           </>}
         </View>}
         {showCash && <View style={styles.cashTerms}>
-          <Txt variant="label">{service === 'parcel' ? parcelCashLine : c.bookingCashTerms}</Txt>
-          <Txt variant="caption">{c.noChangeBook}</Txt>
+          {payCash ? <>
+            <Txt variant="label">{service === 'parcel' ? parcelCashLine : c.bookingCashTerms}</Txt>
+            <Txt variant="caption">{c.noChangeBook}</Txt>
+          </> : <Txt variant="label">{fill(c.payByRail, { m: railName })}</Txt>}
           <RouteLine from={pickupTitle} to={dropoffTitle} ride={service === 'ride'} />
           <Txt variant="label">{[c[service], scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })].join(' · ')}</Txt>
           {declaredScope && <Txt variant="caption">{fill(c.freightWindow, { from: time(declaredScope.loadingAfter), to: time(declaredScope.loadingBefore) })}</Txt>}
@@ -1171,15 +1182,17 @@ function BookForm() {
       {!routeUnavailableMode && !parcelNeedsPin && !pending && service === 'parcel' && routeChosen && <ParcelPriceSection
         local={parcelLocal} option={option} parcelPrice={settings.parcelPrice} parcelLarge={settings.parcelLarge}
         smallPrice={parcelSmallPrice} largePrice={parcelLargePrice} payAmount={pay} plus={plus} offersAllowed={!!smart}
-        cashPayer={cashPayer} recipientName={recipientName} disabled={locked}
+        cashPayer={cashPayer} recipientName={recipientName} disabled={locked} cashPayment={payCash}
         pieceCount={pieceCount} onSelectOption={next => { haptic.tap(); setOption(next); }} onSelectPayer={next => { haptic.tap(); setCashPayer(next); }}
         onPieceCount={next => setPieceCount(clampParcelPieceCount(next))} />}
       {!routeUnavailableMode && !pending && service === 'ride' && routeChosen && <RideReviewSection
         dropoffTitle={dropoffTitle || city(dropoffCity)[language]} km={rideKm} etaText={eta}
         privatePrice={ridePrivatePrice} seatPrice={rideSeatPrice} quotedTotal={price} seats={Number(option) || 1}
-        shared={sharedSeats} sharedEligible={pooling && sharedCorridor} payAmount={pay} disabled={locked}
+        shared={sharedSeats} sharedEligible={pooling && sharedCorridor} payAmount={pay} disabled={locked} cashPayment={payCash}
         onSelectShared={next => { haptic.tap(); setShared(next); }}
         onSeats={n => { haptic.tap(); setOption(String(n)); }} />}
+      {!routeUnavailableMode && !pending && routeChosen && <PaymentMethodSelector paymentMethods={paymentMethods} value={selectedRail}
+        disabled={locked} onChange={next => { haptic.tap(); setRailChoice(next); }} />}
       {!routeUnavailableMode && !pending && parcelNeedsPin && <ParcelPinNeededCard
         cityName={city(pickupCity)[language]} parcelPrice={settings.parcelPrice} disabled={locked}
         onAskWind={() => openPinSupport(pickupCity, !pickupPoint ? pickupNote : dropoffNote, null)} />}

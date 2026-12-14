@@ -24,10 +24,12 @@ export function routeSupportDraft(c: Copy, fromLabel: string, toLabel: string) {
 
 /** B-ParcelPrice: area tier summary, effective-tariff size rows, who-pays chips, and truthful area-price assurance. */
 export function ParcelPriceSection({ local, option, parcelPrice, parcelLarge, smallPrice, largePrice, payAmount, plus, offersAllowed,
-  cashPayer, recipientName, pieceCount, disabled, onSelectOption, onSelectPayer, onPieceCount }: {
+  cashPayer, recipientName, pieceCount, disabled, onSelectOption, onSelectPayer, onPieceCount, cashPayment = true }: {
   local: boolean; option: string; parcelPrice: number; parcelLarge: number;
   smallPrice: number; largePrice: number; payAmount: number; plus?: boolean; offersAllowed?: boolean;
   cashPayer: CashPayer; recipientName: string; pieceCount: number;
+  /** False for a non-cash rail: the booker pays in the app, so the cash who-pays choice is not offered. */
+  cashPayment?: boolean;
   disabled?: boolean; onSelectOption: (next: 'small' | 'large') => void; onSelectPayer: (next: CashPayer) => void; onPieceCount: (next: number) => void;
 }) {
   const styles = useStyles();
@@ -56,12 +58,12 @@ export function ParcelPriceSection({ local, option, parcelPrice, parcelLarge, sm
       <Stepper value={pieceCount} min={PARCEL_PIECE_MIN} max={PARCEL_PIECE_MAX} onChange={onPieceCount} label={c.parcelPieces} disabled={disabled} />
     </Row>
     {plus && <Txt variant="caption">{c.plusApplied}</Txt>}
-    <View style={styles.payer}>
+    {cashPayment && <View style={styles.payer}>
       <Txt variant="label">{fill(c.parcelWhoPays, { p: money(payAmount) })}</Txt>
       <Choices label={fill(c.parcelWhoPays, { p: money(payAmount) })}
         items={[{ key: 'sender', label: c.parcelPayerSender }, { key: 'recipient', label: recipientLabel }]}
         value={cashPayer} onChange={onSelectPayer} disabled={disabled} />
-    </View>
+    </View>}
     <SafetyRow icon="cash-outline">
       {offersAllowed ? `${c.parcelPriceRule} ${fill(c.parcelPriceOffers, { lo: money(lo), hi: money(hi) })}` : c.parcelPriceRule}
     </SafetyRow>

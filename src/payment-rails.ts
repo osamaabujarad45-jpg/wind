@@ -199,6 +199,29 @@ export function resolveSessionPaymentMethods(
   });
 }
 
+export type OrderPaymentRailResult =
+  | { readonly ok: true; readonly rail: PaymentRailId }
+  | { readonly ok: false; readonly status: 400; readonly code: 'invalid_payment_method' }
+  | { readonly ok: false; readonly status: 409; readonly code: 'payment_method_unavailable' };
+
+/**
+ * Validates the payment rail an order is booked with, fail-closed against the market's currently active rails.
+ * Omitted (undefined/null) means cash, so every pre-rail client keeps booking cash orders; a market without active cash
+ * refuses the omission instead of silently booking a rail the customer never chose. Unknown or non-string values are a
+ * 400; a known rail that is planned, inactive or outside the market is a 409.
+ */
+export function validateOrderPaymentRail(
+  input: unknown,
+  market: Pick<MarketPack, 'id' | 'currency' | 'paymentMethods' | 'capabilities'>,
+  options: { digitalProviderActive?: boolean; enabledRails?: readonly PaymentRailId[] } = {},
+): OrderPaymentRailResult {
+  const unavailable = { ok: false, status: 409, code: 'payment_method_unavailable' } as const;
+  const active = resolveMarketPaymentRails(market, options).methods.filter(m => m.available && m.status === 'active');
+  if (input === undefined || input === null) return active.some(m => m.id === 'cash') ? { ok: true, rail: 'cash' } : unavailable;
+  if (!isPaymentRailId(input)) return { ok: false, status: 400, code: 'invalid_payment_method' };
+  return active.some(m => m.id === input) ? { ok: true, rail: input } : unavailable;
+}
+
 export type AmountValidationResult =
   | { readonly ok: true; readonly amountMinor: number; readonly major: number; readonly currency: CurrencyCode }
   | { readonly ok: false; readonly reason: 'invalid_amount' | 'exceeds_limit' };

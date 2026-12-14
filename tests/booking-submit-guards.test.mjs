@@ -45,7 +45,7 @@ function harness(overrides = {}) {
     ready: true, available: true, pending: null, busy: false, locating: false, quoting: false, quoteFailed: false,
     parcelNeedsPin: false, routeClosedNow: false,
     checking: false, resolving: false, scopeInvalid: false, freightPinsMissing: false, routeChosen: true, pickupChosen: true, scheduledFor: null,
-    service: 'parcel', priority: 'standard', cashPayer: 'sender', sameDayOpen: true, pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: POINT_A, dropoffPoint: POINT_B,
+    service: 'parcel', priority: 'standard', cashPayer: 'sender', sameDayOpen: true, payCash: true, selectedRail: 'cash', pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: POINT_A, dropoffPoint: POINT_B,
     pickupNote: 'Gate 3', dropoffNote: 'Door B', detail: 'Fragile box', contact: '0599123456', recipientPhone: '', recipientName: '', goodsOk: true, forOther: false, riderPhone: '', riderOk: false,
     option: 'small', pieceCount: 1, loadingHelp: false, sharedSeats: false, askCaptainOffline: false, declaredScope: undefined, price: 48, applied: null, smart: null, error: '',
     ...overrides,
@@ -117,6 +117,24 @@ await check('same-day with a scheduled slot posts standard (same day is booked n
   await h.submit();
   assert.equal(h.calls.posts.length, 1);
   assert.equal(h.calls.posts[0].body.priority, undefined, 'no same_day on a scheduled booking');
+});
+// Horizon 2 Pillar 4: cash sends the body cash bookings always had; a non-cash rail is saved and sent, without a cash payer.
+await check('a cash booking stores and posts no payment method, with its cash payer', async () => {
+  const h = harness();
+  await h.submit();
+  const stored = readBooking(h.calls.writes[0].value);
+  assert.equal(stored.payload.paymentMethod, undefined);
+  assert.equal(stored.payload.cashPayer, 'sender');
+  assert.deepEqual(h.calls.posts, [{ path: '/orders', body: orderRequest(stored) }]);
+});
+await check('a card booking stores and posts its rail and no cash payer', async () => {
+  const h = harness({ payCash: false, selectedRail: 'card' });
+  await h.submit();
+  const stored = readBooking(h.calls.writes[0].value);
+  assert.equal(stored.payload.paymentMethod, 'card');
+  assert.equal(stored.payload.cashPayer, undefined);
+  assert.equal(h.calls.posts[0].body.paymentMethod, 'card');
+  assert.equal('cashPayer' in h.calls.posts[0].body, false);
 });
 await check('same-day submit before the cutoff stores and posts the attribute', async () => {
   const h = harness({ priority: 'same_day' });

@@ -236,6 +236,7 @@ export type Order = {
   id: number; customerId: number | null; driverId: number | null; service: Service; shared: boolean;
   priority?: ParcelPriority; // parcels only; orders from before A12 read as standard
   cashPayer?: CashPayer; // parcels only: sender pays at pickup vs recipient pays at delivery (7 Dec 2026)
+  paymentMethod?: import('./payment-rails.ts').PaymentRailId; // the booked rail (Horizon 2 Pillar 4); absent from older servers means cash
   shop?: ShopView; // shop orders only, for the customer, the merchant, the assigned captain and support
   pickupCity: CityId; dropoffCity: CityId; pickupPoint: Point | null; dropoffPoint?: Point | null;
   pickupNote: string; dropoffNote: string; contact: string | null; pickupContact: string | null; detail: string;

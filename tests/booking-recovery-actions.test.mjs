@@ -82,6 +82,7 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     refresh: async report => { assert.equal(report, true); if (held) await held; if (failRefresh) throw new Error('offline'); },
     requote: () => { state.quotes++; },
     setReady: value => { state.ready = value; }, setCopyFailed: value => { state.copyFailed = value; }, setError: value => { state.error = value; }, setPriority: () => {}, setCashPayer: () => {}, setShared: () => {},
+    payCash: true, selectedRail: 'cash', setRailChoice: value => { state.railChoice = value; }, // Horizon 2 Pillar 4: Palestine books cash
     setRefreshingAvailability: value => { state.refreshingAvailability = value; }, setStorageAttempt: fn => { state.attempts = fn(state.attempts); },
   };
   for (const name of ['Pending', 'Service', 'PickupCity', 'DropoffCity', 'PickupChosen', 'DropoffChosen', 'Step', 'PickupPoint', 'DropoffPoint',
