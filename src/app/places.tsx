@@ -99,7 +99,7 @@ export default function SavedPlaces() {
         label={place.label === 'other' ? isolate(place.note) : c[`place_${place.label}`]}
         value={isolate(detailFor(place))} below multiline onPress={() => open(place)} />)}
     </ListGroup> : <Empty icon="bookmark-outline" title={c.savedPlaces} />}
-    {pinFor && editing && <PinSheet title={c.setOnMap} hint={c.pinSheetHint} start={pinFor.start} onClose={() => setPinFor(null)}
+    {pinFor && editing && <PinSheet title={c.setOnMap} start={pinFor.start} onClose={() => setPinFor(null)}
       pointIssue={point => withinCityRange(editing.city, point) ? undefined : fill(c.savedPlacePinInsideCity, { city: city(editing.city)[language] })}
       onConfirm={point => { setPinFor(null); setDraft(current => current && { ...current, point }); setPointChanged(true); }} />}
   </Screen>;
