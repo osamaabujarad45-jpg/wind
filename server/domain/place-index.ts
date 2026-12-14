@@ -217,6 +217,13 @@ const REVIEWED_PLACE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'osm:n4234615273': ['Umm Salmuna', 'Umm Salamuna'], // ام سلمونة
   'osm:n4240592837': ['Al Masara', 'Al Masarah'], // المعصرة
   'osm:n5832910787': ['Beit ar Rush at Tahta', 'Bayt ar Rush at Tahta'], // بيت الروش التحتا
+  // PCBS locality IDs corroborate the GeoNames/OCHA roster's Arabic identity and governorate (2026-12-14).
+  'osm:n3535939784': ['Aslah', 'Isla'], // عسلة, Qalqilya 201115 (not Umm Asla in Bethlehem)
+  'osm:n5616270718': ['Innab al Kabir'], // عناب الكبير, Hebron 503295 (not Innab as Saghir)
+  'osm:n5832945685': ['Dayr al Asal at Tahta'], // دير العسل التحتا, Hebron 502925 (not Al Fauqa)
+  'osm:n8356330264': ['Hatta'], // حتا, Hebron 502550
+  'osm:n8356754411': ['As Surrah'], // الصرة, Hebron 502950 (not Sarra in Nablus)
+  'osm:n8261054235': ['Zahr al Malih'], // ظهر المالح, Jenin 010115 (not Khirbat al Malih)
 };
 
 const pushUnique = (arr: string[], val: string) => { if (val && !arr.includes(val)) arr.push(val); };
