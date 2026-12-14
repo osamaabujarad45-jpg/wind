@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { AccessibilityInfo, View } from 'react-native';
 import { api, useApi } from '../api';
-import { city, isolate, isServiceStop, type Places, type Point, type SavedPlace, aloud } from '../model';
+import { city, isolate, isServiceStop, withinCityRange, type Places, type Point, type SavedPlace, aloud } from '../model';
 import PinSheet from '../pin-sheet';
 import { useSession } from '../session';
-import { Button, Choices, confirm, Empty, ErrorText, Field, haptic, Header, ListGroup, ListRow, Loading, Screen, Txt, useCopy } from '../ui';
+import { Button, Choices, confirm, Empty, ErrorText, Field, fill, haptic, Header, ListGroup, ListRow, Loading, Screen, Txt, useCopy } from '../ui';
 import { SkeletonList } from '../wind-kit';
 import { space } from '../theme';
 
@@ -99,7 +99,8 @@ export default function SavedPlaces() {
         label={place.label === 'other' ? isolate(place.note) : c[`place_${place.label}`]}
         value={isolate(detailFor(place))} below multiline onPress={() => open(place)} />)}
     </ListGroup> : <Empty icon="bookmark-outline" title={c.savedPlaces} />}
-    {pinFor && editing && <PinSheet title={c.setOnMap} hint={c.pinSheetHint} start={pinFor.start} onClose={() => setPinFor(null)}
+    {pinFor && editing && <PinSheet title={c.setOnMap} start={pinFor.start} onClose={() => setPinFor(null)}
+      pointIssue={point => withinCityRange(editing.city, point) ? undefined : fill(c.savedPlacePinInsideCity, { city: city(editing.city)[language] })}
       onConfirm={point => { setPinFor(null); setDraft(current => current && { ...current, point }); setPointChanged(true); }} />}
   </Screen>;
 }

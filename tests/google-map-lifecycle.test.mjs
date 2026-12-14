@@ -4,7 +4,9 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { themeModules } from './theme-mock.mjs';
-import { aloud } from '../src/model.ts';
+import * as model from '../src/model.ts';
+import { copy, fill } from '../src/copy.ts';
+const { aloud } = model;
 const require = createRequire(import.meta.url);
 const math = require('../src/map-math.ts');
 const storage = require('../src/web-storage.ts');
@@ -83,6 +85,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './runtime-config': { mapReadyMs: () => 20_000, effectiveRuntime: () => ({ values: { mapReadyTimeoutMs: 20_000 }, mapProviders: { initialMapProvider: 'baseline' } }), subscribeRuntime: () => () => {} },
     './map-failures': require('../src/map-failures.ts'),
   };
+  Object.assign(modules, preferences.modules);
   const context = { exports: {}, require: name => modules[name] ?? require(name), process: { env: {} }, AbortController, Error,
     document: { createElement: element }, setTimeout(fn, delay) { const id = ++serial; timers.set(id, { fn, delay }); return id; },
     clearTimeout: id => timers.delete(id), requestAnimationFrame: fn => { const id = ++serial; frames.set(id, fn); return id; },
@@ -285,6 +288,70 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
   const address = all(h.tree, 'View').find(v => v.accessible);
   assert.match(address.accessibilityLabel, /Pin at 31\.90000, 35\.20000$/, 'TalkBack hears where the pin is');
   h.unmount();
+}
+{ // Saved-place PATCH cannot change city. Use the actual screen callback on the actual pin modal.
+  for (const language of ['en', 'ar']) {
+    const calls = [], c = copy[language];
+    const ui = Object.fromEntries('Button Choices ErrorText Field Header ListGroup ListRow Loading Screen Txt'.split(' ').map(name => [name, name]));
+    const reactNative = { View: 'View', AccessibilityInfo: { announceForAccessibility() {} } };
+    const { latitude, longitude } = model.city('ramallah');
+    const original = { latitude, longitude };
+    const otherCity = model.city('hebron');
+    const { latitude: overlapLat, longitude: overlapLng } = model.city('bireh');
+    const overlap = { latitude: overlapLat, longitude: overlapLng };
+    const justInside = { latitude: latitude + 0.1797, longitude };
+    const justOutside = { latitude: latitude + 0.1800, longitude };
+    assert.ok(model.withinCityRange('ramallah', justInside), 'fixture just inside normal bound');
+    assert.ok(!model.withinCityRange('ramallah', justOutside), 'fixture just outside normal bound');
+    assert.equal(model.nearestCity(overlap), 'bireh');
+    assert.ok(model.withinCityRange('ramallah', overlap), 'Al-Bireh also satisfies the server bound for Ramallah');
+    const data = { saved: [{ id: 1, label: 'other', city: 'ramallah', note: 'Landmark', point: original, pinSaved: true }], recent: [] };
+    const screen = harness('app/places.tsx', false, { modules: {
+      'react-native': reactNative, '../model': model, '../pin-sheet': { __esModule: true, default: 'PinSheet' },
+      '../api': { api: async (...args) => { calls.push(args); return data; }, useApi: () => ({ data, setData() {}, reload() {} }) },
+      '../ui': { ...ui, useCopy: () => ({ c, language }), haptic: { success() {} }, fill },
+      '../session': { useSession: () => ({ me: { user: { role: 'customer' } } }) },
+      '../wind-kit': { SkeletonList: 'SkeletonList' }, '../theme': { space: {} },
+    } });
+    screen.render(screen.exports.default, {});
+    find(screen.tree, 'ListRow').onPress();
+    screen.render(); find(screen.tree, 'Button', c.setOnMap).onPress(); screen.render();
+    let props = find(screen.tree, 'PinSheet');
+    assert.deepEqual(plain(props.start), original);
+    const msg = fill(c.savedPlacePinInsideCity, { city: model.city('ramallah')[language] });
+    assert.ok(msg.includes(model.city('ramallah')[language]));
+    const pin = harness('pin-sheet.tsx');
+    pin.render(pin.exports.default, props);
+    find(pin.tree, 'PinMap').onReady(); pin.render();
+    const move = point => { const map = find(pin.tree, 'PinMap'); map.onGesture(); map.onChange(point); pin.render(); };
+    for (const invalid of [otherCity, justOutside]) {
+      move(invalid);
+      const confirm = find(pin.tree, 'Button', 'Confirm pin');
+      assert.equal(confirm.disabled, true);
+      assert.equal(confirm.hint, msg);
+      confirm.onPress();
+      screen.render();
+      assert.ok(find(screen.tree, 'PinSheet'), 'invalid pin cannot close the map or modify a saved place');
+      assert.equal(calls.length, 0);
+    }
+    props.onClose(); pin.unmount(); screen.render();
+    assert.equal(find(screen.tree, 'PinSheet'), undefined);
+    find(screen.tree, 'Button', c.setOnMap).onPress(); screen.render();
+    props = find(screen.tree, 'PinSheet');
+    assert.deepEqual(plain(props.start), original, 'cancel keeps the previous draft pin');
+    const refreshed = harness('pin-sheet.tsx');
+    refreshed.render(refreshed.exports.default, props);
+    find(refreshed.tree, 'PinMap').onReady(); refreshed.render();
+    for (const valid of [justInside, overlap]) {
+      const map = find(refreshed.tree, 'PinMap'); map.onGesture(); map.onChange(valid); refreshed.render();
+      assert.equal(find(refreshed.tree, 'Button', 'Confirm pin').disabled, false);
+    }
+    find(refreshed.tree, 'Button', 'Confirm pin').onPress(); screen.render();
+    assert.equal(find(screen.tree, 'PinSheet'), undefined); assert.equal(calls.length, 0, 'confirm changes only the draft');
+    find(screen.tree, 'Button', c.save).onPress(); await flush();
+    assert.deepEqual(plain(calls), [['/me/places/1', { label: 'other', note: 'Landmark', point: { latitude: overlap.latitude, longitude: overlap.longitude } }, 'PATCH']]);
+    screen.unmount(); refreshed.unmount();
+  }
 }
 { // Apple and Google pins (no camera padding) centre their own frame on the free area, so the drawn pin is the reported centre.
   for (const [file, name] of [['route-map.native.tsx', 'TestPin'], ['google-map.native.tsx', 'PinMap'], ['google-map.web.tsx', 'PinMap']]) {
