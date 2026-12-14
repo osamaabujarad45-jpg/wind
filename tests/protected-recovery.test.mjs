@@ -58,4 +58,25 @@ assert.equal(JSON.stringify(summary).includes('private'), false); assert.equal(J
 assert.deepEqual(readOfflineSummary(summary, 1001, 60000), summary);
 assert.equal(readOfflineSummary(summary, 61000, 60000), null);
 assert.equal(offlineSummary(8, 'driver', [{ ...summary.orders[0], driverId: 7 }], 1000).orders.length, 0);
+const requestedShop = { id: 34, customerId: 7, driverId: 8, service: 'shop', status: 'requested', pickupCity: 'tulkarm', dropoffCity: 'tulkarm' };
+const privateOrder = { ...requestedShop, pickupPoint: { latitude: 32, longitude: 35 }, dropoffNote: 'private doorstep',
+  contact: 'private phone', price: 999, handoverCode: 'secret code', shop: { state: 'accepted' } };
+const customerPending = offlineSummary(7, 'customer', [
+  privateOrder, { ...requestedShop, id: 35, customerId: 8 }, { ...requestedShop, id: 36, service: 'parcel' },
+  { ...requestedShop, id: 37, status: 'cancelled' },
+], 1000);
+const minimalRequested = [{ id: 34, service: 'shop', status: 'requested', pickupCity: 'tulkarm', dropoffCity: 'tulkarm', scheduledFor: null }];
+assert.deepEqual(customerPending.orders, minimalRequested, 'only this customer’s acknowledged Shop order and no new private fields');
+assert.deepEqual(readOfflineSummary({ ...customerPending, orders: [privateOrder] }, 1001, 60000)?.orders, minimalRequested, 'reader also strips injected fields');
+assert.equal(readOfflineSummary(customerPending, 61000, 60000), null);
+for (const role of ['driver', 'admin']) {
+  assert.deepEqual(offlineSummary(8, role, [privateOrder], 1000).orders, []);
+  assert.equal(readOfflineSummary({ ...customerPending, role }, 1001, 60000), null);
+}
+for (const patch of [{ service: 'parcel' }, { status: 'cancelled' }, { status: 'completed' }]) {
+  assert.equal(readOfflineSummary({ ...customerPending, orders: [{ ...minimalRequested[0], ...patch }] }, 1001, 60000), null);
+}
+assert.equal(offlineSummary(7, 'customer', Array.from({ length: 4 }, (_, i) => ({ ...requestedShop, id: 34 + i })), 1000).orders.length, 3);
+assert.equal(readOfflineSummary({ ...customerPending, orders: Array(4).fill(minimalRequested[0]) }, 1001, 60000), null);
+
 console.log('Protected recovery encryption, process replacement, session isolation, TTL, logout races, size bounds and minimal offline fields passed');
