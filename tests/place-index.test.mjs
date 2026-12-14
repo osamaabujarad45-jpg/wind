@@ -559,6 +559,35 @@ for (const lang of ['ar', 'en']) {
   assert.ok(!suggestPlaces('عناب الصغير', lang, null, 5).some(h => h.placeKey === 'osm:n5616270718'));
 }
 
+// 14 Dec locality batch 2 (Bucket A of west-bank-gap-triage-2026-12-14.md): verified canonical OSM IDs + wrong-place controls.
+for (const [key, ar, en, kind, lat, lng, detailAr, detailEn, ...queries] of [
+  ['osm:n432262247', 'خرائب أم اللحم', 'Kharayib Umm Al Lahim', 'town', 31.83822, 35.09553, 'رام الله', 'Ramallah', 'Kharā’ib Umm al Laḩm', 'Kharayib Umm al Lahm'],
+  ['osm:n4240608097', 'خربة الدير', 'Khirbat a-Dar', 'area', 31.6556, 35.02599, 'الخليل', 'Hebron', 'Khirbat ad Dayr', 'Khirbet ad Deir', 'Khirbat ad Dayr Hebron'],
+  ['osm:n333120212', 'جلجيليا', 'Gelgillia', 'town', 32.02801, 35.2293, 'سلفيت', 'Salfit', 'Jiljīlīyā', 'Jiljiliya'],
+  ['osm:n5455425186', 'خشم الدرج', 'Khashem al Daraj', 'town', 31.41824, 35.23814, 'الخليل', 'Hebron', 'Khashm ad Daraj'],
+]) {
+  assert.equal(rawByOsmId.get(key)?.[0], ar, 'unchanged OSM Arabic identity for ' + key);
+  for (const query of [ar, ...queries]) for (const lang of ['ar', 'en']) {
+    const hit = suggestPlaces(query, lang, null, 5)[0];
+    assert.deepEqual([hit?.placeKey, hit?.name, hit?.detail, hit?.kind, hit?.latitude, hit?.longitude],
+      [key, lang === 'ar' ? ar : en, lang === 'ar' ? detailAr : detailEn, kind, lat, lng],
+      query + ' resolves to canonical locality for ' + lang);
+  }
+}
+
+for (const lang of ['ar', 'en']) {
+  // Wrong-place controls for Batch 2: schools, mosques, streets, legacy POIs, and distinct namesakes stay separate.
+  assert.notEqual(suggestPlaces('Kharayib Umm al Lahm', lang, null, 5)[0]?.placeKey, 'osm:n432271221', 'school does not outrank Kharayib Umm Al Lahim town');
+  assert.notEqual(suggestPlaces('Kharayib Umm al Lahm', lang, null, 5)[0]?.placeKey, 'osm:n8239864761', 'mosque does not outrank Kharayib Umm Al Lahim town');
+  assert.ok(!suggestPlaces('Khirbat ad Dayr Bethlehem', lang, null, 5).some(h => h.placeKey === 'osm:n4240608097'), 'Bethlehem-qualified query does not match Hebron Khirbat ad Dayr');
+  assert.ok(!suggestPlaces('خربة الدير بيت لحم', lang, null, 5).some(h => h.placeKey === 'osm:n4240608097'), 'Arabic Bethlehem-qualified query does not match Hebron Khirbat ad Dayr');
+  assert.notEqual(suggestPlaces('Khirbat ad Dayr', lang, null, 5)[0]?.placeKey, 'osm:n13006170750', 'Al-Bireh legacy POI does not outrank Hebron Khirbat ad Dayr');
+  assert.equal(suggestPlaces('Jiljiliya', lang, null, 5)[0]?.kind, 'town', 'Jiljiliya resolves to the town, not the Jiljilia street or school');
+  assert.equal(suggestPlaces('عبوين', lang, null, 5)[0]?.placeKey, 'osm:n333120139', 'nearby distinct Abwein town stays separate from Jiljiliya');
+  assert.ok(!suggestPlaces('أم الدرج', lang, null, 5).some(h => h.placeKey === 'osm:n5455425186'), 'Umm ad Daraj does not map to Khashm ad Daraj');
+  assert.ok(!suggestPlaces('Umm ad Daraj', lang, null, 5).some(h => h.placeKey === 'osm:n5455425186'), 'English Umm ad Daraj does not map to Khashm ad Daraj');
+}
+
 // Unverified locality candidate Qira / قيرة (PCBS 251290) stays separate until viewport point & reuse rights are cleared.
 assert.notEqual(suggestPlaces('قيرة', 'ar', null, 5)[0]?.kind, 'town', 'قيرة is not published as an unverified town');
 assert.equal(suggestPlaces('Qira', 'en', null, 5).some(h => h.kind === 'town'), false, 'Qira is not published as an unverified town');

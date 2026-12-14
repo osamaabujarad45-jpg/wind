@@ -224,6 +224,11 @@ const REVIEWED_PLACE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'osm:n8356330264': ['Hatta'], // حتا, Hebron 502550
   'osm:n8356754411': ['As Surrah'], // الصرة, Hebron 502950 (not Sarra in Nablus)
   'osm:n8261054235': ['Zahr al Malih'], // ظهر المالح, Jenin 010115 (not Khirbat al Malih)
+  // Batch 2 (Bucket A of reports/west-bank-gap-triage-2026-12-14.md): verified canonical OSM IDs.
+  'osm:n432262247': ['Kharayib Umm al Lahm'], // خرائب أم اللحم, PCBS Jerusalem 401985 (not school n432271221 / mosque n8239864761)
+  'osm:n4240608097': ['Khirbat ad Dayr', 'Khirbet ad Deir'], // خربة الدير, PCBS Hebron 502435 (not Bethlehem 452455 or POI n13006170750)
+  'osm:n333120212': ['Jiljiliya'], // جلجيليا, PCBS Ramallah 301520 (not Jiljilia street/school or Abwein n333120139)
+  'osm:n5455425186': ['Khashm ad Daraj'], // خشم الدرج, PCBS Hebron 503126 (not Umm ad Daraj 503105)
 };
 
 const pushUnique = (arr: string[], val: string) => { if (val && !arr.includes(val)) arr.push(val); };
