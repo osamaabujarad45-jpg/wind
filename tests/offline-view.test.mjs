@@ -41,6 +41,26 @@ for (language of ['en', 'ar']) {
   session = { ...session, me: { user: { id: 7, role: 'driver', status: 'blocked' } } };
   assert.equal(hasSummary(context.exports.TestRoutes()), false, 'a blocked actor cannot see a stale summary');
 }
+const { offlineSummary } = require('../src/offline-summary.ts');
+const customer = { id: 7, role: 'customer', status: 'active' };
+const acknowledged = { id: 34, customerId: 7, service: 'shop', status: 'requested', pickupCity: 'tulkarm', dropoffCity: 'tulkarm' };
+for (language of ['en', 'ar']) {
+  const c = copy.copy[language];
+  for (const state of ['pending', 'preparing']) {
+    session = { ...session, me: null, offlineSummary: offlineSummary(customer.id, customer.role, [{ ...acknowledged, shop: { state } }], 10) };
+    assert.equal(hasSummary(context.exports.TestRoutes()), true, 'acknowledged Shop stays visible on offline launch');
+    assert.equal(navigationReady, false, 'offline context cannot resume a network journey');
+    const text = JSON.stringify(context.exports.TestOfflineOrders({ summary: session.offlineSummary }));
+    assert.ok(text.includes(model.orderCode(acknowledged.id)));
+    assert.ok(text.includes(c.offlineShopOrder) && text.includes(c.offlineSavedWarning), 'neutral last-known Shop label in both languages');
+    for (const live of [c.shop_requested, c.shop_accepted, c.shop_preparing]) assert.ok(!text.includes(live), 'no merchant-stage claim');
+    session = { ...session, me: { user: { ...customer, id: 8 } } };
+    assert.equal(hasSummary(context.exports.TestRoutes()), false, 'the same cached Shop row is hidden for another account');
+  }
+  session = { ...session, me: null, offlineSummary: offlineSummary(customer.id, customer.role, [{ ...acknowledged, status: 'cancelled' }], 20) };
+  assert.equal(hasSummary(context.exports.TestRoutes()), false, 'no terminal Shop order in offline view');
+}
+
 mustUpdate = true;
 assert.equal(hasSummary(context.exports.TestRoutes()), false, 'a required upgrade takes precedence over offline data');
 session = { ...session, offline: false };

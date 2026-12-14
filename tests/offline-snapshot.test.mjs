@@ -32,4 +32,18 @@ await cacheOrderSummaries([{ ...order, status: 'completed' }]);
 assert.deepEqual(ids(), [], 'a terminal detail removes the assignment');
 const pending = cacheOrderSummaries([order]); configureRecoveryActor(null); await pending;
 assert.deepEqual(ids(), [], 'sign-out fences queued writes');
+const shopOrder = { id: 34, customerId: 7, service: 'shop', status: 'requested', pickupCity: 'tulkarm', dropoffCity: 'tulkarm' };
+configureRecoveryActor({ id: 7, role: 'customer', status: 'active' });
+await cacheOrderSummaries([shopOrder]);
+assert.deepEqual(ids(), [34], 'the successful Shop checkout can populate the offline cache');
+assert.equal(saved.orders[0].status, 'requested');
+await cacheOrderSummaries([{ ...shopOrder, shop: { state: 'preparing' } }]);
+assert.deepEqual(ids(), [34], 'a merchant stage update neither loses nor duplicates the last-known order');
+assert.equal('shop' in saved.orders[0], false, 'no merchant substate data is added');
+await cacheOrderSummaries([{ ...shopOrder, status: 'searching' }]);
+assert.deepEqual(ids(), [34]);
+assert.equal(saved.orders[0].status, 'searching', 'authoritative dispatch updates the existing row');
+await cacheOrderSummaries([{ ...shopOrder, status: 'cancelled' }]);
+assert.deepEqual(ids(), [], 'authoritative terminal state removes the Shop row');
+
 console.log('Offline summary follows complete snapshots without losing unrelated detail updates');
