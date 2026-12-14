@@ -4,7 +4,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { activeMarket } from '../../src/market-pack.ts';
 import { canSettleWithRail, validatePaymentAmountMinor } from '../../src/payment-rails.ts';
-import { defaultSettings } from '../../src/model.ts';
+import { defaultSettings, paymentSettlementStates, type OrderPaymentSettlement, type PaymentSettlementState } from '../../src/model.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string };
@@ -57,6 +57,39 @@ export async function codGoodsMinorBatch(db: Persistence, orderIds: number[]) {
     if (minor > 0) out.set(Number(row.order_id), minor);
   }
   return out;
+}
+/** A payment_intents row as the order DTO's settlement (Horizon 2 Pillar 5); an unknown status or amount is no evidence. */
+export function settlementFromIntent(row: Row | null | undefined): OrderPaymentSettlement | null {
+  if (!row || !(paymentSettlementStates as readonly unknown[]).includes(row.status)) return null;
+  const amountMinor = Number(row.amount_minor), updatedAt = Number(row.updated_at);
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < 0) return null;
+  return { state: row.status as PaymentSettlementState, amountMinor,
+    currency: typeof row.currency === 'string' && row.currency ? row.currency : 'ILS', updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0 };
+}
+/** Read-only: the order's payment intent, only where payments exist (PostgreSQL with migration 17); otherwise null. */
+export async function orderPaymentSettlement(db: Persistence, orderId: number) {
+  if (!(await paymentsAvailable(db))) return null;
+  return settlementFromIntent(await db.one('SELECT status, amount_minor, currency, updated_at FROM payment_intents WHERE order_id=? ORDER BY updated_at DESC LIMIT 1', orderId));
+}
+export async function orderPaymentSettlementBatch(db: Persistence, orderIds: number[]) {
+  const out = new Map<number, OrderPaymentSettlement>();
+  if (!orderIds.length || !(await paymentsAvailable(db))) return out;
+  const rows = await db.all(
+    `SELECT order_id, status, amount_minor, currency, updated_at FROM payment_intents WHERE order_id IN (${orderIds.map(() => '?').join(',')}) ORDER BY updated_at`,
+    ...orderIds,
+  );
+  for (const row of rows) { const settlement = settlementFromIntent(row); if (settlement) out.set(Number(row.order_id), settlement); }
+  return out;
+}
+/**
+ * The order DTO's `paymentSettlement` field: only for the order's parties and admins, and only for a non-cash rail, so every
+ * cash order's DTO stays exactly as before. No intent (or SQLite) omits the field; the client then shows the rail unconfirmed.
+ */
+export async function paymentSettlementField(db: Persistence, order: { id: number; payment_method?: unknown }, visible: boolean,
+  batch?: Map<number, OrderPaymentSettlement>): Promise<{ paymentSettlement?: OrderPaymentSettlement }> {
+  if (!visible || order.payment_method == null || order.payment_method === 'cash') return {};
+  const settlement = batch ? batch.get(Number(order.id)) ?? null : await orderPaymentSettlement(db, Number(order.id));
+  return settlement ? { paymentSettlement: settlement } : {};
 }
 type Verifier = (event: Row, signature: string | undefined) => boolean | Promise<boolean>;
 export class Payments {
