@@ -106,7 +106,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     }, 120);
     return () => {
       live = false;
-      if (suggestSeq.current === seq) suggestSeq.current++;
+      if (suggestSeq.current === seq) suggestSeq.current = seq + 1;
       clearTimeout(timer);
       try { asking.abort(); } catch { /* ignore runtime abort errors; seq + live still drop stale answers */ }
     };
