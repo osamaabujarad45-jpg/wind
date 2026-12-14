@@ -177,7 +177,12 @@ function load(file, modules, extra = {}) {
 // 5. Booking pin: abortable, cached reverse geocoding 100 ms after the map settles.
 {
   const book = read('../src/app/book.tsx');
-  const effect = book.slice(book.indexOf("if (step !== 'pin' || !pinPoint || pinMoving) return;"), book.indexOf('function confirmPinSpot()'));
+  const start = book.indexOf('  const pinPhone =');
+  const end = book.indexOf('  function confirmPinSpot()', start);
+  assert.ok(start >= 0 && end > start, 'booking reverse lookup belongs to the pin effect');
+  const effect = book.slice(start, end);
+  assert.match(effect, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| localityPin\) return;/,
+    'unconfirmed localities skip reverse lookup; other pin flows keep it');
   assert.match(effect, /const request = new AbortController\(\);/);
   assert.match(effect, /describe\(pinPoint, request\.signal\)/);
   assert.match(effect, /\}, 100\);/, 'moveend already waits for inertia: 100 ms, not 200');

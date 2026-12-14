@@ -71,7 +71,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   distanceFrom?: Point | null;
   places: Places;
   locating: boolean; locationError?: string; notice?: string; onRetry?: () => void;
-  onPick: (field: TripField, place: TripPlace) => void; onMap: (field: TripField, at?: Point) => void; onLocate: () => void; onClose: () => void; onForget: (id: number) => void;
+  onPick: (field: TripField, place: TripPlace) => void; onMap: (field: TripField, at?: Point, locality?: EnrichedMapHit) => void; onLocate: () => void; onClose: () => void; onForget: (id: number) => void;
   onSuggest?: (field: TripField, name: string) => void; // a typed place the index does not know can be proposed for the public map
 }) {
   const { palette } = useTheme();
@@ -141,7 +141,12 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const pick = (place: TripPlace) => { suggestSeq.current++; setAnswer(null); Keyboard.dismiss(); haptic.tap(); setQuery(q => ({ ...q, [field]: '' })); onPick(field, place); };
   const pickHit = (hit: Hit) => {
     const point = { latitude: hit.latitude, longitude: hit.longitude }, near_ = servedCity(point);
-    if (near_) pick({ city: near_, point, note: hit.name });
+    if (!near_) return;
+    if (hit.kind === 'town' || hit.kind === 'area') {
+      // The index point represents a locality, not a selected pickup or delivery spot.
+      suggestSeq.current++; setAnswer(null); setWider(null); Keyboard.dismiss(); haptic.tap();
+      onMap(field, point, hit);
+    } else pick({ city: near_, point, note: hit.name });
   };
   const wideKey = JSON.stringify([term, field, language, nearText]);
   const wide = wider?.key === wideKey ? wider : null;

@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 import { cities, samePlace } from '../src/model.ts';
 import { confirmPlace, mapChoices, pinCaption, placeAt, proposePlace, searchPlaces } from '../src/place-search.ts';
 
@@ -129,11 +130,11 @@ const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bo
 {
   let label = pharmacy, movedTo = null;
   const ctx = {
-    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'dropoff',
+    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'dropoff', localityPin: false,
     pickupLocation: async () => ({ city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 }, accuracy: 12 }),
     accountId: 7, setLocating() {}, setLocationError() {}, setHere() {}, rememberHere: async () => {},
     setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving() {},
-    setPickupNote() {}, adoptFix() {}, setField() {}, setStep() {}, dropoffChosen: false, c: {}, pickupErrorKey: () => 'error',
+    setPickupNote() {}, adoptFix() {}, setField() {}, setStep() {}, dropoffChosen: false, c: {}, pickupErrorKey(error) { throw error; },
   };
   runInNewContext(locateSrc + '\nglobalThis.locate = locate;', ctx);
   await ctx.locate();
@@ -145,19 +146,21 @@ const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bo
 assert.ok(!bookLf.includes('async function movePinTo('), 'the pin has no coordinates field of its own');
 const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.indexOf('  const pinServed ='));
 {
-  let label = pharmacy, movedTo = null, step = 'search', moving = true;
+  let label = pharmacy, movedTo = null, step = 'search', moving = true, localityPreview = true;
   const ctx = {
     locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, setLocating() {},
     pickupChosen: false, pickupPoint: null, dropoffChosen: false, dropoffPoint: null, here: null, previewFrom: null,
     city: () => ({ latitude: 31.9, longitude: 35.2 }), pickupCity: 'ramallah', dropoffCity: 'ramallah',
     setPinFor() {}, setPinNote() {}, setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving(v) { moving = v; },
-    setLocationError() {}, setStep(v) { step = v; },
+    setLocationError() {}, setStep(v) { step = v; }, setLocalityPreview(v) { localityPreview = v; },
   };
-  runInNewContext(openPinSrc.replace(/\(which: TripField, shared\?: Point\)/, '(which, shared)') + '\nglobalThis.openPin = openPin;', ctx);
+  const openPin = ts.transpileModule(openPinSrc, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(openPin + '\nglobalThis.openPin = openPin;', ctx);
   ctx.openPin('dropoff', { latitude: 31.9045, longitude: 35.2041 });
   assert.deepEqual({ ...movedTo }, { latitude: 31.9045, longitude: 35.2041 }, 'a shared point opens the pin there');
   assert.equal(label, null, 'opening the pin clears the previous place label immediately');
   assert.equal(moving, false, 'a drag left unfinished on an earlier pin never disables this one');
+  assert.equal(localityPreview, false, 'opening legacy shared coordinates is not a locality preview');
   assert.equal(step, 'pin');
 }
 console.log('Place search: map hits, Arabic/English matching, empty/offline/outside feedback and pin safety passed');

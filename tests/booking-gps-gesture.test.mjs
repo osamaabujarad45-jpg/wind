@@ -62,24 +62,36 @@ assert.equal(locating, false, 'manual selection releases the loading state');
 resolveFix({ city: 'ramallah', point: { latitude: 31.9, longitude: 35.2 }, accuracy: 10 });
 await pending;
 assert.equal(cameraWrites, 0, 'a late GPS response cannot move the manual pin');
+// Only an explicit confirmation can turn a stable, served preview into a selected stop.
+for (const invalid of [{ mapReady: false }, { pinMoving: true }, { pinServed: null }, { pinPoint: null }]) {
+  const next = { ...context, ...invalid, confirmPinSpot: undefined };
+  runInNewContext(confirm + '\nconfirmPinSpot();', next);
+  assert.equal(confirmed, 0, 'invalid preview cannot commit a stop');
+}
+context.confirmPinSpot();
+assert.equal(confirmed, 1, 'one explicit confirmation commits the served point');
 console.log('Booking manual map gesture cancels pending location and fences a late fix');
 
 // Choosing manual placement is the intent change; it must not wait for the first map drag.
-const manual = source.slice(source.indexOf('  const applyPlace ='), source.indexOf('  const pinServed ='))
-  .replaceAll('which: TripField', 'which').replaceAll('place: TripPlace', 'place').replaceAll('shared?: Point', 'shared');
-for (const enter of ['openPin', 'town']) {
+const manual = ts.transpileModule(source.slice(source.indexOf('  const applyPlace ='), source.indexOf('  const pinServed =')),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+for (const enter of ['openPin', 'town', 'localityPickup', 'localityDropoff']) {
   let reply, requestSignal, loading = false, adopted = 0;
-  const steps = [];
+  const steps = [], previousPickup = { latitude: 31.9, longitude: 35.2 }, previousDropoff = { latitude: 32.22, longitude: 35.26 };
   const pin = {
     useEffectEvent: callback => callback, describeSeq: { current: 0 },
     AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'search', pinFor: 'pickup',
+    accountId: 1, localityPin: false, previewPoint: null,
+    pickupErrorKey(error) { throw error; }, // this setup must not swallow a failed success path
     pickupLocation: next => { requestSignal = next; return new Promise(resolve => { reply = resolve; }); },
-    pickupChosen: true, dropoffChosen: true, pickupPoint: null, dropoffPoint: null, here: null,
+    pickupChosen: true, dropoffChosen: true, pickupPoint: previousPickup, dropoffPoint: previousDropoff, here: null,
     pickupCity: 'ramallah', dropoffCity: 'nablus', previewFrom: { latitude: 31.9, longitude: 35.2 },
     city: () => ({ latitude: 31.9, longitude: 35.2 }), isServiceStop,
     setError(value) { assert.equal(value, 'Place unavailable'); }, c: { placeUnavailable: 'Place unavailable' },
-    setLocating: value => { loading = value; }, setLocationError() {}, setPinFor() {}, setPinNote() {}, setPinTools() {},
-    setPinCenter() {}, setPinPoint() {}, setPinLabel() {}, setPinMoving() {}, setStep: value => steps.push(value),
+    setLocating: value => { loading = value; }, setLocationError() {}, setPinFor(value) { pin.pinFor = value; }, setPinNote() {},
+    setLocalityPreview(value) { pin.localityPin = value; },
+    setPinCenter() {}, setPinPoint(value) { pin.previewPoint = value; }, setPinLabel() {}, setPinMoving() {},
+    setStep(value) { steps.push(value); pin.step = value; },
     setHere() {}, rememberHere: async () => {}, setPickupNote() {}, setField() {}, adoptFix() { adopted++; },
   };
   runInNewContext(locate + manual + '\nglobalThis.locate = locate; globalThis.openPin = openPin; globalThis.applyPlace = applyPlace;', pin);
@@ -87,7 +99,11 @@ for (const enter of ['openPin', 'town']) {
   pin.applyPlace('pickup', { city: 'gaza', point: null, note: 'Historic landmark' });
   assert.equal(requestSignal.aborted, false, 'an unavailable saved place does not replace the pickup intent');
   if (enter === 'openPin') pin.openPin('pickup');
-  else pin.applyPlace('pickup', { city: 'ramallah', point: null, note: 'Manual landmark' });
+  else if (enter === 'town') pin.applyPlace('pickup', { city: 'ramallah', point: null, note: 'Manual landmark' });
+  else {
+    const point = { latitude: 31.9, longitude: 35.2 };
+    pin.openPin(enter === 'localityPickup' ? 'pickup' : 'dropoff', point, { ...point, name: 'Locality', detail: '' });
+  }
   assert.equal(requestSignal.aborted, true, `${enter}: entering manual placement cancels GPS before a drag`);
   assert.equal(loading, false, `${enter}: manual placement releases GPS loading`);
   assert.equal(pin.pickupTouched.current, true, `${enter}: quiet startup GPS cannot replace the manual pickup`);
@@ -95,6 +111,21 @@ for (const enter of ['openPin', 'town']) {
   await locatingRequest;
   assert.equal(adopted, 0, `${enter}: the late GPS reply cannot replace the manual intent`);
   assert.deepEqual(steps, ['pin'], `${enter}: the late GPS reply cannot dismiss the pin screen`);
+  assert.equal(pin.pickupPoint, previousPickup, 'confirmed pickup is not replaced by the preview');
+  assert.equal(pin.dropoffPoint, previousDropoff, 'confirmed dropoff is not replaced by the preview');
+  assert.equal(pin.localityPin, enter.startsWith('locality'));
+  if (pin.localityPin) {
+    const originalDraft = pin.previewPoint;
+    const another = { latitude: 31.92, longitude: 35.21 };
+    const gps = pin.locate();
+    reply({ city: 'ramallah', point: another, accuracy: 8 });
+    await gps;
+    assert.notEqual(pin.previewPoint, originalDraft, 'Use my location may reposition the locality draft');
+    assert.equal(pin.previewPoint, another);
+    assert.equal(adopted, 0, 'preview GPS does not apply the fix to the confirmed route');
+    assert.equal(pin.pickupPoint, previousPickup);
+    assert.equal(pin.dropoffPoint, previousDropoff);
+  }
 }
 
 // A cached personal point is a short-lived preview, not a lasting place choice.
@@ -162,3 +193,53 @@ const ui = readFileSync(new URL('../src/ui.tsx', import.meta.url), 'utf8');
 assert.ok(ui.includes('disabled={!!disabled} accessibilityRole={accessibilityRole}') && ui.includes('aria-disabled={!!disabled}'), 'Press sends an explicit disabled state');
 // focus() during mount leaves the keyboard down on Android; autoFocus opens it, so "Where to?" is ready to type.
 assert.ok(search.includes('autoFocus={which === field}'), 'the active search field opens the keyboard on arrival');
+
+// Indexed localities wait for the existing map confirmation. Address-like and old untyped hits are unchanged.
+{
+  const start = search.indexOf('  const pickHit =');
+  const end = search.indexOf('  const wideKey =', start);
+  assert.ok(start >= 0 && end > start);
+  const chosen = [], previews = [];
+  const pickHit = ts.transpileModule(search.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const context = { ...leaving, setWider() {}, servedCity: () => 'ramallah',
+    onMap(field, at, locality) { order.push('preview'); previews.push([field, at.latitude, locality]); },
+    pick(place) { chosen.push(place); },
+  };
+  runInNewContext(pickHit + '\nglobalThis.pickHit = pickHit;', context);
+  const at = { latitude: 31.9, longitude: 35.2, detail: 'Ramallah', name: 'Locality or point' };
+  for (const kind of ['town', 'area']) {
+    const hit = { ...at, kind };
+    context.pickHit(hit);
+    assert.deepEqual(order.splice(0), ['dismiss', 'preview'], 'map preview is not opened under the keyboard');
+    assert.deepEqual(previews.pop(), ['pickup', at.latitude, hit], 'the search hit centers the draft, not the service town');
+  }
+  assert.equal(chosen.length, 0, 'a locality tap must not choose either stop');
+  for (const kind of ['street', 'junction', 'poi', 'health', undefined]) context.pickHit({ ...at, kind });
+  assert.equal(chosen.length, 5);
+  assert.ok(chosen.every(place => place.point.latitude === at.latitude), 'precise and legacy untyped map hits retain the current pick path');
+}
+// Preview state must not be a route, quote or reverse lookup input, including after leaving the preview.
+{
+  assert.match(source, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| localityPin\) return;/);
+  assert.match(source, /road=\{localityPin \? undefined : preview\?\.line\}/);
+  assert.match(source, /const pinParcelPrice = step === 'pin' && service === 'parcel' && !localityPin \? quote/);
+  assert.match(source, /service === 'parcel' && !localityPin && mapReady[^\n]*<ParcelPinOverlay/);
+  const price = source.slice(source.indexOf('  const priceKey ='), source.indexOf('  const quoting ='));
+  const road = source.slice(source.indexOf('  const previewFrom ='), source.indexOf('  const preview ='));
+  for (const snippet of [price, road]) {
+    assert.ok(snippet.includes('pickupPoint') && snippet.includes('dropoffPoint'));
+    assert.doesNotMatch(snippet, /pinPoint|pinCenter|localityPin|pinLabel/);
+  }
+  const leaveStart = source.indexOf('    const leave =');
+  const leaveEnd = source.indexOf('    if (!focused) return;', leaveStart);
+  assert.ok(leaveStart >= 0 && leaveEnd > leaveStart);
+  const exits = [];
+  const controller = new AbortController();
+  const scope = {
+    step: 'pin', routeChosen: true, locationRequest: { current: controller },
+    setLocating() {}, setStep(next) { exits.push(next); },
+  };
+  assert.equal(runInNewContext(source.slice(leaveStart, leaveEnd) + '\nleave()', scope), true);
+  assert.equal(controller.signal.aborted, true);
+  assert.deepEqual(exits, ['trip'], 'back to the prior route without applying the preview');
+}
