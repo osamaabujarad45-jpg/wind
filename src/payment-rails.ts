@@ -1,0 +1,217 @@
+// Horizon 2 — Pillar 1: Global Multi-Rail Payment Engine (Palestine cash-first -> MENA -> Worldwide).
+// Shared leaf module importing only `./market-pack.ts` (zero circular dependencies, packaged into api-runtime).
+import {
+  fromMinorUnits,
+  type CurrencyCode,
+  type CurrencyExponent,
+  type MarketId,
+  type MarketPack,
+  type PaymentMethod,
+} from './market-pack.ts';
+
+export type PaymentRailId = PaymentMethod;
+export type SettlementAuthority = 'door_cash' | 'digital_provider';
+export type PaymentRailStatus = 'active' | 'planned';
+
+export type PaymentRailDescriptor = {
+  readonly id: PaymentRailId;
+  readonly settlementAuthority: SettlementAuthority;
+  readonly requiresOnlineProvider: boolean;
+  readonly supportsPreAuth: boolean;
+  readonly supportsPartialRefund: boolean;
+  readonly markets: readonly MarketId[];
+  readonly label: { readonly ar: string; readonly en: string };
+};
+
+export type ResolvedPaymentRail = {
+  readonly id: PaymentRailId;
+  readonly settlementAuthority: SettlementAuthority;
+  readonly requiresOnlineProvider: boolean;
+  readonly supportsPreAuth: boolean;
+  readonly supportsPartialRefund: boolean;
+  readonly status: PaymentRailStatus;
+  readonly available: boolean;
+  readonly label: { readonly ar: string; readonly en: string };
+};
+
+export type MarketPaymentMethods = {
+  readonly marketId: MarketId;
+  readonly currency: {
+    readonly code: CurrencyCode;
+    readonly minorUnit: number;
+    readonly exponent: CurrencyExponent;
+    readonly symbol: { readonly ar: string; readonly en: string };
+  };
+  readonly cashFirst: boolean;
+  readonly defaultMethod: PaymentRailId;
+  readonly methods: readonly ResolvedPaymentRail[];
+};
+
+export const paymentRails: readonly PaymentRailDescriptor[] = [
+  {
+    id: 'cash',
+    settlementAuthority: 'door_cash',
+    requiresOnlineProvider: false,
+    supportsPreAuth: false,
+    supportsPartialRefund: false,
+    markets: ['ps', 'jo', 'ae', 'sa'],
+    label: { ar: 'نقداً', en: 'Cash' },
+  },
+  {
+    id: 'card',
+    settlementAuthority: 'digital_provider',
+    requiresOnlineProvider: true,
+    supportsPreAuth: true,
+    supportsPartialRefund: true,
+    markets: ['ps', 'jo', 'ae', 'sa'],
+    label: { ar: 'بطاقة بنكية', en: 'Card' },
+  },
+  {
+    id: 'apple_pay',
+    settlementAuthority: 'digital_provider',
+    requiresOnlineProvider: true,
+    supportsPreAuth: true,
+    supportsPartialRefund: true,
+    markets: ['jo', 'ae', 'sa'],
+    label: { ar: 'Apple Pay', en: 'Apple Pay' },
+  },
+  {
+    id: 'google_pay',
+    settlementAuthority: 'digital_provider',
+    requiresOnlineProvider: true,
+    supportsPreAuth: true,
+    supportsPartialRefund: true,
+    markets: ['jo', 'ae', 'sa'],
+    label: { ar: 'Google Pay', en: 'Google Pay' },
+  },
+  {
+    id: 'mada',
+    settlementAuthority: 'digital_provider',
+    requiresOnlineProvider: true,
+    supportsPreAuth: true,
+    supportsPartialRefund: true,
+    markets: ['sa'],
+    label: { ar: 'مدى', en: 'mada' },
+  },
+];
+
+const railIndex = new Map<string, PaymentRailDescriptor>(paymentRails.map(r => [r.id, r]));
+
+export function isPaymentRailId(value: unknown): value is PaymentRailId {
+  return typeof value === 'string' && railIndex.has(value);
+}
+
+export function paymentRailById(id: string): PaymentRailDescriptor | undefined {
+  return railIndex.get(id.trim().toLowerCase());
+}
+
+/**
+ * Resolves the customer-visible payment methods for a market.
+ * Fail-closed by design: digital rails stay `planned` (`available: false`) unless an explicit
+ * online payment provider is active AND the rail is permitted for the market.
+ */
+export function resolveMarketPaymentRails(
+  market: Pick<MarketPack, 'id' | 'currency' | 'paymentMethods' | 'capabilities'>,
+  options: { digitalProviderActive?: boolean; enabledRails?: readonly PaymentRailId[] } = {},
+): MarketPaymentMethods {
+  const providerOn = options.digitalProviderActive === true;
+  const enabledSet = options.enabledRails ? new Set<PaymentRailId>(options.enabledRails) : null;
+
+  const methods: ResolvedPaymentRail[] = [];
+  for (const id of market.paymentMethods) {
+    const desc = railIndex.get(id);
+    if (!desc || !desc.markets.includes(market.id)) continue;
+    const enabledByRail = !enabledSet || enabledSet.has(id);
+    const available = desc.requiresOnlineProvider ? providerOn && enabledByRail : enabledByRail;
+    methods.push({
+      id: desc.id,
+      settlementAuthority: desc.settlementAuthority,
+      requiresOnlineProvider: desc.requiresOnlineProvider,
+      supportsPreAuth: desc.supportsPreAuth,
+      supportsPartialRefund: desc.supportsPartialRefund,
+      status: available ? 'active' : 'planned',
+      available,
+      label: desc.label,
+    });
+  }
+
+  const preferredCash = market.capabilities.cashFirst
+    ? methods.find(m => m.id === 'cash' && m.available)?.id
+    : undefined;
+  const firstAvailable = methods.find(m => m.available)?.id;
+  const defaultMethod: PaymentRailId = preferredCash ?? firstAvailable ?? 'cash';
+
+  return {
+    marketId: market.id,
+    currency: {
+      code: market.currency.code,
+      minorUnit: market.currency.minorUnit,
+      exponent: market.currency.exponent,
+      symbol: market.currency.symbol,
+    },
+    cashFirst: market.capabilities.cashFirst,
+    defaultMethod,
+    methods,
+  };
+}
+
+export type AmountValidationResult =
+  | { readonly ok: true; readonly amountMinor: number; readonly major: number; readonly currency: CurrencyCode }
+  | { readonly ok: false; readonly reason: 'invalid_amount' | 'exceeds_limit' };
+
+/** Validates an integer minor-unit payment amount against a market's currency scale and optional ceiling. */
+export function validatePaymentAmountMinor(
+  amountMinor: unknown,
+  market: Pick<MarketPack, 'currency'>,
+  maxMinor?: number,
+): AmountValidationResult {
+  if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+    return { ok: false, reason: 'invalid_amount' };
+  }
+  if (maxMinor !== undefined) {
+    if (!Number.isSafeInteger(maxMinor) || maxMinor <= 0) return { ok: false, reason: 'invalid_amount' };
+    if (amountMinor > maxMinor) return { ok: false, reason: 'exceeds_limit' };
+  }
+  return {
+    ok: true,
+    amountMinor,
+    major: fromMinorUnits(amountMinor, market),
+    currency: market.currency.code,
+  };
+}
+
+export type SettlementSnapshot = {
+  readonly cashCollectedMinor: number;
+  readonly digitalCapturedMinor: number;
+  readonly digitalRefundedMinor: number;
+};
+
+export type SettlementDecision =
+  | { readonly allowed: true; readonly authority: SettlementAuthority }
+  | { readonly allowed: false; readonly reason: 'unknown_rail' | 'invalid_state' | 'settlement_conflict' };
+
+/**
+ * Shared T31 single-settlement-authority rule:
+ * An order cannot simultaneously carry collected door cash and an unrefunded digital capture.
+ * A full digital refund (`digitalRefundedMinor === digitalCapturedMinor`) releases the order back to cash.
+ */
+export function canSettleWithRail(rail: PaymentRailId, state: SettlementSnapshot): SettlementDecision {
+  const desc = railIndex.get(rail);
+  if (!desc) return { allowed: false, reason: 'unknown_rail' };
+  const { cashCollectedMinor, digitalCapturedMinor, digitalRefundedMinor } = state;
+  if (
+    !Number.isSafeInteger(cashCollectedMinor) || cashCollectedMinor < 0
+    || !Number.isSafeInteger(digitalCapturedMinor) || digitalCapturedMinor < 0
+    || !Number.isSafeInteger(digitalRefundedMinor) || digitalRefundedMinor < 0
+    || digitalRefundedMinor > digitalCapturedMinor
+  ) {
+    return { allowed: false, reason: 'invalid_state' };
+  }
+  const standingDigitalMinor = digitalCapturedMinor - digitalRefundedMinor;
+  if (desc.settlementAuthority === 'door_cash') {
+    if (standingDigitalMinor > 0) return { allowed: false, reason: 'settlement_conflict' };
+    return { allowed: true, authority: 'door_cash' };
+  }
+  if (cashCollectedMinor > 0) return { allowed: false, reason: 'settlement_conflict' };
+  return { allowed: true, authority: 'digital_provider' };
+}
