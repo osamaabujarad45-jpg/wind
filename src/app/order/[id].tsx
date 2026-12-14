@@ -114,7 +114,10 @@ function OrderDetail({ me }: { me: Me | null }) {
   const acting = useRef(false); // two taps before a re-render both saw busy === null; accept, cancel and arrive carry no request id
   const focusRevision = useRef(0);
   useFocusEffect(useCallback(() => { focusRevision.current++; return () => { focusRevision.current++; }; }, []));
-  const [actionError, setActionError] = useState('');
+  // Only a customer Cancel with an uncertain reply is resolved by a later order snapshot.
+  const [actionFailure, setActionError] = useState<string | {
+    cancelId: number; customerId: number; service: Order['service']; updatedAt: number; session: number; error: ApiError;
+  }>('');
   const proofContext = `${id}:${me?.user.id}:${polled?.driverId}:${polled?.assignedAt}:${polled?.recovery?.assignmentEpoch}:${polled?.journey?.boarding?.pinRevision}:${polled?.ride?.boardingLocked}:${polled?.status}:${polled?.safetyHold}:${polled?.proofVersion}`;
   const [proofInput, setProofInput] = useState({ context: proofContext, value: '' });
   if (proofInput.context !== proofContext) setProofInput({ context: proofContext, value: '' });
@@ -223,6 +226,15 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Header chip and map label: the same words as EtaLine (arrival first, then the shared short wording).
   const etaChip = ([lo, hi]: [number, number]) => arrivingNow(lo, alerts.length > 0) ? (toPickup ? c.arrivingPickup : c.arrivingDropoff) : etaShort(c, [lo, hi], alerts.length > 0);
   const cancelled = order.status === 'cancelled';
+  // Reconcile from the snapshot accepted by useApi, not reload()'s return value or the pre-request closure.
+  // This also covers a live refresh that confirmed cancellation before the POST failed locally.
+  let actionError = '';
+  if (typeof actionFailure === 'string') actionError = actionFailure;
+  else if (customerView && actionFailure.session === apiSessionRevision() && actionFailure.customerId === accountId
+    && actionFailure.cancelId === order.id && order.id === Number(id) && actionFailure.service === order.service) {
+    if (cancelled && order.updatedAt >= actionFailure.updatedAt) setActionError('');
+    else actionError = err(actionFailure.error);
+  }
   const returned = order.status === 'returned';
   const from = city(order.pickupCity), to = city(order.dropoffCity);
   const pickup = order.pickupPoint ?? from, dropoff = order.dropoffPoint ?? to;
@@ -374,6 +386,14 @@ function OrderDetail({ me }: { me: Me | null }) {
       after?.();
     } catch (e) {
       if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
+      if (key === 'cancel' && customerView && accountId !== null && order.id === Number(id)
+        && ['ride', 'parcel', 'freight'].includes(order.service) && e instanceof ApiError
+        && ((!e.status && e.message === 'network') || e.status === 408 || (e.status ?? 0) >= 500)) {
+        const pending = { cancelId: order.id, customerId: accountId, service: order.service, updatedAt: order.updatedAt, session, error: e };
+        setActionError(previous => previous || pending);
+        void reload(); // One read-only refresh. Never replay Cancel or overwrite newer feedback on completion.
+        return;
+      }
       if (key === 'accept' && e instanceof ApiError && (e.offerFailure?.recovery === 'reconcile' || !e.status)) {
         await Promise.all([reload(), work.reload()]);
         if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
