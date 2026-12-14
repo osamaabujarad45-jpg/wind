@@ -192,6 +192,9 @@ const REVIEWED_PLACE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'osm:n2269185342': ['Bidya', 'Biddya'], // بديا / Bidya (town, Salfit)
   'osm:n257449054': ['مردا'],             // مردة / Marda (town, Salfit)
   'osm:n332789626': ['بروقين'],           // إبروقين / Bruqin (town, Salfit)
+  // Tulkarm Municipality identifies دوار السلام as دوار إياد جلاد: https://mtulkarm.com/content/news/490.html
+  // English search spellings, not a claim about signage. foldPlace also accepts اياد.
+  'osm:w248303797': ['دوار إياد جلاد', 'Iyad Jallad Roundabout', 'Peace Roundabout'],
   // Local spellings, matched by Arabic identity and district. See reports/map-search-2026-12-12.md.
   'osm:n332786533': ['Zabda', 'Zabdah'], // زبدة
   'osm:w265587474': ['Tiinnik', 'تيعنك'], // تعنك
