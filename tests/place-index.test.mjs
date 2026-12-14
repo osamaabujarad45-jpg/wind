@@ -559,6 +559,95 @@ for (const lang of ['ar', 'en']) {
   assert.ok(!suggestPlaces('عناب الصغير', lang, null, 5).some(h => h.placeKey === 'osm:n5616270718'));
 }
 
+// Batch 2 is a capability of GET /suggest only. The server may see an old page and a
+// preview-capable page with the same client build, or no build header at all.
+function localitySuggest(withdrawals = [], approved) {
+  const routes = new Map();
+  registerPlaceIndexRoutes((method, path, handler) => routes.set(method + ' ' + path, handler), {
+    fail: (status, code) => { throw Object.assign(new Error(code), { status }); },
+    limit: async () => {}, limitKey: id => String(id), withdrawals: async () => withdrawals,
+    ...(approved ? { all: async () => approved } : {}),
+  });
+  return async (q, lang, flags = ['1'], headers = {}, near = null) => {
+    const query = new URLSearchParams({ q, lang });
+    if (near) query.set('near', near.latitude + ',' + near.longitude);
+    for (const value of flags) query.append('localityPreview', value);
+    const result = await routes.get('GET /api/places/suggest')({ user: { id: 7 }, query, req: { headers } });
+    return result.hits;
+  };
+}
+const localityHits = localitySuggest();
+const sameBuild = { 'x-wind-client': '10117' };
+const batch2 = [
+  ['osm:n432262247', 'خرائب أم اللحم', 'Kharayib Umm Al Lahim', 'town', 31.83822, 35.09553, 'ramallah',
+    'محافظة القدس', 'Jerusalem Governorate', ['Kharayib Umm al Lahm'], ['Kharā’ib Umm al Laḩm', 'Kharayib Umm al Lahm Jerusalem', 'خرائب أم اللحم القدس']],
+  ['osm:n333120212', 'جلجيليا', 'Gelgillia', 'town', 32.02801, 35.2293, 'salfit',
+    'محافظة رام الله والبيرة', 'Ramallah and Al-Bireh Governorate', ['Jiljiliya'], ['Jiljīlīyā', 'Jiljiliya Ramallah', 'جلجيليا رام الله', 'جلجيليا البيرة']],
+  ['osm:n4240608097', 'خربة الدير', 'Khirbat a-Dar', 'area', 31.6556, 35.02599, 'hebron',
+    'محافظة الخليل', 'Hebron Governorate', ['Khirbat ad Dayr', 'Khirbet ad Deir'], ['Khirbat ad Dayr Hebron', 'خربة الدير الخليل']],
+  ['osm:n5455425186', 'خشم الدرج', 'Khashem al Daraj', 'town', 31.41824, 35.23814, 'hebron',
+    'محافظة الخليل', 'Hebron Governorate', ['Khashm ad Daraj'], ['Khashm ad Daraj Hebron', 'خشم الدرج الخليل']],
+];
+for (const [key, ar, en, kind, lat, lng, service, detailAr, detailEn, aliases, qualified] of batch2) {
+  assert.deepEqual(rawByOsmId.get(key)?.slice(0, 5), [ar, en, lat, lng, kind], key + ' reviewed archive identity');
+  const withdrawn = localitySuggest([{ targetKey: key, scope: 'record' }]);
+  for (const lang of ['ar', 'en']) {
+    const legacy = suggestPlaces(ar, lang, null, 64)[0];
+    assert.deepEqual([legacy?.placeKey, legacy?.name, legacy?.detail], [key, lang === 'ar' ? ar : en, city(service)[lang]]);
+    for (const alias of aliases) {
+      assert.ok(!suggestPlaces(alias, lang, null, 64).some(h => h.placeKey === key), alias + ' never enters the legacy index');
+    }
+    for (const q of [ar, en, ...aliases, ...qualified, ar + ' ' + detailAr, aliases[0] + ' ' + detailEn]) {
+      const hits = await localityHits(q, lang);
+      assert.deepEqual(hits[0], { ...legacy, detail: lang === 'ar' ? detailAr : detailEn }, q + ' keeps the original pin and metadata in ' + lang);
+      assert.equal(servedCity(hits[0]), service, q + ' does not move the service boundary');
+      assert.equal(hits.filter(h => h.placeKey === key).length, 1, q + ' has only one canonical result');
+      assert.ok(hits.length <= 8);
+    }
+    assert.ok(!(await withdrawn(aliases[0], lang)).some(h => h.placeKey === key), key + ' stays withdrawn');
+    assert.ok(!(await withdrawn(ar, lang)).some(h => h.placeKey === key), key + ' cannot return through the legacy row');
+    // Check complete ordered responses after preview calls, not just the first alias hit.
+    for (const q of [ar, ...aliases, ...qualified, ar + ' ' + city(service).ar, en + ' ' + city(service).en]) {
+      const expected = suggestPlaces(q, lang, null, 64).slice(0, 8);
+      for (const flags of [[], ['0'], [''], ['true'], ['01'], ['1', '0'], ['1', '1']]) {
+        assert.deepEqual(await localityHits(q, lang, flags, sameBuild), expected, q + ' legacy order: ' + flags.join(','));
+      }
+      assert.deepEqual(await localityHits(q, lang, []), expected, q + ' without a header or flag');
+    }
+  }
+}
+
+for (const lang of ['ar', 'en']) {
+  for (const [key, ...wrong] of [
+    ['osm:n432262247', 'Kharayib Umm Al Lahim Ramallah', 'خرائب أم اللحم رام الله'],
+    ['osm:n333120212', 'Gelgillia Salfit', 'جلجيليا سلفيت'],
+    ['osm:n4240608097', 'Khirbat ad Dayr Bethlehem', 'خربة الدير بيت لحم'],
+    ['osm:n5455425186', 'Umm ad Daraj', 'أم الدرج'],
+  ]) for (const q of wrong) {
+    assert.ok(!(await localityHits(q, lang)).some(h => h.placeKey === key), q + ' is not a qualifier or alias for ' + key);
+  }
+  for (const [q, key] of [
+    ['عبوين', 'osm:n333120139'], ['مدرسة خرائب أم اللحم الاساسية المختلطة', 'osm:n432271221'],
+    ['مسجد خرائب أم اللحم', 'osm:n8239864761'], ['Khirbat Deir Shabāb el Qibliya', 'osm:n13006170750'],
+  ]) assert.equal((await localityHits(q, lang))[0]?.placeKey, key, q + ' is still independently searchable');
+  for (const q of ['Kh', 'Jil', 'الدير', 'Ramallah', 'القدس']) {
+    const legacy = suggestPlaces(q, lang, ramallah, 64).slice(0, 8);
+    assert.deepEqual(await localityHits(q, lang, [], sameBuild, ramallah), legacy, q + ' legacy prefix ranking near Ramallah');
+    assert.ok((await localityHits(q, lang, ['1'], sameBuild, ramallah)).length <= 8);
+  }
+}
+const localityOverlay = localitySuggest([], [
+  { ...approvedNearby, name_ar: 'جلجيليا', name_en: 'Gelgillia', city: 'salfit', lat: 32.02801, lng: 35.2293 },
+  { ...approvedNearby, id: 101, name_en: 'Khirbat Sample Bakery' },
+]);
+const mergedTown = await localityOverlay('Gelgillia', 'en', ['1'], sameBuild);
+assert.equal(mergedTown[0]?.placeKey, 'osm:n333120212');
+assert.equal(mergedTown[0]?.detail, 'Ramallah and Al-Bireh Governorate');
+assert.equal(mergedTown.filter(h => h.name === 'Gelgillia').length, 1, 'the approved duplicate keeps no extra slot');
+const fullPreview = await localityOverlay('Kh', 'en');
+assert.equal(fullPreview.length, 8);
+assert.ok(fullPreview.some(h => h.source === 'wind_verified' && h.name === 'Khirbat Sample Bakery'), 'approved overlay keeps its slot at the cap');
+
 // Unverified locality candidate Qira / قيرة (PCBS 251290) stays separate until viewport point & reuse rights are cleared.
 assert.notEqual(suggestPlaces('قيرة', 'ar', null, 5)[0]?.kind, 'town', 'قيرة is not published as an unverified town');
 assert.equal(suggestPlaces('Qira', 'en', null, 5).some(h => h.kind === 'town'), false, 'Qira is not published as an unverified town');
