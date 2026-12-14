@@ -95,18 +95,23 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<Language>(getLocales()[0]?.languageCode === 'en' ? 'en' : 'ar');
   useEffect(() => {
     let mounted = true;
-    void Promise.allSettled([api<unknown>('/markets'), api<unknown>('/payments/methods')]).then(([marketsRes, methodsRes]) => {
+    // Currency discovery must not wait for an optional payment-methods request.
+    const marketRequest = api<unknown>('/markets').then(resolveSessionMarket, () => activeMarket());
+    const methodsRequest = api<unknown>('/payments/methods').catch(() => null);
+    void marketRequest.then(nextMarket => {
       if (!mounted) return;
-      const nextMarket = marketsRes.status === 'fulfilled' ? resolveSessionMarket(marketsRes.value) : activeMarket();
       setMarket(prev => prev.id === nextMarket.id ? prev : nextMarket);
-      const nextMethods = methodsRes.status === 'fulfilled'
-        ? resolveSessionPaymentMethods(methodsRes.value, nextMarket)
-        : resolveMarketPaymentRails(nextMarket);
-      const serialized = JSON.stringify(nextMethods);
-      if (lastPaymentMethodsJson.current !== serialized) {
-        lastPaymentMethodsJson.current = serialized;
-        setPaymentMethods(nextMethods);
-      }
+      const publish = (next: MarketPaymentMethods) => {
+        const serialized = JSON.stringify(next);
+        if (lastPaymentMethodsJson.current !== serialized) {
+          lastPaymentMethodsJson.current = serialized;
+          setPaymentMethods(next);
+        }
+      };
+      publish(resolveMarketPaymentRails(nextMarket));
+      void methodsRequest.then(payload => {
+        if (mounted) publish(resolveSessionPaymentMethods(payload, nextMarket));
+      });
     });
     return () => { mounted = false; };
   }, []);

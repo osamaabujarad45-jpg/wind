@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { face, layers, motion as themeMotion, radius, sizes, space } from '../src/theme.ts';
+import { dayKey, HEBRON, scheduleSlots } from '../src/booking.ts';
+import { copy } from '../src/copy.ts';
 import { aloud } from '../src/model.ts';
 
 // Booking's shared controls: a real 48dp tap target on every control, a nameable choice group,
@@ -91,6 +93,30 @@ assert.match(choices, /accessibilityLabel=\{aloud\(label\)\}/, 'the name reaches
 for (const label of ['size', 'loadingHelp', 'whenTitle']) assert.match(book, new RegExp(`<Choices label=\\{c\\.${label}\\}`), `Booking names the ${label} group`);
 assert.match(chips, /label\?: string/, 'chip groups accept a translated name');
 assert.match(chips, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(label\)\}/);
+// The "Tomorrow" chip must select the next Hebron date, even on a 23- or 25-hour day.
+{
+  const jsx = (type, props) => ({ type, props });
+  const source = between(parts, 'const dateTimeFormatters =', 'export function ServiceIcon');
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  for (const language of ['ar', 'en']) for (const [now, tomorrow] of [
+    [Date.UTC(2026, 2, 27, 21, 58), '2026-03-28'], // 23:58 before spring forward
+    [Date.UTC(2026, 9, 23, 21, 15), '2026-10-25'], // 00:15 on the long autumn day
+    [Date.UTC(2026, 11, 31, 21, 58), '2027-01-01'],
+  ]) {
+    const c = copy[language];
+    const ctx = { exports: {}, dayKey, HEBRON, Date: class extends Date { static now() { return now; } },
+      useCopy: () => ({ c, language }), FilterChips: 'FilterChips', require: () => ({ jsx, jsxs: jsx }) };
+    runInNewContext(code, ctx);
+    const slots = scheduleSlots(now);
+    let selected;
+    const [days] = ctx.exports.SlotPicker({ slots, value: slots[0], onChange: s => { selected = s; } }).props.children;
+    const choices = days.props.items.filter(item => item.label === c.tomorrow);
+    assert.equal(choices.length, 1, language + ': one Tomorrow chip');
+    days.props.onChange(choices[0].key);
+    assert.equal(dayKey(selected), tomorrow, language + ': Tomorrow selects the next Hebron calendar date');
+  }
+}
+
 const picker = between(parts, 'export function SlotPicker', 'export function ServiceIcon');
 for (const label of ['scheduleDay', 'scheduleTime']) assert.match(picker, new RegExp(`<FilterChips label=\\{c\\.${label}\\}`));
 assert.match(choices, /accessibilityState=\{\{ checked: on, disabled: off \}\}/, 'a choice reports its selected and disabled state, per option too');

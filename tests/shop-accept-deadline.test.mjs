@@ -76,6 +76,7 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
   }
   return {
     notices, routes,
+    qtyLabel: (...args) => load('src/shop-ui.tsx').qtyLabel(...args),
     render(route = 'index') {
       const component = load(`src/app/merchant/${route}.tsx`).default;
       cursor = 0;
@@ -98,6 +99,17 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
     },
   };
 }
+
+// The same label goes on merchant lines, the customer's receipt and the shared receipt.
+test('weighed shop quantities show every billed gram in both languages', () => {
+  const { qtyLabel } = harness([]);
+  for (const words of [copy.en, copy.ar]) {
+    for (const [grams, kg] of [[1, '0.001'], [250, '0.25'], [1500, '1.5'], [1504, '1.504'], [1625, '1.625'], [50000, '50']]) {
+      assert.equal(qtyLabel(grams, true, words), words.shopKg.replace('{n}', kg));
+    }
+    assert.equal(qtyLabel(2000, false, words), words.shopTimes.replace('{n}', '2'));
+  }
+});
 
 /** Accept sits after what it confirms (the basket and preparation time), so it is looked for anywhere on the screen. */
 function accept(node) {

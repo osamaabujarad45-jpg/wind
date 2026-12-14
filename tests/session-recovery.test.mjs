@@ -15,7 +15,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const noop = async () => {};
 class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
 
-function session({ failKey, failure, token = 'saved-token', summary = null, platform = 'android', accounts = {} }) {
+function session({ marketId = 'ps', marketsPromise, methodsPromise, failKey, failure, token = 'saved-token', summary = null, platform = 'android', accounts = {} }) {
   const slots = [], timers = new Map(), values = new Map(), listeners = new Map(), calls = [];
   if (token) values.set('token', token);
   let cursor = 0, effects = [], revision = 0, modeRevision, credential = null, actor = null, failedRead = failKey, failedWrite = null, pauseRemoval = null, pauseRecord = null, pausePresence = null, pauseTokenRemoval = null, pauseBeforeDelete = null, pauseMe = null, meFailure = null, unauthorized = null, lockTail = Promise.resolve();
@@ -72,8 +72,8 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
       if (profileRead && accounts[credential]) return accounts[credential];
       if (path === '/session/mode' && switchResponse) return switchResponse();
       if (path === '/runtime/configuration') return {};
-      if (path === '/markets') return { activeMarket: { id: 'ps' } };
-      if (path === '/payments/methods') return { marketId: 'ps', methods: [{ id: 'cash', status: 'active', available: true }] };
+      if (path === '/markets') return marketsPromise ?? { activeMarket: { id: marketId } };
+      if (path === '/payments/methods') return methodsPromise ?? { marketId: 'ps', methods: [{ id: 'cash', status: 'active', available: true }] };
       throw failure; }, errorCode: e => e instanceof ApiError ? e.message : 'server_error',
       configureApi(next, onUnauthorized) { if (credential !== next) { modeRevision = undefined; revision++; } credential = next; unauthorized = onUnauthorized; }, invalidateApiSessionActions() { revision++; }, storage },
     './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision,
@@ -181,6 +181,63 @@ const account = id => ({ user: { id, role: 'customer', status: 'active' }, plan:
 const settle = async () => { for (let i = 0; i < 10; i++) await flush(); };
 const gate = () => { let resolve, started; const promise = new Promise(r => { resolve = r; });
   const entered = new Promise(r => { started = r; }); return { promise, resolve, started, entered }; };
+
+// A ready session uses the resolved currency even when optional payment discovery is slow.
+for (const id of ['ps', 'jo', 'ae', 'sa']) {
+  const methods = gate();
+  const market = marketPack.activeMarket(id);
+  const h = session({ accounts: { 'saved-token': account(1) }, marketId: id, methodsPromise: methods.promise });
+  h.render(); await settle();
+  const before = h.render();
+  assert.equal(before.ready, true);
+  assert.equal(before.me.user.id, 1);
+  assert.equal(before.market.id, id, 'a slow methods request must not delay currency discovery');
+  assert.deepEqual(before.paymentMethods, paymentRails.resolveMarketPaymentRails(market));
+  const disabled = paymentRails.resolveMarketPaymentRails(market, { enabledRails: [] });
+  methods.resolve(disabled); await settle();
+  const after = h.render();
+  assert.equal(after.market.id, id);
+  assert.deepEqual(after.paymentMethods, disabled, 'a late response can still disable all rails');
+  h.close();
+}
+
+// Rejected /payments/methods keeps resolved market defaults; rejected /markets never mixes cross-market methods; unmount ignores late replies.
+{
+  const jo = marketPack.activeMarket('jo');
+  const h = session({ accounts: { 'saved-token': account(1) }, marketId: 'jo', methodsPromise: Promise.reject(new ApiError('offline', 503)) });
+  h.render(); await settle();
+  const state = h.render();
+  assert.equal(state.market.id, 'jo');
+  assert.deepEqual(state.paymentMethods, paymentRails.resolveMarketPaymentRails(jo));
+  h.close();
+}
+{
+  const ps = marketPack.activeMarket('ps');
+  const h = session({
+    accounts: { 'saved-token': account(1) },
+    marketsPromise: Promise.reject(new ApiError('offline', 503)),
+    methodsPromise: Promise.resolve({ marketId: 'jo', methods: [{ id: 'card', available: true, status: 'active' }] }),
+  });
+  h.render(); await settle();
+  const state = h.render();
+  assert.equal(state.market.id, 'ps');
+  assert.deepEqual(state.paymentMethods, paymentRails.resolveMarketPaymentRails(ps));
+  h.close();
+}
+{
+  const markets = gate();
+  const methods = gate();
+  const ps = marketPack.activeMarket('ps');
+  const h = session({ accounts: { 'saved-token': account(1) }, marketsPromise: markets.promise, methodsPromise: methods.promise });
+  h.render(); await settle();
+  h.close();
+  markets.resolve({ activeMarket: { id: 'jo' } });
+  methods.resolve({ marketId: 'jo', methods: [{ id: 'cash', available: false, status: 'planned' }] });
+  await settle();
+  const afterClose = h.render();
+  assert.equal(afterClose.market.id, 'ps', 'unmounted SessionProvider ignores late /markets replies');
+  assert.deepEqual(afterClose.paymentMethods, paymentRails.resolveMarketPaymentRails(ps), 'unmounted SessionProvider ignores late /payments/methods replies');
+}
 
 {
   const personal = { ...account(1), accountProfile: { mode: 'personal', revision: 2 } };
