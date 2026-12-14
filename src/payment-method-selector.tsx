@@ -1,6 +1,7 @@
 // Horizon 2 — Pillar 3: Wind-kit-native multi-rail checkout payment-method selector.
-// Zero-friction in cash-only markets (e.g. Palestine today): renders `null` whenever fewer than 2 rails are active,
-// keeping cash-only checkout screens 100% visually unchanged while unlocking automatically in multi-rail markets.
+// Zero-friction in cash-only markets (e.g. Palestine today): renders `null` whenever fewer than 2 rails are active.
+// Integration rule: mount only in a checkout flow whose persisted command, server validation, settlement authority,
+// and payment disclosures honor every active rail end to end (never let a non-cash selection submit a cash-only order).
 import { View } from 'react-native';
 import {
   activePaymentRails,

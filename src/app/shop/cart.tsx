@@ -17,8 +17,6 @@ import { cartGoods, clearCart, refreshCart, setPolicy, setQuantity, storedCart, 
 import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
 import { ShopCartLowerNote } from '../../shop-pricing-views';
 import { QtyControl } from '../../shop-ui';
-import { PaymentMethodSelector } from '../../payment-method-selector';
-import { effectivePaymentRail, type PaymentRailId } from '../../payment-rails';
 import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
@@ -31,9 +29,7 @@ type AccountDelivery = { accountId: number | null; address: DeliveryAddress };
 
 export default function ShopCart() {
   const { palette } = useTheme();
-  const { c, err, language, money, paymentMethods } = useCopy();
-  const [selectedRail, setSelectedRail] = useState<PaymentRailId | null>(null);
-  const paymentRail = effectivePaymentRail(paymentMethods, selectedRail);
+  const { c, err, language, money } = useCopy();
   const { me } = useSession();
   const { changes, destinationOrder } = useLocalSearchParams<{ changes?: string; destinationOrder?: string }>();
   const cart = useCart(me?.user.id ?? null);
@@ -311,7 +307,6 @@ export default function ShopCart() {
       <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'], color: cart.serviceFeeAgorot === 0 ? palette.olive : palette.ink }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>
       <ShopCartLowerNote deliveryFeeAgorot={cart.deliveryFeeAgorot} />
       {weighed && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>}
-      <PaymentMethodSelector paymentMethods={paymentMethods} value={paymentRail} onChange={setSelectedRail} disabled={busy} />
       <Txt variant="caption">{c.shopCashOnly} {c.noChangeBook}</Txt>
       {!footer && <>
         {error !== c.shopCartReviewUpdated && <ErrorText>{error}</ErrorText>}

@@ -29,8 +29,6 @@ import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
-import { PaymentMethodSelector } from '../payment-method-selector';
-import { effectivePaymentRail, type PaymentRailId } from '../payment-rails';
 import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
@@ -58,9 +56,7 @@ function BookForm() {
   const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string; sharedLat?: string; sharedLng?: string; sharedLink?: string; sharedError?: string; sharedSeq?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
   const { me, refresh } = useSession();
-  const { c, language, money, err, row, rtl, openLink, paymentMethods } = useCopy();
-  const [selectedRail, setSelectedRail] = useState<PaymentRailId | null>(null);
-  const paymentRail = effectivePaymentRail(paymentMethods, selectedRail);
+  const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
   const { fontScale } = useWindowDimensions();
   const [service, setService] = useState<Service>(params.service === 'ride' || params.service === 'freight' ? params.service : 'parcel');
@@ -1291,7 +1287,6 @@ function BookForm() {
             <PriceLine label={c.priceOffers} value={fill(c.offerRange, { lo: money(offerRange(shownBreakdown.total, sharedSeats ? Number(option) : 1)[0]), hi: money(offerRange(shownBreakdown.total, sharedSeats ? Number(option) : 1)[1]) })} />
           </View>}
         </View>}
-        {!pending && hasQuote && <PaymentMethodSelector paymentMethods={paymentMethods} value={paymentRail} onChange={setSelectedRail} disabled={locked} />}
         {isCustomer && <View style={styles.promo}>
           {applied ? <Row gap={8}>
             <Ionicons name="pricetag" size={16} color={palette.olive} />
