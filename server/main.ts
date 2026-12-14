@@ -21,7 +21,9 @@ import { registerPickupPayRoutes } from './domain/pickup-pay-review.ts';
 import { ResourceScope, registerResourceScopeRoutes, validateDeclaredScope, saveDeclaredScope, scopeAvailable, scopePayloadHash } from './domain/resource-scope.ts';
 import { createPrivateObjects, registerPrivateObjectRoutes } from './domain/private-objects.ts';
 import { Ledger, ledgerAvailable, registerLedgerRoutes, RETURN_NO_FARE } from './domain/ledger.ts';
-import { codGoodsMinor, codGoodsMinorBatch, createPayments, registerPaymentsRoutes } from './domain/payments.ts';
+import { codGoodsMinor, codGoodsMinorBatch, createPayments, paymentsConfig, registerPaymentsRoutes } from './domain/payments.ts';
+import { activeMarket } from '../src/market-pack.ts';
+import { validateOrderPaymentRail, type PaymentRailId } from '../src/payment-rails.ts';
 import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
 import { needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
 import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes } from './domain/native-push.ts';
@@ -484,6 +486,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
     recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
     ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
+    paymentMethod: (r.payment_method ?? 'cash') as PaymentRailId, // Horizon 2 Pillar 4: rows before the column read as cash
     ...(r.service === 'parcel' && (owner || assigned || (viewer.role === 'driver' && r.status === 'searching')) ? { pieceCount: Number(r.piece_count ?? 1) } : {}),
     ...(viewer.role === 'driver' && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null
       && await (async () => {
@@ -2791,6 +2794,13 @@ async function guardRideAssignment(orderId: number) {
     fail(409, 'rider_ride_active');
 }
 
+/** Horizon 2 Pillar 4: the rail an order books with, fail-closed against the market's active rails (omitted is cash).
+ *  Production has no digital provider, so only cash passes; the fake provider exists only under NODE_ENV=test. */
+function orderPaymentRail(value: unknown): PaymentRailId {
+  const result = validateOrderPaymentRail(value, activeMarket(process.env.WIND_MARKET), { digitalProviderActive: paymentsConfig().testFake });
+  return result.ok ? result.rail : fail(result.status, result.code);
+}
+
 async function createOrder(user: User, body: Row, smart?: { price: number; km: number }, authorize?: () => Promise<User>, allowUnpinnedLocal = false) {
   // T21: the cap check and the insert share the caller's write transaction — every booking path enters
   // createOrder inside BEGIN IMMEDIATE (SQLite) or persistence.atomic (PostgreSQL), and PostgreSQL takes a
@@ -2799,11 +2809,14 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   // A placed shop order counts while it waits on the shop too, or one customer could queue baskets without end.
   const searching = (await one("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status IN ('searching','requested') AND scheduled_for IS NULL", user.id)) as { n: number };
   if (Number(searching.n) >= SEARCHING_LIMIT) fail(409, 'too_many_searching');
+  const paymentMethod = orderPaymentRail(body.paymentMethod);
+  // Who pays cash (sender at pickup, recipient at delivery) only exists for a cash order; a non-cash rail is paid by the booker.
+  if (paymentMethod !== 'cash' && body.cashPayer != null) fail(400, 'invalid_input');
   if (body.service === 'shop') {
     parcelPieceCount('shop', body.pieceCount);
     if (body.quoteId != null || body.quotedPrice != null) fail(400, 'invalid_input'); // the server prices a basket itself
     if (authorize) user = await authorize();
-    return (await getOrder(await shop.place(user, body), user));
+    return (await getOrder(await shop.place(user, body, paymentMethod), user));
   }
   // WP08: quote-bound path enforces immutable itinerary/scope, minor-unit lines, versioned ETA and 120s expiry.
   // Legacy path preserves recomputed price/price_changed and promo_changed contracts.
@@ -2940,15 +2953,15 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (authorize) user = await authorize();
     const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
-    recipient_name, recipient_phone, quote_id, priority, cash_payer, piece_count)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${persistence.backend === 'postgres' ? '?::uuid' : '?'}, ?, ?, ?)`,
+    recipient_name, recipient_phone, quote_id, priority, cash_payer, piece_count, payment_method)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${persistence.backend === 'postgres' ? '?::uuid' : '?'}, ?, ?, ?, ?)`,
     user.id, service, Number(quoted.shared), quoted.pickup_city, quoted.dropoff_city,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     effPickupNote, effDropoffNote, contact,
     pickupContact ?? contact,
     effDetail,
     quoted.option as string, Number(quoted.loading_help), price, handoverCode, pickupCode, nowTs, nowTs, scheduledFor, promo?.discount ?? null,
-    price, null, recipientName, recipientPhone, quoteId, priority, cashPayer, pieceCount)).lastInsertRowid);
+    price, null, recipientName, recipientPhone, quoteId, priority, cashPayer, pieceCount, paymentMethod)).lastInsertRowid);
     if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, nowTs));
     else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, nowTs));
@@ -3035,8 +3048,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   }
   const id = Number((await run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
     pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, pickup_code, created_at, updated_at, scheduled_for, discount, recommended_price, route_km,
-    recipient_name, recipient_phone, priority, cash_payer, piece_count)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    recipient_name, recipient_phone, priority, cash_payer, piece_count, payment_method)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     user.id, service, shared ? 1 : 0, body.pickupCity, body.dropoffCity,
     point?.latitude ?? null, point?.longitude ?? null, dropoff?.latitude ?? null, dropoff?.longitude ?? null,
     text(body.pickupNote, 200), text(body.dropoffNote, 200), contact,
@@ -3044,7 +3057,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     text(body.detail, 500, service !== 'ride'),
     // Every order gets its code; a ride's ends the trip once the rider has paid (owner, 23 Nov 2026, D-7).
     option, loadingHelp ? 1 : 0, price, handoverCode, pickupCode, now, now, scheduledFor, promo?.discount ?? null,
-    recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority, cashPayer, pieceCount)).lastInsertRowid); // the km the price used, shown on the driver's job card
+    recommended ?? null, smart?.km ?? null, recipientName, recipientPhone, priority, cashPayer, pieceCount, paymentMethod)).lastInsertRowid); // the km the price used, shown on the driver's job card
   if (body.declaredScope !== undefined && body.declaredScope !== null) {
     if (!(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
     await saveDeclaredScope(persistence, fail, id, service, validateDeclaredScope(service, body.declaredScope, fail));
@@ -3229,7 +3242,8 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
   let bookingFailed = false;
   try {
     return await persistence.atomic({ purpose: 'partner_api', correlationId: randomUUID() }, async () => {
-      const { promoCode: _code, expectedDiscount: _discount, ...input } = body; // Wind promos are for Wind customers only
+      // Wind promos are for Wind customers only; a Souq partner order always settles in door cash.
+      const { promoCode: _code, expectedDiscount: _discount, paymentMethod: _rail, ...input } = body;
       await persistence.exec('BEGIN IMMEDIATE'); // SQLite also needs the order and its reference to commit together.
       let order: Order;
       try {
@@ -4964,7 +4978,8 @@ const needCashFinance = async (user: User) => needStaff(await staffActor(persist
 const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction ? persistence.savepoint(work) : emailTransaction(work);
 registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, settle: cashSettlement });
 registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
-registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET });
+// The rails a customer is offered are exactly the rails POST /api/orders accepts (orderPaymentRail).
+registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET, digitalProviderActive: paymentsConfig().testFake });
 registerWalletRoutes(route, { need, needActive, limit, identityKey, all, configuredMarket: process.env.WIND_MARKET });
 // In-app support inbox (SPEC-support-inbox.md): people write to support; admins with the support scope answer, close and tag.
 const supportScoped = async (user: User) => ['support', 'platform_admin'].includes(staffRoleOf(await staffActor(persistence, user)) ?? '');

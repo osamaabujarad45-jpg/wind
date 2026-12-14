@@ -2,6 +2,7 @@ import { isCity, isValidPhone, optionsFor, services, validParcelPieceCount, vali
 import { validFreightScope, type FreightScope } from './freight-scope.ts';
 import { newRequestId } from './command-id.ts';
 import { serverOffset } from './api-clock.ts';
+import { isPaymentRailId, type PaymentRailId } from './payment-rails.ts';
 export { newRequestId } from './command-id.ts';
 
 /** A booking command can commit only until its own deadline; the server refuses it afterwards. */
@@ -23,6 +24,7 @@ export type BookingPayload = {
   pieceCount?: number; // SHIP-01: parcels only; absent is one piece
   confirmCaptainOffline?: true;
   pickupContact?: string; riderConsent?: true; // G-U-04: a ride for someone else, with the booker's word that they agreed
+  paymentMethod?: PaymentRailId; // Horizon 2 Pillar 4: the chosen non-cash rail; absent is cash (the wire body cash orders always had)
 };
 export type PendingBooking = {
   requestId: string; payload: BookingPayload;
@@ -91,6 +93,7 @@ export function readBooking(saved: string | null): PendingBooking | null {
     || (p.cashPayer !== undefined && (p.service !== 'parcel' || (p.cashPayer !== 'sender' && p.cashPayer !== 'recipient')))
     || (p.pickupContact !== undefined && (p.service !== 'ride' || typeof p.pickupContact !== 'string' || !isValidPhone(p.pickupContact) || p.riderConsent !== true))
     || (p.riderConsent !== undefined && (p.riderConsent !== true || p.pickupContact === undefined))
+    || (p.paymentMethod !== undefined && (!isPaymentRailId(p.paymentMethod) || (p.paymentMethod !== 'cash' && p.cashPayer !== undefined)))
     || (p.quoteId !== undefined && !uuid.test(p.quoteId))
     || (p.declaredScope !== undefined && (p.service !== 'freight' || !validFreightScope(p.declaredScope)))
     || (booking.sentAt !== undefined && !Number.isFinite(booking.sentAt))

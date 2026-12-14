@@ -16,6 +16,7 @@ import {
   paymentRails,
   resolveMarketPaymentRails,
   resolveSessionPaymentMethods,
+  validateOrderPaymentRail,
   validatePaymentAmountMinor,
 } from '../src/payment-rails.ts';
 import { apiCaller } from './support/api.mjs';
@@ -151,6 +152,29 @@ assert.equal(paymentRailLabel(saDigital, 'mada', 'ar'), 'مدى');
 assert.equal(paymentRailLabel(saDigital, 'mada', 'en'), 'mada');
 assert.equal(paymentRailLabel(resolveMarketPaymentRails(ps), 'cash', 'ar'), 'نقداً');
 assert.equal(paymentRailLabel(resolveMarketPaymentRails(ps), 'card', 'en'), 'Card');
+
+// 3d. Order rail validation (Pillar 4): omitted is cash, unknown is 400, inactive/planned/foreign is 409, fail-closed.
+const unavailable = { ok: false, status: 409, code: 'payment_method_unavailable' };
+const invalid = { ok: false, status: 400, code: 'invalid_payment_method' };
+for (const market of [ps, jo, ae, sa]) {
+  assert.deepEqual(validateOrderPaymentRail(undefined, market), { ok: true, rail: 'cash' }, `${market.id}: omitted books cash`);
+  assert.deepEqual(validateOrderPaymentRail(null, market), { ok: true, rail: 'cash' });
+  assert.deepEqual(validateOrderPaymentRail('cash', market), { ok: true, rail: 'cash' });
+  for (const rail of ['card', 'apple_pay', 'google_pay', 'mada'])
+    assert.deepEqual(validateOrderPaymentRail(rail, market), unavailable, `${market.id}: ${rail} is refused while no provider is active`);
+  for (const bad of ['crypto', '', 'CASH', ' cash', 1, true, {}, [], ['cash']])
+    assert.deepEqual(validateOrderPaymentRail(bad, market), invalid, `${market.id}: ${JSON.stringify(bad)} is not a rail`);
+}
+assert.deepEqual(validateOrderPaymentRail('card', ps, { digitalProviderActive: true }), unavailable, 'Palestine stays cash-only with a provider');
+assert.deepEqual(validateOrderPaymentRail('card', jo, { digitalProviderActive: true }), { ok: true, rail: 'card' });
+assert.deepEqual(validateOrderPaymentRail('mada', jo, { digitalProviderActive: true }), unavailable, 'mada is outside Jordan');
+assert.deepEqual(validateOrderPaymentRail('mada', sa, { digitalProviderActive: true }), { ok: true, rail: 'mada' });
+assert.deepEqual(validateOrderPaymentRail('apple_pay', sa, { digitalProviderActive: true, enabledRails: ['cash', 'mada'] }), unavailable,
+  'a rail the operator has not enabled is refused');
+assert.deepEqual(validateOrderPaymentRail(undefined, sa, { digitalProviderActive: true, enabledRails: ['mada'] }), unavailable,
+  'omitted never books cash where cash is not active');
+assert.deepEqual(validateOrderPaymentRail('cash', sa, { digitalProviderActive: true, enabledRails: ['mada'] }), unavailable);
+assert.deepEqual(validateOrderPaymentRail(undefined, { ...ps, paymentMethods: [] }), unavailable);
 
 // 4. Integer minor-unit amount validation (2-decimal ILS/AED/SAR & 3-decimal JOD fils).
 assert.deepEqual(validatePaymentAmountMinor(2050, ps), { ok: true, amountMinor: 2050, major: 20.5, currency: 'ILS' });

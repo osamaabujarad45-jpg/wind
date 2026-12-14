@@ -7,6 +7,8 @@ import { copy, fill } from '../src/copy.ts';
 import * as model from '../src/model.ts';
 import * as personal from '../src/personal-services.ts';
 import * as checkout from '../src/shop-checkout.ts';
+import { activeMarket } from '../src/market-pack.ts';
+import * as rails from '../src/payment-rails.ts';
 import { themeModules } from './theme-mock.mjs';
 
 const c = copy.en;
@@ -76,7 +78,10 @@ const modules = {
   '../../model': model,
   '../../personal-services': personal,
   '../../pin-sheet': { __esModule: true, default: 'PinSheet' },
-  '../../session': { useSession: () => ({ me: { user: { id: 17, role: 'customer', phone: '0599100017' } } }) },
+  // Palestine: cash is the only active rail, so the checkout keeps its cash-only terms and the selector renders nothing.
+  '../../session': { useSession: () => ({ me: { user: { id: 17, role: 'customer', phone: '0599100017' } }, paymentMethods: rails.resolveMarketPaymentRails(activeMarket('ps')) }) },
+  '../../payment-rails': rails,
+  '../../payment-method-selector': { PaymentMethodSelector: 'PaymentMethodSelector' },
   '../../shop-cart': { useCart: () => cart, storedCart: async required => { if (cartReadFails && required) throw new Error('basket unavailable'); return cart; }, clearCart: async () => { cartCleared = true; },
     refreshCart: async merchant => { cart = { ...cart, deliveryFeeAgorot: merchant.deliveryFeeAgorot, open: merchant.open }; return true; },
     cartGoods: () => 2000, setPolicy() {}, setQuantity() {} },

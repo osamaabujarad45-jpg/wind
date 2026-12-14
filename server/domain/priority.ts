@@ -16,16 +16,19 @@ export function checkPriorityCutoff(priority: ParcelPriority, fail: Fail, now = 
   if (priority === 'same_day' && !sameDayBookingOpen(now)) fail(409, 'priority_cutoff');
 }
 
-/** Replay identity: omitted and explicit default parcel attributes (priority='standard', pieceCount=null/1) are one command, so stored historical hashes still match. */
+/** Replay identity: omitted and explicit defaults (priority='standard', pieceCount=null/1, paymentMethod=null/'cash') are one
+ *  command, so stored historical hashes still match. */
 export function priorityIdentity<T extends object>(body: T): T {
-  const b = body as T & { service?: unknown; priority?: unknown; pieceCount?: unknown };
+  const b = body as T & { service?: unknown; priority?: unknown; pieceCount?: unknown; paymentMethod?: unknown };
   const dropPriority = b.priority === 'standard';
+  const dropPayment = Object.hasOwn(b, 'paymentMethod') && (b.paymentMethod === undefined || b.paymentMethod === null || b.paymentMethod === 'cash');
   const parcelLike = b.service === undefined || b.service === 'parcel';
   const dropPieceCount = Object.hasOwn(b, 'pieceCount')
     && (b.pieceCount === undefined || b.pieceCount === null || (parcelLike && b.pieceCount === 1));
-  if (!dropPriority && !dropPieceCount) return body;
+  if (!dropPriority && !dropPieceCount && !dropPayment) return body;
   const copy = { ...b };
   if (dropPriority) delete copy.priority;
   if (dropPieceCount) delete copy.pieceCount;
+  if (dropPayment) delete copy.paymentMethod;
   return copy as T;
 }

@@ -1,5 +1,6 @@
 import { isCity, parcelPriorities, pricePartKeys, services, validParcelPriority, varianceReasons, type Order, type PriceQuote } from './model.ts';
 import { readRuntimeConfiguration } from './runtime-config.ts';
+import { isPaymentRailId } from './payment-rails.ts';
 import type { DriverReceipt } from './driver-command.ts';
 import type { Journey, JourneyEta } from './journey-contracts.ts';
 type RecordValue = Record<string, any>;
@@ -51,6 +52,7 @@ export function readDriverReceipt(value: unknown): DriverReceipt {
 export function readOrder(value: unknown): Order {
   requireContract(object(value)); const o = value as RecordValue;
   requireContract(validParcelPriority(o.service, o.priority));
+  requireContract(o.paymentMethod === undefined || isPaymentRailId(o.paymentMethod)); // absent (older server) reads as cash
   requireContract(integer(o.id,1) && services.includes(o.service) && statuses.includes(o.status) && isCity(o.pickupCity) && isCity(o.dropoffCity)
     && finite(o.price) && integer(o.createdAt) && integer(o.updatedAt) && typeof o.pickupNote === 'string' && typeof o.dropoffNote === 'string');
   for (const id of [o.customerId,o.driverId]) requireContract(id === null || integer(id,1));

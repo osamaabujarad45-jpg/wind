@@ -5,6 +5,10 @@ import { configureApi, request, ApiError } from '../src/api-client.ts';
 const order = { id: 1, customerId: 2, driverId: null, service: 'parcel', status: 'searching', pickupCity: 'ramallah', dropoffCity: 'nablus',
   price: 20, createdAt: 1, updatedAt: 1, pickupNote: '', dropoffNote: '' };
 assert.deepEqual(readOrder({ ...order, futureAdditiveField: true }).futureAdditiveField, true);
+// Horizon 2 Pillar 4: the booked rail is one of the known rails; an older server that omits it still reads (as cash).
+assert.equal(readOrder(order).paymentMethod, undefined);
+for (const rail of ['cash', 'card', 'apple_pay', 'google_pay', 'mada']) assert.equal(readOrder({ ...order, paymentMethod: rail }).paymentMethod, rail);
+for (const rail of ['crypto', '', null, 1, 'CASH', { id: 'cash' }]) assert.throws(() => readOrder({ ...order, paymentMethod: rail }), /invalid_response/, String(rail));
 for (const changes of [{ status: 'teleported' },{ price: NaN },{ driverId: -1 },{ pickupCity: 'unknown' },{ recovery: { schemaVersion: 2, version: 1, assignmentEpoch: 0 } },
   { ride: { arrivedAt: null, graceUntil: null, boardingRequired: true, boardingLocked: false, boardingCode: 'private-text' } },
   // A11 door cash shown to the driver and admins: integer cents, and a reason that is null or on the approved list.

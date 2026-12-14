@@ -56,6 +56,7 @@ function screen(pending = null) {
     } },
     get pending() { return state.pending; },
     submitBlocked: false, scopeIncomplete: false, routeChosen: true, scheduledFor: null, service: 'parcel', priority: 'standard', cashPayer: 'sender', sameDayOpen: true,
+    payCash: true, selectedRail: 'cash', // Horizon 2 Pillar 4: Palestine books cash
     pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: null, dropoffPoint: null, pickupNote: 'Gate', dropoffNote: 'Door',
     contact: '0599123456', detail: 'Box', option: 'small', pieceCount: 1, loadingHelp: false, sharedSeats: false, price: 20, declaredScope: null,
     recipientPhone: '', recipientName: '', goodsOk: true, forOtherRide: false, riderPhone: '', riderOk: false, applied: null, smart: null, busy: false, releasable: true,

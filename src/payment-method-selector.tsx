@@ -1,7 +1,8 @@
 // Horizon 2 — Pillar 3: Wind-kit-native multi-rail checkout payment-method selector.
 // Zero-friction in cash-only markets (e.g. Palestine today): renders `null` whenever fewer than 2 rails are active.
-// Integration rule: mount only in a checkout flow whose persisted command, server validation, settlement authority,
-// and payment disclosures honor every active rail end to end (never let a non-cash selection submit a cash-only order).
+// Mounted end to end (Pillar 4) in booking (src/app/book.tsx) and Shop checkout (src/app/shop/cart.tsx): the chosen rail is
+// persisted in the saved command (PendingBooking.payload / ShopDelivery), validated fail-closed by POST /api/orders
+// (validateOrderPaymentRail), stored as orders.payment_method, and disclosed rail-accurately (cash keeps its cash-only terms).
 import { View } from 'react-native';
 import {
   activePaymentRails,

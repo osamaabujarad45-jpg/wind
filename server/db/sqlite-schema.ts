@@ -587,6 +587,10 @@ if (!orderCols.includes('pickup_code'))
   db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
 for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
   if (!orderCols.includes(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} REAL`);
+// Horizon 2 Pillar 4: the order's payment rail. Fresh and upgraded databases both gain it here (so their column order
+// and the frozen contract schema match); every existing row reads as cash and user_version stays 3 for rollback.
+if (!orderCols.includes('payment_method'))
+  db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','card','apple_pay','google_pay','mada'))");
 initializeSqliteAccountProfiles(db);
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.
