@@ -58,8 +58,10 @@ export function useFormat() {
 }
 
 function dayLabel(ms: number, language: 'ar' | 'en', c: { today: string; tomorrow: string }) {
-  const key = dayKey(ms);
-  return key === dayKey(Date.now()) ? c.today : key === dayKey(Date.now() + 86_400_000) ? c.tomorrow
+  const key = dayKey(ms), today = dayKey(Date.now());
+  // Advance the Hebron calendar date, not the instant: a local day can be 23 or 25 hours.
+  const tomorrow = new Date(Date.parse(today + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+  return key === today ? c.today : key === tomorrow ? c.tomorrow
     : dateTimeFormatters[language].weekdayDay.format(ms);
 }
 const timeLabel = (ms: number, language: 'ar' | 'en') => dateTimeFormatters[language].shortTime.format(ms);

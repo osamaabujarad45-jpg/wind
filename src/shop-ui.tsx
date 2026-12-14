@@ -35,7 +35,7 @@ export function todayHours(m: Pick<Merchant, 'hours' | 'open'>, c: Record<string
 
 /** "1.5 kg" or "× 2", in the reader's language. */
 export function qtyLabel(qtyMilli: number, byWeight: boolean, c: Record<string, string>) {
-  return byWeight ? fill(c.shopKg, { n: (qtyMilli / 1000).toFixed(qtyMilli % 1000 ? (qtyMilli % 100 ? 2 : 1) : 0) }) : fill(c.shopTimes, { n: qtyMilli / 1000 });
+  return byWeight ? fill(c.shopKg, { n: String(qtyMilli / 1000) }) : fill(c.shopTimes, { n: qtyMilli / 1000 });
 }
 
 export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true }: { item: Pick<MerchantItem, 'byWeight'>; qtyMilli: number; name: string; onChange: (q: number) => void; canIncrease?: boolean }) {

@@ -169,7 +169,8 @@ export function resolveSessionPaymentMethods(
   if (record.marketId !== fallbackMarket.id || !Array.isArray(record.methods) || record.methods.length === 0) {
     return resolveMarketPaymentRails(fallbackMarket);
   }
-  const activeRails: PaymentRailId[] = [];
+  const reportedRails = new Set<PaymentRailId>();
+  const activeRails = new Set<PaymentRailId>();
   let validEntries = 0;
   let digitalProviderActive = false;
   for (const item of record.methods) {
@@ -178,16 +179,23 @@ export function resolveSessionPaymentMethods(
     if (!isPaymentRailId(entry.id) || typeof entry.available !== 'boolean') continue;
     if (entry.status !== 'active' && entry.status !== 'planned') continue;
     validEntries += 1;
+    reportedRails.add(entry.id);
     if (entry.available && entry.status === 'active') {
-      activeRails.push(entry.id);
+      activeRails.add(entry.id);
       const desc = railIndex.get(entry.id);
       if (desc?.requiresOnlineProvider) digitalProviderActive = true;
     }
   }
   if (validEntries === 0) return resolveMarketPaymentRails(fallbackMarket);
+  // Keep digital rails strictly allowlisted (fail-closed), while preserving cash unless explicitly disabled by the server.
+  const enabledRails = fallbackMarket.paymentMethods.filter(id => {
+    const desc = railIndex.get(id);
+    if (desc && !desc.requiresOnlineProvider) return !reportedRails.has(id) || activeRails.has(id);
+    return activeRails.has(id);
+  });
   return resolveMarketPaymentRails(fallbackMarket, {
     digitalProviderActive,
-    enabledRails: activeRails,
+    enabledRails,
   });
 }
 

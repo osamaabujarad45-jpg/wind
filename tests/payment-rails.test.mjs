@@ -110,6 +110,22 @@ assert.equal(saWire.methods.find(m => m.id === 'apple_pay')?.available, false);
 // Malformed empty or unrecognized methods arrays fall back safely to cash-first default.
 assert.deepEqual(resolveSessionPaymentMethods({ marketId: 'ps', methods: [] }, ps), resolveMarketPaymentRails(ps));
 assert.deepEqual(resolveSessionPaymentMethods({ marketId: 'ps', methods: [{ garbage: 1 }] }, ps), resolveMarketPaymentRails(ps));
+// Partial payload omitting cash cannot silently hide cash on PS or activate disallowed digital rails.
+const psPartial = resolveSessionPaymentMethods({
+  marketId: 'ps',
+  methods: [{ id: 'card', available: true, status: 'active' }],
+}, ps);
+assert.equal(psPartial.defaultMethod, 'cash');
+assert.deepEqual(psPartial.methods.filter(m => m.available).map(m => m.id), ['cash']);
+// Partial SA payload activating mada keeps omitted digital rails (card/apple_pay) strictly fail-closed while retaining cash.
+const saPartial = resolveSessionPaymentMethods({
+  marketId: 'sa',
+  methods: [{ id: 'mada', available: true, status: 'active' }],
+}, sa);
+assert.equal(saPartial.defaultMethod, 'mada');
+assert.deepEqual(saPartial.methods.filter(m => m.available).map(m => m.id), ['mada', 'cash']);
+assert.equal(saPartial.methods.find(m => m.id === 'card')?.available, false);
+assert.equal(saPartial.methods.find(m => m.id === 'apple_pay')?.available, false);
 // Explicit valid server disable of all rails is respected (defaultMethod: null).
 const psDisabled = resolveSessionPaymentMethods({
   marketId: 'ps',
