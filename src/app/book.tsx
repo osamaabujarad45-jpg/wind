@@ -80,6 +80,9 @@ function BookForm() {
   const [step, setStep] = useState<'search' | 'pin' | 'trip'>(isServiceCity(params.from) && isServiceCity(params.to) ? 'trip' : 'search');
   const [field, setField] = useState<TripField>('dropoff');
   const [pinFor, setPinFor] = useState<TripField>('dropoff');
+  const [localityPreview, setLocalityPreview] = useState(false);
+  const [pinMoved, setPinMoved] = useState(false);
+  const localityPin = step === 'pin' && localityPreview;
   const [pinCenter, setPinCenter] = useState<Point | null>(null); // where the camera is sent; a drag moves pinPoint only
   const [pinPoint, setPinPoint] = useState<Point | null>(null);
   const pinPointRef = useRef<Point | null>(null);
@@ -379,7 +382,8 @@ function BookForm() {
       if (request.signal.aborted) return;
       setHere({ point: { ...result.point, accuracy: result.accuracy }, capturedAt: result.capturedAt }); rememberHere(accountId, result);
       if (step === 'pin') { setPinCenter(result.point); setPinPoint(result.point); setPinLabel(null); setPinMoving(false); } // a place the customer still has to confirm; on a destination pin it says nothing about the pickup
-      if (step !== 'pin' || pinFor === 'pickup') { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
+      if (step === 'pin') setPinMoved(true);
+      if (step !== 'pin' || (!localityPin && pinFor === 'pickup')) { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
       if (step === 'search') { setField('dropoff'); if (dropoffChosen) setStep('trip'); }
     } catch (e) {
       if (!request.signal.aborted) setLocationError(c[pickupErrorKey(e)]);
@@ -415,6 +419,7 @@ function BookForm() {
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
+      setLocalityPreview(false); setPinMoved(false);
       setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
       return;
     }
@@ -429,15 +434,17 @@ function BookForm() {
   const applyHomeDestination = useEffectEvent((place: TripPlace) => applyPlace('dropoff', place));
   const applyHomePickup = useEffectEvent((place: TripPlace) => applyPlace('pickup', place)); // P-Place "Set as pickup"
   // A shared location (GEO-03) starts the pin at its point; the customer still confirms it on the map.
-  const openPin = (which: TripField, shared?: Point) => {
+  const openPin = (which: TripField, shared?: Point, locality?: EnrichedMapHit) => {
     cancelIncomingShare();
     locationRequest.current?.abort(); setLocating(false);
-    if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
+    // An explicit locality search wins over startup GPS in either field. Existing stops stay as they were.
+    if (which === 'pickup' || locality) { pickupTouched.current = true; describeSeq.current++; }
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
     const current = here && hint && pickupHintMs(hint.capturedAt) > 0 ? here : null;
     const start = shared ?? chosen ?? current ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
     const at = { latitude: start.latitude, longitude: start.longitude };
-    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setLocationError(''); setStep('pin');
+    setLocalityPreview(!!locality); setPinMoved(false);
+    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(locality ?? null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
   const openSharedPin = useEffectEvent((point: Point) => openPin('dropoff', point));
@@ -501,7 +508,7 @@ function BookForm() {
   const pinLine = pinCaption(pinLabel, pinNote, language);
   const pinPhone = pinLabel ? placePhone(pinLabel) : '', pinWebsite = pinLabel ? placeWebsite(pinLabel) : '';
   useEffect(() => {
-    if (step !== 'pin' || !pinPoint || pinMoving) return;
+    if (step !== 'pin' || !pinPoint || pinMoving || (localityPin && !pinMoved)) return; // untouched locality preview keeps its indexed label without reverse-looking it up
     // moveend already waits for the pan's inertia to settle: a short pause is enough. Dragging again or leaving aborts the request.
     const request = new AbortController();
     const timer = setTimeout(() => {
@@ -509,7 +516,7 @@ function BookForm() {
     }, 100);
     return () => { request.abort(); clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- describe only closes over the language, which re-renders this anyway
-  }, [step, pinPoint, pinMoving, language]);
+  }, [step, pinPoint, pinMoving, language, localityPin, pinMoved]);
   function confirmPinSpot() {
     if (locating || !mapReady || !pinPoint || !pinServed || pinMoving) return;
     haptic.success();
@@ -971,10 +978,10 @@ function BookForm() {
     : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: '1', shared: true, plus });
   const pinOtherCity = pinFor === 'pickup' ? dropoffCity : pickupCity;
   const pinInSameTown = !!pinServed && pinServed === pinOtherCity;
-  const pinParcelPrice = quote(settings, { service: 'parcel', pickupCity: pinFor === 'pickup' ? (pinServed ?? pickupCity) : pickupCity,
+  const pinParcelPrice = step === 'pin' && service === 'parcel' && !localityPin ? quote(settings, { service: 'parcel', pickupCity: pinFor === 'pickup' ? (pinServed ?? pickupCity) : pickupCity,
     dropoffCity: pinFor === 'dropoff' ? (pinServed ?? dropoffCity) : dropoffCity,
     pickupPoint: pinFor === 'pickup' ? pinPoint : pickupPoint, dropoffPoint: pinFor === 'dropoff' ? pinPoint : dropoffPoint,
-    option, shared: false, plus });
+    option, shared: false, plus }) : null;
   const openPinSupport = (town: CityId, noteText: string, pt: Point | null) =>
     router.push({ pathname: '/support', params: { draft: pinSupportDraft(c, city(town)[language], noteText, pt) } } as never);
   const openRouteSupport = () => router.push({ pathname: '/support', params: {
@@ -1001,7 +1008,7 @@ function BookForm() {
   return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
       <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip'} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
-        pickup={routeChosen ? previewFrom : null} dropoff={routeChosen ? previewTo : null} road={preview?.line} closed={preview?.closed} user={here}
+        pickup={routeChosen && !localityPin ? previewFrom : null} dropoff={routeChosen && !localityPin ? previewTo : null} road={localityPin ? undefined : preview?.line} closed={localityPin ? undefined : preview?.closed} user={here}
         insets={step === 'pin'
           ? { top: pinTopHeight, bottom: pinFloat }
           : { top: topBar, bottom: sheetPeek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={40}
@@ -1009,7 +1016,11 @@ function BookForm() {
         eta={step === 'trip' && routeChosen ? eta : null}
         label={step === 'pin' ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinSheetHint}` : routeChosen
           ? [`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
-        onMoving={() => { setPinMoving(true); setPinLabel(null); }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
+        onMoving={() => {
+          // A keyboard pan also sends moving, even when it does not send a drag gesture.
+          if (localityPin) { locationRequest.current?.abort(); setLocating(false); }
+          setPinMoved(true); setPinMoving(true); setPinLabel(null);
+        }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoved(true); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { pinPointRef.current = point; setPinPoint(point); setPinMoving(false); }}
         onZoom={zoom => setPinZoom(Math.max(8, Math.min(18, zoom)))}
         onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); setPinMoving(false); if (step === 'pin' && pinPointRef.current) setPinCenter(pinPointRef.current); }} />
@@ -1072,7 +1083,7 @@ function BookForm() {
       {mapReady && !mapFailed && !side && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: service === 'parcel' && pinActionHeight > 0 ? parcelPinBottom + 44 : pinFloat + pinDockClearance + 12 }]}>
         <PinDragCoach moving={pinMoving} />
       </View>}
-      {service === 'parcel' && mapReady && !mapFailed && !pinMoving && pinActionHeight > 0 && <ParcelPinOverlay
+      {service === 'parcel' && !localityPin && mapReady && !mapFailed && !pinMoving && pinActionHeight > 0 && <ParcelPinOverlay
         townName={city(pinOtherCity)[language]} insideTown={pinInSameTown} parcelPrice={settings.parcelPrice}
         compact={pinScale >= 1.5} bottomOffset={parcelPinBottom} />}
       <SafeAreaView edges={['bottom']} pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
@@ -1083,7 +1094,7 @@ function BookForm() {
             <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
           </View>
             : <View style={shadow}>
-              <Button title={service === 'parcel' && pinServed ? fill(c.pinNeededUse, { p: money(pinParcelPrice) }) : (pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot)} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
+              <Button title={pinServed && pinParcelPrice !== null ? fill(c.pinNeededUse, { p: money(pinParcelPrice) }) : (pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot)} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
                 // The skeleton in the floating top pill is the visible reason; focusing the dimmed button says it too.
                 hint={locating ? c.locating : !mapReady ? c.pin_wait : pinMoving ? undefined : !pinServed ? c.pinOutsideArea : undefined} />
               {service === 'parcel' && mapReady && !locating && !pinMoving && <Button title={c.pinNeededAskWind} variant="ghost" size="sm"

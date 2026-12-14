@@ -81,6 +81,46 @@ function load(file, modules, extra = {}) {
   assert.deepEqual(plain(places), [{ name: 'Al-Bireh Pharmacy', latitude: 31.9, longitude: 35.21, class: 'pharmacy' }]);
   h.unmount();
 }
+{ // Stale viewports are dropped until expectedCenter arrives, after which a keyboard arrow pan (moving -> center without gesture) settles cleanly.
+  const h = hooks();
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const centers = [];
+  let moving = false, api;
+  const render = update => h.run(() => {
+    api = bridge.useMapBridge(update, () => {}, {
+      onFail() {},
+      onMoving: () => { moving = true; },
+      onCenter: p => { moving = false; centers.push(p); },
+    });
+  });
+  const target = { latitude: 32.11472, longitude: 35.07559 };
+  const shifted = { latitude: 32.11572, longitude: 35.07659 };
+  render({ mode: 'pin', center: target, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'drawing' }));
+  render({ mode: 'pin', center: target, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'center', latitude: 31.9038, longitude: 35.2034 }));
+  assert.equal(centers.length, 0, 'stale pre-arrival viewport is dropped while target center crosses the bridge');
+  api.receive(JSON.stringify({ type: 'center', ...target }));
+  assert.deepEqual(plain(centers), [target], 'target center arrives and clears the arrival guard');
+  api.receive(JSON.stringify({ type: 'moving' }));
+  assert.equal(moving, true, 'keyboard arrow pan starts moving without emitting gesture');
+  api.receive(JSON.stringify({ type: 'center', ...shifted }));
+  assert.equal(moving, false, 'first keyboard arrow pan settles and re-enables Confirm');
+  assert.deepEqual(plain(centers), [target, shifted], 'keyboard arrow pan reports the shifted center');
+  // No-echo case: Locate re-arms expectedCenter within 1e-6 (so map.html skips jumpTo/center echo);
+  // a programmatic stale center is still dropped, while user-only moving (keyboard arrow pan) disarms it so Confirm settles.
+  const microShift = { latitude: shifted.latitude + 0.0000004, longitude: shifted.longitude };
+  const afterArrow = { latitude: shifted.latitude + 0.001, longitude: shifted.longitude + 0.001 };
+  render({ mode: 'pin', center: microShift, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'center', latitude: 31.9038, longitude: 35.2034 }));
+  assert.equal(centers.length, 2, 'stale pre-arrival viewport is still dropped while microShift is armed');
+  api.receive(JSON.stringify({ type: 'moving' }));
+  assert.equal(moving, true, 'keyboard arrow pan starts moving even with no prior center echo');
+  api.receive(JSON.stringify({ type: 'center', ...afterArrow }));
+  assert.equal(moving, false, 'no-echo keyboard arrow pan settles and re-enables Confirm');
+  assert.deepEqual(plain(centers), [target, shifted, afterArrow], 'no-echo keyboard arrow pan reports the new center');
+  h.unmount();
+}
 
 // 2. Reverse geocoding: one request per ~11 m cell and language, 64 cells kept, an aborted answer never cached.
 {
@@ -177,7 +217,12 @@ function load(file, modules, extra = {}) {
 // 5. Booking pin: abortable, cached reverse geocoding 100 ms after the map settles.
 {
   const book = read('../src/app/book.tsx');
-  const effect = book.slice(book.indexOf("if (step !== 'pin' || !pinPoint || pinMoving) return;"), book.indexOf('function confirmPinSpot()'));
+  const start = book.indexOf('  const pinPhone =');
+  const end = book.indexOf('  function confirmPinSpot()', start);
+  assert.ok(start >= 0 && end > start, 'booking reverse lookup belongs to the pin effect');
+  const effect = book.slice(start, end);
+  assert.match(effect, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| \(localityPin && !pinMoved\)\) return;/,
+    'untouched localities skip reverse lookup; moved and other pin flows keep it');
   assert.match(effect, /const request = new AbortController\(\);/);
   assert.match(effect, /describe\(pinPoint, request\.signal\)/);
   assert.match(effect, /\}, 100\);/, 'moveend already waits for inertia: 100 ms, not 200');
