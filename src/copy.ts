@@ -1021,6 +1021,7 @@ const ar = {
   placeDeleted: 'تم حذف المكان',
   placeNoPin: 'بدون دبوس',
   placeOutsideArea: 'خارج منطقة الخدمة', // row tag on a saved stop that can only be removed, like placeNoPin
+  savedPlacePinInsideCity: 'حرّك الدبوس إلى داخل منطقة خدمة {city}.',
   pinSaved: 'تم حفظ الدبوس',
   savePin: 'احفظ الدبوس لهذا المكان',
   forgetPlace: 'احذف المكان',
@@ -3341,6 +3342,7 @@ const en: Copy = {
   placeDeleted: 'Place deleted',
   placeNoPin: 'No pin',
   placeOutsideArea: 'Outside service area',
+  savedPlacePinInsideCity: 'Move the pin into the service area for {city}.',
   pinSaved: 'Pin saved',
   savePin: 'Save this pin to the place',
   forgetPlace: 'Delete place',
