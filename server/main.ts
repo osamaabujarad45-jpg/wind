@@ -54,6 +54,7 @@ import { activePlaceWithdrawals, registerPlaceWithdrawalRoutes } from './domain/
 import { registerOfferRoutes } from './domain/offers.ts';
 import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerMarketRoutes } from './domain/markets.ts';
+import { registerWalletRoutes } from './domain/wallet.ts';
 import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
@@ -4964,6 +4965,7 @@ const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction
 registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, settle: cashSettlement });
 registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
 registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET });
+registerWalletRoutes(route, { need, needActive, limit, identityKey, all, configuredMarket: process.env.WIND_MARKET });
 // In-app support inbox (SPEC-support-inbox.md): people write to support; admins with the support scope answer, close and tag.
 const supportScoped = async (user: User) => ['support', 'platform_admin'].includes(staffRoleOf(await staffActor(persistence, user)) ?? '');
 registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),

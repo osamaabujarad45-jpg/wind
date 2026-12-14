@@ -259,3 +259,43 @@ export function canSettleWithRail(rail: PaymentRailId, state: SettlementSnapshot
   if (cashCollectedMinor > 0) return { allowed: false, reason: 'settlement_conflict' };
   return { allowed: true, authority: 'digital_provider' };
 }
+
+/** Returns only active, customer-selectable payment rails in canonical market order. */
+export function activePaymentRails(paymentMethods: Pick<MarketPaymentMethods, 'methods'>): readonly ResolvedPaymentRail[] {
+  return paymentMethods.methods.filter(m => m.available && m.status === 'active');
+}
+
+/** True when a market has 2+ active payment rails and checkout should offer a rail selector. */
+export function hasMultiplePaymentRails(paymentMethods: Pick<MarketPaymentMethods, 'methods'>): boolean {
+  return activePaymentRails(paymentMethods).length > 1;
+}
+
+/**
+ * Resolves the effective checkout payment rail fail-closed:
+ * keeps `selected` only if currently active in `paymentMethods`; otherwise falls back to `defaultMethod`
+ * (when active) or the first active rail, or `null` if no rails are active.
+ */
+export function effectivePaymentRail(
+  paymentMethods: Pick<MarketPaymentMethods, 'methods' | 'defaultMethod'>,
+  selected?: PaymentRailId | null,
+): PaymentRailId | null {
+  const active = activePaymentRails(paymentMethods);
+  if (active.length === 0) return null;
+  if (selected && active.some(m => m.id === selected)) return selected;
+  if (paymentMethods.defaultMethod && active.some(m => m.id === paymentMethods.defaultMethod)) {
+    return paymentMethods.defaultMethod;
+  }
+  return active[0]!.id;
+}
+
+/** Localized display label for a payment rail (`ar` or `en`), with safe fallback to the canonical descriptor. */
+export function paymentRailLabel(
+  paymentMethods: Pick<MarketPaymentMethods, 'methods'>,
+  railId: PaymentRailId,
+  language: 'ar' | 'en',
+): string {
+  const fromMarket = paymentMethods.methods.find(m => m.id === railId);
+  if (fromMarket) return fromMarket.label[language];
+  const fromCatalog = railIndex.get(railId);
+  return fromCatalog ? fromCatalog.label[language] : railId;
+}

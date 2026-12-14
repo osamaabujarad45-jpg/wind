@@ -132,6 +132,37 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     return;
   }
   if (path.endsWith('/api/me/recipients/remove')) { requireContract(object(value) && value.ok === true); return; }
+  if (path.endsWith('/api/me/wallet')) {
+    requireContract(object(value) && typeof value.marketId === 'string' && value.marketId.length > 0 && object(value.currency));
+    const w = value as RecordValue;
+    const cur = w.currency as RecordValue;
+    const exp = cur.exponent;
+    requireContract(typeof cur.code === 'string' && /^[A-Z]{3}$/.test(cur.code)
+      && (exp === 0 || exp === 2 || exp === 3) && cur.minorUnit === 10 ** exp
+      && object(cur.symbol) && typeof cur.symbol.ar === 'string' && cur.symbol.ar.length > 0
+      && typeof cur.symbol.en === 'string' && cur.symbol.en.length > 0);
+    const minorUnit = cur.minorUnit as number;
+    requireContract(integer(w.availableMinor, 0)
+      && typeof w.availableMajor === 'number' && Number.isFinite(w.availableMajor) && w.availableMajor >= 0
+      && Math.abs(w.availableMajor - (w.availableMinor as number) / minorUnit) < 1e-6
+      && integer(w.creditCount, 0) && Array.isArray(w.credits) && w.creditCount === w.credits.length);
+    let sumMinor = 0;
+    let minExpiry: number | null = null;
+    for (const item of w.credits as unknown[]) {
+      requireContract(object(item) && typeof item.code === 'string' && item.code.length > 0
+        && ['referral_reward', 'goodwill_credit', 'promo_credit'].includes(String(item.kind))
+        && integer(item.amountMinor, 1)
+        && typeof item.amountMajor === 'number' && Number.isFinite(item.amountMajor) && item.amountMajor > 0
+        && Math.abs(item.amountMajor - (item.amountMinor as number) / minorUnit) < 1e-6
+        && integer(item.expiresAt, 1));
+      const entry = item as RecordValue;
+      sumMinor += entry.amountMinor as number;
+      const expAt = entry.expiresAt as number;
+      if (minExpiry === null || expAt < minExpiry) minExpiry = expAt;
+    }
+    requireContract(sumMinor === w.availableMinor && w.nextExpiryAt === minExpiry);
+    return;
+  }
   if (method === 'GET' && /\/api\/track\/[^/]+$/.test(path)) {
     requireContract(object(value) && isCity(value.pickupCity) && isCity(value.dropoffCity));
     return;

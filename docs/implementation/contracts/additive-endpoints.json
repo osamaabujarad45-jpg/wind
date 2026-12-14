@@ -855,6 +855,14 @@
         { "method": "GET", "path": "/api/markets/([^/]+)", "anonymousStatus": 404 },
         { "method": "GET", "path": "/api/payments/methods", "anonymousStatus": 200 }
       ]
+    },
+    {
+      "packet": "horizon2-wallet",
+      "source": "server/domain/wallet.ts",
+      "registrar": "registerWalletRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/me/wallet", "anonymousStatus": 401 }
+      ]
     }
   ]
 }
