@@ -10,6 +10,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { copy } from '../src/copy.ts';
 import * as marketPack from '../src/market-pack.ts';
+import * as paymentRails from '../src/payment-rails.ts';
 import * as model from '../src/model.ts';
 
 class FakeApiError extends Error {
@@ -386,6 +387,7 @@ function createSessionHarness({
     './background-location': { stopBackgroundLocation: noop },
     './driver-presence-runtime': { stopPresence: stopPresenceImpl ?? noop, suspendPresence() {}, validatePresenceContextOnLaunch: noop },
     './market-pack': marketPack,
+    './payment-rails': paymentRails,
   };
   const sessionSandbox = {
     module: { exports: {} }, exports: {},

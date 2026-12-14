@@ -2,6 +2,8 @@ import { needStaff, staffActor } from './ops.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
+import { activeMarket } from '../../src/market-pack.ts';
+import { canSettleWithRail, validatePaymentAmountMinor } from '../../src/payment-rails.ts';
 import { defaultSettings } from '../../src/model.ts';
 
 type Fail = (status: number, message: string) => never;
@@ -62,7 +64,8 @@ export class Payments {
   private fail: Fail;
   private provider: PaymentsProvider | null;
   private verify: Verifier;
-  constructor(db: Persistence, fail: Fail, provider: PaymentsProvider | null = null, verify: Verifier = () => false) { this.db = db; this.fail = fail; this.provider = provider; this.verify = verify; }
+  private configuredMarket?: string | null;
+  constructor(db: Persistence, fail: Fail, provider: PaymentsProvider | null = null, verify: Verifier = () => false, configuredMarket?: string | null) { this.db = db; this.fail = fail; this.provider = provider; this.verify = verify; this.configuredMarket = configuredMarket; }
   private async gate() { if (!(await paymentsAvailable(this.db))) this.fail(409, 'payments_unavailable'); }
   // G-COD (SRS §G): creating goods COD requires the flag. Existing COD can still be read, collected, remitted and resolved.
   private codWrites() { if (process.env.WIND_GOODS_COD !== 'on') this.fail(409, 'cod_unavailable'); }
@@ -81,12 +84,16 @@ export class Payments {
       const order = await this.order(actor, orderId, true);
       this.owner(actor, order);
       if (['cancelled', 'returned'].includes(order.status)) this.fail(409, 'order_not_payable');
-      if (!Number.isSafeInteger(body.amountMinor) || body.amountMinor <= 0) this.fail(400, 'invalid_amount');
-      if (Number(order.price_minor) !== body.amountMinor) this.fail(409, 'amount_mismatch');
-      const created = await this.db.one("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,?::uuid,?,'ILS','pending','fake',?,?,?) ON CONFLICT(business_ref) DO NOTHING RETURNING *", id, ref, orderId, order.quote_id ?? null, body.amountMinor, actor.id, now, now);
+      const market = activeMarket(this.configuredMarket);
+      const amountCheck = validatePaymentAmountMinor(body.amountMinor, market);
+      if (!amountCheck.ok) this.fail(400, 'invalid_amount');
+      const orderCurrency = typeof order.currency === 'string' && order.currency ? order.currency : 'ILS';
+      if (orderCurrency !== amountCheck.currency) this.fail(409, 'currency_mismatch');
+      if (Number(order.price_minor) !== amountCheck.amountMinor) this.fail(409, 'amount_mismatch');
+      const created = await this.db.one("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,?::uuid,?,'ILS','pending','fake',?,?,?) ON CONFLICT(business_ref) DO NOTHING RETURNING *", id, ref, orderId, order.quote_id ?? null, amountCheck.amountMinor, actor.id, now, now);
       if (created) return null;
       const existing = (await this.db.one('SELECT * FROM payment_intents WHERE business_ref=?', ref))!;
-      if (Number(existing.amount_minor) !== body.amountMinor) this.fail(409, 'idempotency_conflict');
+      if (Number(existing.amount_minor) !== amountCheck.amountMinor) this.fail(409, 'idempotency_conflict');
       return existing;
     });
     if (prior) return prior;
@@ -104,10 +111,13 @@ export class Payments {
     if (this.db.backend === 'postgres') await this.db.run("SELECT pg_advisory_xact_lock(hashtextextended('wind_settlement:' || ?, 0))", orderId);
     if (direction === 'card') {
       const cash = await this.db.one('SELECT collected_minor FROM cash_receipts WHERE order_id=?', orderId);
-      if (cash && Number(cash.collected_minor ?? 0) > 0) this.fail(409, 'settlement_conflict');
+      const collected = Math.max(0, Number(cash?.collected_minor ?? 0));
+      const decision = canSettleWithRail('card', { cashCollectedMinor: collected, digitalCapturedMinor: 0, digitalRefundedMinor: 0 });
+      if (!decision.allowed) this.fail(409, 'settlement_conflict');
     } else {
       const card = await this.db.one("SELECT id FROM payment_intents WHERE order_id=? AND status IN ('captured','partially_refunded')", orderId);
-      if (card) this.fail(409, 'settlement_conflict');
+      const decision = canSettleWithRail('cash', { cashCollectedMinor: 0, digitalCapturedMinor: card ? 1 : 0, digitalRefundedMinor: 0 });
+      if (!decision.allowed) this.fail(409, 'settlement_conflict');
     }
   }
   private async recordQueryResult(intent: Row, result: Result) {
@@ -289,7 +299,7 @@ export class Payments {
   // outstanding is explicitly closed and the row reaches a terminal state instead of waiting forever.
   async resolveCod(actor: Actor, orderId: number, body: Row) { await this.gate(); needStaff(await staffActor(this.db, actor), this.fail, 'finance'); if (body.decision !== 'returned' || typeof body.reason !== 'string' || body.reason.trim().length < 5 || body.reason.trim().length > 500) this.fail(400, 'invalid_input'); return this.tx(async () => { const row = await this.db.one('SELECT * FROM merchant_cod WHERE order_id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found'); if (['returned', 'remitted'].includes(row.status)) this.fail(409, 'cod_unavailable'); if (Number(row.collected_minor) > Number(row.remitted_minor)) this.fail(409, 'cod_outstanding'); await this.db.run("UPDATE merchant_cod SET status='returned' WHERE id=?::uuid", row.id); await this.db.run('INSERT INTO merchant_cod_events(id,cod_id,action,actor_id,amount_minor,created_at) VALUES(?::uuid,?::uuid,?,?,?,?)', randomUUID(), row.id, 'returned', actor.id, Number(row.goods_minor) - Number(row.collected_minor), Date.now()); await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'COD_RETURNED',?,?)", actor.id, orderId, JSON.stringify({ reason: body.reason.trim() }), Date.now()); return (await this.db.one('SELECT * FROM merchant_cod WHERE id=?::uuid', row.id))!; }); }
 }
-export function createPayments(db: Persistence, fail: Fail, env: NodeJS.ProcessEnv = process.env) { const config = paymentsConfig(env); return config.testFake ? new Payments(db, fail, new FakePaymentsProvider(), (_event, signature) => signature === 'test-signature') : new Payments(db, fail); }
+export function createPayments(db: Persistence, fail: Fail, env: NodeJS.ProcessEnv = process.env) { const config = paymentsConfig(env); return config.testFake ? new Payments(db, fail, new FakePaymentsProvider(), (_event, signature) => signature === 'test-signature', env.WIND_MARKET) : new Payments(db, fail, null, () => false, env.WIND_MARKET); }
 export function registerPaymentsRoutes(route: Register, service: Payments) {
   route('POST', '/api/orders/:id/payments', ctx => service.createIntent(ctx.user, Number(ctx.params[0]), ctx.body));
   route('GET', '/api/orders/:id/payments', ctx => service.getIntent(ctx.user, Number(ctx.params[0])));

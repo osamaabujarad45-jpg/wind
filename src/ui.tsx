@@ -13,6 +13,7 @@ import { linesFor, maxScale, tailRoom, wrapAbove } from './text-scale';
 import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
 import { activeMarket } from './market-pack';
+import { resolveMarketPaymentRails } from './payment-rails';
 import { ApiError, errorCode } from './api';
 import { useSession } from './session';
 import { isolate, ltr, type OrderStatus, aloud } from './model';
@@ -53,8 +54,12 @@ const EASE_OUT = cubicBezier(...themeMotion.ease);
 export type IconName = keyof typeof Ionicons.glyphMap;
 
 export function useCopy() {
-  const { language, market: sessionMarket } = useSession();
+  const { language, market: sessionMarket, paymentMethods: sessionPaymentMethods } = useSession();
   const market = sessionMarket ?? activeMarket();
+  const paymentMethods = useMemo(
+    () => sessionPaymentMethods ?? resolveMarketPaymentRails(market),
+    [sessionPaymentMethods, market],
+  );
   const rtl = language === 'ar';
   const openLink = useCallback((url: string) => launchLink(url, copy[language].err_link_open_failed), [language]);
   const err = useCallback((error: unknown) => {
@@ -67,7 +72,7 @@ export function useCopy() {
     [language, market],
   );
   return {
-    c: copy[language], language, rtl, market, openLink,
+    c: copy[language], language, rtl, market, paymentMethods, openLink,
     row: rtl ? 'row-reverse' as const : 'row' as const,
     align: rtl ? 'right' as const : 'left' as const,
     err, money,

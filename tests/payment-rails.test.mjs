@@ -11,6 +11,7 @@ import {
   paymentRailById,
   paymentRails,
   resolveMarketPaymentRails,
+  resolveSessionPaymentMethods,
   validatePaymentAmountMinor,
 } from '../src/payment-rails.ts';
 import { apiCaller } from './support/api.mjs';
@@ -82,6 +83,41 @@ assert.equal(noAvailable.methods.every(m => !m.available), true);
 const forged = resolveMarketPaymentRails({ ...ps, paymentMethods: ['cash', 'mada'] }, { digitalProviderActive: true });
 assert.deepEqual(forged.methods.map(m => m.id), ['cash'], 'mada cannot leak into Palestine');
 
+// 3b. Session payment-method parser re-validates server payloads fail-closed against the resolved market.
+assert.deepEqual(resolveSessionPaymentMethods(null, ps), resolveMarketPaymentRails(ps));
+assert.deepEqual(resolveSessionPaymentMethods({ marketId: 'jo', methods: [{ id: 'card', available: true, status: 'active' }] }, ps),
+  resolveMarketPaymentRails(ps), 'cross-market payload falls back to local market fail-closed');
+const forgedWirePs = resolveSessionPaymentMethods({
+  marketId: 'ps',
+  methods: [
+    { id: 'cash', available: true, status: 'active' },
+    { id: 'mada', available: true, status: 'active' },
+    { id: 'card', available: true, status: 'active' },
+  ],
+}, ps);
+assert.deepEqual(forgedWirePs.methods.map(m => [m.id, m.available]), [['cash', true]], 'forged digital rails cannot activate on Palestine');
+const saWire = resolveSessionPaymentMethods({
+  marketId: 'sa',
+  methods: [
+    { id: 'mada', available: true, status: 'active' },
+    { id: 'cash', available: true, status: 'active' },
+    { id: 'apple_pay', available: false, status: 'planned' },
+  ],
+}, sa);
+assert.equal(saWire.defaultMethod, 'mada');
+assert.deepEqual(saWire.methods.filter(m => m.available).map(m => m.id), ['mada', 'cash']);
+assert.equal(saWire.methods.find(m => m.id === 'apple_pay')?.available, false);
+// Malformed empty or unrecognized methods arrays fall back safely to cash-first default.
+assert.deepEqual(resolveSessionPaymentMethods({ marketId: 'ps', methods: [] }, ps), resolveMarketPaymentRails(ps));
+assert.deepEqual(resolveSessionPaymentMethods({ marketId: 'ps', methods: [{ garbage: 1 }] }, ps), resolveMarketPaymentRails(ps));
+// Explicit valid server disable of all rails is respected (defaultMethod: null).
+const psDisabled = resolveSessionPaymentMethods({
+  marketId: 'ps',
+  methods: [{ id: 'cash', available: false, status: 'planned' }],
+}, ps);
+assert.equal(psDisabled.defaultMethod, null);
+assert.equal(psDisabled.methods[0].available, false);
+
 // 4. Integer minor-unit amount validation (2-decimal ILS/AED/SAR & 3-decimal JOD fils).
 assert.deepEqual(validatePaymentAmountMinor(2050, ps), { ok: true, amountMinor: 2050, major: 20.5, currency: 'ILS' });
 assert.deepEqual(validatePaymentAmountMinor(1250, jo), { ok: true, amountMinor: 1250, major: 1.25, currency: 'JOD' });
@@ -121,6 +157,7 @@ const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
 try {
   const psLive = await call('/payments/methods');
   assert.equal(psLive.marketId, 'ps');
+  assert.deepEqual(resolveSessionPaymentMethods(psLive, ps), resolveMarketPaymentRails(ps));
   assert.equal(psLive.currency.code, 'ILS');
   assert.equal(psLive.defaultMethod, 'cash');
   assert.deepEqual(psLive.methods.filter(m => m.available).map(m => m.id), ['cash']);

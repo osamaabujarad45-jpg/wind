@@ -7,6 +7,7 @@ import * as notice from '../src/phone/notice.ts'; // pure, so the real one runs
 import { createProtectedRecovery } from '../src/protected-recovery.ts';
 import * as chatOutbox from '../src/chat-outbox.ts'; // pure, so the real one runs
 import * as marketPack from '../src/market-pack.ts'; // pure, so the real one runs
+import * as paymentRails from '../src/payment-rails.ts'; // pure, so the real one runs
 
 const source = ts.transpileModule(readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -72,6 +73,7 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
       if (path === '/session/mode' && switchResponse) return switchResponse();
       if (path === '/runtime/configuration') return {};
       if (path === '/markets') return { activeMarket: { id: 'ps' } };
+      if (path === '/payments/methods') return { marketId: 'ps', methods: [{ id: 'cash', status: 'active', available: true }] };
       throw failure; }, errorCode: e => e instanceof ApiError ? e.message : 'server_error',
       configureApi(next, onUnauthorized) { if (credential !== next) { modeRevision = undefined; revision++; } credential = next; unauthorized = onUnauthorized; }, invalidateApiSessionActions() { revision++; }, storage },
     './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision,
@@ -110,6 +112,7 @@ function session({ failKey, failure, token = 'saved-token', summary = null, plat
       if (trackingError) throw trackingError;
     } }, './driver-presence-runtime': { suspendPresence() {}, stopPresence: async () => { if (pausePresence) { pausePresence.started(); await pausePresence.promise; } }, validatePresenceContextOnLaunch: noop },
     './market-pack': marketPack,
+    './payment-rails': paymentRails,
   };
   const context = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; }, Date,
     window: { addEventListener: (event, fn) => listeners.set(event, fn), removeEventListener: event => listeners.delete(event) }, document: { documentElement: {} },
