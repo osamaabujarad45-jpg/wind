@@ -852,7 +852,8 @@
       "registrar": "registerMarketRoutes",
       "endpoints": [
         { "method": "GET", "path": "/api/markets", "anonymousStatus": 200 },
-        { "method": "GET", "path": "/api/markets/([^/]+)", "anonymousStatus": 404 }
+        { "method": "GET", "path": "/api/markets/([^/]+)", "anonymousStatus": 404 },
+        { "method": "GET", "path": "/api/payments/methods", "anonymousStatus": 200 }
       ]
     }
   ]
