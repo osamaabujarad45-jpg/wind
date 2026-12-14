@@ -61,6 +61,14 @@ export default function SavedPlaces() {
       setFailure(err(cause));
     } finally { setBusy(null); }
   }
+  function requestSave() {
+    if (!editing || !draft || busy || !draft.note.trim()) return;
+    const { label } = draft;
+    // The server keeps one Home and one Work: replacing one removes the old saved row.
+    if (label !== 'other' && data?.saved.some(place => place.id !== editing.id && place.label === label)) {
+      confirm(fill(c.savedPlaceReplaceConfirm, { label: c[`place_${label}`] }), () => { void save(); }, c.savedPlaceReplace, c.cancel);
+    } else void save();
+  }
   async function remove(place: SavedPlace) {
     if (busy) return;
     setBusy('delete'); setFailure('');
@@ -89,7 +97,7 @@ export default function SavedPlaces() {
       <View style={{ gap: space[2] }}>
         <Button title={c.setOnMap} icon="location-outline" variant="outline" disabled={!!busy}
           onPress={() => setPinFor({ start: draft.point ?? city(editing.city) })} />
-        <Button title={c.save} icon="checkmark-outline" loading={busy === 'save'} disabled={!!busy || !draft.note.trim()} onPress={() => { void save(); }} />
+        <Button title={c.save} icon="checkmark-outline" loading={busy === 'save'} disabled={!!busy || !draft.note.trim()} onPress={requestSave} />
         <Button title={c.cancel} variant="ghost" disabled={!!busy} onPress={close} />
         <Button title={c.forgetPlace} variant="danger" disabled={!!busy}
           onPress={() => confirm(c.forgetPlaceConfirm, () => { void remove(editing); }, c.forgetPlace, c.no)} />

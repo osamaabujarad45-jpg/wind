@@ -289,11 +289,50 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
   assert.match(address.accessibilityLabel, /Pin at 31\.90000, 35\.20000$/, 'TalkBack hears where the pin is');
   h.unmount();
 }
+function savedPlacesScreen(language, data, calls, confirm = () => { throw new Error('unexpected confirmation'); }) {
+  const ui = Object.fromEntries('Button Choices ErrorText Field Header ListGroup ListRow Loading Screen Txt'.split(' ').map(name => [name, name]));
+  return harness('app/places.tsx', false, { modules: {
+    'react-native': { View: 'View', AccessibilityInfo: { announceForAccessibility() {} } },
+    '../model': model, '../pin-sheet': { __esModule: true, default: 'PinSheet' },
+    '../api': { api: async (...args) => { calls.push(args); return data; }, useApi: () => ({ data, setData() {}, reload() {} }) },
+    '../ui': { ...ui, useCopy: () => ({ c: copy[language], language }), haptic: { success() {} }, fill, confirm },
+    '../session': { useSession: () => ({ me: { user: { role: 'customer' } } }) },
+    '../wind-kit': { SkeletonList: 'SkeletonList' }, '../theme': { space: {} },
+  } });
+}
+
+for (const language of ['en', 'ar']) for (const label of ['home', 'work']) for (const scenario of ['occupied', 'vacant', 'same row']) {
+  const c = copy[language], calls = [], dialogs = [];
+  const draft = { id: 1, label: scenario === 'same row' ? label : 'other', city: 'ramallah', note: 'First' };
+  const prior = { id: 2, label, city: 'ramallah', note: 'Previous' };
+  const screen = savedPlacesScreen(language, { saved: scenario === 'occupied' ? [draft, prior] : [draft], recent: [] },
+    calls, (message, replace, yes, no) => dialogs.push({ message, replace, yes, no }));
+  screen.render(screen.exports.default, {});
+  find(screen.tree, 'ListRow').onPress(); screen.render();
+  find(screen.tree, 'Choices').onChange(label);
+  find(screen.tree, 'Field').onChangeText('  Revised landmark  ');
+  screen.render(); find(screen.tree, 'Button', c.save).onPress();
+  if (scenario === 'occupied') {
+    assert.equal(dialogs[0].message, fill(c.savedPlaceReplaceConfirm, { label: c[`place_${label}`] }));
+    assert.equal(dialogs[0].yes, c.savedPlaceReplace);
+    assert.equal(dialogs[0].no, c.cancel);
+    assert.equal(calls.length, 0, 'no PATCH before explicit Replace');
+    dialogs.shift(); // Cancel just dismisses the native Alert; only Replace has an action.
+    await flush(); screen.render();
+    assert.equal(calls.length, 0);
+    assert.equal(find(screen.tree, 'Choices').value, label, 'Cancel preserves the pending draft label');
+    assert.equal(find(screen.tree, 'Field').value, '  Revised landmark  ', 'Cancel preserves the pending note');
+    find(screen.tree, 'Button', c.save).onPress();
+    dialogs.shift().replace();
+  } else assert.equal(dialogs.length, 0, 'vacant label or same row saves without a prompt');
+  await flush();
+  assert.deepEqual(plain(calls), [['/me/places/1', { label, note: 'Revised landmark' }, 'PATCH']]);
+  screen.unmount();
+}
+
 { // Saved-place PATCH cannot change city. Use the actual screen callback on the actual pin modal.
   for (const language of ['en', 'ar']) {
     const calls = [], c = copy[language];
-    const ui = Object.fromEntries('Button Choices ErrorText Field Header ListGroup ListRow Loading Screen Txt'.split(' ').map(name => [name, name]));
-    const reactNative = { View: 'View', AccessibilityInfo: { announceForAccessibility() {} } };
     const { latitude, longitude } = model.city('ramallah');
     const original = { latitude, longitude };
     const otherCity = model.city('hebron');
@@ -306,13 +345,7 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
     assert.equal(model.nearestCity(overlap), 'bireh');
     assert.ok(model.withinCityRange('ramallah', overlap), 'Al-Bireh also satisfies the server bound for Ramallah');
     const data = { saved: [{ id: 1, label: 'other', city: 'ramallah', note: 'Landmark', point: original, pinSaved: true }], recent: [] };
-    const screen = harness('app/places.tsx', false, { modules: {
-      'react-native': reactNative, '../model': model, '../pin-sheet': { __esModule: true, default: 'PinSheet' },
-      '../api': { api: async (...args) => { calls.push(args); return data; }, useApi: () => ({ data, setData() {}, reload() {} }) },
-      '../ui': { ...ui, useCopy: () => ({ c, language }), haptic: { success() {} }, fill },
-      '../session': { useSession: () => ({ me: { user: { role: 'customer' } } }) },
-      '../wind-kit': { SkeletonList: 'SkeletonList' }, '../theme': { space: {} },
-    } });
+    const screen = savedPlacesScreen(language, data, calls);
     screen.render(screen.exports.default, {});
     find(screen.tree, 'ListRow').onPress();
     screen.render(); find(screen.tree, 'Button', c.setOnMap).onPress(); screen.render();
