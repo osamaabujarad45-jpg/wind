@@ -1,7 +1,9 @@
 // The shop's catalogue (DLV-01, MER-02): sections, items, prices in shekels (stored as agorot), sold by weight, and the
 // out-of-stock switch, which is the edit a busy shop makes most often.
 import { useMemo, useRef, useState } from 'react';
+import { useIsFocused } from 'expo-router';
 import { ActivityIndicator, Platform, Switch, View } from 'react-native';
+import { useAnnouncement } from '../../announcements';
 import { api, ApiError, useApi } from '../../api';
 import { isolate, minorFromText, type Merchant, type MerchantItem, type ShopCategory, aloud } from '../../model';
 import { newRequestId } from '../../command-id';
@@ -14,6 +16,7 @@ import { useTheme } from '../../theme-context';
 import { SkeletonList } from '../../wind-kit';
 
 export default function MerchantCatalogue() {
+  const focused = useIsFocused();
   const { palette } = useTheme();
   const { c, language, money, err } = useCopy();
   const { me } = useSession();
@@ -32,6 +35,8 @@ export default function MerchantCatalogue() {
   const filtered = useMemo(() => filterCatalogueItems(allItems ?? [], query, stockFilter), [allItems, query, stockFilter]);
   const inStockCount = useMemo(() => (allItems ?? []).filter(i => i.available).length, [allItems]);
   const outOfStockCount = (allItems?.length ?? 0) - inStockCount;
+  const noMatches = !!allItems?.length && filtered.length === 0;
+  useAnnouncement(focused && !editing && noMatches ? c.merchantNoMatchingItems : '');
   if (!data) return <Screen><Header title={c.merchantCatalogue} back={back} />{error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />}</Screen>;
   function toggle(item: MerchantItem) {
     return once(async () => {
@@ -54,7 +59,8 @@ export default function MerchantCatalogue() {
     <Header title={c.merchantCatalogue} back={back} />
     {!data.items.length && <Empty icon="pricetags-outline" title={c.merchantNoItems} body={c.merchantNoItemsBody} />}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-    {data.items.length >= 4 && <View style={{ marginBottom: space[3] }}>
+    {/* Keep the way to clear a filter if a refresh leaves fewer than four items. */}
+    {(data.items.length >= 4 || query !== '' || stockFilter !== 'all') && <View style={{ marginBottom: space[3] }}>
       <Field label={c.merchantSearchItems} value={query} onChangeText={setQuery} maxLength={60} />
       <FilterChips label={c.merchantCatalogue} value={stockFilter} onChange={setStockFilter} items={[
         { key: 'all', label: `${c.all} ${data.items.length}` },
@@ -62,7 +68,7 @@ export default function MerchantCatalogue() {
         { key: 'out', label: `${c.merchantNotInStock} ${outOfStockCount}` },
       ]} />
     </View>}
-    {data.items.length > 0 && !filtered.length && <Empty icon="search-outline" title={c.merchantNoItems} />}
+    {noMatches && <Empty icon="search-outline" title={c.merchantNoMatchingItems} />}
     {sections.map(section => <View key={section} style={{ marginBottom: space[5] }}>
       <Section title={isolate(section)} />
       {filtered.filter(i => i.section === section).map(i => <View key={i.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: space[2] }}>

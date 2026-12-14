@@ -419,7 +419,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
 export function Check({ checked, onChange, label, disabled, error }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; error?: string }) {
   const { palette } = useTheme();
   return <View>
-    <Press accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} disabled={disabled}
+    <Press accessibilityRole="checkbox" accessibilityLabel={aloud(label)} accessibilityState={{ checked }} disabled={disabled}
       onPress={() => onChange(!checked)} style={{ minHeight: size.control, justifyContent: 'center' }}>
       <Row gap={8}>
         <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22} color={error ? palette.error : checked ? palette.olive : palette.secondary} />

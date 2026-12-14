@@ -614,4 +614,41 @@ for (const language of ['en', 'ar']) {
   h.unmount();
 }
 
+// Privacy boundary: local-only `distanceFrom` renders row distances without leaking GPS `near=` in /places/suggest or /places/search URLs.
+{
+  const paths = [];
+  const nearGps = { latitude: 31.9038, longitude: 35.2034 };
+  const target = { latitude: 31.9165, longitude: 35.2034 }; // ~1.4 km north
+  const h = createTripSearchHarness({
+    language: 'ar',
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: path => {
+      paths.push(path);
+      return Promise.resolve({ hits: path.startsWith('/places/suggest?') ? [] : [{ name: 'نقطة قريبة', detail: 'رام الله', ...target }] });
+    },
+  });
+  const props = {
+    service: 'parcel', field: 'dropoff', onField() {}, pickupText: 'موقعك الحالي', dropoffText: '',
+    near: null, distanceFrom: nearGps,
+    places: { saved: [{ id: 1, label: 'home', city: 'ramallah', note: 'المنارة', point: target }], recent: [] },
+    locating: false, onPick() {}, onMap() {}, onLocate() {}, onClose() {}, onForget() {},
+  };
+  let tree = h.render(props);
+  const homeRow = collect(tree).find(n => typeof n.type === 'function' && n.props?.title === copy.ar.place_home);
+  assert.equal(homeRow?.props?.distance, `1.4\u00a0${copy.ar.km}`, 'distanceFrom displays local distance when near is null');
+  collect(tree).filter(n => n.type === 'TextInput')[1].props.onChangeText('نقطة');
+  h.render(props); h.flushTimers(); await Promise.resolve(); await Promise.resolve();
+  tree = h.render(props);
+  const widerBtn = collect(tree).find(n => n.type === 'Button' && n.props?.icon === 'map-outline');
+  assert.ok(widerBtn);
+  widerBtn.props.onPress();
+  await Promise.resolve(); await Promise.resolve();
+  tree = h.render(props);
+  const wideRow = collect(tree).find(n => typeof n.type === 'function' && n.props?.title === 'نقطة قريبة');
+  assert.equal(wideRow?.props?.distance, `1.4\u00a0${copy.ar.km}`, 'wider map hit shows local distanceFrom distance');
+  assert.equal(paths.length, 2);
+  assert.ok(paths.every(p => !p.includes('near=')), `GPS distanceFrom must never leak into API URLs: ${JSON.stringify(paths)}`);
+  h.unmount();
+}
+
 console.log('trip-search-race: deterministic client regression fixture passed (not a device test)');

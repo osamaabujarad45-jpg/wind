@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { receiptActions } from '../src/receipt-actions.ts';
-import { finishedStatuses } from '../src/model.ts';
-import { copy } from '../src/copy.ts';
+import { aloud, finishedStatuses, ltr, orderCode } from '../src/model.ts';
+import { copy, fill } from '../src/copy.ts';
 
 const statuses = ['requested', 'searching', 'assigned', 'at_pickup', 'in_transit', 'on_hold', 'returning', 'completed', 'returned', 'cancelled'];
 for (const service of ['ride', 'parcel', 'shop']) for (const status of statuses) {
@@ -23,4 +23,15 @@ assert.match(support, /const captionOrder = lostItem \? orderId : linked;/);
 assert.match(support, /\{captionOrder != null &&[\s\S]*code\(captionOrder\)/);
 assert.match(support, /lostItem \? \{ orderId, topic: 'lost_item' \}/);
 assert.match(support, /const offerOrder = !lostItem && /);
+// The optional attachment shares the kit checkbox (named, 48 dp); the receipt stays LTR, even in Arabic.
+const attachment = /offerOrder && <Check\b([^>]*)\/>/.exec(support)?.[1] ?? '';
+assert.match(attachment, /checked=\{attach\}/);
+assert.match(attachment, /onChange=\{setAttach\}/);
+assert.match(attachment, /label=\{fill\(c\.supportAttachOrder, \{ order: code\(orderId\) \}\)\}/);
+assert.match(support, /const code = \(id: number\) => ltr\(orderCode\(id\)\);/);
+for (const [language, spoken] of [['ar', 'إرفاق الطلب W-00007'], ['en', 'Attach order W-00007']]) {
+  const label = fill(copy[language].supportAttachOrder, { order: ltr(orderCode(7)) });
+  assert.ok(label.includes('\u2066W-00007\u2069'));
+  assert.equal(aloud(label), spoken);
+}
 console.log('receipt actions: lost item only for a finished order\'s customer, sent with its order and topic');
