@@ -73,6 +73,11 @@ const saMadaOnly = resolveMarketPaymentRails(sa, { digitalProviderActive: true, 
 assert.deepEqual(saMadaOnly.methods.filter(m => m.available).map(m => m.id), ['mada', 'cash']);
 assert.equal(saMadaOnly.methods.find(m => m.id === 'apple_pay')?.available, false);
 
+// When all enabled rails are unavailable (e.g. cash excluded and provider offline), defaultMethod is null, never an unavailable rail.
+const noAvailable = resolveMarketPaymentRails(sa, { digitalProviderActive: false, enabledRails: ['card'] });
+assert.equal(noAvailable.defaultMethod, null, 'defaultMethod must be null when no rail is available');
+assert.equal(noAvailable.methods.every(m => !m.available), true);
+
 // Even if a caller passes a synthetic market listing mada in PS, the descriptor's market allowlist refuses it.
 const forged = resolveMarketPaymentRails({ ...ps, paymentMethods: ['cash', 'mada'] }, { digitalProviderActive: true });
 assert.deepEqual(forged.methods.map(m => m.id), ['cash'], 'mada cannot leak into Palestine');
@@ -132,6 +137,11 @@ try {
   assert.equal(saLive.marketId, 'sa');
   assert.ok(saLive.methods.some(m => m.id === 'mada' && m.status === 'planned'));
 
+  const joTrimmed = await call('/payments/methods?market=%20JO%20');
+  assert.equal(joTrimmed.marketId, 'jo');
+
+  await call('/payments/methods?market=', { expect: 404 });
+  await call('/payments/methods?market=%20%20', { expect: 404 });
   await call('/payments/methods?market=unknown', { expect: 404 });
 } finally {
   await shutdown();

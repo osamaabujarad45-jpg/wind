@@ -43,7 +43,7 @@ export type MarketPaymentMethods = {
     readonly symbol: { readonly ar: string; readonly en: string };
   };
   readonly cashFirst: boolean;
-  readonly defaultMethod: PaymentRailId;
+  readonly defaultMethod: PaymentRailId | null;
   readonly methods: readonly ResolvedPaymentRail[];
 };
 
@@ -139,7 +139,7 @@ export function resolveMarketPaymentRails(
     ? methods.find(m => m.id === 'cash' && m.available)?.id
     : undefined;
   const firstAvailable = methods.find(m => m.available)?.id;
-  const defaultMethod: PaymentRailId = preferredCash ?? firstAvailable ?? 'cash';
+  const defaultMethod: PaymentRailId | null = preferredCash ?? firstAvailable ?? null;
 
   return {
     marketId: market.id,

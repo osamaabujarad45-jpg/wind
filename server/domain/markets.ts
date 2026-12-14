@@ -26,8 +26,11 @@ export function registerMarketRoutes(route: Register, deps: Deps) {
   }, true);
 
   route('GET', '/api/payments/methods', ({ query }) => {
-    const requested = query.get('market')?.trim();
-    const target = requested ? marketById(requested) : activeMarket(deps.configuredMarket);
+    const hasMarketParam = query.has('market');
+    const requested = (query.get('market') ?? '').trim();
+    const target = hasMarketParam
+      ? (requested ? marketById(requested) : undefined)
+      : activeMarket(deps.configuredMarket);
     if (!target) deps.fail(404, 'not_found');
     return resolveMarketPaymentRails(target, { digitalProviderActive: deps.digitalProviderActive === true });
   }, true);
