@@ -109,6 +109,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
       const expected = expectedCenter.current;
       // Ignore the old viewport while a fresh fix is still crossing the bridge.
       if (expected && Math.abs(expected.latitude - m.latitude) + Math.abs(expected.longitude - m.longitude) > 0.000001) return;
+      expectedCenter.current = null; // once the target centre arrives, non-gesture moves (e.g. keyboard arrow pan) can settle
       reported.current = { latitude: m.latitude, longitude: m.longitude };
       events.onCenter?.(reported.current);
     }

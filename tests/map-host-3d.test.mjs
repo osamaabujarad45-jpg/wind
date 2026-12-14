@@ -81,6 +81,34 @@ function load(file, modules, extra = {}) {
   assert.deepEqual(plain(places), [{ name: 'Al-Bireh Pharmacy', latitude: 31.9, longitude: 35.21, class: 'pharmacy' }]);
   h.unmount();
 }
+{ // Stale viewports are dropped until expectedCenter arrives, after which a keyboard arrow pan (moving -> center without gesture) settles cleanly.
+  const h = hooks();
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const centers = [];
+  let moving = false, api;
+  const render = update => h.run(() => {
+    api = bridge.useMapBridge(update, () => {}, {
+      onFail() {},
+      onMoving: () => { moving = true; },
+      onCenter: p => { moving = false; centers.push(p); },
+    });
+  });
+  const target = { latitude: 32.11472, longitude: 35.07559 };
+  const shifted = { latitude: 32.11572, longitude: 35.07659 };
+  render({ mode: 'pin', center: target, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'drawing' }));
+  render({ mode: 'pin', center: target, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'center', latitude: 31.9038, longitude: 35.2034 }));
+  assert.equal(centers.length, 0, 'stale pre-arrival viewport is dropped while target center crosses the bridge');
+  api.receive(JSON.stringify({ type: 'center', ...target }));
+  assert.deepEqual(plain(centers), [target], 'target center arrives and clears the arrival guard');
+  api.receive(JSON.stringify({ type: 'moving' }));
+  assert.equal(moving, true, 'keyboard arrow pan starts moving without emitting gesture');
+  api.receive(JSON.stringify({ type: 'center', ...shifted }));
+  assert.equal(moving, false, 'first keyboard arrow pan settles and re-enables Confirm');
+  assert.deepEqual(plain(centers), [target, shifted], 'keyboard arrow pan reports the shifted center');
+  h.unmount();
+}
 
 // 2. Reverse geocoding: one request per ~11 m cell and language, 64 cells kept, an aborted answer never cached.
 {

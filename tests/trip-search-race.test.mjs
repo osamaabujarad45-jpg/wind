@@ -219,8 +219,10 @@ for (const language of ['en', 'ar']) {
 
   let dropdownOpen = true;
   let confirmedPin = null;
+  let previewCamera = null;
   let camera = { latitude: 31.9038, longitude: 35.2034 };
   let pickCount = 0;
+  let mapCount = 0;
 
   const baseProps = {
     service: 'ride',
@@ -238,7 +240,13 @@ for (const language of ['en', 'ar']) {
       dropdownOpen = false;
       harness.unmount();
     },
-    onMap: () => {},
+    onMap: (_field, at, locality) => {
+      mapCount++;
+      previewCamera = at ? { latitude: at.latitude, longitude: at.longitude, note: locality?.name ?? '' } : null;
+      if (at) camera = { latitude: at.latitude, longitude: at.longitude };
+      dropdownOpen = false;
+      harness.unmount();
+    },
     onLocate: () => {},
     onClose: () => { dropdownOpen = false; },
     onForget: () => {},
@@ -269,13 +277,16 @@ for (const language of ['en', 'ar']) {
   await Promise.resolve();
   tree = harness.render(baseProps);
 
-  // Confirm Query B's pin before Query A returns.
+  // Confirm Query B's town hit opens pin preview (onMap, not direct onPick) before Query A returns.
   const bidyaRow = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Bidya');
   assert.ok(bidyaRow, 'Query B hit renders in TripSearch dropdown');
   bidyaRow.props.onPress();
 
-  assert.equal(dropdownOpen, false, 'dropdown closed on pin confirmation');
-  assert.deepEqual(confirmedPin, { latitude: 32.11472, longitude: 35.07559, revision: 1, note: 'Bidya' });
+  assert.equal(dropdownOpen, false, 'dropdown closed when opening town pin preview');
+  assert.equal(pickCount, 0, 'town hit does not directly confirm a stop before pin preview');
+  assert.equal(confirmedPin, null, 'town hit leaves confirmedPin unset until pin confirmation');
+  assert.equal(mapCount, 1, 'town hit opens map pin preview once');
+  assert.deepEqual(previewCamera, { latitude: 32.11472, longitude: 35.07559, note: 'Bidya' });
   assert.deepEqual(camera, { latitude: 32.11472, longitude: 35.07559 });
 
   // Simulate 800 ms elapsed: Query A finally resolves even though abort() failed.
@@ -286,10 +297,65 @@ for (const language of ['en', 'ar']) {
   await Promise.resolve();
   await Promise.resolve();
 
-  assert.equal(pickCount, 1, 'late Query A never triggers another pick');
+  assert.equal(pickCount, 0, 'late Query A never triggers a direct pick');
+  assert.equal(mapCount, 1, 'late Query A never triggers another preview');
   assert.equal(dropdownOpen, false, 'dropdown stays closed after late Query A resolves');
-  assert.deepEqual(confirmedPin, { latitude: 32.11472, longitude: 35.07559, revision: 1, note: 'Bidya' }, 'pin coordinates and revision remain unchanged');
+  assert.deepEqual(previewCamera, { latitude: 32.11472, longitude: 35.07559, note: 'Bidya' }, 'preview target stays unchanged');
   assert.deepEqual(camera, { latitude: 32.11472, longitude: 35.07559 }, 'camera stays unchanged');
+}
+
+// Scenario 1b: Direct POI pick closes dropdown via onPick and late Query A never overrides confirmed pin.
+{
+  const requests = new Map();
+  const harness = createTripSearchHarness({
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: path => {
+      const d = deferred();
+      requests.set(path, d);
+      return d.promise;
+    },
+  });
+  let dropdownOpen = true;
+  let confirmedPin = null;
+  let pickCount = 0;
+  const props = {
+    service: 'ride', field: 'dropoff', onField: () => {}, pickupText: 'Ramallah', dropoffText: '',
+    near: { latitude: 31.9038, longitude: 35.2034 }, places: { saved: [], recent: [] }, locating: false,
+    onPick: (_field, place) => {
+      pickCount++;
+      confirmedPin = { latitude: place.point.latitude, longitude: place.point.longitude, revision: (confirmedPin?.revision ?? 0) + 1, note: place.note };
+      dropdownOpen = false;
+      harness.unmount();
+    },
+    onMap: () => { throw new Error('POI hit must pick directly, not open locality preview'); },
+    onLocate: () => {}, onClose: () => { dropdownOpen = false; }, onForget: () => {},
+  };
+  let tree = harness.render(props);
+  const dropoffInput = t => collect(t).filter(n => n.type === 'TextInput')[1];
+  dropoffInput(tree).props.onChangeText('Hospital');
+  tree = harness.render(props);
+  harness.flushTimers();
+  const keyA = [...requests.keys()].find(k => k.includes('q=Hospital'));
+  dropoffInput(tree).props.onChangeText('Al-Noor');
+  tree = harness.render(props);
+  harness.flushTimers();
+  const keyB = [...requests.keys()].find(k => k.includes('q=Al-Noor'));
+  requests.get(keyB).resolve({
+    hits: [{ name: 'Al-Noor Pharmacy', detail: 'Ramallah', latitude: 31.90311, longitude: 35.20311, kind: 'health', placeKey: 'osm:n10' }],
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  tree = harness.render(props);
+  const row = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Al-Noor Pharmacy');
+  assert.ok(row);
+  row.props.onPress();
+  assert.equal(dropdownOpen, false, 'POI pick closes dropdown');
+  assert.deepEqual(confirmedPin, { latitude: 31.90311, longitude: 35.20311, revision: 1, note: 'Al-Noor Pharmacy' });
+  requests.get(keyA).resolve({ hits: [{ name: 'Old Hospital', detail: 'Ramallah', latitude: 31.91, longitude: 35.21, kind: 'health' }] });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(pickCount, 1, 'late Query A never triggers another POI pick');
+  assert.deepEqual(confirmedPin, { latitude: 31.90311, longitude: 35.20311, revision: 1, note: 'Al-Noor Pharmacy' });
 }
 
 // Scenario 2: Even while TripSearch stays mounted (e.g. user cleared/changed query), late Query A with failed abort() never overwrites Query B's rows.
@@ -385,14 +451,14 @@ for (const language of ['en', 'ar']) {
   harness.flushTimers();
   const keyPick1 = [...requests.keys()].find(k => k.includes('q=Bidya'));
   requests.get(keyPick1).resolve({
-    hits: [{ name: 'Bidya', detail: 'Salfit', latitude: 32.11472, longitude: 35.07559, kind: 'town' }],
+    hits: [{ name: 'Bidya Clinic', detail: 'Salfit', latitude: 32.11472, longitude: 35.07559, kind: 'health' }],
   });
   await Promise.resolve();
   await Promise.resolve();
   tree = harness.render(makeProps());
 
   // Start another pickup query (in-flight when user taps a saved/recent row or current hit before cleanup).
-  const bidyaRow = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Bidya');
+  const bidyaRow = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Bidya Clinic');
   assert.ok(bidyaRow);
   bidyaRow.props.onPress();
   // Re-render on dropoff (stays mounted), then return to pickup and type 'Bidya' again without resolving the new request yet.
@@ -402,7 +468,7 @@ for (const language of ['en', 'ar']) {
   pickupInput(tree).props.onChangeText('Bidya');
   tree = harness.render(makeProps());
   const staleRows = collect(tree).filter(n => n.type === 'Row' || n.type?.name === 'Row').map(n => n.props?.title);
-  assert.equal(staleRows.includes('Bidya'), false, 'cleared answer after pick does not flash stale hits before fresh request resolves');
+  assert.equal(staleRows.includes('Bidya Clinic'), false, 'cleared answer after pick does not flash stale hits before fresh request resolves');
 
   // Also verify an in-flight request that resolves after pick() BEFORE effect cleanup is dropped by suggestSeq.current++.
   const makeSavedProps = () => ({
