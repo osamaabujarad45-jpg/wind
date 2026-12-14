@@ -529,6 +529,36 @@ for (const [id, arabic, ...queries] of [
   }
 }
 
+// 14 Dec locality batch: GeoNames roster and ordinary transliterations, with stable public OSM rows and display labels.
+for (const [key, ar, en, kind, lat, lng, ...queries] of [
+  ['osm:n3535939784', 'عسلة', 'Essla', 'town', 32.1728, 35.03411, '‘Aslah', 'Aslah', 'Isla'],
+  ['osm:n5616270718', 'عناب الكبير', 'Anab al-Kabir', 'town', 31.39704, 34.92776, '‘Innāb al Kabīr', 'Innab al Kabir'],
+  ['osm:n5832945685', 'دير العسل التحتا', 'دير العسل التحتا', 'town', 31.47319, 34.94511, 'Dayr al ‘Asal at Taḩtā', 'Dayr al Asal at Tahta'],
+  ['osm:n8356330264', 'حتا', 'Hitta', 'town', 31.62019, 35.02126, 'Ḩattā', 'Hatta'],
+  ['osm:n8356754411', 'الصرة', 'Al-Sura', 'town', 31.47145, 35.00224, 'As Surrah Hebron', 'As Surrah الخليل', 'الصرة الخليل'],
+  ['osm:n8261054235', 'ظهر المالح', 'Dhaher Al-Malih', 'area', 32.47322, 35.15984, 'Z̧ahr al Māliḩ', 'Zahr al Malih'],
+]) {
+  assert.equal(rawByOsmId.get(key)?.[0], ar, 'unchanged OSM Arabic identity');
+  for (const query of [ar, ...queries]) for (const lang of ['ar', 'en']) {
+    const hit = suggestPlaces(query, lang, null, 5)[0];
+    assert.deepEqual([hit?.placeKey, hit?.name, hit?.kind, hit?.latitude, hit?.longitude],
+      [key, lang === 'ar' ? ar : en, kind, lat, lng], query + ' keeps the locality’s canonical result for ' + lang);
+  }
+}
+
+for (const lang of ['ar', 'en']) {
+  // Unqualified Surrah is ambiguous. It now includes Al-Sura, Hebron without hiding the existing Nablus results.
+  const hits = suggestPlaces('Aş Şūrrah', lang, null, 5);
+  assert.equal(hits[0]?.placeKey, 'osm:n432125270', 'the existing Nablus shop still ranks first unqualified');
+  const surrah = hits.find(h => h.placeKey === 'osm:n8356754411');
+  assert.deepEqual([surrah?.name, surrah?.detail, surrah?.kind, surrah?.latitude, surrah?.longitude],
+    [lang === 'ar' ? 'الصرة' : 'Al-Sura', lang === 'ar' ? 'الخليل' : 'Hebron', 'town', 31.47145, 35.00224]);
+  assert.equal(suggestPlaces('Sarra Nablus', lang, null, 5)[0]?.placeKey, 'osm:n334217329', 'Nablus namesake stays separate');
+  assert.equal(suggestPlaces('ام عسلة', lang, null, 5)[0]?.placeKey, 'osm:n5621325186', 'Umm Asla, Bethlehem, stays separate');
+  assert.ok(!suggestPlaces('دير العسل الفوقا', lang, null, 5).some(h => h.placeKey === 'osm:n5832945685'));
+  assert.ok(!suggestPlaces('عناب الصغير', lang, null, 5).some(h => h.placeKey === 'osm:n5616270718'));
+}
+
 // Unverified locality candidate Qira / قيرة (PCBS 251290) stays separate until viewport point & reuse rights are cleared.
 assert.notEqual(suggestPlaces('قيرة', 'ar', null, 5)[0]?.kind, 'town', 'قيرة is not published as an unverified town');
 assert.equal(suggestPlaces('Qira', 'en', null, 5).some(h => h.kind === 'town'), false, 'Qira is not published as an unverified town');
