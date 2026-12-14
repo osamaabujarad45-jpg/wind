@@ -1806,6 +1806,7 @@ const ar = {
   service: 'الخدمة',
   route: 'الطريق',
   payment: 'التحصيل',
+  paymentMethod: 'طريقة الدفع',
   paymentUnconfirmed: 'نقداً للسائق، لا تؤكّده ويند', // no moment: a sender-paid parcel pays at pickup, others at delivery
   cashRecordedByDriver: 'سجّله السائق: {a}',
   paymentNotRecorded: 'نقداً عند التسليم، لم يُسجَّل الاستلام بعد',
@@ -4104,6 +4105,7 @@ const en: Copy = {
   service: 'Service',
   route: 'Route',
   payment: 'Collection',
+  paymentMethod: 'Payment method',
   paymentUnconfirmed: 'Cash to the driver, not confirmed by Wind',
   cashRecordedByDriver: 'Recorded by the driver: {a}',
   paymentNotRecorded: 'Cash at delivery, collection not recorded yet',

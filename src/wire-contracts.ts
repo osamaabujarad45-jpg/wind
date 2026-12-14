@@ -132,6 +132,17 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     return;
   }
   if (path.endsWith('/api/me/recipients/remove')) { requireContract(object(value) && value.ok === true); return; }
+  if (path.endsWith('/api/me/wallet')) {
+    requireContract(object(value) && typeof value.marketId === 'string' && object(value.currency) && typeof value.currency.code === 'string'
+      && integer(value.availableMinor, 0) && typeof value.availableMajor === 'number' && Number.isFinite(value.availableMajor)
+      && integer(value.creditCount, 0) && (value.nextExpiryAt === null || integer(value.nextExpiryAt, 1))
+      && Array.isArray(value.credits) && value.credits.every((item: unknown) =>
+        object(item) && typeof item.code === 'string' && item.code.length > 0
+        && ['referral_reward', 'goodwill_credit', 'promo_credit'].includes(String(item.kind))
+        && integer(item.amountMinor, 1) && typeof item.amountMajor === 'number' && Number.isFinite(item.amountMajor)
+        && integer(item.expiresAt, 1)));
+    return;
+  }
   if (method === 'GET' && /\/api\/track\/[^/]+$/.test(path)) {
     requireContract(object(value) && isCity(value.pickupCity) && isCity(value.dropoffCity));
     return;

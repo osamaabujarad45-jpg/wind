@@ -6,9 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { marketById } from '../src/market-pack.ts';
 import {
+  activePaymentRails,
   canSettleWithRail,
+  effectivePaymentRail,
+  hasMultiplePaymentRails,
   isPaymentRailId,
   paymentRailById,
+  paymentRailLabel,
   paymentRails,
   resolveMarketPaymentRails,
   resolveSessionPaymentMethods,
@@ -133,6 +137,20 @@ const psDisabled = resolveSessionPaymentMethods({
 }, ps);
 assert.equal(psDisabled.defaultMethod, null);
 assert.equal(psDisabled.methods[0].available, false);
+
+// 3c. Checkout selector helpers: single-rail hides selector; multi-rail resolves selected rail fail-closed.
+assert.equal(hasMultiplePaymentRails(resolveMarketPaymentRails(ps)), false, 'Palestine stays single-rail cash-only');
+assert.deepEqual(activePaymentRails(resolveMarketPaymentRails(ps)).map(r => r.id), ['cash']);
+assert.equal(effectivePaymentRail(resolveMarketPaymentRails(ps), 'card'), 'cash', 'disallowed rail fails closed to cash');
+assert.equal(hasMultiplePaymentRails(saDigital), true);
+assert.equal(effectivePaymentRail(saDigital, 'apple_pay'), 'apple_pay');
+assert.equal(effectivePaymentRail(saDigital, 'google_pay'), 'mada', 'unavailable rail falls back to market default mada');
+assert.equal(effectivePaymentRail(saDigital, null), 'mada');
+assert.equal(effectivePaymentRail(noAvailable, 'cash'), null);
+assert.equal(paymentRailLabel(saDigital, 'mada', 'ar'), 'مدى');
+assert.equal(paymentRailLabel(saDigital, 'mada', 'en'), 'mada');
+assert.equal(paymentRailLabel(resolveMarketPaymentRails(ps), 'cash', 'ar'), 'نقداً');
+assert.equal(paymentRailLabel(resolveMarketPaymentRails(ps), 'card', 'en'), 'Card');
 
 // 4. Integer minor-unit amount validation (2-decimal ILS/AED/SAR & 3-decimal JOD fils).
 assert.deepEqual(validatePaymentAmountMinor(2050, ps), { ok: true, amountMinor: 2050, major: 20.5, currency: 'ILS' });
