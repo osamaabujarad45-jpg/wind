@@ -209,8 +209,8 @@ function load(file, modules, extra = {}) {
   const end = book.indexOf('  function confirmPinSpot()', start);
   assert.ok(start >= 0 && end > start, 'booking reverse lookup belongs to the pin effect');
   const effect = book.slice(start, end);
-  assert.match(effect, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| localityPin\) return;/,
-    'unconfirmed localities skip reverse lookup; other pin flows keep it');
+  assert.match(effect, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| \(localityPin && !pinMoved\)\) return;/,
+    'untouched localities skip reverse lookup; moved and other pin flows keep it');
   assert.match(effect, /const request = new AbortController\(\);/);
   assert.match(effect, /describe\(pinPoint, request\.signal\)/);
   assert.match(effect, /\}, 100\);/, 'moveend already waits for inertia: 100 ms, not 200');

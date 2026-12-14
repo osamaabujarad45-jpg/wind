@@ -46,7 +46,7 @@ const context = {
   AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'pickup',
   pickupLocation: next => { signal = next; return new Promise(resolve => { resolveFix = resolve; }); },
   get locating() { return locating; }, mapReady: true, pinMoving: false, pinPoint: { latitude: 31.9, longitude: 35.2 }, pinServed: 'ramallah', pinNote: 'Manual',
-  setLocating: value => { locating = value; }, setLocationError() {}, setPinMoving() {}, setPinLabel() {},
+  setLocating: value => { locating = value; }, setLocationError() {}, setPinMoved() {}, setPinMoving() {}, setPinLabel() {},
   setHere() {}, rememberHere: async () => {}, setPinCenter() { cameraWrites++; }, setPickupNote() {}, adoptFix() {},
   haptic: { success() {} }, applyPlace() { confirmed++; }, setPinNote() {},
 };
@@ -89,7 +89,7 @@ for (const enter of ['openPin', 'town', 'localityPickup', 'localityDropoff']) {
     city: () => ({ latitude: 31.9, longitude: 35.2 }), isServiceStop,
     setError(value) { assert.equal(value, 'Place unavailable'); }, c: { placeUnavailable: 'Place unavailable' },
     setLocating: value => { loading = value; }, setLocationError() {}, setPinFor(value) { pin.pinFor = value; }, setPinNote() {},
-    setLocalityPreview(value) { pin.localityPin = value; },
+    setLocalityPreview(value) { pin.localityPin = value; }, setPinMoved(value) { pin.pinMoved = value; },
     setPinCenter() {}, setPinPoint(value) { pin.previewPoint = value; }, setPinLabel() {}, setPinMoving() {},
     setStep(value) { steps.push(value); pin.step = value; },
     setHere() {}, rememberHere: async () => {}, setPickupNote() {}, setField() {}, adoptFix() { adopted++; },
@@ -114,6 +114,7 @@ for (const enter of ['openPin', 'town', 'localityPickup', 'localityDropoff']) {
   assert.equal(pin.pickupPoint, previousPickup, 'confirmed pickup is not replaced by the preview');
   assert.equal(pin.dropoffPoint, previousDropoff, 'confirmed dropoff is not replaced by the preview');
   assert.equal(pin.localityPin, enter.startsWith('locality'));
+  assert.equal(pin.pinMoved, false, `${enter}: initial preview starts untouched`);
   if (pin.localityPin) {
     const originalDraft = pin.previewPoint;
     const another = { latitude: 31.92, longitude: 35.21 };
@@ -122,6 +123,7 @@ for (const enter of ['openPin', 'town', 'localityPickup', 'localityDropoff']) {
     await gps;
     assert.notEqual(pin.previewPoint, originalDraft, 'Use my location may reposition the locality draft');
     assert.equal(pin.previewPoint, another);
+    assert.equal(pin.pinMoved, true, 'Use my location marks locality draft moved so reverse lookup resolves the spot');
     assert.equal(adopted, 0, 'preview GPS does not apply the fix to the confirmed route');
     assert.equal(pin.pickupPoint, previousPickup);
     assert.equal(pin.dropoffPoint, previousDropoff);
@@ -218,12 +220,86 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
   assert.equal(chosen.length, 5);
   assert.ok(chosen.every(place => place.point.latitude === at.latitude), 'precise and legacy untyped map hits retain the current pick path');
 }
-// Preview state must not be a route, quote or reverse lookup input, including after leaving the preview.
+// Preview state must not be a route, quote or reverse lookup input while untouched; repositioning restores reverse lookup and Confirm note.
 {
-  assert.match(source, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| localityPin\) return;/);
+  assert.match(source, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| \(localityPin && !pinMoved\)\) return;/);
   assert.match(source, /road=\{localityPin \? undefined : preview\?\.line\}/);
   assert.match(source, /const pinParcelPrice = step === 'pin' && service === 'parcel' && !localityPin \? quote/);
   assert.match(source, /service === 'parcel' && !localityPin && mapReady[^\n]*<ParcelPinOverlay/);
+  // Behavioral check on real book.tsx callbacks + reverse-lookup effect: untouched locality skips reverse lookup,
+  // while drag (onGesture), keyboard pan (onMoving), or Locate resolves the settled spot and passes its label into Confirm.
+  const onMovingSrc = source.slice(source.indexOf('onMoving={') + 'onMoving={'.length, source.indexOf('} onGesture={'));
+  const onCenterSrc = source.match(/onCenter=\{([^\n]+)\}/)?.[1];
+  const reverseEffectStart = source.indexOf('  useEffect(() => {\n    if (step !== \'pin\' || !pinPoint || pinMoving || (localityPin && !pinMoved))');
+  const reverseEffectEnd = source.indexOf('  function confirmPinSpot()', reverseEffectStart);
+  assert.ok(onMovingSrc && onCenterSrc && reverseEffectStart >= 0 && reverseEffectEnd > reverseEffectStart);
+  const reverseBody = ts.transpileModule(
+    source.slice(reverseEffectStart, reverseEffectEnd).replace(/^  useEffect\(\(\) => \{/, 'function runReverseEffect() {').replace(/\n  \}, \[[^\]]+\]\);\s*$/, '\n}'),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  for (const mode of ['untouched', 'gesture', 'keyboard', 'locate']) {
+    const described = [], applied = [];
+    const bidya = { latitude: 32.11472, longitude: 35.07559, name: 'Bidya', detail: 'Salfit', kind: 'town' };
+    const adjusted = { latitude: 32.1161, longitude: 35.0772 };
+    const state = {
+      AbortController, useEffectEvent: cb => cb, locationRequest: { current: null }, pickupTouched: { current: false },
+      describeSeq: { current: 0 }, pinPointRef: { current: null }, cancelIncomingShare() {},
+      step: 'search', field: 'dropoff', pinFor: 'dropoff', localityPreview: false, pinMoved: false,
+      get localityPin() { return state.step === 'pin' && state.localityPreview; },
+      pinPoint: null, pinCenter: null, pinLabel: null, pinNote: '', pinMoving: false, mapReady: true, locating: false,
+      pinServed: 'salfit', language: 'en', accountId: 1, pickupChosen: false, dropoffChosen: false, here: null,
+      pickupCity: 'ramallah', dropoffCity: 'salfit', previewFrom: { latitude: 31.9, longitude: 35.2 },
+      city: () => ({ ar: 'سلفيت', en: 'Salfit', latitude: 32.085, longitude: 35.18 }), isServiceStop,
+      setStep: v => { state.step = v; }, setField: v => { state.field = v; }, setPinFor: v => { state.pinFor = v; },
+      setLocalityPreview: v => { state.localityPreview = v; }, setPinMoved: v => { state.pinMoved = v; },
+      setPinCenter: v => { state.pinCenter = v; }, setPinPoint: v => { state.pinPoint = v; },
+      setPinLabel: v => { state.pinLabel = v; }, setPinNote: v => { state.pinNote = v; },
+      setPinMoving: v => { state.pinMoving = v; }, setLocating: v => { state.locating = v; },
+      setLocationError() {}, setHere() {}, rememberHere: async () => {}, setPickupNote() {}, adoptFix() {},
+      pickupLocation: async () => ({ city: 'salfit', point: adjusted, accuracy: 8 }),
+      haptic: { success() {} },
+      applyPlace: (which, place) => { applied.push([which, place]); },
+      describe: async pt => { described.push(pt); return { name: 'Main Street Bidya', detail: 'Salfit', ...pt }; },
+      setTimeout: fn => { fn(); return 1; }, clearTimeout() {},
+    };
+    runInNewContext(
+      `${locate}\n${manual.replace('const applyPlace =', 'const _unusedApplyPlace =')}\n${confirm}\n${reverseBody}\n`
+      + `globalThis.openPin = openPin; globalThis.locate = locate; globalThis.confirmPinSpot = confirmPinSpot;\n`
+      + `globalThis.onMoving = ${onMovingSrc}; globalThis.onGesture = ${gesture}; globalThis.onCenter = ${onCenterSrc}; globalThis.runReverseEffect = runReverseEffect;`,
+      state,
+    );
+    state.openPin('dropoff', { latitude: bidya.latitude, longitude: bidya.longitude }, bidya);
+    state.runReverseEffect();
+    assert.equal(described.length, 0, `${mode}: untouched locality preview does not reverse-geocode`);
+    assert.equal(state.pinLabel?.name, 'Bidya');
+    if (mode === 'gesture') {
+      state.onGesture();
+      assert.equal(state.pinLabel, null);
+      state.onCenter(adjusted);
+    } else if (mode === 'keyboard') {
+      state.onMoving();
+      assert.equal(state.pinLabel, null);
+      state.onCenter(adjusted);
+    } else if (mode === 'locate') {
+      await state.locate();
+    }
+    state.runReverseEffect();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(state.localityPin, true, `${mode}: localityPin route/quote gate stays active until Confirm`);
+    if (mode === 'untouched') {
+      assert.equal(described.length, 0);
+      state.confirmPinSpot();
+      assert.equal(applied[0][1].note, 'Bidya', 'untouched locality confirm preserves indexed locality name');
+    } else {
+      assert.equal(described.length, 1, `${mode}: repositioned locality pin runs reverse lookup once settled`);
+      assert.deepEqual(described[0], adjusted);
+      assert.equal(state.pinLabel?.name, 'Main Street Bidya', `${mode}: resolved label repopulates header`);
+      state.confirmPinSpot();
+      assert.deepEqual(JSON.parse(JSON.stringify(applied[0])), ['dropoff', { city: 'salfit', point: adjusted, note: 'Main Street Bidya' }],
+        `${mode}: Confirm saves resolved place label, not generic served city`);
+    }
+  }
   const price = source.slice(source.indexOf('  const priceKey ='), source.indexOf('  const quoting ='));
   const road = source.slice(source.indexOf('  const previewFrom ='), source.indexOf('  const preview ='));
   for (const snippet of [price, road]) {

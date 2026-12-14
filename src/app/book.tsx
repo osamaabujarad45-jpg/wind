@@ -81,6 +81,7 @@ function BookForm() {
   const [field, setField] = useState<TripField>('dropoff');
   const [pinFor, setPinFor] = useState<TripField>('dropoff');
   const [localityPreview, setLocalityPreview] = useState(false);
+  const [pinMoved, setPinMoved] = useState(false);
   const localityPin = step === 'pin' && localityPreview;
   const [pinCenter, setPinCenter] = useState<Point | null>(null); // where the camera is sent; a drag moves pinPoint only
   const [pinPoint, setPinPoint] = useState<Point | null>(null);
@@ -381,6 +382,7 @@ function BookForm() {
       if (request.signal.aborted) return;
       setHere({ point: { ...result.point, accuracy: result.accuracy }, capturedAt: result.capturedAt }); rememberHere(accountId, result);
       if (step === 'pin') { setPinCenter(result.point); setPinPoint(result.point); setPinLabel(null); setPinMoving(false); } // a place the customer still has to confirm; on a destination pin it says nothing about the pickup
+      if (step === 'pin') setPinMoved(true);
       if (step !== 'pin' || (!localityPin && pinFor === 'pickup')) { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
       if (step === 'search') { setField('dropoff'); if (dropoffChosen) setStep('trip'); }
     } catch (e) {
@@ -417,7 +419,7 @@ function BookForm() {
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
-      setLocalityPreview(false);
+      setLocalityPreview(false); setPinMoved(false);
       setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
       return;
     }
@@ -441,7 +443,7 @@ function BookForm() {
     const current = here && hint && pickupHintMs(hint.capturedAt) > 0 ? here : null;
     const start = shared ?? chosen ?? current ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
     const at = { latitude: start.latitude, longitude: start.longitude };
-    setLocalityPreview(!!locality);
+    setLocalityPreview(!!locality); setPinMoved(false);
     setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(locality ?? null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
@@ -506,7 +508,7 @@ function BookForm() {
   const pinLine = pinCaption(pinLabel, pinNote, language);
   const pinPhone = pinLabel ? placePhone(pinLabel) : '', pinWebsite = pinLabel ? placeWebsite(pinLabel) : '';
   useEffect(() => {
-    if (step !== 'pin' || !pinPoint || pinMoving || localityPin) return; // locality searches do not look up the unconfirmed point
+    if (step !== 'pin' || !pinPoint || pinMoving || (localityPin && !pinMoved)) return; // untouched locality preview keeps its indexed label without reverse-looking it up
     // moveend already waits for the pan's inertia to settle: a short pause is enough. Dragging again or leaving aborts the request.
     const request = new AbortController();
     const timer = setTimeout(() => {
@@ -514,7 +516,7 @@ function BookForm() {
     }, 100);
     return () => { request.abort(); clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- describe only closes over the language, which re-renders this anyway
-  }, [step, pinPoint, pinMoving, language, localityPin]);
+  }, [step, pinPoint, pinMoving, language, localityPin, pinMoved]);
   function confirmPinSpot() {
     if (locating || !mapReady || !pinPoint || !pinServed || pinMoving) return;
     haptic.success();
@@ -1017,8 +1019,8 @@ function BookForm() {
         onMoving={() => {
           // A keyboard pan also sends moving, even when it does not send a drag gesture.
           if (localityPin) { locationRequest.current?.abort(); setLocating(false); }
-          setPinMoving(true); setPinLabel(null);
-        }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
+          setPinMoved(true); setPinMoving(true); setPinLabel(null);
+        }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoved(true); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { pinPointRef.current = point; setPinPoint(point); setPinMoving(false); }}
         onZoom={zoom => setPinZoom(Math.max(8, Math.min(18, zoom)))}
         onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); setPinMoving(false); if (step === 'pin' && pinPointRef.current) setPinCenter(pinPointRef.current); }} />

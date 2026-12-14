@@ -133,7 +133,7 @@ const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bo
     AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'dropoff', localityPin: false,
     pickupLocation: async () => ({ city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 }, accuracy: 12 }),
     accountId: 7, setLocating() {}, setLocationError() {}, setHere() {}, rememberHere: async () => {},
-    setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving() {},
+    setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoved() {}, setPinMoving() {},
     setPickupNote() {}, adoptFix() {}, setField() {}, setStep() {}, dropoffChosen: false, c: {}, pickupErrorKey(error) { throw error; },
   };
   runInNewContext(locateSrc + '\nglobalThis.locate = locate;', ctx);
@@ -152,7 +152,7 @@ const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.in
     pickupChosen: false, pickupPoint: null, dropoffChosen: false, dropoffPoint: null, here: null, previewFrom: null,
     city: () => ({ latitude: 31.9, longitude: 35.2 }), pickupCity: 'ramallah', dropoffCity: 'ramallah',
     setPinFor() {}, setPinNote() {}, setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving(v) { moving = v; },
-    setLocationError() {}, setStep(v) { step = v; }, setLocalityPreview(v) { localityPreview = v; },
+    setLocationError() {}, setStep(v) { step = v; }, setLocalityPreview(v) { localityPreview = v; }, setPinMoved() {},
   };
   const openPin = ts.transpileModule(openPinSrc, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   runInNewContext(openPin + '\nglobalThis.openPin = openPin;', ctx);
