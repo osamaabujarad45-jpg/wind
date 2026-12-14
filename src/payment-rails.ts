@@ -155,6 +155,42 @@ export function resolveMarketPaymentRails(
   };
 }
 
+/**
+ * Safely parses a GET /api/payments/methods payload against the resolved session MarketPack.
+ * Re-validates every server-reported active rail through `resolveMarketPaymentRails` so
+ * malformed, offline, cross-market, or forged payloads can never activate disallowed rails.
+ */
+export function resolveSessionPaymentMethods(
+  payload: unknown,
+  fallbackMarket: Pick<MarketPack, 'id' | 'currency' | 'paymentMethods' | 'capabilities'>,
+): MarketPaymentMethods {
+  if (!payload || typeof payload !== 'object') return resolveMarketPaymentRails(fallbackMarket);
+  const record = payload as { marketId?: unknown; methods?: unknown };
+  if (record.marketId !== fallbackMarket.id || !Array.isArray(record.methods) || record.methods.length === 0) {
+    return resolveMarketPaymentRails(fallbackMarket);
+  }
+  const activeRails: PaymentRailId[] = [];
+  let validEntries = 0;
+  let digitalProviderActive = false;
+  for (const item of record.methods) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as { id?: unknown; available?: unknown; status?: unknown };
+    if (!isPaymentRailId(entry.id) || typeof entry.available !== 'boolean') continue;
+    if (entry.status !== 'active' && entry.status !== 'planned') continue;
+    validEntries += 1;
+    if (entry.available && entry.status === 'active') {
+      activeRails.push(entry.id);
+      const desc = railIndex.get(entry.id);
+      if (desc?.requiresOnlineProvider) digitalProviderActive = true;
+    }
+  }
+  if (validEntries === 0) return resolveMarketPaymentRails(fallbackMarket);
+  return resolveMarketPaymentRails(fallbackMarket, {
+    digitalProviderActive,
+    enabledRails: activeRails,
+  });
+}
+
 export type AmountValidationResult =
   | { readonly ok: true; readonly amountMinor: number; readonly major: number; readonly currency: CurrencyCode }
   | { readonly ok: false; readonly reason: 'invalid_amount' | 'exceeds_limit' };

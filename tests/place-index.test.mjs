@@ -465,6 +465,24 @@ for (const expected of [
   assert.equal(top.longitude, raw[3], `"${expected.query}" preserves canonical OSM longitude`);
 }
 
+// The eponym, its keyboard spelling and English search forms find the existing Tulkarm junction, not another pin.
+const salamKey = 'osm:w248303797';
+const salamRaw = rawByOsmId.get(salamKey);
+assert.ok(salamRaw, 'the pinned index contains the canonical Al-Salam junction');
+for (const [query, lang] of [
+  ['دوار السلام', 'ar'], ['دوار إياد جلاد', 'ar'], ['دوار اياد جلاد', 'ar'],
+  ['Iyad Jallad Roundabout', 'en'], ['Peace Roundabout', 'en'],
+]) {
+  const hits = suggestPlaces(query, lang, tulkarm);
+  const top = hits[0];
+  assert.equal(top?.placeKey, salamKey, query);
+  assert.equal(hits.filter(hit => hit.placeKey === salamKey).length, 1, query);
+  assert.deepEqual([top.latitude, top.longitude, top.kind], [salamRaw[2], salamRaw[3], 'junction'], query);
+}
+const shweikeh = suggestPlaces('دوار شويكة', 'ar', tulkarm)[0];
+assert.equal(shweikeh?.kind, 'junction');
+assert.notEqual(shweikeh.placeKey, salamKey, 'Shweikeh is a separate junction');
+
 // Two distinct same-name branches inside one 0.01° rounded cell survive live suggestPlaces() dedupe.
 const ramallahArabBank = suggestPlaces('Arab Bank', 'en', ramallah, 10)
   .filter(h => h.name === 'Arab Bank' && Math.round(h.latitude * 100) === 3191 && Math.round(h.longitude * 100) === 3521);
