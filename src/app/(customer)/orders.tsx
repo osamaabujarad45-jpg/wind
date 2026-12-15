@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, View, type TextInput } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { city, foldPlace, isolate, isOpen, orderCode, type Service } from '../../model';
@@ -22,6 +22,7 @@ export default function Orders() {
   const [period, setPeriod] = useState<'current' | 'past'>('current');
   const [selectedService, setService] = useState<PersonalService | 'all'>('all');
   const [query, setQuery] = useState(''); // Shiply-pattern parcel search: recipient, phone, city or code
+  const searchInput = useRef<TextInput>(null);
   const presetsKey = me?.user.id ? `wind.orderPresets.${me.user.id}.v1` : null;
   const [presetState, setPresetState] = useState<{ key: string | null; items: string[] }>({ key: null, items: [] }); // Shiply saved search presets, kept per account on this device only
   const presets = presetState.key === presetsKey ? presetState.items : [];
@@ -63,20 +64,29 @@ export default function Orders() {
   const visible = !needle ? byService : byService?.filter(order => foldPlace([order.recipientName, order.recipientPhone, orderCode(order.id), String(order.id),
     city(order.pickupCity).ar, city(order.pickupCity).en, city(order.dropoffCity).ar, city(order.dropoffCity).en]
     .filter(Boolean).join(' ')).includes(needle));
-  // Shiply-pattern sender counts over the loaded parcels: moving now, returned so far.
-  const parcels = (data ?? []).filter(order => order.service === 'parcel');
-  const movingCount = parcels.filter(order => order.status === 'in_transit').length; // labelled in_transit below: only actually-on-the-way parcels count
+  // Past may still have older pages. Neither a tally nor an empty claim describes unseen orders.
+  const partialHistory = period === 'past' && !!more;
+  const parcels = partialHistory ? [] : (visible ?? []).filter(order => order.service === 'parcel');
+  const movingCount = parcels.filter(order => order.status === 'in_transit').length;
   const returnedCount = parcels.filter(order => order.status === 'returned').length;
-  const openCount = parcels.filter(order => isOpen(order)).length; // Shiply dashboard pending segment, over the loaded open parcels
-  const empty = visible?.length === 0;
-  const footer = empty && period === 'current' && service === 'all' ? <Button title={c.home} onPress={() => router.navigate('/')} /> : undefined;
+  const openCount = parcels.filter(isOpen).length;
+  const filtered = !!needle || service !== 'all';
+  const empty = !error && visible?.length === 0;
+  const clearFilters = () => {
+    setQuery('');
+    setService('all');
+    searchInput.current?.focus(); // the reset button goes away; keep keyboard focus in Orders
+  };
+  const footer = !empty ? undefined : filtered
+    ? <Button title={c.seeAll} variant={partialHistory ? 'ghost' : 'primary'} onPress={clearFilters} />
+    : period === 'current' ? <Button title={c.home} onPress={() => router.navigate('/')} /> : undefined;
   return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.orders} />
     <Choices tabs="underline" label={c.orders} items={[{ key: 'current', label: c.personalCurrent }, { key: 'past', label: c.personalPast }]}
       value={period} onChange={setPeriod} />
     {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
       value={service} onChange={setService} />}
-    <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} />
+    <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} inputRef={searchInput} />
     {(presetsKey && presetState.key === presetsKey && query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
     {presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: space[1] }}>
@@ -84,16 +94,19 @@ export default function Orders() {
         <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>
       </Row>)}
     </Row>}
-    {(openCount > 0 || movingCount > 0 || returnedCount > 0) && <Txt variant="caption">{[openCount > 0 && `${c.personalCurrent}: ${openCount}`, movingCount > 0 && `${c.in_transit}: ${movingCount}`, returnedCount > 0 && `${c.returned}: ${returnedCount}`].filter(Boolean).join(' · ')}</Txt>}
+    {(openCount > 0 || movingCount > 0 || returnedCount > 0) && <Txt variant="caption">{[c.parcel, openCount > 0 && `${c.personalCurrent}: ${openCount}`, movingCount > 0 && `${c.in_transit}: ${movingCount}`, returnedCount > 0 && `${c.returned}: ${returnedCount}`].filter(Boolean).join(' · ')}</Txt>}
     <ErrorText>{error && err(error)}</ErrorText>
-    {!visible ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <>
-      {empty ? <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>
+    <View accessibilityLiveRegion="polite" aria-live="polite">
+      {empty && !partialHistory && <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>
         <Ionicons name="receipt-outline" size={28} color={palette.olive} />
-        <Txt variant="h2" center header>{needle || service !== 'all' ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
-      </View> : visible.map(order => <View key={order.id} style={{ borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+        <Txt variant="h2" center header>{filtered ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
+      </View>}
+    </View>
+    {!visible || (error && visible.length === 0)
+      ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />)
+      : visible.map(order => <View key={order.id} style={{ borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <OrderRow order={order} grounded />
       </View>)}
-      {period === 'past' && <MoreOrders more={more} />}
-    </>}
+    {visible && period === 'past' && <MoreOrders more={more} />}
   </Screen>;
 }
