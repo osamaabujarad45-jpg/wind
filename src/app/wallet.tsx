@@ -30,7 +30,7 @@ export default function Wallet() {
           <Txt variant="display" header accessibilityLabel={aloud(`${c.walletAvailable}: ${format(data.availableMajor)}`)}>
             {format(data.availableMajor)}
           </Txt>
-          {nextExpiry && <Txt variant="caption">{nextExpiry}</Txt>}
+          {nextExpiry && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{nextExpiry}</Txt>}
         </Card>
         <Section title={c.walletCredits} />
         {data.credits.length === 0
@@ -40,7 +40,7 @@ export default function Wallet() {
               const caption = `${ltr(credit.code)} · ${c.walletExpires} ${date(credit.expiresAt)}`;
               return <View key={credit.code}>
                 <MoneyLine label={kindLabel[credit.kind]} value={format(credit.amountMajor)} divider={index > 0} />
-                <Txt variant="caption" style={{ paddingBottom: space[2] }}>{caption}</Txt>
+                <Txt variant="caption" style={{ paddingBottom: space[2], fontVariant: ['tabular-nums'] }}>{caption}</Txt>
               </View>;
             })}
           </View>}

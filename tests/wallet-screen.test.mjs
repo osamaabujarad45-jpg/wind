@@ -200,6 +200,7 @@ for (const language of ['ar', 'en']) {
 
     const expiry = first(tree, 'Txt', props => props.children === `${c.walletExpires} DATE(${jodWallet.nextExpiryAt})`);
     assert.ok(expiry, 'the hero shows the next expiry when one exists');
+    assert.deepEqual(Array.from(expiry.props.style?.fontVariant ?? []), ['tabular-nums'], `${language}: hero expiry uses tabular figures`);
 
     const lines = ofType(tree, 'MoneyLine');
     assert.deepEqual(lines.map(line => line.props.label), [c.walletReferral, c.walletGoodwill, c.walletPromo]);
@@ -214,11 +215,14 @@ for (const language of ['ar', 'en']) {
       const caption = `${ltr(credit.code)} · ${c.walletExpires} DATE(${credit.expiresAt})`;
       const shown = first(tree, 'Txt', props => props.children === caption);
       assert.ok(shown, `${language}: ${credit.code} has one caption line`);
+      assert.deepEqual(Array.from(shown.props.style?.fontVariant ?? []), ['tabular-nums'], `${language}: ${credit.code} caption uses tabular figures`);
       assert.match(shown.props.children, /\u2066|\u2069/, 'the visible code is isolated LTR');
       assert.equal(BIDI.test(aloud(shown.props.children)), false, `${language}: the spoken caption has no bidi marks`);
     }
   }
 }
+
+assert.match(read('src/ui.tsx'), /listValue:[^\n]*fontVariant:\s*\['tabular-nums'\]/, 'Account ListRow values use tabular figures for balances');
 
 // Account: the row exists only for customer personal mode; the balance appears only with credits.
 for (const language of ['ar', 'en']) {
