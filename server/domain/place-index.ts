@@ -231,7 +231,8 @@ const REVIEWED_PLACE_ALIASES: Readonly<Record<string, readonly string[]>> = {
 // search spellings from batch 2, never new places, pickup pins or alternative service zones.
 type Governorate = Record<Lang, string>;
 const hebron: Governorate = { ar: 'محافظة الخليل', en: 'Hebron Governorate' };
-const LOCALITY_PREVIEWS: Readonly<Record<string, { aliases: string[]; governorate: Governorate; qualifiers?: string[] }>> = {
+const jenin: Governorate = { ar: 'محافظة جنين', en: 'Jenin Governorate' };
+const LOCALITY_PREVIEWS: Readonly<Record<string, { aliases: string[]; governorate: Governorate; qualifiers?: string[]; label?: Partial<Record<Lang, string>> }>> = {
   // 401985: https://www.elections.ps/Portals/0/dalel2023.pdf#page=33
   n432262247: { aliases: ['Kharayib Umm al Lahm'], governorate: { ar: 'محافظة القدس', en: 'Jerusalem Governorate' } },
   // 301520: https://www.elections.ps/Portals/0/dalel2025.pdf#page=28
@@ -241,6 +242,9 @@ const LOCALITY_PREVIEWS: Readonly<Record<string, { aliases: string[]; governorat
   // https://www.elections.ps/Portals/0/dalel2025.pdf#page=40
   n4240608097: { aliases: ['Khirbat ad Dayr', 'Khirbet ad Deir'], governorate: hebron },
   n5455425186: { aliases: ['Khashm ad Daraj'], governorate: hebron },
+  // PCBS Jenin 010400 (CEC 2023 corroborated). The archive English label "Wadi" is generic, so a
+  // reviewed bilingual label applies only to the gated preview (2026-12-15); the archive label stays.
+  n8261457551: { label: { ar: 'وادي دعوق', en: "Wadi Du'uq" }, aliases: ["Wadi Du'uq", 'Wadi Duuq', "Wadi Du'oq", 'Wadi Duoq', 'Wadi'], governorate: jenin },
 };
 
 const pushUnique = (arr: string[], val: string) => { if (val && !arr.includes(val)) arr.push(val); };
@@ -533,9 +537,11 @@ function index(): Index {
     if (preview && (row.kind === 'town' || row.kind === 'area')) {
       const aliases = [...new Set([...row.aliases, ...preview.aliases])];
       const { governorate } = preview;
+      // A reviewed label names the place in the preview only; the archive/default label never changes.
+      const ar = preview.label?.ar ?? row.ar, en = preview.label?.en ?? row.en;
       const areaTokens = describeFolded([governorate.ar, governorate.en, ...(preview.qualifiers ?? [])].map(foldPlace)).tokens;
-      previews.set(row, { ...row, aliases, governorate, areaTokens,
-        ...describeFolded([row.ar, row.en, ...aliases].map(foldPlace).filter(Boolean)) });
+      previews.set(row, { ...row, ar, en, aliases, governorate, areaTokens,
+        ...describeFolded([ar, en, ...aliases].map(foldPlace).filter(Boolean)) });
     }
     addPrefixes(row, i, row.tokens);
     if (row.squashed.length) addPrefixes(row, i, row.squashed);

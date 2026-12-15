@@ -627,7 +627,7 @@ for (const change of ['language', 'near']) for (const first of ['hit', 'offline'
   assertWaiting(render());
   h.flushTimers();
   const a = requests[0];
-  assert.equal(a.path, '/places/suggest?q=Ramallah&lang=en&near=31.9038,35.2034');
+  assert.equal(a.path, '/places/suggest?q=Ramallah&lang=en&near=31.9038,35.2034&localityPreview=1');
   if (first === 'hit') {
     a.resolve({ hits: [{ ...near, name: 'Old clinic', kind: 'health', phone: '+970 9 267 1234', website: 'https://example.org' }] });
     await Promise.resolve();
@@ -655,12 +655,14 @@ for (const change of ['language', 'near']) for (const first of ['hit', 'offline'
   assert.equal(requests.length, before, 'queued wider search cannot run in a new context');
   h.flushTimers();
   const b = requests[before];
-  assert.equal(b.path, change === 'language' ? '/places/suggest?q=Ramallah&lang=ar&near=31.9038,35.2034' : '/places/suggest?q=Ramallah&lang=en');
+  assert.equal(b.path, change === 'language' ? '/places/suggest?q=Ramallah&lang=ar&near=31.9038,35.2034&localityPreview=1' : '/places/suggest?q=Ramallah&lang=en&localityPreview=1');
   assertWaiting(render());
   h.flushTimers();
   const fresh = requests[before + 1];
   assert.equal(fresh.path, a.path);
   assert.notEqual(fresh.promise, a.promise);
+  assert.ok(requests.filter(r => r.path.startsWith('/places/suggest?')).every(r => r.path.includes('localityPreview=1')),
+    'every suggest request opts into the reviewed locality preview');
   fresh.resolve({ hits: [{ ...near, name: 'Current clinic', kind: 'health' }] });
   await Promise.resolve();
   if (first === 'pending') a.resolve({ hits: [{ ...near, name: 'Late clinic', kind: 'health' }] });
@@ -811,6 +813,7 @@ for (const language of ['en', 'ar']) {
   assert.equal(wideRow?.props?.distance, `1.4\u00a0${copy.ar.km}`, 'wider map hit shows local distanceFrom distance');
   assert.equal(paths.length, 2);
   assert.ok(paths.every(p => !p.includes('near=')), `GPS distanceFrom must never leak into API URLs: ${JSON.stringify(paths)}`);
+  assert.ok(paths.filter(p => p.startsWith('/places/suggest?')).every(p => p.includes('localityPreview=1')), 'the suggest request opts into the preview while near stays absent');
   h.unmount();
 }
 

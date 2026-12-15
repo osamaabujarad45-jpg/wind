@@ -21,6 +21,9 @@ const localities = [
     'محافظة الخليل', 'Hebron Governorate', ['Khirbat ad Dayr', 'Khirbet ad Deir']],
   ['osm:n5455425186', 'خشم الدرج', 'Khashem al Daraj', 'town', 31.41824, 35.23814, 'hebron',
     'محافظة الخليل', 'Hebron Governorate', ['Khashm ad Daraj']],
+  // 15 Dec: reviewed bilingual label for the generic archive English label "Wadi" (PCBS Jenin 010400, CEC 2023).
+  ['osm:n8261457551', 'وادي دعوق', 'Wadi', 'area', 32.39324, 35.22191, 'jenin',
+    'محافظة جنين', 'Jenin Governorate', ["Wadi Du'uq", 'Wadi Duuq', "Wadi Du'oq", 'Wadi Duoq'], { ar: 'وادي دعوق', en: "Wadi Du'uq" }],
 ];
 const invalidFlags = [['0'], [''], ['true'], ['01'], ['1 '], ['1', '0'], ['0', '1'], ['1', '1']];
 const point = ({ latitude, longitude }) => ({ latitude, longitude });
@@ -58,11 +61,12 @@ try {
     return client('/places/suggest?' + query, { token });
   };
 
-  for (const [key, ar, en, kind, lat, lng, service, detailAr, detailEn, aliases] of localities) {
+  for (const [key, ar, en, kind, lat, lng, service, detailAr, detailEn, aliases, reviewed] of localities) {
     for (const lang of ['ar', 'en']) {
       const label = key + ' / ' + lang;
       let canonical, aliasHit;
-      for (const q of [ar, en, ...aliases]) {
+      // A row with a reviewed label keeps its archive English name out of the query list: it is generic.
+      for (const q of [ar, ...(reviewed ? [] : [en]), ...aliases]) {
         // Independent unflagged reader in the parent process. Empty DB: no approved overlays or withdrawals.
         const expected = { hits: suggestPlaces(q, lang, null, 64).slice(0, 8) };
         const [legacy, opted, headerless, ...malformed] = await Promise.all([
@@ -85,7 +89,8 @@ try {
         assert.deepEqual(Object.keys(opted), ['hits']);
         assert.ok(opted.hits.length <= 8);
         assert.equal(opted.hits.filter(hit => hit.placeKey === key).length, 1, label + ' canonical identity for ' + q);
-        assert.deepEqual(opted.hits[0], { ...canonical, detail: lang === 'ar' ? detailAr : detailEn }, label + ' only detail changes for ' + q);
+        assert.deepEqual(opted.hits[0], { ...canonical, ...(reviewed ? { name: reviewed[lang] } : {}), detail: lang === 'ar' ? detailAr : detailEn },
+          label + (reviewed ? ' only detail and the reviewed label change for ' : ' only detail changes for ') + q);
         assert.equal(servedCity(opted.hits[0]), service, label + ' service boundary for ' + q);
         // Even the client that just opted in reverts to legacy on its next request.
         assert.deepEqual(await suggest(q, lang, previewToken), expected, label + ' no sticky opt-in for ' + q);
