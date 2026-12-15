@@ -1,7 +1,7 @@
 // Wind 4 cash pricing views for parcel booking: B-ParcelPrice, B-PinNeeded, B-Unavailable.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
-import { IN_CITY_DELIVERY_FARE, isolate, offerRange, PARCEL_PIECE_MAX, PARCEL_PIECE_MIN, type CashPayer, type Point } from './model';
+import { IN_CITY_DELIVERY_FARE, isolate, ltr, offerRange, PARCEL_PIECE_MAX, PARCEL_PIECE_MIN, type CashPayer, type Point } from './model';
 import { themedStyles, useTheme } from './theme-context';
 import { Badge, Button, Card, Choices, fill, Row, Stepper, Txt, useCopy } from './ui';
 import { OptionRow, SafetyRow } from './wind-kit';
@@ -13,9 +13,12 @@ export function parcelCashTerms(c: Copy, cashPayer: CashPayer, recipientName: st
   return name ? fill(c.parcelCashTermsRecipientNamed, { name: isolate(name) }) : c.parcelCashTermsRecipient;
 }
 
-export function pinSupportDraft(c: Copy, townLabel: string, note: string, point: Point | null) {
-  const coords = point ? ` (${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)})` : '';
-  return fill(c.pinNeededSupportDraft, { city: townLabel, note: `${note.trim() || townLabel}${coords}` });
+export function pinSupportDraft(c: Copy, location: string | Point | null, note: string) {
+  // Only the same-town review card knows the town. A preview pin may be nowhere near either saved stop.
+  if (typeof location === 'string') return fill(c.pinNeededSupportDraft, { city: location, note: note.trim() || location });
+  const coords = location ? ltr(`(${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)})`) : '';
+  const details = [coords, isolate(note.trim())].filter(Boolean).join(' ');
+  return details ? `${c.pinPreviewSupportDraft}: ${details}` : c.pinPreviewSupportDraft;
 }
 
 export function routeSupportDraft(c: Copy, fromLabel: string, toLabel: string) {

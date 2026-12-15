@@ -982,8 +982,10 @@ function BookForm() {
     dropoffCity: pinFor === 'dropoff' ? (pinServed ?? dropoffCity) : dropoffCity,
     pickupPoint: pinFor === 'pickup' ? pinPoint : pickupPoint, dropoffPoint: pinFor === 'dropoff' ? pinPoint : dropoffPoint,
     option, shared: false, plus }) : null;
-  const openPinSupport = (town: CityId, noteText: string, pt: Point | null) =>
-    router.push({ pathname: '/support', params: { draft: pinSupportDraft(c, city(town)[language], noteText, pt) } } as never);
+  const openPinSupport = (location: CityId | Point | null, noteText: string) =>
+    router.push({ pathname: '/support', params: {
+      draft: pinSupportDraft(c, typeof location === 'string' ? city(location)[language] : location, noteText),
+    } } as never);
   const openRouteSupport = () => router.push({ pathname: '/support', params: {
     draft: routeSupportDraft(c, pickupTitle || city(pickupCity)[language], dropoffTitle || city(dropoffCity)[language]),
   } } as never);
@@ -1098,7 +1100,7 @@ function BookForm() {
                 // The skeleton in the floating top pill is the visible reason; focusing the dimmed button says it too.
                 hint={locating ? c.locating : !mapReady ? c.pin_wait : pinMoving ? undefined : !pinServed ? c.pinOutsideArea : undefined} />
               {service === 'parcel' && mapReady && !locating && !pinMoving && <Button title={c.pinNeededAskWind} variant="ghost" size="sm"
-                onPress={() => openPinSupport(pinFor === 'pickup' ? pickupCity : dropoffCity, pinNote || pinLabel?.name || '', pinPoint)} />}
+                onPress={() => openPinSupport(pinPoint, pinNote || pinLabel?.name || '')} />}
             </View>}
         </View>
       </SafeAreaView>
@@ -1206,7 +1208,7 @@ function BookForm() {
         disabled={locked} onChange={next => { haptic.tap(); setRailChoice(next); }} />}
       {!routeUnavailableMode && !pending && parcelNeedsPin && <ParcelPinNeededCard
         cityName={city(pickupCity)[language]} parcelPrice={settings.parcelPrice} disabled={locked}
-        onAskWind={() => openPinSupport(pickupCity, !pickupPoint ? pickupNote : dropoffNote, null)} />}
+        onAskWind={() => openPinSupport(pickupCity, !pickupPoint ? pickupNote : dropoffNote)} />}
       {routeChosen && alerts.length > 0 && <View accessibilityLiveRegion="polite"><Card tone="warn">
         <Row gap={8} style={{ marginBottom: 6 }}><Ionicons name="warning-outline" size={18} color={hasClosedAlert ? palette.error : palette.warn} /><Txt variant="title" style={{ flex: 1 }}>{c.roadAlert}</Txt></Row>
         {alerts.map(r => <Txt key={r.id} variant="caption">{`${rtl ? '\u200f' : '\u200e'}${isolate(r.name)}: ${c[`road_${r.status!}`]}${r.note ? ` · ${isolate(r.note)}` : ''}`}</Txt>)}

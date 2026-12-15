@@ -4,8 +4,8 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { face, layers, motion as themeMotion, radius, sizes, space } from '../src/theme.ts';
 import { dayKey, HEBRON, scheduleSlots } from '../src/booking.ts';
-import { copy } from '../src/copy.ts';
-import { aloud } from '../src/model.ts';
+import { copy, fill } from '../src/copy.ts';
+import { aloud, city, isolate, ltr } from '../src/model.ts';
 
 // Booking's shared controls: a real 48dp tap target on every control, a nameable choice group,
 // and a route spine that names each end in the reader's own language.
@@ -184,6 +184,47 @@ for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'schedule
   assert.match(search, /\{onPress \? <Press [^\n]*onPress=\{onPress\}[^\n]*\n\s*: <View accessible accessibilityLabel=\{aloud\(label\)\}/, 'a row without onPress is not a button');
   assert.doesNotMatch(search, /disabled=\{!onPress\}/, 'no 50% washed disabled row');
   assert.match(search, /!savedStops\.length && !recentStops\.length && serviceCities\.map/, 'towns still show when only outside stops are saved');
+}
+
+// Exercise both Ask Wind callbacks with the real draft formatter; support opens, nothing is sent.
+{
+  const views = read('../src/parcel-pricing-views.tsx');
+  const formatter = between(views, 'function pinSupportDraft(', 'export function routeSupportDraft');
+  const open = between(book, 'const openPinSupport =', 'const openRouteSupport =');
+  const preview = between(book, '<Button title={c.pinNeededAskWind}', '/>').match(/onPress=\{(.+)\}/)?.[1];
+  const review = between(book, '<ParcelPinNeededCard', '/>').match(/onAskWind=\{(.+)\}/)?.[1];
+  assert.ok(preview && review);
+  const callbacks = ts.transpileModule(`${formatter}\n${open}\nglobalThis.ask = { preview: ${preview}, review: ${review} };`,
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const pinPoint = { latitude: 32.123456, longitude: 35.234567 };
+  for (const language of ['ar', 'en']) {
+    const c = copy[language];
+    const name = language === 'ar' ? 'جلجيليا' : 'Jiljiliya';
+    const prefix = language === 'ar' ? 'يرجى مراجعة موقع الطرد' : 'Please check this parcel pin';
+    const ask = (action, state) => {
+      const routes = [];
+      const ctx = { c, city, language, fill, isolate, ltr, router: { push: route => routes.push(route) }, ...state };
+      runInNewContext(callbacks, ctx);
+      ctx.ask[action]();
+      assert.equal(routes.length, 1);
+      assert.equal(routes[0].pathname, '/support');
+      assert.deepEqual(Object.keys(routes[0].params), ['draft']);
+      return routes[0].params.draft;
+    };
+    for (const pinFor of ['pickup', 'dropoff']) {
+      const previewState = { pinFor, pickupCity: 'ramallah', dropoffCity: 'nablus', pinServed: 'salfit', pinPoint, pinNote: '', pinLabel: { name } };
+      const expected = `${prefix}: ${ltr('(32.12346, 35.23457)')}`;
+      assert.equal(ask('preview', previewState), `${expected} ${isolate(name)}`, 'neither the prior stop nor the pricing area is the town');
+      assert.equal(ask('preview', { ...previewState, pinLabel: null, pinServed: null }), expected, 'a bare pin uses coordinates only');
+      assert.equal(ask('preview', { ...previewState, pinNote: ' Gate 7 ' }), `${expected} ${isolate('Gate 7')}`, 'the saved landmark wins');
+    }
+    const card = { pickupCity: 'nablus', dropoffCity: 'nablus', pickupNote: 'A', dropoffNote: 'B' };
+    for (const pickupPoint of [null, pinPoint]) {
+      assert.equal(ask('review', { ...card, pickupPoint }), fill(c.pinNeededSupportDraft, {
+        city: city('nablus')[language], note: pickupPoint ? 'B' : 'A',
+      }), 'the same-town review card keeps the correct missing stop');
+    }
+  }
 }
 
 console.log('Booking controls carry a 48dp box, a named choice group and a translated route spine');
