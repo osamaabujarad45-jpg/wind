@@ -5,7 +5,7 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../api';
 import { city, commissionOn, isolate, ltr, orderCode, type Order } from '../../model';
 import { statusText, useFormat } from '../../parts';
-import { fareLines, paymentLine, receiptTotal } from '../../receipt-payment';
+import { fareLines, receiptPaymentSummary, receiptTotal } from '../../receipt-payment';
 import { receiptActions } from '../../receipt-actions';
 import { ReceiptCashHeader, ReceiptRatingCard, ReceiptTipNote } from '../../ride-pricing-views';
 import { qtyLabel, reorderShop } from '../../shop-ui';
@@ -43,6 +43,8 @@ export default function Receipt() {
   const commission = order.commission ?? commissionOn(order.price, rate);
   const from = city(order.pickupCity)[language], to = city(order.dropoffCity)[language];
   const cash = receiptTotal(order); // promo discounts are paid by Wind; a shop order carries goods plus fees
+  // Money truth: cash keeps its words; a digital rail states the provider's settlement, never cash to the driver.
+  const payment = receiptPaymentSummary(c, role, order, money, fill, language);
 
   const lines: [string, string][] = [
     [c.receiptNo, ltr(orderCode(order.id))],
@@ -63,14 +65,11 @@ export default function Receipt() {
       ...fareLines(c, order, money),
       ...(order.discount <= 0 ? [[c.receiptPromo, '—'] as [string, string]] : []),
     ]),
-    [c.payWith, paymentLine(c, role, order.collected, money, fill)],
+    [c.payWith, payment.line],
     [c.proof, order.service === 'ride' ? c.proofRide : c.proofCode],
   ];
 
   const next = receiptActions(order, role);
-  const cashSubtitle = role === 'customer' && order.driverName
-    ? fill(c.receiptPaidCashTo, { name: isolate(order.driverName) })
-    : paymentLine(c, role, order.collected, money, fill);
   async function submitRating(stars: number) {
     if (!order || ratingBusy || order.rating) return;
     const targetId = order.id;
@@ -107,7 +106,7 @@ export default function Receipt() {
           <Logo size={44} />
           <Txt variant="h2" center>{c.brand}</Txt>
           <View style={{ flexDirection: 'row' /* ltr: one centred badge, direction unused */ }}><Badge label={statusText(c, order)} status={order.status} /></View>
-          <ReceiptCashHeader amount={money(cash)} subtitle={cashSubtitle} />
+          <ReceiptCashHeader amount={money(cash)} subtitle={payment.subtitle} />
         </View>
         <View style={styles.tear} />
         {lines.map(([label, value], i) => <Row key={i} gap={stacked ? 2 : space[2]} style={[styles.line, stacked && styles.lineStacked]}>{/* two items can share a name (Sol R3-L2); the list is static */}
@@ -116,7 +115,7 @@ export default function Receipt() {
         </Row>)}
         <View style={styles.tear} />
         <Row style={{ justifyContent: 'space-between', paddingTop: space[3] }}>
-          <Txt variant="title">{order.service === 'ride' ? c.receiptCashPaid : c.total}</Txt>
+          <Txt variant="title">{payment.totalLabel}</Txt>
           <Txt variant="h1" style={{ color: palette.olive, fontVariant: ['tabular-nums'] }}>{money(cash)}</Txt>
         </Row>
         {role === 'driver' && <Row style={styles.sub}>

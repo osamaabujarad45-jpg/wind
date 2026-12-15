@@ -2,7 +2,9 @@
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { collectCashSummary, isolate, ltr, type Order } from './model';
+import { collectCashSummary, isolate, ltr, type Order, type OrderPaymentSettlement } from './model';
+import type { PaymentRailId } from './payment-rails';
+import { digitalSettlement, isCashOrder, railStatusLine } from './receipt-payment';
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, iconSize, Press, Row, Txt, useCopy } from './ui';
 import { CodeCells, MoneyLine, SafetyRow } from './wind-kit';
@@ -45,16 +47,21 @@ export function CaptainCollectCard({ order, commissionRate, payerName, different
   </View>;
 }
 
-/** D-TripCode: captain ending a ride with the rider's 4-digit trip code, agreed cash (no waiting line), and support row. */
-export function CaptainTripCodePanel({ riderName, dueCents, maxAttempts = 5, onSupport }: {
+/** D-TripCode: captain ending a ride with the rider's 4-digit trip code, agreed cash (no waiting line), and support row.
+ * A digital rail shows its settlement instead of cash (Horizon 2 Pillar 5). */
+export function CaptainTripCodePanel({ riderName, dueCents, maxAttempts = 5, onSupport, paymentMethod, paymentSettlement }: {
   riderName: string; dueCents: number; maxAttempts?: number; onSupport: () => void;
+  paymentMethod?: PaymentRailId; paymentSettlement?: OrderPaymentSettlement | null;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, money, rtl } = useCopy();
+  const { c, money, rtl, language } = useCopy();
   const name = isolate(riderName);
+  const paying = { paymentMethod, paymentSettlement };
   return <View style={styles.stack} testID="captain-trip-code-panel">
-    <Txt variant="label" style={{ color: palette.secondary }}>{fill(c.tripCodeAgreedCash, { p: money(dueCents / 100) })}</Txt>
+    <Txt variant="label" style={{ color: palette.secondary }}>{isCashOrder(paying)
+      ? fill(c.tripCodeAgreedCash, { p: money(dueCents / 100) })
+      : `${railStatusLine(c, paying, language, fill)} · ${c.railNoCash}`}</Txt>
     <View style={styles.heading}>
       <Txt variant="h1" header>{fill(c.tripCodeAskTitle, { name })}</Txt>
       <Txt variant="body">{c.tripCodeAskDesc}</Txt>
@@ -80,15 +87,17 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
   order: Order; dueCents: number; waitingLeft: number | null; onMessage?: () => void; onCall?: () => void;
 }) {
   const styles = useStyles();
-  const { c, money } = useCopy();
+  const { c, money, language } = useCopy();
   const captainName = order.driverName ?? c.driver;
   const captain = isolate(captainName);
   const hasPickupCode = !!order.pickupCode;
   const senderPays = order.cashPayer === 'sender';
+  // A digital rail pays no cash at the door: its settlement line replaces every cash-to-captain phrase (Pillar 5).
+  const digital = !isCashOrder(order) ? railStatusLine(c, order, language, fill) : null;
   const captainMeta = [
     order.driverVehicle && c[order.driverVehicle],
     order.driverPlate && ltr(order.driverPlate),
-    senderPays && fill(c.pickupCashToCaptainNow, { p: money(dueCents / 100) }),
+    !digital && senderPays && fill(c.pickupCashToCaptainNow, { p: money(dueCents / 100) }),
   ].filter(Boolean).join(' · ');
   const captainTitle = [captain, order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' ');
   return <View style={styles.stack} testID="sender-pickup-code-card">
@@ -98,6 +107,7 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
         <Txt variant="body">{c.pickupCodeGiveDesc}</Txt>
       </View>
       <CodeCells code={order.pickupCode!} label={c.pickupCodeLabel} size="lg" tone="clay" />
+      {digital && <Txt variant="label">{digital}</Txt>}
       <SafetyRow icon="shield-checkmark-outline">
         {order.recipientName
           ? fill(c.pickupCodeNotRecipientNamed, { recipient: isolate(order.recipientName) })
@@ -106,7 +116,7 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
     </> : <>
       <View style={styles.heading}>
         <Txt variant="h1" header>{fill(c.pickupAtDoorTitle, { captain })}</Txt>
-        <Txt variant="body">{fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) })}</Txt>
+        <Txt variant="body">{digital ?? fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) })}</Txt>
       </View>
       <SafetyRow icon="shield-checkmark-outline">
         {order.recipientName
@@ -129,6 +139,17 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
       {onMessage && <View style={styles.actionBtn}><Button title={c.pickupMessage} variant="outline" onPress={onMessage} /></View>}
       {onCall && <View style={styles.actionBtn}><Button title={c.call} variant="outline" onPress={onCall} /></View>}
     </Row>}
+  </View>;
+}
+
+/** D-Collect for a digital rail (Horizon 2 Pillar 5): the rail and its provider settlement, and no door cash either way. */
+export function CaptainDigitalPaymentCard({ order }: { order: Pick<Order, 'paymentMethod' | 'paymentSettlement'> }) {
+  const { c, language } = useCopy();
+  const settled = digitalSettlement(order) === 'paid';
+  return <View testID="captain-digital-payment-card">
+    <SafetyRow icon={settled ? 'checkmark-circle-outline' : 'alert-circle-outline'} tone={settled ? 'safety' : 'warn'}>
+      {`${railStatusLine(c, order, language, fill)} · ${c.railNoCash}`}
+    </SafetyRow>
   </View>;
 }
 

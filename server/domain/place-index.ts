@@ -43,6 +43,7 @@ type Row = {
   tokens: string[]; literalCount: number; areaTokens: string[];
   keys: string[]; latinKeys: string[]; squashed: string[]; latinSquashed: string[];
   samples?: number[];
+  governorate?: Governorate;
 };
 type PlaceTuple = [string, string, number, number, PlaceKind, number, string?, string?, string?, string?, string?, string?];
 type CuratedPlace = { ar: string; en: string; aliases?: string[]; lat: number; lng: number; kind: PlaceKind; rank: number; category?: string; phone?: string; website?: string; hours?: string };
@@ -226,6 +227,22 @@ const REVIEWED_PLACE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'osm:n8261054235': ['Zahr al Malih'], // ظهر المالح, Jenin 010115 (not Khirbat al Malih)
 };
 
+// CEC locality codes identify the governorate, not Wind's nearest service city. These are
+// search spellings from batch 2, never new places, pickup pins or alternative service zones.
+type Governorate = Record<Lang, string>;
+const hebron: Governorate = { ar: 'محافظة الخليل', en: 'Hebron Governorate' };
+const LOCALITY_PREVIEWS: Readonly<Record<string, { aliases: string[]; governorate: Governorate; qualifiers?: string[] }>> = {
+  // 401985: https://www.elections.ps/Portals/0/dalel2023.pdf#page=33
+  n432262247: { aliases: ['Kharayib Umm al Lahm'], governorate: { ar: 'محافظة القدس', en: 'Jerusalem Governorate' } },
+  // 301520: https://www.elections.ps/Portals/0/dalel2025.pdf#page=28
+  n333120212: { aliases: ['Jiljiliya'], qualifiers: ['البيرة'],
+    governorate: { ar: 'محافظة رام الله والبيرة', en: 'Ramallah and Al-Bireh Governorate' } },
+  // 502435 (not Bethlehem 452455) and 503126 (not Umm ad Daraj 503105):
+  // https://www.elections.ps/Portals/0/dalel2025.pdf#page=40
+  n4240608097: { aliases: ['Khirbat ad Dayr', 'Khirbet ad Deir'], governorate: hebron },
+  n5455425186: { aliases: ['Khashm ad Daraj'], governorate: hebron },
+};
+
 const pushUnique = (arr: string[], val: string) => { if (val && !arr.includes(val)) arr.push(val); };
 
 function describeFolded(foldedList: string[]) {
@@ -300,7 +317,7 @@ for (const c of serviceCities) {
 const BUCKET = 0.01; // about a kilometre
 const bucketKey = (lat: number, lng: number) => Math.floor(lat / BUCKET) * 100_000 + Math.floor(lng / BUCKET);
 type StreetSample = Point & { row: Row };
-type Index = { built: string; rows: Row[]; pois: Map<number, Row[]>; areas: Map<number, Row[]>; streets: Map<number, StreetSample[]>; byPrefix: Map<string, Row[]> };
+type Index = { built: string; rows: Row[]; pois: Map<number, Row[]>; areas: Map<number, Row[]>; streets: Map<number, StreetSample[]>; byPrefix: Map<string, Row[]>; previews: Map<Row, Row> };
 let loaded: Index | null = null;
 
 function index(): Index {
@@ -507,13 +524,24 @@ function index(): Index {
       }
     }
   };
+  // Only clone the four eligible, already merged rows. Never add their new tokens to
+  // byPrefix, curated matching, reverse lookup or the service-city qualifier index.
+  const previews = new Map<Row, Row>();
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
+    const preview = row.osmId && LOCALITY_PREVIEWS[row.osmId];
+    if (preview && (row.kind === 'town' || row.kind === 'area')) {
+      const aliases = [...new Set([...row.aliases, ...preview.aliases])];
+      const { governorate } = preview;
+      const areaTokens = describeFolded([governorate.ar, governorate.en, ...(preview.qualifiers ?? [])].map(foldPlace)).tokens;
+      previews.set(row, { ...row, aliases, governorate, areaTokens,
+        ...describeFolded([row.ar, row.en, ...aliases].map(foldPlace).filter(Boolean)) });
+    }
     addPrefixes(row, i, row.tokens);
     if (row.squashed.length) addPrefixes(row, i, row.squashed);
   }
 
-  return loaded = { built, rows, pois, areas, streets, byPrefix };
+  return loaded = { built, rows, pois, areas, streets, byPrefix, previews };
   } finally {
     latinFoldCache = null;
   }
@@ -584,7 +612,23 @@ const streetPoint = (row: Row, near: Point | null): Point => {
 
 const prefixOf = (s: string) => s.length >= 3 ? s.slice(0, 3) : s.slice(0, 2);
 
+// Keep the original tie order when present. A new alias or governorate may have
+// no legacy prefix match; score each missing replacement exactly once as well.
+function* previewCandidates(candidates: Iterable<Row>, previews: ReadonlyMap<Row, Row>) {
+  const remaining = new Map(previews);
+  for (const row of candidates) {
+    const replacement = remaining.get(row);
+    if (replacement) remaining.delete(row);
+    yield replacement ?? row;
+  }
+  yield* remaining.values();
+}
+
 export function suggestPlaces(query: string, lang: Lang, near: Point | null, limit = 8, withdrawals: readonly PlaceWithdrawal[] = []): SuggestHit[] {
+  return searchPlaces(query, lang, near, limit, withdrawals, false);
+}
+
+function searchPlaces(query: string, lang: Lang, near: Point | null, limit: number, withdrawals: readonly PlaceWithdrawal[], localityPreview: boolean): SuggestHit[] {
   const whole = foldPlace(query), terms = whole.split(' ').filter(Boolean).map(stripAl), wholeKey = nameKey(whole), typed = whole.replace(/ /g, '');
   if (!terms.length) return [];
   // A lone article is optional ("el bireh" finds "Albireh", "az zawiyah" finds "Zawiyah"), unless it is all that was typed.
@@ -642,7 +686,7 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
   }
 
   const scored: { row: Row; point: Point; score: number }[] = [];
-  for (const row of candidates) {
+  for (const row of localityPreview ? previewCandidates(candidates, data.previews) : candidates) {
     let exactLiteral = 0, exactFolded = 0, primaryMatched = 0, areaMatched = 0, exactArea = 0, ok = true;
     for (let tIdx = 0; tIdx < termInfo.length; tIdx++) {
       const ti = termInfo[tIdx]!;
@@ -749,7 +793,7 @@ export function suggestPlaces(query: string, lang: Lang, near: Point | null, lim
     const supersedesStreet = isLoc(row.kind) && emittedStreets > 0 && emitted.some(e => sameLocalityStreet(e, fk, lk, point));
     if (hits.length >= limit && !supersedesStreet) continue;
     const altNames = [row.ar, row.en, ...row.aliases].filter(Boolean);
-    const rawHit: SuggestHit = { name, detail: areaLine(point, lang, name), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
+    const rawHit: SuggestHit = { name, detail: row.governorate?.[lang] ?? areaLine(point, lang, name), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
       ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
       ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}),
       ...rowMeta(row, point) };
@@ -881,7 +925,9 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
     const lang = language(query);
     const activeW = await loadWithdrawals();
     // Collect enough canonical candidates to merge the approved runtime overlay and apply withdrawals before the public eight-result cap.
-    const hits = suggestPlaces(q, lang, near, 64, activeW);
+    // Only a single explicit opt-in, never a build header or an ambiguous repeated flag.
+    const preview = query.getAll('localityPreview');
+    const hits = searchPlaces(q, lang, near, 64, activeW, preview.length === 1 && preview[0] === '1');
     if (guards.all) {
       const added = (await approvedPlaceSuggestions({ all: guards.all })).filter(row => {
         if (!servedCity({ latitude: row.latitude, longitude: row.longitude })) return false;

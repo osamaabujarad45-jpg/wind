@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { isServiceStop } from '../src/model.ts';
+import { aloud, isServiceStop } from '../src/model.ts';
+import { copy, fill } from '../src/copy.ts';
+import { pinCaption } from '../src/place-search.ts';
 
 // Exercise the real booking callbacks with a GPS provider that replies after cancellation.
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -237,9 +239,15 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
     source.slice(reverseEffectStart, reverseEffectEnd).replace(/^  useEffect\(\(\) => \{/, 'function runReverseEffect() {').replace(/\n  \}, \[[^\]]+\]\);\s*$/, '\n}'),
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText;
-  for (const mode of ['untouched', 'gesture', 'keyboard', 'locate']) {
+  // Evaluate the real pin pill label, not a parallel formatter. The governorate qualifier is not the service town.
+  const speech = source.match(/accessibilityLabel=\{(aloud\(mapFailed \?[\s\S]*?\))\}>/)?.[1];
+  const caption = source.match(/const pinLine = pinCaption\([^;]+\);/)?.[0];
+  assert.ok(caption && speech?.includes('pinCoordinatesSpoken'));
+  for (const [language, field] of [['ar', 'pickup'], ['en', 'dropoff']]) for (const mode of ['untouched', 'gesture', 'keyboard', 'locate']) {
+    const c = copy[language], title = field === 'pickup' ? c.setPickupTitle : c.setDropoffTitle;
     const described = [], applied = [];
-    const bidya = { latitude: 32.11472, longitude: 35.07559, name: 'Bidya', detail: 'Salfit', kind: 'town' };
+    const bidya = { latitude: 32.11472, longitude: 35.07559, name: language === 'ar' ? 'بديا' : 'Bidya',
+      detail: language === 'ar' ? 'محافظة سلفيت' : 'Salfit Governorate', kind: 'town' };
     const adjusted = { latitude: 32.1161, longitude: 35.0772 };
     const state = {
       AbortController, useEffectEvent: cb => cb, locationRequest: { current: null }, pickupTouched: { current: false },
@@ -247,7 +255,7 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
       step: 'search', field: 'dropoff', pinFor: 'dropoff', localityPreview: false, pinMoved: false,
       get localityPin() { return state.step === 'pin' && state.localityPreview; },
       pinPoint: null, pinCenter: null, pinLabel: null, pinNote: '', pinMoving: false, mapReady: true, locating: false,
-      pinServed: 'salfit', language: 'en', accountId: 1, pickupChosen: false, dropoffChosen: false, here: null,
+      pinServed: 'salfit', language, accountId: 1, pickupChosen: false, dropoffChosen: false, here: null,
       pickupCity: 'ramallah', dropoffCity: 'salfit', previewFrom: { latitude: 31.9, longitude: 35.2 },
       city: () => ({ ar: 'سلفيت', en: 'Salfit', latitude: 32.085, longitude: 35.18 }), isServiceStop,
       setStep: v => { state.step = v; }, setField: v => { state.field = v; }, setPinFor: v => { state.pinFor = v; },
@@ -268,20 +276,36 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
       + `globalThis.onMoving = ${onMovingSrc}; globalThis.onGesture = ${gesture}; globalThis.onCenter = ${onCenterSrc}; globalThis.runReverseEffect = runReverseEffect;`,
       state,
     );
-    state.openPin('dropoff', { latitude: bidya.latitude, longitude: bidya.longitude }, bidya);
+    const spoken = (overrides = {}) => runInNewContext(`${caption}\n${speech}`, {
+      ...state, mapFailed: false, c, fill, aloud, pinCaption, ...overrides,
+    });
+    state.openPin(field, { latitude: bidya.latitude, longitude: bidya.longitude }, bidya);
     state.runReverseEffect();
     assert.equal(described.length, 0, `${mode}: untouched locality preview does not reverse-geocode`);
-    assert.equal(state.pinLabel?.name, 'Bidya');
+    assert.equal(state.pinLabel?.name, bidya.name);
+    const original = [title, bidya.name, bidya.detail, fill(c.pinCoordinatesSpoken, { lat: '32.11472', lng: '35.07559' })].join('. ');
+    assert.equal(spoken(), original, 'read the localized qualifier once, without direction marks, before the coordinates');
+    assert.equal(spoken({ pinNote: bidya.name }), original, 'a matching saved landmark is not read twice');
+    assert.equal(spoken({ mapReady: false }), c.pin_wait);
+    assert.equal(spoken({ locating: true }), c.locating);
+    assert.equal(spoken({ pinServed: null }), c.pinOutsideArea);
+    assert.equal(spoken({ mapFailed: true }), title);
     if (mode === 'gesture') {
       state.onGesture();
+      assert.equal(spoken(), c.pin_wait);
       assert.equal(state.pinLabel, null);
       state.onCenter(adjusted);
     } else if (mode === 'keyboard') {
       state.onMoving();
+      assert.equal(spoken(), c.pin_wait);
       assert.equal(state.pinLabel, null);
       state.onCenter(adjusted);
     } else if (mode === 'locate') {
       await state.locate();
+    }
+    if (mode !== 'untouched') {
+      assert.equal(spoken(), [title, state.city(state.pinServed)[language], fill(c.pinCoordinatesSpoken, { lat: '32.11610', lng: '35.07720' })].join('. '),
+        `${mode}: the old qualifier is gone before reverse lookup, with no extra pause for a missing caption`);
     }
     state.runReverseEffect();
     await Promise.resolve();
@@ -290,13 +314,15 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
     if (mode === 'untouched') {
       assert.equal(described.length, 0);
       state.confirmPinSpot();
-      assert.equal(applied[0][1].note, 'Bidya', 'untouched locality confirm preserves indexed locality name');
+      assert.equal(applied[0][1].note, bidya.name, 'untouched locality confirm preserves indexed locality name');
     } else {
       assert.equal(described.length, 1, `${mode}: repositioned locality pin runs reverse lookup once settled`);
       assert.deepEqual(described[0], adjusted);
       assert.equal(state.pinLabel?.name, 'Main Street Bidya', `${mode}: resolved label repopulates header`);
+      assert.equal(spoken(), [title, 'Main Street Bidya', 'Salfit', fill(c.pinCoordinatesSpoken, { lat: '32.11610', lng: '35.07720' })].join('. '),
+        `${mode}: a new label replaces the entire preview, including its qualifier`);
       state.confirmPinSpot();
-      assert.deepEqual(JSON.parse(JSON.stringify(applied[0])), ['dropoff', { city: 'salfit', point: adjusted, note: 'Main Street Bidya' }],
+      assert.deepEqual(JSON.parse(JSON.stringify(applied[0])), [field, { city: 'salfit', point: adjusted, note: 'Main Street Bidya' }],
         `${mode}: Confirm saves resolved place label, not generic served city`);
     }
   }

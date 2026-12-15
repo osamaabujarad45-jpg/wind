@@ -18,7 +18,8 @@ import { isLiveWatchableStatus, orderLiveStateTag } from '../../order-live-state
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
-import { CaptainCollectCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
+import { CaptainCollectCard, CaptainDigitalPaymentCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
+import { doorCashStep, doorMoment, isCashOrder, railStatusLine } from '../../receipt-payment';
 import { CancelOrderCard, formatMmSs, NoShowDecisionCard, ProblemSheetCard, TripCallModal } from '../../flow-views';
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
@@ -261,11 +262,10 @@ function OrderDetail({ me }: { me: Me | null }) {
   const parcelFarKm = mine ? parcelPickupFarKm(order, now) : null;
   const farFill = (pinned: string, cityLevel: string) => parcelFarKm === null ? '' // no pin: the distance is to the city centre
     : order.pickupPoint ? fill(pinned, { km: kmLabel(parcelFarKm) }) : fill(cityLevel, { km: kmLabel(parcelFarKm), city: from[language] });
-  const parcelSenderPays = order.service === 'parcel' && order.cashPayer === 'sender';
-  const doorStep = !!mine && !order.safetyHold && (
-    parcelSenderPays ? order.status === 'at_pickup'
-    : order.status === 'in_transit' && (order.service === 'parcel' || order.service === 'shop')
-  );
+  // Horizon 2 Pillar 5: a digital rail never collects door cash or a variance; its captain sees the rail's settlement instead.
+  const cashOrder = isCashOrder(order);
+  const doorStep = doorCashStep(order, !!mine);
+  const digitalDoor = !cashOrder && doorMoment(order, !!mine);
   // A shop door collects the goods and both fees (DLV-15); a parcel door the fare less its discount.
   const dueCents = order.service === 'shop' && order.shop ? order.shop.cashAgorot : Math.round((order.price - order.discount) * 100);
   const shopProof = order.service === 'shop' && order.status === 'in_transit' ? { seals: sealsBody(order, seals) } : {};
@@ -466,7 +466,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* P-Searching (G2): no code before a captain is assigned; parcel delivery code stays hidden until pickup completes (SHIP-04 / O-PickupCode). */}
     {isCustomer && order.handoverCode && !hideParcelDeliveryCode && !order.safetyHold && activeStatuses.includes(order.status) && order.status !== 'returning' && order.status !== 'on_hold' &&
       <OrderCode digits={order.handoverCode} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
-        hint={order.service === 'ride' ? fill(c.tripCodePay, { p: money(dueCents / 100) }) : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
+        hint={order.service === 'ride' ? cashOrder ? fill(c.tripCodePay, { p: money(dueCents / 100) }) : railStatusLine(c, order, language, fill) : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
     {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
       <OrderCode digits={order.returnCode} label={c.returnCode} hint={c.returnHint} />}
   </>;
@@ -499,7 +499,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   // A waiting job's one action sits in the sheet's footer: in the body, a closed sheet hid it (and made it inert).
   const shortUpright = !side && windowHeight < 640; // split screen and small windows: the map keeps what room there is
   // A shop's total can change whenever its goods are not ready, also after a pickup problem reopens them.
-  const cashLabel = order.shop && order.shop.state !== 'ready' ? `${c.cashToCollect} ${c.shopEstimateShort}` : c.cashToCollect;
+  const dueLabel = cashOrder ? c.cashToCollect : c.total; // a digital rail is not collected at the door
+  const cashLabel = order.shop && order.shop.state !== 'ready' ? `${dueLabel} ${c.shopEstimateShort}` : dueLabel;
   // A job notification opens this screen with the sheet closed: the money shows with the button that takes the job. On a
   // short upright window a docked footer would cover the map, so they lead the sheet's body and the sheet opens itself.
   const accept = isDriver && order.status === 'searching' ? <View style={{ gap: 8 }}>
@@ -556,7 +557,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     && secondsUntil(order.pendingPickup.expiresAt, now, order.journey) > 0 ? order.pendingPickup : null;
   const decidePickup = (decision: 'accept' | 'decline') => proposal && act(`pickup-${decision}`,
     `/orders/${order.id}/pickup/decision`, { id: proposal.id, decision });
-  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || showRideTripCode);
+  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || digitalDoor || showRideTripCode);
   const body = <>
     {!dockAccept && accept}
     {mine && proposal && pickupPin && <Card>
@@ -624,7 +625,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
       </Row>
       {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
-      <Txt variant="caption">{[!order.shop && (mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
+      <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
     </Animated.View>}
 
     {!!later && <View style={styles.section}>
@@ -674,7 +675,9 @@ function OrderDetail({ me }: { me: Me | null }) {
         if (doorEditOpen) { setDoorEdit({ context: proofContext, open: false }); setDoor({ context: proofContext, text: null, reason: null }); }
         else setDoorEdit({ context: proofContext, open: true });
       }} />}
+    {digitalDoor && <CaptainDigitalPaymentCard order={order} />}
     {showRideTripCode && <CaptainTripCodePanel riderName={order.customerName || c.customer} dueCents={dueCents}
+      paymentMethod={order.paymentMethod} paymentSettlement={order.paymentSettlement}
       onSupport={() => router.push({ pathname: '/support', params: { order: String(order.id) } })} />}
     {/* Driver offers (SPEC-driver-offers.md): cheapest first, with what the customer needs to choose a driver. */}
     <FreightDetails order={order} />
@@ -788,15 +791,15 @@ function OrderDetail({ me }: { me: Me | null }) {
           {order.service === 'parcel' && parcelPieceCountText(c.parcelPiecesValue, order.pieceCount) && <Detail label={c.parcelPieces} value={parcelPieceCountText(c.parcelPiecesValue, order.pieceCount)!} />}
           {order.service === 'parcel' && <Detail label={c.parcelPriority} value={order.priority === 'same_day' ? c.priority_same_day : c.priority_standard} />}
           {order.loadingHelp && <Detail label={c.loadingHelp} value={c.yes} />}
-          <Detail label={c.payWith} value={c.cash} />
+          <Detail label={c.payWith} value={cashOrder ? c.cash : railStatusLine(c, order, language, fill)} />
           <Detail label={c.issued} value={time(order.createdAt)} />
           {/* a cancelled order was never charged and pays the driver nothing (earnings count finished jobs only) */}
           {/* A shop order's total is the goods plus both fees, collected at the door (its fee lines are in the shop card). */}
           {!(isCustomer && order.shop) && !(order.status === 'completed' && (!order.discount && isCustomer || isAdmin) && !order.shop) &&
             <Detail label={order.discount > 0 || cancelled || returned ? c.fare : c.total} value={money(order.shop ? order.shop.cashAgorot / 100 : order.price)} strong={!order.discount && !cancelled && !returned} />}
           {order.discount > 0 && <Detail label={c.promoDiscount} value={money(-order.discount)} />}
-          {order.discount > 0 && !isAdmin && !cancelled && !returned && !(isCustomer && order.status === 'completed') && <Detail label={isDriver ? c.cashToCollect : c.youPayCash} value={money(order.price - order.discount)} strong />}
-          {isCustomer && returned && !order.shop && <Detail label={c.youPayCash} value={money(0)} strong />}
+          {order.discount > 0 && !isAdmin && !cancelled && !returned && !(isCustomer && order.status === 'completed') && <Detail label={!cashOrder ? c.total : isDriver ? c.cashToCollect : c.youPayCash} value={money(order.price - order.discount)} strong />}
+          {isCustomer && returned && !order.shop && cashOrder && <Detail label={c.youPayCash} value={money(0)} strong />}
           {isDriver && !cancelled && !returned && !accept && !(mine && order.status === 'completed') && <Detail label={c.youEarn} value={money(captainShare)} strong />}
           {isAdmin && order.commission != null && <Detail label={c.commission} value={money(order.commission)} />}
           {order.collected && (isAdmin || isDriver) && <Detail label={c.doorCollectedShort} value={money(order.collected.cents / 100)} />}
@@ -1102,7 +1105,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {parcelFarKm !== null && !order.safetyHold && <Txt variant="caption">{farFill(c.parcelPickupFar, c.parcelPickupFarCity)}</Txt>}
         {rideAction === 'locked' && <ErrorText>{c.rideBoardingLocked}</ErrorText>}{/* announced when it appears; the locked button repeats nothing */}
         {advanceShown && <Button title={rideAction === 'arrive' ? c.rideArrive
-          : showRideTripCode ? fill(c.tripCodeEndCollect, { p: money(dueCents / 100) })
+          : showRideTripCode ? cashOrder ? fill(c.tripCodeEndCollect, { p: money(dueCents / 100) }) : c.advance_in_transit_ride
           : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
           : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
             : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
