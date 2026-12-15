@@ -100,7 +100,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     let live = true;
     const asking = new AbortController();
     const timer = setTimeout(() => {
-      api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(intent.term)}&lang=${intent.language}${intent.nearText}`, undefined, 'GET', asking.signal)
+      api<{ hits: Hit[] }>(`/places/suggest?q=${encodeURIComponent(intent.term)}&lang=${intent.language}${intent.nearText}&localityPreview=1`, undefined, 'GET', asking.signal)
         .then(r => { if (live && suggestSeq.current === seq) setAnswer({ intent, seq, hits: r.hits.filter(hit => servedCity(hit)) }); })
         .catch(() => { if (live && suggestSeq.current === seq && !asking.signal.aborted) setAnswer({ intent, seq, hits: [], failed: true }); });
     }, 120);
