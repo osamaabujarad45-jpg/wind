@@ -95,8 +95,8 @@ export default function Orders() {
       </Row>)}
     </Row>}
     {(openCount > 0 || movingCount > 0 || returnedCount > 0) && <Txt variant="caption">{[c.parcel, openCount > 0 && `${c.personalCurrent}: ${openCount}`, movingCount > 0 && `${c.in_transit}: ${movingCount}`, returnedCount > 0 && `${c.returned}: ${returnedCount}`].filter(Boolean).join(' · ')}</Txt>}
+    <ErrorText>{error && err(error)}</ErrorText>
     <View accessibilityLiveRegion="polite" aria-live="polite">
-      <ErrorText>{error && err(error)}</ErrorText>
       {empty && !partialHistory && <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>
         <Ionicons name="receipt-outline" size={28} color={palette.olive} />
         <Txt variant="h2" center header>{filtered ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>

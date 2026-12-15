@@ -18,6 +18,13 @@ function nodes(tree, type) {
   if (Array.isArray(tree)) return tree.flatMap(item => nodes(item, type));
   return [...(tree.type === type ? [tree] : []), ...nodes(tree.props.children, type)];
 }
+const contains = (tree, type) => {
+  if (!tree || typeof tree !== 'object') return false;
+  if (Array.isArray(tree)) return tree.some(item => contains(item, type));
+  return tree.type === type || contains(tree.props.children, type);
+};
+const liveRegions = view => nodes(view, 'View').filter(node =>
+  node.props['aria-live'] === 'polite' && node.props.accessibilityLiveRegion === 'polite');
 const row = (id, service, status) => ({ id, service, status, pickupCity: 'ramallah', dropoffCity: 'nablus' });
 const fixture = [
   row(1, 'ride', 'searching'),
@@ -80,7 +87,7 @@ for (const lang of ['en', 'ar']) {
   assert.deepEqual(rowsOf(view), [1, 2, 3, 4, 5, 6], 'mixed Current still shows six orders');
   assert.equal(countsOf(view), [c.parcel, c.personalCurrent + ': 2', c.in_transit + ': 1'].join(' · '));
   assert.equal(view.props.footer, undefined);
-  assert.ok(nodes(view, 'View').some(node => node.props['aria-live'] === 'polite'), 'the live region is already mounted before an empty result');
+  assert.equal(liveRegions(view).length, 1, 'the empty-state live region is already mounted before an empty result');
   filters(view).onChange('shop');
   view = render();
   assert.deepEqual(rowsOf(view), [2, 3, 4]);
@@ -94,7 +101,10 @@ for (const lang of ['en', 'ar']) {
   field(view).onChangeText('xxxxx');
   view = render();
   assert.equal(copyOf(view, 'h2'), c.noOrdersFilter);
-  assert.equal(nodes(view, 'View').some(node => node.props['aria-live'] === 'polite' && node.props.accessibilityLiveRegion === 'polite'), true);
+  const emptyLiveRegions = liveRegions(view);
+  assert.equal(emptyLiveRegions.length, 1, 'the empty state has one always-mounted polite region');
+  assert.equal(contains(emptyLiveRegions[0], 'Txt'), true, 'the empty-state message stays inside the polite region');
+  assert.equal(contains(emptyLiveRegions[0], 'ErrorText'), false, 'the error alert is not nested in the empty-state live region');
   assert.equal(view.props.footer.props.title, c.seeAll, 'filtered empty offers a local reset rather than Home');
   assert.equal(field(view).inputRef.current, searchInput);
   view.props.footer.props.onPress();
@@ -140,6 +150,10 @@ for (const lang of ['en', 'ar']) {
   assert.equal(copyOf(view, 'h2'), undefined, 'failed refresh is not a confirmed empty list');
   assert.equal(view.props.footer, undefined);
   assert.equal(nodes(view, 'Loading')[0].props.onRetry, context.reload);
+  const errorLiveRegions = liveRegions(view);
+  assert.equal(nodes(view, 'ErrorText').length, 1, 'the error is still shown through ErrorText');
+  assert.equal(errorLiveRegions.length, 1, 'the empty-state live region remains mounted during an error');
+  assert.equal(contains(errorLiveRegions[0], 'ErrorText'), false, 'ErrorText announces once and stays outside the polite region');
   context.data = context.error = undefined;
   assert.equal(nodes(render(), 'SkeletonList').length, 1, 'initial loading is not an empty state');
 }
