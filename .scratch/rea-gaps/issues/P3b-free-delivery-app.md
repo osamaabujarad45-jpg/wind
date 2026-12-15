@@ -22,4 +22,5 @@ Size: M · Gates: design → Codex Hub `gpt-6.2-astra` implements or reviews (Ki
 ## Files likely touched (M, about 9)
 
 src/app/shop/cart.tsx, src/shop-cart.ts (cart carrier and reorder), src/shop-pricing-views.tsx, src/shop-ui.tsx, src/app/receipt/[id].tsx, src/wind-kit.tsx
-(+ its components doc), src/copy.ts, the merchant settings screen, the admin settings screen
+(+ its entry in `docs/design/system-2026-12/COMPONENTS.md`), src/copy.ts, the merchant settings screen
+(`src/app/merchant/shop.tsx`), the admin settings screen (`src/app/admin/settings.tsx`)

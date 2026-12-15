@@ -15,5 +15,5 @@ Size: S · Gates: design → Codex Hub `gpt-6.2-astra` (Kimi as fallback), A53 w
 
 ## Files likely touched (5)
 
-src/app/shop/cart.tsx (checkout), the order card that already shows `scheduledFor` (src/parts.tsx), src/copy.ts, merchant settings screen, admin
-settings screen
+src/app/shop/cart.tsx (checkout), the order card that already shows `scheduledFor` (src/parts.tsx), src/copy.ts,
+the merchant settings screen (`src/app/merchant/shop.tsx`), the admin settings screen (`src/app/admin/settings.tsx`)

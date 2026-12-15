@@ -30,4 +30,5 @@ typechecks; lint; the cloud sandbox gate.
 server/domain/shop.ts, server/main.ts, server/domain/eligibility.ts, server/domain/driver-refusal.ts,
 server/worker.ts, src/model.ts, server/db/sqlite-shop.ts + server/db/postgres-<name>.sql + postgres-schema.ts +
 postgres-schema.sql, docs/implementation/contracts/schema.json, tests/shop-schedule.test.mjs + a `tests/pg-*.mjs`
-wrapper in scripts/check-persistence.mjs, the readiness tests (db-api, pg-contracts)
+wrapper in scripts/check-persistence.mjs, the readiness tests (`tests/db-api.test.mjs`,
+`tests/pg-contracts.mjs`)

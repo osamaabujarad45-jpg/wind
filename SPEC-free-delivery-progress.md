@@ -9,12 +9,12 @@ reading only, with no code, assets or values taken from it.
 ## Today
 
 - The delivery fee is set per shop: `merchants.delivery_fee_agorot`, default ₪10
-  (`IN_CITY_DELIVERY_FARE`, `src/model.ts:128`). It is frozen at placement in
-  `shop_orders` (`server/domain/shop.ts:522`).
+  (`IN_CITY_DELIVERY_FARE`, `src/model.ts:146`). It is frozen at placement in
+  `shop_orders` (`server/domain/shop.ts:528-530`).
 - The captain is paid from the delivery fee. The captain may lower it down to ₪7, never
-  up (`SHOP_DELIVERY_MIN_FARE`, `src/model.ts:129`; D-ShopFee).
+  up (`SHOP_DELIVERY_MIN_FARE`, `src/model.ts:147`; D-ShopFee).
 - The cart already shows one progress-style line, for the shop minimum:
-  `shopBelowMinimum` "Add {r} more" (`src/app/shop/cart.tsx:197,260`).
+  `shopBelowMinimum` "Add {r} to reach the minimum." (`src/app/shop/cart.tsx:207,271`).
 - **Wind has no free-delivery rule.** Waiving the fee means someone else pays the captain.
   That is a money rule, so it needs the owner.
 
@@ -25,10 +25,10 @@ reading only, with no code, assets or values taken from it.
 | Q1 | Who pays the captain when the customer's delivery is free? | (a) the shop: a merchant-ledger debit at settlement; (b) Wind operating expenses; (c) split | (a) shop-funded. Each shop decides whether it wants the offer; Wind's margin is unchanged. |
 | Q2 | Who sets the threshold? | per shop (merchant, within admin bounds); one global value; admin per shop | Per shop, set by the merchant. The admin sets the allowed range. Off by default. |
 | Q3 | Is the service fee waived too? | yes / no | No, only the delivery fee. |
-| Q4 | When is eligibility judged? (a) A shop-caused drop after placement (sold-out removal, weighed item lighter). (b) A customer basket edit before the shop accepts (`shop.ts:541` reprices). | frozen at placement; re-judged on every change | (a) Judged on the placement estimate and frozen, because the customer did not cause the drop. (b) Re-judged on the edited basket, like the minimum. |
-| Q5 | When the customer's delivery is free and the order **completes**, is the captain's pay unchanged? And if the captain lowers the fee (D-ShopFee, `main.ts:3789`)? | yes / reduced | The captain gets the full stored fee from the Q1 funder. A captain's lowering reduces what the funder pays, not the customer, who already pays ₪0. Ledger tests. |
-| Q6 | When an order does **not** complete, does the shop reimburse Wind? Today the customer pays nothing and the captain is paid from Wind operating expenses: support cancel while `accepted` (DLV-23; `shop.ts:1092-1101`), and failed delivery, return or reattempt (DLV-25; `shop.ts:1069-1084`). This is a separate, per-reason decision, not derived from what the customer would have paid. | never / per reason / always | Never: noncompletion stays on Wind operating expenses as today, so a free-delivery offer costs the shop only on completed orders. The funder's debit posts at completion with the delivery transfer. |
-| Q7 | A free-delivery order that **completes after an approved reattempt**: today the captain gets one extra delivery fee from Wind operating expenses (`shop.ts:1066`, `payTrip` at `:1081-1084`). Does the Q1 funder pay that extra fee? | Wind / funder | Wind, as today: the funder pays the stored delivery fee once, never the reattempt. Ledger test for a completed reattempted free-delivery order. |
+| Q4 | When is eligibility judged? (a) A shop-caused drop after placement (sold-out removal, weighed item lighter). (b) A customer basket edit before the shop accepts (`shop.ts:548-562` reprices). | frozen at placement; re-judged on every change | (a) Judged on the placement estimate and frozen, because the customer did not cause the drop. (b) Re-judged on the edited basket, like the minimum. |
+| Q5 | When the customer's delivery is free and the order **completes**, is the captain's pay unchanged? And if the captain lowers the fee (D-ShopFee, `main.ts:3884-3894`)? | yes / reduced | The captain gets the full stored fee from the Q1 funder. A captain's lowering reduces what the funder pays, not the customer, who already pays ₪0. Ledger tests. |
+| Q6 | When an order does **not** complete, does the shop reimburse Wind? Today the customer pays nothing and the captain is paid from Wind operating expenses: support cancel while `accepted` (DLV-23; `shop.ts:1098-1109`), and failed delivery, return or reattempt (DLV-25; `shop.ts:1072-1084`). This is a separate, per-reason decision, not derived from what the customer would have paid. | never / per reason / always | Never: noncompletion stays on Wind operating expenses as today, so a free-delivery offer costs the shop only on completed orders. The funder's debit posts at completion with the delivery transfer. |
+| Q7 | A free-delivery order that **completes after an approved reattempt**: today the captain gets one extra delivery fee from Wind operating expenses (`shop.ts:1072`, `payTrip` at `:1087-1091`). Does the Q1 funder pay that extra fee? | Wind / funder | Wind, as today: the funder pays the stored delivery fee once, never the reattempt. Ledger test for a completed reattempted free-delivery order. |
 
 The answers decide the server rule, the ledger transfer (Q1) and the receipt line. Only
 then is a full spec written. Its content is conditional on the answers: a per-shop
@@ -44,12 +44,12 @@ the receipt then show the same delivery figure. A test asserts all six agree for
 just below and just above the threshold.
 
 **The lower-fee note.** Today the cart says a captain may lower the delivery fee
-(`src/shop-pricing-views.tsx:10-19`, rendered in `src/app/shop/cart.tsx:304`). It is hidden when delivery is free, because the customer pays nothing to
+(`src/shop-pricing-views.tsx:10-19`, rendered in `src/app/shop/cart.tsx:316`). It is hidden when delivery is free, because the customer pays nothing to
 lower. Showing both would contradict each other.
 
 ## UI sketch (proposal; the design system decides)
 
-It joins the existing minimum caption (`src/app/shop/cart.tsx:259`, "Minimum ₪ 30"), so the
+It joins the existing minimum caption (`src/app/shop/cart.tsx:270`, "Minimum ₪ 30"), so the
 screen gains no new component and no new row. The minimum stays visible, as SRS DLV-03
 requires before checkout. One new short string pair.
 

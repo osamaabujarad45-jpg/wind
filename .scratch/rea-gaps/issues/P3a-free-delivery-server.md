@@ -9,7 +9,8 @@ Size: M · Gates: money + schema → two reviews from two routes, neither the wr
 
 - [ ] Columns `merchants.free_delivery_from_agorot` and `shop_orders.delivery_waived`, settings
       `shopFreeDeliveryMinAgorot`/`shopFreeDeliveryMaxAgorot` (default 0 = unavailable); SQLite additive, the next free
-      PostgreSQL migration, the fresh schema, `schema.json` re-recorded, readiness tests (`db-api`, `pg-contracts`).
+      PostgreSQL migration, the fresh schema, `schema.json` re-recorded, readiness tests
+      (`tests/db-api.test.mjs`, `tests/pg-contracts.mjs`).
 - [ ] One customer-delivery helper (`src/model.ts`) used by every server customer-total site the build spec lists,
       including the placement `expectedDeliveryFeeAgorot` check and the merchant-change evaluation; the stored fee keeps
       meaning the captain's pay; `ShopView` gains `deliveryWaived`.
@@ -34,5 +35,6 @@ The spec's test list on SQLite and PostgreSQL (dual-mode test plus a `tests/pg-*
 server/domain/shop.ts, src/model.ts (settings incl. `zeroAllowedSettings` and ceilings, the customer-delivery helper,
 `ShopView`), server/db/sqlite-shop.ts + server/db/postgres-<name>.sql + postgres-schema.ts + postgres-schema.sql,
 docs/implementation/contracts/schema.json, tests/shop-free-delivery.test.mjs + a `tests/pg-*.mjs` wrapper in
-scripts/check-persistence.mjs, the readiness tests (db-api, pg-contracts). `server/main.ts` for the gap journal ref and
+scripts/check-persistence.mjs, the readiness tests (`tests/db-api.test.mjs`, `tests/pg-contracts.mjs`).
+`server/main.ts` for the gap journal ref and
 the one earnings exclusion; the settlement formula must not change.
