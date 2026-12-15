@@ -1047,7 +1047,7 @@ function BookForm() {
             <ScrollView style={{ flex: 1, height: Math.round(PIN_ADDRESS * pinScale) }} keyboardShouldPersistTaps="handled">
               <View accessible accessibilityLiveRegion="polite" style={[styles.pinAddress, { minHeight: Math.round(PIN_ADDRESS * pinScale) }]}
                 accessibilityLabel={aloud(mapFailed ? (pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle) : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
-                  : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. '))}>
+                  : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinLine, pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. '))}>
                 {mapFailed ? <Txt variant="label" header numberOfLines={1}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
                   : locating || pinMoving || !mapReady ? <>
                     <Skeleton width="62%" height={16} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
