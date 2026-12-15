@@ -182,6 +182,9 @@ CREATE INDEX IF NOT EXISTS checkpoint_reports_recent ON checkpoint_reports(check
 CREATE TABLE IF NOT EXISTS saved_places (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), label TEXT NOT NULL CHECK (label IN ('home','work','other')),
   city TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, city, note));
+-- SHIP-02: recipients a sender removed from their suggestions, for good (additive; user_version stays 3).
+CREATE TABLE IF NOT EXISTS hidden_recipients (
+  user_id INTEGER NOT NULL REFERENCES users(id), phone TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY (user_id, phone));
 CREATE TABLE IF NOT EXISTS place_suggestions (
   id INTEGER PRIMARY KEY, author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   name_ar TEXT NOT NULL CHECK (length(name_ar) BETWEEN 1 AND 90), name_en TEXT NOT NULL DEFAULT '' CHECK (length(name_en) <= 90),
@@ -231,6 +234,13 @@ CREATE TABLE IF NOT EXISTS order_offers (
   order_id INTEGER NOT NULL REFERENCES orders(id), driver_id INTEGER NOT NULL REFERENCES users(id), price INTEGER NOT NULL CHECK (price >= 1),
   created_at INTEGER NOT NULL, PRIMARY KEY (order_id, driver_id));
 -- The amount alone cannot recover the original commission rate after rounding.
+CREATE TABLE IF NOT EXISTS pickup_changes (
+  id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES users(id),
+  driver_id INTEGER NOT NULL REFERENCES users(id), original TEXT NOT NULL,
+  pickup_lat REAL NOT NULL, pickup_lng REAL NOT NULL, pickup_note TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending','accepted','declined','superseded')),
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, decided_at INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS pickup_changes_pending ON pickup_changes(order_id) WHERE state = 'pending';
 CREATE TABLE IF NOT EXISTS destination_changes (
   id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES users(id),
   driver_id INTEGER NOT NULL REFERENCES users(id), original TEXT NOT NULL, dropoff_city TEXT NOT NULL,
@@ -253,7 +263,7 @@ if (!(db.prepare('PRAGMA table_info(order_offers)').all() as Row[]).some(r => r.
     updateRevision.run(randomUUID(), row.order_id, row.driver_id);
 }
 // Additive columns only, without a user_version bump, so the previous build can still open this database.
-for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'], ['exception_reason', 'TEXT'], ['share_token_hash', 'TEXT'], ['share_created_at', 'INTEGER'], ['scheduled_for', 'INTEGER'], ['discount', 'REAL'], ['job_alerted_at', 'INTEGER'], ['dropoff_lat', 'REAL'], ['dropoff_lng', 'REAL'], ['recommended_price', 'REAL'], ['price_rating', 'INTEGER'], ['route_km', 'REAL'], ['customer_rating', 'INTEGER'], ['recipient_name', 'TEXT'], ['recipient_phone', 'TEXT'], ['assigned_at', 'INTEGER'], ['picked_up_at', 'INTEGER'], ['commission_rate', 'REAL'], ['collected_cents', 'INTEGER'], ['variance_reason', 'TEXT'], ['door_expected_cents', 'INTEGER'], ['door_collected_by', 'INTEGER REFERENCES users(id)'], ['door_request_id', 'TEXT'], ['exception_detail', 'TEXT'], ['accepted_offer_revision', 'TEXT'], ['return_requested_at', 'INTEGER'], ['quote_id', 'TEXT REFERENCES quotes(id)'], ['resend_requested_at', 'INTEGER']]) {
+for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'], ['exception_reason', 'TEXT'], ['share_token_hash', 'TEXT'], ['share_created_at', 'INTEGER'], ['scheduled_for', 'INTEGER'], ['discount', 'REAL'], ['job_alerted_at', 'INTEGER'], ['dropoff_lat', 'REAL'], ['dropoff_lng', 'REAL'], ['recommended_price', 'REAL'], ['price_rating', 'INTEGER'], ['route_km', 'REAL'], ['customer_rating', 'INTEGER'], ['recipient_name', 'TEXT'], ['recipient_phone', 'TEXT'], ['assigned_at', 'INTEGER'], ['picked_up_at', 'INTEGER'], ['commission_rate', 'REAL'], ['collected_cents', 'INTEGER'], ['variance_reason', 'TEXT'], ['door_expected_cents', 'INTEGER'], ['door_collected_by', 'INTEGER REFERENCES users(id)'], ['door_request_id', 'TEXT'], ['exception_detail', 'TEXT'], ['accepted_offer_revision', 'TEXT'], ['return_requested_at', 'INTEGER'], ['quote_id', 'TEXT REFERENCES quotes(id)'], ['resend_requested_at', 'INTEGER'], ['unaccepted_notified_at', 'INTEGER'], ['piece_count', 'INTEGER']]) {
   if (!(db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === column)) {
     db.exec(`ALTER TABLE orders ADD COLUMN ${column} ${type}`);
     // Scheduled orders already visible to drivers before release alerts existed must not all alert at once on upgrade.
@@ -270,7 +280,8 @@ db.exec(`CREATE TRIGGER IF NOT EXISTS orders_door_cash_write_once BEFORE UPDATE 
 // A table older than the rating column (it only ever lived in development) keeps the plain indexes.
 if ((db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === 'rating'))
   db.exec(`CREATE INDEX IF NOT EXISTS orders_driver_stats ON orders(driver_id, status, rating, price_rating);
-    CREATE INDEX IF NOT EXISTS orders_customer_stats ON orders(customer_id, status, customer_rating);`);
+    CREATE INDEX IF NOT EXISTS orders_customer_stats ON orders(customer_id, status, customer_rating);
+    CREATE INDEX IF NOT EXISTS idx_orders_status_completed ON orders(status, completed_at, commission);`);
 // good_lat/good_lng/good_at/good_acc keep the last *plausible* fix: the yardstick a new fix is measured against.
 // A wild fix may be shown once, but it must not become the reference (that froze the marker kilometres away).
 for (const [column, type] of [['heading', 'REAL'], ['accuracy', 'REAL'], ['good_lat', 'REAL'], ['good_lng', 'REAL'], ['good_at', 'INTEGER'], ['good_acc', 'REAL']]) {
@@ -545,6 +556,9 @@ CREATE TABLE IF NOT EXISTS native_push_tokens (
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, disabled_at INTEGER,
   FOREIGN KEY(auth_session_hash, user_id) REFERENCES sessions(token_hash, user_id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS native_push_tokens_user ON native_push_tokens(user_id, created_at);`);
+// NTF-01 (08a): the per-event channel set a device registered; NULL is an older build with only 'default'. Additive.
+if (!(db.prepare('PRAGMA table_info(native_push_tokens)').all() as Row[]).some(r => r.name === 'channel_set'))
+  db.exec('ALTER TABLE native_push_tokens ADD COLUMN channel_set INTEGER CHECK (channel_set IS NULL OR channel_set BETWEEN 1 AND 1000)');
 db.exec(sqliteShopSchema); // shop delivery, additive (SRS §7)
 // Restaurants (owner, 23 Nov 2026): the merchants category check gains 'restaurant'. SQLite cannot alter a CHECK and other shop
 // tables reference merchants, so the rows move to a new table, the old one is dropped and the new one renamed into its place (the
@@ -571,6 +585,12 @@ if (!orderCols.includes('cash_payer'))
   db.exec("ALTER TABLE orders ADD COLUMN cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
 if (!orderCols.includes('pickup_code'))
   db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
+for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
+  if (!orderCols.includes(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} REAL`);
+// Horizon 2 Pillar 4: the order's payment rail. Fresh and upgraded databases both gain it here (so their column order
+// and the frozen contract schema match); every existing row reads as cash and user_version stays 3 for rollback.
+if (!orderCols.includes('payment_method'))
+  db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','card','apple_pay','google_pay','mada'))");
 initializeSqliteAccountProfiles(db);
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.

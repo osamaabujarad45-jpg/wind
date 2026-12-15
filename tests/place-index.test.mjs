@@ -465,11 +465,99 @@ for (const expected of [
   assert.equal(top.longitude, raw[3], `"${expected.query}" preserves canonical OSM longitude`);
 }
 
+// The eponym, its keyboard spelling and English search forms find the existing Tulkarm junction, not another pin.
+const salamKey = 'osm:w248303797';
+const salamRaw = rawByOsmId.get(salamKey);
+assert.ok(salamRaw, 'the pinned index contains the canonical Al-Salam junction');
+for (const [query, lang] of [
+  ['دوار السلام', 'ar'], ['دوار إياد جلاد', 'ar'], ['دوار اياد جلاد', 'ar'],
+  ['Iyad Jallad Roundabout', 'en'], ['Peace Roundabout', 'en'],
+]) {
+  const hits = suggestPlaces(query, lang, tulkarm);
+  const top = hits[0];
+  assert.equal(top?.placeKey, salamKey, query);
+  assert.equal(hits.filter(hit => hit.placeKey === salamKey).length, 1, query);
+  assert.deepEqual([top.latitude, top.longitude, top.kind], [salamRaw[2], salamRaw[3], 'junction'], query);
+}
+const shweikeh = suggestPlaces('دوار شويكة', 'ar', tulkarm)[0];
+assert.equal(shweikeh?.kind, 'junction');
+assert.notEqual(shweikeh.placeKey, salamKey, 'Shweikeh is a separate junction');
+
 // Two distinct same-name branches inside one 0.01° rounded cell survive live suggestPlaces() dedupe.
 const ramallahArabBank = suggestPlaces('Arab Bank', 'en', ramallah, 10)
   .filter(h => h.name === 'Arab Bank' && Math.round(h.latitude * 100) === 3191 && Math.round(h.longitude * 100) === 3521);
 assert.ok(ramallahArabBank.length >= 2, `two same-name Arab Bank branches in one 0.01° rounded cell survive (got ${ramallahArabBank.length})`);
 assert.ok(new Set(ramallahArabBank.map(h => h.placeKey)).size >= 2, 'surviving same-cell branches have distinct canonical place identities');
+
+// Every new spelling must find its intended locality, not a nearby POI or similarly named town.
+// Keep the original display identity, coordinates and kind. The Arabic-name check also catches a
+// reused/incorrect element ID when a later extract is introduced.
+for (const [id, arabic, ...queries] of [
+  ['n332786533', 'زبدة', 'Zabda', 'Zabdah'],
+  ['w265587474', 'تعنك', 'Tiinnik', 'تيعنك'],
+  ['n431784599', 'الطرم', 'At Tarm', 'At Tarem'],
+  ['n332784993', 'برقين', 'Birqin'],
+  ['n332785860', 'مسلية', 'Misliya', 'Misliyah'],
+  ['n431787354', 'عنزة', 'Anza', 'Anzah'],
+  ['n8257548825', 'ظهر العبد', 'Zahr al Abd'],
+  ['n332962120', 'ذنابة', 'Dhannaba', 'Dhannabah'],
+  ['n334218985', 'ياصيد', 'Yasid', 'Yaseed'],
+  ['n432112066', 'نصف جبيل', 'Nisf Jubeil', 'Nisf Jubayl'],
+  ['n431940001', 'عصيرة القبلية', 'Asira al Qibliya', 'Asirah al Qibliyah'],
+  ['n3514582257', 'النبي الياس', 'An Nabi Ilyas', 'An Nabi Elyas'],
+  ['n257449554', 'حارس', 'Haris'],
+  ['n432356295', 'كفل حارث', 'Kifl Haris', 'كفل حارس'],
+  ['w612000771', 'شبتين', 'Shabtin'],
+  ['w331073797', 'دورا القرع', 'Dura al Qar'],
+  ['n333120139', 'عبوين', 'Ibwayn', 'Ibwein'],
+  ['n8239864763', 'النبي صموئيل', 'An Nabi Samuil', 'An Nabi Samuel'],
+  ['n4234615273', 'ام سلمونة', 'Umm Salmuna', 'Umm Salamuna'],
+  ['n4240592837', 'المعصرة', 'Al Masara', 'Al Masarah'],
+  ['n5832910787', 'بيت الروش التحتا', 'Beit ar Rush at Tahta', 'Bayt ar Rush at Tahta'],
+]) {
+  const key = 'osm:' + id;
+  const raw = rawByOsmId.get(key);
+  assert.equal(raw?.[0], arabic, key + ' has the reviewed local identity');
+  for (const q of queries) {
+    for (const lang of ['ar', 'en']) {
+      const top = suggestPlaces(q, lang, null, 5)[0];
+      assert.equal(top?.placeKey, key, q + ' resolves to ' + arabic + ' in ' + lang);
+      assert.equal(top.kind, 'town', q);
+      assert.equal(top.name, lang === 'ar' ? arabic : raw[1] || arabic, q + ' keeps its source display name');
+      assert.deepEqual([top.latitude, top.longitude], [raw[2], raw[3]], q + ' never moves the pin');
+    }
+  }
+}
+
+// 14 Dec locality batch: GeoNames roster and ordinary transliterations, with stable public OSM rows and display labels.
+for (const [key, ar, en, kind, lat, lng, ...queries] of [
+  ['osm:n3535939784', 'عسلة', 'Essla', 'town', 32.1728, 35.03411, '‘Aslah', 'Aslah', 'Isla'],
+  ['osm:n5616270718', 'عناب الكبير', 'Anab al-Kabir', 'town', 31.39704, 34.92776, '‘Innāb al Kabīr', 'Innab al Kabir'],
+  ['osm:n5832945685', 'دير العسل التحتا', 'دير العسل التحتا', 'town', 31.47319, 34.94511, 'Dayr al ‘Asal at Taḩtā', 'Dayr al Asal at Tahta'],
+  ['osm:n8356330264', 'حتا', 'Hitta', 'town', 31.62019, 35.02126, 'Ḩattā', 'Hatta'],
+  ['osm:n8356754411', 'الصرة', 'Al-Sura', 'town', 31.47145, 35.00224, 'As Surrah Hebron', 'As Surrah الخليل', 'الصرة الخليل'],
+  ['osm:n8261054235', 'ظهر المالح', 'Dhaher Al-Malih', 'area', 32.47322, 35.15984, 'Z̧ahr al Māliḩ', 'Zahr al Malih'],
+]) {
+  assert.equal(rawByOsmId.get(key)?.[0], ar, 'unchanged OSM Arabic identity');
+  for (const query of [ar, ...queries]) for (const lang of ['ar', 'en']) {
+    const hit = suggestPlaces(query, lang, null, 5)[0];
+    assert.deepEqual([hit?.placeKey, hit?.name, hit?.kind, hit?.latitude, hit?.longitude],
+      [key, lang === 'ar' ? ar : en, kind, lat, lng], query + ' keeps the locality’s canonical result for ' + lang);
+  }
+}
+
+for (const lang of ['ar', 'en']) {
+  // Unqualified Surrah is ambiguous. It now includes Al-Sura, Hebron without hiding the existing Nablus results.
+  const hits = suggestPlaces('Aş Şūrrah', lang, null, 5);
+  assert.equal(hits[0]?.placeKey, 'osm:n432125270', 'the existing Nablus shop still ranks first unqualified');
+  const surrah = hits.find(h => h.placeKey === 'osm:n8356754411');
+  assert.deepEqual([surrah?.name, surrah?.detail, surrah?.kind, surrah?.latitude, surrah?.longitude],
+    [lang === 'ar' ? 'الصرة' : 'Al-Sura', lang === 'ar' ? 'الخليل' : 'Hebron', 'town', 31.47145, 35.00224]);
+  assert.equal(suggestPlaces('Sarra Nablus', lang, null, 5)[0]?.placeKey, 'osm:n334217329', 'Nablus namesake stays separate');
+  assert.equal(suggestPlaces('ام عسلة', lang, null, 5)[0]?.placeKey, 'osm:n5621325186', 'Umm Asla, Bethlehem, stays separate');
+  assert.ok(!suggestPlaces('دير العسل الفوقا', lang, null, 5).some(h => h.placeKey === 'osm:n5832945685'));
+  assert.ok(!suggestPlaces('عناب الصغير', lang, null, 5).some(h => h.placeKey === 'osm:n5616270718'));
+}
 
 // Unverified locality candidate Qira / قيرة (PCBS 251290) stays separate until viewport point & reuse rights are cleared.
 assert.notEqual(suggestPlaces('قيرة', 'ar', null, 5)[0]?.kind, 'town', 'قيرة is not published as an unverified town');

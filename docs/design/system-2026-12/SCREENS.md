@@ -187,6 +187,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### S-Catalogue · Catalogue — `src/app/merchant/catalogue.tsx`
 - "Add item", search, category tabs, item rows with price and an availability toggle (a real switch with its name). Editing an item opens its form (keyed, finding F-H1).
+- **States:** a filter miss in a populated catalogue shows "No matching items" / "لا أصناف مطابقة", announced only while the list is focused; a truly empty catalogue keeps "No items yet" / "لا أصناف بعد" and the Add item action. Search and stock controls remain available below four items while a search or stock filter is active.
 
 ### S-Settings · Shop — `src/app/merchant/shop.tsx`
 - Taking new orders toggle, Opening hours, Licence (expiry), Pickup point and phone; Money: Owed to you, Next payout, Statement; More: "Send a parcel from the shop" (switches to Personal with this pickup, FLOWS §4.2).

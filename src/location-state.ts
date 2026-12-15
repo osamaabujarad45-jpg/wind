@@ -1,4 +1,9 @@
-import { serverOffset } from './api-client.ts';
+import { deadlineMilliseconds, serverOffset } from './api-clock.ts';
+import type { JourneyEta } from './journey-contracts.ts';
+
+export const LIVE_FIX_FRESH_MS = 30_000;
+export const LIVE_FIX_STALE_MS = 60_000;
+export const PUBLIC_FIX_RETENTION_MS = 120_000;
 
 export function locationState(location: { updatedAt: number; ageSeconds?: number } | null | undefined, now = Date.now()) {
   if (!location || !Number.isFinite(location.updatedAt)) return null;
@@ -6,7 +11,7 @@ export function locationState(location: { updatedAt: number; ageSeconds?: number
   const ageSeconds = Math.max(0, serverAge, Math.floor((now + serverOffset() - location.updatedAt) / 1000)); // fix times are server clock
   // ponytail: thresholds follow the presence freshness limit (30 s, the server drops older fixes) and the 15 s stationary cadence.
   // A stationary driver's fix at ~15 s is normal, so "weak" starts at 30 s and "stale" at two missed stationary cycles. Tune on measured intervals.
-  return { ageSeconds, stale: ageSeconds >= 60, reconnecting: ageSeconds >= 30 && ageSeconds < 60 };
+  return { ageSeconds, stale: ageSeconds * 1000 >= LIVE_FIX_STALE_MS, reconnecting: ageSeconds * 1000 >= LIVE_FIX_FRESH_MS && ageSeconds * 1000 < LIVE_FIX_STALE_MS };
 }
 
 /** The newer of two reports of one driver fix (the live push and the screen's poll); a missing one loses. */
@@ -25,6 +30,16 @@ export function publicFixAgeMs(fix: PublicFix, now: number, clock?: PublicFixClo
 export const publicFixClock = (fix: PublicFix, now: number, monotonic: number): PublicFixClock =>
   ({ updatedAt: fix.updatedAt, ageMs: publicFixAgeMs(fix, now), monotonicAt: monotonic });
 
+/** A route is usable only for the displayed sample, strictly before both deadlines.
+ * Older servers have no validity envelope; the fix deadline still applies. */
+export function publicEtaRemainingMs(fix: PublicFix | null | undefined, clock: PublicFixClock | undefined,
+  route: { fixUpdatedAt?: number; eta?: JourneyEta } | undefined, wall: number, monotonic: number) {
+  if (!fix || !Number.isFinite(fix.updatedAt) || route?.fixUpdatedAt !== fix.updatedAt) return 0;
+  const fixLeft = LIVE_FIX_FRESH_MS - publicFixAgeMs(fix, wall, clock, monotonic);
+  const routeLeft = route.eta ? deadlineMilliseconds(route.eta.validity.expiresAt, route.eta, wall, monotonic) : Infinity;
+  return Math.max(0, Math.min(fixLeft, routeLeft));
+}
+
 /** A public link may retain the last known marker only while it remains within its display window. */
 export const retainedPublicFix = <T extends PublicFix>(fix: T | null | undefined, now = Date.now(), clock?: PublicFixClock, monotonic = 0) =>
-  fix && Number.isFinite(fix.updatedAt) && publicFixAgeMs(fix, now, clock, monotonic) <= 120_000 ? fix : null;
+  fix && Number.isFinite(fix.updatedAt) && publicFixAgeMs(fix, now, clock, monotonic) <= PUBLIC_FIX_RETENTION_MS ? fix : null;

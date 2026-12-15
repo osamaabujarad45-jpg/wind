@@ -7,24 +7,25 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { announce } from '../announcements';
 import { api, useApi } from '../api';
 import { newRequestId } from '../command-id';
-import { isolate } from '../model';
+import { isolate, ltr, orderCode } from '../model';
 import { useFormat } from '../parts';
-import { radius, sizes, space } from '../theme';
-import { Button, Card, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../ui';
-import { themedStyles, useTheme } from '../theme-context';
+import { radius, space } from '../theme';
+import { Button, Card, Check, ErrorText, Field, fill, haptic, Header, Loading, Screen, Txt, useCopy } from '../ui';
+import { useTheme } from '../theme-context';
 import { SkeletonList } from '../wind-kit';
 
 type Message = { id: number; fromStaff: boolean; mine: boolean; body: string; orderId: number | null; createdAt: number };
 type Thread = { thread: { id: number; status: 'open' | 'closed'; orderId: number | null } | null; messages: Message[]; more: boolean };
-const code = (id: number) => `W-${String(id).padStart(5, '0')}`;
+const code = (id: number) => ltr(orderCode(id));
 
 export default function SupportScreen() {
   const { palette } = useTheme();
-  const styles = useStyles();
   const { c, err, rtl } = useCopy();
   const { stamp } = useFormat();
-  const params = useLocalSearchParams<{ order?: string; draft?: string }>();
+  const params = useLocalSearchParams<{ order?: string; draft?: string; topic?: string }>();
   const orderId = params.order && /^\d+$/.test(params.order) ? Number(params.order) : undefined;
+  // TRK-11: a lost-item report always names its order (the server needs it to open the case and tell the captain).
+  const lostItem = params.topic === 'lost_item' && orderId != null;
   const { data, error, reload, setData } = useApi<Thread>('/support/thread', 15_000);
   const [draft, setDraft] = useState(() => typeof params.draft === 'string' ? params.draft.slice(0, 500) : '');
   const [attach, setAttach] = useState(true);
@@ -52,8 +53,9 @@ export default function SupportScreen() {
 
   const thread = data?.thread ?? null;
   const linked = thread?.status === 'open' ? thread.orderId : null;
+  const captionOrder = lostItem ? orderId : linked;
   // Offer the order from the help entry unless the open conversation is already about it.
-  const offerOrder = orderId != null && linked !== orderId;
+  const offerOrder = !lostItem && orderId != null && linked !== orderId;
   const earlier = older && older.thread === thread?.id ? older : null;
   const latest = data?.messages ?? [];
   const shown = earlier ? [...earlier.messages.filter(m => !latest.some(l => l.id === m.id)), ...latest] : latest;
@@ -75,7 +77,8 @@ export default function SupportScreen() {
     requestId.current ??= newRequestId();
     const withOrder = offerOrder && attach;
     try {
-      const reply = await api<Thread>('/support/messages', { body, requestId: requestId.current, ...(withOrder ? { orderId } : {}) });
+      const reply = await api<Thread>('/support/messages', { body, requestId: requestId.current,
+        ...(lostItem ? { orderId, topic: 'lost_item' } : withOrder ? { orderId } : {}) });
       setData(reply);
       setDraft(current => current === sent ? '' : current); // keep anything typed while it was sending
       requestId.current = null;
@@ -90,12 +93,7 @@ export default function SupportScreen() {
   }
 
   const composer = <View style={{ gap: space[2] }}>
-    {offerOrder && <Press accessibilityRole="checkbox" accessibilityState={{ checked: attach }} onPress={() => setAttach(!attach)} style={styles.attach}>
-      <Row gap={space[2]}>
-        <View style={[styles.box, attach && styles.boxOn]}>{attach && <Txt variant="micro" style={{ color: palette.onFill }}>✓</Txt>}</View>
-        <Txt variant="label" style={{ flex: 1 }}>{fill(c.supportAttachOrder, { order: code(orderId) })}</Txt>
-      </Row>
-    </Press>}
+    {offerOrder && <Check checked={attach} onChange={setAttach} label={fill(c.supportAttachOrder, { order: code(orderId) })} />}
     <Field label={c.supportMessage} value={draft} onChangeText={value => { setDraft(value); requestId.current = null; }} placeholder={c.supportPlaceholder} multiline maxLength={1000} />
     <Button title={c.supportSend} icon="send" onPress={send} loading={busy} disabled={!draft.trim()} />
     <ErrorText>{failure}</ErrorText>
@@ -104,7 +102,7 @@ export default function SupportScreen() {
   return <Screen onRefresh={reload} footer={composer}>
     <Header title={c.supportInbox} back />
     <Txt style={{ marginBottom: space[3] }}>{c.supportIntro}</Txt>
-    {linked != null && <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.supportAboutOrder, { order: code(linked) })}</Txt>}
+    {captionOrder != null && <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.supportAboutOrder, { order: code(captionOrder) })}</Txt>}
     {!data ? (error ? <><ErrorText>{err(error)}</ErrorText><Loading failed onRetry={reload} /></> : <SkeletonList rows={3} />) : <Card>
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
       {shown.length === 0 ? <Txt variant="caption">{c.supportEmpty}</Txt> : <View style={{ gap: space[2] }}>
@@ -122,9 +120,6 @@ export default function SupportScreen() {
   </Screen>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const styles = StyleSheet.create({
   bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },
-  attach: { minHeight: sizes.touchMin, justifyContent: 'center' },
-  box: { width: 22, height: 22, borderRadius: radius.sm, borderWidth: 1.5, borderColor: palette.field, alignItems: 'center', justifyContent: 'center' },
-  boxOn: { backgroundColor: palette.forest, borderColor: palette.forest },
-}));
+});

@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { cancelFree, pinLabel, priceLabel, visibleText } from './browser-labels.mjs';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
 
@@ -122,11 +123,11 @@ try {
   const promoOrder = await call(`/orders/${promoId}`, { token: customer.token });
   assert.equal(promoOrder.price, 24);
   assert.equal(promoOrder.discount, 5);
-  await button(customerPage, c.cancelOrder).click();
+  await cancelFree(customerPage, c);
   await state(promoId, 'cancelled');
   await customerPage.goto(base + '/book?service=parcel&from=ramallah&pick=to'); // with a pickup, the saved place completes the trip
   await button(customerPage, `${c.place_home}, ${c.placeNoPin} · Ramallah · Readiness pickup shop`).click();
-  await button(customerPage, c.confirmDropoffSpot).click(); // a saved place with no pin is confirmed on the map first
+  await button(customerPage, pinLabel(c, c.confirmDropoffSpot)).click(); // a saved place with no pin is confirmed on the map first
   await button(customerPage, c.sheetExpand).click();
   assert.equal(await customerPage.getByRole('textbox', { name: c.dropoffNote, exact: true }).inputValue(), 'Readiness pickup shop');
   pass('save a Home landmark, reuse it from search, apply promo and preserve server fare/discount');
@@ -136,7 +137,7 @@ try {
   await field(adminPage, c.roadName).fill('Readiness checkpoint');
   await adminPage.getByRole('checkbox', { name: 'Ramallah', exact: true }).click();
   await button(adminPage, c.roadAdd).click();
-  await adminPage.getByText('Readiness checkpoint', { exact: true }).waitFor();
+  await adminPage.getByText(visibleText('Readiness checkpoint')).waitFor();
   await driverPage.goto(base + '/roads');
   await button(driverPage, c.roadReportLabel.replace('{name}', 'Readiness checkpoint').replace('{s}', c.road_slow)).click();
   await until(() => call('/roads', { token: customer.token }), roads => roads.some(r => r.name === 'Readiness checkpoint' && r.status === 'slow'), 'Driver report missing');
@@ -147,6 +148,7 @@ try {
 
   stage = 'freight offer and destination filter';
   await form(customerPage, 'freight');
+  await button(customerPage, c.bookingOptions).click();
   await customerPage.getByRole('radiogroup', { name: c.loadingHelp }).getByRole('radio', { name: c.yes, exact: true }).check();
   const freightId = await submit(customerPage);
   await driverPage.goto(base + '/driver');
@@ -165,7 +167,7 @@ try {
   await button(driverPage, new RegExp(`^${c.sendOffer.split('{p}')[0]}`)).click();
   await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => o.offers?.length === 1, 'Driver offer missing');
   await customerPage.reload();
-  await button(customerPage, c.acceptOffer).click();
+  await button(customerPage, priceLabel(c.offerAcceptCash)).click();
   await state(freightId, 'assigned');
   const freight = await call(`/orders/${freightId}`, { token: customer.token });
   assert.equal(freight.price, offered);
@@ -187,7 +189,7 @@ try {
   await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => !o.safetyHold, 'Safety hold did not clear');
   await customerPage.reload();
   await button(customerPage, c.sheetExpand).click();
-  await button(customerPage, c.cancelOrder).click();
+  await cancelFree(customerPage, c);
   await state(freightId, 'cancelled');
   pass('customer safety report holds the job; admin resolution restores actions');
 
@@ -195,8 +197,18 @@ try {
   await form(customerPage);
   const deliveryId = await submit(customerPage);
   let delivered = await call(`/jobs/${deliveryId}/accept`, { token: driver.token, body: {} });
-  for (let i = 0; i < 3; i++) delivered = await call(`/orders/${deliveryId}/advance`, { token: driver.token,
-    body: { requestId: randomUUID(), expectedStatus: delivered.status, ...(i === 2 && { code: (await call(`/orders/${deliveryId}`, { token: customer.token })).handoverCode }) } });
+  for (const status of ['assigned', 'at_pickup', 'in_transit']) {
+    assert.equal(delivered.status, status);
+    const sender = await call(`/orders/${deliveryId}`, { token: customer.token });
+    const code = status === 'at_pickup' && delivered.pickupCodeRequired ? sender.pickupCode
+      : status === 'in_transit' ? sender.handoverCode : undefined;
+    const collect = sender.cashPayer === 'sender' ? status === 'at_pickup' : status === 'in_transit';
+    delivered = await call(`/orders/${deliveryId}/advance`, { token: driver.token, body: {
+      requestId: randomUUID(), expectedStatus: status, code,
+      ...(collect && { collectedCents: Math.round((sender.price - sender.discount) * 100) }),
+    } });
+  }
+  assert.equal(delivered.status, 'completed');
   await customerPage.reload();
   await button(customerPage, c.disputeTitle).click(); // the report form opens on request
   await field(customerPage, c.disputeReason).fill('Synthetic readiness issue with delivery');
@@ -219,17 +231,17 @@ try {
   await adminPage.goto(base + '/admin/users');
   await field(adminPage, c.search).fill('Readiness Spare');
   await adminPage.getByRole('button', { name: /^Readiness Spare/ }).first().click(); // actions open from the user's row
-  await button(adminPage, c.editUser).click();
+  await button(adminPage, `${c.editUser}: Readiness Spare`).click();
   await field(adminPage, c.name).fill('Readiness Managed');
   await button(adminPage, c.save).click();
   await until(() => call(`/admin/users?q=Readiness%20Managed`, { token: admin.token }), users => users.some(u => u.id === spare.user.id), 'Admin edit missing');
   await field(adminPage, c.search).fill('Readiness Managed');
-  await button(adminPage, c.block).click();
-  await button(adminPage, c.unblock).waitFor();
+  await button(adminPage, `${c.block}: Readiness Managed`).click();
+  await button(adminPage, `${c.unblock}: Readiness Managed`).waitFor();
   assert.equal((await call('/auth/login', { body: { identifier: spare.user.phone, password }, expect: 403 })).error, 'blocked');
-  await button(adminPage, c.unblock).click();
-  await button(adminPage, c.block).waitFor();
-  await button(adminPage, c.editUser).click();
+  await button(adminPage, `${c.unblock}: Readiness Managed`).click();
+  await button(adminPage, `${c.block}: Readiness Managed`).waitFor();
+  await button(adminPage, `${c.editUser}: Readiness Managed`).click();
   const resetResponse = adminPage.waitForResponse(r => r.url().endsWith(`/admin/users/${spare.user.id}/password`) && r.request().method() === 'POST');
   await field(adminPage, c.resetAttestation).fill('Readiness check: called the registered number back');
   await button(adminPage, c.resetPassword).click();
@@ -238,7 +250,7 @@ try {
   const resetLogin = await call('/auth/login', { body: { identifier: spare.user.phone, password: reset.password } });
   assert.equal(resetLogin.user.name, 'Readiness Managed');
   await call('/auth/login', { body: { identifier: spare.user.phone, password }, expect: 401 });
-  await button(adminPage, c.deleteAccount).click();
+  await button(adminPage, `${c.deleteAccount}: Readiness Managed`).click();
   await until(() => call(`/admin/users?q=Readiness%20Managed`, { token: admin.token }), users => users.length === 0, 'Admin deletion missing');
   pass('administrator edits, blocks/unblocks, resets password and deletes an isolated customer account');
 

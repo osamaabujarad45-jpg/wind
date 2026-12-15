@@ -144,6 +144,7 @@ for (const [input, expected] of [
     '../announcements': { announce() {} },
     '../session': { useSession: () => ({ me: { user, capabilities: { emailVerification: !profileLinkMode, emailVerificationLink: profileLinkMode } },
       refresh: async () => { if (inboxConfirmed) user.emailVerifiedAt = 1; }, signIn: async () => {}, language }) },
+    '../use-once': { useOnce: () => { let busy = false; return async work => { if (busy) return; busy = true; try { return await work(); } finally { busy = false; } }; } },
     '../entra-auth': { entraConfigured: false }, '../phone/client': { phoneApi: { capabilities: async () => ({ available: false, enabled: false }) } },
     '../phone/flow': { codeInput, gateOf }, '../phone/notice': { takeAuthNotice: () => null },
     '../ui': { ...ui, fill, haptic: { success() {}, error() {} }, useCopy: () => ({ c, err: error => String(error) }) },
@@ -256,23 +257,29 @@ for (const [input, expected] of [
     }
   });
 
-  await test('Catalogue edit preserves typed details and sends refreshed stock to an older API', async () => {
-    c = copy.en;
-    const item = { id: 1, section: 'Pantry', nameAr: 'سكر', nameEn: 'Sugar', priceAgorot: 350, byWeight: false, available: true };
-    let items = [item];
-    const edits = [];
+  const item = { id: 1, section: 'Pantry', nameAr: 'سكر', nameEn: 'Sugar', priceAgorot: 350, byWeight: false, available: true };
+  const catalogueHarness = ({ items, edits = [], announce = () => {}, focused = () => true }) => {
     Object.assign(modules, {
-      '../../api': { ApiError, useApi: path => ({ data: path === '/merchant' ? { merchant: { category: 'grocery' } } : { items }, reload: async () => {} }),
+      'expo-router': { ...modules['expo-router'], useIsFocused: focused },
+      '../../announcements': { useAnnouncement: announce },
+      '../../api': { ApiError, useApi: path => ({ data: path === '/merchant' ? { merchant: { category: 'grocery' } } : { items: items() }, reload: async () => {} }),
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
       '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
       '../../wind-kit': { SkeletonList: 'SkeletonList' },
-      '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language: 'en', money: String, err: String }) },
+      '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language, money: String, err: String }) },
       ...themeModules('../../'),
     });
     const Catalogue = load('merchant/catalogue');
-    const catalogueState = [], formState = [];
-    const renderCatalogue = () => { slots = catalogueState; cursor = 0; return Catalogue(); };
+    const catalogueState = [];
+    return () => { slots = catalogueState; cursor = 0; return Catalogue(); };
+  };
+  await test('Catalogue edit preserves typed details and sends refreshed stock to an older API', async () => {
+    language = 'en'; c = copy.en;
+    let items = [item];
+    const edits = [];
+    const renderCatalogue = catalogueHarness({ items: () => items, edits });
+    const formState = [];
     const renderItemForm = () => {
       const form = find(renderCatalogue(), node => node.type?.name === 'ItemForm');
       slots = formState; cursor = 0;
@@ -285,6 +292,51 @@ for (const [input, expected] of [
     assert.deepEqual(edits, [{ path: '/merchant/items/1', body: {
       section: item.section, nameAr: item.nameAr, nameEn: 'Typed name', priceAgorot: item.priceAgorot, byWeight: false, available: false,
     } }]);
+  });
+
+  await test('Catalogue distinguishes filter misses from an empty catalogue and leaves filters clearable after refresh', () => {
+    const four = Array.from({ length: 4 }, (_, i) => ({ ...item, id: i + 1 }));
+    for (language of ['ar', 'en']) {
+      c = copy[language];
+      let items = four;
+      let spoken, focused = true;
+      const render = catalogueHarness({ items: () => items, announce: text => { spoken = text; }, focused: () => focused });
+      const search = tree => find(tree, node => node.type === 'Field' && node.props.label === c.merchantSearchItems);
+      const filters = tree => find(tree, node => node.type === 'FilterChips' && node.props.label === c.merchantCatalogue);
+      const empty = tree => find(tree, node => node.type === 'Empty')?.props.title;
+      search(render()).props.onChangeText('unmatched');
+      items = four.slice(0, 3);
+      let tree = render();
+      assert.equal(empty(tree), c.merchantNoMatchingItems);
+      assert.equal(spoken, c.merchantNoMatchingItems);
+      focused = false;
+      tree = render();
+      assert.equal(spoken, '', 'a hidden catalogue tab does not announce');
+      focused = true;
+      search(tree).props.onChangeText('');
+      assert.equal(empty(render()), undefined);
+      assert.equal(spoken, '');
+
+      items = four;
+      filters(render()).props.onChange('out');
+      items = four.slice(0, 3);
+      tree = render();
+      assert.equal(empty(tree), c.merchantNoMatchingItems);
+      items = [];
+      tree = render();
+      assert.equal(empty(tree), c.merchantNoItems);
+      assert.equal(spoken, '');
+      assert.equal(filters(tree).props.value, 'out');
+      filters(tree).props.onChange('all');
+      tree = render();
+      assert.equal(empty(tree), c.merchantNoItems);
+      assert.equal(filters(tree), undefined);
+
+      items = four.slice(0, 3);
+      tree = render();
+      assert.equal(empty(tree), undefined);
+      assert.equal(filters(tree), undefined);
+    }
   });
 }
 

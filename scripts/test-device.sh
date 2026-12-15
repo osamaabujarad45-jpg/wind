@@ -158,7 +158,7 @@ docker run --rm --network host --entrypoint sh \
   echo "node $(node -v) | deps $KEY" >> /logs/env.txt
   suite() {
     case $1 in
-      typecheck) npx tsc --noEmit ;;
+      typecheck) npm run typecheck ;;
       lint) npx expo lint ;;
       unit) WIND_TEST_DATABASE_URL=$PG18U_URL WIND_TEST_PG_BIN=/usr/lib/postgresql/18/bin npm test ;;
       persistence) WIND_TEST_DATABASE_URL=$PG18_URL WIND_TEST_PG_BIN=/usr/lib/postgresql/18/bin npm run test:persistence ;;

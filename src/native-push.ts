@@ -6,6 +6,7 @@ import { api, apiSessionRevision, storage } from './api';
 import { apiSessionCredential, errorCode } from './api-client';
 import { router } from 'expo-router';
 import type { User } from './model';
+import { DEFAULT_PUSH_CHANNEL, PUSH_CHANNEL_SET, PUSH_CHANNELS } from './push-channels.ts';
 import { setNativePushRegistered } from './push-state.ts';
 
 type NavigationAccount = { user: Pick<User, 'id' | 'role' | 'status' | 'accountMode' | 'modeRevision'> } | null;
@@ -145,8 +146,16 @@ async function register(lang: 'ar' | 'en', ask: false | 'once' | 'always' | 'tap
   const isCurrentSession = () => apiSessionRevision() === session;
   try {
     if (!isCurrentSession()) return false;
-    // The channel must exist before Android 13 can ask for permission; high importance gives a heads-up. server/push.ts names it.
-    if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('default', { name: lang === 'ar' ? 'ويند' : 'Wind', importance: Notifications.AndroidImportance.HIGH });
+    // NTF-01: keep creating `default` (1.1.16 fallback) plus the six versioned per-event channels before Android 13 asks for permission.
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(DEFAULT_PUSH_CHANNEL, { name: lang === 'ar' ? 'ويند' : 'Wind', importance: Notifications.AndroidImportance.HIGH });
+      for (const channel of PUSH_CHANNELS) {
+        await Notifications.setNotificationChannelAsync(channel.id, {
+          name: channel.name[lang],
+          importance: channel.importance === 'high' ? Notifications.AndroidImportance.HIGH : Notifications.AndroidImportance.DEFAULT,
+        });
+      }
+    }
     const current = await Notifications.getPermissionsAsync();
     let status = current.status;
     // The person's own tap on the notifications row ('tap') always asks while the OS allows it (Haiku polish r3 R3-1).
@@ -168,7 +177,10 @@ async function register(lang: 'ar' | 'en', ask: false | 'once' | 'always' | 'tap
       await storage.set('pushDeviceId', deviceId);
     }
     if (!isCurrentSession()) return false;
-    const result = await api<{ delivering?: boolean } | undefined>('/push/native/register', { expoPushToken, deviceId, platform: Platform.OS, lang });
+    const result = await api<{ delivering?: boolean } | undefined>('/push/native/register', {
+      expoPushToken, deviceId, platform: Platform.OS, lang,
+      ...(Platform.OS === 'android' ? { channels: PUSH_CHANNEL_SET } : {}),
+    });
     // A reply that lands after sign-out or an account change must not mute the next session.
     if (!isCurrentSession()) return false;
     // Local alerts go quiet only while the server says push delivery is switched on; with it off a registered token would

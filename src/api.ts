@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { useFocusEffect } from 'expo-router';
-import { ApiError, apiSessionRevision, errorCode, request } from './api-client';
+import { ApiError, apiSessionRevision, configureOwnerDeviceToken, errorCode, request } from './api-client';
 import { cacheOrderSummaries } from './offline-recovery';
+import {
+  isOwnerControlAndroidTarget,
+  loadOrProvisionOwnerDeviceToken,
+  provisionOwnerDeviceTokenFromUrl,
+} from './owner-device';
+import { storage } from './storage';
 import { readOrder } from './wire-contracts';
 export { storage } from './storage';
 export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSessionActions } from './api-client';
@@ -11,6 +17,31 @@ export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSes
 // Dev: the API runs next to Metro on port 4000 (npm run server). Production: EXPO_PUBLIC_API_URL.
 const devHost = Constants.expoConfig?.hostUri?.split(':')[0];
 const controlOrigin = 'http://127.0.0.1:4142';
+
+/** Only the private locally-built Android Wind Control package may load or provision an owner-device token. */
+export function isOwnerControlAndroidApp(): boolean {
+  return isOwnerControlAndroidTarget(Platform.OS, Constants.expoConfig?.android?.package);
+}
+
+let ownerDeviceReady: Promise<void> | null = isOwnerControlAndroidApp()
+  ? loadOrProvisionOwnerDeviceToken({
+      enabled: true,
+      storage,
+      getInitialUrl: () => Linking.getInitialURL(),
+      configure: configureOwnerDeviceToken,
+    }).finally(() => { ownerDeviceReady = null; })
+  : null;
+
+if (isOwnerControlAndroidApp()) {
+  Linking.addEventListener('url', ({ url }) => {
+    void provisionOwnerDeviceTokenFromUrl({
+      enabled: true,
+      url,
+      storage,
+      configure: configureOwnerDeviceToken,
+    });
+  });
+}
 export const API_URL = typeof window !== 'undefined' && window.location?.origin === controlOrigin
   ? controlOrigin : (process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost ?? 'localhost'}:4000`).replace(/\/+$/, '');
 // One bilingual page, English first: Arabic readers land on their own section instead of scrolling past the English (A53, 12 Nov).
@@ -26,6 +57,7 @@ const updateLink = process.env.EXPO_PUBLIC_UPDATE_URL?.trim();
 export const UPDATE_URL = updateLink && updateLink.startsWith('https://') ? updateLink : null;
 
 export const api = async <T>(path: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> => {
+  if (ownerDeviceReady) await ownerDeviceReady;
   const revision = apiSessionRevision();
   const optIn = /^\/(?:orders|jobs|offers|route|price|admin\/orders)(?:[/?]|$)/.test(path);
   const requestPath = optIn && !/[?&]journeyProtocol=/.test(path) ? `${path}${path.includes('?') ? '&' : '?'}journeyProtocol=1` : path;
@@ -62,7 +94,7 @@ export function nextPollDelayMs(baseMs: number, failures: number, retryAfterMs?:
 // The poll pauses while the app is in the background (battery, server load), backs off after a failure and stops on a
 // refusal that cannot fix itself (a revoked session, a deleted order): the screen shows the reason.
 // ponytail: polling; switch to websockets/SSE if request volume becomes a cost.
-export function useApi<T>(path: string | null, pollMs?: number, options?: { refetchOnFocus?: boolean }) {
+export function useApi<T>(path: string | null, pollMs?: number, options?: { refetchOnFocus?: boolean; canLoad?: () => boolean }) {
   // Billable endpoints (a Google display route) must load once per path and never again on an app-foreground
   // bounce: rerenders and refocuses are not reasons to bill (T08's trigger policy). Free endpoints keep the
   // default refresh-on-focus.
@@ -70,6 +102,8 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
   // held. The paid-trigger policy allows both as a shown preview. No cache of paid answers: Google's Routes policy restricts
   // caching route content.
   const refetchOnFocus = options?.refetchOnFocus ?? true;
+  // A resume listener may run before React has committed a hint's expiry. Recheck at send time.
+  const canLoad = options?.canLoad;
   const loaded = useRef<string | null>(null);
   const lastRawRef = useRef<{ path: string; raw: string } | null>(null);
   const hasErrorRef = useRef(false);
@@ -84,7 +118,7 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
     // An action awaits the reload of the render it started in. If the screen has moved on (a new search), reloading the
     // old path would discard the new path's answer and leave a spinner with nothing to end it: refresh what is shown now.
     const target = force ? latestPath.current : path;
-    if (!target) return undefined;
+    if (!target || (canLoad && !canLoad())) return undefined;
     if (inFlight.current === generation.current) {
       if (!force) return undefined;
       generation.current++; // a manual refresh must not wait for an older snapshot
@@ -125,7 +159,7 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
       setError({ path: target, value: code });
       return code;
     } finally { if (inFlight.current === current) inFlight.current = null; }
-  }, [path, refetchOnFocus]);
+  }, [path, refetchOnFocus, canLoad]);
   useFocusEffect(useCallback(() => {
     generation.current++;
     // A null path (a backgrounded Google approach) is not a new path: coming back to the same URL must not bill again.
@@ -140,7 +174,7 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
       pending = true;
       const code = await load();
       pending = false;
-      if (stopped || !foreground) return;
+      if (stopped || !foreground || (canLoad && !canLoad())) return;
       if (code === undefined) { failures = 0; lastRetryAfterRef.current = undefined; } else failures++;
       if (code && terminal(code)) return; // a revoked session or a gone order: polling again cannot help
       const base = pollMs ?? 0;
@@ -160,7 +194,7 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
       } else clear();
     });
     return () => { stopped = true; clear(); subscription.remove(); generation.current++; };
-  }, [load, pollMs, refetchOnFocus, path]));
+  }, [load, pollMs, refetchOnFocus, path, canLoad]));
   const setData = useCallback((next: T) => {
     if (path !== latestPath.current) return;
     generation.current++; // an acknowledged action wins over a poll that started before it

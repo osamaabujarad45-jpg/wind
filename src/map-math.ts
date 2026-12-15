@@ -3,6 +3,16 @@ import type { Point } from './model.ts';
 const rad = (d: number) => d * Math.PI / 180;
 
 export const MERCATOR_LATITUDE_LIMIT = 85.05112878;
+/** GeoJSON and native map overlays use longitude first. Keep this boundary distinct from a Point. */
+export type LngLatTuple = readonly [number, number];
+
+export function toLngLat(point: Point): [number, number] {
+  return [point.longitude, point.latitude];
+}
+
+export function fromLngLat(tuple: LngLatTuple): Point {
+  return { longitude: tuple[0], latitude: tuple[1] };
+}
 /**
  * Study §7.5: metres per pixel for 512-pixel Web Mercator tiles.
  * Density 1 means CSS/map pixels. Pass the display density only for physical pixels.
@@ -101,7 +111,7 @@ export function fitBounds(points: Point[]): [[number, number], [number, number]]
 /** Keep the actual stops and every bend of the visible road in frame, including after the trip changes phase. */
 export function routeFramePoints({ pickup, dropoff, driver, focus, road, approach }: {
   pickup: Point; dropoff: Point; driver?: Point | null; focus?: 'pickup' | 'dropoff';
-  road?: [number, number][] | null; approach?: [number, number][] | null;
+  road?: LngLatTuple[] | null; approach?: LngLatTuple[] | null;
 }): Point[] {
   const stops = focus === 'pickup' ? [pickup] : focus === 'dropoff' ? [dropoff] : [pickup, dropoff];
   const line = driver ? approach : road;
@@ -139,13 +149,32 @@ export const kmLabel = (km: number) => Math.round(km * 10) < 100 ? (Math.round(k
 export const shownApproach = <R>(fetched: R | undefined, failed: boolean, kept: { stop: string; route: R } | undefined, stop: string) =>
   failed ? undefined : fetched ?? (kept?.stop === stop ? kept.route : undefined);
 
+/** Accept a private approach only while its driver fix and optional ETA are current.
+ *  Pass the original ETA envelope through to `deadlineFn` so WeakMap response-clock anchors remain intact. */
+export function validPrivateApproach<
+  E extends { validity: { expiresAt: number }; serverTime: number },
+  R extends { eta?: E },
+>(
+  candidate: R | undefined,
+  fixAgeMs: number,
+  now: number,
+  deadlineFn: (expiresAt: number, clock: E, now: number) => number,
+  maxFixAgeMs = 30_000,
+): R | undefined {
+  if (!candidate || !Number.isFinite(fixAgeMs) || fixAgeMs < 0 || fixAgeMs >= maxFixAgeMs) return undefined;
+  const eta = candidate.eta;
+  if (!eta) return candidate;
+  if (!Number.isFinite(eta.validity.expiresAt) || eta.validity.expiresAt <= 0 || !Number.isFinite(eta.serverTime)) return undefined;
+  return deadlineFn(eta.validity.expiresAt, eta, now) > 0 ? candidate : undefined;
+}
+
 /** /api/route query for two points; coordinates rounded to ~110 m so a moving driver refetches only every ~110 m. */
 export const roadPath = (a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }, grid = 3, heading?: number | null) =>
   `/route?from=${a.latitude.toFixed(grid)},${a.longitude.toFixed(grid)}&to=${b.latitude.toFixed(5)},${b.longitude.toFixed(5)}${
     heading == null ? '' : `&heading=${Math.round(heading / 15) * 15 % 360}`}`; // heading lets the route start the way the car faces
 
 /** True when `p` lies within `metres` of the polyline `line` ([lng, lat][]); local flat-earth metres, fine below ~100 km. */
-export function nearLine(p: Point, line: [number, number][], metres: number): boolean {
+export function nearLine(p: Point, line: readonly LngLatTuple[], metres: number): boolean {
   const kx = 111_320 * Math.cos(rad(p.latitude)), ky = 110_540;
   for (let i = 1; i < line.length; i++) {
     const ax = (line[i - 1][0] - p.longitude) * kx, ay = (line[i - 1][1] - p.latitude) * ky;
@@ -160,7 +189,7 @@ export function nearLine(p: Point, line: [number, number][], metres: number): bo
  * True when the polyline drives back over itself: a point comes within `within` m of an earlier one after more than
  * `loop` m of travel. Forced detours through a via point that snaps onto a dead-end road do this (out and back).
  */
-export function backtracks(line: [number, number][], loop = 300, within = 25): boolean {
+export function backtracks(line: readonly LngLatTuple[], loop = 300, within = 25): boolean {
   if (line.length < 3) return false;
   const kx = 111_320 * Math.cos(rad(line[0][1])), ky = 110_540;
   const p = line.map(([x, y]) => [x * kx, y * ky]), travelled = [0];
@@ -173,7 +202,7 @@ export function backtracks(line: [number, number][], loop = 300, within = 25): b
 }
 
 /** Project `p` onto `line` ([lng, lat][]) when within `metres`; further off, keep the raw fix so wrong turns show. */
-export function onRoad(p: Point, line?: [number, number][] | null, metres = 40): Point {
+export function onRoad(p: Point, line?: readonly LngLatTuple[] | null, metres = 40): Point {
   if (!line?.length) return { latitude: p.latitude, longitude: p.longitude };
   const kx = 111_320 * Math.cos(rad(p.latitude)), ky = 110_540;
   if (line.length === 1) {
@@ -192,8 +221,8 @@ export function onRoad(p: Point, line?: [number, number][] | null, metres = 40):
 }
 
 /** The road line from the driver's point on: snapped within `snapMetres` and vertices behind dropped, so the line starts under the car. */
-export function fromDriver(line: [number, number][], p: Point, snapMetres = 40): [number, number][] {
-  if (line.length < 2) return line;
+export function fromDriver(line: readonly LngLatTuple[], p: Point, snapMetres = 40): [number, number][] {
+  if (line.length < 2) return line.map(([longitude, latitude]): [number, number] => [longitude, latitude]);
   const kx = 111_320 * Math.cos(rad(p.latitude)), ky = 110_540;
   let best = Infinity, next = 1, startLng = p.longitude, startLat = p.latitude;
   for (let i = 1; i < line.length; i++) {
@@ -210,5 +239,7 @@ export function fromDriver(line: [number, number][], p: Point, snapMetres = 40):
   const head: [number, number] = best <= snapMetres ? [startLng, startLat] : [p.longitude, p.latitude];
   const rest = line.slice(next);
   // Drop the duplicate only while two points remain: at the last vertex the line must still be a LineString.
-  return rest.length > 1 && rest[0][0] === head[0] && rest[0][1] === head[1] ? rest : [head, ...rest];
+  return rest.length > 1 && rest[0][0] === head[0] && rest[0][1] === head[1]
+    ? rest.map(([longitude, latitude]): [number, number] => [longitude, latitude])
+    : [head, ...rest.map(([longitude, latitude]): [number, number] => [longitude, latitude])];
 }

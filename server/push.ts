@@ -1,5 +1,6 @@
 // Web Push without a provider account (SPEC-web-push.md): VAPID (RFC 8292) + aes128gcm payload encryption (RFC 8291).
 import { createECDH, createHmac, createCipheriv, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { DEFAULT_PUSH_CHANNEL, isSupportedPushChannelSet, pushChannelFor } from '../src/push-channels.ts';
 
 export const b64url = (b: Buffer) => b.toString('base64url');
 // An older active service worker uses its generic fallback for this kind instead of claiming sender handback.
@@ -34,31 +35,34 @@ export const isDeviceNotRegistered = (error: unknown) => {
 
 /** What the lock screen says: the event only, never a name, address or price. Details stay in the app, which re-checks authority when opened. */
 const pushWords: Record<string, { ar: string; en: string }> = {
-  job: { ar: 'طلب توصيل جديد متاح. افتح ويند لقبوله.', en: 'New delivery job available. Open Wind to take it.' },
+  job: { ar: 'طلب جديد متاح. افتح ويند لقبوله.', en: 'New delivery job available. Open Wind to take it.' },
   offer: { ar: 'عرض سعر جديد. افتح ويند للرد.', en: 'A new price offer. Open Wind to respond.' },
   offer_accepted: { ar: 'قُبل عرضك. افتح ويند للتفاصيل.', en: 'Your offer was accepted. Open Wind for details.' },
   assigned: { ar: 'قبل سائق طلبك وهو في الطريق.', en: 'A driver took your order and is on the way.' },
   at_pickup: { ar: 'وصل السائق إلى نقطة الاستلام.', en: 'Your driver has reached the pickup.' },
   in_transit: { ar: 'طلبك في الطريق. جهّز رمز التسليم.', en: 'Your order is on its way. Have the handover code ready.' },
-  completed: { ar: 'تم التوصيل. شكراً لاستخدامك ويند.', en: 'Delivered. Thank you for using Wind.' },
-  released: { ar: 'نبحث عن سائق آخر لطلبك.', en: 'Looking for another driver for your order.' },
+  completed: { ar: 'تم التوصيل.', en: 'Delivered.' },
+  released: { ar: 'نبحث عن سائق آخر لطلبك.', en: 'Finding another driver.' },
   unaccepted: { ar: 'لم يقبل سائق مشوارك المجدول بعد. افتح ويند لمتابعة الطلب.', en: 'No driver has accepted your scheduled ride yet. Open Wind to keep track.' },
   cancelled: { ar: 'أُلغي الطلب. افتح ويند للتفاصيل.', en: 'The order was cancelled. Open Wind for details.' },
   message: { ar: 'رسالة جديدة بخصوص طلبك.', en: 'New message about your order.' },
   on_hold: { ar: 'طلبك متوقف مؤقتاً. افتح ويند للتفاصيل.', en: 'Your order is on hold. Open Wind for details.' },
   returning: { ar: 'يعود طلبك إلى المرسل. جهّز رمز الإرجاع.', en: 'Your order is coming back. Have the return code ready.' },
   returned: { ar: 'اكتمل إرجاع الطلب.', en: 'The return is complete.' },
-  decided: { ar: 'صدر قرار بخصوص طلبك. افتح ويند.', en: 'A decision was made on your job. Open Wind.' },
-  approved: { ar: 'تمت الموافقة على حسابك. يمكنك استلام الطلبات الآن.', en: 'Your account is approved. You can take jobs now.' },
+  decided: { ar: 'قرّر الدعم بشأن طلبك. افتح ويند.', en: 'A decision was made on your job. Open Wind.' },
+  approved: { ar: 'تمت الموافقة على حسابك. يمكنك قبول الطلبات الآن.', en: 'Your account is approved. You can take jobs now.' },
   attention: { ar: 'أمر يحتاج إلى مراجعتك. افتح ويند.', en: 'Something needs your review. Open Wind.' },
   plan: { ar: 'تحديث على اشتراكك. افتح ويند للتفاصيل.', en: 'An update to your plan. Open Wind for details.' },
   support: { ar: 'تحديث من الدعم بخصوص طلبك.', en: 'An update from support about your order.' },
   support_reply: { ar: 'رد دعم ويند على رسالتك. افتح ويند.', en: 'Wind support replied to your message. Open Wind.' },
   cash: { ar: 'تحديث في حساب النقد. افتح ويند للتفاصيل.', en: 'An update to your cash balance. Open Wind for details.' },
   safety: { ar: 'بلاغ أمان يحتاج إلى مراجعة فورية.', en: 'A safety report needs review now.' },
-  destination_request: { ar: 'طلب الزبون تغيير الوجهة. افتح ويند للرد.', en: 'The customer asked to change the destination. Open Wind to respond.' },
-  destination_accepted: { ar: 'قبل السائق تغيير الوجهة.', en: 'The driver accepted the new destination.' },
-  destination_declined: { ar: 'لم يقبل السائق تغيير الوجهة.', en: 'The driver declined the new destination.' },
+  destination_request: { ar: 'تغيير الوجهة؟ افتح ويند للرد.', en: 'Change destination? Open Wind to reply.' },
+  destination_accepted: { ar: 'قُبل تغيير الوجهة.', en: 'Destination change accepted.' },
+  destination_declined: { ar: 'رُفض تغيير الوجهة.', en: 'Destination change declined.' },
+  pickup_request: { ar: 'تغيير نقطة الاستلام؟ افتح ويند للرد.', en: 'Change pickup? Open Wind to reply.' },
+  pickup_accepted: { ar: 'قُبل تغيير نقطة الاستلام.', en: 'Pickup change accepted.' },
+  pickup_declined: { ar: 'رُفض تغيير نقطة الاستلام.', en: 'Pickup change declined.' },
   admin_assigned: { ar: 'أسندت إليك الإدارة طلباً. افتح ويند للتفاصيل.', en: 'Dispatch assigned you a job. Open Wind for details.' },
   admin_unassigned: { ar: 'نُقل أحد طلباتك إلى سائق آخر. راجع قائمة طلباتك قبل التوجه للاستلام.', en: 'One of your jobs moved to another driver. Check your job list before heading to pickup.' },
   dispatch_assigned: { ar: 'عيّنت الإدارة سائقاً لطلبك. افتح ويند للتفاصيل.', en: 'Dispatch assigned a driver to your order. Open Wind for details.' },
@@ -68,9 +72,9 @@ const pushWords: Record<string, { ar: string; en: string }> = {
   shop_update: { ar: 'تحديث على طلب التسوق. افتح ويند للتفاصيل.', en: 'An update on a shop order. Open Wind for details.' },
   profile_update: { ar: 'لديك تحديث. افتح ويند لاختيار ملفك.', en: 'You have an update. Open Wind to choose your profile.' },
   captain_profile_update: { ar: 'لديك تحديث في ملف السائق. افتح ويند للتفاصيل.', en: 'You have a Captain update. Open Wind to see it.' },
-  shop_profile_update: { ar: 'لديك تحديث للمتجر. افتح ويند للتفاصيل.', en: 'You have a shop update. Open Wind to see it.' },
+  shop_profile_update: { ar: 'لديك تحديث لمحلك. افتح ويند للتفاصيل.', en: 'You have a shop update. Open Wind to see it.' },
   captain_offline: { ar: 'توقّف استقبال الطلبات. لديك مشوار قريب.', en: 'You went offline because you have a ride coming up.' },
-  captain_idle: { ar: 'توقّف استقبال الطلبات بعد ٣٠ دقيقة من عدم النشاط.', en: 'You went offline after 30 minutes of inactivity.' },
+  captain_idle: { ar: 'توقّف استقبال الطلبات بعد 30 دقيقة من عدم النشاط.', en: 'You went offline after 30 minutes of inactivity.' },
   // SHIP-19: returned goods wait at the Wind office (said daily until collected).
   office: { ar: 'غرضك المُرجَع في مكتب ويند. افتح ويند لمعرفة موعد الاستلام قبل انتهاء المهلة.', en: 'Your returned item is at the Wind office. Open Wind to see how long it is kept.' },
 };
@@ -81,16 +85,25 @@ const pushBody = (kind: unknown, lang: unknown) => { const words = pushWords[Str
  * test phone has the Firebase build, and announces push only once a test push lands there (step 6). */
 export const expoPushDelivering = () => process.env.WIND_EXPO_PUSH_ENABLED === '1';
 
+/** NTF-01: the Android channel the payload names. The per-event channel exists only on a phone that registered its
+ * channel set (native_push_tokens.channel_set); every older token keeps 'default', and an unknown kind never names a
+ * channel the phone may not have. */
+export const expoChannelId = (token: { channel_set?: unknown }, kind: unknown): string =>
+  isSupportedPushChannelSet(token.channel_set)
+    ? pushChannelFor(String(kind))
+    : DEFAULT_PUSH_CHANNEL;
+
 /** One Expo push.
  * Real delivery waits for the owner's FCM/APNs credentials and WIND_EXPO_PUSH_ENABLED=1; until then this throws. */
-export async function sendExpoPush(token: { expo_push_token?: unknown; user_id?: unknown }, message: string, ttl: number, urgent: boolean) {
+export async function sendExpoPush(token: { expo_push_token?: unknown; user_id?: unknown; channel_set?: unknown }, message: string, ttl: number, urgent: boolean) {
   if (!expoPushDelivering()) throw Object.assign(new Error('expo_not_configured'), { providerStatus: 503 });
   const data = JSON.parse(message) as { kind: unknown; order: unknown; url: unknown; lang: unknown; eventId?: unknown };
   const response = await fetch('https://exp.host/--/api/v2/push/send', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}) },
-    // channelId names the high-importance channel src/native-push.ts creates, so Android shows a heads-up; priority wakes a dozing phone.
-    body: JSON.stringify([{ to: String(token.expo_push_token), title: 'Wind', body: pushBody(data.kind, data.lang),
-      sound: 'default', ttl, priority: urgent ? 'high' : 'normal', channelId: 'default',
+    // channelId names the per-event channel only for a phone that registered its channel set, so Android shows the
+    // right importance; an older build has only src/native-push.ts's 'default'. priority wakes a dozing phone.
+    body: JSON.stringify([{ to: String(token.expo_push_token), title: data.lang === 'en' ? 'Wind' : 'ويند', body: pushBody(data.kind, data.lang),
+      sound: 'default', ttl, priority: urgent ? 'high' : 'normal', channelId: expoChannelId(token, data.kind),
       data: { kind: data.kind, order: data.order, url: data.url, eventId: data.eventId, recipient: token.user_id } }]) });
   const tickets = await response.json().catch(() => null) as { data?: { status?: string; details?: { error?: string } }[] } | null;
   await response.body?.cancel().catch(() => {});

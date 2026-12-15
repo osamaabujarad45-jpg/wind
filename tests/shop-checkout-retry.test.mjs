@@ -7,6 +7,8 @@ import { copy, fill } from '../src/copy.ts';
 import * as model from '../src/model.ts';
 import * as personal from '../src/personal-services.ts';
 import * as checkout from '../src/shop-checkout.ts';
+import { activeMarket } from '../src/market-pack.ts';
+import * as rails from '../src/payment-rails.ts';
 import { themeModules } from './theme-mock.mjs';
 
 const c = copy.en;
@@ -76,9 +78,12 @@ const modules = {
   '../../model': model,
   '../../personal-services': personal,
   '../../pin-sheet': { __esModule: true, default: 'PinSheet' },
-  '../../session': { useSession: () => ({ me: { user: { id: 17, role: 'customer', phone: '0599100017' } } }) },
+  // Palestine: cash is the only active rail, so the checkout keeps its cash-only terms and the selector renders nothing.
+  '../../session': { useSession: () => ({ me: { user: { id: 17, role: 'customer', phone: '0599100017' } }, paymentMethods: rails.resolveMarketPaymentRails(activeMarket('ps')) }) },
+  '../../payment-rails': rails,
+  '../../payment-method-selector': { PaymentMethodSelector: 'PaymentMethodSelector' },
   '../../shop-cart': { useCart: () => cart, storedCart: async required => { if (cartReadFails && required) throw new Error('basket unavailable'); return cart; }, clearCart: async () => { cartCleared = true; },
-    refreshCart: async merchant => { cart = { ...cart, deliveryFeeAgorot: merchant.deliveryFeeAgorot }; return true; },
+    refreshCart: async merchant => { cart = { ...cart, deliveryFeeAgorot: merchant.deliveryFeeAgorot, open: merchant.open }; return true; },
     cartGoods: () => 2000, setPolicy() {}, setQuantity() {} },
   '../../shop-pricing-views': { ShopCartLowerNote: 'ShopCartLowerNote' },
   '../../shop-ui': { QtyControl: 'QtyControl' },
@@ -335,5 +340,32 @@ try {
   assert.notEqual(posts[0].requestId, posts[1].requestId);
   assert.deepEqual(navigation, ['/order/12']);
 } finally { closeAfterChangedQuote(); cart = seededCart; }
+
+// A persisted closed merchant cannot accept an order or tell the customer to increase disabled quantities.
+for (const minOrderAgorot of [0, 3000]) {
+  state.length = references.length = posts.length = navigation.length = 0;
+  store.clear();
+  protectedStore.clear();
+  cart = { ...seededCart, minOrderAgorot };
+  latestMerchant = { deliveryFeeAgorot: 800, open: false };
+  render();
+  const close = focus();
+  try {
+    await flush();
+    enterDelivery();
+    cart = { ...cart, open: false };
+    const review = render();
+    assert.equal(find(review, 'Button', p => p.title === c.shopPlace), undefined, 'never offer Place for a closed merchant');
+    assert.equal(find(review, 'QtyControl').canIncrease, false);
+    assert.equal(review.props.footer.props.title, c.shopCartReview);
+    await review.props.footer.props.onPress();
+    assert.equal(render().props.footer.props.title, c.shopCartReview, 'still closed after refresh: stay on Review');
+    latestMerchant.open = true;
+    await render().props.footer.props.onPress();
+    assert.equal(posts.length, 0, 'neither refresh resubmits the order');
+    assert.equal(find(render(), 'QtyControl').canIncrease, true);
+    assert.ok(find(render(), 'Button', p => p.title === (minOrderAgorot ? c.shopAdjustQuantities : c.shopPlace)));
+  } finally { close(); cart = seededCart; }
+}
 
 console.log('Shop checkout keeps the exact command across restart, restores the draft on absence, and releases a first-send refusal');

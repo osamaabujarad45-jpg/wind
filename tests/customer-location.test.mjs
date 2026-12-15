@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { browserPickupWatch, cachedPickup, findPickup, pickupFromFix, pickupPermission, pickupErrorKey, withPickupPermission } from '../src/customer-location.ts';
+import { browserPickupWatch, cachedPickup, findPickup, HERE_PICKUP_MS, pickupFromFix, pickupMemory, pickupPermission, pickupErrorKey, withPickupPermission } from '../src/customer-location.ts';
 
 const now = Date.now();
 const fix = (extra = {}) => ({ timestamp: now, coords: { latitude: 32.312773, longitude: 35.048039, accuracy: 52.4 }, ...extra });
@@ -92,4 +92,39 @@ const closedPicker = new AbortController();
 const cancelledCache = cachedPickup(() => new Promise(() => {}), closedPicker.signal);
 closedPicker.abort();
 assert.equal(await cancelledCache, null);
+// No persistent GPS data or account fallback. Use the provider capture timestamp, not promise resolution.
+const memory = pickupMemory();
+const fixedTime = now + HERE_PICKUP_MS;
+const realNow = Date.now;
+try {
+  Date.now = () => fixedTime;
+  const current = pickupFromFix(fix({ timestamp: fixedTime - 3000 }), fixedTime);
+  assert.equal(current.capturedAt, fixedTime - 3000);
+  memory.remember(7, current);
+  const preview = memory.read(7);
+  assert.equal(preview.accuracy, 52.4);
+  preview.point.latitude = 0;
+  assert.equal(memory.read(7).point.latitude, current.point.latitude, 'callers cannot change the cached fix');
+  memory.remember(7, { ...current, capturedAt: current.capturedAt - 1000, accuracy: 99 });
+  assert.equal(memory.read(7).accuracy, 52.4, 'late older fix cannot replace the current sample');
+  assert.equal(memory.read(8), null, 'another account never sees the hint');
+  assert.equal(memory.read(7), null, 'cross-account read retires the old hint');
+  for (const capturedAt of [fixedTime - HERE_PICKUP_MS, fixedTime + 1, Infinity, NaN]) {
+    memory.remember(7, { ...current, capturedAt });
+    assert.equal(memory.read(7), null);
+  }
+  memory.remember(null, current);
+  assert.equal(memory.read(null), null, 'anonymous mode cannot store or read a hint');
+  memory.remember(7, current);
+  Date.now = () => current.capturedAt + HERE_PICKUP_MS;
+  assert.equal(memory.read(7), null, 'old hint expires even if a suspended app delayed its timer');
+  Date.now = () => fixedTime;
+  memory.remember(7, current);
+  Date.now = () => current.capturedAt - 1;
+  assert.equal(memory.read(7), null, 'clock rollback does not extend hint life');
+} finally {
+  Date.now = realNow;
+  memory.clear();
+}
+
 console.log('Customer pickup location: Tulkarm selection, freshness, accuracy, bounds, timeout and cancellation passed');

@@ -219,6 +219,122 @@ Keep parent open for missing device/provider evidence. Do not call a release “
 
 Before release: reconcile required issue register, all relevant platform criteria, money/custody totals, restore/rollback, provider delivery and monitored support. Then show the concrete image/binary/config/diff and ask final approval for the outward step. Do not automatically publish because a checklist is green.
 
+## Continuation plan — union checkpoint, design audit and release closure
+
+This continuation extends the existing plan in place. It uses the verified descendant checkpoints `16fa1d3b7d4b2334b4088c0aa7d9519c399a1c41` and `978b4d3685cc5497fc13a80ebedefb2d79284648` as the implementation source, with the current feature branch as the parent. The untracked `REA-HANDOFF.md` remains owner material and is preserved. The mobile UI review follows the canonical Wind design system and applies the taste-skill visual quality criteria where they fit a native app. Browser-site rules are not used to override the Wind system.
+
+### C56 — Adopt the verified union candidate
+
+Cherry-pick the two direct descendant commits onto the active feature branch, resolve any overlap without touching owner files, and record the resulting source revision. Preserve the reviewable history instead of rewriting the shared branch.
+
+Acceptance requires the retry, ETA, browser-harness, maps, GPS, place-search and phone-harness changes to be present at one candidate revision, with `REA-HANDOFF.md` still untracked and untouched.
+
+Verification uses `git diff --check`, source manifests, focused route, recipient, location, place-search, map and phone-evidence suites, then the Docker cloud gate.
+
+### C57 — Reconcile the remaining review findings
+
+Walk the union candidate against the latest independent review findings. Verify sender retry eligibility and support visibility, displayed-fix ETA invalidation, browser locator correctness, phone artifact provenance checks, and map/GPS privacy boundaries. Fix only findings reproduced in the candidate and add regression coverage for each change.
+
+The candidate must not report a successful retry at the three-failure ceiling, display an ETA for a replaced or expired fix, accept a stale phone XML dump, or treat browser harness evidence as native evidence.
+
+Verification runs focused unit and HTTP suites on SQLite and PostgreSQL, the five browser gates sequentially, and the phone-harness tests without claiming handset coverage.
+
+### C58 — Native design-system and accessibility audit
+
+Review every changed screen and map overlay against `docs/design/SYSTEM.md`, `docs/design/system-2026-12/`, `.agents/skills/wind-design/SKILL.md`, and the requested taste-skill criteria. Walk the source inventory for loading, empty, offline, error, permission and expiry states. Preserve required Arabic copy, Readex faces, 44 px targets, map camera ownership, provider attribution, reduced motion and screen-reader names. Change only concrete defects and update the design system when a new shared pattern is required.
+
+Acceptance requires the design checker and token tests to pass without increasing the text budget, screen captures to be readable in Arabic and English at 390 and 320 widths, and no local component to replace an existing kit component.
+
+Verification uses `node scripts/design-check.mjs`, `node tests/design-tokens.test.mjs`, `node tests/design-theme.test.mjs`, `node tests/type-face.test.mjs`, `npm run screens`, and the affected focused suites in the Docker cloud sandbox.
+
+### C59 — Full candidate verification in the dedicated cloud sandbox
+
+Run one serialized clean-checkout gate from the candidate revision in the existing dedicated Docker cloud worker. Reuse no earlier result for changed paths. Record lint, app and server typechecks, design, contracts, unit, PostgreSQL 18 persistence, PostgreSQL 16 parity, browser gates, load, audit, export and packaged dry-run evidence.
+
+Acceptance requires every requested phase to exit zero on the exact candidate revision, with failures classified instead of hidden and no production data or credentials in the workspace.
+
+### C60 — Physical Android acceptance when an exact artifact is available
+
+Use only a signed QA artifact built from the candidate revision, with a recorded package, role, version, signer, digest and isolated backend run. Keep the production package and existing sessions intact. Exercise the D01–D15 matrix that the device can support, including Arabic and English map flows, permission denial, GPS/ETA freshness, reconnect, retry, accessibility and screenshots.
+
+If the machine lacks an already-authorized Android build toolchain or exact artifact, record the smallest blocker and keep all handset checks open. Never accept SDK terms, install an unproven APK, or substitute browser evidence.
+
+### C61 — Release evidence and operational handoff
+
+Update the evidence register with the exact candidate revision, reviewer verdicts, cloud run, design results, artifact provenance, device results and blocked gates. Reconcile the active deployment target, backup, rollback and protected integration requirements from the runbook without changing production.
+
+Acceptance requires no stale claim that an export, browser run or old APK is a native or release result. Deployment, store submission, payment activation and production data operations remain gated by their documented credentials and target checks.
+
+### Final continuation checkpoint
+
+- [x] C56 and C57 are complete with independent review evidence. Codex Hub's maximum-effort final review approved the complete candidate after the phone provenance fix.
+- [x] C58 design and accessibility checks pass without a text-budget increase. Design/static checks pass, the localized parcel handover and pickup-pin actions are covered, the narrow ride row stays inside the 8 px screen gutter, and the dedicated cloud `npm run screens` run exits 0 after saving 146 Arabic/English captures.
+- [x] C59 cloud verification is green on the current candidate source. The dedicated worker's final rerun of `npm test` with `Integration gate: 229 suites passed` and exit 0 includes the signer normalization, Windows PowerShell 5.1 guard, screen/layout, typecheck and accessibility changes. PostgreSQL 18/16 persistence, load and audit evidence are reused because those paths are unchanged. The packaged dry run and Expo web/iOS/Android exports were rerun on the current working tree and recorded separately.
+- [x] C60 has a concrete artifact/toolchain blocker and leaves native handset checks open.
+- [x] C61 records every remaining gate and does not claim release readiness prematurely.
+
+## Pilot-readiness continuation — controlled 50-user launch
+
+The historical T01–T55 checklist remains authoritative and is not bulk-closed by this continuation. The tasks below classify that backlog against a controlled pilot and create the smallest next steps that can be completed without production credentials, live customer data, or an unverified native artifact. A pilot is ready only when every required task below has evidence and every blocked task has an owner, artifact, or provider decision recorded.
+
+### P62 — Build the pilot gap register
+
+Map every open historical task and every requirement in `docs/requirements/` to one of four states: implemented with current evidence, actionable code/test work, blocked by an external owner/provider/device gate, or deferred with a written reason. Reconcile the intended pilot service lines with actual backend capability before invitations. Link each row to the source file, existing regression, exact next verification command, and the pilot impact. Do not treat a source-presence claim or an old suite count as evidence.
+
+Acceptance requires no open item without a state, owner or next step, one authoritative pilot service scope, and no duplicate task that conflicts with the historical checklist. Verification is a read-only source/test inventory plus `git diff --check`.
+
+### P63 phase — Close account and onboarding blockers
+
+Exercise customer and driver registration, sign-in, session revocation, recovery, pending approval, blocked-account and account-switch paths against isolated fixtures. Fix only reproduced failures in the existing seams, with Arabic and English copy and privacy-safe errors. Keep self-service identity mode, operator approval and recovery-provider activation explicit.
+
+Acceptance requires one account cannot see another account's pending or recovery state, malformed credentials fail closed, lost responses are recoverable without duplicates, and every unavailable recovery method offers a truthful next step. Verification uses the focused auth, registration, account-profile, recovery and booking-recovery suites on SQLite and PostgreSQL where applicable.
+
+Child slices are P63.1 registration/session privacy, P63.2 recovery and uncertain-booking replay, and P63.3 driver approval/document eligibility. Each slice is limited to its own source seam and focused tests.
+
+Checkpoint P63 requires the three slices to pass their focused checks, with no device/provider claim promoted from fixture evidence.
+
+### P64 phase — Close core journey and money-safety blockers
+
+Exercise ride, parcel send, shop, cash collection, custody, proof, return, support and uncertain-booking journeys. Verify quote expiry, changed destinations, retry/idempotency, exact-cash rules, handover proof, disputed outcomes and cancellation/refund boundaries. Any digital-payment or COD expansion remains behind its documented rollout gate.
+
+Acceptance requires every money or custody transition to be idempotent and auditable, a failed or uncertain request to show a recoverable state, and no UI path to claim success before server authority. Verification uses the affected unit, HTTP, contracts and persistence suites plus deterministic failure fixtures.
+
+Child slices are P64.1 parcel/ride/shop journey recovery, P64.2 cash/custody/settlement reconciliation, and P64.3 quote, destination and payment-boundary failures. Service lines remain disabled when their authoritative backend path is unavailable.
+
+Checkpoint P64 requires the core journey slices to pass on their intended backend, with money and custody totals reconciled in an isolated fixture.
+
+### P65 phase — Close operations, reliability and privacy gates
+
+Verify notifications, reconnect and relaunch behavior, driver presence/dispatch, GPS and ETA freshness, support/admin authority, telemetry, rate limits, backups, restore and rollback rehearsal. Keep provider, production, live-message and backup credentials outside the test workspace.
+
+Acceptance requires stale or revoked data to disappear, retry budgets to be bounded, operational failures to be observable with a correlation identifier, and a tested restore to support one isolated business journey. Verification uses the relevant cloud suites, load budget, audit threshold and runbook evidence.
+
+Child slices are P65.1 notifications/reconnect/presence, P65.2 telemetry/rate limits and privacy retention, and P65.3 backup/restore/rollback rehearsal. Production targets and provider credentials stay outside child worktrees.
+
+Checkpoint P65 requires the reliability slices and isolated restore rehearsal to pass before pilot invitations.
+
+### P66 phase — Complete design and physical preflight
+
+Walk every pilot-critical screen through the Wind design system and the wind-design skill inventory, covering loading, empty, offline, error, permission, expiry, Arabic/English, RTL, large text, spoken labels, reduced motion and 44 px targets. Prepare the exact signed QA artifact manifest and the connected-device matrix without installing anything until package, role, version, signer, digest, revision and isolated backend all match.
+
+Acceptance requires design/token/type-face checks, localized screen captures at 390 and 320 widths, and a device gate that fails closed when the artifact or authorized Android toolchain is absent. Verification uses the dedicated cloud worker for software checks and the physical Samsung only for an authorized exact artifact.
+
+Child slices are P66.1 design/accessibility inventory and screen captures, and P66.2 exact APK manifest/device preflight. P66.2 cannot install or launch until every provenance field matches.
+
+Checkpoint P66 requires software design gates to pass and the device blocker to be either cleared with exact evidence or recorded with its owner and next action.
+
+### P67 — Rehearse the controlled 50-user pilot
+
+Define a role-balanced cohort, invitation and support process, operating-area and feature flags, daily reconciliation, incident severity, stop criteria, rollback path and feedback capture. Run the rehearsal entirely on isolated fixtures or a separately approved staging target. Include representative customer, driver, recipient, shop and support roles, reconnect/offline cases, Arabic/English usage, and synthetic cash reconciliation.
+
+Acceptance requires a named pilot owner and support owner, a cohort and consent record, a start/stop checklist, a rollback rehearsal, and a written distinction between synthetic rehearsal evidence and field evidence. No real payment, SMS, production order or live provider activation is implied.
+
+### P68 — Final readiness decision
+
+Re-run the affected checks on the exact candidate, reconcile reviewer verdicts and evidence paths, and produce a readiness table with pass, blocked, deferred and untested states. Release, store submission, production deployment, payment activation and live messaging remain separate owner decisions.
+
+Acceptance requires no unresolved required defect, no stale evidence claim, a concrete artifact and target revision, and explicit blockers for native, provider, operational or regional gates. The result may be “pilot blocked” even when software gates are green.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |

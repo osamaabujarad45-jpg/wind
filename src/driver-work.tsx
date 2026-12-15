@@ -153,7 +153,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       && lifecycleRef.current.revision === revision && apiSessionRevision() === session;
     // A system sheet pauses the app, which moves the lifecycle revision. The answer still stands if the same courier came straight back.
     const backFromSheet = async () => {
-      for (let waited = 0; !lifecycleRef.current.active && waited < 2000; waited += 50) await new Promise(done => setTimeout(done, 50));
+      for (let waited = 0; !lifecycleRef.current.active && mounted.current && actorRef.current === actor && apiSessionRevision() === session && waited < 60_000; waited += 50) await new Promise(done => setTimeout(done, 50));
       revision = lifecycleRef.current.revision;
     };
     const asked = !permission?.granted;

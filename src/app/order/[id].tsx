@@ -13,16 +13,18 @@ import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
+import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
 import { isLiveWatchableStatus, orderLiveStateTag } from '../../order-live-state';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
-import { CaptainCollectCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
+import { CaptainCollectCard, CaptainDigitalPaymentCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
+import { doorCashStep, doorMoment, isCashOrder, railStatusLine } from '../../receipt-payment';
 import { CancelOrderCard, formatMmSs, NoShowDecisionCard, ProblemSheetCard, TripCallModal } from '../../flow-views';
 import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
+import PinSheet from '../../pin-sheet';
 import { DestinationChangeCard } from '../../destination-change';
 import { FreightDetails } from '../../freight-details';
 import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, secondsUntil } from '../../ride-flow';
@@ -70,7 +72,8 @@ const allowedReasons = (collected: number, due: number) => varianceReasons.filte
 
 export default function OrderScreen() {
   const { me } = useSession();
-  return <OrderDetail key={`${me?.user.id}:${me?.user.role}:${me?.accountProfile?.revision ?? ''}`} me={me} />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <OrderDetail key={`${me?.user.id}:${me?.user.role}:${me?.accountProfile?.revision ?? ''}:${id ?? ''}`} me={me} />;
 }
 
 function OrderDetail({ me }: { me: Me | null }) {
@@ -112,7 +115,10 @@ function OrderDetail({ me }: { me: Me | null }) {
   const acting = useRef(false); // two taps before a re-render both saw busy === null; accept, cancel and arrive carry no request id
   const focusRevision = useRef(0);
   useFocusEffect(useCallback(() => { focusRevision.current++; return () => { focusRevision.current++; }; }, []));
-  const [actionError, setActionError] = useState('');
+  // Only a customer Cancel with an uncertain reply is resolved by a later order snapshot.
+  const [actionFailure, setActionError] = useState<string | {
+    cancelId: number; customerId: number; service: Order['service']; updatedAt: number; session: number; error: ApiError;
+  }>('');
   const proofContext = `${id}:${me?.user.id}:${polled?.driverId}:${polled?.assignedAt}:${polled?.recovery?.assignmentEpoch}:${polled?.journey?.boarding?.pinRevision}:${polled?.ride?.boardingLocked}:${polled?.status}:${polled?.safetyHold}:${polled?.proofVersion}`;
   const [proofInput, setProofInput] = useState({ context: proofContext, value: '' });
   if (proofInput.context !== proofContext) setProofInput({ context: proofContext, value: '' });
@@ -149,6 +155,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const accountId = me?.user.id ?? null;
   const [chatOpen, setChatOpen] = useState<{ id: string; open: boolean }>({ id, open: false });
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
+  const [pickupEditor, setPickupEditor] = useState<number | null>(null);
   const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
@@ -220,6 +227,15 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Header chip and map label: the same words as EtaLine (arrival first, then the shared short wording).
   const etaChip = ([lo, hi]: [number, number]) => arrivingNow(lo, alerts.length > 0) ? (toPickup ? c.arrivingPickup : c.arrivingDropoff) : etaShort(c, [lo, hi], alerts.length > 0);
   const cancelled = order.status === 'cancelled';
+  // Reconcile from the snapshot accepted by useApi, not reload()'s return value or the pre-request closure.
+  // This also covers a live refresh that confirmed cancellation before the POST failed locally.
+  let actionError = '';
+  if (typeof actionFailure === 'string') actionError = actionFailure;
+  else if (customerView && actionFailure.session === apiSessionRevision() && actionFailure.customerId === accountId
+    && actionFailure.cancelId === order.id && order.id === Number(id) && actionFailure.service === order.service) {
+    if (cancelled && order.updatedAt >= actionFailure.updatedAt) setActionError('');
+    else actionError = err(actionFailure.error);
+  }
   const returned = order.status === 'returned';
   const from = city(order.pickupCity), to = city(order.dropoffCity);
   const pickup = order.pickupPoint ?? from, dropoff = order.dropoffPoint ?? to;
@@ -233,6 +249,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     : mine && order.status === 'returning' && order.service === 'shop' ? c.driver_next_returning_shop
     : (c as Record<string, string | undefined>)[`${mine ? 'driver_' : ''}${order.service === 'ride' ? 'ride_' : ''}next_${order.status}`];
   const live = order.status === 'searching' || activeStatuses.includes(order.status);
+  const railLive = live && order.status !== 'on_hold' && order.status !== 'returning';
   const rate = me.settings.commission;
   const captainShare = order.price - (order.commission ?? commissionOn(order.price, rate));
   const resetReason = proofReset.id === id ? proofReset.reason : '';
@@ -245,11 +262,10 @@ function OrderDetail({ me }: { me: Me | null }) {
   const parcelFarKm = mine ? parcelPickupFarKm(order, now) : null;
   const farFill = (pinned: string, cityLevel: string) => parcelFarKm === null ? '' // no pin: the distance is to the city centre
     : order.pickupPoint ? fill(pinned, { km: kmLabel(parcelFarKm) }) : fill(cityLevel, { km: kmLabel(parcelFarKm), city: from[language] });
-  const parcelSenderPays = order.service === 'parcel' && order.cashPayer === 'sender';
-  const doorStep = !!mine && !order.safetyHold && (
-    parcelSenderPays ? order.status === 'at_pickup'
-    : order.status === 'in_transit' && (order.service === 'parcel' || order.service === 'shop')
-  );
+  // Horizon 2 Pillar 5: a digital rail never collects door cash or a variance; its captain sees the rail's settlement instead.
+  const cashOrder = isCashOrder(order);
+  const doorStep = doorCashStep(order, !!mine);
+  const digitalDoor = !cashOrder && doorMoment(order, !!mine);
   // A shop door collects the goods and both fees (DLV-15); a parcel door the fare less its discount.
   const dueCents = order.service === 'shop' && order.shop ? order.shop.cashAgorot : Math.round((order.price - order.discount) * 100);
   const shopProof = order.service === 'shop' && order.status === 'in_transit' ? { seals: sealsBody(order, seals) } : {};
@@ -273,7 +289,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // A ride ends with the rider's trip code too, given once they have paid (owner, 23 Nov 2026), like a parcel's delivery code.
   // The server refuses every advance during a safety pause, so no code or PIN is asked for then.
   const needsCode = !order.safetyHold && (rideAction === 'boarding' || needsParcelPickupCode || order.status === 'in_transit' || (order.status === 'returning' && !order.supportHasGoods));
-  const codeLabel = rideAction === 'boarding' ? c.rideEnterCode : needsParcelPickupCode ? c.codeFromSender : order.status === 'returning' ? (order.service === 'shop' ? c.codeFromShop : c.codeFromSender) : order.service === 'ride' ? c.codeFromRider : codeFromRecipient ? c.codeFromRecipient : c.codeFromCustomer;
+  const codeLabel = rideAction === 'boarding' ? c.rideEnterCode : needsParcelPickupCode ? c.pickupCodeLabel : order.status === 'returning' ? (order.service === 'shop' ? c.codeFromShop : c.codeFromSender) : order.service === 'ride' ? c.codeFromRider : codeFromRecipient ? c.codeFromRecipient : c.codeFromCustomer;
   // A part-typed code must never start a command: the recovery path refuses it unsent and the field stayed locked. An empty
   // one is still sent, as before: the server completes an older ride saved without a code. Boarding and parcel pickup need all four.
   const codeShort = needsCode && !/^\d{4}$/.test(code) && (code !== '' || rideAction === 'boarding' || needsParcelPickupCode);
@@ -370,13 +386,22 @@ function OrderDetail({ me }: { me: Me | null }) {
       after?.();
     } catch (e) {
       if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
+      if (key === 'cancel' && customerView && accountId !== null && order.id === Number(id)
+        && ['ride', 'parcel', 'freight'].includes(order.service) && e instanceof ApiError
+        && ((!e.status && e.message === 'network') || e.status === 408 || (e.status ?? 0) >= 500)) {
+        const pending = { cancelId: order.id, customerId: accountId, service: order.service, updatedAt: order.updatedAt, session, error: e };
+        setActionError(previous => previous || pending);
+        void reload(); // One read-only refresh. Never replay Cancel or overwrite newer feedback on completion.
+        return;
+      }
       if (key === 'accept' && e instanceof ApiError && (e.offerFailure?.recovery === 'reconcile' || !e.status)) {
         await Promise.all([reload(), work.reload()]);
         if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
       }
       // Reload the order before the next proof attempt when its snapshot has changed.
-      if (mine && e instanceof ApiError && (e.message === 'order_changed' || e.message === 'safety_hold'
-        || order.recovery && e.status && e.status < 500 && ![401, 408, 429].includes(e.status))) {
+      if (e instanceof ApiError && (e.message === 'pickup_expired' || e.message === 'pickup_change_unavailable'
+        || mine && (e.message === 'order_changed' || e.message === 'safety_hold'
+        || order.recovery && e.status && e.status < 500 && ![401, 408, 429].includes(e.status)))) {
         await reload();
         if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
       }
@@ -441,7 +466,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* P-Searching (G2): no code before a captain is assigned; parcel delivery code stays hidden until pickup completes (SHIP-04 / O-PickupCode). */}
     {isCustomer && order.handoverCode && !hideParcelDeliveryCode && !order.safetyHold && activeStatuses.includes(order.status) && order.status !== 'returning' && order.status !== 'on_hold' &&
       <OrderCode digits={order.handoverCode} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
-        hint={order.service === 'ride' ? fill(c.tripCodePay, { p: money(dueCents / 100) }) : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
+        hint={order.service === 'ride' ? cashOrder ? fill(c.tripCodePay, { p: money(dueCents / 100) }) : railStatusLine(c, order, language, fill) : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
     {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
       <OrderCode digits={order.returnCode} label={c.returnCode} hint={c.returnHint} />}
   </>;
@@ -460,7 +485,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     acting.current = true; setBusy(key); setActionError('');
     try {
       const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
-      if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); setData({ ...order, sharing: true }); }
+      if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); void reload(); }
       // WhatsApp first (+970/+972 alike); when it cannot open, the system share sheet takes the same text. The link stays visible to copy.
       await sendToRecipient(phone, shareMessage(c, order.service, url, withCode ? codeToShare : null),
         { open: link => Linking.openURL(link), share: message => Share.share({ message }).catch(() => undefined) });
@@ -474,7 +499,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   // A waiting job's one action sits in the sheet's footer: in the body, a closed sheet hid it (and made it inert).
   const shortUpright = !side && windowHeight < 640; // split screen and small windows: the map keeps what room there is
   // A shop's total can change whenever its goods are not ready, also after a pickup problem reopens them.
-  const cashLabel = order.shop && order.shop.state !== 'ready' ? `${c.cashToCollect} ${c.shopEstimateShort}` : c.cashToCollect;
+  const dueLabel = cashOrder ? c.cashToCollect : c.total; // a digital rail is not collected at the door
+  const cashLabel = order.shop && order.shop.state !== 'ready' ? `${dueLabel} ${c.shopEstimateShort}` : dueLabel;
   // A job notification opens this screen with the sheet closed: the money shows with the button that takes the job. On a
   // short upright window a docked footer would cover the map, so they lead the sheet's body and the sheet opens itself.
   const accept = isDriver && order.status === 'searching' ? <View style={{ gap: 8 }}>
@@ -523,9 +549,41 @@ function OrderDetail({ me }: { me: Me | null }) {
     pendingMessage: c.err_driver_command_pending,
     otherOrderMessage: c.err_driver_command_other_order,
   });
-  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || showRideTripCode);
+  const pickupPin = order.pickupPoint;
+  const canFixPickup = !!customerView && pickupPin && !order.safetyHold && order.service !== 'shop'
+    && order.pickedUpAt == null && !arrived && isServiceCity(order.pickupCity)
+    && ['requested', 'searching', 'assigned'].includes(order.status);
+  const proposal = order.pendingPickup && !order.safetyHold && order.status === 'assigned' && !arrived
+    && secondsUntil(order.pendingPickup.expiresAt, now, order.journey) > 0 ? order.pendingPickup : null;
+  const decidePickup = (decision: 'accept' | 'decline') => proposal && act(`pickup-${decision}`,
+    `/orders/${order.id}/pickup/decision`, { id: proposal.id, decision });
+  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || digitalDoor || showRideTripCode);
   const body = <>
     {!dockAccept && accept}
+    {mine && proposal && pickupPin && <Card>
+      <View style={{ gap: space[2] }}>
+        <Txt variant="title">{c.routeChangePickup}</Txt>
+        <Txt>{fill(c.mAway, { m: ltr(String(Math.round(crowKm(pickupPin, proposal.point) * 1000))) })}</Txt>
+        {!!proposal.note && proposal.note !== order.pickupNote && <Txt>{isolate(proposal.note)}</Txt>}
+        <Button title={c.openLocation} variant="ghost" icon="location-outline" size="sm"
+          onPress={() => openLink(`https://www.google.com/maps/search/?api=1&query=${proposal.point.latitude},${proposal.point.longitude}`)} />
+        <Button title={c.destinationAccept} variant="secondary" loading={busy === 'pickup-accept'} disabled={!!busy} onPress={() => decidePickup('accept')} />
+        <Button title={c.destinationDecline} variant="outline" loading={busy === 'pickup-decline'} disabled={!!busy} onPress={() => decidePickup('decline')} />
+      </View>
+    </Card>}
+    {canFixPickup && pickupPin && <View style={{ gap: space[2], marginBottom: space[2] }}>
+      {!!proposal && <Txt variant="caption">{c.entry_pending}</Txt>}
+      <Button title={c.fixPickup} icon="location-outline" variant="outline" size="sm" disabled={!!busy} loading={busy === 'pickup'}
+        onPress={() => setPickupEditor(order.id)} />
+      {pickupEditor === order.id && <PinSheet title={c.fixPickup} start={pickupPin} onClose={() => setPickupEditor(null)}
+        pointIssue={point => !withinPickupCorrection(order.bookedPickupPoint ?? pickupPin, point) ? c.err_pickup_too_far
+          : !withinCityRange(order.pickupCity, point) ? c.placeOutsideArea
+          : point.latitude === pickupPin.latitude && point.longitude === pickupPin.longitude ? c.guidePinDrag : undefined}
+        onConfirm={point => {
+          setPickupEditor(null);
+          void act('pickup', `/orders/${order.id}/pickup`, { point });
+        }} />}
+    </View>}
     {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
       open={safety?.id === id && safety.open} onClose={() => setSafety({ id, open: false })} />}
     {mine && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && problemSheet.mode === 'problem' &&
@@ -567,7 +625,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
       </Row>
       {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
-      <Txt variant="caption">{[!order.shop && (mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
+      <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
     </Animated.View>}
 
     {!!later && <View style={styles.section}>
@@ -587,7 +645,9 @@ function OrderDetail({ me }: { me: Me | null }) {
     </View>}
     {isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning' && <View style={styles.section}>
       {!!order.returnRequestedAt && <Txt variant="caption">{c.returnRequested}</Txt>}
-      {!!order.resendRequestedAt && <Txt variant="caption">{c.resendRequested}</Txt>}
+      {order.status === 'on_hold' && (order.resendHold?.allowed === false
+        ? <Txt variant="caption">{c.err_reattempt_limit}</Txt>
+        : !!order.resendRequestedAt && <Txt variant="caption">{c.resendRequested}</Txt>)}
       {recipientOpen ? <View style={{ gap: 8, marginTop: order.returnRequestedAt ? 8 : 0 }}>
         <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} maxLength={60} />
         <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={setRecipientPhone} keyboardType="phone-pad" placeholder={c.recipientPhoneHint} />
@@ -602,9 +662,9 @@ function OrderDetail({ me }: { me: Me | null }) {
         {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <Button title={c.returnRequest} variant="outline" size="sm" icon="arrow-back-outline"
           loading={busy === 'return'} disabled={!!busy}
           onPress={() => act('return', `/orders/${order.id}/return-request`, {})} />}
-        {!order.resendRequestedAt && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' && <Button title={c.reattempt} variant="outline" size="sm" icon="refresh-outline"
+        {!order.resendRequestedAt && order.resendHold?.allowed !== false && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' && <Button title={c.reattempt} variant="outline" size="sm" icon="refresh-outline"
           loading={busy === 'resend'} disabled={!!busy}
-          onPress={() => act('resend', `/orders/${order.id}/resend-request`, {})} />}
+          onPress={() => act('resend', `/orders/${order.id}/resend-request`, { attempt: order.resendHold?.attempt })} />}
       </Row>}
     </View>}
     {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onChange={setData} />}
@@ -615,7 +675,9 @@ function OrderDetail({ me }: { me: Me | null }) {
         if (doorEditOpen) { setDoorEdit({ context: proofContext, open: false }); setDoor({ context: proofContext, text: null, reason: null }); }
         else setDoorEdit({ context: proofContext, open: true });
       }} />}
+    {digitalDoor && <CaptainDigitalPaymentCard order={order} />}
     {showRideTripCode && <CaptainTripCodePanel riderName={order.customerName || c.customer} dueCents={dueCents}
+      paymentMethod={order.paymentMethod} paymentSettlement={order.paymentSettlement}
       onSupport={() => router.push({ pathname: '/support', params: { order: String(order.id) } })} />}
     {/* Driver offers (SPEC-driver-offers.md): cheapest first, with what the customer needs to choose a driver. */}
     <FreightDetails order={order} />
@@ -640,7 +702,8 @@ function OrderDetail({ me }: { me: Me | null }) {
         </Row>}
         {showEta && eta && !etaLeads &&
           <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} />}
-        {live && order.sharedRun && location && !location.stale && <Row gap={8} style={styles.infoRow}>
+        {/* Tells the people following the courier why there is no ETA; the courier's own screen does not need it. */}
+        {live && order.sharedRun && !mine && location && !location.stale && <Row gap={8} style={styles.infoRow}>
           <Ionicons name="layers-outline" size={16} color={palette.olive} />
           <Txt variant="caption" style={{ flex: 1 }}>{order.service === 'ride' ? c.sharedRideRun : c.courierRun}</Txt>
         </Row>}
@@ -725,17 +788,18 @@ function OrderDetail({ me }: { me: Me | null }) {
           {!!order.detail && <Detail label={c.details} value={isolate(order.detail)} />}
           {order.service === 'ride' && order.shared && <Detail label={c.rideKind} value={c.rideShared} />}
           {order.service !== 'shop' && <Detail label={order.service === 'ride' ? order.shared ? c.seats : c.passengers : c.size} value={order.service === 'ride' ? order.option : c[order.option as 'small']} />}
+          {order.service === 'parcel' && parcelPieceCountText(c.parcelPiecesValue, order.pieceCount) && <Detail label={c.parcelPieces} value={parcelPieceCountText(c.parcelPiecesValue, order.pieceCount)!} />}
           {order.service === 'parcel' && <Detail label={c.parcelPriority} value={order.priority === 'same_day' ? c.priority_same_day : c.priority_standard} />}
           {order.loadingHelp && <Detail label={c.loadingHelp} value={c.yes} />}
-          <Detail label={c.payWith} value={c.cash} />
+          <Detail label={c.payWith} value={cashOrder ? c.cash : railStatusLine(c, order, language, fill)} />
           <Detail label={c.issued} value={time(order.createdAt)} />
           {/* a cancelled order was never charged and pays the driver nothing (earnings count finished jobs only) */}
           {/* A shop order's total is the goods plus both fees, collected at the door (its fee lines are in the shop card). */}
           {!(isCustomer && order.shop) && !(order.status === 'completed' && (!order.discount && isCustomer || isAdmin) && !order.shop) &&
             <Detail label={order.discount > 0 || cancelled || returned ? c.fare : c.total} value={money(order.shop ? order.shop.cashAgorot / 100 : order.price)} strong={!order.discount && !cancelled && !returned} />}
           {order.discount > 0 && <Detail label={c.promoDiscount} value={money(-order.discount)} />}
-          {order.discount > 0 && !isAdmin && !cancelled && !returned && !(isCustomer && order.status === 'completed') && <Detail label={isDriver ? c.cashToCollect : c.youPayCash} value={money(order.price - order.discount)} strong />}
-          {isCustomer && returned && !order.shop && <Detail label={c.youPayCash} value={money(0)} strong />}
+          {order.discount > 0 && !isAdmin && !cancelled && !returned && !(isCustomer && order.status === 'completed') && <Detail label={!cashOrder ? c.total : isDriver ? c.cashToCollect : c.youPayCash} value={money(order.price - order.discount)} strong />}
+          {isCustomer && returned && !order.shop && cashOrder && <Detail label={c.youPayCash} value={money(0)} strong />}
           {isDriver && !cancelled && !returned && !accept && !(mine && order.status === 'completed') && <Detail label={c.youEarn} value={money(captainShare)} strong />}
           {isAdmin && order.commission != null && <Detail label={c.commission} value={money(order.commission)} />}
           {order.collected && (isAdmin || isDriver) && <Detail label={c.doorCollectedShort} value={money(order.collected.cents / 100)} />}
@@ -772,6 +836,8 @@ function OrderDetail({ me }: { me: Me | null }) {
         admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open. */}
     {isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
       <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
+      {!!order.returnRequestedAt && <Txt variant="label">{c.returnRequested}</Txt>}
+      {order.status === 'on_hold' && !!order.resendRequestedAt && order.reattemptAllowed !== false && <Txt variant="label">{c.resendRequested}</Txt>}
       <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
         onChangeText={reason => setDecision({ id, reason })} />
       {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
@@ -884,7 +950,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {live && !order.recipientPhone && !!codeToShare && <Button title={c.shareWithCode} icon="share-social-outline" variant="ghost" loading={busy === 'share-code'} disabled={!!busy}
           onPress={() => shareOrder('share-code', true, null)} />}
         {order.sharing && <Button title={c.stopSharing} variant="ghost" size="sm" loading={busy === 'unshare'}
-          onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); setData({ ...order, sharing: false }); })} />}
+          onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); })} />}
         </View>
       </OrderSection>}
 
@@ -974,7 +1040,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             <Row gap={8} style={{ flexWrap: 'wrap' }}>
               <Badge label={statusText(c, order, mine, now)} status={order.status} />
             </Row>
-            <JourneyRail step={railStep} label={c.tripProgress} />
+            <JourneyRail step={railStep} label={c.tripProgress} live={railLive} />
           </View>
           {etaLeads && eta &&
             <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero />}
@@ -1039,7 +1105,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {parcelFarKm !== null && !order.safetyHold && <Txt variant="caption">{farFill(c.parcelPickupFar, c.parcelPickupFarCity)}</Txt>}
         {rideAction === 'locked' && <ErrorText>{c.rideBoardingLocked}</ErrorText>}{/* announced when it appears; the locked button repeats nothing */}
         {advanceShown && <Button title={rideAction === 'arrive' ? c.rideArrive
-          : showRideTripCode ? fill(c.tripCodeEndCollect, { p: money(dueCents / 100) })
+          : showRideTripCode ? cashOrder ? fill(c.tripCodeEndCollect, { p: money(dueCents / 100) }) : c.advance_in_transit_ride
           : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
           : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
             : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}

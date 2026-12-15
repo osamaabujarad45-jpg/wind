@@ -7,7 +7,7 @@ type Failure = Error & { status: number };
 const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 export async function versionedCommand(db: Persistence, user: { id: number } | null, body: Row, path: string, method: string,
-  invoke: () => unknown, fail: (status: number, message: string) => never, isFailure: (error: unknown) => boolean, authorizeOrder: (id: number) => Promise<unknown>,
+  invoke: () => unknown, fail: (status: number, message: string) => never, isFailure: (error: unknown) => boolean, authorizeOrder: (id: number, allowLapsed?: boolean) => Promise<unknown>,
   policy: { requirePermanentDriverApproval?: boolean; sessionHash?: string } = {}) {
   if (body.commandId === undefined) return await invoke();
   if (db.backend !== 'postgres') fail(409, 'durable_protocol_unavailable');
@@ -55,7 +55,7 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
     const response = JSON.parse(saved.response);
     const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(path);
     if (saved.http_status !== 200) {
-      if (target) await authorizeOrder(Number(target[1]));
+      if (target) await authorizeOrder(Number(target[1]), true);
       fail(saved.http_status, response.error);
     }
     if (target) {
@@ -63,22 +63,22 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
       const releasedReceipt = /^\/api\/orders\/\d+\/release$/.test(path) && response?.ok === true
         && await db.one('SELECT 1 FROM order_releases WHERE order_id=? AND driver_id=?',Number(target[1]),user.id);
       if (!releasedReceipt && actor.role !== 'admin' && order.customer_id !== user.id && order.driver_id !== user.id) {
-        // A negotiated offer contains only the actor's own price; its marketplace access still applies.
-        if (/^\/api\/jobs\/\d+\/offer$/.test(path)) await authorizeOrder(Number(target[1]));
+        // A negotiated offer contains only the actor's own price; its marketplace access still applies (strict: lapsed papers cannot replay-read open orders).
+        if (/^\/api\/jobs\/\d+\/offer$/.test(path)) await authorizeOrder(Number(target[1]), false);
         else fail(404,'not_found');
       }
     }
-    if (Number.isSafeInteger(response?.redactedOrderId)) return authorizeOrder(response.redactedOrderId);
+    if (Number.isSafeInteger(response?.redactedOrderId)) return authorizeOrder(response.redactedOrderId, false);
     // A reply scrubbed by the 18 Nov release kept only {id, status} of the deleted customer's order: re-read it the same way.
     if (target && response && Object.keys(response).length === 2 && response.id === Number(target[1]) && typeof response.status === 'string')
-      return authorizeOrder(response.id);
+      return authorizeOrder(response.id, false);
     return response;
   }
   let response: unknown, error: Failure | undefined;
   try {
     const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(path);
     if (target) {
-      await authorizeOrder(Number(target[1]));
+      await authorizeOrder(Number(target[1]), true);
       const row = await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', Number(target[1])) ?? fail(404, 'not_found');
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) fail(400, 'invalid_version');
       if (row.version !== input.expectedVersion) fail(409, 'VERSION_CONFLICT');

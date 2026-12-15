@@ -1,5 +1,6 @@
 // Phase 2 authorization matrix (route × role, demotion, blocked session, cross-party isolation) and design-token guard.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { request } from 'node:http';
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -89,6 +90,142 @@ try {
       assert.equal((await controlCash(admin.token, privateHeaders)).status, 401);
     } finally { db.prepare("UPDATE users SET status='active' WHERE id=?").run(admin.user.id); }
     assert.equal((await call('/me', { token: customer.token })).user.id, customer.user.id);
+    // Private owner-device token gate (ps.wind.app.control): fail-closed unless hash + active owner match.
+    const deviceSecret = 'owner-device-secret-token-20261213-high-entropy-value';
+    const deviceHash = createHash('sha256').update(deviceSecret).digest('hex');
+    assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+    assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
+    process.env.WIND_CONTROL_DEVICE_TOKEN_HASH = 'not-a-valid-sha256';
+    assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+    process.env.WIND_CONTROL_DEVICE_TOKEN_HASH = deviceHash;
+    try {
+      assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': 'wrong-token-value-with-enough-length-for-check' })).status, 403);
+      assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': [deviceSecret, deviceSecret] })).status, 403);
+      assert.equal(adminRequestAllowed(admin.user.id, 'admin', {
+        socket: { remoteAddress: '198.51.100.10' },
+        headers: { host: '20.217.202.98.sslip.io', 'x-wind-control-device': `${deviceSecret}, ${deviceSecret}` },
+        headersDistinct: { 'x-wind-control-device': [deviceSecret, deviceSecret] },
+      }, 'active'), false, 'duplicate X-Wind-Control-Device headers must be rejected');
+      assert.equal((await controlLogin('0599810008', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+      assert.equal((await controlCash(demotedAdmin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
+      assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 200);
+      assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 200);
+      for (const badStatus of ['pending', 'blocked']) {
+        db.prepare('UPDATE users SET status=? WHERE id=?').run(badStatus, admin.user.id);
+        try {
+          assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+          assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
+        } finally { db.prepare("UPDATE users SET status='active' WHERE id=?").run(admin.user.id); }
+      }
+      // Public ps.wind.app and web builds must never embed or load an owner-device token.
+      const apiSource = readFileSync(new URL('src/api.ts', root), 'utf8');
+      assert.doesNotMatch(apiSource, /expoConfig\?\.extra/);
+      const {
+        OWNER_CONTROL_PACKAGE,
+        OWNER_DEVICE_TOKEN_KEY,
+        OWNER_PROVISION_PREFIX,
+        isOwnerControlAndroidTarget,
+        loadOrProvisionOwnerDeviceToken,
+        provisionOwnerDeviceTokenFromUrl,
+      } = await import(new URL('src/owner-device.ts', root));
+      const { inProcess } = await import(new URL('src/serial-lock.ts', root));
+      assert.equal(OWNER_CONTROL_PACKAGE, 'ps.wind.app.control');
+      assert.equal(isOwnerControlAndroidTarget('android', 'ps.wind.app.control'), true);
+      assert.equal(isOwnerControlAndroidTarget('android', 'ps.wind.app'), false);
+      assert.equal(isOwnerControlAndroidTarget('android', 'ps.wind.app.testadmin'), false);
+      assert.equal(isOwnerControlAndroidTarget('web', 'ps.wind.app.control'), false);
+      assert.equal(isOwnerControlAndroidTarget('ios', 'ps.wind.app.control'), false);
+      // Public build exclusion: disabled target touches neither storage nor Linking nor configure.
+      let publicTouches = 0;
+      const publicStorage = {
+        exclusive: async fn => { publicTouches++; return fn(); },
+        get: async () => { publicTouches++; return null; },
+        set: async () => { publicTouches++; },
+      };
+      await loadOrProvisionOwnerDeviceToken({
+        enabled: false,
+        storage: publicStorage,
+        getInitialUrl: async () => { publicTouches++; return `${OWNER_PROVISION_PREFIX}${deviceSecret}`; },
+        configure: () => { publicTouches++; },
+      });
+      await provisionOwnerDeviceTokenFromUrl({
+        enabled: false,
+        url: `${OWNER_PROVISION_PREFIX}${deviceSecret}`,
+        storage: publicStorage,
+        configure: () => { publicTouches++; },
+      });
+      assert.equal(publicTouches, 0, 'public/non-owner builds never touch owner-device storage or provisioning');
+      // Concurrent initial + runtime provisioning: serialized through exclusive lock, first writer wins, second never overwrites.
+      const makeStore = (initial = null) => {
+        let value = initial, writes = 0, reads = 0;
+        return {
+          get value() { return value; },
+          get writes() { return writes; },
+          get reads() { return reads; },
+          exclusive: (fn, lock = 'test.owner') => inProcess(lock, fn),
+          get: async key => { assert.equal(key, OWNER_DEVICE_TOKEN_KEY); reads++; await new Promise(r => setTimeout(r, 10)); return value; },
+          set: async (key, next) => { assert.equal(key, OWNER_DEVICE_TOKEN_KEY); writes++; value = next; },
+        };
+      };
+      const firstToken = 'first-owner-device-token-20261213-high-entropy-aaa';
+      const secondToken = 'second-owner-device-token-20261213-high-entropy-bbb';
+      const concurrentStore = makeStore(null);
+      const configured = [];
+      await Promise.all([
+        loadOrProvisionOwnerDeviceToken({
+          enabled: true,
+          storage: concurrentStore,
+          getInitialUrl: async () => `${OWNER_PROVISION_PREFIX}${firstToken}`,
+          configure: t => configured.push(t),
+        }),
+        provisionOwnerDeviceTokenFromUrl({
+          enabled: true,
+          url: `${OWNER_PROVISION_PREFIX}${secondToken}`,
+          storage: concurrentStore,
+          configure: t => configured.push(t),
+        }),
+      ]);
+      assert.equal(concurrentStore.writes, 1, 'concurrent initial + runtime links write exactly once');
+      assert.equal(concurrentStore.value, firstToken, 'first serialized link persists and cannot be overwritten');
+      assert.deepEqual(configured, [firstToken]);
+      // Existing malformed stored credential: fail closed, never configured, and never overwritten by initial or runtime links.
+      const malformedStore = makeStore('corrupted-short-value');
+      const malformedConfigured = [];
+      await loadOrProvisionOwnerDeviceToken({
+        enabled: true,
+        storage: malformedStore,
+        getInitialUrl: async () => `${OWNER_PROVISION_PREFIX}${firstToken}`,
+        configure: t => malformedConfigured.push(t),
+      });
+      await provisionOwnerDeviceTokenFromUrl({
+        enabled: true,
+        url: `${OWNER_PROVISION_PREFIX}${secondToken}`,
+        storage: malformedStore,
+        configure: t => malformedConfigured.push(t),
+      });
+      assert.equal(malformedStore.writes, 0, 'malformed existing credential must never be overwritten');
+      assert.equal(malformedStore.value, 'corrupted-short-value');
+      assert.deepEqual(malformedConfigured, [], 'malformed existing credential fails closed');
+      // Tracked app.config.js variant: WIND_OWNER_APP=1 registers ps.wind.app.control + wind-control, disables OTA, refuses EAS.
+      const { execFileSync } = await import('node:child_process');
+      const cfgOut = execFileSync(process.execPath, ['-e', `
+        const base = require('./app.json').expo;
+        const cfg = require('./app.config.js')({ config: base });
+        console.log(JSON.stringify({ name: cfg.name, scheme: cfg.scheme, pkg: cfg.android.package, updatesEnabled: cfg.updates.enabled, extraKeys: Object.keys(cfg.extra), hasSharing: cfg.plugins.some(p => (Array.isArray(p) ? p[0] : p) === 'expo-sharing') }));
+      `], { cwd: new URL('.', root), env: { ...process.env, WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://20.217.202.98.sslip.io', EAS_BUILD: '', WIND_LOCAL_TEST: '' }, encoding: 'utf8' });
+      const ownerCfg = JSON.parse(cfgOut.trim());
+      assert.equal(ownerCfg.name, 'Wind Control');
+      assert.equal(ownerCfg.scheme, 'wind-control');
+      assert.equal(ownerCfg.pkg, 'ps.wind.app.control');
+      assert.equal(ownerCfg.updatesEnabled, false);
+      assert.equal(ownerCfg.hasSharing, false, 'Wind Control does not register as a map-pin share target');
+      assert.ok(!ownerCfg.extraKeys.includes('ownerControlDeviceToken'), 'app.config.js never puts secrets in extra');
+      assert.throws(() => execFileSync(process.execPath, ['-e', `require('./app.config.js')`], {
+        cwd: new URL('.', root),
+        env: { ...process.env, WIND_OWNER_APP: '1', EAS_BUILD: '1', EXPO_PUBLIC_API_URL: 'https://20.217.202.98.sslip.io' },
+        stdio: 'pipe',
+      }), 'WIND_OWNER_APP=1 must be refused under EAS_BUILD');
+    } finally { delete process.env.WIND_CONTROL_DEVICE_TOKEN_HASH; }
     const request = { socket: { remoteAddress: '127.0.0.1' }, headers: { host: privateHeaders.Host, 'x-wind-control': 'owner-pc' } };
     assert.equal(adminRequestAllowed(admin.user.id, 'admin', { ...request, socket: { remoteAddress: '192.0.2.3' } }, 'active'), false);
     process.env.NODE_ENV = 'production';
@@ -200,21 +337,33 @@ try {
     });
     assert.equal(drvRes.status, 403, `driver must receive 403 on customer route ${ep.method} ${ep.path}, got ${drvRes.status}`);
   }
+  // Owner-only mutations (share links, recipient, return, offer choice, cancel) included: the order must not change.
+  const orderState = () => db.prepare(`SELECT status, driver_id, share_token_hash, share_created_at, recipient_name, recipient_phone,
+    return_requested_at, accepted_offer_revision, updated_at FROM orders WHERE id = ?`).get(order.id);
+  const before = orderState();
   for (const [actorLabel, actor] of [['foreign-customer', foreignCustomer], ['unassigned-driver', spareDriver]]) {
-    for (const [method, path] of [
+    for (const [method, path, body] of [
       ['GET', `/orders/${order.id}`],
       ['GET', `/orders/${order.id}/live`],
       ['GET', `/orders/${order.id}/messages`],
-      ['POST', `/orders/${order.id}/messages`],
+      ['POST', `/orders/${order.id}/messages`, { body: 'probe' }],
+      ['POST', `/orders/${order.id}/share`, {}],
+      ['POST', `/orders/${order.id}/share/revoke`, {}],
+      ['POST', `/orders/${order.id}/recipient`, { recipientName: 'Probe', recipientPhone: '0599810099' }],
+      ['POST', `/orders/${order.id}/return-request`, {}],
+      ['POST', `/orders/${order.id}/offers/${driver.user.id}/accept`, {}],
+      ['POST', `/orders/${order.id}/cancel`, {}],
     ]) {
       const res = await fetch(`${base}${path}`, {
         method,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${actor.token}` },
-        ...(method === 'POST' ? { body: JSON.stringify({ body: 'probe' }) } : {}),
+        ...(body ? { body: JSON.stringify(body) } : {}),
       });
       assert.ok([403, 404].includes(res.status), `${actorLabel} must not read/mutate foreign order via ${method} ${path}, got ${res.status}`);
     }
   }
+  assert.deepEqual(orderState(), before, 'foreign probes leave the order, its share link and recipient untouched');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_messages WHERE order_id = ?').get(order.id).n, 0, 'no foreign message was stored');
 
   // 5. Phase 2 design-token guard: no raw hex literals in src/ outside the token files (src/ui.tsx palette, src/theme.ts
   // design system v2 roles) and documented chart/map-ground constants.

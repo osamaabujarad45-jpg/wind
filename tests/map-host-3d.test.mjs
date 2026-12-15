@@ -81,6 +81,46 @@ function load(file, modules, extra = {}) {
   assert.deepEqual(plain(places), [{ name: 'Al-Bireh Pharmacy', latitude: 31.9, longitude: 35.21, class: 'pharmacy' }]);
   h.unmount();
 }
+{ // Stale viewports are dropped until expectedCenter arrives, after which a keyboard arrow pan (moving -> center without gesture) settles cleanly.
+  const h = hooks();
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const centers = [];
+  let moving = false, api;
+  const render = update => h.run(() => {
+    api = bridge.useMapBridge(update, () => {}, {
+      onFail() {},
+      onMoving: () => { moving = true; },
+      onCenter: p => { moving = false; centers.push(p); },
+    });
+  });
+  const target = { latitude: 32.11472, longitude: 35.07559 };
+  const shifted = { latitude: 32.11572, longitude: 35.07659 };
+  render({ mode: 'pin', center: target, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'drawing' }));
+  render({ mode: 'pin', center: target, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'center', latitude: 31.9038, longitude: 35.2034 }));
+  assert.equal(centers.length, 0, 'stale pre-arrival viewport is dropped while target center crosses the bridge');
+  api.receive(JSON.stringify({ type: 'center', ...target }));
+  assert.deepEqual(plain(centers), [target], 'target center arrives and clears the arrival guard');
+  api.receive(JSON.stringify({ type: 'moving' }));
+  assert.equal(moving, true, 'keyboard arrow pan starts moving without emitting gesture');
+  api.receive(JSON.stringify({ type: 'center', ...shifted }));
+  assert.equal(moving, false, 'first keyboard arrow pan settles and re-enables Confirm');
+  assert.deepEqual(plain(centers), [target, shifted], 'keyboard arrow pan reports the shifted center');
+  // No-echo case: Locate re-arms expectedCenter within 1e-6 (so map.html skips jumpTo/center echo);
+  // a programmatic stale center is still dropped, while user-only moving (keyboard arrow pan) disarms it so Confirm settles.
+  const microShift = { latitude: shifted.latitude + 0.0000004, longitude: shifted.longitude };
+  const afterArrow = { latitude: shifted.latitude + 0.001, longitude: shifted.longitude + 0.001 };
+  render({ mode: 'pin', center: microShift, zoom: 16 });
+  api.receive(JSON.stringify({ type: 'center', latitude: 31.9038, longitude: 35.2034 }));
+  assert.equal(centers.length, 2, 'stale pre-arrival viewport is still dropped while microShift is armed');
+  api.receive(JSON.stringify({ type: 'moving' }));
+  assert.equal(moving, true, 'keyboard arrow pan starts moving even with no prior center echo');
+  api.receive(JSON.stringify({ type: 'center', ...afterArrow }));
+  assert.equal(moving, false, 'no-echo keyboard arrow pan settles and re-enables Confirm');
+  assert.deepEqual(plain(centers), [target, shifted, afterArrow], 'no-echo keyboard arrow pan reports the new center');
+  h.unmount();
+}
 
 // 2. Reverse geocoding: one request per ~11 m cell and language, 64 cells kept, an aborted answer never cached.
 {
@@ -177,7 +217,12 @@ function load(file, modules, extra = {}) {
 // 5. Booking pin: abortable, cached reverse geocoding 100 ms after the map settles.
 {
   const book = read('../src/app/book.tsx');
-  const effect = book.slice(book.indexOf("if (step !== 'pin' || !pinPoint || pinMoving) return;"), book.indexOf('function confirmPinSpot()'));
+  const start = book.indexOf('  const pinPhone =');
+  const end = book.indexOf('  function confirmPinSpot()', start);
+  assert.ok(start >= 0 && end > start, 'booking reverse lookup belongs to the pin effect');
+  const effect = book.slice(start, end);
+  assert.match(effect, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| \(localityPin && !pinMoved\)\) return;/,
+    'untouched localities skip reverse lookup; moved and other pin flows keep it');
   assert.match(effect, /const request = new AbortController\(\);/);
   assert.match(effect, /describe\(pinPoint, request\.signal\)/);
   assert.match(effect, /\}, 100\);/, 'moveend already waits for inertia: 100 ms, not 200');
@@ -215,28 +260,36 @@ assert.match(page, /dragRotate: false, pitchWithRotate: false, touchPitch: false
 assert.match(page, /@media \(prefers-reduced-motion: reduce\) \{ html\.pin-snap #pin, #pin, #pin-base \{ transition: none; \} \}/);
 assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop-shadow|ml\.Marker/, 'nearby cars are a GPU layer, not DOM markers with CSS shadows');
 {
-  const calls = [], layout = {}, paint = {};
+  const calls = [], layout = {}, paint = {}, lights = [];
   let pitch = 0;
-  const map = { getLayer: id => id === 'building-3d', setLayoutProperty: (id, k, v) => { layout[`${id}.${k}`] = v; }, setLayerZoomRange: (id, a, b) => calls.push(['zoom', a, b]),
-    setPaintProperty: (id, k, v) => { paint[`${id}.${k}`] = v; }, getPitch: () => pitch, easeTo: o => { calls.push(['ease', o.pitch]); pitch = o.pitch; }, jumpTo: o => { calls.push(['jump', o.pitch]); pitch = o.pitch; } };
+  const map = { getLayer: id => id === 'building-3d' || id === 'structures-3d', setLayoutProperty: (id, k, v) => { layout[`${id}.${k}`] = v; }, setLayerZoomRange: (id, a, b) => calls.push(['zoom', id, a, b]),
+    setPaintProperty: (id, k, v) => { paint[`${id}.${k}`] = v; }, setLight: l => lights.push(plain(l)), getPitch: () => pitch, easeTo: o => { calls.push(['ease', o.pitch]); pitch = o.pitch; }, jumpTo: o => { calls.push(['jump', o.pitch]); pitch = o.pitch; } };
   const tilt = { style: {}, setAttribute(k, v) { this[k] = v; } };
-  const ctx = { map, state: { mode: 'browse', tilt: true }, M: { building: '#DFDACD', buildingOpacity: 0.72 }, buildingLayer: 'building-3d', webglLost: false, failed: false,
+  const ctx = { map, state: { mode: 'browse', tilt: true }, M: { building: '#DFDACD', buildingOpacity: 0.72 }, buildingLayers: ['building-3d', 'structures-3d'], night: false, ready: true, webglLost: false, failed: false,
     announcedReady: true, reduced: false, config: { language: 'en', buildings: '3D buildings', flat: 'Flat map' }, document: { getElementById: () => tilt } };
   ctx.still = () => ctx.reduced; ctx.pinning = () => ctx.state.mode === 'pin';
   runInNewContext(`${segment('let threeD = false;', 'tilt.onclick')} globalThis.on = v => { threeD = v; }; globalThis.apply = applyThreeD;`, ctx);
   ctx.apply();
   assert.equal(layout['building-3d.visibility'], 'none', 'buildings stay flat until the 3D control is on');
-  assert.equal(tilt.hidden, false); assert.equal(tilt.textContent, '3D');
+  assert.equal(layout['structures-3d.visibility'], 'none');
+  assert.equal(lights.at(-1).anchor, 'viewport', '2D uses the neutral viewport light');
+  assert.equal(tilt.hidden, false); assert.equal(tilt.textContent, '3D'); assert.equal(tilt['aria-label'], '3D buildings'); assert.equal(tilt['aria-pressed'], 'false');
   ctx.on(true); ctx.apply();
   assert.equal(layout['building-3d.visibility'], 'visible');
-  assert.deepEqual(plain(calls.filter(c => c[0] === 'zoom')[0]), ['zoom', 15, 24], 'buildings from zoom 15');
+  assert.equal(layout['structures-3d.visibility'], 'visible', 'every collected building extrusion layer turns on together');
+  assert.deepEqual(plain(calls.filter(c => c[0] === 'zoom')[0]), ['zoom', 'building-3d', 15, 24], 'buildings from zoom 15');
   assert.deepEqual(plain(paint['building-3d.fill-extrusion-opacity']), ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 0.72], 'Day limestone fades in from 15 to 16');
   assert.equal(paint['building-3d.fill-extrusion-color'], '#DFDACD');
   assert.equal(paint['building-3d.fill-extrusion-vertical-gradient'], true);
+  assert.equal(lights.at(-1).color, '#FFE4BD', 'Day 3D selects the warm limestone directional light');
   assert.deepEqual(plain(calls.at(-1)), ['ease', 40], 'the control eases to a 40° pitch');
-  assert.equal(tilt.textContent, '2D'); assert.equal(tilt['aria-label'], 'Flat map');
+  assert.equal(tilt.textContent, '2D'); assert.equal(tilt['aria-label'], '3D buildings'); assert.equal(tilt['aria-pressed'], 'true');
+  ctx.night = true; ctx.apply(false);
+  assert.equal(lights.at(-1).color, '#A9C4D8', 'Night 3D selects the night directional light');
+  ctx.night = false;
   ctx.state.mode = 'pin'; ctx.apply(false);
   assert.equal(layout['building-3d.visibility'], 'none', 'pin mode is flat');
+  assert.equal(lights.at(-1).anchor, 'viewport', 'pin mode restores neutral viewport light');
   assert.deepEqual(plain(calls.at(-1)), ['jump', 0], 'pin mode drops the pitch at once');
   assert.equal(tilt.hidden, true, 'no 3D control in pin mode');
   ctx.state.mode = 'route'; ctx.reduced = true; ctx.apply();
@@ -244,18 +297,20 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   assert.equal(pitch, 0); assert.equal(tilt.hidden, true);
   ctx.reduced = false; ctx.webglLost = true; ctx.apply();
   assert.equal(layout['building-3d.visibility'], 'none', 'a lost GPU context is flat');
+  ctx.webglLost = false; ctx.buildingLayers = []; ctx.apply(false);
+  assert.equal(tilt.hidden, true, 'tilt hides when the loaded style has no building extrusion layers');
 }
 { // Day after Night gives every layer back the style's own paint and visibility.
   const props = { 'water.fill-color': '#a0c8f0', 'aeroway.fill-color': '#e0e0e0' }, vis = { 'texture.visibility': 'visible' };
-  const layers = [{ id: 'water', type: 'fill' }, { id: 'aeroway', type: 'fill' }, { id: 'texture', type: 'fill', paint: { 'fill-pattern': 'x' } }, { id: 'building-3d', type: 'fill-extrusion' }];
+  const layers = [{ id: 'water', type: 'fill' }, { id: 'aeroway', type: 'fill' }, { id: 'texture', type: 'fill', paint: { 'fill-pattern': 'x' } }, { id: 'building-3d', type: 'fill-extrusion' }, { id: 'structures', type: 'fill-extrusion', 'source-layer': 'building' }];
   const map = { getStyle: () => ({ layers }), getLayer: () => true, getPaintProperty: (id, k) => props[`${id}.${k}`], setPaintProperty: (id, k, v) => { props[`${id}.${k}`] = v; },
     getLayoutProperty: (id, k) => vis[`${id}.${k}`], setLayoutProperty: (id, k, v) => { vis[`${id}.${k}`] = v; } };
   const ctx = { map, config: { language: 'en' }, M: { water: '#0B1C24', resid: '#132019', blockLine: '#0A1411' }, labelField: () => 'name' };
-  runInNewContext(`let night = true; ${segment('const stylePaint = new Map()', '// Day ↔ Night on the running map')} globalThis.restyle = restyle; globalThis.setNight = v => { night = v; }; globalThis.building = () => buildingLayer;`, ctx);
+  runInNewContext(`let night = true; ${segment('const stylePaint = new Map()', '// Day ↔ Night on the running map')} globalThis.restyle = restyle; globalThis.setNight = v => { night = v; }; globalThis.buildings = () => buildingLayers;`, ctx);
   ctx.restyle();
   assert.equal(props['water.fill-color'], '#0B1C24'); assert.equal(props['aeroway.fill-color'], '#132019', 'Night paints the rest of the ground');
   assert.equal(vis['texture.visibility'], 'none', 'Night hides Day textures');
-  assert.equal(vis['building-3d.visibility'], 'none'); assert.equal(ctx.building(), 'building-3d', 'the extrusion layer is found for the 3D control');
+  assert.equal(vis['building-3d.visibility'], 'none'); assert.deepEqual(plain(ctx.buildings()), ['building-3d', 'structures'], 'every building extrusion layer (by id or source-layer) is collected for the 3D control');
   ctx.setNight(false); Object.assign(ctx.M, { water: '#CBDBE4' }); ctx.restyle();
   assert.equal(props['water.fill-color'], '#CBDBE4', 'Day water takes the Day palette');
   assert.equal(props['aeroway.fill-color'], '#e0e0e0', 'a layer only Night painted gets the style colour back');
@@ -429,7 +484,7 @@ function hostHarness() {
   const map = { getLayer: () => true, setLayoutProperty: (id, k, v) => { layout[k] = v; }, setLayerZoomRange() {}, setPaintProperty() {}, getPitch: () => pitch,
     easeTo: o => { pitch = o.pitch; }, jumpTo: o => { pitch = o.pitch; } };
   const tilt = { style: {}, setAttribute() {} };
-  const ctx = { map, state: { mode: 'route', tilt: true }, M: {}, buildingLayer: 'building-3d', webglLost: false, failed: false, announcedReady: true,
+  const ctx = { map, state: { mode: 'route', tilt: true }, M: {}, buildingLayers: ['building-3d'], night: false, ready: true, webglLost: false, failed: false, announcedReady: true,
     config: {}, document: { getElementById: () => tilt }, still: () => false, pinning: () => false };
   runInNewContext(`${segment('let threeD = false;', 'tilt.onclick')} globalThis.on = v => { threeD = v; }; globalThis.apply = applyThreeD;`, ctx);
   ctx.on(true); ctx.apply(false);

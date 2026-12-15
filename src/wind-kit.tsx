@@ -41,6 +41,7 @@ export function ServiceTabs({ value, onChange, items, label: groupLabel }: { val
   const styles = useStyles();
   const { row } = useCopy();
   const [focused, setFocused] = useState<Line | null>(null);
+  const reduced = useReducedMotion();
   // Large text: tabs take the width their words need and wrap, instead of squeezing three labels into thirds.
   const large = useWindowDimensions().fontScale > wrapAbove;
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tabs, { flexDirection: row }, large && { flexWrap: 'wrap' }]}>
@@ -48,7 +49,8 @@ export function ServiceTabs({ value, onChange, items, label: groupLabel }: { val
       const on = line === value;
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
         onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
-        style={[webNoOutline, styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }, focused === line && focusRing(colors.focus)]}>
+        style={({ pressed }) => [webNoOutline, styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }, focused === line && focusRing(colors.focus),
+          !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
         <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
         <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
         {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
@@ -110,8 +112,8 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
   const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
-    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row, borderColor: selected ? palette.forest : palette.field, borderWidth: edge,
-      paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
+    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row,
+      borderColor: selected ? palette.forest : palette.field, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
     {(line || icon) && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
       <Ionicons name={icon ?? lineIcon[line as Line]} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
     <View style={{ flex: 1, minWidth: 0 }}>
@@ -149,11 +151,13 @@ export function PersonRow({ title, name, initial, detail, plate, approved, appro
 }
 
 /** Five beats shared by Ride, Send and Shop: booked, matched, on the way, arrived, done. */
-export function JourneyRail({ step, label }: { step: 0 | 1 | 2 | 3 | 4; label: string }) {
+export function JourneyRail({ step, label, live = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean }) {
   const { palette } = useTheme();
   const { row } = useCopy();
   return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={{ flexDirection: row, gap: 4 }}>
-    {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= step ? palette.forest : palette.muted }} />)}
+    {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: i <= step ? palette.forest : palette.muted, overflow: 'hidden' }}>
+      {i === step && live && <Pulse color={palette.lime} size={6} />}
+    </View>)}
   </View>;
 }
 

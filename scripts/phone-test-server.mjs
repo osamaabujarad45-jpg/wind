@@ -83,6 +83,27 @@ if (!db.prepare('SELECT id FROM orders LIMIT 1').get()) {
   await book();
   await book({ scheduledFor: Math.ceil((Date.now() + 24 * 3_600_000) / 900_000) * 900_000 });
 }
+// Test-only USB proof: never log paths, tokens, bodies or identities. The ordinary
+// app asks for recovery capabilities. Scripted cold starts create a role-bound session.
+const activity = { run: randomUUID(), customer: 0, driver: 0, admin: 0, ordinary: 0 };
+const saveActivity = () => writeFileSync(join(dir, 'request-evidence.json'), JSON.stringify(activity), { mode: 0o600 });
+const latest = db.prepare('SELECT COALESCE(MAX(created_at), 0) AS login FROM sessions WHERE user_id = ?');
+const lastLogin = role => latest.get(provision.roles[role].userId).login;
+saveActivity();
+server.prependListener('request', (req, res) => {
+  const path = req.url?.split('?')[0];
+  if (path === '/api/ready') res.setHeader('X-Wind-QA-Run', activity.run);
+  if (!/okhttp|Android/i.test(req.headers['user-agent'] ?? '')) return;
+  const anonymous = path === '/api/phone/capabilities';
+  if (!anonymous && path !== '/api/auth/login') return;
+  const before = Object.keys(labels).map(role => [role, lastLogin(role)]);
+  res.once('finish', () => {
+    if (res.statusCode !== 200) return;
+    if (anonymous) activity.ordinary++;
+    else for (const [role, at] of before) if (lastLogin(role) > at) activity[role]++;
+    saveActivity();
+  });
+});
 provision.startedAt = new Date().toISOString();
 writeFileSync(provisionPath, JSON.stringify(provision, null, 2), { mode: 0o600 });
 console.log(`Phone sandbox ready on ${apiUrl}; customer, driver and admin provisioned. Credentials remain in ignored .expo/phone-qa/.`);

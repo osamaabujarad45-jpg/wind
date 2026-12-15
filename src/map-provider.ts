@@ -9,8 +9,12 @@ import { failedRenderers, mapGeneration } from './map-failures.ts';
 export type MapRenderer = 'maplibre' | 'apple' | 'google';
 export type RouteProvider = 'osrm' | 'google';
 
-/** Renderer families compiled into this binary, in preference order, keyed by the Platform.OS value. */
-export const platformRenderers: Record<string, MapRenderer[]> = {
+/**
+ * Baseline renderer families compiled into every platform binary, in preference order.
+ * Google is deliberately absent here. Its availability comes only from build-baked
+ * `BakedRenderers` capability flags, never from runtime configuration.
+ */
+export const platformRenderers: Readonly<Record<string, readonly MapRenderer[]>> = {
   web: ['maplibre'],
   android: ['maplibre'],
   ios: ['apple'],
@@ -22,7 +26,7 @@ export type MapProviderConfiguration = {
   fallbackMapProviders: MapProviderChoice[];
   missingProviderDefault: MapProviderChoice;
 };
-type BakedRenderers = { android?: boolean; ios?: boolean; web?: boolean };
+export type BakedRenderers = { android?: boolean; ios?: boolean; web?: boolean };
 const baselineRenderer = (platform: string): MapRenderer => platformRenderers[platform]?.[0] ?? 'maplibre';
 const providerChoice = (value: unknown): MapProviderChoice => value === 'baseline' || value === 'google' ? value : 'unknown';
 

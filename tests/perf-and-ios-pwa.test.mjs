@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { ApiError, parseRetryAfterMs, request } from '../src/api-client.ts';
+import * as marketPack from '../src/market-pack.ts';
+import * as paymentRails from '../src/payment-rails.ts';
 import { initializeSqlite } from '../server/db/sqlite-schema.ts';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -159,6 +161,7 @@ test('sqlite-schema.ts adds composite customer/driver order indexes with user_ve
     const byName = new Map(indexes.map(row => [row.name, row.sql]));
     assert.equal(byName.get('idx_orders_customer_status_id'), 'CREATE INDEX idx_orders_customer_status_id ON orders(customer_id, status, id DESC)');
     assert.equal(byName.get('idx_orders_driver_status_id'), 'CREATE INDEX idx_orders_driver_status_id ON orders(driver_id, status, id DESC)');
+    assert.equal(byName.get('idx_orders_status_completed'), 'CREATE INDEX idx_orders_status_completed ON orders(status, completed_at, commission)');
 
     const now = Date.now();
     db.prepare("INSERT INTO users(id, phone, name, password, role, status, created_at) VALUES (1, '0599000001', 'Customer', 'pw', 'customer', 'active', ?)").run(now);
@@ -179,6 +182,10 @@ test('sqlite-schema.ts adds composite customer/driver order indexes with user_ve
       .all(2, 'assigned').map(r => r.detail).join(' | ');
     assert.match(driverPlan, /USING INDEX idx_orders_driver_status_id/, `driver feed plan: ${driverPlan}`);
     assert.doesNotMatch(driverPlan, /TEMP B-TREE FOR ORDER BY/, `driver feed avoids sort temp b-tree: ${driverPlan}`);
+
+    const dailyStatsPlan = db.prepare("EXPLAIN QUERY PLAN SELECT completed_at, commission FROM orders WHERE status IN ('completed','returned') AND completed_at >= ? AND completed_at < ?")
+      .all(now - 86_400_000, now + 86_400_000).map(r => r.detail).join(' | ');
+    assert.match(dailyStatsPlan, /USING COVERING INDEX idx_orders_status_completed/, `daily stats plan: ${dailyStatsPlan}`);
   } finally {
     db.close();
   }
@@ -220,6 +227,7 @@ test('useApi skips redundant setData on byte-identical polls and applies Retry-A
       export const useState=v=>[typeof v==='function'?v():v,n=>{s.sets.push(n);}];
       export const useEffect=fn=>fn(); export const useCallback=fn=>fn;`,
     'react-native': `const s=globalThis.__perfApiTest;export const Platform={OS:'web'};
+      export const Linking={getInitialURL:async()=>null,addEventListener:()=>({remove:()=>{}})};
       export const AppState={currentState:'active',addEventListener:(_e,fn)=>{s.listener=fn;return {remove:()=>{s.listener=null;}};}};`,
     'expo-constants': `export default {expoConfig:{}};`,
     'expo-router': `export const useFocusEffect=fn=>{globalThis.__perfApiTest.focus=fn;};`,
@@ -227,7 +235,8 @@ test('useApi skips redundant setData on byte-identical polls and applies Retry-A
       export class ApiError extends Error{constructor(m,status,f,r,retryAfterMs){super(m);this.status=status;this.retryAfterMs=retryAfterMs;}}
       export const errorCode=e=>e instanceof ApiError?e.message:'server_error';
       export const request=async ()=>{s.calls++;return s.response();};
-      export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const invalidateApiSessionActions=()=>{};`,
+      export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+    './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
     './offline-recovery': `export const cacheOrderSummaries=()=>Promise.resolve();`,
     './storage': `export const storage={get:async()=>null,set:async()=>{}};`,
     './wire-contracts': `export const readOrder=v=>v;`,
@@ -343,7 +352,10 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     'expo-constants': { __esModule: true, default: { expoConfig: {} } },
     './api': {
       API_URL: 'http://localhost', ApiError, errorCode: () => 'server_error',
-      api: async path => path === '/runtime/configuration' ? runtimePayload() : mePayload(),
+      api: async path => path === '/runtime/configuration' ? runtimePayload()
+        : path === '/markets' ? { activeMarket: { id: 'ps' } }
+        : path === '/payments/methods' ? { marketId: 'ps', methods: [{ id: 'cash', status: 'active', available: true }] }
+        : mePayload(),
       configureApi(next) { if (credential !== next) revision++; credential = next; },
       invalidateApiSessionActions() { revision++; },
       storage: { exclusive: fn => fn(), get: async key => key === 'token' ? 'tok-1' : null, set: noop },
@@ -368,6 +380,8 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     './native-push': { registerNativePush: noop, unregisterNativePush: noop },
     './background-location': { stopBackgroundLocation: noop },
     './driver-presence-runtime': { stopPresence: noop, suspendPresence() {}, validatePresenceContextOnLaunch: noop },
+    './market-pack': marketPack,
+    './payment-rails': paymentRails,
   };
   const sandbox = {
     exports: {},
@@ -485,4 +499,13 @@ test('shop catalogue pre-groups sections with useMemo, memoizes item rows, and w
   assert.match(mapPage, /export function webMapPath\(/);
   assert.match(mapPage, /return new URL\(apiUrl, pageOrigin\)\.origin === pageOrigin \? '\/map\/v1\/map\.html' : '\/map\.html'/);
   assert.match(mapPage, /\$\{webMapPath\(\)\}#\$\{encodeURIComponent/);
+});
+
+test('src/parts.tsx caches Intl.DateTimeFormat formatters, memoizes useFormat, and schedules OrderRow release boundary', () => {
+  const parts = read('../src/parts.tsx');
+  assert.match(parts, /const dateTimeFormatters = \{/);
+  assert.match(parts, /return useMemo\(\(\) => \{/);
+  assert.doesNotMatch(parts, /new Date\(ms\)\.toLocale(?:Date|Time)?String\(/);
+  assert.match(parts, /order\.scheduledFor - 30 \* 60_000 - Date\.now\(\)/);
+  assert.match(parts, /setTimeout\(\(\) => setReleaseTick\(n => n \+ 1\)/);
 });

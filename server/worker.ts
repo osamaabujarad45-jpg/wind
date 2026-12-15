@@ -9,7 +9,7 @@ import { nativeSuppression, PUSH_KINDS, URGENT_KINDS } from './domain/native-pus
 import { suppressAdminPush } from './domain/owner-control.ts';
 import { pushSubject } from './push.ts';
 import { Dispatch } from './domain/dispatch.ts';
-import { Eligibility } from './domain/eligibility.ts';
+import { driverDocumentRefusal, Eligibility } from './domain/eligibility.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { createPayments, type Payments } from './domain/payments.ts';
 
@@ -94,12 +94,15 @@ export class DurableWorker {
       if (!order || event.assignmentEpoch!==order.assignment_epoch) return;
       if (kind==='job' || kind==='offer') {
         if (order.status!=='searching' || (order.scheduled_for && (order.scheduled_for<=Date.now() || order.scheduled_for>Date.now()+30*60_000))) return;
-        if (kind==='job' && user.role!=='driver') return;
+        if (kind==='job' && (user.role!=='driver' || await driverDocumentRefusal(this.db,userId))) return;
       } else if (user.role!=='admin' && userId!==order.customer_id && userId!==order.driver_id
         // a shop order's merchant owner is a party to it (DLV-13 removal, MER-03 updates); shop orders imply the shop tables
         && !(order.service==='shop' && user.role==='customer' // merchant authority is a customer account owning the shop (Sol R3-L5)
           && await this.db.one('SELECT 1 FROM shop_orders s JOIN merchants m ON m.id=s.merchant_id WHERE s.order_id=? AND m.owner_user_id=?',order.id,userId))) return;
       if (kind==='offer_accepted' && (order.status!=='assigned' || userId!==order.driver_id)) return;
+      // "No captain yet" and "your captain dropped out" are true only while the order still waits on the board:
+      // an accept or cancel inside the hour-long TTL makes them stale.
+      if ((kind==='unaccepted' || kind==='released') && order.status!=='searching') return;
       if (['assigned','at_pickup','in_transit','completed','returned','on_hold','returning','cancelled'].includes(kind) && order.status!==kind) return;
     }
     return { user, remaining };

@@ -7,9 +7,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '../api';
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
-import { pickupErrorKey } from '../customer-location';
-import { HERE_PICKUP_MS, pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
-import { city, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
+import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../customer-location';
+import { pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
+import { city, clampParcelPieceCount, CLOSED_MINUTES, IN_CITY_DELIVERY_FARE, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, normalizePhone, offerRange, optionsFor, orderCode, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type RecentRecipient, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
 import { roadPath } from '../map-math';
 import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
@@ -20,12 +20,15 @@ import { parcelCashTerms, ParcelPinNeededCard, ParcelPinOverlay, ParcelPriceSect
 import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
-import { TripSearch, type TripField, type TripPlace } from '../trip-search';
+import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
+import { parseIncomingShareText, type SharedLocationError } from '../shared-location';
 import { pinCaption } from '../place-search';
 import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../place-detail';
 import { roadCityIds, sortRoadsByUrgency } from '../roads-utils';
 import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
+import { PaymentMethodSelector } from '../payment-method-selector';
+import { effectivePaymentRail, paymentRailLabel, type PaymentRailId } from '../payment-rails';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
 import { PinDragCoach } from '../guide-coach';
@@ -40,7 +43,7 @@ import { themedStyles, useTheme } from '../theme-context';
 // from text scale and safe area, never measured dynamically during drag, so the pin never shifts under the finger.
 const PIN_FLOAT = 76, PIN_FLOAT_GROWTH = 18, PIN_ADDRESS = 54;
 
-type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'contact' | 'scope' | 'schedule';
+type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'rider' | 'contact' | 'scope' | 'schedule';
 
 export default function Book() {
   const { me } = useSession();
@@ -52,9 +55,9 @@ function BookForm() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   const focused = useIsFocused();
-  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string }>();
+  const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string; sharedLat?: string; sharedLng?: string; sharedLink?: string; sharedError?: string; sharedSeq?: string }>();
   const homeDestination = params.saved ? `saved:${params.saved}` : params.again && params.keep === 'dropoff' ? `${params.again}:dropoff` : null;
-  const { me, refresh } = useSession();
+  const { me, refresh, paymentMethods } = useSession();
   const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
   const { fontScale } = useWindowDimensions();
@@ -77,6 +80,9 @@ function BookForm() {
   const [step, setStep] = useState<'search' | 'pin' | 'trip'>(isServiceCity(params.from) && isServiceCity(params.to) ? 'trip' : 'search');
   const [field, setField] = useState<TripField>('dropoff');
   const [pinFor, setPinFor] = useState<TripField>('dropoff');
+  const [localityPreview, setLocalityPreview] = useState(false);
+  const [pinMoved, setPinMoved] = useState(false);
+  const localityPin = step === 'pin' && localityPreview;
   const [pinCenter, setPinCenter] = useState<Point | null>(null); // where the camera is sent; a drag moves pinPoint only
   const [pinPoint, setPinPoint] = useState<Point | null>(null);
   const pinPointRef = useRef<Point | null>(null);
@@ -100,11 +106,18 @@ function BookForm() {
   const [pinNote, setPinNote] = useState(''); // a saved landmark keeps its words while its spot is confirmed
   const [mapReady, setMapReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
-  const [here, setHere] = useState<(Point & { accuracy?: number | null }) | null>(null);
+  const [hint, setHere] = useState<{ point: Point & { accuracy: number }; capturedAt: number } | null>(null);
+  const here = hint?.point ?? null;
+  useEffect(() => {
+    if (!hint) return;
+    return watchPickupHint(hint.capturedAt, () => setHere(current => current === hint ? null : current),
+      check => AppState.addEventListener('change', check));
+  }, [hint]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetPeek, setSheetPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const [pinTopHeight, setPinTopHeight] = useState(0);
+  const [pinActionHeight, setPinActionHeight] = useState(0);
   // MAP-3 (design system 2026-12): the pin panel has one height. It is never measured, so nothing it shows (an address
   // arriving, a skeleton, an error) changes the map's padding and moves the pin under the customer's finger.
   const safe = useSafeAreaInsets();
@@ -118,7 +131,13 @@ function BookForm() {
   const [goodsOk, setGoodsOk] = useState(false); // SHIP-16: the sender confirms each booking holds nothing prohibited
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
+  // G-U-04: a ride for someone else sends the rider's phone as the pickup contact, with the booker's word that they agreed.
+  const [forOther, setForOther] = useState(false);
+  const [riderPhone, setRiderPhone] = useState('');
+  const [riderOk, setRiderOk] = useState(false);
+  const forOtherRide = service === 'ride' && forOther;
   const [option, setOption] = useState(optionsFor(service)[0]);
+  const [pieceCount, setPieceCount] = useState(1);
   const [shared, setShared] = useState(false); // RIDE-13: seats in a car that may pick up other riders going the same way
   const pooling = !!me?.capabilities?.pooling;
   const sharedCorridor = sharedRideAllowed(pickupCity, dropoffCity);
@@ -138,8 +157,25 @@ function BookForm() {
   const [locationError, setLocationError] = useState('');
   useEffect(() => { if (locationError && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(locationError)); }, [locationError]);
   const locationRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => locationRequest.current?.abort(), []);
+  const shareRequest = useRef<AbortController | null>(null);
+  const shareNoticeText = useRef<string | null>(null);
+  const cancelIncomingShare = useCallback(() => {
+    shareRequest.current?.abort();
+    shareRequest.current = null;
+    const notice = shareNoticeText.current;
+    if (notice !== null) {
+      shareNoticeText.current = null;
+      setError(cur => (cur === notice ? '' : cur));
+    }
+  }, []);
+  useEffect(() => () => { locationRequest.current?.abort(); shareRequest.current?.abort(); }, []);
   const [pending, setPending] = useState<PendingBooking | null>(null);
+  // Horizon 2 Pillar 4: the checkout rail. A saved command keeps the rail it was sent with; a new one uses the selection,
+  // fail-closed to the market's active rails. Cash (every Palestine order) keeps the cash-only button and terms verbatim.
+  const [railChoice, setRailChoice] = useState<PaymentRailId | null>(null);
+  const selectedRail: PaymentRailId = pending ? pending.payload.paymentMethod ?? 'cash' : effectivePaymentRail(paymentMethods, railChoice) ?? 'cash';
+  const payCash = selectedRail === 'cash';
+  const railName = paymentRailLabel(paymentMethods, selectedRail, language);
   const [outcome, setOutcome] = useState<PendingOutcome | null>(null); // the last read-only answer; null = not checked
   const [resolving, setResolving] = useState(false);
   const reading = useRef(false);
@@ -202,7 +238,7 @@ function BookForm() {
     finally { if (alive.current) setRefreshingAvailability(false); }
   }
   // Per-field problems, shown under each field; cleared as soon as that field is edited.
-  const [invalid, setInvalid] = useState<Partial<Record<'pickupNote' | 'dropoffNote' | 'detail' | 'contact' | 'recipientPhone' | 'goods', string>>>({});
+  const [invalid, setInvalid] = useState<Partial<Record<'pickupNote' | 'dropoffNote' | 'detail' | 'contact' | 'recipientPhone' | 'goods' | 'riderPhone' | 'rider', string>>>({});
   const scrollRef = useRef<ScrollView>(null);
   const offsets = useRef<Partial<Record<FormSection, number>>>({});
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -232,6 +268,21 @@ function BookForm() {
     setInvalid(next);
     if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); } // the header banner goes with the last marked field (A53, 8 Nov)
   };
+  const editConsentPhone = (key: 'contact' | 'riderPhone', current: string, set: (v: string) => void) => (next: string) => {
+    const prevNorm = normalizePhone(current), nextNorm = normalizePhone(next);
+    if (riderOk && (prevNorm !== nextNorm || (!prevNorm && next.trim() !== current.trim()))) setRiderOk(false);
+    edit(key, set)(next);
+  };
+  // G-U-04: turning "For someone else" off forgets the rider's phone and consent, and their marks.
+  const toggleForOther = (on: boolean) => {
+    setForOther(on);
+    if (on) return;
+    setRiderPhone(''); setRiderOk(false);
+    if (!invalid.riderPhone && !invalid.rider) return;
+    const next = { ...invalid, riderPhone: undefined, rider: undefined };
+    setInvalid(next);
+    if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); }
+  };
   // Saved and recent places: landmarks are the address here, so reuse them instead of retyping.
   const isCustomer = me?.user.role === 'customer';
   const [places, setPlaces] = useState<Places>({ saved: [], recent: [] });
@@ -244,9 +295,53 @@ function BookForm() {
     void request.then(result => { if (mounted) setPlaces(result); }).catch(() => undefined);
     return () => { mounted = false; placesRequest.current = null; };
   }, [isCustomer]);
+  // SHIP-02: the sender's own parcel recipients of the last 30 days, under the recipient fields; removal hides one for good.
+  const parcelForm = service === 'parcel';
+  const recipientUserId = me?.user.id;
+  const recipientUserIdRef = useRef(recipientUserId);
+  const [pastRecipientsState, setPastRecipientsState] = useState<{ userId: number | undefined; items: RecentRecipient[] }>({ userId: recipientUserId, items: [] });
+  const pastRecipients = pastRecipientsState.userId === recipientUserId ? pastRecipientsState.items : [];
+  const recipientsSeqRef = useRef(0);
+  const removedRecipientsRef = useRef<Set<string>>(new Set());
+  const loadRecipients = useCallback(() => api<{ recipients: RecentRecipient[] }>('/me/recipients').then(r => r.recipients), []);
+  useEffect(() => {
+    recipientUserIdRef.current = recipientUserId;
+    removedRecipientsRef.current.clear();
+    recipientsSeqRef.current++;
+  }, [recipientUserId]);
+  useEffect(() => {
+    if (!isCustomer || !parcelForm) return;
+    let mounted = true;
+    const ownerId = recipientUserId;
+    const seq = ++recipientsSeqRef.current;
+    void loadRecipients().then(list => {
+      if (mounted && seq === recipientsSeqRef.current && ownerId === recipientUserIdRef.current)
+        setPastRecipientsState({ userId: ownerId, items: list.filter(item => !removedRecipientsRef.current.has(item.phone)) });
+    }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [isCustomer, parcelForm, recipientUserId, loadRecipients]);
+  const pickRecipient = (item: RecentRecipient) => { haptic.tap(); setRecipientName(item.name); edit('recipientPhone', setRecipientPhone)(item.phone); };
+  const removeRecipient = (phone: string) => {
+    const ownerId = recipientUserId;
+    removedRecipientsRef.current.add(phone);
+    recipientsSeqRef.current++;
+    setPastRecipientsState(prev => ({
+      userId: ownerId,
+      items: (prev.userId === ownerId ? prev.items : []).filter(item => item.phone !== phone),
+    }));
+    api<{ ok: true }>('/me/recipients/remove', { phone }).catch(e => {
+      if (ownerId !== recipientUserIdRef.current) return;
+      removedRecipientsRef.current.delete(phone);
+      const seq = ++recipientsSeqRef.current;
+      setError(err(e));
+      void loadRecipients().then(list => {
+        if (seq === recipientsSeqRef.current && ownerId === recipientUserIdRef.current)
+          setPastRecipientsState({ userId: ownerId, items: list.filter(item => !removedRecipientsRef.current.has(item.phone)) });
+      }).catch(() => undefined);
+    });
+  };
   useEffect(() => { if (isCustomer) api<Referral>('/me/referral').then(r => setCredits(r.credits)).catch(() => undefined); }, [isCustomer]);
-  const [roads, setRoads] = useState<Road[]>([]);
-  useEffect(() => { api<Road[]>('/roads').then(setRoads).catch(() => undefined); }, []);
+  const roads = useApi<Road[]>('/roads', 60_000).data ?? [];
   const alerts = sortRoadsByUrgency(roadAlerts(roads, pickupCity, dropoffCity));
   const hasClosedAlert = alerts.some(r => r.status === 'closed');
   const alertCities = roadCityIds(alerts);
@@ -261,15 +356,20 @@ function BookForm() {
 
   // Cached per ~11 m cell and language (src/reverse-place.ts); a request the customer dragged away from is aborted.
   const describe = (point: Point, signal?: AbortSignal) => reversePlace(point, language, signal);
+  const describeSeq = useRef(0);
   // Where the customer is becomes the pickup until they choose another, like every ride app. A note they typed stays.
   const adoptFix = (fix: { city: CityId; point: Point; accuracy: number }) => {
+    const seq = ++describeSeq.current;
     setPickupCity(fix.city); setPickupChosen(true); setPickupPoint(fix.point); setGpsPoint(fix.point);
     setPickupNote(note => pickupNow.current.chosen && fix.city !== pickupNow.current.city ? '' : note);
     // The driver always gets words with the pin: the street or place if we know it, else the town.
     const town = city(fix.city)[language];
-    void describe(fix.point).then(label => setPickupNote(note => note || label.name || town)).catch(() => setPickupNote(note => note || town));
+    void describe(fix.point)
+      .then(label => { if (describeSeq.current === seq) setPickupNote(note => note || label.name || town); })
+      .catch(() => { if (describeSeq.current === seq) setPickupNote(note => note || town); });
   };
   async function locate() {
+    cancelIncomingShare();
     locationRequest.current?.abort();
     const request = new AbortController();
     locationRequest.current = request;
@@ -280,9 +380,10 @@ function BookForm() {
       // prompt must not leave the booking form locked indefinitely.
       const result = await pickupLocation(request.signal);
       if (request.signal.aborted) return;
-      setHere({ ...result.point, accuracy: result.accuracy }); void rememberHere(result.point);
+      setHere({ point: { ...result.point, accuracy: result.accuracy }, capturedAt: result.capturedAt }); rememberHere(accountId, result);
       if (step === 'pin') { setPinCenter(result.point); setPinPoint(result.point); setPinLabel(null); setPinMoving(false); } // a place the customer still has to confirm; on a destination pin it says nothing about the pickup
-      if (step !== 'pin' || pinFor === 'pickup') { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
+      if (step === 'pin') setPinMoved(true);
+      if (step !== 'pin' || (!localityPin && pinFor === 'pickup')) { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
       if (step === 'search') { setField('dropoff'); if (dropoffChosen) setStep('trip'); }
     } catch (e) {
       if (!request.signal.aborted) setLocationError(c[pickupErrorKey(e)]);
@@ -298,27 +399,27 @@ function BookForm() {
   useEffect(() => { firstFix.current = quietFix; });
   useEffect(() => {
     const request = new AbortController();
-    void rememberedHere().then(known => {
-      if (!known || request.signal.aborted) return;
-      const point = { latitude: known.latitude, longitude: known.longitude };
-      setHere(current => current ?? point);
-      // A position from a minute ago beats asking where they are; the fresh fix below replaces it.
-      const served = servedCity(point);
-      if (served && !pickupTouched.current && Date.now() - known.at <= HERE_PICKUP_MS) firstFix.current({ city: served, point, accuracy: 0 });
-    });
+    // A cached hint may center the preview but cannot by itself select a pickup, request a quote
+    // or change a route. Only a live fix below may auto-fill an untouched pickup.
+    const known = rememberedHere(accountId);
+    if (known && !pickupTouched.current) {
+      setHere({ point: { ...known.point, accuracy: known.accuracy }, capturedAt: known.capturedAt });
+    }
     pickupLocation(request.signal, false).then(fix => {
       if (request.signal.aborted) return;
-      setHere({ ...fix.point, accuracy: fix.accuracy }); void rememberHere(fix.point);
+      setHere({ point: { ...fix.point, accuracy: fix.accuracy }, capturedAt: fix.capturedAt }); rememberHere(accountId, fix);
       if (!pickupTouched.current) firstFix.current(fix);
     }).catch(() => undefined);
     return () => request.abort();
-  }, []);
+  }, [accountId]);
 
   const applyPlace = (which: TripField, place: TripPlace) => {
+    cancelIncomingShare();
     if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
     locationRequest.current?.abort(); setLocating(false);
-    if (which === 'pickup') pickupTouched.current = true;
+    if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
+      setLocalityPreview(false); setPinMoved(false);
       setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
       return;
     }
@@ -333,19 +434,81 @@ function BookForm() {
   const applyHomeDestination = useEffectEvent((place: TripPlace) => applyPlace('dropoff', place));
   const applyHomePickup = useEffectEvent((place: TripPlace) => applyPlace('pickup', place)); // P-Place "Set as pickup"
   // A shared location (GEO-03) starts the pin at its point; the customer still confirms it on the map.
-  const openPin = (which: TripField, shared?: Point) => {
+  const openPin = (which: TripField, shared?: Point, locality?: EnrichedMapHit) => {
+    cancelIncomingShare();
     locationRequest.current?.abort(); setLocating(false);
-    if (which === 'pickup') pickupTouched.current = true;
+    // An explicit locality search wins over startup GPS in either field. Existing stops stay as they were.
+    if (which === 'pickup' || locality) { pickupTouched.current = true; describeSeq.current++; }
     const chosen = which === 'pickup' ? (pickupChosen ? pickupPoint : null) : (dropoffChosen ? dropoffPoint : null);
-    const start = shared ?? chosen ?? here ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
+    const current = here && hint && pickupHintMs(hint.capturedAt) > 0 ? here : null;
+    const start = shared ?? chosen ?? current ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
     const at = { latitude: start.latitude, longitude: start.longitude };
-    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setLocationError(''); setStep('pin');
+    setLocalityPreview(!!locality); setPinMoved(false);
+    setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(locality ?? null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
+  const openSharedPin = useEffectEvent((point: Point) => openPin('dropoff', point));
+  const showSharedError = useEffectEvent((code: SharedLocationError) => {
+    setStep('search');
+    const message = c[sharedMessage[code]];
+    shareNoticeText.current = message;
+    setError(message);
+  });
+  const handledShare = useRef<string | null>(null);
+  useEffect(() => {
+    const shareKey = params.sharedSeq
+      ?? (params.sharedLat || params.sharedLng ? `pt:${params.sharedLat},${params.sharedLng}`
+        : params.sharedLink ? `link:${params.sharedLink}`
+        : params.sharedError ? `err:${params.sharedError}` : null);
+    if (!shareKey || !ready || pending || handledShare.current === shareKey) return;
+    let live = true;
+    const asking = new AbortController();
+    shareRequest.current?.abort();
+    shareRequest.current = asking;
+    void Promise.resolve().then(async () => {
+      if (!live || asking.signal.aborted || handledShare.current === shareKey) return;
+      handledShare.current = shareKey;
+      if (params.sharedLat !== undefined || params.sharedLng !== undefined) {
+        const latitude = Number(params.sharedLat), longitude = Number(params.sharedLng);
+        const point = Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : null;
+        if (point && servedCity(point)) openSharedPin(point);
+        else showSharedError(point ? 'outside_area' : 'bad_link');
+        return;
+      }
+      if (params.sharedLink) {
+        const checked = parseIncomingShareText(params.sharedLink);
+        if ('point' in checked) { openSharedPin(checked.point); return; }
+        if (!('shortLink' in checked)) { showSharedError(checked.error); return; }
+        try {
+          const r = await api<Point>(`/places/resolve-link?url=${encodeURIComponent(checked.shortLink)}`, undefined, 'GET', asking.signal);
+          if (!live || asking.signal.aborted || shareRequest.current !== asking) return;
+          shareRequest.current = null;
+          const point = { latitude: r.latitude, longitude: r.longitude };
+          if (servedCity(point)) openSharedPin(point);
+          else showSharedError('outside_area');
+        } catch {
+          if (live && !asking.signal.aborted && shareRequest.current === asking) {
+            shareRequest.current = null;
+            showSharedError('bad_link');
+          }
+        }
+        return;
+      }
+      if (params.sharedError) {
+        const key: SharedLocationError = params.sharedError in sharedMessage ? params.sharedError as SharedLocationError : 'bad_link';
+        showSharedError(key);
+      }
+    });
+    return () => {
+      live = false;
+      if (shareRequest.current === asking) shareRequest.current = null;
+      try { asking.abort(); } catch { /* ignore */ }
+    };
+  }, [params.sharedSeq, params.sharedLat, params.sharedLng, params.sharedLink, params.sharedError, ready, pending]);
   const pinLine = pinCaption(pinLabel, pinNote, language);
   const pinPhone = pinLabel ? placePhone(pinLabel) : '', pinWebsite = pinLabel ? placeWebsite(pinLabel) : '';
   useEffect(() => {
-    if (step !== 'pin' || !pinPoint || pinMoving) return;
+    if (step !== 'pin' || !pinPoint || pinMoving || (localityPin && !pinMoved)) return; // untouched locality preview keeps its indexed label without reverse-looking it up
     // moveend already waits for the pan's inertia to settle: a short pause is enough. Dragging again or leaving aborts the request.
     const request = new AbortController();
     const timer = setTimeout(() => {
@@ -353,7 +516,7 @@ function BookForm() {
     }, 100);
     return () => { request.abort(); clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- describe only closes over the language, which re-renders this anyway
-  }, [step, pinPoint, pinMoving, language]);
+  }, [step, pinPoint, pinMoving, language, localityPin, pinMoved]);
   function confirmPinSpot() {
     if (locating || !mapReady || !pinPoint || !pinServed || pinMoving) return;
     haptic.success();
@@ -420,13 +583,14 @@ function BookForm() {
         setPending(existing); setService(p.service); setPickupCity(p.pickupCity); setDropoffCity(p.dropoffCity);
         setPickupChosen(true); setDropoffChosen(true); setStep('trip'); pickupTouched.current = true;
         setPickupPoint(p.pickupPoint); setDropoffPoint(p.dropoffPoint ?? null); setPickupNote(p.pickupNote); setDropoffNote(p.dropoffNote);
-        setContact(p.contact); setDetail(p.detail); setOption(p.option); setLoadingHelp(p.loadingHelp); setShared(p.shared); setPriority(p.priority ?? 'standard');
+        setContact(p.contact); setDetail(p.detail); setOption(p.option); setPieceCount(p.service === 'parcel' ? clampParcelPieceCount(p.pieceCount ?? 1) : 1); setLoadingHelp(p.loadingHelp); setShared(p.shared); setPriority(p.priority ?? 'standard');
         if (p.declaredScope) {
           setFreight(freightDraftFromScope(p.declaredScope));
           setLoadingHours((p.declaredScope.loadingBefore - p.declaredScope.loadingAfter) / 3_600_000);
         }
         setRecipientName(p.recipientName ?? ''); setRecipientPhone(p.recipientPhone ?? '');
-        setCashPayer(p.cashPayer ?? 'sender');
+        setForOther(!!p.pickupContact); setRiderPhone(p.pickupContact ?? ''); setRiderOk(p.riderConsent === true);
+        setCashPayer(p.cashPayer ?? 'sender'); setRailChoice(p.paymentMethod ?? null);
         setWhen(p.scheduledFor ? 'later' : 'now'); setSlot(p.scheduledFor ?? null); // a retried booking keeps its time
         void checkPending(existing);
       } else if (selectedPlace) {
@@ -467,6 +631,7 @@ function BookForm() {
         if (!mounted) return;
         const unsupportedPickup = old && params.keep !== 'dropoff' && !isServiceStop(old.pickupCity, old.pickupPoint);
         const unsupportedDropoff = old && params.keep !== 'pickup' && !isServiceStop(old.dropoffCity, old.dropoffPoint);
+        if (old) setPieceCount(1); // Order again starts a fresh booking; a retry restores the stored payload above.
         if (unsupportedPickup || unsupportedDropoff) {
           setError(homeDestination ? c.placeUnavailable : c.err_invalid_city);
         } else if (old && params.keep === 'dropoff') {
@@ -598,9 +763,11 @@ function BookForm() {
     haptic.tap();
     setService(next);
     setOption(optionsFor(next)[0]);
+    setPieceCount(1);
     setPriority('standard');
     setLoadingHelp(false);
     setShared(false);
+    setForOther(false); setRiderPhone(''); setRiderOk(false); // G-U-04: another service never carries the rider
     setError('');
     setSwapNotice('');
     setInvalid({});
@@ -624,6 +791,8 @@ function BookForm() {
       contact: isValidPhone(contact) ? undefined : err('invalid_phone'),
       recipientPhone: !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? err('invalid_phone') : undefined,
       goods: service === 'ride' || pending || goodsOk ? undefined : c.prohibitedNeeded, // a pending replay was confirmed when it was first sent
+      riderPhone: !pending && forOtherRide && !isValidPhone(riderPhone) ? err('invalid_phone') : undefined,
+      rider: !pending && forOtherRide && !riderOk ? c.fieldRequired : undefined,
     };
     if (Object.values(problems).some(Boolean)) {
       haptic.error();
@@ -649,8 +818,11 @@ function BookForm() {
           contact, detail, option, loadingHelp, shared: sharedSeats, quotedPrice: price,
           ...(declaredScope && { declaredScope }), ...(service === 'ride' && askCaptainOffline && { confirmCaptainOffline: true as const }),
           ...(service === 'parcel' && priority === 'same_day' && sameDayAllowed && { priority }),
-          ...(service === 'parcel' && { cashPayer }),
+          ...(service === 'parcel' && payCash && { cashPayer }), // who pays cash; a non-cash rail is paid by the booker
+          ...(!payCash && { paymentMethod: selectedRail }),
+          ...(service === 'parcel' && { pieceCount }),
           ...(service !== 'ride' && recipientPhone.trim() && { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }), ...(scheduledFor !== null && { scheduledFor }),
+          ...(forOtherRide && { pickupContact: riderPhone.trim(), riderConsent: true as const }),
           ...(applied && { promoCode: applied.code, expectedDiscount: applied.discount }), ...(smart && { pricing: 'smart' as const }), ...(smart?.quoteId && { quoteId: smart.quoteId }) });
       setOutcome(null); // a new attempt invalidates the answer that arrived before it
       await storage.set(savedKey, JSON.stringify(command), true);
@@ -678,7 +850,16 @@ function BookForm() {
         if (saved && latest.current) void checkPending(latest.current); // an unknown answer arms the deadline re-check
       } else {
         const confirmOffline = !retrying && errorCode(e) === 'captain_confirm_offline';
-        setError(confirmOffline ? '' : err(e));
+        const consentNeeded = errorCode(e) === 'rider_consent_needed';
+        if (consentNeeded) {
+          setForOther(true);
+          setInvalid(i => ({ ...i, rider: c.fieldRequired }));
+          setError(c.fixMarked);
+          fixMarked.current = true;
+          if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.fixMarked));
+        } else {
+          setError(confirmOffline ? '' : err(e));
+        }
         if (confirmOffline) setOfflineAskedFor(consentKey);
         if (e.status && e.status < 500 && ![401, 408, 426, 429].includes(e.status) && errorCode(e) !== 'idempotency_conflict'
           && (!retrying || errorCode(e) === 'priority_cutoff') && errorCode(e) !== 'booking_command_expired') {
@@ -722,8 +903,11 @@ function BookForm() {
 
   const located = !!pickupPoint && pickupPoint === gpsPoint;
   // Why Request waits, or what to do first (design §5, §10). Price shows only once it is quoted for this form: never dots or a guess.
-  const quoteFailure = quoted?.error instanceof ApiError && quoted.error.status !== undefined && quoted.error.status >= 400 && quoted.error.status < 500 && ![401, 408, 429].includes(quoted.error.status)
-    ? err(quoted.error) : c.quote_failed;
+  // A transient HTTP status is not a route decision, even if its body has a route
+  // error code. Keep the recovery action consistent with the message we show.
+  const quoteRefusal = quoted?.error instanceof ApiError && quoted.error.status !== undefined && quoted.error.status >= 400 && quoted.error.status < 500 && ![401, 408, 429].includes(quoted.error.status)
+    ? quoted.error : undefined;
+  const quoteFailure = quoteRefusal ? err(quoteRefusal) : c.quote_failed;
   const requestReason = !ready ? c.form_loading : locating ? c.locating : !available && !pending ? c.serviceUnavailable
     : !routeChosen ? c.quote_pick_route : freightPinsMissing ? c.err_freight_pins_required : parcelNeedsPin ? c.err_parcel_pin_required : scopeInvalid ? c.freightScopeInvalid
     : quoting ? c.quote_calculating : quoteFailed ? quoteFailure : checking ? c.promo_checking : null;
@@ -738,6 +922,7 @@ function BookForm() {
   const minutes = quoteEta ?? (preview ? [preview.minutes, preview.minutes] as [number, number] : null);
   const eta = minutes !== null ? etaShort(c, minutes, slowRoute) : null;
   const swapStops = () => { // the landmark belongs to its place, so it travels with it
+    describeSeq.current++;
     haptic.tap(); setPickupCity(dropoffCity); setDropoffCity(pickupCity); setPickupPoint(dropoffPoint); setDropoffPoint(pickupPoint);
     setPickupChosen(dropoffChosen); setDropoffChosen(pickupChosen); pickupTouched.current = true;
     setPickupNote(dropoffNote); setDropoffNote(pickupNote); setInvalid({ ...invalid, pickupNote: invalid.dropoffNote, dropoffNote: invalid.pickupNote });
@@ -748,6 +933,10 @@ function BookForm() {
   const side = useSideSheet();
   const pinScale = Math.min(fontScale, maxScale);
   const pinFloat = Math.round(PIN_FLOAT + PIN_FLOAT_GROWTH * (pinScale - 1)) + safe.bottom;
+  // The parcel price chips float above the action dock. Measure the real stack so wrapping labels and safe-area
+  // insets remain clear at large text sizes. The first layout is intentionally withheld until that measurement exists.
+  const parcelPinBottom = pinActionHeight + space[3];
+  const pinDockClearance = Math.max(0, pinActionHeight - pinFloat);
   function reveal(section: FormSection) {
     setSheetOpen(true);
     if (section === 'schedule') setScheduleOpen(true);
@@ -762,9 +951,11 @@ function BookForm() {
       : service !== 'ride' && !detail.trim() ? { section: 'detail', label: c[`${service}Detail`], reason: c.fieldRequired }
       : service !== 'ride' && !goodsOk ? { section: 'goods', label: c.prohibitedTitle, reason: c.prohibitedNeeded }
       : !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? { section: 'recipient', label: c.recipientPhone, reason: err('invalid_phone') }
+      : !pending && forOtherRide && !isValidPhone(riderPhone) ? { section: 'rider', label: c.rideForOther, reason: err('invalid_phone') }
+      : !pending && forOtherRide && !riderOk ? { section: 'rider', label: c.rideForOther, reason: c.fieldRequired }
       : !isValidPhone(contact) ? { section: 'contact', label: c.contact, reason: err('invalid_phone') }
       : null;
-  const quoteErrCode = quoteFailed ? errorCode(quoted?.error) : undefined;
+  const quoteErrCode = quoteFailed && quoteRefusal ? errorCode(quoteRefusal) : undefined;
   const routeUnavailableMode: RouteUnavailableMode | null = routeClosedNow ? 'closed'
     : quoteErrCode === 'invalid_city' ? 'not_open'
     : quoteErrCode === 'route_prohibited' ? 'prohibited'
@@ -787,10 +978,10 @@ function BookForm() {
     : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: '1', shared: true, plus });
   const pinOtherCity = pinFor === 'pickup' ? dropoffCity : pickupCity;
   const pinInSameTown = !!pinServed && pinServed === pinOtherCity;
-  const pinParcelPrice = quote(settings, { service: 'parcel', pickupCity: pinFor === 'pickup' ? (pinServed ?? pickupCity) : pickupCity,
+  const pinParcelPrice = step === 'pin' && service === 'parcel' && !localityPin ? quote(settings, { service: 'parcel', pickupCity: pinFor === 'pickup' ? (pinServed ?? pickupCity) : pickupCity,
     dropoffCity: pinFor === 'dropoff' ? (pinServed ?? dropoffCity) : dropoffCity,
     pickupPoint: pinFor === 'pickup' ? pinPoint : pickupPoint, dropoffPoint: pinFor === 'dropoff' ? pinPoint : dropoffPoint,
-    option, shared: false, plus });
+    option, shared: false, plus }) : null;
   const openPinSupport = (town: CityId, noteText: string, pt: Point | null) =>
     router.push({ pathname: '/support', params: { draft: pinSupportDraft(c, city(town)[language], noteText, pt) } } as never);
   const openRouteSupport = () => router.push({ pathname: '/support', params: {
@@ -798,8 +989,8 @@ function BookForm() {
   } } as never);
   const requestTitle = askCaptainOffline ? c.bookAndGoOffline
     : scheduledFor !== null ? c.scheduleRequest
-    : service === 'parcel' && hasQuote ? fill(c.parcelRequestCash, { p: money(pay) })
-    : service === 'ride' && hasQuote ? fill(c.rideRequestCash, { p: money(pay) })
+    : service === 'parcel' && hasQuote ? payCash ? fill(c.parcelRequestCash, { p: money(pay) }) : fill(c.parcelRequestPay, { p: money(pay), m: railName })
+    : service === 'ride' && hasQuote ? payCash ? fill(c.rideRequestCash, { p: money(pay) }) : fill(c.rideRequestPay, { p: money(pay), m: railName })
     : c.request;
   const reviewing = hasQuote && !missingField && !missingStop;
   const showFare = hasQuote && (!sheetOpen || reviewing) && !keyboardInset;
@@ -807,7 +998,7 @@ function BookForm() {
   const quoteStatus = ready && available && !pending && !parcelNeedsPin && !routeUnavailableMode && (quoting || quoteFailed) ? requestReason : null;
   const parcelCashLine = parcelCashTerms(c, cashPayer, recipientName);
   const serviceControlsLocked = busy || !!pending || !ready || locating;
-  const holdReason = pending ? undefined : requestReason ?? (!missingStop ? missingField?.reason : undefined);
+  const holdReason = pending ? undefined : requestReason ?? (!missingStop && sheetOpen ? missingField?.reason : undefined);
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!ready && homeDestination) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen>
     <Header title={service === 'ride' ? c.whereTo : c.personalSendWhere} back />
@@ -817,7 +1008,7 @@ function BookForm() {
   return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
       <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip'} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
-        pickup={routeChosen ? previewFrom : null} dropoff={routeChosen ? previewTo : null} road={preview?.line} closed={preview?.closed} user={here}
+        pickup={routeChosen && !localityPin ? previewFrom : null} dropoff={routeChosen && !localityPin ? previewTo : null} road={localityPin ? undefined : preview?.line} closed={localityPin ? undefined : preview?.closed} user={here}
         insets={step === 'pin'
           ? { top: pinTopHeight, bottom: pinFloat }
           : { top: topBar, bottom: sheetPeek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={40}
@@ -825,7 +1016,11 @@ function BookForm() {
         eta={step === 'trip' && routeChosen ? eta : null}
         label={step === 'pin' ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinSheetHint}` : routeChosen
           ? [`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
-        onMoving={() => { setPinMoving(true); setPinLabel(null); }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
+        onMoving={() => {
+          // A keyboard pan also sends moving, even when it does not send a drag gesture.
+          if (localityPin) { locationRequest.current?.abort(); setLocating(false); }
+          setPinMoved(true); setPinMoving(true); setPinLabel(null);
+        }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoved(true); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { pinPointRef.current = point; setPinPoint(point); setPinMoving(false); }}
         onZoom={zoom => setPinZoom(Math.max(8, Math.min(18, zoom)))}
         onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); setPinMoving(false); if (step === 'pin' && pinPointRef.current) setPinCenter(pinPointRef.current); }} />
@@ -868,7 +1063,7 @@ function BookForm() {
         </View>
       </SafeAreaView>
       <View pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-        style={[styles.locate, rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
+        style={[styles.locate, rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat + pinDockClearance + (rtl ? 12 : 44) }, side && { flexDirection: row }, pinMoving && styles.pinHidden]}>
         {/* The mapped place's phone and site live in the end-corner stack so the address keeps full width even at 320dp. */}
         {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
         {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
@@ -885,20 +1080,21 @@ function BookForm() {
         </View>
       </View>}
       {/* First pin on this device: one line on dragging the map, clearing the controls edge; the first drag puts it away. */}
-      {mapReady && !mapFailed && !side && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: pinFloat + 12 }]}>
+      {mapReady && !mapFailed && !side && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: service === 'parcel' && pinActionHeight > 0 ? parcelPinBottom + 44 : pinFloat + pinDockClearance + 12 }]}>
         <PinDragCoach moving={pinMoving} />
       </View>}
-      {service === 'parcel' && mapReady && !mapFailed && !pinMoving && <ParcelPinOverlay
-        townName={city(pinOtherCity)[language]} insideTown={pinInSameTown} parcelPrice={settings.parcelPrice} />}
+      {service === 'parcel' && !localityPin && mapReady && !mapFailed && !pinMoving && pinActionHeight > 0 && <ParcelPinOverlay
+        townName={city(pinOtherCity)[language]} insideTown={pinInSameTown} parcelPrice={settings.parcelPrice}
+        compact={pinScale >= 1.5} bottomOffset={parcelPinBottom} />}
       <SafeAreaView edges={['bottom']} pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-        style={[styles.pinAction, pinMoving && styles.pinHidden]}>
+        onLayout={event => setPinActionHeight(event.nativeEvent.layout.height)} style={[styles.pinAction, pinMoving && styles.pinHidden]}>
         <View pointerEvents="box-none" style={styles.pinActionInner}>
           {mapFailed ? <View style={[styles.pinUnavailableCard, shadow]}>
             <Txt variant="caption">{c.pinUnavailable}</Txt>
             <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
           </View>
             : <View style={shadow}>
-              <Button title={service === 'parcel' && pinServed ? fill(c.pinNeededUse, { p: money(pinParcelPrice) }) : (pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot)} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
+              <Button title={pinServed && pinParcelPrice !== null ? fill(c.pinNeededUse, { p: money(pinParcelPrice) }) : (pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot)} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
                 // The skeleton in the floating top pill is the visible reason; focusing the dimmed button says it too.
                 hint={locating ? c.locating : !mapReady ? c.pin_wait : pinMoving ? undefined : !pinServed ? c.pinOutsideArea : undefined} />
               {service === 'parcel' && mapReady && !locating && !pinMoving && <Button title={c.pinNeededAskWind} variant="ghost" size="sm"
@@ -965,8 +1161,10 @@ function BookForm() {
           </>}
         </View>}
         {showCash && <View style={styles.cashTerms}>
-          <Txt variant="label">{service === 'parcel' ? parcelCashLine : c.bookingCashTerms}</Txt>
-          <Txt variant="caption">{c.noChangeBook}</Txt>
+          {payCash ? <>
+            <Txt variant="label">{service === 'parcel' ? parcelCashLine : c.bookingCashTerms}</Txt>
+            <Txt variant="caption">{c.noChangeBook}</Txt>
+          </> : <Txt variant="label">{fill(c.payByRail, { m: railName })}</Txt>}
           <RouteLine from={pickupTitle} to={dropoffTitle} ride={service === 'ride'} />
           <Txt variant="label">{[c[service], scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })].join(' · ')}</Txt>
           {declaredScope && <Txt variant="caption">{fill(c.freightWindow, { from: time(declaredScope.loadingAfter), to: time(declaredScope.loadingBefore) })}</Txt>}
@@ -995,14 +1193,17 @@ function BookForm() {
       {!routeUnavailableMode && !parcelNeedsPin && !pending && service === 'parcel' && routeChosen && <ParcelPriceSection
         local={parcelLocal} option={option} parcelPrice={settings.parcelPrice} parcelLarge={settings.parcelLarge}
         smallPrice={parcelSmallPrice} largePrice={parcelLargePrice} payAmount={pay} plus={plus} offersAllowed={!!smart}
-        cashPayer={cashPayer} recipientName={recipientName} disabled={locked}
-        onSelectOption={next => { haptic.tap(); setOption(next); }} onSelectPayer={next => { haptic.tap(); setCashPayer(next); }} />}
+        cashPayer={cashPayer} recipientName={recipientName} disabled={locked} cashPayment={payCash}
+        pieceCount={pieceCount} onSelectOption={next => { haptic.tap(); setOption(next); }} onSelectPayer={next => { haptic.tap(); setCashPayer(next); }}
+        onPieceCount={next => setPieceCount(clampParcelPieceCount(next))} />}
       {!routeUnavailableMode && !pending && service === 'ride' && routeChosen && <RideReviewSection
         dropoffTitle={dropoffTitle || city(dropoffCity)[language]} km={rideKm} etaText={eta}
         privatePrice={ridePrivatePrice} seatPrice={rideSeatPrice} quotedTotal={price} seats={Number(option) || 1}
-        shared={sharedSeats} sharedEligible={pooling && sharedCorridor} payAmount={pay} disabled={locked}
+        shared={sharedSeats} sharedEligible={pooling && sharedCorridor} payAmount={pay} disabled={locked} cashPayment={payCash}
         onSelectShared={next => { haptic.tap(); setShared(next); }}
         onSeats={n => { haptic.tap(); setOption(String(n)); }} />}
+      {!routeUnavailableMode && !pending && routeChosen && <PaymentMethodSelector paymentMethods={paymentMethods} value={selectedRail}
+        disabled={locked} onChange={next => { haptic.tap(); setRailChoice(next); }} />}
       {!routeUnavailableMode && !pending && parcelNeedsPin && <ParcelPinNeededCard
         cityName={city(pickupCity)[language]} parcelPrice={settings.parcelPrice} disabled={locked}
         onAskWind={() => openPinSupport(pickupCity, !pickupPoint ? pickupNote : dropoffNote, null)} />}
@@ -1029,6 +1230,7 @@ function BookForm() {
           <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={edit('recipientPhone', setRecipientPhone)} placeholder={c.recipientPhoneHint}
             keyboardType="phone-pad" error={invalid.recipientPhone} disabled={locked} maxLength={20} />
           <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={v => { setRecipientName(v); if (invalid.recipientPhone && !v.trim() && !recipientPhone.trim()) edit('recipientPhone', () => {})(''); }} disabled={locked} maxLength={60} />
+          {isCustomer && parcelForm && !locked && !recipientPhone.trim() && <PastRecipients items={pastRecipients} onPick={pickRecipient} onRemove={removeRecipient} />}
         </View>
         {!locked && <View style={styles.group} onLayout={e => { offsets.current.goods = e.nativeEvent.layout.y; }}>
           <Txt variant="label">{c.prohibitedTitle}</Txt>
@@ -1037,8 +1239,17 @@ function BookForm() {
             onChange={v => { setGoodsOk(v); if (v) setInvalid(i => ({ ...i, goods: undefined })); }} />
         </View>}
       </>}
+      {service === 'ride' && <View style={styles.group} onLayout={e => { offsets.current.rider = e.nativeEvent.layout.y; }}>
+        <Check checked={forOther} label={c.rideForOther} disabled={locked} onChange={toggleForOther} />
+        {forOther && <>
+          <Field label={c.phone} icon="call-outline" value={riderPhone} onChangeText={editConsentPhone('riderPhone', riderPhone, setRiderPhone)} placeholder={c.phoneHint}
+            keyboardType="phone-pad" error={invalid.riderPhone} disabled={locked} maxLength={20} />
+          <Check checked={riderOk} label={c.riderAgreed} error={invalid.rider} disabled={locked}
+            onChange={v => { setRiderOk(v); if (v) edit('rider', () => {})(''); }} />
+        </>}
+      </View>}
       <View style={styles.group} onLayout={e => { offsets.current.contact = e.nativeEvent.layout.y; }}>
-        <Field label={c.contact} icon="call-outline" value={contact} onChangeText={edit('contact', setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32} onSubmitEditing={Keyboard.dismiss} />
+        <Field label={c.contact} icon="call-outline" value={contact} onChangeText={editConsentPhone('contact', contact, setContact)} placeholder={c.phoneHint} keyboardType="phone-pad" autoComplete="tel" error={invalid.contact} disabled={locked} maxLength={32} onSubmitEditing={Keyboard.dismiss} />
       </View>
       {wantsScope && !pending && <View style={styles.group} onLayout={e => { offsets.current.scope = e.nativeEvent.layout.y; }}>
         <FreightScopeForm draft={freight} onChange={setFreight} disabled={locked} invalid={scopeInvalid} />
@@ -1050,10 +1261,12 @@ function BookForm() {
             <Txt variant="label" style={{ marginBottom: 6 }}>{c.size}</Txt>
             {service === 'freight' && canChangeSendSize && <Choices label={c.size} items={[{ key: 'parcel', label: c.parcel }, { key: 'freight', label: c.freight }]}
               value={service} onChange={next => { if (next !== service) switchService(next); }} disabled={locked} />}
-            <Choices label={service === 'freight' && canChangeSendSize ? c.freight : c.size}
-              items={[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
-                ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])]}
-              value={option} onChange={next => next === 'freight' ? switchService('freight') : setOption(next)} disabled={locked} />
+            <View accessibilityRole="radiogroup" accessibilityLabel={aloud(service === 'freight' && canChangeSendSize ? c.freight : c.size)} style={styles.optionRows}>
+              {[...optionsFor(service).map(key => ({ key, label: c[key as 'small'] })),
+                ...(service === 'parcel' && canChangeSendSize ? [{ key: 'freight', label: c.freight }] : [])].map(item =>
+                  <OptionRow key={item.key} title={item.label} selected={item.key === option}
+                    disabled={locked} onPress={() => item.key === 'freight' ? switchService('freight') : setOption(item.key)} />)}
+            </View>
             {service === 'parcel' && !enabledServices.includes('freight') && <Txt variant="caption">{c.personalFreightUnavailable}</Txt>}
           </>
           {service === 'parcel' && <>
@@ -1126,13 +1339,14 @@ function BookForm() {
       </View>
     </MapSheet>}
 
-    {step === 'search' && <TripSearch service={service} field={field} onField={setField} pickupText={pickupTitle} dropoffText={dropoffTitle} near={pickupChosen ? previewFrom : here} places={places}
+    {step === 'search' && <TripSearch service={service} field={field} onField={setField} pickupText={pickupTitle} dropoffText={dropoffTitle} near={pickupChosen && !located ? previewFrom : null} distanceFrom={pickupChosen ? previewFrom : here} places={places}
       locating={locating} locationError={locationError} notice={error} onRetry={(!ready && error) || copyFailed ? retryStorage : undefined} onPick={applyPlace} onMap={openPin} onLocate={() => { void locate(); }}
       onForget={id => confirm(c.forgetPlaceConfirm, () => api<Places>(`/me/places/${id}`, undefined, 'DELETE').then(setPlaces).catch(e => setError(err(e))), c.forgetPlace, c.no)}
       onClose={() => { if (routeChosen) setStep('trip'); else if (router.canGoBack()) router.back(); else router.replace('/'); }}
       onSuggest={(target, name) => {
-        // The form opens its own map on this spot (the field's pin, else the customer's fix, else the town) to place the pin.
-        const point = (target === 'pickup' ? pickupPoint : dropoffPoint) ?? here;
+        // No automatic GPS position in the public form's URL. Use a chosen stop, otherwise its town.
+        const selected = target === 'pickup' ? pickupPoint : dropoffPoint;
+        const point = selected !== gpsPoint ? selected : null;
         router.push({ pathname: '/place-suggest', params: { city: target === 'pickup' ? pickupCity : dropoffCity, name,
           ...(point && { latitude: String(point.latitude), longitude: String(point.longitude) }) } } as never);
       }} />}
@@ -1154,18 +1368,19 @@ function PriceLine({ label, value, strong }: { label: string; value: string; str
 function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: CityId; note: string; point: Point | null; saved: SavedPlace[]; onSave: (label: SavedPlace['label'], city: CityId, note: string, point: Point | null, pinOnly?: boolean) => Promise<void> }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, row } = useCopy();
+  const { c, row, rtl } = useCopy();
   const [open, setOpen] = useState(false);
   const trimmed = note.trim();
   const existing = saved.find(p => p.city === placeCity && p.note === trimmed);
   // Offered for an already-saved place only when it has no pin of its own and the customer placed one (not the pin it lent).
   const lent = !!point && !!existing?.point && existing.point.latitude === point.latitude && existing.point.longitude === point.longitude;
   if (!trimmed || (existing && (existing.pinSaved || !point || lent))) return null;
+  const startAlign = rtl ? 'flex-end' : 'flex-start';
   // One action that adds this pin and keeps the place's label.
-  if (existing) return <Press accessibilityLabel={c.savePin} onPress={() => void onSave(existing.label, placeCity, trimmed, point, true)} style={{ alignSelf: 'flex-start', marginTop: -6, marginBottom: 8 }}>
+  if (existing) return <Press accessibilityLabel={c.savePin} onPress={() => void onSave(existing.label, placeCity, trimmed, point, true)} style={{ alignSelf: startAlign, marginTop: -6, marginBottom: 8 }}>
     <Row gap={6} style={styles.textAction}><Ionicons name="pin-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePin}</Txt></Row>
   </Press>;
-  if (!open) return <Press accessibilityLabel={c.savePlace} onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start', marginTop: -6, marginBottom: 8 }}>
+  if (!open) return <Press accessibilityLabel={c.savePlace} onPress={() => setOpen(true)} style={{ alignSelf: startAlign, marginTop: -6, marginBottom: 8 }}>
     <Row gap={6} style={styles.textAction}><Ionicons name="bookmark-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePlace}</Txt></Row>
   </Press>;
   return <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginTop: -6, marginBottom: 8 }}>
@@ -1176,13 +1391,39 @@ function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: City
   </View>;
 }
 
+// Rows on the ground, split by hairlines: tap fills the recipient fields, the trailing button removes the row for good.
+function PastRecipients({ items, onPick, onRemove }: { items: RecentRecipient[]; onPick: (item: RecentRecipient) => void; onRemove: (phone: string) => void }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, row, align } = useCopy();
+  if (!items.length) return null;
+  return <View style={styles.recipients}>
+    <Txt variant="caption" style={{ textAlign: align }}>{c.recentRecipients}</Txt>
+    {items.map(item => <View key={item.phone} style={[styles.recipientRow, { flexDirection: row }]}>
+      <Press containerStyle={{ flex: 1 }} accessibilityLabel={item.name ? `${item.name}, ${item.phone}` : item.phone} onPress={() => onPick(item)}
+        style={[styles.recipientPick, { flexDirection: row }]}>
+        <Ionicons name="person-outline" size={18} color={palette.secondary} />
+        <View style={{ flex: 1 }}>
+          {!!item.name && <Txt variant="label" numberOfLines={1} style={{ textAlign: align }}>{isolate(item.name)}</Txt>}
+          <Txt variant={item.name ? 'caption' : 'label'} style={{ textAlign: align }}>{ltr(item.phone)}</Txt>
+        </View>
+      </Press>
+      <IconButton icon="close" tone="muted" label={`${c.removeRecipient}: ${item.name ? `${item.name}, ${item.phone}` : item.phone}`} onPress={() => onRemove(item.phone)} />
+    </View>)}
+  </View>;
+}
+
 const useStyles = themedStyles(palette => StyleSheet.create({
   services: { gap: space[2], marginBottom: space[2] },
   textAction: { minHeight: sizes.control, paddingHorizontal: space[2] },
   promo: { paddingVertical: space[2] },
   group: { paddingTop: space[3], borderTopWidth: 1, borderTopColor: palette.hair },
+  recipients: { marginTop: space[1], marginBottom: space[2] },
+  recipientRow: { alignItems: 'center', gap: space[2], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
+  recipientPick: { alignItems: 'center', gap: space[2], minHeight: sizes.control, paddingVertical: space[1] },
   section: { borderTopWidth: 1, borderTopColor: palette.hair },
   disclosure: { paddingBottom: space[4] },
+  optionRows: { gap: space[2] },
   tariff: { paddingVertical: space[2], gap: space[1] },
   breakdown: { gap: space[1], paddingBottom: space[1] },
   quoteWindow: { minHeight: sizes.control, flexGrow: 0 },

@@ -15,7 +15,10 @@ const files = readdirSync(serverDir, { recursive: true }).filter(name => String(
 const codes = new Set(files.flatMap(name => [...readFileSync(join(serverDir, String(name)), 'utf8')
   .matchAll(/'([a-z_]+_unavailable)'/g)].map(match => match[1])));
 assert.ok(codes.size > 20, 'the scan found the server codes');
-for (const code of codes) assert.ok(stageGates.includes(code) || (copy.ar[`err_${code}`] && copy.en[`err_${code}`]), `${code}: add ar/en copy or list it as a stage gate`);
+for (const code of codes) assert.ok(
+  stageGates.includes(code) || (errorText('ar', code) !== copy.ar.err_feature_unavailable && errorText('en', code) !== copy.en.err_feature_unavailable),
+  `${code}: add ar/en copy or list it as a stage gate`
+);
 
 
 for (const language of ['ar', 'en']) {
@@ -26,7 +29,10 @@ for (const language of ['ar', 'en']) {
   // Temporary outages and order-state conflicts that share the suffix keep their own message, never "not in this stage".
   for (const code of ['search_unavailable', 'maps_unavailable', 'cod_unavailable', 'receipt_unavailable', 'custody_unavailable', 'route_unavailable'])
     assert.ok(c[`err_${code}`] && errorText(language, code) === c[`err_${code}`], `${language} ${code}`);
+  assert.equal(errorText(language, 'pickup_change_unavailable'), c.err_order_changed, `${language} pickup_change_unavailable`);
   assert.equal(errorText(language, 'wrong_code'), c.err_wrong_code);
+  // One server error covers the pickup, delivery and return codes (C60 phone walk: the pickup step said "wrong delivery code").
+  assert.doesNotMatch(c.err_wrong_code, /التسليم|الاستلام|الإرجاع|handover|delivery|pickup|return/i, `${language} wrong_code names no single code`);
   assert.equal(errorText(language, 'payment_in_progress'), c.err_payment_in_progress);
   assert.notEqual(errorText(language, 'payment_in_progress'), c.err_generic);
   assert.equal(errorText(language, 'server_error'), c.err_generic);

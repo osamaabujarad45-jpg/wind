@@ -63,11 +63,17 @@ export async function pendingDestination(db: Persistence, r: Row) {
   return p && p.original === destinationOriginal(r) ? destinationView(p, r) : null;
 }
 
+const destinationTablePresent = new WeakMap<Persistence, boolean>();
 /** T33: the capability follows the storage, not the dialect — either backend that hosts the tables serves it. */
 export async function destinationAvailable(db: Persistence) {
-  if (db.backend === 'postgres') return !!(await db.one("SELECT to_regclass('destination_changes') AS t"))?.t;
-  if (db.backend !== 'sqlite') return false;
-  return !!(await db.one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'destination_changes'"));
+  if (destinationTablePresent.get(db)) return true;
+  const present = db.backend === 'postgres'
+    ? !!(await db.one("SELECT to_regclass('destination_changes') AS t"))?.t
+    : db.backend === 'sqlite'
+      ? !!(await db.one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'destination_changes'"))
+      : false;
+  if (present) destinationTablePresent.set(db, true);
+  return present;
 }
 // A new fare must not overtake money already moving for the order: a live payment intent or an unsettled cash receipt.
 // Ledger journals are posted only when an order finishes, after the window in which its destination can change.

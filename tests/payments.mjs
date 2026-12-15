@@ -280,7 +280,7 @@ try {
   assert.ok(returnedJob, 'an eligible captain who did not release the order still sees it in paged jobs');
   assert.equal(returnedJob.codGoodsMinor, undefined, 'returned goods COD is omitted from paged jobs');
   const shopOrder = await f.book();
-  await f.db.run("UPDATE orders SET service='shop',driver_id=?,status='assigned' WHERE id=?", f.d1.user.id, shopOrder.id);
+  await f.db.run("UPDATE orders SET service='shop',piece_count=NULL,driver_id=?,status='assigned' WHERE id=?", f.d1.user.id, shopOrder.id);
   await assert.rejects(pay.createCod(admin, shopOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor: 100, remittanceDueAt: Date.now() + 86_400_000 }), e => e.status === 409 && e.message === 'cod_unavailable');
   await assert.rejects(pay.collectCod(driver, shopOrder.id, { amountMinor: 100 }), e => e.status === 409 && e.message === 'cod_unavailable');
 

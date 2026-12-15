@@ -46,6 +46,7 @@ sqlite.prepare('INSERT INTO sessions(token_hash,user_id,created_at) VALUES(?,?,?
 const pushHash = createHash('sha256').update('synthetic-expo').digest('hex');
 sqlite.prepare("INSERT INTO native_push_tokens(token_hash,user_id,auth_session_hash,device_hash,platform,expo_push_token,lang,prefs_json,created_at,updated_at,disabled_at) VALUES(?,?,?,?,'android','ExpoPushToken[synthetic-import]','en',?,?,?,?)")
   .run(pushHash, driver, sessionHash, createHash('sha256').update('synthetic-device').digest('hex'), '{"zeta":true,"alpha":false,"quietHours":{"startMinute":1320,"endMinute":360,"utcOffsetMinutes":120}}', now, now, now);
+sqlite.prepare('UPDATE native_push_tokens SET channel_set = 1 WHERE token_hash = ?').run(pushHash); // NTF-01 (08a): a 1.1.17 phone
 // Replay entries must survive a cutover too; otherwise an already exchanged ID token could be reused.
 sqlite.prepare('INSERT INTO entra_replay(token_hash,expires_at) VALUES(?,?)').run(createHash('sha256').update('synthetic-entra-replay').digest('hex'), now + 300_000);
 // Synthetic Arabic, timezone and REAL rounding data. Existing installed tariff/settings stay unchanged.
@@ -64,6 +65,7 @@ sqlite.prepare("INSERT INTO checkpoints(name,cities,created_by,created_at,lat,ln
 const checkpoint=sqlite.prepare('SELECT max(id) id FROM checkpoints').get().id;
 sqlite.prepare("INSERT INTO checkpoint_reports(checkpoint_id,reporter_id,status,note,created_at) VALUES(?,?,'slow','تجربة',?)").run(checkpoint,driver,now);
 sqlite.prepare("INSERT INTO saved_places(user_id,label,city,note,lat,lng,created_at) VALUES(?,'other','ramallah','العنوان التجريبي',31.9,35.2,?)").run(user,now);
+sqlite.prepare('INSERT INTO hidden_recipients(user_id,phone,hidden_at) VALUES(?,?,?)').run(user,'0599720101',now);
 sqlite.prepare("INSERT INTO promo_codes(code,amount,max_uses,expires_at,created_by,created_at) VALUES('WP03X',1,10,?,?,?)").run(now+86400000,admin,now);
 const promo=sqlite.prepare("SELECT id FROM promo_codes WHERE code='WP03X'").get().id;
 sqlite.prepare('INSERT INTO promo_owners(promo_id,user_id) VALUES(?,?)').run(promo,user);
@@ -127,11 +129,17 @@ try {
   const legacyOrders=legacySnapshot.tables.find(table=>table.name==='orders');
   legacyOrders.columns=legacyOrders.columns.filter(column=>column.name!=='priority');
   for(const row of legacySnapshot.rows.orders) delete row.priority;
+  // A snapshot from before 08a: its native_push_tokens table has no channel_set column at all.
+  const legacyPush=legacySnapshot.tables.find(table=>table.name==='native_push_tokens');
+  legacyPush.columns=legacyPush.columns.filter(column=>column.name!=='channel_set');
+  for(const row of legacySnapshot.rows.native_push_tokens ?? []) delete row.channel_set;
   const legacy=await freshPostgres('legacy');
   try{
     const legacyReport=await importSnapshot(legacySnapshot,legacy.database,legacy.schema,join(dir,'legacy-report.json'));
     assert.equal(legacyReport.ok,true,JSON.stringify(legacyReport.errors));
     assert.equal((await legacy.database.one("SELECT count(*) AS n FROM orders WHERE priority<>'standard'")).n,0,'pre-priority snapshots default every order to standard');
+    assert.equal((await legacy.database.one('SELECT channel_set FROM native_push_tokens WHERE token_hash=?',pushHash)).channel_set,null,'a token from before 08a imports as an older build');
+    assert.equal(legacyReport.reconciliation.mismatches.length,0,'a snapshot without channel_set reconciles');
   } finally { await legacy.database.close(); }
   const report=await importSnapshot(snapshot,database,schema,join(dir,'report.json'));
   assert.equal(report.ok,true,JSON.stringify(report.errors));
@@ -183,6 +191,8 @@ try {
   assert.deepEqual(await database.one('SELECT target_key,scope,status FROM place_withdrawals WHERE id=?',placeWithdrawal),
     { target_key: 'osm:n100001', scope: 'phone', status: 'active' }, 'runtime place withdrawal survives the import');
   assert.deepEqual((await database.all('SELECT action FROM place_withdrawal_audit WHERE withdrawal_id=? ORDER BY id',placeWithdrawal)).map(r=>r.action),['withdraw']);
+  assert.deepEqual(await database.all('SELECT phone,hidden_at FROM hidden_recipients WHERE user_id=?',user), [{ phone: '0599720101', hidden_at: now }],
+    "a sender's removed recipient stays removed after the import (SHIP-02)");
   const redemptions=report.reconciliation.tables.find(t=>t.table==='promo_redemptions');
   assert.deepEqual(redemptions.keyColumns,['order_id'],'PK-less table uses its non-null unique natural key');
   assert.equal(redemptions.sourceRows,2);assert.equal(redemptions.targetRows,2);
@@ -190,6 +200,7 @@ try {
   const pushRow=await database.one('SELECT * FROM native_push_tokens WHERE token_hash=?',pushHash);
   assert.equal((await database.one("SELECT user_id FROM push_subscriptions WHERE endpoint='https://push.invalid/wp03'")).user_id, driver);
   assert.deepEqual([pushRow.user_id,pushRow.auth_session_hash,pushRow.lang,pushRow.prefs_json,pushRow.disabled_at],[driver,sessionHash,'en',{alpha:false,zeta:true,quietHours:{startMinute:1320,endMinute:360,utcOffsetMinutes:120}},now],'the token, its session and its preferences move exactly');
+  assert.equal(pushRow.channel_set,1,'the channel set moves with the token (08a)');
   const pushReport=report.reconciliation.tables.find(t=>t.table==='native_push_tokens');
   assert.deepEqual([pushReport.sourceRows,pushReport.targetRows],[1,1]);
   assert.ok(!JSON.stringify(report).includes('ExpoPushToken'),'import reports carry no push credential');

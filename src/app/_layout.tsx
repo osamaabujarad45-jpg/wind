@@ -77,7 +77,7 @@ function OfflineOrders({ summary }: { summary: OfflineSummary }) {
     <Txt variant="caption">{c.offlineSavedWarning}</Txt>
     {summary.orders.map(order => <View key={order.id} style={{ marginTop: 10 }}>
       <Txt variant="title">{city(order.pickupCity)[language]} {rtl ? '←' : '→'} {city(order.dropoffCity)[language]}</Txt>
-      <Txt variant="caption">{orderCode(order.id)}, {statusText(c, order, summary.role === 'driver')}</Txt>
+      <Txt variant="caption">{orderCode(order.id)}, {order.service === 'shop' && order.status === 'requested' ? c.offlineShopOrder : statusText(c, order, summary.role === 'driver')}</Txt>
     </View>)}
   </Card>;
 }
@@ -129,6 +129,7 @@ function Routes() {
       <Stack.Screen name="(customer)" options={onMap} />
       <Stack.Screen name="book" options={onMap} />
       <Stack.Screen name="place-suggest" />
+      <Stack.Screen name="places" />
       <Stack.Screen name="shop/index" />
       <Stack.Screen name="shop/[id]" />
       <Stack.Screen name="shop/cart" />

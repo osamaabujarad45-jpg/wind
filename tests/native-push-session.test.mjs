@@ -9,7 +9,7 @@ const fake = { revision: 1, prompts: 0, writes: [], calls: [], readStarted, rele
 globalThis.__nativePushSessionTest = fake;
 const modules = {
   'expo-notifications': `const fake = globalThis.__nativePushSessionTest;
-    export const AndroidImportance = { HIGH: 4 };
+    export const AndroidImportance = { HIGH: 4, DEFAULT: 3 };
     export const setNotificationHandler = () => {};
     export const addNotificationResponseReceivedListener = () => {};
     export const getLastNotificationResponseAsync = async () => null;

@@ -1,11 +1,10 @@
 // Public trip page behind a shared link: no account, no personal details — status, cities, driver first name
 // and vehicle, and a live position only while it is fresh. Polls like the order screen.
-import { useEffect, useState } from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, Linking, StyleSheet, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SUPPORT_URL, useApi, useLiveFix } from '../../api';
-import { locationState, newerFix, publicFixAgeMs, publicFixClock, retainedPublicFix } from '../../location-state';
-import { deadlineSeconds } from '../../api-clock';
+import { locationState, newerFix, publicEtaRemainingMs, publicFixAgeMs, publicFixClock, retainedPublicFix } from '../../location-state';
 import type { JourneyEta } from '../../journey-contracts';
 import { etaRange, fromDriver } from '../../map-math';
 import { city, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
@@ -42,9 +41,8 @@ export default function TrackScreen() {
   const assignment = polled?.driver?.ref ?? null;
   const [{ wall: now, monotonic }, setNow] = useState(() => ({ wall: Date.now(), monotonic: performance.now() }));
   const [kept, setKept] = useState<{ assignment: string | null; fix?: NonNullable<Tracking['driverLocation']>; clock?: ReturnType<typeof publicFixClock> }>();
-  if (assignment !== kept?.assignment || (fresh && fresh.updatedAt !== kept?.fix?.updatedAt)) setKept({
-    assignment, fix: fresh ?? undefined, clock: fresh ? publicFixClock(fresh, now, monotonic) : undefined,
-  });
+  if (assignment !== kept?.assignment || (fresh && fresh.updatedAt !== kept?.fix?.updatedAt))
+    setKept({ assignment, fix: fresh ?? undefined });
   const keptFix = kept?.assignment === assignment ? kept?.fix ?? null : null;
   // Both the poll and the live channel can retain an old answer during a network failure.
   const candidate = fresh ?? keptFix;
@@ -55,16 +53,33 @@ export default function TrackScreen() {
   // even while the refresh that brings the new driver is failing.
   const data = polled && { ...polled, ...(live.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: shown }) };
   const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(valid && shown && assignment && polled && !live.driverChanged ? `/track/${token}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}` : null, 15_000);
-  // useApi keeps the last answer when a refresh fails: show no estimate (or approach line) rather than an old one.
-  // The estimate starts from the driver's position: past 30 s it describes a place the driver has left.
-  useEffect(() => { const timer = setInterval(() => setNow({ wall: Date.now(), monotonic: performance.now() }), 10_000); return () => clearInterval(timer); }, []);
+  // A fix change invalidates the ETA and its approach immediately, without adding a
+  // route request for every GPS sample. The city-to-city road does not depend on that fix.
+  const etaData = etaApi.data;
+  const etaCurrent = !etaApi.error && !live.driverChanged && !!shown
+    && publicEtaRemainingMs(shown, fixClock, etaData, now, monotonic) > 0;
+  // Refresh at the earlier deadline, not at the next ten-second label tick. Reconcile
+  // both clocks on navigation focus and resume; a suspended app may have missed a timer.
+  useFocusEffect(useCallback(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      const wall = Date.now(), elapsed = performance.now();
+      setNow({ wall, monotonic: elapsed });
+      // Anchor a just-arrived sample to receipt, not the preceding label tick.
+      if (candidate && !fixClock) setKept(previous => previous?.fix?.updatedAt === candidate.updatedAt
+        ? { ...previous, clock: publicFixClock(candidate, wall, elapsed) } : previous);
+      const left = publicEtaRemainingMs(candidate, fixClock, etaData, wall, elapsed);
+      timer = setTimeout(tick, left > 0 ? Math.min(10_000, Math.ceil(left)) : 10_000);
+    };
+    const resume = (state: string) => {
+      clearTimeout(timer);
+      if (state === 'active') tick();
+    };
+    const subscription = AppState.addEventListener('change', resume);
+    resume(AppState.currentState ?? 'active');
+    return () => { clearTimeout(timer); subscription.remove(); };
+  }, [candidate, fixClock, etaData]));
   useEffect(() => { if (live.driverChanged || live.orderChangeSeq > 0) void reload(); }, [live.driverChanged, live.orderChangeSeq, reload]);
-  const etaData = etaApi.data, etaFresh = !etaApi.error && etaData?.fixUpdatedAt != null && (locationState({
-    updatedAt: etaData.fixUpdatedAt,
-    ageSeconds: candidate ? Math.floor(Math.max(0, fixAge + candidate.updatedAt - etaData.fixUpdatedAt) / 1000) : undefined,
-  }, now)?.ageSeconds ?? Infinity) <= 30;
-  // The approach line is part of the same calculation: both disappear when it expires, not only when the fix is old.
-  const etaCurrent = etaFresh && (!etaData?.eta || deadlineSeconds(etaData.eta.validity.expiresAt, etaData.eta, now) > 0);
   const eta = etaCurrent ? etaData?.minutes : undefined, delayed = !!etaData?.delayed;
 
   // A failed poll must not leave revoked tracking or stale GPS visible — but it must not blank the page either:

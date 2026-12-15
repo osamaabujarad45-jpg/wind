@@ -41,7 +41,7 @@ function collect(node, out = []) {
   return out;
 }
 
-function createTripSearchHarness({ apiImpl, AbortControllerCtor }) {
+function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en' }) {
   const states = [];
   const refs = [];
   const effectDeps = [];
@@ -117,13 +117,13 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor }) {
       maxScale: 2,
       Press: 'Press',
       Txt: 'Txt',
-      useCopy: () => ({ c: copy.en, language: 'en', row: 'row', rtl: false, align: 'left', openLink() {} }),
+      useCopy: () => ({ c: copy[language], language, row: language === 'ar' ? 'row-reverse' : 'row', rtl: language === 'ar', align: language === 'ar' ? 'right' : 'left', openLink() {} }),
     },
     './theme-context': { useTheme: () => ({ palette: {} }), themedStyles: fn => () => fn({}) },
     './theme': { face: { medium: 'ReadexPro_500Medium' } },
   };
 
-  const { TripSearch } = compileModule('src/trip-search.tsx', mocks, {
+  const { TripSearch, formatSearchDistance } = compileModule('src/trip-search.tsx', mocks, {
     setTimeout: fakeSetTimeout,
     clearTimeout: fakeClearTimeout,
     AbortController: AbortControllerCtor,
@@ -151,7 +151,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor }) {
     }
   }
 
-  return { render, unmount, flushTimers };
+  return { render, unmount, flushTimers, formatSearchDistance };
 }
 
 // Failing AbortController: abort() throws and signal.aborted stays false, simulating a runtime where cancellation fails.
@@ -171,6 +171,31 @@ const deferred = () => {
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
 };
+
+// A map-only result is a positive answer. Do not show an empty-state instruction alongside it.
+for (const language of ['en', 'ar']) {
+  const query = language === 'en' ? 'Library' : 'المكتبة';
+  const pending = deferred();
+  const h = createTripSearchHarness({ language, AbortControllerCtor: FailingAbortController,
+    apiImpl: path => path.startsWith('/places/search?') ? pending.promise : Promise.resolve({ hits: [] }) });
+  const props = { service: 'ride', field: 'dropoff', onField() {}, pickupText: '', dropoffText: '', near: null,
+    places: { saved: [], recent: [] }, locating: false, onPick() {}, onMap() {}, onLocate() {}, onClose() {}, onForget() {} };
+  collect(h.render(props)).filter(n => n.type === 'TextInput')[1].props.onChangeText(query);
+  h.render(props); h.flushTimers(); await Promise.resolve();
+  const before = collect(h.render(props));
+  assert.ok(before.some(n => n.props?.children === copy[language].searchMapNone));
+  before.find(n => n.type === 'Button' && n.props.icon === 'map-outline').props.onPress();
+  const loading = collect(h.render(props));
+  assert.ok(loading.some(n => n.type === 'ActivityIndicator'));
+  pending.resolve({ hits: [{ name: query, detail: 'Ramallah', latitude: 31.9038, longitude: 35.2034 }] });
+  await Promise.resolve(); await Promise.resolve();
+  const result = collect(h.render(props));
+  const found = result.some(n => n.props?.title === query);
+  const noMatch = result.some(n => n.props?.children === copy[language].searchMapNone);
+  const credited = result.some(n => n.props?.children === copy[language].mapCredit);
+  assert.ok(found && !noMatch && credited, 'a map-only hit must replace the no-results warning and show map attribution');
+  h.unmount();
+}
 
 // Scenario 1: Query A delayed 800 ms, Query B arrives first, confirm B's pin before A returns (with abort() failing).
 {
@@ -194,8 +219,10 @@ const deferred = () => {
 
   let dropdownOpen = true;
   let confirmedPin = null;
+  let previewCamera = null;
   let camera = { latitude: 31.9038, longitude: 35.2034 };
   let pickCount = 0;
+  let mapCount = 0;
 
   const baseProps = {
     service: 'ride',
@@ -213,7 +240,13 @@ const deferred = () => {
       dropdownOpen = false;
       harness.unmount();
     },
-    onMap: () => {},
+    onMap: (_field, at, locality) => {
+      mapCount++;
+      previewCamera = at ? { latitude: at.latitude, longitude: at.longitude, note: locality?.name ?? '' } : null;
+      if (at) camera = { latitude: at.latitude, longitude: at.longitude };
+      dropdownOpen = false;
+      harness.unmount();
+    },
     onLocate: () => {},
     onClose: () => { dropdownOpen = false; },
     onForget: () => {},
@@ -244,13 +277,16 @@ const deferred = () => {
   await Promise.resolve();
   tree = harness.render(baseProps);
 
-  // Confirm Query B's pin before Query A returns.
+  // Confirm Query B's town hit opens pin preview (onMap, not direct onPick) before Query A returns.
   const bidyaRow = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Bidya');
   assert.ok(bidyaRow, 'Query B hit renders in TripSearch dropdown');
   bidyaRow.props.onPress();
 
-  assert.equal(dropdownOpen, false, 'dropdown closed on pin confirmation');
-  assert.deepEqual(confirmedPin, { latitude: 32.11472, longitude: 35.07559, revision: 1, note: 'Bidya' });
+  assert.equal(dropdownOpen, false, 'dropdown closed when opening town pin preview');
+  assert.equal(pickCount, 0, 'town hit does not directly confirm a stop before pin preview');
+  assert.equal(confirmedPin, null, 'town hit leaves confirmedPin unset until pin confirmation');
+  assert.equal(mapCount, 1, 'town hit opens map pin preview once');
+  assert.deepEqual(previewCamera, { latitude: 32.11472, longitude: 35.07559, note: 'Bidya' });
   assert.deepEqual(camera, { latitude: 32.11472, longitude: 35.07559 });
 
   // Simulate 800 ms elapsed: Query A finally resolves even though abort() failed.
@@ -261,10 +297,65 @@ const deferred = () => {
   await Promise.resolve();
   await Promise.resolve();
 
-  assert.equal(pickCount, 1, 'late Query A never triggers another pick');
+  assert.equal(pickCount, 0, 'late Query A never triggers a direct pick');
+  assert.equal(mapCount, 1, 'late Query A never triggers another preview');
   assert.equal(dropdownOpen, false, 'dropdown stays closed after late Query A resolves');
-  assert.deepEqual(confirmedPin, { latitude: 32.11472, longitude: 35.07559, revision: 1, note: 'Bidya' }, 'pin coordinates and revision remain unchanged');
+  assert.deepEqual(previewCamera, { latitude: 32.11472, longitude: 35.07559, note: 'Bidya' }, 'preview target stays unchanged');
   assert.deepEqual(camera, { latitude: 32.11472, longitude: 35.07559 }, 'camera stays unchanged');
+}
+
+// Scenario 1b: Direct POI pick closes dropdown via onPick and late Query A never overrides confirmed pin.
+{
+  const requests = new Map();
+  const harness = createTripSearchHarness({
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: path => {
+      const d = deferred();
+      requests.set(path, d);
+      return d.promise;
+    },
+  });
+  let dropdownOpen = true;
+  let confirmedPin = null;
+  let pickCount = 0;
+  const props = {
+    service: 'ride', field: 'dropoff', onField: () => {}, pickupText: 'Ramallah', dropoffText: '',
+    near: { latitude: 31.9038, longitude: 35.2034 }, places: { saved: [], recent: [] }, locating: false,
+    onPick: (_field, place) => {
+      pickCount++;
+      confirmedPin = { latitude: place.point.latitude, longitude: place.point.longitude, revision: (confirmedPin?.revision ?? 0) + 1, note: place.note };
+      dropdownOpen = false;
+      harness.unmount();
+    },
+    onMap: () => { throw new Error('POI hit must pick directly, not open locality preview'); },
+    onLocate: () => {}, onClose: () => { dropdownOpen = false; }, onForget: () => {},
+  };
+  let tree = harness.render(props);
+  const dropoffInput = t => collect(t).filter(n => n.type === 'TextInput')[1];
+  dropoffInput(tree).props.onChangeText('Hospital');
+  tree = harness.render(props);
+  harness.flushTimers();
+  const keyA = [...requests.keys()].find(k => k.includes('q=Hospital'));
+  dropoffInput(tree).props.onChangeText('Al-Noor');
+  tree = harness.render(props);
+  harness.flushTimers();
+  const keyB = [...requests.keys()].find(k => k.includes('q=Al-Noor'));
+  requests.get(keyB).resolve({
+    hits: [{ name: 'Al-Noor Pharmacy', detail: 'Ramallah', latitude: 31.90311, longitude: 35.20311, kind: 'health', placeKey: 'osm:n10' }],
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  tree = harness.render(props);
+  const row = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Al-Noor Pharmacy');
+  assert.ok(row);
+  row.props.onPress();
+  assert.equal(dropdownOpen, false, 'POI pick closes dropdown');
+  assert.deepEqual(confirmedPin, { latitude: 31.90311, longitude: 35.20311, revision: 1, note: 'Al-Noor Pharmacy' });
+  requests.get(keyA).resolve({ hits: [{ name: 'Old Hospital', detail: 'Ramallah', latitude: 31.91, longitude: 35.21, kind: 'health' }] });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(pickCount, 1, 'late Query A never triggers another POI pick');
+  assert.deepEqual(confirmedPin, { latitude: 31.90311, longitude: 35.20311, revision: 1, note: 'Al-Noor Pharmacy' });
 }
 
 // Scenario 2: Even while TripSearch stays mounted (e.g. user cleared/changed query), late Query A with failed abort() never overwrites Query B's rows.
@@ -360,14 +451,14 @@ const deferred = () => {
   harness.flushTimers();
   const keyPick1 = [...requests.keys()].find(k => k.includes('q=Bidya'));
   requests.get(keyPick1).resolve({
-    hits: [{ name: 'Bidya', detail: 'Salfit', latitude: 32.11472, longitude: 35.07559, kind: 'town' }],
+    hits: [{ name: 'Bidya Clinic', detail: 'Salfit', latitude: 32.11472, longitude: 35.07559, kind: 'health' }],
   });
   await Promise.resolve();
   await Promise.resolve();
   tree = harness.render(makeProps());
 
   // Start another pickup query (in-flight when user taps a saved/recent row or current hit before cleanup).
-  const bidyaRow = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Bidya');
+  const bidyaRow = collect(tree).find(n => (n.type === 'Row' || n.type?.name === 'Row') && n.props?.title === 'Bidya Clinic');
   assert.ok(bidyaRow);
   bidyaRow.props.onPress();
   // Re-render on dropoff (stays mounted), then return to pickup and type 'Bidya' again without resolving the new request yet.
@@ -377,7 +468,7 @@ const deferred = () => {
   pickupInput(tree).props.onChangeText('Bidya');
   tree = harness.render(makeProps());
   const staleRows = collect(tree).filter(n => n.type === 'Row' || n.type?.name === 'Row').map(n => n.props?.title);
-  assert.equal(staleRows.includes('Bidya'), false, 'cleared answer after pick does not flash stale hits before fresh request resolves');
+  assert.equal(staleRows.includes('Bidya Clinic'), false, 'cleared answer after pick does not flash stale hits before fresh request resolves');
 
   // Also verify an in-flight request that resolves after pick() BEFORE effect cleanup is dropped by suggestSeq.current++.
   const makeSavedProps = () => ({
@@ -403,6 +494,227 @@ const deferred = () => {
   tree = harness.render(makeSavedProps());
   const postPickRows = collect(tree).filter(n => n.type === 'Row' || n.type?.name === 'Row').map(n => n.props?.title);
   assert.equal(postPickRows.includes('Home Stale Hit'), false, 'late pre-cleanup resolution after pick() is dropped by suggestSeq');
+}
+
+// GEO-03: a pasted point is private input to a map preview, not text for remote autocomplete or public suggestions.
+// A short link uses only the resolver. If cancellation fails and A -> B -> A, a stale A must not select the pin.
+for (const language of ['ar', 'en']) {
+  const requests = [], previews = [];
+  const harness = createTripSearchHarness({
+    language,
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: path => {
+      const d = deferred();
+      requests.push({ path, ...d });
+      return d.promise;
+    },
+  });
+  const props = {
+    service: 'parcel', field: 'pickup', pickupText: '', dropoffText: '',
+    places: { saved: [], recent: [] }, near: { latitude: 31.9038, longitude: 35.2034 },
+    onMap: (field, point) => previews.push([field, point.latitude, point.longitude]),
+    onPick: () => assert.fail('a pasted location must not skip map confirmation'),
+    onSuggest: () => assert.fail('no public place proposal for a private point'),
+  };
+  const c = copy[language];
+  const target = '32.3116,35.0279';
+  const drop = '31.9038,35.2034';
+  const rows = tree => collect(tree).filter(n => n.type?.name === 'Row');
+  const enter = text => {
+    const current = harness.render(props);
+    const fields = collect(current).filter(n => n.type === 'TextInput');
+    assert.equal(fields.length, 2);
+    for (const field of fields) {
+      const style = Object.assign({}, ...field.props.style);
+      assert.equal(style.minWidth, 0, 'a long paste must stay within the route field on narrow screens');
+      assert.equal(style.flex, 1);
+    }
+    const [input] = fields;
+    assert.ok(input.props.maxLength >= text.length, 'input must not clip a pasted location');
+    input.props.onChangeText(text);
+    const tree = harness.render(props);
+    harness.flushTimers();
+    return tree;
+  };
+  for (const text of ['٣٢٫٣١١٦، ٣٥٫٠٢٧٩', sharedLocation.encodePlusCode({ latitude: 32.3116, longitude: 35.0279 }),
+    'https://www.google.com/maps/dir/?api=1&origin=' + drop + '&travelmode=driving&destination=' + target,
+    '\u2067https://maps.apple.com/place?coordinate=' + target + '\u2069',
+    'https://www.openstreetmap.org/?mlat=32.3116&mlon=35.0279',
+  ]) {
+    const tree = enter(text);
+    assert.equal(requests.length, 0, 'a direct point never reaches an API');
+    assert.equal(collect(tree).some(n => n.type === 'ActivityIndicator'), false, 'no stale search spinner');
+    const list = rows(tree);
+    assert.equal(list.length, 1, 'one explicit preview; no public suggestion or search result');
+    assert.equal(list[0].props.title, c.sharedLocationUse);
+    list[0].props.onPress();
+    const p = sharedLocation.parseSharedLocation(text).point;
+    assert.deepEqual(previews.at(-1), ['pickup', p.latitude, p.longitude]);
+  }
+  for (const text of ['32.3116,3', 'https://www.openstreetmap.org/?mlat=32.3116', 'https://maps.app.goo.gl/A',
+    'https://maps.apple.com/place?coordinate=32.7940,34.9896', 'https://example.org/private?pin=' + target,
+    'My location: https://maps.apple.com/place?coordinate=' + target, '31.90, 35.20 (Home)', 'geo:31.90,35.20',
+    'موقعي: ٣١٫٩٠، ٣٥٫٢٠ (البيت)', 'موقعي: maps.app.goo.gl/TestAA', 'موقعي: ' + sharedLocation.encodePlusCode({ latitude: 32.3116, longitude: 35.0279 }),
+    'My pin: Q8+7F Hebron', 'موقعي: Q8+7F الخليل', 'Place: 7FG49Q00+',
+    'T'.repeat(98) + ' https://maps.apple.com/place?coordinate=' + target,
+    'https://maps.app.goo.gl/' + 'A'.repeat(301), ('https://maps.apple.com/place?coordinate=' + target + '&name=').padEnd(2049, 'a')]) {
+    const tree = enter(text);
+    assert.equal(rows(tree).length, 0, 'incomplete and invalid input cannot preview or suggest a pin');
+    assert.equal(collect(tree).some(n => n.props?.onPress?.name === 'searchWider'), false);
+    assert.equal(requests.length, 0, 'incomplete or rejected locations do not fall through to search');
+  }
+  const a = 'https://maps.app.goo.gl/TestAA';
+  enter(a);
+  enter('https://maps.app.goo.gl/TestBB');
+  enter(a);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every(r => r.path.startsWith('/places/resolve-link?url=') && !r.path.includes('near=')));
+  requests[2].resolve({ latitude: 32.3116, longitude: 35.0279 });
+  await Promise.resolve();
+  requests[0].resolve({ latitude: 31.9038, longitude: 35.2034 });
+  await Promise.resolve();
+  rows(harness.render(props))[0].props.onPress();
+  assert.deepEqual(previews.at(-1), ['pickup', 32.3116, 35.0279], 'late first result cannot replace the new preview');
+  assert.equal(sharedLocation.placeInputValue('a'.repeat(150)).length, 100);
+  assert.equal(sharedLocation.sharedSearchInput('Dr.Ahmed/clinic'), null, 'ordinary place punctuation is searchable');
+  enter('Bidya');
+  assert.equal(requests.length, 4);
+  assert.match(requests[3].path, /^\/places\/suggest\?q=Bidya&/);
+  harness.unmount();
+}
+
+// A wider result belongs to the exact search intent, not to any future field with the same text.
+for (const language of ['en', 'ar']) for (const transition of ['same-text-other-field', 'near-changed', 'edit-away-and-back']) {
+  const pending = deferred();
+  const h = createTripSearchHarness({
+    language, AbortControllerCtor: FailingAbortController,
+    apiImpl: path => path.startsWith('/places/search?') ? pending.promise : Promise.resolve({ hits: [] }),
+  });
+  const props = { service: 'ride', field: 'dropoff', onField() {}, pickupText: '', dropoffText: '',
+    near: { latitude: 31.9038, longitude: 35.2034 }, places: { saved: [], recent: [] }, locating: false,
+    onPick() {}, onMap() {}, onLocate() {}, onClose() {}, onForget() {} };
+  const query = language === 'en' ? 'Library' : 'المكتبة';
+  const fieldInput = (tree, i) => collect(tree).filter(n => n.type === 'TextInput')[i];
+  fieldInput(h.render(props), 1).props.onChangeText(query);
+  h.render(props); h.flushTimers(); await Promise.resolve();
+  let tree = h.render(props);
+  const widerButton = t => collect(t).find(n => n.type === 'Button' && n.props.icon === 'map-outline');
+  assert.ok(widerButton(tree));
+  widerButton(tree).props.onPress();
+  h.render(props);
+  const pickup = transition === 'same-text-other-field' ? { ...props, field: 'pickup' }
+    : transition === 'near-changed' ? { ...props, near: null } : props;
+  if (transition === 'same-text-other-field') fieldInput(h.render(pickup), 0).props.onChangeText(query);
+  if (transition === 'edit-away-and-back') {
+    fieldInput(h.render(props), 1).props.onChangeText('Cafe');
+    fieldInput(h.render(props), 1).props.onChangeText(query);
+  }
+  h.render(pickup); h.flushTimers(); await Promise.resolve();
+  pending.resolve({ hits: [{ name: 'Old dropoff', detail: 'Ramallah', latitude: 31.9038, longitude: 35.2034 }] });
+  await Promise.resolve(); await Promise.resolve();
+  tree = h.render(pickup);
+  const stale = collect(tree).some(n => n.props?.title === 'Old dropoff');
+  assert.ok(!stale && widerButton(tree), 'a delayed reply cannot replace a new search or hide the wider-search action');
+  h.unmount();
+}
+
+// P-Search (SCREENS.md:24): trailing row distance from `near` and 1-tap field Clear button with stale-reply protection.
+for (const language of ['en', 'ar']) {
+  const pendingSuggest = deferred();
+  const h = createTripSearchHarness({
+    language,
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: () => pendingSuggest.promise,
+  });
+  const near = { latitude: 31.9038, longitude: 35.2034 }; // Ramallah center
+  const nablus = { latitude: 32.2211, longitude: 35.2544 }; // ~35 km north
+  const nearby = { latitude: 31.9165, longitude: 35.2034 }; // ~1.4 km north
+  const unit = copy[language].km;
+  assert.equal(h.formatSearchDistance(near, nearby, unit), `1.4\u00a0${unit}`);
+  assert.equal(h.formatSearchDistance(near, nablus, unit), `36\u00a0${unit}`);
+  assert.equal(h.formatSearchDistance(null, nearby, unit), '');
+  assert.equal(h.formatSearchDistance(near, null, unit), '');
+  assert.equal(h.formatSearchDistance({ latitude: Number.NaN, longitude: 35.2 }, nearby, unit), '');
+
+  const focused = [];
+  const props = {
+    service: 'parcel',
+    field: 'dropoff',
+    onField: which => focused.push(which),
+    pickupText: '',
+    dropoffText: '',
+    near,
+    places: { saved: [{ id: 1, label: 'home', city: 'ramallah', note: 'Al-Manara', point: nearby }], recent: [] },
+    locating: false,
+    onPick() {},
+    onMap() {},
+    onLocate() {},
+    onClose() {},
+    onForget() {},
+  };
+
+  let tree = h.render(props);
+  // Empty field hides the clear button; saved stop with pin renders distance.
+  const closeIcons = t => collect(t).filter(n => n.type === 'IconButton' && n.props?.icon === 'close');
+  assert.equal(closeIcons(tree).length, 0, 'empty route fields hide the clear button');
+  const savedRow = collect(tree).find(n => typeof n.type === 'function' && n.props?.title === copy[language].place_home);
+  assert.equal(savedRow?.props?.distance, `1.4\u00a0${unit}`, 'saved place row includes formatted distance when near is known');
+
+  // Typing shows the clear button and starts a suggest request.
+  const dropoff = t => collect(t).filter(n => n.type === 'TextInput')[1];
+  dropoff(tree).props.onChangeText('Nablus');
+  tree = h.render(props);
+  assert.equal(closeIcons(tree).length, 1, 'non-empty dropoff field displays its clear button');
+  h.flushTimers();
+
+  // Tapping Clear empties the field, refocuses it, and drops the late suggest response even when abort() throws.
+  closeIcons(tree)[0].props.onPress();
+  tree = h.render(props);
+  assert.equal(dropoff(tree).props.value, '', 'clear button empties the typed query');
+  assert.equal(closeIcons(tree).length, 0, 'clear button hides again once emptied');
+  assert.equal(focused.at(-1), 'dropoff', 'clear button keeps focus on the cleared field');
+  pendingSuggest.resolve({ hits: [{ name: 'Late Nablus', detail: 'Nablus', ...nablus }] });
+  await Promise.resolve(); await Promise.resolve();
+  tree = h.render(props);
+  assert.equal(collect(tree).some(n => n.props?.title === 'Late Nablus'), false, 'late suggest reply after clear is ignored');
+  h.unmount();
+}
+
+// Privacy boundary: local-only `distanceFrom` renders row distances without leaking GPS `near=` in /places/suggest or /places/search URLs.
+{
+  const paths = [];
+  const nearGps = { latitude: 31.9038, longitude: 35.2034 };
+  const target = { latitude: 31.9165, longitude: 35.2034 }; // ~1.4 km north
+  const h = createTripSearchHarness({
+    language: 'ar',
+    AbortControllerCtor: FailingAbortController,
+    apiImpl: path => {
+      paths.push(path);
+      return Promise.resolve({ hits: path.startsWith('/places/suggest?') ? [] : [{ name: 'نقطة قريبة', detail: 'رام الله', ...target }] });
+    },
+  });
+  const props = {
+    service: 'parcel', field: 'dropoff', onField() {}, pickupText: 'موقعك الحالي', dropoffText: '',
+    near: null, distanceFrom: nearGps,
+    places: { saved: [{ id: 1, label: 'home', city: 'ramallah', note: 'المنارة', point: target }], recent: [] },
+    locating: false, onPick() {}, onMap() {}, onLocate() {}, onClose() {}, onForget() {},
+  };
+  let tree = h.render(props);
+  const homeRow = collect(tree).find(n => typeof n.type === 'function' && n.props?.title === copy.ar.place_home);
+  assert.equal(homeRow?.props?.distance, `1.4\u00a0${copy.ar.km}`, 'distanceFrom displays local distance when near is null');
+  collect(tree).filter(n => n.type === 'TextInput')[1].props.onChangeText('نقطة');
+  h.render(props); h.flushTimers(); await Promise.resolve(); await Promise.resolve();
+  tree = h.render(props);
+  const widerBtn = collect(tree).find(n => n.type === 'Button' && n.props?.icon === 'map-outline');
+  assert.ok(widerBtn);
+  widerBtn.props.onPress();
+  await Promise.resolve(); await Promise.resolve();
+  tree = h.render(props);
+  const wideRow = collect(tree).find(n => typeof n.type === 'function' && n.props?.title === 'نقطة قريبة');
+  assert.equal(wideRow?.props?.distance, `1.4\u00a0${copy.ar.km}`, 'wider map hit shows local distanceFrom distance');
+  assert.equal(paths.length, 2);
+  assert.ok(paths.every(p => !p.includes('near=')), `GPS distanceFrom must never leak into API URLs: ${JSON.stringify(paths)}`);
+  h.unmount();
 }
 
 console.log('trip-search-race: deterministic client regression fixture passed (not a device test)');

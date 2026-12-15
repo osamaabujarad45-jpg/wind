@@ -2,15 +2,15 @@
 // Nothing reads as online until the parent says so. Stale, reconnecting, blocked and pending states never look ready, and
 // automatic requests stay "not active" until requestsOn is true (the server reports eligibleForMatching:false today).
 import { useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { CopyKey } from './copy';
 import type { BackgroundResult } from './background-permission';
 import { CaptainDisclosure } from './captain-disclosure';
-import { Button, type IconName, maxScale, Reason, Row, Txt, useCopy } from './ui';
+import { Button, type IconName, Reason, Row, Txt, useCopy } from './ui';
+import { Banner, Note } from './wind-kit';
 import { themedStyles, useTheme } from './theme-context';
-import { face } from './theme';
-import { aloud } from './model';
+import { space } from './theme';
 
 // The server accepts only consentVersion 1; the consent text in copy.ts is version 1.
 export const PRESENCE_CONSENT_VERSION = 1;
@@ -54,7 +54,7 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
   onConsentAndEnable, onConsentOpenChange, onDisable, onOpenSettings }: DriverPresenceCardProps, consenting: boolean) {
   const { tones } = useTheme();
   const styles = useStyles();
-  const { c, align } = useCopy();
+  const { c } = useCopy();
   const view = VIEW[state], tone = tones[view.tone];
   const waiting = pending || state === 'starting';
   const blocker = BLOCKED[state];
@@ -64,13 +64,13 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
   const connectReason = waiting ? c.presence_reason_pending : blocker ? c[blocker] : startDisabled ? startReason : undefined;
 
   const status = <View accessibilityLiveRegion="polite">
-    <Row gap={8}>
+    <Row gap={space[2]}>
       <Ionicons name={view.icon} size={18} color={tone.fg} />
-      <Txt variant={lead ? 'h1' : 'label'} header={lead} style={{ flex: 1, color: tone.fg }}>{c[view.title]}</Txt>
+      <Txt variant={lead ? 'h1' : 'title'} header={lead} style={{ flex: 1, color: tone.fg }}>{c[view.title]}</Txt>
     </Row>
     <Txt variant="caption">{c[view.body]}</Txt>
     {state === 'online' && <Txt variant="caption">{requestsOn ? c.presence_requests_on : c.presence_requests_off}</Txt>}
-    {!!error && <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" accessibilityLabel={aloud(error)} style={[styles.error, { textAlign: align }]}>{error}</Text>}
+    {!!error && <Banner icon="alert-circle-outline" tone="problem" role="alert" text={error} />}
     {connectReason && (showConnect || showDisconnect && waiting) && <Reason>{connectReason}</Reason>}
   </View>;
 
@@ -125,16 +125,17 @@ export function BackgroundLocationAction({ onRequest, onOpenSettings }: {
       {Platform.OS === 'android' && <Txt variant="caption">{c.presence_bg_android}</Txt>}
       <Button title={c.presence_bg_action} icon="location-outline" variant="outline" loading={asking} onPress={() => { void ask(); }} />
       {result && <View accessibilityLiveRegion="polite">
-        <Txt variant="label">{result === 'granted' ? c.presence_bg_granted : result === 'device_off' ? c.presence_bg_device_off : c.presence_bg_not_on}</Txt>
+        <Note icon={result === 'granted' ? 'checkmark-circle-outline' : 'alert-circle-outline'} tone={result === 'granted' ? undefined : 'attention'}>
+          {result === 'granted' ? c.presence_bg_granted : result === 'device_off' ? c.presence_bg_device_off : c.presence_bg_not_on}
+        </Note>
         {(result === 'refused' || result === 'device_off') && onOpenSettings && <Button title={c.presence_open_settings} variant="ghost" icon="settings-outline" onPress={() => onOpenSettings(result === 'device_off')} />}
       </View>}
     </View>}
   </View>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
-  gap: { marginTop: 4 },
-  actions: { gap: 8 },
-  consent: { gap: 8, paddingVertical: 12 },
-  error: { color: palette.error, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, marginTop: 4 },
+const useStyles = themedStyles(() => StyleSheet.create({
+  gap: { marginTop: space[1] },
+  actions: { gap: space[2] },
+  consent: { gap: space[2], paddingVertical: space[3] },
 }));

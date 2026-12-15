@@ -13,6 +13,7 @@ type LiveOrderState = {
   safetyHold?: boolean;
   shop?: unknown;
   destinationChange?: unknown;
+  pendingPickup?: unknown;
 };
 
 const stringField = (value: unknown, key: string) => value && typeof value === 'object' && key in value
@@ -38,6 +39,7 @@ export function orderLiveStateTag(o: LiveOrderState): string {
     stringField(o.shop, 'state'),
     nestedStringField(o.shop, 'change', 'id'),
     stringField(o.destinationChange, 'id'),
+    ...(o.pendingPickup ? [stringField(o.pendingPickup, 'id')] : []),
   ]);
 }
 

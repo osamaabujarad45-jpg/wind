@@ -13,6 +13,8 @@ import { readHomeDestination, shopAddressForOrder } from '../../personal-service
 import PinSheet from '../../pin-sheet';
 import { recoveryStorage } from '../../recovery-storage';
 import { useSession } from '../../session';
+import { PaymentMethodSelector } from '../../payment-method-selector';
+import { effectivePaymentRail, paymentRailLabel, type PaymentRailId } from '../../payment-rails';
 import { cartGoods, clearCart, refreshCart, setPolicy, setQuantity, storedCart, useCart } from '../../shop-cart';
 import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
 import { ShopCartLowerNote } from '../../shop-pricing-views';
@@ -30,7 +32,7 @@ type AccountDelivery = { accountId: number | null; address: DeliveryAddress };
 export default function ShopCart() {
   const { palette } = useTheme();
   const { c, err, language, money } = useCopy();
-  const { me } = useSession();
+  const { me, paymentMethods } = useSession();
   const { changes, destinationOrder } = useLocalSearchParams<{ changes?: string; destinationOrder?: string }>();
   const cart = useCart(me?.user.id ?? null);
   const accountId = me?.user.role === 'customer' ? me.user.id : null;
@@ -51,6 +53,10 @@ export default function ShopCart() {
   const setDeliveryAddress = useCallback((address: DeliveryAddress) => setEdit({ accountId, address }), [accountId]);
   const { point, note } = deliveryAddress ?? preferred ?? { point: null, note: '' };
   const [limit, setLimit] = useState<(typeof limits)[number]>(0.1);
+  // Horizon 2 Pillar 4: the checkout rail, fail-closed to the market's active rails; cash keeps the cash-only terms verbatim.
+  const [railChoice, setRailChoice] = useState<PaymentRailId | null>(null);
+  const selectedRail: PaymentRailId = effectivePaymentRail(paymentMethods, railChoice) ?? 'cash';
+  const payCash = selectedRail === 'cash';
   const [policyItem, setPolicyItem] = useState<number | null>(null);
   const [pinSelection, setPinSelection] = useState<AccountDelivery | null>(null);
   const pinAddress = pinSelection?.accountId === accountId ? pinSelection.address : null;
@@ -96,7 +102,7 @@ export default function ShopCart() {
         await clearCheckout(current);
         if (current()) {
           setPending(null);
-          const needsReview = code === 'price_changed' || code === 'unavailable_item';
+          const needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed';
           setCartNeedsRefresh(needsReview);
           if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
         }
@@ -118,13 +124,17 @@ export default function ShopCart() {
       setLoadedKey(key); setPending(command);
       if (!command) return;
       let answer: ReturnType<typeof pendingOutcome> = { state: 'unknown' };
+      let receiptError: unknown = null;
       try {
         answer = pendingOutcome(await api<unknown>(`/orders/commands/${command.requestId}`), command);
-      } catch { /* Keep the command until an authoritative receipt can be read. */ }
+      } catch (e) { receiptError = e; /* Keep the command until an authoritative receipt can be read. */ }
       if (!current()) return;
       if (answer.state !== 'absent') setReenterRequestId(null);
       if (answer.state === 'present') { await finish(command, answer.orderId, current); return; }
-      if (answer.state === 'unknown' && (action !== 'retry' || Date.now() + serverOffset() >= command.commandExpiresAt)) return;
+      if (answer.state === 'unknown' && (action !== 'retry' || Date.now() + serverOffset() >= command.commandExpiresAt)) {
+        if (action === 'retry' && receiptError) setError(err(receiptError));
+        return;
+      }
       // A confirmed-absent command older than the draft lifetime can release the form even if the ciphertext will not open.
       const draftExpired = answer.state === 'absent' && Date.now() + serverOffset() >= command.commandExpiresAt + deliveryRecoveryMs;
       const reenter = answer.state === 'absent' && typeof action === 'object' && action.reenterFor === command.requestId;
@@ -148,14 +158,14 @@ export default function ShopCart() {
         setPending(null);
         setReenterRequestId(null);
         setDeliveryAddress({ point: restored?.dropoffPoint ?? null, note: restored?.dropoffNote ?? '' });
-        setContact(restored?.contact ?? defaultContact); setLimit(restored?.agreeLimit ?? 0.1);
+        setContact(restored?.contact ?? defaultContact); setLimit(restored?.agreeLimit ?? 0.1); setRailChoice(restored?.paymentMethod ?? null);
         setError(restored ? '' : c.shopRecoveryReenter);
       } else if (delivery && Date.now() + serverOffset() < command.commandExpiresAt) {
         setError('');
         await send(command, delivery, current, true);
       }
     }, key); } catch { if (current()) setError(c.bookingStorageError); }
-  }, [key, clearCheckout, finish, send, defaultContact, setDeliveryAddress, c.bookingStorageError, c.shopRecoveryReenter]);
+  }, [key, clearCheckout, finish, send, defaultContact, setDeliveryAddress, c.bookingStorageError, c.shopRecoveryReenter, err]);
   useFocusEffect(useCallback(() => {
     let focused = true;
     visible.current = true;
@@ -200,7 +210,7 @@ export default function ShopCart() {
   const reason = shortage || (outsideTown ? townRule : '') || (note.trim().length < 3 ? c.shopNoteNeeded : !deliveryContact ? c.err_invalid_phone : '');
   const openPin = () => setPinSelection({ accountId, address: { point, note } });
   const shopInfo = { merchantId: cart.merchantId, merchantName: cart.merchantName, city: cart.city, minOrderAgorot: cart.minOrderAgorot,
-    deliveryFeeAgorot: cart.deliveryFeeAgorot, serviceFeeAgorot: cart.serviceFeeAgorot };
+    deliveryFeeAgorot: cart.deliveryFeeAgorot, serviceFeeAgorot: cart.serviceFeeAgorot, ...(cart.open !== undefined ? { open: cart.open } : {}) };
   async function reviewCart() {
     if (!cart || placing.current) return;
     const revision = apiSessionRevision(), current = () => revision === apiSessionRevision();
@@ -210,7 +220,7 @@ export default function ShopCart() {
       const latest = await api<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${cart.merchantId}`);
       if (!await refreshCart(latest.merchant, latest.items, current) || !current()) return;
       setCartNeedsRefresh(false);
-      setError(c.shopCartReviewUpdated);
+      setError(latest.merchant.open === false ? c.err_shop_closed : c.shopCartReviewUpdated);
     } catch (e) { if (current()) setError(err(e)); }
     finally {
       if (current()) scroll.current?.scrollTo({ y: 0, animated: false });
@@ -232,7 +242,8 @@ export default function ShopCart() {
         const command = newShopCheckout(cart);
         const delivery: ShopDelivery = { requestId: command.requestId, expectedGoodsAgorot: goods, agreeLimit: limit,
           expectedDeliveryFeeAgorot: cart.deliveryFeeAgorot, expectedServiceFeeAgorot: cart.serviceFeeAgorot,
-          dropoffCity, dropoffPoint: point, dropoffNote: note.trim(), contact: deliveryContact };
+          dropoffCity, dropoffPoint: point, dropoffNote: note.trim(), contact: deliveryContact,
+          ...(!payCash && { paymentMethod: selectedRail }) };
         await recoveryStorage.write('shop-checkout', delivery, deliveryRecoveryMs);
         if (!current()) return;
         await storage.set(key, JSON.stringify(command), true);
@@ -243,7 +254,7 @@ export default function ShopCart() {
     } catch { if (current()) setError(c.bookingStorageError); }
     finally { placing.current = false; setBusy(false); }
   }
-  const footer = cartNeedsRefresh
+  const footer = cartNeedsRefresh || cart.open === false
     ? <Button title={c.shopCartReview} loading={busy} onPress={reviewCart} />
     : !point
       ? <Button title={c.shopPinSet} icon="location-outline" onPress={openPin} />
@@ -252,7 +263,7 @@ export default function ShopCart() {
         : undefined;
   return <Screen footer={footer} scrollRef={scroll}>
     <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
-    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error}</ErrorText>}
+    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error || (cart.open === false ? c.err_shop_closed : '')}</ErrorText>}
     {!!changes && <View style={{ marginBottom: space[4] }}><Note icon="information-circle-outline" tone="attention">{`${c.shopAgainChanged}: ${isolate(changes)}`}</Note></View>}
     <View style={{ marginBottom: space[5] }} onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
       <Section title={c.shopItems} />
@@ -264,7 +275,7 @@ export default function ShopCart() {
         return <View key={l.itemId} style={{ paddingTop: space[2], borderTopWidth: 1, borderTopColor: palette.line }}>
           <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
             <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}{l.byWeight ? ` · ${c.shopEstimateShort}` : ''}</Txt>
-            <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} onChange={q => setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q)} />
+            <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} canIncrease={cart.open !== false} onChange={q => setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q)} />
           </Row>
           <ListRow icon="swap-horizontal-outline" label={c.shopIfMissing} value={c[`shopPolicy_${l.policy}`]} expanded={expanded}
             onPress={() => setPolicyItem(expanded ? null : l.itemId)} />
@@ -293,9 +304,10 @@ export default function ShopCart() {
       <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} />
       <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" />
     </View>
+    <PaymentMethodSelector paymentMethods={paymentMethods} value={selectedRail} disabled={busy} onChange={setRailChoice} />
     <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: space[4], gap: space[1] }}>
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Txt variant="title" header style={{ flexShrink: 1 }}>{c.shopCashAtDoor}</Txt>
+        <Txt variant="title" header style={{ flexShrink: 1 }}>{payCash ? c.shopCashAtDoor : c.total}</Txt>
         <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((goods + fees) / 100)}</Txt>
       </Row>
       <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopGoodsEstimate}</Txt><Txt style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(goods / 100)}</Txt></Row>
@@ -303,7 +315,7 @@ export default function ShopCart() {
       <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'], color: cart.serviceFeeAgorot === 0 ? palette.olive : palette.ink }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>
       <ShopCartLowerNote deliveryFeeAgorot={cart.deliveryFeeAgorot} />
       {weighed && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>}
-      <Txt variant="caption">{c.shopCashOnly} {c.noChangeBook}</Txt>
+      <Txt variant="caption">{payCash ? <>{c.shopCashOnly} {c.noChangeBook}</> : fill(c.payByRail, { m: paymentRailLabel(paymentMethods, selectedRail, language) })}</Txt>
       {!footer && <>
         {error !== c.shopCartReviewUpdated && <ErrorText>{error}</ErrorText>}
         <Button title={c.shopPlace} trailing={money((goods + fees) / 100)} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />

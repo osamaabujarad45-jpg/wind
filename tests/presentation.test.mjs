@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { againForm, canOrderAgain, canSendAnother, newBooking, orderRequest, pickupForm, readBooking } from '../src/booking.ts';
-import { locationState, publicFixClock, publicFixAgeMs, retainedPublicFix } from '../src/location-state.ts';
+import { locationState, publicEtaRemainingMs, publicFixClock, publicFixAgeMs, retainedPublicFix } from '../src/location-state.ts';
 import { noteServerDate } from '../src/api-client.ts';
 import { copy, statusText } from '../src/copy.ts';
 import { currentRank, isOpen, keepOlder, safetyKinds, withOlder } from '../src/model.ts';
@@ -161,6 +161,14 @@ assert.equal(retainedPublicFix(null, 60_000), null);
 noteServerDate(new Date(60_000).toUTCString(), 60_000);
 // Moving the device clock backwards while offline must not renew a cached location.
 const lease = publicFixClock(location, 60_000, 1_000);
+const oldRoute = { fixUpdatedAt: location.updatedAt };
+assert.equal(publicEtaRemainingMs(location, lease, oldRoute, -3_540_000, 30_999), 1);
+assert.equal(publicEtaRemainingMs(location, lease, oldRoute, -3_540_000, 31_000), 0, 'strict 30s even without an envelope');
+assert.equal(publicEtaRemainingMs(location, lease, oldRoute, 90_999, 31_999), 0);
+assert.equal(publicEtaRemainingMs({ updatedAt: 65_000 }, lease, oldRoute, 67_000, 8_000), 0, 'new fix drops old approach');
+const earlyExpiry = { ...oldRoute, eta: { validity: { expiresAt: 70_000 } } };
+assert.equal(publicEtaRemainingMs(location, lease, earlyExpiry, 68_000, 9_000), 2_000);
+assert.equal(publicEtaRemainingMs(location, lease, earlyExpiry, 70_000, 11_000), 0);
 assert.equal(publicFixAgeMs(location, -3_540_000, lease, 61_000), 60_000);
 assert.equal(retainedPublicFix(location, -3_540_000, lease, 121_001), null);
 assert.equal(publicFixAgeMs({ ...location, updatedAt: 61_000 }, 61_000, lease, 121_001), 0, 'a different fix does not inherit the prior lease');

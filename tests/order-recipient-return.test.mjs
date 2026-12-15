@@ -6,8 +6,46 @@ import { randomUUID } from 'node:crypto';
 import { rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { registerOrderRecipientRoutes } from '../server/domain/order-recipient.ts';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from './support/api.mjs';
+
+// Force the read/write interleaving even if a test machine runs requests serially.
+// Execute the handler's real SQL against a tiny SQLite fixture. The test injection
+// bypasses the outer lock on purpose to prove the compare-and-set is independent.
+for (const [attempt, laterAsk] of [[1, true], [2, false]]) {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, service TEXT, status TEXT, exception_reason TEXT,
+      updated_at INTEGER, resend_requested_at INTEGER);
+      CREATE TABLE security_events (order_id INTEGER, action TEXT, created_at INTEGER);
+      INSERT INTO orders VALUES (1, 'parcel', 'on_hold', 'absent', 1, NULL)`);
+    const failure = db.prepare("INSERT INTO security_events VALUES (1, 'DELIVERY_EXCEPTION', ?)");
+    for (let i = 1; i <= attempt; i++) failure.run(i);
+    const policy = async () => {
+      const n = db.prepare('SELECT COUNT(*) AS n FROM security_events').get().n;
+      return { attempt: n, allowed: n < 3, since: n };
+    };
+    let ask;
+    const sender = { id: 7 };
+    registerOrderRecipientRoutes((_method, path, fn) => { if (path.endsWith('/resend-request')) ask = fn; }, {
+      serializeResend: fn => fn(),
+      deliveryPolicy: policy,
+      fail: (_status, code) => { throw new Error(code); },
+      getOrder: async () => ({ id: 1, customerId: sender.id, service: 'parcel', status: 'on_hold', exceptionReason: 'absent',
+        resendHold: await policy(), resendRequestedAt: db.prepare('SELECT resend_requested_at AS at FROM orders').get().at }),
+      run: async (sql, ...args) => {
+        failure.run(attempt + 1); // support resumed delivery, then the same reason was reported again
+        if (laterAsk) db.exec('UPDATE orders SET resend_requested_at = 9');
+        return db.prepare(sql).run(...args);
+      },
+      wakeOrderLive: () => assert.fail('a stale ask cannot notify observers'),
+    });
+    await assert.rejects(ask({ params: ['1'], user: sender, body: {} }), /order_changed/);
+    assert.equal(db.prepare('SELECT resend_requested_at AS at FROM orders').get().at, laterAsk ? 9 : null);
+  } finally { db.close(); }
+}
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-recipient-return-'));
 process.env.DB_PATH = join(dir, 'test.db');
@@ -62,7 +100,7 @@ try {
   assert.deepEqual([nameOnly.recipientName, nameOnly.recipientPhone], ['Sara', '0599800010'], 'name-only edit keeps the phone');
   assert.equal((await call(`/orders/${booked.id}/recipient`, { token: driver.token, expect: 409, body: { recipientPhone: '0599800013' } })).error, 'cannot_edit_recipient', 'the assigned captain can see the order but cannot edit its recipient');
 
-  // ---- finished orders are closed to edits; a recorded return ask still replays ----
+  // A recorded ask replays only while the order is open.
   order = await advance({ ...order, status: 'at_pickup' });
   assert.equal(order.status, 'in_transit');
   const replayInTransit = await call(`/orders/${booked.id}/return-request`, { token: sender.token, body: {} });
@@ -95,13 +133,53 @@ try {
   assert.equal(resentReplay.resendRequestedAt, resent.resendRequestedAt, 'resend replay returns the recorded ask');
   assert.equal((await call(`/orders/${second.id}/resend-request`, { token: other.token, expect: 404, body: {} })).error, 'not_found');
 
+  // The same scenario runs against real SQLite and PostgreSQL. A support decision resolves
+  // one hold; a later failure by the same captain with the same reason is a distinct decision.
+  const ask = (body, expect = 200) => call(`/orders/${second.id}/resend-request`, { token: sender.token, body, expect });
+  const decide = (expect = 200) => call(`/admin/orders/${second.id}/resolve`, {
+    token: admin.token, body: { action: 'reattempt', reason: 'Try again after calling' }, expect,
+  });
+  const failAgain = () => call(`/orders/${second.id}/exception`, { token: driver.token,
+    body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', note: 'No answer' } });
+  assert.deepEqual(held.resendHold, { attempt: 1, allowed: true });
+  await decide();
+  assert.equal((await ask({ attempt: 1 })).resendRequestedAt, resent.resendRequestedAt, 'lost reply after a decision');
+  await failAgain();
+  const hold2 = await call(`/orders/${second.id}`, { token: sender.token });
+  assert.deepEqual(hold2.resendHold, { attempt: 2, allowed: true });
+  assert.equal(hold2.resendRequestedAt, null);
+  assert.equal((await ask({ attempt: 1 }, 409)).error, 'order_changed', 'a delayed first request cannot apply to hold two');
+  const pair = await Promise.all([ask({ attempt: 2 }), ask({ attempt: 2 })]);
+  assert.ok(pair[0].resendRequestedAt > 0);
+  assert.equal(pair[0].resendRequestedAt, pair[1].resendRequestedAt);
+  const support = await call(`/orders/${second.id}`, { token: admin.token });
+  assert.equal(support.reattemptAllowed, true);
+  assert.equal(support.resendRequestedAt, pair[0].resendRequestedAt);
+  assert.equal(support.returnRequestedAt, freshAsk.returnRequestedAt);
+  assert.equal(support.resendHold, undefined);
+  await decide();
+  await failAgain();
+  const hold3 = await call(`/orders/${second.id}`, { token: sender.token });
+  assert.deepEqual(hold3.resendHold, { attempt: 3, allowed: false });
+  assert.equal(hold3.resendRequestedAt, null);
+  for (const denied of await Promise.all([ask({}, 409), ask({ attempt: 3 }, 409)]))
+    assert.equal(denied.error, 'reattempt_limit');
+  assert.equal((await decide(409)).error, 'reattempt_limit');
+  assert.equal((await call(`/orders/${second.id}`, { token: admin.token })).resendRequestedAt, null);
+  assert.equal((await call(`/orders/${second.id}`, { token: driver.token })).resendHold, undefined);
+
   const ride = { service: 'ride', option: '1', dropoffPoint: { latitude: 32.2211, longitude: 35.2544 } };
   const { price: ridePrice } = await call('/price', { token: sender.token, body: { ...parcel, ...ride } });
   const rideOrder = await call('/orders', { token: sender.token, body: { ...parcel, ...ride, pricing: 'smart', quotedPrice: ridePrice, requestId: randomUUID() } });
   assert.equal((await call(`/orders/${rideOrder.id}/recipient`, { token: sender.token, expect: 409, body: { recipientPhone: '0599800014' } })).error, 'cannot_edit_recipient', 'rides have no recipient');
 
   const third = await bookParcel();
+  const assigned = await call(`/jobs/${third.id}/accept`, { token: driver.token, body: {} });
+  await advance(assigned);
+  await call(`/orders/${third.id}/return-request`, { token: sender.token, body: {} });
   await call(`/orders/${third.id}/cancel`, { token: sender.token, body: {} });
+  assert.equal((await call(`/orders/${third.id}/return-request`, { token: sender.token, expect: 409, body: {} })).error, 'cannot_request_return',
+    'an old return request cannot be acknowledged after pickup was cancelled');
   assert.equal((await call(`/orders/${third.id}/recipient`, { token: sender.token, expect: 409, body: { recipientPhone: '0599800015' } })).error, 'cannot_edit_recipient', 'a cancelled parcel keeps its recipient');
   console.log('Recipient-edit and return-request checks passed: sender-only edits, pickup-gated idempotent return ask, finished orders closed.');
 } finally {

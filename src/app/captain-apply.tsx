@@ -69,7 +69,7 @@ export default function CaptainApply() {
           },
           documents,
         });
-        await refresh(true);
+        await refresh().catch(() => undefined);
         setStep(4);
       } catch (e) {
         setError(err(e));

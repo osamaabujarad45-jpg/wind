@@ -3,6 +3,15 @@
   "scope": "Additive protocols after the frozen WP01 installed-client inventory; each anonymous boundary executes on SQLite and PostgreSQL.",
   "modules": [
     {
+      "packet": "pickup-correction",
+      "source": "server/domain/pickup-change.ts",
+      "registrar": "registerPickupRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/orders/:id/pickup", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/orders/:id/pickup/decision", "anonymousStatus": 401 }
+      ]
+    },
+    {
       "packet": "verified-email-reset",
       "source": "server/domain/firebase-email.ts",
       "registrar": "registerRecoveryEmailRoutes",
@@ -826,6 +835,33 @@
         { "method": "GET", "path": "/api/admin/place-withdrawals", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/place-withdrawals", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/place-withdrawals/:id/restore", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "rea-recent-recipients",
+      "source": "server/domain/recent-recipients.ts",
+      "registrar": "registerRecentRecipientRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/me/recipients", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/me/recipients/remove", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "horizon1-markets",
+      "source": "server/domain/markets.ts",
+      "registrar": "registerMarketRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/markets", "anonymousStatus": 200 },
+        { "method": "GET", "path": "/api/markets/([^/]+)", "anonymousStatus": 404 },
+        { "method": "GET", "path": "/api/payments/methods", "anonymousStatus": 200 }
+      ]
+    },
+    {
+      "packet": "horizon2-wallet",
+      "source": "server/domain/wallet.ts",
+      "registrar": "registerWalletRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/me/wallet", "anonymousStatus": 401 }
       ]
     }
   ]

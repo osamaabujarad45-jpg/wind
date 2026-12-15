@@ -1,5 +1,5 @@
 // Pieces shared by the customer, driver and admin screens.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Platform, Share, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -10,6 +10,7 @@ import { city, HISTORY_PAGE, isOpen, isolate, keepOlder, ltr, orderCode, withOld
 import { dayKey, HEBRON } from './booking';
 import { arrivingNow, etaBucket, kmLabel } from './map-math';
 import { useSession } from './session';
+import { useOnce } from './use-once';
 import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraRequest } from './entra-auth';
 import { statusText, type Copy } from './copy';
 import { openProfiles, ProfileDot, profilesLabel } from './profile-switch';
@@ -27,25 +28,43 @@ export const serviceMeta: Record<Service, { icon: IconName }> = {
 
 export { statusText };
 
+const dateTimeFormatters = {
+  ar: {
+    time: new Intl.DateTimeFormat('ar-PS-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Hebron' }),
+    date: new Intl.DateTimeFormat('ar-PS-u-nu-latn', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Hebron' }),
+    weekdayDay: new Intl.DateTimeFormat('ar-PS-u-nu-latn', { weekday: 'short', day: 'numeric', timeZone: HEBRON }),
+    shortTime: new Intl.DateTimeFormat('ar-PS-u-nu-latn', { hour: 'numeric', minute: '2-digit', timeZone: HEBRON }),
+  },
+  en: {
+    time: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Hebron' }),
+    date: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Hebron' }),
+    weekdayDay: new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', timeZone: HEBRON }),
+    shortTime: new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: '2-digit', timeZone: HEBRON }),
+  },
+};
+
 export function useFormat() {
   const { language } = useCopy();
-  const locale = language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB'; // Latin digits, like prices and order codes
-  const time = (ms: number) => new Date(ms).toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Hebron' });
-  return {
-    date: (ms: number) => new Date(ms).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Hebron' }),
-    time,
-    // chat bubbles: today's messages carry the time alone, older ones the date too
-    stamp: (ms: number) => dayKey(ms) === dayKey(Date.now()) ? timeLabel(ms, language) : time(ms),
-  };
+  return useMemo(() => {
+    const f = dateTimeFormatters[language];
+    const time = (ms: number) => f.time.format(ms);
+    return {
+      date: (ms: number) => f.date.format(ms),
+      time,
+      // chat bubbles: today's messages carry the time alone, older ones the date too
+      stamp: (ms: number) => dayKey(ms) === dayKey(Date.now()) ? f.shortTime.format(ms) : time(ms),
+    };
+  }, [language]);
 }
 
-const fmt = (language: 'ar' | 'en') => language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB';
 function dayLabel(ms: number, language: 'ar' | 'en', c: { today: string; tomorrow: string }) {
-  const key = dayKey(ms);
-  return key === dayKey(Date.now()) ? c.today : key === dayKey(Date.now() + 86_400_000) ? c.tomorrow
-    : new Date(ms).toLocaleDateString(fmt(language), { weekday: 'short', day: 'numeric', timeZone: HEBRON });
+  const key = dayKey(ms), today = dayKey(Date.now());
+  // Advance the Hebron calendar date, not the instant: a local day can be 23 or 25 hours.
+  const tomorrow = new Date(Date.parse(today + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+  return key === today ? c.today : key === tomorrow ? c.tomorrow
+    : dateTimeFormatters[language].weekdayDay.format(ms);
 }
-const timeLabel = (ms: number, language: 'ar' | 'en') => new Date(ms).toLocaleTimeString(fmt(language), { hour: 'numeric', minute: '2-digit', timeZone: HEBRON });
+const timeLabel = (ms: number, language: 'ar' | 'en') => dateTimeFormatters[language].shortTime.format(ms);
 
 // Day chips over that day's slots (scheduleSlots); picking a day picks its first slot. Booking and a parcel's reschedule share it.
 export function SlotPicker({ slots, value, onChange }: { slots: number[]; value: number; onChange: (slot: number) => void }) {
@@ -196,6 +215,15 @@ export function OrderRow({ order, index = 0, status = true, compact = false, gro
   const { c, language, money, rtl } = useCopy();
   const { time } = useFormat();
   const { me } = useSession();
+  // An unchanged polling payload skips parent setState (src/api.ts); schedule one timer for the 30-min bookedAhead boundary.
+  const [, setReleaseTick] = useState(0);
+  useEffect(() => {
+    if (order.status !== 'searching' || !order.scheduledFor) return;
+    const wait = order.scheduledFor - 30 * 60_000 - Date.now();
+    if (wait <= 0) return;
+    const timer = setTimeout(() => setReleaseTick(n => n + 1), Math.min(wait + 50, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [order.status, order.scheduledFor]);
   const mine = me?.user.role === 'driver' && order.driverId === me.user.id;
   // A shop order's door cash, as on its detail page; the captain's own trips keep the fare, which is what they earn from.
   const total = order.shop && !mine ? order.shop.cashAgorot / 100 : order.price;
@@ -220,7 +248,7 @@ export function OrderRow({ order, index = 0, status = true, compact = false, gro
             <Txt variant="caption" style={{ flexShrink: 1 }}>{service}</Txt>
             <Txt variant="label" style={order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }}>{money(total)}</Txt>
           </Row>
-          <Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} />
+          <Row><Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /></Row>
           <Row gap={8} style={{ flexWrap: 'wrap' }}>
             <Txt variant="micro" style={{ flexShrink: 1 }}>{when}</Txt>
             <Txt variant="micro">{ltr(orderCode(order.id))}</Txt>
@@ -340,7 +368,7 @@ function InviteRow() {
 export function PlanCard({ disclosure = false }: { disclosure?: boolean } = {}) {
   const { palette, tones } = useTheme();
   const { me, refresh } = useSession();
-  const { c, err } = useCopy();
+  const { c, err, rtl } = useCopy();
   const { date } = useFormat();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -368,7 +396,7 @@ export function PlanCard({ disclosure = false }: { disclosure?: boolean } = {}) 
   const title = isPlus ? c.plusTitle : c.proTitle;
   const expiry = sub?.status === 'active' && sub.endsAt ? fill(c.subActive, { date: date(sub.endsAt) }) : undefined;
   const nextStep = c.subPending;
-  const action = !sub && <View style={{ marginTop: 10, alignSelf: 'flex-start' }}><Button title={c.subscribe} size="sm" icon="sparkles-outline"
+  const action = !sub && <View style={{ marginTop: 10, alignSelf: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.subscribe} size="sm" icon="sparkles-outline"
     variant={disclosure ? 'outline' : 'primary'} onPress={subscribe} loading={busy} /></View>;
   if (disclosure) return sub ? <Row gap={12} style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 8 }}>
     <Ionicons name="sparkles-outline" size={iconSize.lg} color={palette.secondary} />
@@ -433,26 +461,29 @@ export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const entra = useEntraReauth('/me/password/challenge', open);
+  const once = useOnce();
 
   async function save(microsoft = false) {
-    setBusy(true);
-    setError('');
-    try {
-      const proof = microsoft && entra.request ? await signInWithEntra(entra.request) : { current };
-      if (!proof) return;
-      await api('/me/password', { ...proof, password: next });
-      haptic.success();
-      setOpen(false);
-      setCurrent('');
-      setNext('');
-      setMessage(c.passwordChanged);
-    } catch (e) {
-      haptic.error();
-      setError(err(e));
-    } finally {
-      setBusy(false);
-      if (microsoft) entra.retry(); // a proof works once
-    }
+    await once(async () => {
+      setBusy(true);
+      setError('');
+      try {
+        const proof = microsoft && entra.request ? await signInWithEntra(entra.request) : { current };
+        if (!proof) return;
+        await api('/me/password', { ...proof, password: next });
+        haptic.success();
+        setOpen(false);
+        setCurrent('');
+        setNext('');
+        setMessage(c.passwordChanged);
+      } catch (e) {
+        haptic.error();
+        setError(err(e));
+      } finally {
+        setBusy(false);
+        if (microsoft) entra.retry(); // a proof works once
+      }
+    });
   }
 
   // A row inside a ListGroup; opens in place into the form.
@@ -598,6 +629,7 @@ export function AccountScreen() {
       <PasswordCard inline />
     </ListGroup>
     <ListGroup bare>
+      {user.role === 'customer' && profile?.mode !== 'shop' && <ListRow icon="bookmark-outline" label={c.savedPlaces} onPress={() => router.push('/places')} />}
       <ListRow icon="language-outline" label={c.languageTitle} value={c.language} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
       <ThemeRow captain={user.role === 'driver'} />
       {pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}

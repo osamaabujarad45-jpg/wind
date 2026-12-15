@@ -14,8 +14,8 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 // WP08 operational tables are PostgreSQL-only: quotes are 120s-ephemeral and road
 // restrictions/policy move only via the operator policy exchange, never snapshot import.
-export const NON_LEGACY_TABLES = new Set(['native_push_tokens', 'quotes', 'road_restrictions', 'road_restriction_policy', 'destination_changes', 'dispatch_rounds', 'dispatch_offers', 'assignment_history', 'ride_lifecycle', 'ride_boarding_attempts', 'order_declared_scope', 'custody_records', 'order_scope_checks', 'private_objects', 'private_object_reads', 'ledger_accounts', 'ledger_journals', 'ledger_entries', 'cash_receipts', 'cash_receipt_events','payment_intents','payment_attempts','payment_events','refunds','merchant_cod','merchant_cod_events','support_cases','support_case_events','staff_actions','financial_approvals']);
-const NATIVE_PUSH_COLUMNS = ['token_hash','user_id','auth_session_hash','device_hash','platform','expo_push_token','lang','prefs_json','created_at','updated_at','disabled_at'];
+export const NON_LEGACY_TABLES = new Set(['native_push_tokens', 'quotes', 'road_restrictions', 'road_restriction_policy', 'destination_changes', 'pickup_changes', 'dispatch_rounds', 'dispatch_offers', 'assignment_history', 'ride_lifecycle', 'ride_boarding_attempts', 'order_declared_scope', 'custody_records', 'order_scope_checks', 'private_objects', 'private_object_reads', 'ledger_accounts', 'ledger_journals', 'ledger_entries', 'cash_receipts', 'cash_receipt_events','payment_intents','payment_attempts','payment_events','refunds','merchant_cod','merchant_cod_events','support_cases','support_case_events','staff_actions','financial_approvals']);
+const NATIVE_PUSH_COLUMNS = ['token_hash','user_id','auth_session_hash','device_hash','platform','expo_push_token','lang','prefs_json','created_at','updated_at','disabled_at','channel_set'];
 // Optional operator CLI history is outside the delivery-data migration contract.
 // It stays in the source snapshot; the PostgreSQL API keeps this feature gated.
 NON_LEGACY_TABLES.add('opencode_jobs');
@@ -145,7 +145,8 @@ export async function reconcile(snapshot: Snapshot, database: Persistence) {
       targetRowsHash: hash(rows.map(row=>content(table,row)).sort().join('\n')) });
   }
   // Compared by content: JSONB reorders keys and comes back parsed, and only the hash ever reaches the report.
-  const pushRows = (rows: Row[]) => new Map(rows.map(row => [hash(String(row.token_hash)), stable({ ...row, prefs_json: stable(typeof row.prefs_json === 'string' ? JSON.parse(row.prefs_json) : row.prefs_json) })]));
+  // A snapshot from before 08a has no channel_set: it reads as NULL, as the import stores it.
+  const pushRows = (rows: Row[]) => new Map(rows.map(row => [hash(String(row.token_hash)), stable({ ...row, channel_set: row.channel_set ?? null, prefs_json: stable(typeof row.prefs_json === 'string' ? JSON.parse(row.prefs_json) : row.prefs_json) })]));
   const pushSource = pushRows(snapshot.rows.native_push_tokens ?? []), pushTarget = pushRows(await database.all(`SELECT ${NATIVE_PUSH_COLUMNS.join(',')} FROM native_push_tokens`));
   for (const [key, value] of pushSource) if (pushTarget.get(key) !== value) mismatches.push({ table: 'native_push_tokens', key, reason: pushTarget.has(key) ? 'row/multiplicity differs' : 'missing key' });
   for (const key of pushTarget.keys()) if (!pushSource.has(key)) mismatches.push({ table: 'native_push_tokens', key, reason: 'unexpected key' });
@@ -218,7 +219,7 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
       // Shop delivery tables (migration 33) are absent from a snapshot taken before the shop line; present rows import normally.
       const optionalLegacy = new Set(['order_command_rejections', 'merchants', 'merchant_hours', 'merchant_items', 'shop_orders', 'shop_lines', 'shop_snapshots',
         'shop_changes', 'shop_handover_checks', 'shop_seals', 'shop_faults', 'shop_ledger', 'courier_block_reviews', 'support_threads', 'support_messages', 'recovery_email_proofs',
-        'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit']);
+        'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit', 'hidden_recipients']);
       for (const name of new Set(legacyTables)) if (!optionalLegacy.has(name) && !snapshot.tables.some(t => t.name === name)) errors.push({ table: name, reason: 'required legacy table missing from snapshot' });
       if (errors.length) throw new Error('Snapshot preflight failed');
       // Users satisfy assignment guards, and reviews reference the already imported orders.
@@ -246,7 +247,7 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
       for (const row of snapshot.rows.native_push_tokens ?? []) {
         await database.run('SAVEPOINT import_row');
         try {
-          await database.run(`INSERT INTO native_push_tokens(${NATIVE_PUSH_COLUMNS.join(',')}) VALUES(?,?,?,?,?,?,?,?::jsonb,?,?,?)`, ...NATIVE_PUSH_COLUMNS.map(c => row[c]));
+          await database.run(`INSERT INTO native_push_tokens(${NATIVE_PUSH_COLUMNS.join(',')}) VALUES(?,?,?,?,?,?,?,?::jsonb,?,?,?,?)`, ...NATIVE_PUSH_COLUMNS.map(c => row[c] ?? null));
         } catch (error) {
           await database.run('ROLLBACK TO SAVEPOINT import_row');
           const e = error as { code?: string; constraint?: string };

@@ -5,11 +5,11 @@ import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, errorCode } from './api';
-import { city, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
+import { city, crowKm, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
 import { ServiceIcon } from './parts';
 import { searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
-import { parseSharedLocation, type SharedLocationError } from './shared-location';
+import { LINK_INPUT_LIMIT, placeInputValue, sharedSearchInput, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
 import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, Txt, useCopy, type IconName } from './ui';
 import { themedStyles, useTheme } from './theme-context';
@@ -26,22 +26,33 @@ const kindIcons: Record<string, IconName> = { town: 'business-outline', area: 'm
 export const sharedMessage = { out_of_range: 'sharedLocationRange', outside_area: 'sharedLocationOutside', short_plus_code: 'sharedLocationShortCode',
   bad_plus_code: 'sharedLocationBadCode', bad_link: 'sharedLocationNoLink' } as const satisfies Record<SharedLocationError, CopyKey>;
 
+/** Formats straight-line distance from the user's current anchor to a search result row (SCREENS.md P-Search). */
+export function formatSearchDistance(from: Point | null, to: Point | null | undefined, unit: string): string {
+  if (!from || !to) return '';
+  if (!Number.isFinite(from.latitude) || !Number.isFinite(from.longitude) || !Number.isFinite(to.latitude) || !Number.isFinite(to.longitude)) return '';
+  const km = crowKm(from, to);
+  if (!Number.isFinite(km) || km < 0) return '';
+  const shown = km < 10 ? km.toFixed(1) : String(Math.round(km));
+  return `${shown}\u00a0${unit}`;
+}
+
 // Without onPress the row is shown but cannot be chosen: a saved stop outside the served area keeps only its Remove control.
 // It is plain text then, not a dimmed disabled button: a 50% wash fell below AA contrast and still read as a control.
 // `detailLine` is a line placeDetail() already built with a direction mark on every part; it is shown as it is, because
 // isolate() would strip those marks and an Arabic line would then reverse its phones and times.
-function Row({ icon, title, detail, detailLine, phone, website, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; phone?: string; website?: string; onPress?: () => void; onForget?: () => void }) {
+function Row({ icon, title, detail, detailLine, distance, phone, website, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; distance?: string; phone?: string; website?: string; onPress?: () => void; onForget?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row, align, openLink } = useCopy();
   const shownDetail = detailLine || (detail ? isolate(detail) : '');
-  const label = shownDetail ? `${title}, ${spoken(shownDetail)}` : title;
+  const label = [title, shownDetail ? spoken(shownDetail) : '', distance ?? ''].filter(Boolean).join(', ');
   const content = <>
     <Ionicons name={icon} size={iconSize.md} color={palette.secondary} />
     <View style={{ flex: 1 }}>
       <Txt variant="label" numberOfLines={2} style={{ textAlign: align, ...(!onPress && { color: palette.secondary }) }}>{isolate(title)}</Txt>
       {!!shownDetail && <Txt variant="caption" numberOfLines={2} style={{ textAlign: align }}>{shownDetail}</Txt>}
     </View>
+    {!!distance && <Txt variant="caption" style={styles.distance}>{distance}</Txt>}
   </>;
   return <View style={[styles.rowWrap, { flexDirection: row }]}>
     {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
@@ -52,25 +63,33 @@ function Row({ icon, title, detail, detailLine, phone, website, onPress, onForge
   </View>;
 }
 
-export function TripSearch({ service, field, onField, pickupText, dropoffText, near, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest }: {
+export function TripSearch({ service, field, onField, pickupText, dropoffText, near, distanceFrom, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest }: {
   service?: Service; // named above the fields: the sheet looked the same for a ride and a parcel (UI review 23 Nov)
   field: TripField; onField: (field: TripField) => void;
-  pickupText: string; dropoffText: string; near: Point | null; places: Places;
+  pickupText: string; dropoffText: string; near: Point | null;
+  /** On-device display anchor for row distances; never sent in /places/suggest or /places/search network requests. */
+  distanceFrom?: Point | null;
+  places: Places;
   locating: boolean; locationError?: string; notice?: string; onRetry?: () => void;
-  onPick: (field: TripField, place: TripPlace) => void; onMap: (field: TripField, at?: Point) => void; onLocate: () => void; onClose: () => void; onForget: (id: number) => void;
+  onPick: (field: TripField, place: TripPlace) => void; onMap: (field: TripField, at?: Point, locality?: EnrichedMapHit) => void; onLocate: () => void; onClose: () => void; onForget: (id: number) => void;
   onSuggest?: (field: TripField, name: string) => void; // a typed place the index does not know can be proposed for the public map
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, language, row, rtl, align } = useCopy();
   const [query, setQuery] = useState({ pickup: '', dropoff: '' });
-  const term = query[field].trim();
+  // P-Search: a shared point is a single private map preview, never a name to autocomplete or publish.
+  const inputText = query[field].trim();
+  const location = sharedSearchInput(inputText);
+  const shared = location === 'pending' ? null : location;
+  const term = location ? '' : inputText;
   const [answer, setAnswer] = useState<{ term: string; field: TripField; hits: Hit[]; failed?: boolean } | null>(null);
-  const [wider, setWider] = useState<{ term: string; hits: Hit[] | null; failed?: string } | null>(null);
+  const [wider, setWider] = useState<{ key: string; hits: Hit[] | null; failed?: string } | null>(null);
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
   const suggestSeq = useRef(0);
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
   const nearText = near ? `&near=${near.latitude.toFixed(4)},${near.longitude.toFixed(4)}` : '';
+  const distanceOrigin = distanceFrom !== undefined ? distanceFrom : near;
   useEffect(() => {
     const seq = ++suggestSeq.current;
     if (!term) return;
@@ -89,19 +108,24 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   }, [term, field, language, nearText]);
   const shown = answer?.term === term && answer.field === field ? answer : null;
   // GEO-03: a coordinate pair, map link or Plus Code read here; a short link is read by the server, once the typing pauses.
-  const shared = term ? parseSharedLocation(term) : null;
   const linkUrl = shared && 'shortLink' in shared ? shared.shortLink : '';
   const [link, setLink] = useState<{ url: string; point?: Point; failed?: boolean } | null>(null);
   useEffect(() => {
     if (!linkUrl) return;
+    let live = true;
     const asking = new AbortController();
     const timer = setTimeout(() => {
       api<Point>(`/places/resolve-link?url=${encodeURIComponent(linkUrl)}`, undefined, 'GET', asking.signal)
-        .then(r => { if (!asking.signal.aborted) setLink({ url: linkUrl, point: { latitude: r.latitude, longitude: r.longitude } }); })
-        .catch(() => { if (!asking.signal.aborted) setLink({ url: linkUrl, failed: true }); });
+        .then(r => { if (live && !asking.signal.aborted) setLink({ url: linkUrl, point: { latitude: r.latitude, longitude: r.longitude } }); })
+        .catch(() => { if (live && !asking.signal.aborted) setLink({ url: linkUrl, failed: true }); });
     }, 300);
     // Leaving this link (or changing it) drops its answer, so an old result never shows while the next one is read.
-    return () => { asking.abort(); clearTimeout(timer); setLink(null); };
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      setLink(null);
+      try { asking.abort(); } catch { /* live also protects A -> B -> A if cancellation fails */ }
+    };
   }, [linkUrl]);
   const linked = link?.url === linkUrl ? link : null;
   const sharedPoint = shared && 'point' in shared ? shared.point : linked?.point && servedCity(linked.point) ? linked.point : null;
@@ -117,23 +141,44 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const pick = (place: TripPlace) => { suggestSeq.current++; setAnswer(null); Keyboard.dismiss(); haptic.tap(); setQuery(q => ({ ...q, [field]: '' })); onPick(field, place); };
   const pickHit = (hit: Hit) => {
     const point = { latitude: hit.latitude, longitude: hit.longitude }, near_ = servedCity(point);
-    if (near_) pick({ city: near_, point, note: hit.name });
+    if (!near_) return;
+    if (hit.kind === 'town' || hit.kind === 'area') {
+      // The index point represents a locality, not a selected pickup or delivery spot.
+      suggestSeq.current++; setAnswer(null); setWider(null); Keyboard.dismiss(); haptic.tap();
+      onMap(field, point, hit);
+    } else pick({ city: near_, point, note: hit.name });
   };
-  const wide = wider?.term === term ? wider : null;
+  const wideKey = JSON.stringify([term, field, language, nearText]);
+  const wide = wider?.key === wideKey ? wider : null;
+  // Drop server POI hits that duplicate a matching saved place (same name within 0.3 km).
+  const shownHits = shown?.hits.filter(hit => !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   // The wider search repeats places already listed; only those copies are dropped, never a namesake elsewhere or a neighbour.
-  const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit)));
+  const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit))
+    && !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   const searchWider = () => {
-    setWider({ term, hits: null });
+    const request = { key: wideKey, hits: null };
+    setWider(request);
     api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
-      .then(r => setWider(w => w?.term === term ? { term, hits: r.hits.filter(hit => servedCity(hit)) } : w))
-      .catch(e => setWider(w => w?.term === term ? { term, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w));
+      .then(r => setWider(w => w === request ? { ...request, hits: r.hits.filter(hit => servedCity(hit)) } : w))
+      .catch(e => setWider(w => w === request ? { ...request, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w));
   };
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
-  const input = (which: TripField, placeholder: string, value: string) => <TextInput maxFontSizeMultiplier={maxScale} autoFocus={which === field} ref={r => { inputs.current[which] = r; }}
-    accessibilityLabel={aloud(`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`)}
-    value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={100}
-    onChangeText={text => setQuery(q => ({ ...q, [which]: text }))} returnKeyType="search" autoCorrect={false}
-    style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />;
+  const clearField = (which: TripField) => {
+    suggestSeq.current++;
+    setAnswer(null);
+    setWider(null);
+    setQuery(q => ({ ...q, [which]: '' }));
+    onField(which);
+    inputs.current[which]?.focus();
+  };
+  const input = (which: TripField, placeholder: string, value: string) => <View style={[styles.inputWrap, { flexDirection: row }, field === which && styles.inputWrapOn]}>
+    <TextInput maxFontSizeMultiplier={maxScale} autoFocus={which === field} ref={r => { inputs.current[which] = r; }}
+      accessibilityLabel={aloud(`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`)}
+      value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={LINK_INPUT_LIMIT + 1}
+      onChangeText={text => { setWider(null); setQuery(q => ({ ...q, [which]: placeInputValue(text) })); }} returnKeyType="search" autoCorrect={false}
+      style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />
+    {!!query[which] && <IconButton icon="close" tone="muted" compact label={`${c.close}: ${which === 'pickup' ? c.pickup : c.dropoff}`} onPress={() => clearField(which)} />}
+  </View>;
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <KeyboardAvoidingView style={styles.column} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
       <View style={styles.top}>
@@ -167,28 +212,28 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {sharedPoint && <Row icon="link-outline" title={c.sharedLocationUse} detail={`${sharedPoint.latitude.toFixed(5)}, ${sharedPoint.longitude.toFixed(5)}`}
           onPress={() => { Keyboard.dismiss(); haptic.tap(); onMap(field, sharedPoint); }} />}
         {!!sharedError && <Txt variant="caption" style={{ marginVertical: 8, textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
-        {!term && <>
+        {!inputText && <>
           {savedStops.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}
-            detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
+            detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} distance={formatSearchDistance(distanceOrigin, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
           {outsideStops.map(p => <Row key={`x${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)} detail={c.placeOutsideArea} onForget={() => onForget(p.id)} />)}
-          {recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
+          {recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
           {!savedStops.length && !recentStops.length && serviceCities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
         </>}
-        {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
-        {shown?.hits.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
-          detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+        {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
+        {shownHits?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => pick({ city: p.city, point: null, note: '' })} />)}
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
-        {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
+        {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
         {wideHits?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
-          detailLine={placeDetail(hit, language)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} onPress={() => pickHit(hit)} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
           <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
         {wide && !wide.hits && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {onSuggest && !!term && !!shown && !shown.failed && <Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { Keyboard.dismiss(); onSuggest(field, term); }} />}
-        {(shown?.hits.length ?? 0) > 0 && <Txt variant="micro" style={{ marginTop: 12, textAlign: align }}>{c.mapCredit}</Txt>}
+        {(!!shown?.hits.length || !!wideHits?.length) && <Txt variant="micro" style={{ marginTop: 12, textAlign: align }}>{c.mapCredit}</Txt>}
       </ScrollView>
       <View style={styles.footer}>
         <Button title={c.setOnMap} icon="pin-outline" onPress={() => { Keyboard.dismiss(); haptic.tap(); onMap(field); }} />
@@ -208,8 +253,12 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.olive, backgroundColor: palette.card },
   square: { width: 12, height: 12, borderRadius: 2, backgroundColor: palette.clay },
   service: { alignItems: 'center', gap: 8, flexShrink: 1 },
-  input: { flex: 1, minHeight: 48, paddingHorizontal: 8, borderBottomWidth: 1, borderColor: palette.hair, fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
-  inputOn: { minHeight: 54, borderBottomWidth: 2, borderColor: palette.olive, fontSize: 22, lineHeight: 38, fontFamily: face.semibold },
+  // Let the input scroll its own text, never the whole page, on a narrow phone.
+  inputWrap: { flex: 1, minWidth: 0, alignItems: 'center', borderBottomWidth: 1, borderColor: palette.hair },
+  inputWrapOn: { borderBottomWidth: 2, borderColor: palette.olive },
+  input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 8, fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
+  inputOn: { minHeight: 54, fontSize: 22, lineHeight: 38, fontFamily: face.semibold },
+  distance: { fontVariant: ['tabular-nums'], flexShrink: 0 },
   rowWrap: { alignItems: 'center', gap: 4, borderBottomWidth: 1, borderBottomColor: palette.hair },
   row: { alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8 },
   rowLine: { borderBottomWidth: 1, borderBottomColor: palette.hair },

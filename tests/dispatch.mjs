@@ -266,6 +266,10 @@ try {
   const current = await h.db.one('SELECT revision FROM vehicles WHERE id=?', edited.vehicle.id);
   await h.call(`/admin/eligibility/vehicles/${edited.vehicle.id}`, { token: h.admin.token, method: 'PATCH',
     body: { ...h.vehicleBody, ...h.evidence, plate: `SYN-DISP-${edited.driver.user.id}`, class: 'motorcycle', expectedRevision: Number(current.revision) } });
+  // P63.3: revising the vehicle invalidates prior-revision vehicle checks until re-verified, hiding open searching orders.
+  assert.equal((await h.call(`/orders/${ride.id}`, { token: edited.driver.token, expect: 404 })).error, 'not_found',
+    'vehicle revision invalidates prior vehicle papers and hides the open order');
+  for (const kind of ['vehicle_registration', 'vehicle_inspection']) await h.check(kind, { vehicleId: edited.vehicle.id });
   assert.equal(await myOffer(h, ride.id, edited.driver), null, 'vehicle reclassification hides the lease before the stored driver profile changes');
 
   const boundedRetry = boundedCall(h);

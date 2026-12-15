@@ -8,8 +8,8 @@ import type { NavStep } from './nav-steps';
 import { useApi } from './api';
 import { approachKey, canShowOnRenderer, googleApproachPath, routeProvider, selectRenderer, SIGNIFICANT_MOVEMENT_METRES } from './map-provider';
 import { useMapMode } from './map-mode';
-import { publicFixAgeMs, publicFixClock } from './location-state';
-import { etaRange, fromDriver, nearLine, roadPath, shownApproach } from './map-math';
+import { LIVE_FIX_FRESH_MS, publicFixAgeMs, publicFixClock } from './location-state';
+import { etaRange, fromDriver, nearLine, roadPath, shownApproach, validPrivateApproach } from './map-math';
 import { activeStatuses, city, type Order, type Point } from './model';
 import { fill, Row, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
@@ -101,8 +101,12 @@ export function useRoad(order: Order | undefined, stepsLanguage?: 'ar' | 'en' | 
   const stop = order ? approachKey(order, target, provider) : '';
   if (fetched && (fetched !== kept?.route || kept.stop !== stop)) setKept({ stop, route: fetched });
   const candidate = driver && renderer ? showable(shownApproach(fetched, !!approach.error, kept, stop)) : undefined;
-  const fixFresh = !!driver && publicFixAgeMs(driver, now, fixClock.key === fixKey ? fixClock.clock : undefined, monotonic) < 30_000;
-  const unexpired = (r: RoadRoute | undefined) => r && fixFresh && (!r.eta || deadlineSeconds(r.eta.validity.expiresAt, r.eta, now) > 0) ? r : undefined;
+  const fixAgeMs = driver ? publicFixAgeMs(driver, now, fixClock.key === fixKey ? fixClock.clock : undefined, monotonic) : Infinity;
+  const unexpired = (r: RoadRoute | undefined) => {
+    return validPrivateApproach(r, fixAgeMs, now,
+      (expiresAt, clock, wall) => deadlineSeconds(expiresAt, clock, wall, monotonic), LIVE_FIX_FRESH_MS);
+  };
+  const fixFresh = fixAgeMs < LIVE_FIX_FRESH_MS;
   const free = unexpired(candidate);
   // A paid answer with no ETA has no expiry, so it can never read as current. Nor can one from before the driver left the
   // line: the turn banner already follows the new free route, and the line and minutes must agree with it.

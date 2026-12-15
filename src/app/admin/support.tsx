@@ -15,7 +15,7 @@ import { radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { PersonRow, SkeletonList } from '../../wind-kit';
 
-const TAGS = ['checkpoints', 'eta', 'pricing', 'captain', 'app_bug', 'payment', 'safety', 'other'] as const;
+const TAGS = ['checkpoints', 'eta', 'pricing', 'captain', 'app_bug', 'payment', 'safety', 'other', 'lost_item'] as const;
 type Tag = typeof TAGS[number];
 type Person = { id: number; name: string; role: string; phone: string; orders?: number };
 type Message = { id: number; fromStaff: boolean; mine: boolean; body: string; orderId: number | null; createdAt: number };

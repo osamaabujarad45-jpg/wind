@@ -23,7 +23,7 @@ export default function Welcome() {
   const column = Math.min(width, 640);
   const hero = Math.round(column * HERO_RATIO);
   const lines: { icon: IconName; label: string }[] = [
-    { icon: 'car-outline', label: c.ride }, { icon: 'cube-outline', label: c.send }, { icon: 'bag-handle-outline', label: c.shop },
+    { icon: 'car-outline', label: c.personalRide }, { icon: 'cube-outline', label: c.personalSend }, { icon: 'bag-handle-outline', label: c.personalShop },
   ];
 
   return <View style={styles.root}>

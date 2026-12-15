@@ -5,14 +5,14 @@ import { useState } from 'react';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
-import { api, useApi } from '../../api';
+import { api, errorCode, useApi } from '../../api';
 import { newRequestId } from '../../booking';
 import { useOnce } from '../../use-once';
 import { city, isolate, licenceExpiryFromText, listSep, ltr, minorFromText, orderCode, type Merchant, type Order } from '../../model';
 import { Button, confirm, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
-type AdminMerchant = Merchant & { balanceAgorot: number; payableAgorot: number };
+type AdminMerchant = Merchant & { balanceAgorot: number; payableAgorot: number; updatedAt?: number };
 
 export default function AdminMerchants() {
   const { c, language } = useCopy();
@@ -48,6 +48,7 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   const once = useOnce();
   const qm = rtl ? '\u061F' : '?';
   const [open, setOpen] = useState(m.status === 'pending');
+  const [baseUpdatedAt, setBaseUpdatedAt] = useState(m.updatedAt);
   const [min, setMin] = useState(String(m.minOrderAgorot / 100));
   const [fee, setFee] = useState(String(m.deliveryFeeAgorot / 100));
   const [service, setService] = useState(String(m.serviceFeeAgorot / 100));
@@ -59,10 +60,23 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [today] = useState(() => Date.now());
+  const syncFrom = (next: AdminMerchant) => {
+    setBaseUpdatedAt(next.updatedAt);
+    setMin(String(next.minOrderAgorot / 100));
+    setFee(String(next.deliveryFeeAgorot / 100));
+    setService(String(next.serviceFeeAgorot / 100));
+    setCommission(String((next.commissionBps ?? 0) / 100));
+    setExpiry(next.licenceExpiresAt ? new Date(next.licenceExpiresAt).toISOString().slice(0, 10) : '');
+  };
   const save = (key: string, body: object) => once(async () => {
     setBusy(key); setError('');
-    try { await api(key === 'payout' ? `/admin/merchants/${m.id}/payout` : `/admin/merchants/${m.id}`, body); if (key === 'payout') { setPayout(''); setReference(''); setPayoutId(newRequestId()); } onChange(); }
-    catch (e) { setError(err(e)); }
+    try {
+      const payload = key === 'payout' ? body : { ...body, ...(baseUpdatedAt !== undefined ? { expectedUpdatedAt: baseUpdatedAt } : {}) };
+      const saved = await api<AdminMerchant>(key === 'payout' ? `/admin/merchants/${m.id}/payout` : `/admin/merchants/${m.id}`, payload);
+      if (key === 'payout') { setPayout(''); setReference(''); setPayoutId(newRequestId()); }
+      else if (saved && typeof saved.minOrderAgorot === 'number') syncFrom(saved);
+      onChange();
+    } catch (e) { setError(err(e)); if (errorCode(e) === 'settings_changed') setOpen(false); onChange(); }
     finally { setBusy(''); }
   });
   const terms = () => {
@@ -82,7 +96,7 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
         {fill(c.adminShopMoney, { b: money(m.balanceAgorot / 100), p: money(m.payableAgorot / 100) })}
       </Txt>}
       <AdminStatus tone={statusTone}>{c[`merchantStatus_${m.status}`]}</AdminStatus>
-      <AdminDisclosure label={open ? c.hide : c.manage} accessibilityLabel={`${open ? c.hide : c.manage} · ${m.name}`} open={open} onPress={() => setOpen(!open)} />
+      <AdminDisclosure label={open ? c.hide : c.manage} accessibilityLabel={`${open ? c.hide : c.manage} · ${m.name}`} open={open} onPress={() => { if (!open) syncFrom(m); setOpen(!open); }} />
     </Row>
     {open && <View style={{ gap: 8 }}>
       <Txt variant="caption" selectable>{[m.ownerPhone, m.licenceNo].filter((value): value is string => !!value).map(ltr).join(' · ')}</Txt>

@@ -1,5 +1,6 @@
 // Road routing (SPEC-routing-eta.md): OSRM proxy with cache, public ETA, and graceful absence.
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { rmSync, mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -11,8 +12,12 @@ import { apiCaller } from './support/api.mjs';
 
 // Fake OSRM: answers like /route/v1/driving, counts calls, can be told to fail.
 let calls = 0, mode = 'ok', lastUrl = '';
-const osrm = createServer((req, res) => {
+let onNextRoute;
+const osrm = createServer(async (req, res) => {
   calls++; lastUrl = req.url;
+  const beforeReply = onNextRoute;
+  onNextRoute = undefined;
+  if (beforeReply) await beforeReply();
   const url = new URL(req.url, 'http://x'), pts = decodeURIComponent(url.pathname.split('/').pop()).split(';').map(p => p.split(',').map(Number));
   const [a, b] = [pts[0], pts.at(-1)], route = (coordinates, duration = 3300) => ({ distance: 61234, duration, geometry: { type: 'LineString', coordinates } });
   if (mode === 'down') return res.destroy();
@@ -42,6 +47,9 @@ await new Promise(r => osrm.listen(0, '127.0.0.1', r));
 let geoCalls = 0, geoMode = 'ok', geoUrl = '';
 const geocoder = createServer((req, res) => {
   geoCalls++; geoUrl = req.url;
+  // Advance only the fixture clock by one upstream slot. Keep real HTTP,
+  // request coalescing and abort deadlines without sleeping between lookups.
+  mock.timers.tick(1100);
   if (geoMode === 'down') return res.destroy();
   const q = new URL(req.url, 'http://x').searchParams.get('q');
   if (geoMode === 'bare-down' && q === 'المنارة') return res.destroy();
@@ -70,7 +78,7 @@ process.env.OSRM_TIMEOUT_MS = '3000'; // The fixture's health contract must not 
 const dir = mkdtempSync(join(tmpdir(), 'wind-route-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
-const { shutdown, server, promote } = await import('../server/main.ts');
+const { shutdown, server, db, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
@@ -145,13 +153,15 @@ try {
     assert.equal((await call(path, { token: customer.token })).minutes, 55, `${invalid}: retry recovers`);
   }
 
-  // Public ETA: null until a fresh driver fix, then minutes only (no geometry, no exact pins).
+  // Public ETA uses a fresh driver fix and city centres, never the private destination.
   const input = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
     pickupNote: 'Gate', dropoffNote: 'Door', contact: '0599800002', detail: 'Box', dropoffPoint: { latitude: 32.2299, longitude: 35.2611 } };
   const order = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), requestId: randomUUID() } });
   const { token } = await call(`/orders/${order.id}/share`, { token: customer.token, body: {} });
   assert.deepEqual(await call(`/track/${token}/eta`), { minutes: null });
   await call(`/jobs/${order.id}/accept`, { token: driver.token, body: {} });
+  // Keep the aged test fixes inside this assignment's visibility window.
+  db.prepare('UPDATE orders SET assigned_at = ? WHERE id = ?').run(Date.now() - 60_000, order.id);
   await call('/location', { token: driver.token, body: { latitude: 31.95, longitude: 35.21 } });
   calls = 0;
   const eta = await call(`/track/${token}/eta`);
@@ -174,6 +184,45 @@ try {
   await call(`/roads/${near.id}/report`, { token: driver.token, body: { status: 'closed' } });
   assert.equal((await call(`/track/${token}/eta`)).delayed, true);
   assert.equal(calls, 1);
+  const versioned = await call(`/track/${token}/eta?journeyProtocol=1`);
+  assert.equal(versioned.eta.rawSeconds, eta.minutes * 60);
+  assert.ok(versioned.eta.validity.expiresAt <= eta.fixUpdatedAt + 30_000);
+
+  // The public marker can outlive the estimate. Neither protocol may route an old fix.
+  const setFix = db.prepare('UPDATE driver_locations SET lat = ?, updated_at = ? WHERE driver_id = ?');
+  const noEstimate = result => {
+    assert.deepEqual([result.minutes, result.approach, result.eta], [null, undefined, undefined]);
+    assert.deepEqual(result.road, eta.road);
+    assert.equal(result.delayed, true);
+  };
+  for (const [index, query] of ['', '?journeyProtocol=1'].entries()) {
+    const url = `/track/${token}/eta${query}`;
+    const latitude = 31.951 + index * 0.001;
+    const before = calls;
+    for (const timestamp of [Date.now() - 31_000, Date.now() + 10_000]) {
+      setFix.run(latitude, timestamp, driver.user.id);
+      noEstimate(await call(url));
+      assert.equal(calls, before, 'no driver leg for an expired or future fix');
+    }
+    // A newer fix arrives during an uncached OSRM request. Discard the old leg.
+    setFix.run(latitude, Date.now() - 1_000, driver.user.id);
+    onNextRoute = async () => setFix.run(31.95, Date.now(), driver.user.id);
+    noEstimate(await call(url));
+    assert.equal(calls, before + 1);
+    assert.equal((await call(url)).minutes, 55, 'a current fix restores the estimate');
+
+    // A fix that expires while routing is in flight must not produce an ETA.
+    const expiringLatitude = latitude + 0.003;
+    mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    try {
+      // Do not rewrite the sample in flight: this must exercise expiry, not identity mismatch.
+      setFix.run(expiringLatitude, Date.now() - 29_000, driver.user.id);
+      const started = calls;
+      onNextRoute = async () => mock.timers.tick(1_000);
+      noEstimate(await call(url));
+      assert.equal(calls, started + 1, 'the fix expires only after OSRM starts');
+    } finally { mock.timers.reset(); }
+  }
   await call(`/track/${'0'.repeat(64)}/eta`, { expect: 404 });
   // A driver fix no road reaches (or OSRM down) gives no minutes, not an error; the cached trip line still shows.
   await call('/location', { token: driver.token, body: { latitude: 31.9502, longitude: 35.2102, accuracy: 5 } });
@@ -247,6 +296,7 @@ try {
   assert.deepEqual([r.avoids, r.through, r.minutes], [[], [], 55], 'reported open again: fastest route back');
 
   // Map search: session required, bounded input, only served-area places, cached repeats, failures not cached.
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
   await call('/places/search?q=birzeit', { expect: 401 });
   for (const bad of ['q=a', `q=${'x'.repeat(101)}`, 'lang=en']) await call(`/places/search?${bad}`, { token: customer.token, expect: 400 });
   const found = await call(`/places/search?q=${encodeURIComponent('جامعة بيرزيت')}&lang=ar`, { token: customer.token });
@@ -292,6 +342,7 @@ try {
 
   console.log('route: ok');
 } finally {
+  mock.timers.reset();
   await shutdown();
   rmSync(dir, { recursive: true, force: true });
   osrm.close();

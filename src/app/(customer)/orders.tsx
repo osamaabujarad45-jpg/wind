@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { city, isolate, isOpen, orderCode, type Service } from '../../model';
+import { city, foldPlace, isolate, isOpen, orderCode, type Service } from '../../model';
 import { bookingService, personalServices, type PersonalService } from '../../personal-services';
 import { MoreOrders, OrderRow, useOrders } from '../../parts';
 import { useSession } from '../../session';
-import { space } from '../../theme';
+import { radius, space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { storage } from '../../storage';
 import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
@@ -15,29 +15,42 @@ import { SkeletonList } from '../../wind-kit';
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
 
 export default function Orders() {
-  const { c, err } = useCopy();
+  const { c, err, rtl } = useCopy();
   const { palette } = useTheme();
   const { me } = useSession();
   const { data, error, reload, more } = useOrders('/orders', 10_000);
   const [period, setPeriod] = useState<'current' | 'past'>('current');
   const [selectedService, setService] = useState<PersonalService | 'all'>('all');
   const [query, setQuery] = useState(''); // Shiply-pattern parcel search: recipient, phone, city or code
-  const [presets, setPresets] = useState<string[]>([]); // Shiply saved search presets, kept on this device only
-  useEffect(() => { void storage.get('wind.orderPresets.v1').then(raw => {
-    try { const arr = raw ? JSON.parse(raw) : []; if (Array.isArray(arr)) setPresets(arr.filter((x): x is string => typeof x === 'string').slice(0, 8)); } catch { /* a damaged preset list starts empty */ }
-  }).catch(() => {}); }, []);
+  const presetsKey = me?.user.id ? `wind.orderPresets.${me.user.id}.v1` : null;
+  const [presetState, setPresetState] = useState<{ key: string | null; items: string[] }>({ key: null, items: [] }); // Shiply saved search presets, kept per account on this device only
+  const presets = presetState.key === presetsKey ? presetState.items : [];
+  useEffect(() => {
+    let active = true;
+    void storage.set('wind.orderPresets.v1', null).catch(() => {}); // drop unscoped legacy presets so shared phones never leak across accounts
+    if (!presetsKey) return;
+    void storage.get(presetsKey).then(raw => {
+      if (!active) return;
+      try {
+        const arr = raw ? JSON.parse(raw) : [];
+        setPresetState({ key: presetsKey, items: Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string').slice(0, 8) : [] });
+      } catch { setPresetState({ key: presetsKey, items: [] }); /* a damaged preset list starts empty */ }
+    }).catch(() => { if (active) setPresetState({ key: presetsKey, items: [] }); });
+    return () => { active = false; };
+  }, [presetsKey]);
   // Presets are optimistic: the list updates immediately and a storage failure only loses it on next launch.
   const savePreset = () => {
     const q = query.trim();
-    if (!q || presets.includes(q)) return;
+    if (!q || !presetsKey || presetState.key !== presetsKey || presets.includes(q)) return;
     const next = [q, ...presets].slice(0, 8);
-    setPresets(next);
-    void storage.set('wind.orderPresets.v1', JSON.stringify(next)).catch(() => {});
+    setPresetState({ key: presetsKey, items: next });
+    void storage.set(presetsKey, JSON.stringify(next)).catch(() => {});
   };
   const dropPreset = (q: string) => {
+    if (!presetsKey) return;
     const next = presets.filter(p => p !== q);
-    setPresets(next);
-    void storage.set('wind.orderPresets.v1', JSON.stringify(next)).catch(() => {});
+    setPresetState({ key: presetsKey, items: next });
+    void storage.set(presetsKey, JSON.stringify(next)).catch(() => {});
   };
   const labels = { ride: c.personalRide, send: c.personalSend, shop: c.personalShop };
   const periodOrders = data?.filter(order => isOpen(order) === (period === 'current'));
@@ -46,10 +59,10 @@ export default function Orders() {
   const lines = personalServices.filter(line => bookingService(line, enabled) || existingLines.has(line));
   const service = selectedService !== 'all' && lines.includes(selectedService) ? selectedService : 'all';
   const byService = service === 'all' ? periodOrders : periodOrders?.filter(order => orderLine(order.service) === service);
-  const needle = query.trim().toLowerCase();
-  const visible = !needle ? byService : byService?.filter(order => [order.recipientName, order.recipientPhone, orderCode(order.id), String(order.id),
+  const needle = foldPlace(query);
+  const visible = !needle ? byService : byService?.filter(order => foldPlace([order.recipientName, order.recipientPhone, orderCode(order.id), String(order.id),
     city(order.pickupCity).ar, city(order.pickupCity).en, city(order.dropoffCity).ar, city(order.dropoffCity).en]
-    .filter(Boolean).join(' ').toLowerCase().includes(needle));
+    .filter(Boolean).join(' ')).includes(needle));
   // Shiply-pattern sender counts over the loaded parcels: moving now, returned so far.
   const parcels = (data ?? []).filter(order => order.service === 'parcel');
   const movingCount = parcels.filter(order => order.status === 'in_transit').length; // labelled in_transit below: only actually-on-the-way parcels count
@@ -64,9 +77,9 @@ export default function Orders() {
     {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
       value={service} onChange={setService} />}
     <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} />
-    {(query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
-    {presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap' }}>
-      {presets.map(p => <Row key={p} gap={4} style={{ alignItems: 'center' }}>
+    {(presetsKey && presetState.key === presetsKey && query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
+    {presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
+      {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: space[1] }}>
         <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space[2] }}><Txt variant="label">{isolate(p)}</Txt></Press>
         <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>
       </Row>)}

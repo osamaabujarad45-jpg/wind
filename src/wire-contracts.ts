@@ -1,5 +1,6 @@
-import { isCity, parcelPriorities, pricePartKeys, services, validParcelPriority, varianceReasons, type Order, type PriceQuote } from './model.ts';
+import { isCity, parcelPriorities, paymentSettlementStates, pricePartKeys, services, validParcelPriority, varianceReasons, type Order, type PriceQuote } from './model.ts';
 import { readRuntimeConfiguration } from './runtime-config.ts';
+import { isPaymentRailId } from './payment-rails.ts';
 import type { DriverReceipt } from './driver-command.ts';
 import type { Journey, JourneyEta } from './journey-contracts.ts';
 type RecordValue = Record<string, any>;
@@ -51,10 +52,11 @@ export function readDriverReceipt(value: unknown): DriverReceipt {
 export function readOrder(value: unknown): Order {
   requireContract(object(value)); const o = value as RecordValue;
   requireContract(validParcelPriority(o.service, o.priority));
+  requireContract(o.paymentMethod === undefined || isPaymentRailId(o.paymentMethod)); // absent (older server) reads as cash
   requireContract(integer(o.id,1) && services.includes(o.service) && statuses.includes(o.status) && isCity(o.pickupCity) && isCity(o.dropoffCity)
     && finite(o.price) && integer(o.createdAt) && integer(o.updatedAt) && typeof o.pickupNote === 'string' && typeof o.dropoffNote === 'string');
   for (const id of [o.customerId,o.driverId]) requireContract(id === null || integer(id,1));
-  for (const point of [o.pickupPoint,o.dropoffPoint,o.driverLocation]) if (point != null) requireContract(object(point)
+  for (const point of [o.pickupPoint,o.bookedPickupPoint,o.pendingPickup?.point,o.dropoffPoint,o.driverLocation]) if (point != null) requireContract(object(point)
     && typeof point.latitude === 'number' && Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90
     && typeof point.longitude === 'number' && Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180);
   if (o.recovery !== undefined) requireContract(object(o.recovery) && o.recovery.schemaVersion === 1
@@ -68,8 +70,14 @@ export function readOrder(value: unknown): Order {
   if (o.ride != null) requireContract(object(o.ride) && nullableTime(o.ride.arrivedAt) && nullableTime(o.ride.graceUntil)
     && typeof o.ride.boardingRequired === 'boolean' && typeof o.ride.boardingLocked === 'boolean'
     && (o.ride.boardingCode === undefined || typeof o.ride.boardingCode === 'string' && /^\d{4}$/.test(o.ride.boardingCode)));
+  if (o.pendingPickup != null) {
+    const p = o.pendingPickup;
+    requireContract(object(p) && uuid(p.id) && object(p.point) && typeof p.note === 'string' && integer(p.expiresAt, 1));
+  }
   if (o.destinationChange != null) requireContract(hasCity(o.destinationChange));
   if (o.journey !== undefined) readJourney(o.journey);
+  if (o.paymentSettlement != null) requireContract(object(o.paymentSettlement) && (paymentSettlementStates as readonly unknown[]).includes(o.paymentSettlement.state)
+    && integer(o.paymentSettlement.amountMinor) && typeof o.paymentSettlement.currency === 'string' && integer(o.paymentSettlement.updatedAt));
   if (o.collected !== undefined) requireContract(object(o.collected) && integer(o.collected.cents) && (o.collected.reason === null || varianceReasons.includes(o.collected.reason)));
   if (o.protocol !== undefined) {
     const p = o.protocol;
@@ -120,6 +128,43 @@ export function validateApiResponse(url: string, value: unknown, method: string,
   if (path.endsWith('/api/price')) { readPriceQuote(value); return; }
   if (/\/api\/me\/places(?:\/\d+)?$/.test(path)) { // saving and forgetting answer with the same lists as reading
     requireContract(object(value) && cityList(value.saved) && cityList(value.recent) && (value.shopDelivery == null || hasCity(value.shopDelivery)));
+    return;
+  }
+  if (path.endsWith('/api/me/recipients')) { // SHIP-02: at most five of the sender's own recent recipients
+    requireContract(object(value) && Array.isArray(value.recipients) && value.recipients.length <= 5 && value.recipients.every((item: unknown) =>
+      object(item) && typeof item.name === 'string' && typeof item.phone === 'string' && item.phone.length > 0 && integer(item.lastUsedAt)));
+    return;
+  }
+  if (path.endsWith('/api/me/recipients/remove')) { requireContract(object(value) && value.ok === true); return; }
+  if (path.endsWith('/api/me/wallet')) {
+    requireContract(object(value) && typeof value.marketId === 'string' && value.marketId.length > 0 && object(value.currency));
+    const w = value as RecordValue;
+    const cur = w.currency as RecordValue;
+    const exp = cur.exponent;
+    requireContract(typeof cur.code === 'string' && /^[A-Z]{3}$/.test(cur.code)
+      && (exp === 0 || exp === 2 || exp === 3) && cur.minorUnit === 10 ** exp
+      && object(cur.symbol) && typeof cur.symbol.ar === 'string' && cur.symbol.ar.length > 0
+      && typeof cur.symbol.en === 'string' && cur.symbol.en.length > 0);
+    const minorUnit = cur.minorUnit as number;
+    requireContract(integer(w.availableMinor, 0)
+      && typeof w.availableMajor === 'number' && Number.isFinite(w.availableMajor) && w.availableMajor >= 0
+      && Math.abs(w.availableMajor - (w.availableMinor as number) / minorUnit) < 1e-6
+      && integer(w.creditCount, 0) && Array.isArray(w.credits) && w.creditCount === w.credits.length);
+    let sumMinor = 0;
+    let minExpiry: number | null = null;
+    for (const item of w.credits as unknown[]) {
+      requireContract(object(item) && typeof item.code === 'string' && item.code.length > 0
+        && ['referral_reward', 'goodwill_credit', 'promo_credit'].includes(String(item.kind))
+        && integer(item.amountMinor, 1)
+        && typeof item.amountMajor === 'number' && Number.isFinite(item.amountMajor) && item.amountMajor > 0
+        && Math.abs(item.amountMajor - (item.amountMinor as number) / minorUnit) < 1e-6
+        && integer(item.expiresAt, 1));
+      const entry = item as RecordValue;
+      sumMinor += entry.amountMinor as number;
+      const expAt = entry.expiresAt as number;
+      if (minExpiry === null || expAt < minExpiry) minExpiry = expAt;
+    }
+    requireContract(sumMinor === w.availableMinor && w.nextExpiryAt === minExpiry);
     return;
   }
   if (method === 'GET' && /\/api\/track\/[^/]+$/.test(path)) {

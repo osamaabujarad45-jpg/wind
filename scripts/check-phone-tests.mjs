@@ -1,37 +1,223 @@
-// ADB evidence helper for the three isolated APKs. Screenshots are original device captures.
+// ADB evidence helper for the four isolated APKs. Screenshots are original device captures.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { copy } from '../src/copy.ts';
 
 if (process.platform === 'win32') {
   process.env.PATH = (process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}\\Android\\Sdk\\platform-tools;` : '') + process.env.PATH;
 }
 
 const output = resolve('.expo/phone-qa/device');
-mkdirSync(output, { recursive: true });
 // The attached phone: WIND_PHONE_SERIAL overrides it, so the script does not rot with the device.
 const device = process.env.WIND_PHONE_SERIAL?.trim() || 'R5CTB0FJP9Z';
-export const adb = (...args) => execFileSync('adb', ['-s', device, ...args], { timeout: 30_000 });
+export const adb = (...args) => execFileSync('adb', ['-s', device, ...args], { timeout: 30_000, maxBuffer: 24 * 1024 * 1024 });
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const decode = text => text.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 export function nodes(xml) {
   return [...xml.matchAll(/<node\s+([^>]+)>/g)].map(match =>
     Object.fromEntries([...match[1].matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decode(value)])));
 }
-export async function snapshot(name) {
-  // The animated app rarely idles, so uiautomator often dumps the keyguard/system
-  // hierarchy or errors with "could not get idle state"; retry for a real window.
-  let xml = '';
-  for (let attempt = 0; attempt < 8; attempt++) {
-    try { adb('shell', 'uiautomator', 'dump', '--compressed', '/sdcard/wind-test-window.xml'); } catch { /* stale file handled below */ }
-    xml = adb('shell', 'cat', '/sdcard/wind-test-window.xml').toString();
-    if (xml.includes('ps.wind.app') && !xml.includes('aodservice')) break;
-    await pause(1500);
+const packages = Object.fromEntries(['customer', 'driver', 'admin', 'ordinary'].map(role => [role, 'ps.wind.app.test' + role]));
+const signerDigestPattern = /^[0-9a-f]{64}$/i;
+const normalizeSignerDigest = value => typeof value === 'string' ? value.replaceAll(':', '').trim().toLowerCase() : value;
+const expectedSignerFromEnvironment = () => normalizeSignerDigest(process.env.WIND_EXPECTED_QA_SIGNER_SHA256);
+const namesPackage = (line, pkg) => line.split(/\s+/).some(part => part.startsWith(pkg + '/'));
+// Android 16 no longer prints mCurrentFocus in `dumpsys window windows`. `dumpsys window displays` prints it once per
+// display, and a mirroring virtual display (the device panel adds one) can come first with mCurrentFocus=null. Read
+// physical display 0, the one screencap captures. Returns null when the report has no per-display focus.
+function displayFocusLine(report, display = '0') {
+  let current = null;
+  for (const line of report.split('\n')) {
+    const id = line.match(/^\s*Display: mDisplayId=(\d+)/);
+    if (id) current = id[1];
+    else if (current === display && line.includes('mCurrentFocus=')) return line;
   }
-  writeFileSync(join(output, `${name}.xml`), xml);
-  writeFileSync(join(output, `${name}.png`), adb('exec-out', 'screencap', '-p'));
-  return nodes(xml);
+  return null;
+}
+export function displayFocus(report, pkg, display = '0') {
+  const line = displayFocusLine(report, display);
+  return line === null ? null : namesPackage(line, pkg);
+}
+// Names the app holding the screen when a snapshot is blocked, e.g. Android's permission prompt. Package name only.
+function focusedPackage(run) {
+  try {
+    const line = displayFocusLine(run('shell', 'dumpsys', 'window', 'displays').toString())
+      ?? run('shell', 'dumpsys', 'window', 'windows').toString().split('\n').find(entry => entry.includes('mCurrentFocus='));
+    return line?.match(/\su\d+\s+([\w.]+)\//)?.[1] ?? 'none';
+  } catch { return 'unknown'; }
+}
+// Do not keep a picture of a different app, lock screen or notification shade as test evidence.
+function foreground(run, pkg) {
+  try {
+    const byDisplay = displayFocus(run('shell', 'dumpsys', 'window', 'displays').toString(), pkg);
+    if (byDisplay !== null) return byDisplay;
+    // Older Android: one focus line in the window list.
+    const focus = run('shell', 'dumpsys', 'window', 'windows').toString().split('\n').find(line => line.includes('mCurrentFocus='));
+    return focus ? namesPackage(focus, pkg) : false;
+  } catch { return false; }
+}
+// Waits between hierarchy attempts: short first, so a transient UIAutomation hiccup recovers quickly, then longer, so a
+// competing accessibility or mirroring session has time to let go. One more attempt than waits.
+export const SNAPSHOT_RETRY_DELAYS_MS = Object.freeze([500, 1000, 1500, 2000, 2500, 3000, 3500]);
+const oneLine = value => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+// Why one `uiautomator dump` attempt produced no evidence. On Android 16 a dump killed by the system (UIAutomation
+// already bound by another client) comes back as exit 137 through ADB's shell protocol.
+export function dumpFailure(error) {
+  const output = [error?.stderr, error?.stdout].map(part => part?.toString() ?? '').join('\n');
+  const reported = output.split('\n').find(line => /error:/i.test(line));
+  const killed = error?.status === 137 || /\bexit(?:ed)?(?: with)?(?: code| status)? 137\b/i.test(`${error?.message ?? ''}\n${output}`);
+  const detail = killed ? 'exit 137' : error?.status != null ? `exit ${error.status}` : error?.signal ? `signal ${error.signal}` : 'failed';
+  return { killed, summary: reported ? `${detail} (${oneLine(reported)})` : detail };
+}
+export async function snapshot(name, role, { run = adb, wait = pause, directory = output } = {}) {
+  assert.match(name, /^[a-z0-9_-]+$/i);
+  assert.ok(Object.hasOwn(packages, role), 'Name the expected test role');
+  const pkg = packages[role], nonce = randomUUID(), attempts = SNAPSHOT_RETRY_DELAYS_MS.length + 1;
+  mkdirSync(directory, { recursive: true });
+  // Clear prior captures for this name up front so a failed rerun can never leave stale evidence on disk.
+  const xmlFile = join(directory, `${name}.xml`), pngFile = join(directory, `${name}.png`), blockedFile = join(directory, `${name}-blocked.png`);
+  for (const stale of [xmlFile, pngFile, blockedFile]) rmSync(stale, { force: true });
+  let last = 'no attempt', killed = false;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const path = `/sdcard/wind-${nonce}-${attempt}.xml`;
+    let xml;
+    try {
+      let report;
+      try { report = run('shell', 'uiautomator', 'dump', '--compressed', path).toString(); }
+      catch (error) { const failure = dumpFailure(error); killed ||= failure.killed; last = `dump ${failure.summary}`; }
+      // A dump that reports an error may leave nothing or an old file behind: never read it as evidence.
+      if (report !== undefined && /error:/i.test(report)) last = `dump ${oneLine(report.split('\n').find(line => /error:/i.test(line)))}`;
+      else if (report !== undefined) {
+        try { xml = run('shell', 'cat', path).toString(); } catch { last = 'hierarchy file unreadable'; }
+      }
+    } finally { try { run('shell', 'rm', '-f', path); } catch { /* only this attempt's temporary file */ } }
+    const ui = xml?.includes('</hierarchy>') ? nodes(xml) : [];
+    if (xml !== undefined && !ui.length) last = 'incomplete hierarchy';
+    else if (ui.length && ui[0].package !== pkg) last = `hierarchy belongs to ${ui[0].package ?? 'unknown'}`;
+    else if (ui.length) {
+      // One focus check before the capture keeps another app off disk; the check after it proves the picture is ours.
+      if (!foreground(run, pkg)) last = 'not foreground before capture';
+      else {
+        let image;
+        try { image = run('exec-out', 'screencap', '-p'); } catch { last = 'capture failed'; }
+        if (image !== undefined) {
+          if (foreground(run, pkg)) {
+            const xmlTmp = join(directory, `${name}.xml.${nonce}.tmp`), pngTmp = join(directory, `${name}.png.${nonce}.tmp`);
+            try {
+              writeFileSync(xmlTmp, xml);
+              writeFileSync(pngTmp, image);
+              renameSync(xmlTmp, xmlFile);
+              renameSync(pngTmp, pngFile);
+            } catch (error) {
+              for (const partial of [xmlTmp, pngTmp, xmlFile, pngFile]) rmSync(partial, { force: true });
+              throw error;
+            }
+            return ui;
+          }
+          last = 'focus changed during capture';
+        }
+      }
+    }
+    if (attempt < SNAPSHOT_RETRY_DELAYS_MS.length) await wait(SNAPSHOT_RETRY_DELAYS_MS[attempt]);
+  }
+  let captured = false;
+  try {
+    if (foreground(run, pkg)) {
+      const image = run('exec-out', 'screencap', '-p');
+      if (foreground(run, pkg)) {
+        const blockedTmp = join(directory, `${name}-blocked.png.${nonce}.tmp`);
+        try {
+          writeFileSync(blockedTmp, image);
+          renameSync(blockedTmp, blockedFile);
+          captured = true;
+        } finally { rmSync(blockedTmp, { force: true }); }
+      }
+    }
+  } catch { /* The blocked result is more useful than a second ADB error. */ }
+  const holder = focusedPackage(run);
+  const prompt = /permissioncontroller/.test(holder) ? ' (answer the Android permission prompt on the phone)' : '';
+  const hint = killed ? '; uiautomator exited 137 — close any competing accessibility/mirroring session or unlock/retry' : '';
+  throw new Error(`BLOCKED: no fresh ${pkg} hierarchy after ${attempts} attempts; last attempt: ${last}; diagnostic screenshot: ${captured ? 'saved' : 'unavailable'}; foreground: ${holder}${prompt}${hint}`);
+}
+function sdkTool(name, extension = process.platform === 'win32' ? '.bat' : '') {
+  const explicit = process.env[name === 'aapt' ? 'AAPT_COMMAND' : 'APKSIGNER_COMMAND']?.trim();
+  if (explicit) return explicit;
+  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if (!sdk) throw new Error(`Missing Android SDK for ${name} verification`);
+  const buildTools = join(sdk, 'build-tools');
+  // The phone gate pins 36.0.0. Keeping the fallback here makes local evidence fail closed if that SDK is absent.
+  const tool = join(buildTools, '36.0.0', `${name}${extension}`);
+  if (!existsSync(tool)) throw new Error(`Missing Android SDK ${name} at ${tool}`);
+  return tool;
+}
+function inspectInstalledApk(run, path) {
+  const temp = join(tmpdir(), `wind-installed-${randomUUID()}.apk`);
+  try {
+    run('pull', path, temp);
+    const aapt = execFileSync(sdkTool('aapt', process.platform === 'win32' ? '.exe' : ''), ['dump', 'badging', temp], { encoding: 'utf8', shell: process.platform === 'win32' });
+    const packageMatch = aapt.match(/package: name='([^']+)' versionCode='([^']+)' versionName='([^']*)'/);
+    assert.ok(packageMatch, 'Installed APK has no readable package/version metadata');
+    const signer = execFileSync(sdkTool('apksigner'), ['verify', '--print-certs', temp], { encoding: 'utf8', shell: process.platform === 'win32' });
+    const signerMatch = signer.match(/Signer #1 certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)/);
+    assert.ok(signerMatch, 'Installed APK has no readable signer certificate digest');
+    return { package: packageMatch[1], versionCode: Number(packageMatch[2]), versionName: packageMatch[3], signerSha256: normalizeSignerDigest(signerMatch[1]) };
+  } finally { rmSync(temp, { force: true }); }
+}
+export function verifyInstalled(entries, role, revision, run = adb, inspect = inspectInstalledApk, expectedSignerSha256 = expectedSignerFromEnvironment()) {
+  const pkg = packages[role];
+  assert.ok(Object.hasOwn(packages, role) && Array.isArray(entries), 'Invalid role or APK manifest');
+  const matches = entries.filter(entry => entry.role === role);
+  assert.equal(matches.length, 1, 'Expected exactly one artifact for ' + role);
+  const entry = matches[0];
+  assert.equal(entry.package, pkg);
+  assert.equal(entry.revision, revision, 'Artifact is not from the candidate revision');
+  assert.equal(entry.variant, role === 'ordinary' ? 'Ordinary' : 'Scripted');
+  assert.ok(Number.isInteger(entry.versionCode) && entry.versionCode >= 0, 'Missing APK version code');
+  assert.equal(typeof entry.versionName, 'string', 'Missing APK version name');
+  const entrySignerSha256 = normalizeSignerDigest(entry.signerSha256);
+  const trustedSignerSha256 = normalizeSignerDigest(expectedSignerSha256);
+  assert.match(entrySignerSha256 ?? '', signerDigestPattern, 'Missing APK signer certificate digest');
+  assert.match(trustedSignerSha256 ?? '', signerDigestPattern, 'Missing trusted QA signer certificate digest');
+  assert.match(entry.sha256, /^[0-9a-f]{64}$/i);
+  assert.ok(entry.runId, 'Missing build run');
+  const path = run('shell', 'pm', 'path', pkg).toString().trim().replace(/^package:/, '');
+  assert.match(path, /^\/data\/app\/[a-zA-Z0-9_+=./~-]+\/base\.apk$/, 'Expected one installed base APK');
+  const digest = run('shell', 'sha256sum', path).toString().trim().split(/\s+/)[0];
+  assert.equal(digest.toLowerCase(), entry.sha256.toLowerCase(), 'Installed APK hash differs for ' + role);
+  const installed = inspect(run, path);
+  assert.equal(installed.package, pkg, 'Installed APK package differs for ' + role);
+  assert.equal(installed.versionCode, entry.versionCode, 'Installed APK version code differs for ' + role);
+  assert.equal(installed.versionName, entry.versionName, 'Installed APK version name differs for ' + role);
+  assert.equal(normalizeSignerDigest(installed.signerSha256), entrySignerSha256, 'Installed APK signer differs for ' + role);
+  assert.equal(normalizeSignerDigest(installed.signerSha256), trustedSignerSha256, 'Installed APK signer is not the trusted QA signer for ' + role);
+  return { revision, sha256: digest, runId: entry.runId, variant: entry.variant, versionCode: entry.versionCode, versionName: entry.versionName, signerSha256: entrySignerSha256 };
+}
+const sandboxActivity = () => JSON.parse(readFileSync(resolve('.expo/phone-qa/request-evidence.json'), 'utf8'));
+function verifyActivity(before, role) {
+  const after = sandboxActivity();
+  assert.ok(after.run === before.run && after[role] > before[role],
+    'BLOCKED: no fresh successful Android request to the same local test backend');
+}
+async function preflight(roles) {
+  const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const manifest = process.env.WIND_PHONE_MANIFEST || resolve('.expo/phone-qa/apks/artifacts.json');
+  const entries = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
+  const verified = Object.fromEntries(roles.map(role => [role, verifyInstalled(entries, role, revision)]));
+  assert.equal(new Set(Object.values(verified).map(info => info.runId)).size, 1, 'Mixed APK build runs');
+  const { run } = sandboxActivity();
+  const ready = await fetch('http://127.0.0.1:4191/api/ready', { redirect: 'error', signal: AbortSignal.timeout(5000) });
+  assert.ok(ready.ok && run && ready.headers.get('X-Wind-QA-Run') === run, 'Start phone:server in this checkout before smoke');
+  await ready.body?.cancel();
+  // Never steal the port from another local test environment.
+  const mappings = adb('reverse', '--list').toString().trim().split('\n').map(line => line.trim().split(/\s+/));
+  const reverse = mappings.find(parts => parts.at(-2) === 'tcp:4191');
+  if (reverse) assert.equal(reverse.at(-1), 'tcp:4191', 'Another backend owns this mapping');
+  else adb('reverse', '--no-rebind', 'tcp:4191', 'tcp:4191');
+  return verified;
 }
 export function tap(node) {
   assert.ok(node, 'Expected device control was not present');
@@ -44,16 +230,29 @@ export function open(role, path = '') {
   assert.ok(!/[\s'"\\]/.test(path), 'Expected a simple app test route');
   return adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `'wind-test-${role}://${path}'`, pkg).toString();
 }
+// Invalidate a previous pass before even inspecting ADB or the local QA backend.
+export async function captureRun(mode, check, directory = output) {
+  assert.ok(mode === 'ordinary' || mode === 'smoke');
+  mkdirSync(directory, { recursive: true });
+  const file = join(directory, `${mode}-results.json`);
+  const save = (status, detail = {}) => writeFileSync(file, JSON.stringify({
+    at: new Date().toISOString(), ...detail, status, passed: status === 'passed',
+  }, null, 2));
+  save('running');
+  try { save('passed', await check()); }
+  catch (error) { save('blocked'); throw error; }
+}
 async function smoke() {
-  adb('reverse', 'tcp:4191', 'tcp:4191');
   const roles = ['customer', 'driver', 'admin'];
+  const artifacts = await preflight(roles);
   const results = [];
   for (const role of roles) {
     const pkg = `ps.wind.app.test${role}`;
     adb('shell', 'am', 'force-stop', pkg);
+    const before = sandboxActivity();
     adb('shell', 'am', 'start', '-W', '-n', `${pkg}/.MainActivity`);
     await pause(5_000);
-    const ui = await snapshot(`${role}-home`);
+    const ui = await snapshot(`${role}-home`, role);
     const text = ui.map(n => n.text || n['content-desc']).filter(Boolean);
     assert.ok(ui.some(n => n.package === pkg), `${role} is foreground`);
     assert.ok(!text.includes('تسجيل الدخول') && !text.includes('Sign in'), `${role} opens without authentication`);
@@ -61,31 +260,62 @@ async function smoke() {
     // Role-specific identity must be visible on its account/dashboard screen.
     open(role, role === 'customer' ? 'account' : role === 'driver' ? 'driver/account' : 'admin');
     await pause(2_000);
-    const account = await snapshot(`${role}-identity`);
+    const account = await snapshot(`${role}-identity`, role);
     const accountText = account.map(n => n.text || n['content-desc']).filter(Boolean);
-    const expected = { customer: 'عميل تجريبي', driver: 'سائق تجريبي', admin: 'إدارة تجريبية' }[role];
-    assert.ok(accountText.some(t => t.includes(expected)), `${role} shows its provisioned role identity`);
-    results.push({ role, package: pkg, homeText: text, identityText: accountText, passed: true });
+    assert.ok(roleIdentityShown(role, accountText), `${role} shows its provisioned role identity`);
+    verifyActivity(before, role);
+    results.push({ role, package: pkg, ...artifacts[role], passed: true });
     console.log(`PASS ${role}: cold launch, no sign-in or Metro, correct role identity`);
   }
-  writeFileSync(join(output, 'smoke-results.json'), JSON.stringify({ at: new Date().toISOString(), results }, null, 2));
+  return { results };
+}
+// Customer and driver accounts show the provisioned name. Wind Control no longer prints the operator's name, so the
+// admin app must show the admin-only dashboard title and Pending/Approvals tab. verifyActivity then requires a fresh
+// login by that same provisioned user on the backend.
+export function roleIdentityShown(role, text) {
+  if (role === 'admin') return [copy.ar, copy.en].some(c => text.includes(c.dashboard) && text.includes(c.approvalsTab));
+  const expected = { customer: 'عميل تجريبي', driver: 'سائق تجريبي' }[role];
+  return !!expected && text.some(t => t.includes(expected));
 }
 // Ordinary sign-in variant (build-phone-tests.ps1 -SignIn Ordinary): no bundled credentials, so it must show sign-in.
+export async function ordinarySignIn({ read = snapshot, run = adb, press = tap, wait = pause } = {}) {
+  const pkg = packages.ordinary;
+  const label = n => n.text || n['content-desc'];
+  const target = async name => {
+    const ui = await read(name, 'ordinary');
+    assert.ok(ui[0]?.package === pkg && foreground(run, pkg), 'BLOCKED: ordinary app lost focus');
+    return ui.filter(n => n.package === pkg);
+  };
+  let ui = await target('ordinary-home');
+  const welcome = [copy.ar, copy.en].find(c => ui.some(n => label(n) === c.welcomeTitle));
+  if (welcome) {
+    const start = ui.filter(n => label(n) === welcome.welcomeStart && n.enabled === 'true' && n.clickable === 'true');
+    assert.equal(start.length, 1, 'BLOCKED: ambiguous Welcome action');
+    assert.match(start[0].bounds, /^\[\d+,\d+\]\[\d+,\d+\]$/);
+    assert.ok(foreground(run, pkg), 'BLOCKED: lost focus before Welcome');
+    press(start[0]);
+    await wait(2000);
+    ui = await target('ordinary-auth');
+  }
+  // Do not log out or clear a previously signed-in user to manufacture evidence.
+  assert.ok(ui.some(n => [copy.ar.signIn, copy.en.signIn].includes(label(n))),
+    'BLOCKED: ordinary variant must show sign-in; existing sessions are left untouched');
+}
 async function ordinary() {
   const pkg = 'ps.wind.app.testordinary';
-  adb('reverse', 'tcp:4191', 'tcp:4191');
+  const { ordinary: artifact } = await preflight(['ordinary']);
   adb('shell', 'am', 'force-stop', pkg);
+  const before = sandboxActivity();
   adb('shell', 'am', 'start', '-W', '-n', `${pkg}/.MainActivity`);
   await pause(5_000);
-  const ui = await snapshot('ordinary-home');
-  const text = ui.map(n => n.text || n['content-desc']).filter(Boolean);
-  assert.ok(ui.some(n => n.package === pkg), 'ordinary variant is foreground');
-  assert.ok(text.some(t => t === 'تسجيل الدخول' || t === 'Sign in'), 'ordinary variant shows the normal sign-in screen');
+  await ordinarySignIn();
+  verifyActivity(before, 'ordinary');
   console.log('PASS ordinary: no bundled credentials, normal sign-in shown');
+  return artifact;
 }
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  if (process.argv[2] === 'smoke') await smoke();
-  else if (process.argv[2] === 'ordinary') await ordinary();
-  else if (process.argv[2] === 'snapshot') console.log((await snapshot(process.argv[3] || 'current')).filter(n => n.text || n['content-desc']).map(n => ({ text: n.text, description: n['content-desc'], bounds: n.bounds, clickable: n.clickable })));
-  else throw new Error('Use smoke, ordinary or snapshot <name>');
+  if (process.argv[2] === 'smoke') await captureRun('smoke', smoke);
+  else if (process.argv[2] === 'ordinary') await captureRun('ordinary', ordinary);
+  else if (process.argv[2] === 'snapshot') console.log((await snapshot(process.argv[3] || 'current', process.argv[4])).filter(n => n.text || n['content-desc']).map(n => ({ text: n.text, description: n['content-desc'], bounds: n.bounds, clickable: n.clickable })));
+  else throw new Error('Use smoke, ordinary or snapshot <name> <role>');
 }

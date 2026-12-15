@@ -6,6 +6,8 @@ import { isSameTownParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-
 export { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM };
 export type { CityId, Point };
 
+export const withinPickupCorrection = (booked: Point, point: Point) => crowKm(booked, point) * 1000 <= 150;
+
 export const isServiceCity = (id: unknown): id is CityId => serviceCities.some(item => item.id === id);
 
 export type Service = 'parcel' | 'ride' | 'freight' | 'shop';
@@ -15,6 +17,20 @@ export const parcelPriorities: ParcelPriority[] = ['standard', 'same_day'];
 /** Parcels only: an omitted or known value. Rides and loads carry no priority at all. */
 export const validParcelPriority = (service: unknown, priority: unknown) =>
   priority === undefined || service === 'parcel' && parcelPriorities.includes(priority as ParcelPriority);
+
+export const PARCEL_PIECE_MIN = 1;
+export const PARCEL_PIECE_MAX = 9;
+export const validParcelPieceCount = (service: unknown, count: unknown) =>
+  count === undefined || service === 'parcel' && typeof count === 'number' && Number.isInteger(count) && count >= PARCEL_PIECE_MIN && count <= PARCEL_PIECE_MAX;
+export function clampParcelPieceCount(value: number): number {
+  if (!Number.isFinite(value)) return PARCEL_PIECE_MIN;
+  return Math.min(PARCEL_PIECE_MAX, Math.max(PARCEL_PIECE_MIN, Math.trunc(value)));
+}
+/** A compact parcel count for the sender, captain and order details. One piece is the default and stays implicit. */
+export function parcelPieceCountText(template: string, count?: number | null): string | null {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= PARCEL_PIECE_MIN) return null;
+  return template.replace('{n}', ltr(String(Math.trunc(count))));
+}
 const jerusalemHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' });
 /** Same-day booking closes at 12:00 Jerusalem time. Intl follows daylight saving; a fixed offset would be wrong half the year. */
 export const sameDayBookingOpen = (at: number) => Number.isFinite(at) && Math.abs(at) <= 8.64e15 && Number(jerusalemHour.format(at)) < 12;
@@ -74,6 +90,8 @@ export const roadAlerts = (roads: Road[], ...on: CityId[]) =>
   roads.filter(r => (r.status === 'slow' || r.status === 'closed') && r.cities.some(c => on.includes(c)));
 export type SavedPlace = { id: number; label: 'home' | 'work' | 'other'; city: CityId; note: string; point?: Point; pinSaved?: boolean };
 export type ShopDeliveryAddress = { id: number; city: CityId; note: string; point: Point };
+/** SHIP-02: one of the sender's own parcel recipients of the last 30 days (GET /api/me/recipients, at most five). */
+export type RecentRecipient = { name: string; phone: string; lastUsedAt: number };
 export type Places = { saved: SavedPlace[]; recent: { city: CityId; note: string; point?: Point }[]; shopDelivery?: ShopDeliveryAddress | null };
 export type SafetyKind = 'unsafe_driving' | 'harassment' | 'accident' | 'threat' | 'other';
 // "other" leads: it is the preselected chip, and a chip rail's far end starts off-screen (Safety in order/[id].tsx)
@@ -212,19 +230,30 @@ export function normalizeEmail(input: unknown): string | null {
 export type Subscription = { id: number; userId: number; plan: Plan; status: 'pending' | 'active' | 'expired' | 'rejected'; price: number; endsAt: number | null; createdAt: number; userName?: string; userPhone?: string };
 
 export type CashPayer = 'sender' | 'recipient';
+/** A digital rail's payment intent as the provider last reported it (Horizon 2 Pillar 5). Only `captured` is settled money. */
+export const paymentSettlementStates = ['pending', 'captured', 'partially_refunded', 'refunded', 'failed', 'voided'] as const;
+export type PaymentSettlementState = typeof paymentSettlementStates[number];
+export type OrderPaymentSettlement = { state: PaymentSettlementState; amountMinor: number; currency: string; updatedAt: number };
 export type Order = {
   journey?: import('./journey-contracts.ts').Journey;
   recovery?: { schemaVersion: 1; version: number | null; assignmentEpoch: number | null };
   id: number; customerId: number | null; driverId: number | null; service: Service; shared: boolean;
   priority?: ParcelPriority; // parcels only; orders from before A12 read as standard
   cashPayer?: CashPayer; // parcels only: sender pays at pickup vs recipient pays at delivery (7 Dec 2026)
+  paymentMethod?: import('./payment-rails.ts').PaymentRailId; // the booked rail (Horizon 2 Pillar 4); absent from older servers means cash
+  // The digital rail's provider evidence, to the order's parties and admins; absent when there is no intent (or no PostgreSQL).
+  // A non-cash rail without a captured settlement is selected, never paid.
+  paymentSettlement?: OrderPaymentSettlement | null;
   shop?: ShopView; // shop orders only, for the customer, the merchant, the assigned captain and support
   pickupCity: CityId; dropoffCity: CityId; pickupPoint: Point | null; dropoffPoint?: Point | null;
   pickupNote: string; dropoffNote: string; contact: string | null; pickupContact: string | null; detail: string;
   recipientName?: string; recipientPhone?: string | null; // parcels and loads (SPEC-parcel-recipient.md)
   returnRequestedAt?: number | null; // sender asked for the parcel back after pickup (Shiply pattern)
+  resendHold?: { attempt: number; allowed: boolean }; // sender view; ordinal excludes non-delivery support holds
   resendRequestedAt?: number | null; // sender asked for a reattempt after a failed delivery (Shiply pattern)
   option: string; loadingHelp: boolean; price: number; commission: number | null;
+  pendingPickup?: { id: string; point: Point; note: string; expiresAt: number } | null;
+  bookedPickupPoint?: Point | null;
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;
   status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; rating: number | null;
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only
@@ -252,6 +281,8 @@ export type Order = {
   recommendedPrice?: number | null; priceRating?: number | null; routeKm?: number | null; // road km the recommended price used
   codGoodsMinor?: number; // open goods COD (agorot) on a searching order, counted toward orderCashCeiling (ADM-12)
   pickupArea?: string; dropoffArea?: string; pickupKm?: number | null; // job cards: the neighbourhoods, and how far the pickup is from the driver
+  /** SHIP-01: parcel piece count (1-9, default 1), shown to sender and assigned captain; never changes price. */
+  pieceCount?: number;
   myOffer?: { price: number; createdAt: number } | null; // the viewing driver's pending offer
   offers?: Offer[]; // the customer's open offers, cheapest first
   /** Uncapped promo/credit amount on a searching order when an earlier lower offer capped order.discount (O-Offers/O-PriceChanged/D-OfferRange). */

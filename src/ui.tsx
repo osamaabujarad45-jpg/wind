@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
@@ -12,6 +12,8 @@ import { BottomTabBarHeightContext, type BottomTabBarProps } from 'expo-router/j
 import { linesFor, maxScale, tailRoom, wrapAbove } from './text-scale';
 import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
+import { activeMarket } from './market-pack';
+import { resolveMarketPaymentRails } from './payment-rails';
 import { ApiError, errorCode } from './api';
 import { useSession } from './session';
 import { isolate, ltr, type OrderStatus, aloud } from './model';
@@ -52,19 +54,28 @@ const EASE_OUT = cubicBezier(...themeMotion.ease);
 export type IconName = keyof typeof Ionicons.glyphMap;
 
 export function useCopy() {
-  const { language } = useSession();
+  const { language, market: sessionMarket, paymentMethods: sessionPaymentMethods } = useSession();
+  const market = sessionMarket ?? activeMarket();
+  const paymentMethods = useMemo(
+    () => sessionPaymentMethods ?? resolveMarketPaymentRails(market),
+    [sessionPaymentMethods, market],
+  );
   const rtl = language === 'ar';
+  const openLink = useCallback((url: string) => launchLink(url, copy[language].err_link_open_failed), [language]);
+  const err = useCallback((error: unknown) => {
+    const text = errorText(language, typeof error === 'string' ? error : errorCode(error));
+    // A failure the server logged carries its id: the first eight characters are enough for support to find it.
+    return error instanceof ApiError && error.reference ? `${text} ${copy[language].errorRef} ${ltr(error.reference.slice(0, 8))}` : text;
+  }, [language]);
+  const money = useCallback(
+    (n: number) => formatMoney(n, language, market.currency.symbol[language], { exponent: market.currency.exponent }),
+    [language, market],
+  );
   return {
-    c: copy[language], language, rtl,
-    openLink: (url: string) => launchLink(url, copy[language].err_link_open_failed),
+    c: copy[language], language, rtl, market, paymentMethods, openLink,
     row: rtl ? 'row-reverse' as const : 'row' as const,
     align: rtl ? 'right' as const : 'left' as const,
-    err: (error: unknown) => {
-      const text = errorText(language, typeof error === 'string' ? error : errorCode(error));
-      // A failure the server logged carries its id: the first eight characters are enough for support to find it.
-      return error instanceof ApiError && error.reference ? `${text} ${copy[language].errorRef} ${ltr(error.reference.slice(0, 8))}` : text;
-    },
-    money: (n: number) => formatMoney(n, language, copy[language].nis),
+    err, money,
   };
 }
 
@@ -179,8 +190,8 @@ export function Screen({ children, onRefresh, footer, scrollRef }: {
   // Android is edge-to-edge, so the keyboard no longer resizes the window: pad by the overlap instead. The ScrollView then
   // shrinks and Android scrolls the focused field into view, and the footer rides on the keyboard. iOS screens wrap their own.
   return <SafeAreaView edges={inTabs ? ['top'] : ['top', 'bottom']} style={[styles.safe, wide && styles.safeWide]}>
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
-      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+    <KeyboardAvoidingView style={{ flex: 1, overflow: 'hidden' }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+      <ScrollView ref={scrollRef} style={{ flex: 1, overflow: 'hidden' }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}>
         {children}
       </ScrollView>
@@ -342,7 +353,7 @@ export const focusRing = (color: string): ViewStyle => ({ outlineStyle: 'solid',
 
 export function Press({ children, onPress, style, containerStyle, disabled, accessibilityLabel, accessibilityHint, accessibilityLanguage, accessibilityRole = 'button', accessibilityState, hitSlop, dim = true, tilt, focusColor }: {
   children: React.ReactNode; onPress?: () => void; style?: StyleProp<ViewStyle>; containerStyle?: StyleProp<ViewStyle>; disabled?: boolean;
-  accessibilityLabel?: string; accessibilityRole?: 'button' | 'link' | 'radio' | 'checkbox'; accessibilityState?: { checked?: boolean; busy?: boolean; expanded?: boolean };
+  accessibilityLabel?: string; accessibilityRole?: 'button' | 'link' | 'radio' | 'checkbox'; accessibilityState?: { checked?: boolean; busy?: boolean; expanded?: boolean; selected?: boolean };
   accessibilityHint?: string; // read after the label on iOS and Android (the web has no equivalent and reads the text beside it)
   /** BCP 47 tag of a label in another language than the screen (the language switch): iOS voices it, the web sets `lang`. */
   accessibilityLanguage?: string;
@@ -355,14 +366,15 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   const [pressed, setPressed] = useState(false);
   const [ring, setRing] = useState(false);
   const { colors } = useTheme();
-  const still = useReducedMotion(); // reduced motion: the scale press only, no lean in depth
-  const lean = tilt && !still;
+  const still = useReducedMotion();
+  const resting = tilt ? motion.tiltable : motion.pressable;
+  const feedback = still ? motion.stillPressed : tilt ? motion.tilted : motion.pressed;
   const lang = Platform.OS === 'web' && accessibilityLanguage ? { lang: accessibilityLanguage } : {}; // react-native-web forwards `lang`
-  return <Pressable style={[Platform.OS === 'web' && ({ outlineStyle: 'none' } as unknown as ViewStyle), containerStyle]} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={aloud(accessibilityLabel)} hitSlop={hitSlop}
+  return <Pressable style={[Platform.OS === 'web' && ({ outlineStyle: 'none' } as unknown as ViewStyle), containerStyle]} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={aloud(accessibilityLabel)} accessibilityState={accessibilityState} hitSlop={hitSlop}
     accessibilityHint={aloud(accessibilityHint)} accessibilityLanguage={accessibilityLanguage} {...lang}
     aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => { setPressed(true); if (!keyboardFocus) setRing(false); }} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
     onFocus={() => setRing(Platform.OS === 'web' && keyboardFocus)} onBlur={() => setRing(false)}>
-    <Animated.View style={[lean ? motion.tiltable : motion.pressable, style, pressed && (lean ? motion.tilted : motion.pressed), ring && focusRing(focusColor ?? colors.focus), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
+    <Animated.View style={[!still && resting, style, pressed && !disabled && feedback, ring && focusRing(focusColor ?? colors.focus), disabled && dim && { opacity: 0.5 }]}>{children}</Animated.View>
   </Pressable>;
 }
 
@@ -412,7 +424,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
 export function Check({ checked, onChange, label, disabled, error }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; error?: string }) {
   const { palette } = useTheme();
   return <View>
-    <Press accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked }} disabled={disabled}
+    <Press accessibilityRole="checkbox" accessibilityLabel={aloud(label)} accessibilityState={{ checked }} disabled={disabled}
       onPress={() => onChange(!checked)} style={{ minHeight: size.control, justifyContent: 'center' }}>
       <Row gap={8}>
         <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22} color={error ? palette.error : checked ? palette.olive : palette.secondary} />
@@ -439,6 +451,7 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
   const styles = useStyles();
   const { row } = useCopy();
   const choiceMotion = useChoiceMotion();
+  const still = useReducedMotion();
   const [focusedKey, setFocusedKey] = useState<K | null>(null);
   const wraps = items.length > 3; // five vehicles in one row split words: "Motorc/ycle"
   const underline = tabs === 'underline';
@@ -450,7 +463,8 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
         onPress={() => onChange(item.key)} onFocus={() => setFocusedKey(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocusedKey(cur => cur === item.key ? null : cur)}
         onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
         style={[webNoOutline, wraps ? { flexGrow: 1, flexBasis: '30%' } : { flex: 1 }]}>
-        <Animated.View style={[underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
+        <Animated.View style={[!still && !underline && choiceMotion.transition,
+          underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
           : [choiceMotion.choice, on && choiceMotion.choiceOn], focusedKey === item.key && focusRing(colors.focus)]}>
           <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{ownText(tailRoom(item.label, inkFit))}</Text>
@@ -678,13 +692,13 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
   const { row, rtl, align, language } = useCopy();
   const { fontScale } = useWindowDimensions();
   const stacked = !!value && (!!below || fontScale > wrapAbove);
-  return <Press accessibilityLabel={value ? `${label}: ${value}` : label} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
+  return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
     <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
       <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(1, fontScale)}
-        style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{label}</Text>
-      {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{value}</Text>}
+        style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{ownText(label)}</Text>
+      {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{ownText(value)}</Text>}
     </View>
     {!danger && !action && <Ionicons name={expanded === undefined ? rtl ? 'chevron-back' : 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'}
       size={16} color={palette.faint} />}
@@ -775,7 +789,7 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       const focused = state.index === index, here = route.key === marked;
       const color = here ? palette.forest : palette.secondary;
       const label = String(options.title ?? route.name);
-      return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} aria-selected={here}
+      return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: here }} aria-selected={here}
         onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
         onPress={() => {
           const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
@@ -813,7 +827,7 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
         const focused = state.index === index;
         const color = focused ? colors.onActionSoft : palette.secondary; // 7.2:1 on olivePale (action-soft) by day
         const label = String(options.title ?? route.name);
-        return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} aria-selected={focused}
+        return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: focused }} aria-selected={focused}
           onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
           onPress={() => {
             const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
@@ -841,14 +855,17 @@ export const tabIcon =(name: IconName) => function TabIcon({ color, size: s, foc
 const motion = css.create({
   pressable: { transform: [{ scale: 1 }], transitionProperty: 'transform', transitionDuration: `${themeMotion.press.ms}ms`, transitionTimingFunction: EASE_OUT },
   pressed: { transform: [{ scale: themeMotion.press.scale }] },
-  // Same transform list in both states, so the transition interpolates each part. Press uses these only without reduced motion.
+  stillPressed: { opacity: 0.8 },
+  // Match the regular press on contact. Give only the return from depth the longer tilt duration.
   tiltable: { transform: [{ perspective: 600 }, { rotateX: '0deg' }, { scale: 1 }], transitionProperty: 'transform', transitionDuration: `${themeMotion.tilt.ms}ms`, transitionTimingFunction: EASE_OUT },
-  tilted: { transform: [{ perspective: 600 }, { rotateX: `${themeMotion.tilt.deg}deg` }, { scale: 0.96 }] },
+  tilted: { transform: [{ perspective: 600 }, { rotateX: `${themeMotion.tilt.deg}deg` }, { scale: themeMotion.press.scale }], transitionDuration: `${themeMotion.press.ms}ms` },
 });
 const useChoiceMotion = themedStyles(palette => css.create({
   choice: {
     minHeight: sizes.control, borderRadius: radius.md, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2], paddingVertical: space[2],
     borderWidth: 1.5, borderColor: palette.field,
+  },
+  transition: {
     transitionProperty: ['backgroundColor', 'borderColor'], transitionDuration: `${themeMotion.choice}ms`, transitionTimingFunction: EASE_OUT,
   },
   choiceOn: { backgroundColor: palette.forest, borderColor: palette.forest }, // selected is filled: a white tile with a hairline read as unselected

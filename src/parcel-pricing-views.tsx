@@ -1,9 +1,9 @@
 // Wind 4 cash pricing views for parcel booking: B-ParcelPrice, B-PinNeeded, B-Unavailable.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
-import { IN_CITY_DELIVERY_FARE, isolate, offerRange, type CashPayer, type Point } from './model';
-import { themedStyles } from './theme-context';
-import { Badge, Button, Card, Choices, fill, Row, Txt, useCopy } from './ui';
+import { IN_CITY_DELIVERY_FARE, isolate, offerRange, PARCEL_PIECE_MAX, PARCEL_PIECE_MIN, type CashPayer, type Point } from './model';
+import { themedStyles, useTheme } from './theme-context';
+import { Badge, Button, Card, Choices, fill, Row, Stepper, Txt, useCopy } from './ui';
 import { OptionRow, SafetyRow } from './wind-kit';
 import type { Copy } from './copy';
 
@@ -24,11 +24,13 @@ export function routeSupportDraft(c: Copy, fromLabel: string, toLabel: string) {
 
 /** B-ParcelPrice: area tier summary, effective-tariff size rows, who-pays chips, and truthful area-price assurance. */
 export function ParcelPriceSection({ local, option, parcelPrice, parcelLarge, smallPrice, largePrice, payAmount, plus, offersAllowed,
-  cashPayer, recipientName, disabled, onSelectOption, onSelectPayer }: {
+  cashPayer, recipientName, pieceCount, disabled, onSelectOption, onSelectPayer, onPieceCount, cashPayment = true }: {
   local: boolean; option: string; parcelPrice: number; parcelLarge: number;
   smallPrice: number; largePrice: number; payAmount: number; plus?: boolean; offersAllowed?: boolean;
-  cashPayer: CashPayer; recipientName: string;
-  disabled?: boolean; onSelectOption: (next: 'small' | 'large') => void; onSelectPayer: (next: CashPayer) => void;
+  cashPayer: CashPayer; recipientName: string; pieceCount: number;
+  /** False for a non-cash rail: the booker pays in the app, so the cash who-pays choice is not offered. */
+  cashPayment?: boolean;
+  disabled?: boolean; onSelectOption: (next: 'small' | 'large') => void; onSelectPayer: (next: CashPayer) => void; onPieceCount: (next: number) => void;
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
@@ -51,13 +53,17 @@ export function ParcelPriceSection({ local, option, parcelPrice, parcelLarge, sm
       <OptionRow service="parcel" title={c.large} subtitle={fill(c.parcelSizeLargeDesc, { extra: money(parcelLarge) })}
         price={money(largePrice)} selected={large} disabled={disabled} onPress={() => onSelectOption('large')} />
     </View>
+    <Row gap={12} style={styles.pieces}>
+      <Txt variant="label" style={{ flex: 1 }}>{c.parcelPieces}</Txt>
+      <Stepper value={pieceCount} min={PARCEL_PIECE_MIN} max={PARCEL_PIECE_MAX} onChange={onPieceCount} label={c.parcelPieces} disabled={disabled} />
+    </Row>
     {plus && <Txt variant="caption">{c.plusApplied}</Txt>}
-    <View style={styles.payer}>
+    {cashPayment && <View style={styles.payer}>
       <Txt variant="label">{fill(c.parcelWhoPays, { p: money(payAmount) })}</Txt>
       <Choices label={fill(c.parcelWhoPays, { p: money(payAmount) })}
         items={[{ key: 'sender', label: c.parcelPayerSender }, { key: 'recipient', label: recipientLabel }]}
         value={cashPayer} onChange={onSelectPayer} disabled={disabled} />
-    </View>
+    </View>}
     <SafetyRow icon="cash-outline">
       {offersAllowed ? `${c.parcelPriceRule} ${fill(c.parcelPriceOffers, { lo: money(lo), hi: money(hi) })}` : c.parcelPriceRule}
     </SafetyRow>
@@ -84,23 +90,24 @@ export function ParcelPinNeededCard({ cityName, parcelPrice, onAskWind, disabled
 }
 
 /** B-PinNeeded map overlay on the pin step: dashed town boundary ring + live area price chips. */
-export function ParcelPinOverlay({ townName, insideTown, parcelPrice }: {
-  townName: string; insideTown: boolean; parcelPrice: number;
+export function ParcelPinOverlay({ townName, insideTown, parcelPrice, compact, bottomOffset = 138 }: {
+  townName: string; insideTown: boolean; parcelPrice: number; compact?: boolean; bottomOffset?: number;
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
+  const { floatShadow } = useTheme();
   return <>
     <View pointerEvents="none" style={styles.boundaryWrap}>
       <View style={styles.boundaryRing} />
     </View>
-    <View pointerEvents="none" style={styles.pinChips}>
+    <View pointerEvents="none" style={[styles.pinChips, { bottom: bottomOffset }]}>
       <Row gap={8} style={styles.chipsRow}>
-        <View style={[styles.areaChip, insideTown && styles.areaChipOn]}>
+        {(!compact || insideTown) && <View style={[styles.areaChip, floatShadow, insideTown && styles.areaChipOn]}>
           <Txt variant="caption" style={insideTown ? styles.areaChipOnText : undefined}>{`${townName} · ${money(IN_CITY_DELIVERY_FARE)}`}</Txt>
-        </View>
-        <View style={[styles.areaChip, !insideTown && styles.areaChipOn]}>
+        </View>}
+        {(!compact || !insideTown) && <View style={[styles.areaChip, floatShadow, !insideTown && styles.areaChipOn]}>
           <Txt variant="caption" style={!insideTown ? styles.areaChipOnText : undefined}>{`${c.parcelTierInter} · ${money(parcelPrice)}`}</Txt>
-        </View>
+        </View>}
       </Row>
     </View>
   </>;
@@ -147,6 +154,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tierRow: { flexWrap: 'wrap', justifyContent: 'space-between', paddingTop: 6, borderTopWidth: 1, borderTopColor: palette.hair },
   options: { gap: 8 },
   payer: { gap: 6, paddingTop: 4 },
+  pieces: { alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 },
   card: { gap: 8 },
   chipsRow: { flexWrap: 'wrap' },
   areaChip: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, justifyContent: 'center' },
@@ -154,5 +162,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   areaChipOnText: { color: palette.card },
   boundaryWrap: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
   boundaryRing: { width: 220, height: 220, borderRadius: 110, borderWidth: 2, borderStyle: 'dashed', borderColor: palette.secondary, opacity: 0.7 },
-  pinChips: { position: 'absolute', left: 16, right: 16, bottom: 138, alignItems: 'center' },
+  pinChips: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
 }));

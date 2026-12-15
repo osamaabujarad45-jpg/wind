@@ -19,6 +19,14 @@ const testRole = process.env.WIND_TEST_ROLE;
 // WIND_TEST_SANDBOX=1 is the same sandbox with ORDINARY sign-in: no role, no bundled credentials, own package id.
 const sandbox = process.env.WIND_TEST_SANDBOX === '1';
 const testVariant = sandbox ? 'ordinary' : testRole;
+// Private locally-built Android Wind Control owner app (ps.wind.app.control): never built in EAS, never combined with
+// test variants, requires public HTTPS EXPO_PUBLIC_API_URL, disables OTA updates, carries zero secrets in extra.
+const ownerApp = process.env.WIND_OWNER_APP === '1';
+if (ownerApp) {
+  if (testVariant || process.env.EAS_BUILD || process.env.WIND_LOCAL_TEST === '1') {
+    throw new Error('WIND_OWNER_APP=1 is for local private release builds only (never EAS or test variants).');
+  }
+}
 let phoneTest;
 if (testVariant) {
   if (sandbox ? !!testRole || process.env.WIND_TEST_IDENTIFIER || process.env.WIND_TEST_PASSWORD : !['customer', 'driver', 'admin'].includes(testRole)) {
@@ -36,7 +44,7 @@ if (testVariant) {
   }
   if (!sandbox) phoneTest = { role: testRole, identifier: process.env.WIND_TEST_IDENTIFIER, password: process.env.WIND_TEST_PASSWORD };
 }
-const release = !!process.env.EAS_BUILD || process.env.WIND_RELEASE === '1'
+const release = !!process.env.EAS_BUILD || process.env.WIND_RELEASE === '1' || ownerApp
   || (process.env.NODE_ENV === 'production' && process.env.WIND_LOCAL_TEST !== '1');
 // T09: a Google-intended build must already hold its restricted platform key (restricted by QA package IDs
 // and the release signing certificate) — an EAS build failing after assembly would be a wasted outward run.
@@ -66,7 +74,13 @@ if (release) {
 
 module.exports = ({ config }) => ({
   ...config,
-  ...(googleServicesFile && !testVariant && { android: { ...config.android, googleServicesFile } }),
+  ...(googleServicesFile && !testVariant && !ownerApp && { android: { ...config.android, googleServicesFile } }),
+  ...(ownerApp && {
+    name: 'Wind Control',
+    scheme: 'wind-control',
+    android: { ...config.android, package: 'ps.wind.app.control' },
+    updates: { ...config.updates, enabled: false },
+  }),
   ...(testVariant && {
     name: `Wind ${testVariant[0].toUpperCase() + testVariant.slice(1)} Test`,
     scheme: `wind-test-${testVariant}`,
@@ -75,6 +89,7 @@ module.exports = ({ config }) => ({
   }),
   extra: { ...config.extra, ...(phoneTest && { phoneTest }), googleMaps },
   plugins: [...config.plugins, 'expo-web-browser', 'expo-notifications',
+    ...(!ownerApp ? [['expo-sharing', { android: { enabled: true, singleShareMimeTypes: ['text/plain'] } }]] : []),
     // A test variant never carries a Google key, even when one is in the environment.
     ['react-native-maps', testVariant ? {} : { ...(googleAndroidKey && { androidGoogleMapsApiKey: googleAndroidKey }), ...(googleIosKey && { iosGoogleMapsApiKey: googleIosKey }) }],
     './plugins/with-release-guard', './plugins/with-deadline-wake',

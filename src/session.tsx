@@ -24,6 +24,8 @@ import { dropLocalPush, refreshPush } from './push';
 import { registerNativePush, unregisterNativePush } from './native-push';
 import { stopBackgroundLocation } from './background-location';
 import { stopPresence, suspendPresence, validatePresenceContextOnLaunch } from './driver-presence-runtime';
+import { activeMarket, resolveSessionMarket, type MarketPack } from './market-pack';
+import { resolveMarketPaymentRails, resolveSessionPaymentMethods, type MarketPaymentMethods } from './payment-rails';
 import type { AccountMode, Plan, Service, Settings, Subscription, User } from './model';
 
 export type Language = 'ar' | 'en';
@@ -42,6 +44,8 @@ type Session = {
   locationCleanupRequired: boolean;
   offlineSummary: OfflineSummary | null;
   me: Me | null;
+  market: MarketPack;
+  paymentMethods: MarketPaymentMethods;
   onboarded: boolean;
   finishOnboarding: () => void;
   language: Language;
@@ -85,7 +89,32 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const signedInUser = useRef<number | null>(null);
   useEffect(() => { meRef.current = me; if (me) signedInUser.current = me.user.id; }, [me]);
   const [onboarded, setOnboarded] = useState(false);
+  const [market, setMarket] = useState<MarketPack>(() => activeMarket());
+  const [paymentMethods, setPaymentMethods] = useState<MarketPaymentMethods>(() => resolveMarketPaymentRails(activeMarket()));
+  const lastPaymentMethodsJson = useRef<string>(JSON.stringify(resolveMarketPaymentRails(activeMarket())));
   const [language, setLanguageState] = useState<Language>(getLocales()[0]?.languageCode === 'en' ? 'en' : 'ar');
+  useEffect(() => {
+    let mounted = true;
+    // Currency discovery must not wait for an optional payment-methods request.
+    const marketRequest = api<unknown>('/markets').then(resolveSessionMarket, () => activeMarket());
+    const methodsRequest = api<unknown>('/payments/methods').catch(() => null);
+    void marketRequest.then(nextMarket => {
+      if (!mounted) return;
+      setMarket(prev => prev.id === nextMarket.id ? prev : nextMarket);
+      const publish = (next: MarketPaymentMethods) => {
+        const serialized = JSON.stringify(next);
+        if (lastPaymentMethodsJson.current !== serialized) {
+          lastPaymentMethodsJson.current = serialized;
+          setPaymentMethods(next);
+        }
+      };
+      publish(resolveMarketPaymentRails(nextMarket));
+      void methodsRequest.then(payload => {
+        if (mounted) publish(resolveSessionPaymentMethods(payload, nextMarket));
+      });
+    });
+    return () => { mounted = false; };
+  }, []);
   useEffect(() => {
     if (!offlineSummary) return;
     const now = Date.now() + serverOffset();
@@ -555,9 +584,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const isReady = ready && !endingSession;
   const value = useMemo<Session>(() => ({
     // Sign-in requests use the API session revision. Wait until the old credential is detached before exposing Auth.
-    ready: isReady, signingOut: isSigningOut, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, forget: ended, onboarded,
+    ready: isReady, signingOut: isSigningOut, offline, locationCleanupRequired, offlineSummary, me, market, paymentMethods, language, refresh, refreshAccount, forget: ended, onboarded,
     switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut,
-  }), [isReady, isSigningOut, offline, locationCleanupRequired, offlineSummary, me, language, refresh, refreshAccount, ended, onboarded,
+  }), [isReady, isSigningOut, offline, locationCleanupRequired, offlineSummary, me, market, paymentMethods, language, refresh, refreshAccount, ended, onboarded,
     switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

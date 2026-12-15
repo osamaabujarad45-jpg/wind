@@ -72,7 +72,7 @@ function TripRow({ order, status = true }: { order: Order; status?: boolean }) {
           <Txt variant="micro">{code}</Txt>
         </Row>
         {status && <Row gap={6} style={{ alignItems: 'flex-start' }}>
-          <View style={[styles.dot, { backgroundColor: statusTone[order.status].fg }]} />
+          <View style={[styles.dot, { backgroundColor: (statusTone[order.status] ?? statusTone.completed).fg }]} />
           <Txt variant="label" style={{ flex: 1 }}>{state}</Txt>
         </Row>}
       </View>

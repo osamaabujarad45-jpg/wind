@@ -10,6 +10,7 @@ const modules = {
     export const useState=value=>[typeof value==='function'?value():value,next=>{s.sets.push(next);}];
     export const useEffect=fn=>fn(); export const useCallback=fn=>fn;`,
   'react-native': `const s=globalThis.__apiFocusTest;export const Platform={OS:'web'};
+    export const Linking={getInitialURL:async()=>null,addEventListener:()=>({remove:()=>{}})};
     export const AppState={get currentState(){return s.appState??'active';},
       addEventListener:(_event,fn)=>{s.listener=fn;return {remove:()=>{s.listener=null;}};}};`,
   'expo-constants': `export default {expoConfig:{}};`,
@@ -19,7 +20,8 @@ const modules = {
   './api-client': `const s=globalThis.__apiFocusTest;export const request=async (url,body,method,signal)=>{s.calls.push(url);
     if(s.liveRequest)return s.liveRequest(url,signal);if(s.gate)await s.gate;return new URL(url).pathname==='/api/orders'?[]:{};};
     export const errorCode=error=>error.message;export class ApiError extends Error{};
-    export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const invalidateApiSessionActions=()=>{};`,
+    export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+  './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
   './web-storage': `export const webGet=()=>null;export const webSet=()=>{};`,
   './offline-recovery': `export const cacheOrderSummaries=(orders,replace)=>{globalThis.__apiFocusTest.summaries.push({orders,replace});return Promise.resolve();};`,
   './storage': `export const storage={get:async()=>null,set:async()=>{}};`,
@@ -217,6 +219,23 @@ try {
     callback();
     await flush();
   };
+  // A native resume may reach the polling listener before the expired path unmounts.
+  let current = true;
+  const nearbyCalls = state.calls.length;
+  state.cursor = 0;
+  state.hook = useApi('/drivers/nearby?test=1', 15_000, { canLoad: () => current });
+  const stopNearby = state.focus();
+  try {
+    await flush();
+    assert.equal(state.calls.length, nearbyCalls + 1);
+    current = false;
+    await fireTimer(15_000);
+    assert.equal(timers.size, 0, 'an expired hint must not rearm the poll');
+    state.listener('background'); state.listener('active');
+    await flush();
+    await state.hook.reload();
+    assert.equal(state.calls.length, nearbyCalls + 1, 'no timer, resume or reload can re-send the expired position');
+  } finally { stopNearby(); }
   state.liveRequest = (url, signal) => new Promise((resolve, reject) => live.push({ url, signal, resolve, reject }));
   state.appState = 'background';
   useLiveFix(livePath);
