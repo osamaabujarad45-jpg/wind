@@ -1,8 +1,8 @@
 // Wind Control · Support (SPEC-support-inbox.md): every conversation people start in the app, with the person and their
 // order beside it, a reply box, close/reopen, and tags that roll up into improvements. On a desktop (WideContext) the
 // list and the open conversation sit side by side; on a phone the conversation replaces the list until Back.
-import { useContext, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { BackHandler, StyleSheet, View } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
 import { newRequestId } from '../../command-id';
@@ -66,9 +66,10 @@ export default function AdminSupport() {
           onChange={next => { const picked = next === 'all' ? null : next; setTag(picked === tag ? null : picked); setSelected(null); }} />
       </>}
     </View>}
+    {rows && list.error && <ErrorText>{err(list.error)}</ErrorText>}
     {!rows ? (list.error ? <Loading failed={!!list.error} onRetry={list.reload} error={list.error} /> : <SkeletonList rows={4} />)
       : rows.length === 0 ? <Empty icon="chatbubbles-outline" title={c.supportNone} />
-      : <View>{list.error && !list.data && <ErrorText>{err(list.error)}</ErrorText>}{rows.map(t => <Press key={t.id} onPress={() => setSelected(t.id)} accessibilityRole="button"
+      : <View>{rows.map(t => <Press key={t.id} onPress={() => setSelected(t.id)} accessibilityRole="button"
         accessibilityLabel={[t.person.name, t.waiting ? c.supportWaiting : null, t.id === selected ? c.supportSelected : null, t.last?.body].filter(Boolean).join('. ')}
         style={[styles.row, t.id === selected && styles.rowOn]}>
         <Row gap={space[2]} style={{ justifyContent: 'space-between' }}>
@@ -84,7 +85,15 @@ export default function AdminSupport() {
   </View>;
 
   const changed = async () => { await Promise.all([list.reload(), themes.reload()]); };
-  const conversation = selected != null && <Conversation key={selected} id={selected} onBack={wide ? undefined : () => setSelected(null)} onChanged={changed} />;
+  // Reply drafts live here, keyed by conversation, so switching threads or going Back keeps a half-typed reply until it is sent.
+  const drafts = useRef<Record<number, string>>({});
+  const conversation = selected != null && <Conversation key={selected} id={selected} drafts={drafts} onBack={wide ? undefined : () => setSelected(null)} onChanged={changed} />;
+  // On a phone the conversation replaces the list; hardware Back returns to the list instead of leaving the Support tab.
+  useEffect(() => {
+    if (wide || selected == null) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { setSelected(null); return true; });
+    return () => subscription.remove();
+  }, [wide, selected]);
 
   if (wide) return <Screen onRefresh={changed}>
     <Header title={c.supportInbox} />
@@ -101,17 +110,25 @@ export default function AdminSupport() {
   </Screen>;
 }
 
-function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => void; onChanged: () => unknown }) {
+function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: () => void; onChanged: () => unknown; drafts: { current: Record<number, string> } }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, err, openLink, rtl, language } = useCopy();
   const columns = useContext(WideContext) && !onBack;
   const { stamp } = useFormat();
   const { data, error, setData, reload } = useApi<Detail>(`/admin/support/${id}`, 15_000);
-  const [draft, setDraft] = useState('');
+  // Restore this thread's saved draft; every edit mirrors into the parent ref so a switch away and back keeps it.
+  const [draftState, setDraftState] = useState(() => drafts.current[id] ?? '');
+  const setDraft = (value: string | ((current: string) => string)) => setDraftState(current => {
+    const next = typeof value === 'function' ? value(current) : value;
+    drafts.current[id] = next;
+    return next;
+  });
+  const draft = draftState;
   const [showTags, setShowTags] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState('');
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [older, setOlder] = useState<{ messages: Message[]; more: boolean } | null>(null);
   const requestId = useRef<string | null>(null);
   const town = (place: string) => isCity(place) ? city(place)[language] : place;
@@ -153,14 +170,16 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
   const shown = older ? [...older.messages.filter(m => !latest.some(l => l.id === m.id)), ...latest] : latest;
   const more = older ? older.more : data.more;
   async function loadEarlier() {
-    if (!shown.length) return;
+    if (!shown.length || loadingEarlier) return;
+    setLoadingEarlier(true);
     try {
       const page = await api<Detail>(`/admin/support/${id}?before=${shown[0]!.id}`);
       setOlder({ messages: [...page.messages, ...(older?.messages ?? [])], more: page.more });
-    } catch (e) { setFailure(err(e)); }
+    } catch (e) { setFailure(err(e)); } finally { setLoadingEarlier(false); }
   }
   return <View style={{ gap: space[3] }}>
     {!columns && <Header title={c.supportInbox} right={onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />} />}
+    {error && <ErrorText>{err(error)}</ErrorText>}
     <PersonRow
       title={`${c[data.person.role as 'customer'] ?? data.person.role} · ${fill(c.supportOrders, { n: data.person.orders ?? 0 })}`}
       name={data.person.name}
@@ -177,7 +196,7 @@ function Conversation({ id, onBack, onChanged }: { id: number; onBack?: () => vo
       {data.order.captain && <Txt variant="caption">{isolate(data.order.captain)}</Txt>}
     </AdminLine>}
     <View>
-      {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
+      {more && <Button title={c.supportEarlier} variant="ghost" size="sm" loading={loadingEarlier} disabled={loadingEarlier} onPress={loadEarlier} />}
       <View style={{ gap: space[2] }}>{shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
         alignSelf: m.fromStaff === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.fromStaff ? palette.olivePale : palette.muted }]}>
         {m.fromStaff && <Txt variant="micro" style={{ color: palette.olive }}>{c.supportFromWind}</Txt>}

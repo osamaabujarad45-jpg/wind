@@ -246,15 +246,15 @@ export default function Home() {
         <MapChip icon="trail-sign-outline" label={c.personalRoads} onPress={() => router.push('/roads')} />
       </View>
     </SafeAreaView>
-    <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 44) }]}>
+    {!(open && !side) && <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 44) }]}>
       <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
-    </View>
-    {!!locationNote && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 66 : 98) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
+    </View>}
+    {!!locationNote && !(open && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 66 : 98) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
     {place ? <PlaceSheet place={place} here={here} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
       onClose={() => setPlace(null)} onPeek={setPeek} />
-    : <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
+    : <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} topClearance={topBar} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
       header={<View style={{ paddingBottom: 4 }}>
         {strips.length > 0 && <View style={styles.strips}>{strips.map(order => <LiveOrderStrip key={order.id} order={order} />)}</View>}

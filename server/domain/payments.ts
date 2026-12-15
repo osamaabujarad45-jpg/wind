@@ -132,7 +132,16 @@ export class Payments {
     if (prior) return prior;
     let result: Result; try { result = await provider.create(id, body.amountMinor); } catch { result = { outcome: 'timeout', providerRef: '' }; }
     await this.db.run('INSERT INTO payment_attempts(id,intent_id,provider_ref,outcome,created_at) VALUES(?::uuid,?::uuid,?,?,?)', randomUUID(), id, result.providerRef || null, result.outcome, Date.now());
-    await this.db.run("UPDATE payment_intents SET provider_ref=?,status=CASE WHEN status='pending' AND ? IN ('captured','failed','voided') THEN ? ELSE status END,updated_at=? WHERE id=?::uuid", result.providerRef || null, result.outcome, result.outcome, Date.now(), id);
+    if (result.outcome === 'captured') {
+      await this.tx(async () => {
+        const current = await this.db.one('SELECT status FROM payment_intents WHERE id=?::uuid FOR UPDATE', id);
+        if (current?.status !== 'pending') return;
+        await this.settlementGate(orderId, 'card');
+        await this.db.run("UPDATE payment_intents SET provider_ref=?,status='captured',updated_at=? WHERE id=?::uuid", result.providerRef || null, Date.now(), id);
+      });
+    } else {
+      await this.db.run("UPDATE payment_intents SET provider_ref=?,status=CASE WHEN status='pending' AND ? IN ('failed','voided') THEN ? ELSE status END,updated_at=? WHERE id=?::uuid", result.providerRef || null, result.outcome, result.outcome, Date.now(), id);
+    }
     return (await this.db.one('SELECT * FROM payment_intents WHERE id=?::uuid', id))!;
   }
   /** T31: one settlement authority per order. A card capture and a cash collection exclude each other while
@@ -144,7 +153,8 @@ export class Payments {
     if (this.db.backend === 'postgres') await this.db.run("SELECT pg_advisory_xact_lock(hashtextextended('wind_settlement:' || ?, 0))", orderId);
     if (direction === 'card') {
       const cash = await this.db.one('SELECT collected_minor FROM cash_receipts WHERE order_id=?', orderId);
-      const collected = Math.max(0, Number(cash?.collected_minor ?? 0));
+      const order = await this.db.one('SELECT collected_cents FROM orders WHERE id=?', orderId);
+      const collected = Math.max(0, Number(cash?.collected_minor ?? 0), Number(order?.collected_cents ?? 0));
       const decision = canSettleWithRail('card', { cashCollectedMinor: collected, digitalCapturedMinor: 0, digitalRefundedMinor: 0 });
       if (!decision.allowed) this.fail(409, 'settlement_conflict');
     } else {

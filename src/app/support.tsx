@@ -2,7 +2,7 @@
 // One conversation at a time: the server opens one on the first message and closes it when support is done.
 // A draft keeps one request id until it is sent, so a resend after a lost reply is replayed, never posted twice.
 import { useEffect, useRef, useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { KeyboardAvoidingView, Platform, View, StyleSheet } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { announce } from '../announcements';
 import { api, useApi } from '../api';
@@ -99,7 +99,8 @@ export default function SupportScreen() {
     <ErrorText>{failure}</ErrorText>
   </View>;
 
-  return <Screen onRefresh={reload} footer={composer}>
+  return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <Screen onRefresh={reload} footer={composer}>
     <Header title={c.supportInbox} back />
     <Txt style={{ marginBottom: space[3] }}>{c.supportIntro}</Txt>
     {captionOrder != null && <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.supportAboutOrder, { order: code(captionOrder) })}</Txt>}
@@ -117,7 +118,8 @@ export default function SupportScreen() {
       {thread?.status === 'closed' && <Txt variant="caption" style={{ marginTop: space[3] }}>{c.supportClosedNote}</Txt>}
     </Card>}
     <Button title={c.supportOtherWays} variant="ghost" icon="call-outline" onPress={() => router.push('/help')} />
-  </Screen>;
+    </Screen>
+  </KeyboardAvoidingView>;
 }
 
 const styles = StyleSheet.create({

@@ -70,7 +70,10 @@ export default function Orders() {
   const movingCount = parcels.filter(order => order.status === 'in_transit').length;
   const returnedCount = parcels.filter(order => order.status === 'returned').length;
   const openCount = parcels.filter(isOpen).length;
-  const filtered = !!needle || service !== 'all';
+  // Empty *only* because a filter hid existing orders: clearing it would show some. With no orders at all, the filter is not the
+  // reason, so the empty state names the real one and the footer offers Home (current) instead of a "See all" that shows nothing.
+  const filterActive = !!needle || service !== 'all';
+  const filtered = filterActive && (periodOrders?.length ?? 0) > 0;
   const empty = !error && visible?.length === 0;
   const clearFilters = () => {
     setQuery('');

@@ -73,7 +73,7 @@ test('order screen uses Wind kit Banner for paused updates and captain recovery 
   assert.match(source, /import \{[^}]*\bBanner\b[^}]*\} from '\.\.\/\.\.\/wind-kit';/);
   assert.doesNotMatch(source, /<ErrorText>\s*\{c\.updatesPaused\}\s*<\/ErrorText>/, 'no passive ErrorText for updatesPaused remains');
 
-  const liveHeader = source.slice(source.indexOf('<MapSheet open={sheetShown}'), source.indexOf('footer={accept && dockAccept ?'));
+  const liveHeader = source.slice(source.indexOf('<MapSheet open={sheetShown}'), source.indexOf('footer={focusedPanel ? undefined : accept && dockAccept ?'));
   const nonLiveScreen = source.slice(source.indexOf('<Screen onRefresh={reload} footer={repeat}>'));
   const pausedBannerPattern = /\{error && <View accessibilityLiveRegion="polite" style=\{\{ marginBottom: space\[2\] \}\}><Banner icon="refresh-outline" text=\{c\.updatesPaused\} tone="attention" action=\{c\.retry\} onAction=\{\(\) => \{ void reload\(\); \}\} \/><\/View>\}/;
   assert.match(liveHeader, pausedBannerPattern, 'live MapSheet header upgrades updatesPaused to kit Banner with retry');

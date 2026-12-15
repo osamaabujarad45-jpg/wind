@@ -162,9 +162,11 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [now, setNow] = useState(Date.now);
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
+  const sheetBeforePanel = useRef<boolean | null>(null);
+  const openPanels = useRef<Set<'safety' | 'problem' | 'cancel'>>(new Set()); // focused panels on screen; only the last close restores the sheet
   const sheetScroll = useRef<ScrollView>(null);
   const side = useSideSheet();
-  const { height: windowHeight, fontScale } = useWindowDimensions();
+  const { height: windowHeight } = useWindowDimensions();
   const [peek, setPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
@@ -216,6 +218,20 @@ function OrderDetail({ me }: { me: Me | null }) {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, [hasLiveCountdown]);
+
+  // Focused decision panels live above the early return so the cleanup effect below stays an unconditional hook.
+  const cancelOpen = me?.user.role === 'customer' && !!order && ['searching', 'assigned', 'at_pickup'].includes(order.status) && order.service !== 'shop' && cancelSheet.id === id && cancelSheet.open;
+  const problemOpen = !!order && me?.user.role === 'driver' && order.driverId === me.user.id && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && (problemSheet.mode === 'problem' || (problemSheet.mode === 'no_show' && order.service === 'ride' && !!order.ride));
+  const safetyOpen = !!order && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && activeStatuses.includes(order.status) && safety?.id === id && safety.open;
+  const focusedPanel = cancelOpen || problemOpen || safetyOpen;
+  // A focused panel closed by an order-state change (not through its exit handler) still releases the saved sheet state.
+  useEffect(() => {
+    if (focusedPanel || openPanels.current.size === 0) return;
+    openPanels.current.clear();
+    const prior = sheetBeforePanel.current;
+    sheetBeforePanel.current = null;
+    if (prior !== null) setSheetOpen(prior);
+  }, [focusedPanel]);
 
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!order || !me) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText>{error ? <Loading failed onRetry={reload} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={2} decorative /></View>}</Screen></View>;
@@ -421,14 +437,50 @@ function OrderDetail({ me }: { me: Me | null }) {
   const later = bookedAhead(order, now) ? order.scheduledFor! : 0; // booked ahead: the time
   const finding = order.status === 'searching' && !later;
   const searchMinutes = finding ? Math.max(0, Math.floor((now - Math.max(order.createdAt, order.scheduledFor ?? 0)) / 60_000)) : 0;
+  const shortUpright = !side && windowHeight < 640; // split screen and small windows: the map keeps what room there is
+  const proposal = order.pendingPickup && !order.safetyHold && order.status === 'assigned' && !arrived
+    && secondsUntil(order.pendingPickup.expiresAt, now, order.journey) > 0 ? order.pendingPickup : null;
+  // The sheet's effective shown state, including the defaults that pin it open before the viewer ever moves it: a
+  // searching captain's accept card on a short window, a pickup proposal, a shop pickup, a door step. Panel open/close
+  // saves and restores this value, so Keep returns to the sheet exactly as it stood (15 Dec review).
+  const sheetShown = sheetOpen ?? (isDriver && order.status === 'searching' && shortUpright
+    || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || digitalDoor || showRideTripCode);
   // Help with this order, one tap from the top on every state (it opened only from the foot of a long page): the help page
   // prefills the support message with the order number (product audit, 21 Nov).
-  const showSafety = (isCustomer || mine) && activeStatuses.includes(order.status);
-  const openSafety = () => {
-    setSafety({ id, open: true });
+  const openPanel = (key: 'safety' | 'problem' | 'cancel', openFn: () => void) => {
+    // A repeated tap on the same panel is a no-op, so the saved sheet state and the open set stay exact.
+    if (openPanels.current.has(key)) return;
+    // Save the sheet state as it is actually shown, including the docked defaults a short window falls back to when the
+    // viewer never moved the sheet: Keep on a fresh short-window order must return to that open sheet, not the map peek.
+    if (openPanels.current.size === 0) sheetBeforePanel.current = sheetShown;
+    openPanels.current.add(key);
+    openFn();
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
   };
+  const closePanel = (key: 'safety' | 'problem' | 'cancel', closeFn: () => void) => {
+    closeFn();
+    // An inner panel closing must not consume the state the outer panel still needs; only the last close restores it.
+    openPanels.current.delete(key);
+    if (openPanels.current.size > 0) return;
+    const prior = sheetBeforePanel.current;
+    sheetBeforePanel.current = null;
+    if (prior !== null) setSheetOpen(prior);
+    // Reset while the restored body is mounted so the next panel opens at its top, not at a stale scroll offset.
+    sheetScroll.current?.scrollTo({ y: 0, animated: false });
+  };
+  const handleSheetOpenChange = (next: boolean) => {
+    setSheetOpen(next);
+    if (!next) {
+      sheetBeforePanel.current = null;
+      openPanels.current.clear();
+      setCancelSheet({ id, open: false });
+      setProblemSheet(null);
+      setSafety({ id, open: false });
+    }
+  };
+  const showSafety = (isCustomer || mine) && activeStatuses.includes(order.status);
+  const openSafety = () => openPanel('safety', () => setSafety({ id, open: true }));
   const canChat = !!(order.driverId && (isCustomer || mine) && activeStatuses.includes(order.status));
   const openChat = canChat ? () => {
     setChatOpen({ id, open: true });
@@ -439,16 +491,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const openCall = (name: string, phone: string) => {
     setCallTarget({ id, name, phone });
   };
-  const openProblemSheet = (mode: 'problem' | 'no_show') => {
-    setProblemSheet({ id, mode });
-    setSheetOpen(true);
-    sheetScroll.current?.scrollTo({ y: 0, animated: false });
-  };
-  const openCancelSheet = () => {
-    setCancelSheet({ id, open: true });
-    setSheetOpen(true);
-    sheetScroll.current?.scrollTo({ y: 0, animated: false });
-  };
+  const openProblemSheet = (mode: 'problem' | 'no_show') => openPanel('problem', () => setProblemSheet({ id, mode }));
+  const openCancelSheet = () => openPanel('cancel', () => setCancelSheet({ id, open: true }));
   const safetyButton = showSafety && <IconButton icon="shield-checkmark-outline" label={c.safety} tone="muted" onPress={openSafety} />;
   const topSafetyButton = showSafety && <IconButton icon="shield-checkmark-outline" label={c.safety} onPress={openSafety} />;
   const openHelp = () => router.push({ pathname: '/help', params: { order: orderCode(order.id) } });
@@ -477,7 +521,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const waitingLeft = waitingEndsAt == null ? 0 : secondsUntil(waitingEndsAt, now, order.journey);
   const canExtend = isWaiting && isCustomer && order.ride?.graceExtended === false && order.recovery?.assignmentEpoch != null && waitingLeft > 0;
   const repeat = canOrderAgain(order, role) ? <Button title={c.orderAgain} icon="refresh-outline"
-    onPress={() => router.push({ pathname: '/book', params: { again: String(order.id) } })} /> : undefined;
+    onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), service: order.service } })} /> : undefined;
   // The handover code goes only into a message the customer sends on purpose, while the order is live and past parcel pickup; /track never shows it.
   const codeToShare = isCustomer && live && !order.safetyHold && !hideParcelDeliveryCode && !['returning', 'on_hold'].includes(order.status) ? shareableCode(order.service, order.handoverCode) : null;
   const shareOrder = async (key: 'share' | 'share-wa' | 'share-code', withCode: boolean, phone: string | null) => {
@@ -497,7 +541,6 @@ function OrderDetail({ me }: { me: Me | null }) {
     toDropoffForMaps ? order.dropoffNote : order.pickupNote, c.mapsRegion).catch(() => setActionError(c.mapUnavailable));
 
   // A waiting job's one action sits in the sheet's footer: in the body, a closed sheet hid it (and made it inert).
-  const shortUpright = !side && windowHeight < 640; // split screen and small windows: the map keeps what room there is
   // A shop's total can change whenever its goods are not ready, also after a pickup problem reopens them.
   const dueLabel = cashOrder ? c.cashToCollect : c.total; // a digital rail is not collected at the door
   const cashLabel = order.shop && order.shop.state !== 'ready' ? `${dueLabel} ${c.shopEstimateShort}` : dueLabel;
@@ -553,14 +596,11 @@ function OrderDetail({ me }: { me: Me | null }) {
   const canFixPickup = !!customerView && pickupPin && !order.safetyHold && order.service !== 'shop'
     && order.pickedUpAt == null && !arrived && isServiceCity(order.pickupCity)
     && ['requested', 'searching', 'assigned'].includes(order.status);
-  const proposal = order.pendingPickup && !order.safetyHold && order.status === 'assigned' && !arrived
-    && secondsUntil(order.pendingPickup.expiresAt, now, order.journey) > 0 ? order.pendingPickup : null;
   const decidePickup = (decision: 'accept' | 'decline') => proposal && act(`pickup-${decision}`,
     `/orders/${order.id}/pickup/decision`, { id: proposal.id, decision });
-  const sheetShown = sheetOpen ?? (!!accept && !dockAccept || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || digitalDoor || showRideTripCode);
   const body = <>
-    {!dockAccept && accept}
-    {mine && proposal && pickupPin && <Card>
+    {!dockAccept && !focusedPanel && accept}
+    {mine && !focusedPanel && proposal && pickupPin && <Card>
       <View style={{ gap: space[2] }}>
         <Txt variant="title">{c.routeChangePickup}</Txt>
         <Txt>{fill(c.mAway, { m: ltr(String(Math.round(crowKm(pickupPin, proposal.point) * 1000))) })}</Txt>
@@ -571,7 +611,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         <Button title={c.destinationDecline} variant="outline" loading={busy === 'pickup-decline'} disabled={!!busy} onPress={() => decidePickup('decline')} />
       </View>
     </Card>}
-    {canFixPickup && pickupPin && <View style={{ gap: space[2], marginBottom: space[2] }}>
+    {canFixPickup && !focusedPanel && pickupPin && <View style={{ gap: space[2], marginBottom: space[2] }}>
       {!!proposal && <Txt variant="caption">{c.entry_pending}</Txt>}
       <Button title={c.fixPickup} icon="location-outline" variant="outline" size="sm" disabled={!!busy} loading={busy === 'pickup'}
         onPress={() => setPickupEditor(order.id)} />
@@ -585,31 +625,32 @@ function OrderDetail({ me }: { me: Me | null }) {
         }} />}
     </View>}
     {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
-      open={safety?.id === id && safety.open} onClose={() => setSafety({ id, open: false })} />}
+      open={safetyOpen} onClose={() => closePanel('safety', () => setSafety({ id, open: false }))} />}
     {mine && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && problemSheet.mode === 'problem' &&
       <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={extraWaitLeft > 0 ? extraWaitLeft : waitingLeft}
         hasWaitingClock={isWaiting || extraWaitLeft > 0}
         canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
         onCantFind={() => {
-          setProblemSheet(null);
+          // Through closePanel, like every panel exit: a bare setProblemSheet(null) leaves the panel key set.
+          closePanel('problem', () => setProblemSheet(null));
           if (openChat) openChat();
           else if (!hearingMode && order.contact) openCall(order.customerName ?? c.customer, order.contact);
         }}
         onNoShow={() => setProblemSheet({ id, mode: 'no_show' })}
-        onRoadClosed={() => { setProblemSheet(null); router.push('/roads'); }}
-        onRelease={reason => confirm(c.releaseConfirm, () => { setProblemSheet(null); void act('release', `/orders/${order.id}/release`, { reason }, () => router.back()); }, c.release, c.no)}
-        onBack={() => setProblemSheet(null)} />}
+        onRoadClosed={() => { closePanel('problem', () => setProblemSheet(null)); router.push('/roads'); }}
+        onRelease={reason => confirm(c.releaseConfirm, () => { closePanel('problem', () => setProblemSheet(null)); void act('release', `/orders/${order.id}/release`, { reason }, () => router.back()); }, c.release, c.no)}
+        onBack={() => closePanel('problem', () => setProblemSheet(null))} />}
     {rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
       <NoShowDecisionCard riderName={order.customerName}
         callsTried={callAttempts.id === id ? callAttempts.count : 0}
         messagesSent={captainMessages.id === id ? captainMessages.count : 0}
         busy={busy === 'no-show'}
-        onLeave={() => { void act('no-show', `/orders/${order.id}/ride/no-show`, { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { setProblemSheet(null); setExtraWait(null); void work.reload(); }); }}
-        onWaitMore={() => { setExtraWait({ id, until: Date.now() + 5 * 60_000 }); setProblemSheet(null); }} />}
-    {isCustomer && ['searching', 'assigned', 'at_pickup'].includes(order.status) && order.service !== 'shop' && cancelSheet.id === id && cancelSheet.open &&
+        onLeave={() => { void act('no-show', `/orders/${order.id}/ride/no-show`, { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { closePanel('problem', () => setProblemSheet(null)); setExtraWait(null); void work.reload(); }); }}
+        onWaitMore={() => { setExtraWait({ id, until: Date.now() + 5 * 60_000 }); closePanel('problem', () => setProblemSheet(null)); }} />}
+    {cancelOpen &&
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
-        onKeep={() => setCancelSheet({ id, open: false })}
-        onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => setCancelSheet({ id, open: false })); }} />}
+        onKeep={() => closePanel('cancel', () => setCancelSheet({ id, open: false }))}
+        onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { sheetBeforePanel.current = null; openPanels.current.clear(); setCancelSheet({ id, open: false }); }); }} />}
     {callTarget?.id === id && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
       onDial={() => {
         const p = callTarget.phone;
@@ -681,7 +722,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       onSupport={() => router.push({ pathname: '/support', params: { order: String(order.id) } })} />}
     {/* Driver offers (SPEC-driver-offers.md): cheapest first, with what the customer needs to choose a driver. */}
     <FreightDetails order={order} />
-    {isCustomer && order.status === 'searching' && !order.dispatch && order.offers && !offersAtPeek && <View style={styles.section}>
+    {!focusedPanel && isCustomer && order.status === 'searching' && !order.dispatch && order.offers && !offersAtPeek && <View style={styles.section}>
       <Txt variant="title" header>{c.driverOffers}</Txt>
       {order.offers.length === 0 && <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.noOffers, { p: money(order.price) })}</Txt>}
       {offerList}
@@ -690,7 +731,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!live && <Appear index={1}><View style={styles.map}>
         <RouteMap pickup={pickup} dropoff={dropoff} focus={['assigned', 'at_pickup', 'returning'].includes(order.status) ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
           driver={order.driverLocation} driverTitle={order.driverName} road={road} approach={approach} closed={closed}
-          stale={!!location?.stale} height={live && order.driverLocation ? 300 : undefined} />
+          stale={!!location?.stale} height={220} />
       </View></Appear>}
     {live && <>
         {live && order.driverId && !order.driverTrackingEnded && <Row gap={8} style={styles.infoRow}>
@@ -900,15 +941,13 @@ function OrderDetail({ me }: { me: Me | null }) {
     {isAdmin && order.blockReview && <BlockReviewCard order={order} review={order.blockReview} me={me!.user.id} now={now} onDone={reload} />}
     {isAdmin && order.status === 'returned' && order.service !== 'ride' && <OfficePanel orderId={order.id} shop={order.service === 'shop'} />}
 
-    {!live && <ErrorText>{actionError}</ErrorText>}
-
     <View style={{ gap: 8 }}>
 
       {isCustomer && boarding?.locked && ['assigned','at_pickup'].includes(order.status) && <ErrorText>{c.rideBoardingLocked}</ErrorText>}
       {mine && activeStatuses.includes(order.status) && <>
         {order.service === 'ride' && order.status === 'in_transit' && !order.safetyHold && <Button title={c.rideNoCode} variant="ghost" size="sm" disabled={!!busy}
           onPress={() => confirm(c.rideNoCodeConfirm, () => act('advance', `/orders/${order.id}/advance`, { noCode: true }), c.rideNoCodeAction, c.no)} />}
-        {rideNoShow && <Button title={c.rideNoShow} variant="outline" disabled={!!busy} loading={busy === 'no-show'}
+        {rideNoShow && !focusedPanel && <Button title={c.rideNoShow} variant="outline" disabled={!!busy} loading={busy === 'no-show'}
           onPress={() => openProblemSheet('no_show')} />}
         {!order.safetyHold && ((order.status === 'at_pickup' && order.service !== 'shop') || order.status === 'in_transit') && order.service !== 'ride' && <OrderSection key={`problem-${order.id}-${order.status}`} label={atPickup ? c.pickupProblem : c.reportProblem} icon="alert-circle-outline">
           {/* SHIP-17: at the pickup check a damaged parcel is a refusal with its own sub-reason, so `damaged` is not offered there */}
@@ -924,7 +963,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             onPress={() => confirm(atPickup ? c.pickupConfirm : c.reportConfirm, () => act('problem', `/orders/${order.id}/exception`,
               { reason: problem.reason, ...(problem.reason === pickupRefusal && { detail: problem.detail }), note: problem.note.trim(), ...shopProof }, () => setProblem({ reason: 'absent', note: '' })), atPickup ? c.pickupProblem : c.reportProblem, c.no)} />
         </OrderSection>}
-        {!order.safetyHold && (order.status === 'assigned' || atPickup) && <Button title={c.problemButton} variant="ghost" size="sm" icon="alert-circle-outline" loading={busy === 'release'}
+        {!order.safetyHold && (order.status === 'assigned' || atPickup) && !focusedPanel && <Button title={c.problemButton} variant="ghost" size="sm" icon="alert-circle-outline" loading={busy === 'release'}
           onPress={() => openProblemSheet('problem')} />}
       </>}
 
@@ -935,7 +974,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         <ListRow label={c.viewReceipt} icon="receipt-outline" onPress={() => router.push(`/receipt/${order.id}`)} />}
 
       {canSendAnother(order, role) && <ListRow label={c.sendAnother} icon="add-circle-outline"
-        onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup' } })} />}
+        onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup', service: order.service } })} />}
 
       {(isCustomer || isAdmin) && (order.service === 'parcel' || order.service === 'freight') && <CustodyChain orderId={order.id} />}
 
@@ -970,7 +1009,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         </>}
       </View>}
 
-      {((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding) && // the searching card already carries it
+      {((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding) && !focusedPanel && // the searching card and an open focused panel already carry it
         <Button title={c.cancelOrder} variant="danger" size="sm" icon="close-circle-outline" loading={busy === 'cancel'}
           onPress={() => isCustomer ? openCancelSheet() : confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />}
       {maneuver && <ListRow label={c.helpWithOrder} icon="help-circle-outline"
@@ -1005,24 +1044,24 @@ function OrderDetail({ me }: { me: Me | null }) {
         </View>
       </View>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={setSheetOpen} onPeek={setPeek} onRefresh={reload} scrollRef={sheetScroll}
-      scrollHeader={(active || finding) && (shortUpright || fontScale > 1.35) || offersAtPeek}
-      header={<View style={{ paddingBottom: 10 }}>
+    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} onRefresh={reload} scrollRef={sheetScroll}
+      scrollHeader={!focusedPanel && (active || finding)}
+      header={<View style={{ paddingBottom: focusedPanel ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
     {recoveryBanner?.kind === 'checking' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="sync-outline" text={c.loadingState} tone="neutral" /></View>}
     {recoveryBanner?.kind === 'pending' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="cloud-upload-outline" text={c.err_driver_command_pending} tone="attention" action={c.retry} onAction={() => { setActionError(''); void (error ? reload() : driverRecovery.retry()); }} /></View>}
     {recoveryBanner?.kind === 'other_order' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="alert-circle-outline" text={c.err_driver_command_other_order} tone="attention" action={orderCode(recoveryBanner.orderId)} onAction={() => router.push(`/order/${recoveryBanner.orderId}`)} /></View>}
-    {showSafety && order.safetyReport?.status === 'open' && !(safety?.id === id && safety.open) && <Txt variant="label">{c.safetyReported}</Txt>}
+    {showSafety && order.safetyReport?.status === 'open' && !safetyOpen && <Txt variant="label">{c.safetyReported}</Txt>}
     {order.safetyHold && <View style={{ marginBottom: space[2] }}><Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note></View>}
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
-    {!!booked && <Row gap={8} style={{ marginBottom: 4 }}>
+    {!focusedPanel && !!booked && <Row gap={8} style={{ marginBottom: 4 }}>
       <Ionicons name="calendar-outline" size={18} color={palette.olive} />
       <Txt variant="h2" numberOfLines={2} style={{ flex: 1 }}>{fill(c.scheduledFor, { t: time(booked) })}</Txt>
     </Row>}
     {/* P-Searching (G2): the state line, then the offers at peek; Help is the top bar's, Cancel the footer's. */}
-    {finding && !accept && <View style={{ gap: 8, paddingBottom: 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
+    {!focusedPanel && finding && !accept && <View style={{ gap: 8, paddingBottom: 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
       <Row gap={10}>
         {isCustomer && <Radar color={palette.forest} size={40}><Ionicons name="hourglass-outline" size={18} color={palette.forest} /></Radar>}
         <Txt variant="h2" header style={{ flex: 1 }}>{c.findingTitle}</Txt>
@@ -1035,7 +1074,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         onPress={() => act('dispatch-retry', `/orders/${order.id}/dispatch/retry`)} />}
       {offerRows}
     </View>}
-        {activeStatuses.includes(order.status) && <>
+        {!focusedPanel && activeStatuses.includes(order.status) && <>
           <View style={styles.liveHead}>
             <Row gap={8} style={{ flexWrap: 'wrap' }}>
               <Badge label={statusText(c, order, mine, now)} status={order.status} />
@@ -1079,7 +1118,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             onCall={!hearingMode ? () => openCall(order.customerName || c.customer, order.contact!) : undefined} />}
         </>}
       </View>}
-      footer={accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: 8 }}>
+      footer={focusedPanel ? undefined : accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: 8 }}>
         <Txt variant="caption">{orderCode(order.id)}</Txt>
         {order.shop && order.status === 'in_transit' && !order.safetyHold && <SealToggles order={order} value={seals} onChange={setSeals} />}
         {doorStep && doorEditOpen && <>
@@ -1126,6 +1165,8 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* on its own line: beside the title, a long status left the order number no room on narrow screens and at large text */}
     {order.status === 'completed' || finding || activeStatuses.includes(order.status) ? null
       : <Row style={{ marginTop: -6, marginBottom: 10 }}><Badge label={statusText(c, order, mine, now)} status={order.status} /></Row>}
+    {/* A failed cancel must still say so once the order left the map layout; the map header does this at peek (15 Dec review). */}
+    <ErrorText>{recoveryBanner?.suppressActionError ? '' : actionError}</ErrorText>
     {/* completed: the banner below already says it, with the time; a second badge one line above only echoes */}
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
     {body}

@@ -176,8 +176,8 @@ export const type = {
 } as const;
 
 /** Map sheet detents and chrome as src/map-sheet.tsx draws them (tests/design-tokens.test.mjs keeps them equal).
- *  `full` is a share of the window height. */
-export const sheet = { full: 0.92, radius: 24, grip: { width: 36, height: 4, area: 48 }, side: 340 } as const;
+ *  `full` and `peekMax` are shares of the available window height (MAP.md §1 / COMPONENTS.md §4). */
+export const sheet = { full: 0.92, peekMax: 0.45, radius: 24, grip: { width: 36, height: 4, area: 48 }, side: 340 } as const;
 
 /** Motion: a change of state is explained, never performed. Durations in ms; every use respects reduced motion. */
 export const motion = {

@@ -279,7 +279,7 @@ export function useLines(n?: number) { return linesFor(n, useWindowDimensions().
 // text the advance button is reached by scrolling the footer instead of being cut off.
 export function BoundedFooter({ children, share = 0.45 }: { children: React.ReactNode; share?: number }) {
   const { height } = useWindowDimensions();
-  return <ScrollView style={{ maxHeight: height * share, flexGrow: 0 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
+  return <ScrollView style={{ maxHeight: height * share, flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 
 export function Txt({ children, variant = 'body', style, center, numberOfLines, clamp, selectable, header, accessibilityLabel }: {
@@ -511,19 +511,24 @@ export function Rail({ children, gap = 8, style, contentStyle, reveal }: { child
   const { row, rtl } = useCopy();
   const ref = React.useRef<ScrollView>(null);
   const size = React.useRef({ view: 0, content: 0 });
-  const place = React.useCallback(() => {
+  const offset = React.useRef<number | null>(null);
+  const place = React.useCallback((preserveVisible = false) => {
     const { view, content } = size.current, end = Math.max(0, content - view), start = rtl ? end : 0;
     if (!view || !content) return;
+    if (preserveVisible && reveal && offset.current !== null && reveal.x >= offset.current && reveal.x + reveal.width <= offset.current + view) return;
     const x = !reveal || (reveal.x >= start && reveal.x + reveal.width <= start + view) ? start
       : Math.min(end, Math.max(0, rtl ? reveal.x - 16 : reveal.x + reveal.width + 16 - view));
+    offset.current = x;
     ref.current?.scrollTo({ x, animated: false });
   }, [reveal, rtl]);
-  // Only a new reveal scrolls: losing it (another chip tapped) leaves the rail where the finger put it.
-  React.useEffect(() => { if (reveal) place(); }, [place, reveal]);
+  // Only a new reveal scrolls, and leaves a scrolled rail alone when the chosen chip is already in view.
+  React.useEffect(() => { if (reveal) place(true); }, [place, reveal]);
   return <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} style={[{ flexGrow: 0 }, style]}
     contentContainerStyle={[{ flexDirection: row, gap }, contentStyle]}
-    onLayout={e => { size.current.view = e.nativeEvent.layout.width; place(); }}
-    onContentSizeChange={w => { size.current.content = w; place(); }}>
+    scrollEventThrottle={16}
+    onScroll={e => { offset.current = e.nativeEvent.contentOffset.x; }}
+    onLayout={e => { size.current.view = e.nativeEvent.layout.width; place(offset.current !== null); }}
+    onContentSizeChange={w => { size.current.content = w; place(offset.current !== null); }}>
     {children}
   </ScrollView>;
 }
@@ -531,14 +536,20 @@ export function Rail({ children, gap = 8, style, contentStyle, reveal }: { child
 export function FilterChips<K extends string>({ items, value, onChange, disabled, label }: { items: { key: K; label: string }[]; value: K; onChange: (key: K) => void; disabled?: boolean; label?: string }) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
-  // The selected chip's box as laid out, so a rail that opens on a later choice (a driver's far heading, a reschedule slot)
-  // shows it. A tap only recolours chips, so it never relays out and never scrolls.
-  const [box, setBox] = useState<{ key: K; layout: LayoutRectangle }>();
+  // Every chip's box as laid out, so a rail that opens on a later choice (a driver's far heading, a reschedule slot) shows it —
+  // including a choice set programmatically (deep link, restored draft) whose chip was never the selected one while it laid out.
+  // Tapping an already-visible chip leaves a scrolled rail where the finger put it (Rail tracks scroll offset).
+  const [boxes, setBoxes] = useState<Partial<Record<K, LayoutRectangle>>>({});
   const [focusedKey, setFocusedKey] = useState<K | null>(null);
-  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}><Rail style={{ marginBottom: 10 }} contentStyle={{ paddingVertical: 4 }} reveal={box?.key === value ? box.layout : undefined}>
+  const currentReveal = items.some(item => item.key === value) ? boxes[value] : undefined;
+  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}><Rail style={{ marginBottom: 10 }} contentStyle={{ paddingVertical: 4 }} reveal={currentReveal}>
     {items.map(item => <Pressable key={item.key} accessibilityRole="radio" accessibilityState={{ checked: item.key === value, disabled: !!disabled }} accessibilityLabel={aloud(item.label)} aria-checked={item.key === value}
       onFocus={() => setFocusedKey(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocusedKey(cur => cur === item.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
-      onLayout={e => { if (item.key === value) setBox({ key: item.key, layout: e.nativeEvent.layout }); }}
+      onLayout={e => { const layout = e.nativeEvent.layout; setBoxes(cur => {
+        const prev = cur[item.key];
+        return prev && prev.x === layout.x && prev.y === layout.y && prev.width === layout.width && prev.height === layout.height
+          ? cur : { ...cur, [item.key]: layout };
+      }); }}
       onPress={() => onChange(item.key)} disabled={disabled} style={[webNoOutline, styles.chip, item.key === value && styles.chipOn, focusedKey === item.key && focusRing(colors.focus), disabled && { opacity: 0.5 }]}>
       <Text maxFontSizeMultiplier={maxScale} style={[styles.chipText, item.key === value && { color: palette.onFill }]}>{ownText(tailRoom(item.label, inkFit))}</Text>
     </Pressable>)}
@@ -680,19 +691,21 @@ export function ListGroup({ children, bare }: { children: React.ReactNode; bare?
   </View>;
 }
 
-export function ListRow({ icon, label, value, onPress, danger, action, below, expanded, multiline }: {
+export function ListRow({ icon, label, value, onPress, danger, action, below, expanded, multiline, disabled }: {
   icon: IconName; label: string; value?: string; onPress: () => void; tone?: keyof typeof tones; danger?: boolean;
   action?: boolean; // does something here (sign out) instead of opening a page: no chevron
   below?: boolean; // the value is a state line ("Current · Online · Open orders: 3"): it sits under the label
   expanded?: boolean; // the row opens and closes something under the list
   multiline?: boolean;
+  disabled?: boolean; // a row whose action is already running (a profile switch in flight): shown dimmed and inert
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { row, rtl, align, language } = useCopy();
   const { fontScale } = useWindowDimensions();
   const stacked = !!value && (!!below || fontScale > wrapAbove);
-  return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={[styles.listRow, { flexDirection: row }]}>
+  const a11yState = expanded !== undefined || disabled ? { ...(expanded !== undefined ? { expanded } : {}), ...(disabled ? { disabled } : {}) } : undefined;
+  return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={a11yState} disabled={disabled} onPress={onPress} style={[styles.listRow, { flexDirection: row }, disabled && { opacity: 0.5 }]}>
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
     <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
@@ -903,17 +916,17 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   chip: { paddingHorizontal: space[4], minHeight: size.control, borderRadius: radius.pill, backgroundColor: palette.card, justifyContent: 'center', borderWidth: 1, borderColor: palette.field },
   chipOn: { backgroundColor: palette.forest, borderColor: palette.forest },
   chipText: { fontSize: 14, lineHeight: 24, fontFamily: face.semibold, color: palette.ink },
-  field: { marginBottom: space[3] },
+  field: { marginBottom: space[3], minWidth: 0 },
   codeCell: { flex: 1, minHeight: sizes.controlLg, maxWidth: sizes.controlLg, borderRadius: radius.md, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   codeCellActive: { borderColor: palette.forest, borderWidth: 2 },
   codeDigit: { fontSize: 24, fontFamily: headingFont.bold, color: palette.ink, fontVariant: ['tabular-nums'] },
   codeInput: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0.02, color: 'transparent' },
-  inputWrap: { alignItems: 'center', gap: space[2], borderWidth: 1, borderColor: palette.field, borderRadius: radius.md, paddingHorizontal: space[3], paddingVertical: 1, backgroundColor: palette.card },
+  inputWrap: { alignItems: 'center', gap: space[2], borderWidth: 1, borderColor: palette.field, borderRadius: radius.md, paddingHorizontal: space[3], paddingVertical: 1, backgroundColor: palette.card, minWidth: 0 },
   inputFocused: { borderColor: palette.forest, borderWidth: 2, paddingHorizontal: space[3] - 1, paddingVertical: 0 }, // 2px focus ring; the padding keeps the text and the height still
   inputError: { borderColor: palette.error, backgroundColor: palette.errorPale },
   inputDisabled: { borderColor: palette.dash, backgroundColor: palette.muted }, // a locked field must not look typeable (A53 walk, 18 Nov)
   fieldError: { flex: 1, color: palette.error, fontSize: 13, lineHeight: 23, fontFamily: face.semibold },
-  input: { fontFamily: face.regular, flex: 1, minHeight: size.control, paddingVertical: space[3], color: palette.ink, fontSize: 16 },
+  input: { fontFamily: face.regular, flex: 1, minWidth: 0, width: '100%', minHeight: size.control, paddingVertical: space[3], color: palette.ink, fontSize: 16 },
   error: { color: palette.error, backgroundColor: palette.errorPale, padding: space[3], borderRadius: radius.md, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, marginBottom: space[3], overflow: 'hidden', textAlign: 'center' },
   badge: { alignItems: 'center', gap: space[1], paddingVertical: 1, paddingHorizontal: space[2], borderRadius: radius.pill, alignSelf: 'flex-start', maxWidth: '100%' },
   badgeQuiet: { paddingHorizontal: 0 },

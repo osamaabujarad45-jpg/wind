@@ -3,7 +3,7 @@
 // The footer offers the missing pin before checkout. A failed place keeps the cart (A11Y-07/14).
 import { useCallback, useRef, useState } from 'react';
 import { type ScrollView, View } from 'react-native';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, errorCode, storage, useApi } from '../../api';
 import { apiSessionRevision, serverOffset } from '../../api-client';
 import { pendingOutcome } from '../../booking';
@@ -64,6 +64,7 @@ export default function ShopCart() {
   const defaultContact = me?.user.phone ?? '';
   const [contact, setContact] = useState(defaultContact);
   const [busy, setBusy] = useState(false);
+  const [reloadingSelected, setReloadingSelected] = useState(false);
   const [error, setError] = useState('');
   const [cartNeedsRefresh, setCartNeedsRefresh] = useState(false);
   const key = accountId !== null ? shopCheckoutKey(accountId) : null;
@@ -174,6 +175,7 @@ export default function ShopCart() {
     const timer = setInterval(run, 15_000);
     return () => { visible.current = false; focused = false; clearInterval(timer); };
   }, [check]));
+  if (accountId === null) return <Redirect href="/" />;
   function recoverCheckout(action: CheckoutRecoveryAction) {
     if (placing.current) return;
     placing.current = true;
@@ -185,7 +187,7 @@ export default function ShopCart() {
     <Header title={c.shopCart} back />
     {loadedKey === key && pending && <View style={{ marginBottom: space[4] }}><Section title={c.bookingPending} /><Txt>{canReenterDelivery ? c.shopRecoveryReenter : c.bookingRecoveryWait}</Txt></View>}
     <ErrorText>{error}</ErrorText>
-    {key && <Button title={c.retry} loading={busy} onPress={() => recoverCheckout('retry')} />}
+    {key && <Button title={c.retry} loading={busy} disabled={busy} onPress={() => recoverCheckout('retry')} />}
     {key && pending && canReenterDelivery &&
       <Button title={c.shopReenterDelivery} variant="ghost" disabled={busy} onPress={() => recoverCheckout({ reenterFor: pending.requestId })} />}
     {key && <Button title={c.orders} variant="ghost" onPress={() => router.replace('/(customer)/orders')} />}
@@ -275,11 +277,14 @@ export default function ShopCart() {
         return <View key={l.itemId} style={{ paddingTop: space[2], borderTopWidth: 1, borderTopColor: palette.line }}>
           <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
             <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}{l.byWeight ? ` · ${c.shopEstimateShort}` : ''}</Txt>
-            <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} canIncrease={cart.open !== false} onChange={q => setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q)} />
+            {/* A placement in flight freezes the basket: no quantity edits until the order lands or fails (F-05). */}
+            <View pointerEvents={busy ? 'none' : 'auto'} style={busy ? { opacity: 0.5 } : undefined}>
+              <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} canIncrease={cart.open !== false} onChange={q => { if (!busy) setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q); }} />
+            </View>
           </Row>
-          <ListRow icon="swap-horizontal-outline" label={c.shopIfMissing} value={c[`shopPolicy_${l.policy}`]} expanded={expanded}
+          <ListRow icon="swap-horizontal-outline" label={c.shopIfMissing} value={c[`shopPolicy_${l.policy}`]} expanded={expanded} disabled={busy}
             onPress={() => setPolicyItem(expanded ? null : l.itemId)} />
-          {expanded && <Choices label={`${name} · ${c.shopIfMissing}`} value={l.policy} onChange={(p: ShopPolicy) => setPolicy(l.itemId, p)}
+          {expanded && <Choices label={`${name} · ${c.shopIfMissing}`} value={l.policy} onChange={(p: ShopPolicy) => setPolicy(l.itemId, p)} disabled={busy}
             items={shopPolicies.map(p => ({ key: p, label: c[`shopPolicy_${p}`] }))} />
           }
         </View>;
@@ -288,7 +293,7 @@ export default function ShopCart() {
     {weighed && <View style={{ marginBottom: space[5] }}>
       <Section title={c.shopAgreedTitle} />
       <Txt variant="caption">{c.shopAgreedHint}</Txt>
-      <Choices label={c.shopAgreedTitle} value={String(limit) as never} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
+      <Choices label={c.shopAgreedTitle} value={String(limit) as never} disabled={busy} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
         items={limits.map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />
     </View>}
     <View style={{ marginBottom: space[5] }}>
@@ -296,13 +301,14 @@ export default function ShopCart() {
       {(!outsideTown || reason !== townRule) && <Txt variant="caption">{townRule}</Txt>}
       {!!destinationOrder && !preferred && !deliveryAddress && (retrySelection ? <>
         <ErrorText>{err(selectedError)}</ErrorText>
-        <Button title={c.retry} variant="ghost" onPress={() => void reloadSelectedOrder()} />
+        <Button title={c.retry} variant="ghost" loading={reloadingSelected} disabled={reloadingSelected}
+          onPress={() => { setReloadingSelected(true); void Promise.resolve(reloadSelectedOrder()).finally(() => setReloadingSelected(false)); }} />
       </> : (!exactPath || selectedOrder || selectedError) && <Txt variant="caption">{c.placeUnavailable}</Txt>)}
-      {!destinationOrder && !point && !note && <ShopAddressSuggestion key={key} town={cart.city} onSelect={setDeliveryAddress} />}
-      <ShopSavedPlaces key={`saved-${key}`} town={cart.city} point={point} note={note} onSelect={setDeliveryAddress} />
-      {point && <Button title={c.shopPinChange} variant="outline" icon="location-outline" onPress={openPin} />}
-      <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} />
-      <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" />
+      {!destinationOrder && !point && !note && <ShopAddressSuggestion key={key} town={cart.city} onSelect={setDeliveryAddress} disabled={busy} />}
+      <ShopSavedPlaces key={`saved-${key}`} town={cart.city} point={point} note={note} onSelect={setDeliveryAddress} disabled={busy} />
+      {point && <Button title={c.shopPinChange} variant="outline" icon="location-outline" disabled={busy} onPress={openPin} />}
+      <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} disabled={busy} />
+      <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" disabled={busy} />
     </View>
     <PaymentMethodSelector paymentMethods={paymentMethods} value={selectedRail} disabled={busy} onChange={setRailChoice} />
     <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: space[4], gap: space[1] }}>
@@ -323,6 +329,7 @@ export default function ShopCart() {
     </View>
     {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city)} onClose={() => setPinSelection(null)}
       onConfirm={p => {
+        if (busy) return;
         setPinSelection(null);
         if (!servedCity(p)) { setError(townRule); return; }
         setDeliveryAddress({ point: p, note: pinAddress.note }); setError('');
@@ -331,22 +338,22 @@ export default function ShopCart() {
 }
 
 // Home, Work and other places pinned for a ride or a parcel, in one tap (same-town pins only).
-function ShopSavedPlaces({ town, point, note, onSelect }: { town: CityId; point: Point | null; note: string; onSelect: (address: { point: Point; note: string }) => void }) {
+function ShopSavedPlaces({ town, point, note, onSelect, disabled }: { town: CityId; point: Point | null; note: string; onSelect: (address: { point: Point; note: string }) => void; disabled?: boolean }) {
   const { c } = useCopy();
   const { data } = useApi<Places>('/me/places', 60_000);
   const choices = shopPlaceChoices(data?.saved, town);
   if (!choices.length) return null;
   const selected = selectedShopPlace(choices, point, note);
-  return <FilterChips label={c.shopDeliverTo} value={selected === null ? '' : String(selected)}
+  return <FilterChips label={c.shopDeliverTo} value={selected === null ? '' : String(selected)} disabled={disabled}
     items={choices.map(choice => ({ key: String(choice.id), label: c[`place_${choice.label}`] }))}
     onChange={id => { const choice = choices.find(item => String(item.id) === id); if (choice) onSelect({ point: choice.point, note: choice.note }); }} />;
 }
 
-function ShopAddressSuggestion({ town, onSelect }: { town: CityId; onSelect: (address: { point: Point; note: string }) => void }) {
+function ShopAddressSuggestion({ town, onSelect, disabled }: { town: CityId; onSelect: (address: { point: Point; note: string }) => void; disabled?: boolean }) {
   const { c } = useCopy();
   const { data } = useApi<Places>(`/me/places?shopDelivery=1&town=${town}`);
   const address = data?.shopDelivery;
   // the margin keeps it from touching the map-pin button below
   return address?.point && servedCity(address.point) === town ? <View style={{ marginVertical: space[2] }}><Button title={fill(c.shopUseLastAddress, { address: isolate(address.note) })} variant="outline"
-    icon="time-outline" onPress={() => onSelect(address)} /></View> : null;
+    icon="time-outline" disabled={disabled} onPress={() => onSelect(address)} /></View> : null;
 }

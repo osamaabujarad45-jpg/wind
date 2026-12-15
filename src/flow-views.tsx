@@ -1,7 +1,7 @@
 // Wind 4 flow views (Group 6): D-Problem, D-NoShow, O-Cancel, and D-Call.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { useState } from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { aloud, crowKm, isolate, ltr, orderCode, type Order } from './model';
 import { kmLabel } from './map-math';
@@ -128,7 +128,7 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
     <SafetyRow icon="shield-outline">
       {fill(c.problemPriceSafe, { name: party })}
     </SafetyRow>
-    <Button title={c.problemBack} variant="ghost" disabled={busy} onPress={onBack} />
+    <Button title={c.problemBack} variant="ghost" disabled={busy} hint={busy ? c.wait_busy : undefined} onPress={onBack} />
   </Card>;
 }
 
@@ -163,7 +163,7 @@ export function NoShowDecisionCard({ riderName, callsTried, messagesSent, busy, 
       <Txt variant="caption" style={{ color: palette.ink }}>{fill(c.noShowCashRule, { name: party })}</Txt>
     </View>
     <Button title={fill(c.noShowLeave, { name: party })} loading={busy} disabled={busy} onPress={onLeave} />
-    <Button title={c.noShowWaitMore} variant="outline" disabled={busy} onPress={onWaitMore} />
+    <Button title={c.noShowWaitMore} variant="outline" disabled={busy} hint={busy ? c.wait_busy : undefined} onPress={onWaitMore} />
   </Card>;
 }
 
@@ -208,10 +208,12 @@ export function CancelOrderCard({ order, busy, onKeep, onConfirmCancel }: {
     {!!order.driverId && <View style={styles.noteBox}>
       <Txt variant="caption" style={{ color: palette.ink }}>{c.cancelPolicyNote}</Txt>
     </View>}
-    <Button title={isRide ? c.keepMyRide : c.keepMyOrder} disabled={busy} onPress={onKeep} />
+    <Button title={isRide ? c.keepMyRide : c.keepMyOrder} disabled={busy} hint={busy ? c.wait_busy : undefined} onPress={onKeep} />
     <Press accessibilityRole="button" accessibilityLabel={aloud(isRide ? c.cancelRideFree : c.cancelOrderFree)}
+      accessibilityState={{ busy }}
       disabled={busy}
-      onPress={() => onConfirmCancel(reason)} style={styles.dangerTextBtn}>
+      onPress={() => onConfirmCancel(reason)} style={[styles.dangerTextBtn, { flexDirection: row, gap: 8 }]}>
+      {busy && <ActivityIndicator size="small" color={palette.error} />}
       <Txt variant="title" style={{ color: palette.error }}>
         {isRide ? c.cancelRideFree : c.cancelOrderFree}
       </Txt>

@@ -76,11 +76,11 @@ export function CaptainCarStep({ value, onChange, onNext, busy }: {
     <Field label={c.captainMakeModel} value={value.make} onChangeText={make => onChange({ ...value, make })}
       placeholder={c.captainMakeHint} maxLength={40} disabled={busy} />
     <Row gap={8} style={{ alignItems: 'flex-start' }}>
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <Field label={c.captainColour} value={value.colour} onChangeText={colour => onChange({ ...value, colour })}
           placeholder={c.captainColourHint} maxLength={30} disabled={busy} />
       </View>
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <Field label={c.captainYear} value={value.year}
           onChangeText={year => onChange({ ...value, year: year.replace(/\D/g, '').slice(0, 4) })}
           placeholder="2016" keyboardType="number-pad" maxLength={4} disabled={busy} />
@@ -246,6 +246,8 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
   const night = palettes.night;
   const [webDraft, setWebDraft] = useState<WebDraft | null>(null);
   const [refText, setRefText] = useState('');
+  // A web picker rejection (oversized, encode failure, unreadable image) must say why it stopped, not vanish.
+  const [pickerError, setPickerError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const captureGen = useRef(0);
   const pendingUrl = useRef<string | null>(null);
@@ -276,6 +278,7 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
     revokePending();
     setWebDraft(null);
     setRefText('');
+    setPickerError('');
     onClose();
   };
 
@@ -283,6 +286,7 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     const gen = ++captureGen.current;
     revokePending();
+    setPickerError('');
     const input = fileInputRef.current ?? document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
@@ -292,8 +296,8 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
       const file = input.files?.[0];
       if (!file) return;
       const baseCheck = evaluatePaperImage({ byteSize: file.size });
-      if (!baseCheck.ok) return;
-      if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof Image === 'undefined') return;
+      if (!baseCheck.ok) { setPickerError(c.err_generic); return; } // oversized or empty file
+      if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof Image === 'undefined') { setPickerError(c.err_generic); return; }
       const objectUrl = URL.createObjectURL(file);
       pendingUrl.current = objectUrl;
       const img = new Image();
@@ -304,9 +308,10 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
         }
         if (captureGen.current !== gen) return;
         const { dataUrl, avgLuma } = analyzeAndCompressWebImage(img);
-        if (!dataUrl || dataUrl.length > 600_000) return;
+        if (!dataUrl || dataUrl.length > 600_000) { setPickerError(c.err_generic); return; } // encode failed or still too large
         const check = evaluatePaperImage({ byteSize: file.size, width: img.naturalWidth, height: img.naturalHeight, avgLuma });
-        if (!check.ok) return;
+        if (!check.ok) { setPickerError(c.err_generic); return; }
+        setPickerError('');
         setWebDraft({
           label: file.name, dataUrl, byteSize: file.size,
           width: img.naturalWidth, height: img.naturalHeight,
@@ -318,6 +323,8 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
           URL.revokeObjectURL(objectUrl);
           pendingUrl.current = null;
         }
+        if (captureGen.current !== gen) return;
+        setPickerError(c.err_generic); // the browser could not decode the chosen file
       };
       img.src = objectUrl;
     };
@@ -362,6 +369,8 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
         </View>}
         <Txt variant="caption" center style={{ color: night.secondary }}>{c.docCameraNoFlashHint}</Txt>
       </View>
+
+      {!!pickerError && <View style={{ paddingHorizontal: 4 }}><ErrorText>{pickerError}</ErrorText></View>}
 
       {isWeb ? <View style={styles.camFooter}>
         {webDraft ? <View style={{ width: '100%', gap: 10 }}>

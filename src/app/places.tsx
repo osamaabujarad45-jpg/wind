@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { AccessibilityInfo, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo, BackHandler, View } from 'react-native';
+import { Redirect } from 'expo-router';
 import { api, useApi } from '../api';
 import { city, isolate, isServiceStop, withinCityRange, type Places, type Point, type SavedPlace, aloud } from '../model';
 import PinSheet from '../pin-sheet';
@@ -84,6 +85,21 @@ export default function SavedPlaces() {
     } finally { setBusy(null); }
   }
 
+  // Android Back inside an edit draft returns to the saved-places list instead of popping the screen and discarding the edits
+  // unseen. While the pin sheet is open it owns Back; while a save/delete runs the draft stays put.
+  useEffect(() => {
+    if (editingId === null) return;
+    const onBack = () => {
+      if (pinFor) return false; // the modal's own Back handler closes the pin sheet and keeps the draft
+      if (busy) return true; // keep the draft under an in-flight action
+      setEditingId(null); setDraft(null); setPointChanged(false); setFailure('');
+      return true;
+    };
+    const subscription = BackHandler.addEventListener('hardwareBackPress', onBack);
+    return () => subscription.remove();
+  }, [editingId, pinFor, busy]);
+
+  if (me && me.user.role !== 'customer') return <Redirect href="/" />;
   return <Screen onRefresh={reload}>
     <Header title={c.savedPlaces} back />
     <ErrorText>{failure || (error && err(error))}</ErrorText>

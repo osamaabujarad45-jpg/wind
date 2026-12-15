@@ -138,20 +138,20 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
     });
   }
   return <Screen onRefresh={onRefresh}>
-    <Header title={item ? c.merchantEditItem : c.merchantAddItem} right={<Button title={c.cancel} variant="ghost" onPress={onCancel} />} />
-    <Field label={c.merchantSection} value={section} onChangeText={v => { setSection(v); setSavedToast(false); }} maxLength={40} />
+    <Header title={item ? c.merchantEditItem : c.merchantAddItem} right={<Button title={c.cancel} variant="ghost" disabled={busy} onPress={onCancel} />} />
+    <Field label={c.merchantSection} value={section} onChangeText={v => { setSection(v); setSavedToast(false); }} maxLength={40} disabled={busy} />
     {suggestions.length > 0 && <View style={{ marginBottom: 8 }}>
-      <FilterChips label={c.merchantSection} value={section} onChange={v => { setSection(v); setSavedToast(false); }}
+      <FilterChips label={c.merchantSection} value={section} onChange={v => { setSection(v); setSavedToast(false); }} disabled={busy}
         items={suggestions.map(s => ({ key: s, label: s }))} />
     </View>}
-    <Field label={c.merchantNameAr} value={nameAr} onChangeText={v => { setNameAr(v); setSavedToast(false); }} maxLength={80} />
-    <Field label={c.merchantNameEn} value={nameEn} onChangeText={v => { setNameEn(v); setSavedToast(false); }} maxLength={80} />
-    <Choices label={c.merchantSoldBy} value={byWeight ? 'kg' : 'each'} onChange={k => setByWeight(k === 'kg')} items={[{ key: 'each', label: c.merchantSoldEach }, { key: 'kg', label: c.merchantSoldKg }]} />
-    <Field label={byWeight ? c.merchantPricePerKg : c.merchantPrice} value={price} onChangeText={v => { setPrice(v); setSavedToast(false); }} keyboardType="decimal-pad" />
+    <Field label={c.merchantNameAr} value={nameAr} onChangeText={v => { setNameAr(v); setSavedToast(false); }} maxLength={80} disabled={busy} />
+    <Field label={c.merchantNameEn} value={nameEn} onChangeText={v => { setNameEn(v); setSavedToast(false); }} maxLength={80} disabled={busy} />
+    <Choices label={c.merchantSoldBy} value={byWeight ? 'kg' : 'each'} onChange={k => setByWeight(k === 'kg')} disabled={busy} items={[{ key: 'each', label: c.merchantSoldEach }, { key: 'kg', label: c.merchantSoldKg }]} />
+    <Field label={byWeight ? c.merchantPricePerKg : c.merchantPrice} value={price} onChangeText={v => { setPrice(v); setSavedToast(false); }} keyboardType="decimal-pad" disabled={busy} />
     {savedToast && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 6 }}>{c.saved}</Txt></View>}
     <ErrorText>{error}</ErrorText>
     <View style={{ gap: 8 }}>
-      <Button title={c.save} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={() => submit(false)} />
+      <Button title={c.save} loading={busy} disabled={!!reason || busy} reason={reason || undefined} onPress={() => submit(false)} />
       {!item && <Button title={c.merchantSaveAndAdd} icon="add" variant="outline" disabled={!!reason || busy} onPress={() => submit(true)} />}
     </View>
   </Screen>;

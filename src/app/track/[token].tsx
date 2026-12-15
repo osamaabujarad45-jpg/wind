@@ -27,12 +27,14 @@ export default function TrackScreen() {
   const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const { c, language } = useCopy();
-  const valid = /^[a-f0-9]{64}$/.test(token ?? '');
+  // Chat apps upper-case hex links: normalise before validating and before the request, so a valid link still opens.
+  const normalizedToken = (token ?? '').trim().toLowerCase();
+  const valid = /^[a-f0-9]{64}$/.test(normalizedToken);
   const [linkFailed, setLinkFailed] = useState(false); // Maps or support would not open: say so instead of a dead tap
-  const { data: polled, error, reload } = useApi<Tracking>(valid ? `/track/${token}` : null, 10_000);
+  const { data: polled, error, reload } = useApi<Tracking>(valid ? `/track/${normalizedToken}` : null, 10_000);
   // Driver position over the live push; the 10 s poll carries status and revocation.
   const livePath = valid && polled && isLiveWatchableStatus(polled.status)
-    ? polled.driver ? `/track/${token}/live?driver=${polled.driver.ref}` : `/track/${token}/live`
+    ? polled.driver ? `/track/${normalizedToken}/live?driver=${polled.driver.ref}` : `/track/${normalizedToken}/live`
     : null;
   const live = useLiveFix<NonNullable<Tracking['driverLocation']>>(livePath, polled ? trackLiveStateTag(polled) : undefined);
   const fresh = polled && live.value !== undefined ? newerFix(live.value, polled.driverLocation) : polled?.driverLocation;
@@ -52,7 +54,7 @@ export default function TrackScreen() {
   // A reassignment invalidates the snapshot's driver: hide the old car and name
   // even while the refresh that brings the new driver is failing.
   const data = polled && { ...polled, ...(live.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: shown }) };
-  const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(valid && shown && assignment && polled && !live.driverChanged ? `/track/${token}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}` : null, 15_000);
+  const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(valid && shown && assignment && polled && !live.driverChanged ? `/track/${normalizedToken}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}` : null, 15_000);
   // A fix change invalidates the ETA and its approach immediately, without adding a
   // route request for every GPS sample. The city-to-city road does not depend on that fix.
   const etaData = etaApi.data;

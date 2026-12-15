@@ -214,6 +214,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const expires = Number.isSafeInteger(body.licenceExpiresAt) && body.licenceExpiresAt > Date.now() ? body.licenceExpiresAt as number : fail(400, 'invalid_input');
     const now = Date.now();
     return inTx(async () => {
+      if (db.backend === 'postgres') await db.one('SELECT id FROM users WHERE id = ? FOR UPDATE', user.id);
+      if (await merchantOf(user.id)) fail(409, 'merchant_exists');
       const id = Number((await db.run(`INSERT INTO merchants (owner_user_id, name, category, city, lat, lng, phone, status, paused_new, min_order_agorot,
         delivery_fee_agorot, service_fee_agorot, commission_bps, prep_minutes, licence_no, licence_expires_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, user.id, text(body.name, 80), category, body.city, point.latitude, point.longitude,
@@ -1150,6 +1152,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
   route('POST', '/api/admin/merchants/:id', async ({ user, params, body }) => inTx(async () => {
     need(user, 'admin'); await available();
+    needStaff(await staffActor(db, user as never), fail);
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
     if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== Number(m.updated_at)) fail(409, 'settings_changed');
     const now = Date.now();
@@ -1174,6 +1177,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // MER-07: a payout is a debit with a reference, never more than the shop is owed for cash Wind already holds.
   route('POST', '/api/admin/merchants/:id/payout', async ({ user, params, body }) => inTx(async () => {
     need(user, 'admin'); await available();
+    needStaff(await staffActor(db, user as never), fail, 'finance');
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
     const amount = agorot(body.amountAgorot, 10_000_000);
     const reference = text(body.reference, 80);
@@ -1181,7 +1185,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const requestId = typeof body.requestId === 'string' && /^[0-9a-f-]{36}$/i.test(body.requestId) ? body.requestId : fail(400, 'invalid_request_id');
     const ref = `shop-payout-${requestId}`;
     const done = await db.one('SELECT * FROM shop_ledger WHERE business_ref = ?', ref);
-    if (done) { if (Number(done.merchant_id) !== Number(m.id) || -Number(done.amount_agorot) !== amount) fail(409, 'idempotency_conflict'); return statement(Number(m.id)); }
+    if (done) { if (Number(done.merchant_id) !== Number(m.id) || -Number(done.amount_agorot) !== amount || done.reference !== reference) fail(409, 'idempotency_conflict'); return statement(Number(m.id)); }
     if (amount > (await statement(Number(m.id))).payableAgorot) fail(409, 'insufficient_balance');
     await ledger('merchant', { merchant: Number(m.id) }, 'payout', -amount, 'Payout', user.id, ref, reference);
     await audit(user.id, null, 'MERCHANT_PAYOUT', { merchantId: Number(m.id), amount, reference });
@@ -1237,6 +1241,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // DLV-25: unsellable returned lines are credited to the shop from operating expenses when the fault is Wind's or nobody's.
   route('POST', '/api/admin/orders/:id/shop/unsellable', async ({ user, params, body }) => inTx(async () => {
     const { r, s } = await adminOrder(user, Number(params[0]));
+    needStaff(await staffActor(db, user as never), fail, 'finance');
     const fault = await db.one('SELECT result FROM shop_faults WHERE order_id = ?', r.id) ?? fail(409, 'fault_required');
     if (!(r.status === 'returned' || (r.status === 'cancelled' && ['no_captain', 'operational'].includes(s.cancel_reason) && s.preparing_at != null))) fail(409, 'shop_state');
     const line = (await linesOf(r.id)).find(l => l.id === Number(body.lineId) && !l.removed) ?? fail(404, 'not_found');
@@ -1257,6 +1262,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // DLV-22: a refund of goods found wrong, missing or damaged, paid by whoever the fault result names.
   route('POST', '/api/admin/orders/:id/shop/refund', async ({ user, params, body }) => inTx(async () => {
     const { r, s } = await adminOrder(user, Number(params[0]));
+    needStaff(await staffActor(db, user as never), fail, 'finance');
     const fault = await db.one('SELECT result FROM shop_faults WHERE order_id = ?', r.id) ?? fail(409, 'fault_required');
     if (r.status !== 'completed') fail(409, 'shop_state');
     // A refund is one business event per requestId, as a payout is: a retried request after a lost response pays once.

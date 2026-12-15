@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { againForm, newBooking, orderRequest, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, readBooking } from '../src/booking.ts';
 import { noteServerDate } from '../src/api-clock.ts';
-import { clampParcelPieceCount, isServiceStop, isValidPhone } from '../src/model.ts';
+import { clampParcelPieceCount, isServiceStop, isValidPhone, sameDayBookingOpen } from '../src/model.ts';
 
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const slice = (from, to) => {
@@ -69,7 +69,7 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
       return old;
     },
     router: { replace: path => { state.navigated.push(path); } },
-    againForm, pickupForm, freightDraftFromScope: () => ({}),
+    againForm, pickupForm, freightDraftFromScope: () => ({}), sameDayBookingOpen, serverOffset: () => 0,
     c: { orderAgainFailed: 'copy failed', bookingStorageError: 'storage failed', placeUnavailable: 'place unavailable',
       err_invalid_city: 'invalid city', bookingOfflineSaved: 'saved offline' }, err: error => error.message,
     get pending() { return state.pending; },
@@ -87,7 +87,7 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
   };
   for (const name of ['Pending', 'Service', 'PickupCity', 'DropoffCity', 'PickupChosen', 'DropoffChosen', 'Step', 'PickupPoint', 'DropoffPoint',
     'PickupNote', 'DropoffNote', 'Contact', 'Detail', 'Option', 'PieceCount', 'LoadingHelp', 'Freight', 'LoadingHours', 'RecipientName', 'RecipientPhone',
-    'ForOther', 'RiderPhone', 'RiderOk', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
+    'ForOther', 'RiderPhone', 'RiderOk', 'GoodsOk', 'OfflineAskedFor', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
     const key = name[0].toLowerCase() + name.slice(1);
     if (name !== 'Pending') Object.defineProperty(context, key, { get: () => state[key] });
     context[`set${name}`] = value => { state[key] = value; };

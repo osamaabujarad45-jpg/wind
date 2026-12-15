@@ -66,6 +66,7 @@ export default function Jobs() {
   const [sample, setSample] = useState<{ driverId: number; point: Point } | null>(null);
   const setHere = (point: Point | null) => setSample(point && driverId !== null ? { driverId, point } : null);
   const [peek, setPeek] = useState(0);
+  const [topBar, setTopBar] = useState(0);
   // Keep diagnostics open through a failed work poll during a support call.
   const [supportOpen, setSupportOpen] = useState(false);
   const [consenting, setConsenting] = useState(false);
@@ -365,10 +366,13 @@ export default function Jobs() {
       ? fill(c.shopFeeAcceptAt, { p: money(selectedShopFee) })
       : c.accept;
   const acceptButton = selected && <Button title={acceptTitle} trailing={earn(selected)} icon="checkmark-circle-outline" disabled={!!waiting}
+    hint={waiting ?? undefined}
     onPress={() => accept(selected)} loading={busy === selected.id && !priceForm} variant={priceForm || needsTracking || resumeFirst ? 'outline' : 'primary'} />;
   const sendIsPrimary = !needsTracking && !consentOpen && !(connect && offline);
+  const offerHint = counterBlocked ? c.err_over_cash_ceiling : waiting ?? (!priceOK ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined);
   const sendOfferButton = priceForm && <Button title={fill(c.sendOffer, { p: priceOK ? money(proposed) : '' }).trim()} icon="paper-plane-outline"
     onPress={() => offer(priceForm.order, proposed)} loading={busy === selected?.id} disabled={!priceOK || busy !== null || !!waiting}
+    hint={offerHint}
     variant={sendIsPrimary ? 'primary' : 'outline'} />;
   // A blocked board points to the action that clears the block. An active job remains reachable during a location failure.
   const primary = consentOpen ? null
@@ -409,22 +413,22 @@ export default function Jobs() {
   </View>;
 
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
-    {focused && <DriverMap key={driverId} active={mapActive} preview={preview} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
-    <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]}>
+    {focused && <DriverMap key={driverId} active={mapActive} preview={preview} top={topBar || 60} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
+    <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start' }} pointerEvents="box-none">
         <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />
         <ProfileButton />
       </View>
     </SafeAreaView>
-    <MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>
+    {!(open && !side) && <MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>
       <IconButton icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
       {!presenceOn && !mapActive && !preview && <IconButton icon="locate" label={c.useLocation} onPress={locate} />}
-    </MapControls>
+    </MapControls>}
 
     <MapSheet open={open} onOpenChange={value => {
       if (!value && consentOpen) setConsenting(false);
       setManualOpen(value);
-    }} onPeek={setPeek} safeBottom={false}
+    }} onPeek={setPeek} topClearance={topBar} safeBottom={false}
       expandedRatio={0.78} scrollHeader scrollRef={scroll} onRefresh={async () => { await Promise.all([reload(), work.reload()]); }}
       footer={footer && <BoundedFooter>
         {!open && selected && offerClock(selected)}
@@ -553,10 +557,10 @@ export default function Jobs() {
             <View style={styles.section}>
               <Txt variant="caption">{fill(c.recommendedIs, { p: money(priceForm.recommended) })}</Txt>
               {counterBlocked ? <Reason>{c.err_over_cash_ceiling}</Reason> : <>
-                {offerChips.length > 0 && <FilterChips label={c.offerPrice} value={priceForm.text}
+                {offerChips.length > 0 && <FilterChips label={c.offerPrice} value={priceForm.text} disabled={busy !== null}
                   items={offerChips.map(n => ({ key: String(n), label: money(n) }))}
                   onChange={key => setOffering({ id: priceForm.order.id, text: key, blurred: false })} />}
-                <Field label={`${c.offerPrice} (₪)`} keyboardType="number-pad" value={priceForm.text} maxLength={4}
+                <Field label={`${c.offerPrice} (₪)`} keyboardType="number-pad" value={priceForm.text} maxLength={4} disabled={busy !== null}
                   onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, ''), blurred: false })}
                   onBlur={() => setOffering(cur => cur ? { ...cur, blurred: true } : cur)}
                   error={priceForm.text && !priceOK && (priceForm.blurred || priceForm.text.length >= String(hi).length) ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined} />
@@ -565,7 +569,7 @@ export default function Jobs() {
                   onWithdraw={priceForm.order.myOffer ? () => withdrawOffer(priceForm.order) : undefined} />
                 {sendOfferButton}
               </>}
-              <Button title={c.cancel} variant="ghost" onPress={() => setOffering(null)} />
+              <Button title={c.cancel} variant="ghost" disabled={busy !== null} onPress={() => setOffering(null)} />
             </View>
           </> : <>
             <Row gap={8} style={styles.jobActions}>

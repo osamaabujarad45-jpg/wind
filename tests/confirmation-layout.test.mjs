@@ -57,7 +57,7 @@ test('live-order acceptance shows its route and cash, and progression follows it
   const order = read('src/app/order/[id].tsx');
   const accept = order.split('  const accept = isDriver')[1].split('  const dockAccept')[0];
   assert.match(accept, /tripTitle\(order, language, rtl\)[\s\S]*?cashLabel, dueCents[\s\S]*?c.youEarn, captainShare[\s\S]*?title=\{c.accept\}/);
-  const footer = order.split('footer={accept &&')[1].split('      {body}')[0];
+  const footer = order.split('footer={focusedPanel ? undefined : accept &&')[1].split('      {body}')[0];
   assert.match(footer, /<BoundedFooter><View[\s\S]*?orderCode\(order.id\)[\s\S]*?SealToggles[\s\S]*?doorCollected[\s\S]*?codeLabel[\s\S]*?rideArrivalHint[\s\S]*?title=\{rideAction[\s\S]*?<\/BoundedFooter>/);
   assert.doesNotMatch(footer, /<ScrollView/, 'the action and its proof fields scroll together');
 });

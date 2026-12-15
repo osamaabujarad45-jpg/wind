@@ -83,7 +83,7 @@ test('lost cancellation acknowledgement: one POST, one read-only check and no co
     assert.equal(s.calls.length, 2);
   }
   assert.match(source, /useOrderAnnouncements\(polled, me\?\.user, c\)/);
-  assert.match(source, /!live && <ErrorText>\{actionError\}<\/ErrorText>/);
+  assert.match(source, /<ErrorText>\{recoveryBanner\?\.suppressActionError \? '' : actionError\}<\/ErrorText>/);
 });
 
 test('active, non-cancelled, offline or stale detail cannot confirm; a later poll can', async () => {

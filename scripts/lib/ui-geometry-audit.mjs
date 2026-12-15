@@ -1,0 +1,299 @@
+// Shared real-user DOM geometry, hit-test obstruction, cross-frame map-chrome overlap,
+// and unobstructed map-visibility auditor for both Playwright cloud QA and physical Galaxy A53 CDP runs.
+import { join } from 'node:path';
+
+/**
+ * Simulate Android 200% font scale (same mechanism as scripts/check-scenarios.mjs) so geometry & overlap audits
+ * catch accessibility text-scale collisions in both Arabic (RTL) and English (LTR).
+ */
+export async function applyFontScale200(page) {
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll('body *')) {
+      if (![...el.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim())) continue;
+      const computed = getComputedStyle(el);
+      el.style.fontSize = `${parseFloat(computed.fontSize) * 2}px`;
+      if (computed.lineHeight !== 'normal') el.style.lineHeight = `${parseFloat(computed.lineHeight) * 2}px`;
+    }
+  });
+  await page.waitForTimeout(350);
+}
+
+/**
+ * Audit the currently rendered page for real-user visual and interactive defects:
+ * - OVERLAP_INTERACTIVE: two visible sibling interactive controls overlap (>6px both axes)
+ * - OBSTRUCTED_CONTROL: center of a visible enabled control is hit-blocked by an unrelated element
+ * - OVERLAP_TEXT_CONTROL: visible text node overlaps an unrelated interactive control
+ * - MAP_CHROME_OVERLAP: MapLibre iframe chrome (#tilt, #recenter, .stop-label) overlaps an outer control
+ * - CLIPPED_X: visible control clips outside horizontal viewport (excluding intentional horizontal scrollers)
+ * - MAP_CRUSHED: full-screen map peek screen leaves less than minMapPct% unobstructed map height
+ */
+export async function auditPage(page, stage, lang, {
+  outDir,
+  saveShot = false,
+  alwaysShot = false,
+  minMapPct = null,
+  expectMapOpen = false,
+  checkMapChrome = true,
+  settleMs = 350,
+} = {}) {
+  if (settleMs > 0) await page.waitForTimeout(settleMs);
+  const report = await page.evaluate(() => {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const isHidden = el => {
+      if (getComputedStyle(el).pointerEvents === 'none') return true;
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        const s = getComputedStyle(cur);
+        if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) < 0.05) return true;
+        if (cur.getAttribute('aria-hidden') === 'true' || cur.hasAttribute('inert')) return true;
+      }
+      return false;
+    };
+    const visibleRect = el => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return null;
+      let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
+      for (let p = el.parentElement; p && p.nodeType === 1; p = p.parentElement) {
+        const s = getComputedStyle(p);
+        if (/(hidden|scroll|auto|clip)/.test(`${s.overflowX} ${s.overflowY}`)) {
+          const pr = p.getBoundingClientRect();
+          left = Math.max(left, pr.left);
+          top = Math.max(top, pr.top);
+          right = Math.min(right, pr.right);
+          bottom = Math.min(bottom, pr.bottom);
+        }
+      }
+      left = Math.max(0, left); top = Math.max(0, top);
+      right = Math.min(vw, right); bottom = Math.min(vh, bottom);
+      if (right - left < 2 || bottom - top < 2) return null;
+      return {
+        left: Math.round(left), top: Math.round(top), right: Math.round(right), bottom: Math.round(bottom),
+        width: Math.round(right - left), height: Math.round(bottom - top),
+        raw: { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height) },
+      };
+    };
+    const labelOf = el => ((el.getAttribute('aria-label') || el.textContent || el.getAttribute('placeholder') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim()).slice(0, 80);
+    const interSel = 'button, a[href], input, textarea, [role="button"], [role="radio"], [role="checkbox"], [role="tab"], [role="link"]';
+    const rawInter = [...document.querySelectorAll(interSel)].filter(el => !isHidden(el));
+    const controls = [];
+    for (const el of rawInter) {
+      const rect = visibleRect(el);
+      if (!rect) continue;
+      const tid = el.getAttribute('data-testid') || '';
+      if (tid === 'map-sheet-dim' || (rect.width >= vw - 2 && rect.height >= vh - 2)) continue;
+      controls.push({
+        el,
+        label: labelOf(el),
+        role: el.getAttribute('role') || el.tagName.toLowerCase(),
+        tid,
+        disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true',
+        rect,
+      });
+    }
+
+    const findings = [];
+    const disabledControls = controls.filter(c => c.disabled).map(c => ({
+      label: c.label, role: c.role, tid: c.tid,
+      rect: { left: c.rect.left, top: c.rect.top, width: c.rect.width, height: c.rect.height },
+    }));
+
+    // 1. Pairwise overlap between visible interactive controls (excluding ancestor-descendant pairs)
+    for (let i = 0; i < controls.length; i++) {
+      for (let j = i + 1; j < controls.length; j++) {
+        const a = controls[i], b = controls[j];
+        if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const ox = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+        const oy = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+        if (ox > 6 && oy > 6) {
+          findings.push({
+            kind: 'OVERLAP_INTERACTIVE',
+            a: { label: a.label, role: a.role, tid: a.tid, disabled: a.disabled, rect: a.rect },
+            b: { label: b.label, role: b.role, tid: b.tid, disabled: b.disabled, rect: b.rect },
+            overlap: { ox, oy, area: ox * oy },
+          });
+        }
+      }
+    }
+
+    // 2. Hit-test obstruction: center of every visible enabled control must resolve to itself or a descendant/ancestor
+    for (const c of controls) {
+      if (c.disabled || c.rect.width < 12 || c.rect.height < 12) continue;
+      const cx = c.rect.left + c.rect.width / 2;
+      const cy = c.rect.top + c.rect.height / 2;
+      const top = document.elementFromPoint(cx, cy);
+      if (top && !c.el.contains(top) && !top.contains(c.el)) {
+        const topRect = top.getBoundingClientRect();
+        findings.push({
+          kind: 'OBSTRUCTED_CONTROL',
+          control: { label: c.label, role: c.role, tid: c.tid, rect: c.rect },
+          blocker: {
+            tag: top.tagName.toLowerCase(),
+            role: top.getAttribute('role') || '',
+            tid: top.getAttribute('data-testid') || '',
+            label: labelOf(top),
+            rect: { left: Math.round(topRect.left), top: Math.round(topRect.top), right: Math.round(topRect.right), bottom: Math.round(topRect.bottom) },
+          },
+        });
+      }
+    }
+
+    // 3. Visible text overlapping unrelated interactive controls
+    const textEls = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || !node.textContent.trim()) continue;
+      const parent = node.parentElement;
+      if (!parent || isHidden(parent)) continue;
+      if (parent.closest('iframe, script, style, svg')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const r = range.getBoundingClientRect();
+      if (r.width < 3 || r.height < 3) continue;
+      const pr = visibleRect(parent);
+      if (!pr) continue;
+      const left = Math.max(r.left, pr.left), top = Math.max(r.top, pr.top);
+      const right = Math.min(r.right, pr.right), bottom = Math.min(r.bottom, pr.bottom);
+      if (right - left < 3 || bottom - top < 3) continue;
+      textEls.push({
+        el: parent,
+        text: node.textContent.trim().slice(0, 60),
+        rect: { left: Math.round(left), top: Math.round(top), right: Math.round(right), bottom: Math.round(bottom), width: Math.round(right - left), height: Math.round(bottom - top) },
+      });
+    }
+    for (const t of textEls) {
+      for (const c of controls) {
+        if (c.el.contains(t.el) || t.el.contains(c.el)) continue;
+        const ox = Math.min(t.rect.right, c.rect.right) - Math.max(t.rect.left, c.rect.left);
+        const oy = Math.min(t.rect.bottom, c.rect.bottom) - Math.max(t.rect.top, c.rect.top);
+        if (ox > 8 && oy > 8) {
+          findings.push({
+            kind: 'OVERLAP_TEXT_CONTROL',
+            text: { text: t.text, rect: t.rect },
+            control: { label: c.label, role: c.role, rect: c.rect },
+            overlap: { ox, oy, area: ox * oy },
+          });
+        }
+      }
+    }
+
+    // 4. Horizontal clipping outside viewport (excluding horizontal ScrollViews)
+    for (const c of controls) {
+      if (c.rect.raw.left < -4 || c.rect.raw.right > vw + 4) {
+        let inHorizScroll = false;
+        for (let p = c.el.parentElement; p && p.nodeType === 1; p = p.parentElement) {
+          const s = getComputedStyle(p);
+          if (/(scroll|auto)/.test(s.overflowX) && p.scrollWidth > p.clientWidth + 4) { inHorizScroll = true; break; }
+        }
+        if (!inHorizScroll) {
+          findings.push({ kind: 'CLIPPED_X', control: { label: c.label, role: c.role, raw: c.rect.raw, vw } });
+        }
+      }
+    }
+
+    // 5. Map iframe rect + unobstructed map height sampling
+    const mapFrames = [...document.querySelectorAll('iframe[data-wind-map]')].filter(f => !isHidden(f)).map(f => {
+      const r = f.getBoundingClientRect();
+      let visibleRows = 0, totalRows = 0, firstVisY = null, lastVisY = null;
+      const sampleX = Math.max(8, Math.min(vw - 8, Math.round(r.left + r.width / 2)));
+      for (let y = Math.max(4, Math.round(r.top + 8)); y < Math.min(vh - 4, Math.round(r.bottom - 8)); y += 12) {
+        totalRows++;
+        const hit = document.elementFromPoint(sampleX, y);
+        if (hit === f || (hit && f.contains(hit))) {
+          visibleRows++;
+          if (firstVisY === null) firstVisY = y;
+          lastVisY = y;
+        }
+      }
+      const unobstructedPx = firstVisY !== null && lastVisY !== null ? (lastVisY - firstVisY + 12) : 0;
+      const fullScreen = r.width >= vw - 4 && r.height >= vh - 80;
+      const unobstructedPct = totalRows ? Math.round((visibleRows / totalRows) * 100) : 0;
+      let canvasReady = false;
+      try {
+        const doc = f.contentDocument;
+        const canvas = doc?.querySelector('canvas');
+        if (canvas) {
+          const cr = canvas.getBoundingClientRect();
+          canvasReady = cr.width > 10 && cr.height > 10;
+        }
+      } catch { /* cross-origin iframe fallback */ }
+      return {
+        left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom),
+        width: Math.round(r.width), height: Math.round(r.height),
+        fullScreen, unobstructedPx, unobstructedPct, firstVisY, lastVisY, canvasReady,
+      };
+    });
+
+    return {
+      vw, vh,
+      controlCount: controls.length,
+      disabledControls,
+      findings,
+      mapFrames,
+      outerControls: controls.map(c => ({ label: c.label, role: c.role, rect: c.rect })),
+    };
+  });
+
+  // 6. Cross-frame map chrome overlap (#tilt, #recenter, .stop-label vs outer RN controls)
+  // Note: when a portrait sheet is intentionally expanded (expectMapOpen === true), the sheet sits over the dimmed map
+  // covering stop labels on purpose, so only check stop-label collisions when the map is in peek/pin state!
+  if (checkMapChrome && !expectMapOpen) {
+    for (const frame of page.frames().filter(f => f.url().includes('/map.html'))) {
+      const frameEl = await frame.frameElement().catch(() => null);
+      if (!frameEl) continue;
+      const fBox = await frameEl.boundingBox().catch(() => null);
+      if (!fBox || fBox.width < 10 || fBox.height < 10) continue;
+      const mapItems = await frame.evaluate(() => {
+        const items = [];
+        for (const sel of ['#tilt', '#recenter', '.stop-label']) {
+          for (const el of document.querySelectorAll(sel)) {
+            const s = getComputedStyle(el);
+            if (el.hidden || s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) < 0.05) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 2 || r.height < 2) continue;
+            items.push({ sel, text: (el.textContent || el.getAttribute('aria-label') || '').trim(), left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          }
+        }
+        return items;
+      }).catch(() => []);
+      for (const mi of mapItems) {
+        const mr = { left: fBox.x + mi.left, top: fBox.y + mi.top, right: fBox.x + mi.right, bottom: fBox.y + mi.bottom };
+        for (const oc of report.outerControls) {
+          const ox = Math.min(mr.right, oc.rect.right) - Math.max(mr.left, oc.rect.left);
+          const oy = Math.min(mr.bottom, oc.rect.bottom) - Math.max(mr.top, oc.rect.top);
+          if (ox > 6 && oy > 6) {
+            report.findings.push({
+              kind: 'MAP_CHROME_OVERLAP',
+              mapItem: { sel: mi.sel, text: mi.text, rect: mr },
+              outerControl: { label: oc.label, role: oc.role, rect: oc.rect },
+              overlap: { ox: Math.round(ox), oy: Math.round(oy) },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 7. Minimum visible map area check for closed/peek map screens
+  if (minMapPct !== null) {
+    const primaryMap = report.mapFrames.find(m => m.fullScreen) ?? report.mapFrames[0];
+    if (!primaryMap || primaryMap.unobstructedPct < minMapPct) {
+      report.findings.push({
+        kind: 'MAP_CRUSHED',
+        requiredPct: minMapPct,
+        actual: primaryMap ?? null,
+      });
+    }
+  }
+
+  const key = `${lang}-${stage}`.replace(/[^a-z0-9_-]/gi, '_');
+  if (outDir && (alwaysShot || (saveShot && report.findings.length > 0))) {
+    await page.screenshot({ path: join(outDir, 'shots', `${key}.png`) }).catch(() => {});
+  }
+  return {
+    stage, lang,
+    controlCount: report.controlCount,
+    disabledControls: report.disabledControls,
+    findings: report.findings,
+    mapFrames: report.mapFrames,
+  };
+}

@@ -90,7 +90,12 @@ export default function Profiles() {
         router.setParams({ notice: undefined });
         refreshOnce();
       } else if (done === mode) router.replace(home[mode]);
-      else setError(c.profileUpdateUnavailable);
+      else {
+        setTargetNotice(null);
+        setError(c.profileUpdateUnavailable);
+        router.setParams({ notice: undefined });
+        refreshOnce();
+      }
     });
     return () => { current = false; };
   }, [done, mode, validNotice, refreshOnce, c.profileUpdateUnavailable]);
@@ -125,16 +130,16 @@ export default function Profiles() {
     ? fill(c.profileOpenUpdate, { profile: noticeMode === 'captain' ? c.profileCaptain : noticeMode === 'shop' ? c.profileShop : c.profilePersonal }) : undefined;
   const primary = workInHand ? 'work' : confirm ? 'confirm' : !signingOut && updateTitle ? 'update' : null;
   const switchUpdate = updateTitle && noticeMode && <Button title={updateTitle} variant={primary === 'update' ? 'primary' : 'outline'}
-    loading={busy} onPress={() => select(noticeMode)} />;
-  const submitSignOut = <Button title={c.profileEndSessions} disabled={!password} loading={busy} onPress={endOtherSessions} />;
+    loading={busy} disabled={busy || workInHand} onPress={() => select(noticeMode)} />;
+  const submitSignOut = <Button title={c.profileEndSessions} disabled={!password || busy} loading={busy} onPress={endOtherSessions} />;
   const submitSwitch = confirm && <Button title={c.profileSwitch} variant={primary === 'confirm' ? 'primary' : 'outline'}
-    loading={busy} onPress={() => select(confirm, true)} />;
+    loading={busy} disabled={busy} onPress={() => select(confirm, true)} />;
   const switchWarning = confirm && <View accessibilityLiveRegion="polite" style={{ marginBottom: 8 }}>
     <Txt variant="label">{fill(c.profileSwitchTo, { profile: confirm === 'captain' ? c.profileCaptain : confirm === 'shop' ? isolate(profile.shop?.name ?? c.profileShop) : c.profilePersonal })}</Txt>
     <Txt variant="label">{profile.mode === 'shop' ? fill(c.profileShopSwitch, { n: profile.shopOrdersOpen ?? 0 }) : c.profileOfflineSwitch}</Txt>
   </View>;
   const footer = primary === 'work' ? <Button title={c.captainResumeWork} onPress={() => router.replace('/driver/trips')} />
-    : primary === 'confirm' ? <>{switchWarning}{submitSwitch}<Button title={c.cancel} variant="ghost" onPress={() => setConfirm(null)} /></>
+    : primary === 'confirm' ? <>{switchWarning}{submitSwitch}<Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setConfirm(null)} /></>
     : primary === 'update' ? switchUpdate : null;
   return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <Screen footer={footer ? <BoundedFooter>{footer}</BoundedFooter> : undefined}>
@@ -145,43 +150,43 @@ export default function Profiles() {
       </Row>}
       {primary !== 'update' && switchUpdate}
       {!noticeRef && profile.updates?.ref && <ListGroup bare><ListRow icon="notifications-outline"
-        label={fill(c.profileUpdatesWaiting, { n: profile.updates.count })}
+        label={fill(c.profileUpdatesWaiting, { n: profile.updates.count })} disabled={busy}
         onPress={() => router.replace({ pathname: '/profiles', params: { notice: profile.updates!.ref! } })} /></ListGroup>}
       {workInHand && <ErrorText>{c.err_work_in_hand}</ErrorText>}
       <ListGroup bare>
-        <ListRow below icon="person-circle-outline" label={c.profilePersonal} value={rowState('personal')} onPress={() => select('personal')} />
+        <ListRow below icon="person-circle-outline" label={c.profilePersonal} value={rowState('personal')} disabled={busy} onPress={() => select('personal')} />
         {profile.captain && <View>
-          <ListRow below icon="car-outline" label={c.profileCaptain} value={rowState('captain', captainState)}
+          <ListRow below icon="car-outline" label={c.profileCaptain} value={rowState('captain', captainState)} disabled={busy}
             expanded={profile.captain.available ? undefined : statusOpen}
             onPress={() => { if (profile.captain?.available) void select('captain'); else setStatusOpen(open => !open); }} />
           {statusOpen && !profile.captain.available && <ListRow
             label={SUPPORT_URL?.startsWith('https://wa.me/') ? c.whatsappSupport : c.support}
-            icon={SUPPORT_URL?.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'}
+            icon={SUPPORT_URL?.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} disabled={busy}
             onPress={() => { if (SUPPORT_URL) void Linking.openURL(SUPPORT_URL); else router.push('/support'); }} />}
         </View>}
         {profile.shop && <ListRow below multiline icon="storefront-outline" label={isolate(profile.shop.name)} value={rowState('shop',
           shopStateLabel(c, profile.shop.state), profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : undefined)}
-          onPress={() => select('shop')} />}
+          disabled={busy} onPress={() => select('shop')} />}
       </ListGroup>
-      {confirm && primary !== 'confirm' && <View style={{ gap: 8, marginBottom: 16 }}>
+      {confirm && !workInHand && primary !== 'confirm' && <View style={{ gap: 8, marginBottom: 16 }}>
         {switchWarning}
         {submitSwitch}
-        <Button title={c.cancel} variant="ghost" onPress={() => setConfirm(null)} />
+        <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setConfirm(null)} />
       </View>}
       {profile.mode === 'personal' && (!profile.captain || (!profile.shop && me?.capabilities?.enabledServices.includes('shop'))) && <ListGroup bare>
-        {!profile.captain && <ListRow icon="car-outline" label={c.profileApplyCaptain}
+        {!profile.captain && <ListRow icon="car-outline" label={c.profileApplyCaptain} disabled={busy}
           onPress={() => router.push('/captain-apply')} />}
         {!profile.shop && me?.capabilities?.enabledServices.includes('shop') &&
-          <ListRow icon="add-circle-outline" label={c.merchantApplyTitle} onPress={() => router.push('/merchant')} />}
+          <ListRow icon="add-circle-outline" label={c.merchantApplyTitle} disabled={busy} onPress={() => router.push('/merchant')} />}
       </ListGroup>}
       <ListGroup bare>
-        <ListRow icon="log-out-outline" label={c.profileEndSessions} multiline expanded={signingOut}
+        <ListRow icon="log-out-outline" label={c.profileEndSessions} multiline expanded={signingOut} disabled={busy}
           onPress={() => {
             if (!signingOut) { setError(''); setNotice(''); setSigningOut(true); }
             else if (!busy) { setPassword(''); setSigningOut(false); }
           }} />
         {signingOut && <View style={{ paddingHorizontal: 14 }}>
-          <Field label={c.password} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" onSubmitEditing={endOtherSessions} />
+          <Field label={c.password} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" disabled={busy} onSubmitEditing={endOtherSessions} />
           {submitSignOut}
           <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => { setPassword(''); setSigningOut(false); }} />
         </View>}

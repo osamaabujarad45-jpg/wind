@@ -7,7 +7,7 @@ import { SceneMap } from './scene-map';
 import { SIDE_SHEET, useSideSheet } from './map-sheet';
 import { useCopy } from './ui';
 
-export function DriverMap({ active, preview, bottom, label, onHere, onLocationError }: { active: boolean; preview: Point | null; bottom: number; label: string; onHere: (point: Point | null) => void; onLocationError?: (failed: boolean) => void }) {
+export function DriverMap({ active, preview, top = 60, bottom, label, onHere, onLocationError }: { active: boolean; preview: Point | null; top?: number; bottom: number; label: string; onHere: (point: Point | null) => void; onLocationError?: (failed: boolean) => void }) {
   const side = useSideSheet();
   const { rtl } = useCopy();
   const [center, setCenter] = useState<Point | null>(null);
@@ -32,5 +32,5 @@ export function DriverMap({ active, preview, bottom, label, onHere, onLocationEr
   }, [active]);
   const shown = preview ?? (active ? center : null);
   const at = shown ?? cities[0];
-  return <SceneMap fill mode="browse" center={{ latitude: at.latitude, longitude: at.longitude }} zoom={shown ? 15 : 9} user={preview ?? (active ? dot : null)} insets={{ top: 60, bottom, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} label={label} />;
+  return <SceneMap fill mode="browse" center={{ latitude: at.latitude, longitude: at.longitude }} zoom={shown ? 15 : 9} user={preview ?? (active ? dot : null)} insets={{ top, bottom, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} label={label} />;
 }

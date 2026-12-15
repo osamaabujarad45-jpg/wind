@@ -82,7 +82,8 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   const terms = () => {
     const values = { minOrderAgorot: minorFromText(min), deliveryFeeAgorot: minorFromText(fee), serviceFeeAgorot: minorFromText(service), commissionBps: Math.round(Number(commission) * 100) };
     const expiresAt = licenceExpiryFromText(expiry);
-    return Object.values(values).every(v => Number.isSafeInteger(v) && v >= 0) && expiresAt > today ? { ...values, licenceExpiresAt: expiresAt } : null;
+    // An empty commission field must block, not read as Number('') === 0 and approve the shop at 0% commission unseen.
+    return commission.trim() !== '' && Object.values(values).every(v => Number.isSafeInteger(v) && v >= 0) && expiresAt > today ? { ...values, licenceExpiresAt: expiresAt } : null;
   };
   const payoutAgorot = minorFromText(payout);
   const statusTone = m.status === 'active' ? 'good' : m.status === 'pending' ? 'wait' : 'quiet';
@@ -105,11 +106,11 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
         : `${c.merchantBalance} · ${money(m.balanceAgorot / 100)}`}</Txt>
       <Section title={c.adminShopTerms} />
       <AdminFields>
-        <Field label={c.adminShopMin} value={min} onChangeText={setMin} keyboardType="decimal-pad" />
-        <Field label={c.adminShopFee} value={fee} onChangeText={setFee} keyboardType="decimal-pad" />
-        <Field label={c.adminShopService} value={service} onChangeText={setService} keyboardType="decimal-pad" />
-        <Field label={c.adminShopCommission} value={commission} onChangeText={setCommission} keyboardType="decimal-pad" />
-        <Field label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="2027-12-31" maxLength={10} />
+        <Field disabled={!!busy} label={c.adminShopMin} value={min} onChangeText={setMin} keyboardType="decimal-pad" />
+        <Field disabled={!!busy} label={c.adminShopFee} value={fee} onChangeText={setFee} keyboardType="decimal-pad" />
+        <Field disabled={!!busy} label={c.adminShopService} value={service} onChangeText={setService} keyboardType="decimal-pad" />
+        <Field disabled={!!busy} label={c.adminShopCommission} value={commission} onChangeText={setCommission} keyboardType="decimal-pad" />
+        <Field disabled={!!busy} label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="2027-12-31" maxLength={10} />
       </AdminFields>
       <AdminActions>
         {m.status === 'pending' && <Button title={c.adminShopApprove} loading={busy === 'approve'} disabled={!terms() || !!busy} reason={terms() ? undefined : c.adminShopTermsNeeded}
@@ -124,10 +125,11 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
         <Txt variant="title" header>{c.adminShopPayout}</Txt>
         <Txt variant="caption">{fill(c.adminShopPayable, { r: money(m.payableAgorot / 100) })}</Txt>
         <AdminFields pairs>
-          <Field label={c.amount} value={payout} onChangeText={setPayout} keyboardType="decimal-pad" />
-          <Field label={c.adminShopReference} value={reference} onChangeText={setReference} maxLength={80} />
+          <Field disabled={!!busy} label={c.amount} value={payout} onChangeText={setPayout} keyboardType="decimal-pad"
+            error={payoutAgorot > m.payableAgorot && payoutAgorot >= 1 ? c.err_insufficient_balance : undefined} />
+          <Field disabled={!!busy} label={c.adminShopReference} value={reference} onChangeText={setReference} maxLength={80} />
         </AdminFields>
-        <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || reference.trim().length < 2 || !!busy}
+        <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || payoutAgorot > m.payableAgorot || reference.trim().length < 2 || !!busy}
           onPress={() => confirm(`${c.adminShopRecordPayout}: ${money(payoutAgorot / 100)} · ${isolate(m.name)}${qm}`, () => void save('payout', { amountAgorot: payoutAgorot, reference: reference.trim(), requestId: payoutId }), c.adminShopRecordPayout, c.cancel, false)} /></AdminActions>
       </AdminLine>}
     </View>}

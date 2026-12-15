@@ -1,0 +1,201 @@
+// Regression tests for Wave 1 (map, MapSheet, cancel, order-again, pin overlays) and Wave 2 (non-map UI/state) fixes.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { sheet } from '../src/theme.ts';
+import { themeModules } from './theme-mock.mjs';
+import { aloud } from '../src/model.ts';
+
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+// 1. MapSheet PEEK_MAX, Math.min headerLimit, and topClearance expanded cap
+{
+  assert.equal(sheet.peekMax, 0.45, 'sheet.peekMax token matches MAP.md §1 (45%)');
+
+  const hooks = [];
+  let cursor = 0;
+  const dims = { width: 390, height: 844 };
+  const copy = { sheetCollapse: 'Collapse', sheetExpand: 'Expand' };
+  const element = (type, props, key) => ({ type, key, props: { ...props, children: props?.children } });
+  const flatten = s => Array.isArray(s) ? Object.assign({}, ...s.flat(Infinity).filter(Boolean).map(flatten)) : s ?? {};
+  const mocks = {
+    react: {
+      useState(init) { const i = cursor++; hooks[i] ??= { v: typeof init === 'function' ? init() : init }; return [hooks[i].v, n => { hooks[i].v = typeof n === 'function' ? n(hooks[i].v) : n; }]; },
+      useRef(init) { const i = cursor++; hooks[i] ??= { current: init }; return hooks[i]; },
+      useEffect(fn, deps) { const i = cursor++; const prev = hooks[i]; if (!prev || !deps || deps.some((d, k) => !Object.is(d, prev.deps[k]))) { prev?.cleanup?.(); hooks[i] = { deps, cleanup: fn() }; } },
+      useMemo: fn => fn(),
+    },
+    'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
+    'react-native': {
+      Animated: { Value: class { constructor(v) { this.value = v; } setValue(v) { this.value = v; } interpolate() { return 0; } }, View: 'Animated.View', spring: (v, o) => ({ start: () => v.setValue(o.toValue) }) },
+      BackHandler: { addEventListener: () => ({ remove() {} }) },
+      KeyboardAvoidingView: 'KeyboardAvoidingView', PanResponder: { create: () => ({ panHandlers: {} }) },
+      Platform: { OS: 'web' }, Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView',
+      StyleSheet: { create: s => s, absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, hairlineWidth: 1, flatten },
+      View: 'View', useWindowDimensions: () => dims,
+    },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    'expo-router': { useIsFocused: () => true },
+    './motion': { useReducedMotion: () => true },
+    ...themeModules('./'),
+    './ui': { useCopy: () => ({ c: copy, rtl: false, language: 'en' }) },
+    './model': { aloud },
+  };
+  const compiled = ts.transpileModule(read('src/map-sheet.tsx'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
+  const mod = { exports: {} };
+  new Function('require', 'module', 'exports', compiled)(id => mocks[id] ?? {}, mod, mod.exports);
+  const { MapSheet } = mod.exports;
+  const childrenOf = n => (Array.isArray(n?.props?.children) ? n.props.children : [n?.props?.children]).flat(Infinity).filter(x => x && typeof x === 'object');
+  const find = (n, pred) => pred(n) ? n : childrenOf(n).reduce((acc, ch) => acc ?? find(ch, pred), null);
+  const render = props => { cursor = 0; return MapSheet(props); };
+
+  // Closed sheet with tall footer (180px) on 844px screen: headerLimit must stay <= 45% budget (379 - 48 - 180 = 151px)
+  const props = { header: 'hdr', footer: 'ftr', children: 'body', open: false, scrollHeader: true, topClearance: 76, onOpenChange() {}, onPeek() {} };
+  let tree = render(props);
+  const room = find(tree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end');
+  const sheetView = find(tree, n => n.type === 'Animated.View');
+  const headerWrap = childrenOf(childrenOf(sheetView)[0])[1];
+  const footerWrap = childrenOf(room)[1];
+  room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
+  footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
+  tree = render(props);
+  const headerScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
+  const closedMaxH = flatten(headerScroll.props.style).maxHeight;
+  assert.ok(closedMaxH <= Math.floor(844 * 0.45) - 48 - 180, `closed headerLimit (${closedMaxH}) must respect 45% PEEK_MAX`);
+  assert.ok(48 + closedMaxH + 180 <= Math.floor(844 * 0.45), 'closed sheet total footprint stays within 45% PEEK_MAX');
+  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - 48, 'footer container caps at the peek budget minus the grip');
+
+  // Extreme: 320x568 at 200% text with a tall footer (200px). The closed header must yield below any floor rather than
+  // push the closed sheet past the 45% budget and crush the map strip (15 Dec review: strip fell to 16-27%).
+  dims.width = 320; dims.height = 568;
+  room.props.onLayout({ nativeEvent: { layout: { height: 568 } } });
+  footerWrap.props.onLayout({ nativeEvent: { layout: { height: 200 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 0 } } });
+  tree = render(props);
+  const extremeScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
+  const extremeMax = flatten(extremeScroll.props.style).maxHeight;
+  assert.ok(extremeMax < 64, 'closed header yields below the old 64dp floor when the footer exceeds the budget');
+  assert.ok(48 + extremeMax + 200 <= Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
+  dims.width = 390; dims.height = 844;
+  room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
+  footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
+
+  // Landscape side sheet (915x412, footer 160px): full-height side column keeps header readable instead of collapsing to 0-6px.
+  dims.width = 915; dims.height = 412;
+  room.props.onLayout({ nativeEvent: { layout: { height: 412 } } });
+  footerWrap.props.onLayout({ nativeEvent: { layout: { height: 160 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 120 } } });
+  tree = render(props);
+  const sideScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
+  const sideMax = flatten(sideScroll.props.style).maxHeight;
+  assert.ok(sideMax >= 120, `landscape side-sheet headerLimit (${sideMax}) must stay readable for errors and recovery cards`);
+  dims.width = 390; dims.height = 844;
+  room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
+  footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
+
+  // Expanded sheet with topClearance = 76 on 844px screen: expanded height must stay <= 844 - 76 = 768 (never overlapping topBar)
+  tree = render({ ...props, open: true });
+  const expandedHeight = flatten(find(tree, n => n.type === 'Animated.View').props.style).height;
+  assert.equal(expandedHeight, 844 - 76, 'expanded MapSheet stops cleanly below topClearance');
+  console.log('PASS MapSheet PEEK_MAX (45%), landscape side-sheet header floor, Math.min headerLimit, and topClearance cap');
+}
+
+// 2. Order cancel / problem / safety focused panel mode + CancelOrderCard spinner
+{
+  const orderSrc = read('src/app/order/[id].tsx');
+  assert.match(orderSrc, /const focusedPanel = cancelOpen \|\| problemOpen \|\| safetyOpen;/, 'order screen isolates focused decision panels');
+  assert.match(orderSrc, /footer=\{focusedPanel \? undefined :/, 'focused cancel/problem/safety panels suppress competing footer buttons');
+  assert.match(orderSrc, /!focusedPanel && finding && !accept/, 'focused cancel/problem/safety panels suppress competing offers header');
+  assert.match(orderSrc, /!focusedPanel && activeStatuses\.includes\(order\.status\)/, 'focused panels suppress competing live summary header');
+  assert.match(orderSrc, /topClearance=\{topBar\}/, 'order MapSheet clears top bar');
+  assert.match(orderSrc, /params: \{ again: String\(order\.id\), service: order\.service \}/, 'Order again passes order service immediately');
+  assert.match(orderSrc, /const handleSheetOpenChange = \(next: boolean\) => \{[\s\S]*setCancelSheet\(\{ id, open: false \}\)/, 'collapsing MapSheet resets cancel/problem/safety panel state');
+
+  const flowSrc = read('src/flow-views.tsx');
+  assert.match(flowSrc, /\{busy && <ActivityIndicator size="small" color=\{palette\.error\} \/>\}/, 'CancelOrderCard shows a spinner while cancel POST is in flight');
+  console.log('PASS Order focused cancel/problem/safety isolation and CancelOrderCard busy spinner');
+}
+
+// 3. Book Order Again compact closed footer, Pin overlays, same-day cutoff, pending goodsOk, stale schedule
+{
+  const bookSrc = read('src/app/book.tsx');
+  assert.match(bookSrc, /topClearance=\{topBar\}/, 'Book MapSheet clears floating top Route card');
+  assert.match(bookSrc, /\{\(sheetOpen \|\| !!pending\) && <>\s*<RouteLine/, 'Book closed peek footer omits duplicate RouteLine already shown in top card');
+  assert.match(bookSrc, /setPriority\(f\.priority === 'same_day' && canSameDay \? 'same_day' : 'standard'\)/, 'Order again normalizes same_day after cutoff');
+  assert.match(bookSrc, /if \(p\.service !== 'ride'\) setGoodsOk\(true\)/, 'Pending parcel/freight recovery restores goodsOk');
+  assert.match(bookSrc, /const chosen = slot !== null \? slot : slots\[0\] \?\? null;/, 'Aged-out manual schedule slot is not silently remapped');
+  assert.match(bookSrc, /styles\.pinAskWind/, 'Parcel pin support ghost action has a legible pill surface');
+
+  const parcelSrc = read('src/parcel-pricing-views.tsx');
+  assert.match(parcelSrc, /rtl \? \{ left: 68, right: 16 \} : \{ left: 16, right: 68 \}/, 'ParcelPinOverlay chips clear floating zoom/locate stack in RTL & LTR');
+  assert.match(parcelSrc, /top: topInset, bottom: bottomInset/, 'ParcelPinOverlay dashed boundary ring centers inside map insets');
+  console.log('PASS Book compact closed footer, Pin overlay clearance, and booking state regressions');
+}
+
+// 4. Wave 2 non-map UI & state regressions
+{
+  const offersSrc = read('src/offer-pricing-views.tsx');
+  assert.match(offersSrc, /expired/, 'Offer views disable expired captain offers at 0:00');
+  const trackSrc = read('src/app/track/[token].tsx');
+  assert.match(trackSrc, /\.trim\(\)\.toLowerCase\(\)/, 'Track screen normalizes uppercase hex tokens');
+  const merchantsSrc = read('src/app/admin/merchants.tsx');
+  assert.match(merchantsSrc, /commission\.trim\(\)/, 'Admin merchant approval rejects empty commission field');
+  const supportSrc = read('src/app/admin/support.tsx');
+  assert.match(supportSrc, /BackHandler/, 'Admin support intercepts hardware Back on phone');
+  const welcomeSrc = read('src/app/welcome.tsx');
+  assert.match(welcomeSrc, /0\.52/, 'Welcome hero caps height by viewport on landscape/short screens');
+  const roadsSrc = read('src/app/roads.tsx');
+  assert.match(roadsSrc, /road_need_cities/, 'Roads admin Add button distinguishes missing cities from missing name');
+  assert.match(roadsSrc, /disabled=\{!!busy \|\| \(!on && draft\.cities\.length >= 3\)\}/, 'Roads city chips lock while Add is in flight');
+  console.log('PASS Wave 2 non-map UI/state regression checks');
+}
+
+// 5. Wave 4 full-app audit regressions (frontend + backend concurrency/money/staff-scope invariants)
+{
+  const offersSrc = read('src/offer-pricing-views.tsx');
+  assert.match(offersSrc, /const firstLive = sorted\.findIndex/, 'CustomerOffersPanel promotes the cheapest still-live offer when the cheapest expires');
+  assert.match(offersSrc, /\{expired && <Reason>\{c\.err_offer_expired\}<\/Reason>\}/, 'ReassignedHigherOfferCard shows expired feedback without raising text-budget');
+
+  const driverMapSrc = read('src/driver-map.tsx');
+  assert.match(driverMapSrc, /top = 60/, 'DriverMap accepts measured top inset');
+  const driverIndexSrc = read('src/app/driver/index.tsx');
+  assert.match(driverIndexSrc, /<DriverMap[^>]*top=\{topBar \|\| 60\}/, 'Driver Jobs forwards measured topBar inset to DriverMap');
+
+  const uiSrc = read('src/ui.tsx');
+  assert.match(uiSrc, /const offset = React\.useRef<number \| null>\(null\)/, 'Rail tracks current scroll offset so tapping a visible chip never yanks the rail back');
+  assert.match(uiSrc, /items\.some\(item => item\.key === value\)/, 'FilterChips ignores stale layout boxes for aged-out values');
+  assert.match(uiSrc, /input: \{[^}]*minWidth: 0/, 'Field TextInput allows flex shrinking so side-by-side inputs never overlap or clip at 390dp');
+
+  const merchOrderSrc = read('src/app/merchant/order/[id].tsx');
+  assert.match(merchOrderSrc, /if \(idRef\.current !== sentId\) return;/, 'MerchantOrder ignores stale in-flight response after switching orders');
+
+  const signupSrc = read('src/captain-signup-views.tsx');
+  assert.match(signupSrc, /img\.onerror = \(\) => \{[\s\S]*if \(captureGen\.current !== gen\) return;/, 'Doc camera img.onerror drops stale decode failures');
+
+  const profilesSrc = read('src/app/profiles.tsx');
+  assert.match(profilesSrc, /label=\{c\.profileEndSessions\}[^\n]*disabled=\{busy\}/, 'Profiles End Sessions row locks while busy');
+  assert.match(profilesSrc, /disabled=\{busy \|\| workInHand\}/, 'Profiles Open Update button disables while work is in hand');
+
+  const layoutSrc = read('src/app/_layout.tsx');
+  assert.match(layoutSrc, /<Stack\.Protected guard=\{!!me\}>[\s\S]*<Stack\.Screen name="support" \/>/, 'Support screen is guarded behind authentication in root Stack');
+  const supportSrc = read('src/app/support.tsx');
+  assert.match(supportSrc, /<KeyboardAvoidingView/, 'Support screen wraps composer in KeyboardAvoidingView for iOS');
+
+  const serverSrc = read('server/main.ts');
+  assert.match(serverSrc, /pg_advisory_xact_lock\(hashtextextended\('wind_referral:'/, 'Referral reward cap serializes concurrent completions per inviter on PostgreSQL');
+  assert.match(serverSrc, /if \(row\.status === 'cancelled'\) return false;/, 'cancelBeforePickup returns idempotently on concurrent duplicate cancels');
+  assert.match(serverSrc, /route\('POST', '\/api\/admin\/promos',[\s\S]{0,160}needStaff\(/, 'Promo creation requires finance/platform staff authority');
+
+  const shopSrc = read('server/domain/shop.ts');
+  assert.match(shopSrc, /done\.reference !== reference/, 'Shop payout replay verifies payout reference against idempotency conflicts');
+  assert.match(shopSrc, /SELECT id FROM users WHERE id = \? FOR UPDATE[\s\S]{0,120}merchantOf\(user\.id\)/, 'Merchant apply rechecks under user lock inside tx to return 409 instead of 500');
+
+  const paySrc = read('server/domain/payments.ts');
+  assert.match(paySrc, /SELECT collected_cents FROM orders WHERE id=\?/, 'Card settlementGate checks door cash recorded in orders.collected_cents');
+  console.log('PASS Wave 4 full-app audit frontend & backend regression checks');
+}

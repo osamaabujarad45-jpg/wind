@@ -2047,14 +2047,25 @@ async function ownedCode(prefix: string, ownerId: number, amount: number, create
 }
 /** The inviter's reward, once, when the friend's first order is delivered. */
 export async function rewardReferral(orderId: number, now: number) {
-  return persistence.scope(() => applyReferralReward(orderId, now));
+  return persistence.scope(async () => {
+    if (persistence.backend === 'postgres' && !persistence.inTransaction) {
+      await persistence.exec('BEGIN');
+      try { const res = await applyReferralReward(orderId, now); await persistence.exec('COMMIT'); return res; }
+      catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
+    }
+    return applyReferralReward(orderId, now);
+  });
 }
 async function applyReferralReward(orderId: number, now: number) {
   const ref = (await one("SELECT r.referee_id, r.referrer_id FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.order_id = ? AND r.reward_promo_id IS NULL AND u.status = 'active'", orderId));
-  if (!ref || (await one('SELECT COUNT(*) n FROM referrals r JOIN promo_codes p ON p.id = r.reward_promo_id WHERE r.referrer_id = ? AND p.created_at > ?',
-    ref.referrer_id, now - 30 * DAY))!.n >= REFERRAL_REWARDS_PER_30_DAYS) return;
-  const promoId = (await ownedCode('R', ref.referrer_id, REFERRAL_REWARD, ref.referrer_id, now));
-  (await run('UPDATE referrals SET reward_promo_id = ? WHERE referee_id = ?', promoId, ref.referee_id));
+  if (!ref) return;
+  // Serialize concurrent completions for the same inviter on PostgreSQL so the 30-day cap cannot be exceeded.
+  if (persistence.backend === 'postgres') await run("SELECT pg_advisory_xact_lock(hashtextextended('wind_referral:' || ?, 0))", ref.referrer_id);
+  const stillPending = (await one("SELECT r.referee_id, r.referrer_id FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.order_id = ? AND r.reward_promo_id IS NULL AND u.status = 'active'", orderId));
+  if (!stillPending || (await one('SELECT COUNT(*) n FROM referrals r JOIN promo_codes p ON p.id = r.reward_promo_id WHERE r.referrer_id = ? AND p.created_at > ?',
+    stillPending.referrer_id, now - 30 * DAY))!.n >= REFERRAL_REWARDS_PER_30_DAYS) return;
+  const promoId = (await ownedCode('R', stillPending.referrer_id, REFERRAL_REWARD, stillPending.referrer_id, now));
+  (await run('UPDATE referrals SET reward_promo_id = ? WHERE referee_id = ?', promoId, stillPending.referee_id));
 }
 route('GET', '/api/me/referral', async ({ user }) => {
   need(user, 'customer');
@@ -2075,6 +2086,7 @@ const promoRow = async (p: Row) => ({ id: p.id, code: p.code, amount: p.amount, 
 route('GET', '/api/admin/promos', async ({ user }) => { need(user, 'admin'); return (await Promise.all((await all(adminPromos)).map(promoRow))); });
 route('POST', '/api/admin/promos', async ({ user, body }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'finance');
   const code = String(body.code ?? '').trim().toUpperCase();
   const whole = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
   if (!/^[A-Z0-9]{4,16}$/.test(code) || !whole(body.amount, 1, 100) || !whole(body.maxUses, 1, 10_000) || !whole(body.days, 1, 90)) fail(400, 'invalid_input');
@@ -2085,6 +2097,7 @@ route('POST', '/api/admin/promos', async ({ user, body }) => {
 });
 route('POST', '/api/admin/promos/:id/deactivate', async ({ user, params }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'finance');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     if (!(await run('UPDATE promo_codes SET active = 0 WHERE id = ? AND active = 1', Number(params[0]))).changes) fail(404, 'not_found');
@@ -3287,10 +3300,13 @@ route('GET', '/api/partner/orders/:id', async ({ req, params }) => (await partne
 const cancellable = ['searching', 'assigned', 'at_pickup'];
 async function cancelBeforePickup(id: number, reviewReason: PickupReview['reason'], actorId: number) {
   const row = (await one(`SELECT * FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
+  // Concurrent retry after another device already cancelled: idempotent under the lock, no duplicate audit or push.
+  if (row.status === 'cancelled') return false;
   if (!cancellable.includes(row.status)) fail(409, 'cannot_cancel');
   // On PostgreSQL the active GPS trigger can delete the validated fix when the order leaves the active set.
   if (row.status !== 'searching') await pickupPay(row, actorId, reviewReason);
   if (!(await run("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('searching', 'assigned', 'at_pickup')", Date.now(), id)).changes) fail(409, 'cannot_cancel');
+  return true;
 }
 route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
   const order = (await partnerOrder(req, Number(params[0])));
@@ -3301,10 +3317,12 @@ route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
   return (await persistence.atomic({ purpose: 'partner_api', correlationId: randomUUID() }, async () => {
     await persistence.exec('BEGIN IMMEDIATE');
     try {
-      await cancelBeforePickup(order.id, 'partner_cancelled', (await partnerUser()).id);
+      const changed = await cancelBeforePickup(order.id, 'partner_cancelled', (await partnerUser()).id);
       const cancelled = await partnerOrder(req, order.id);
-      if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);
-      wakeOrderLive(order.id);
+      if (changed) {
+        if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);
+        wakeOrderLive(order.id);
+      }
       await persistence.exec('COMMIT');
       return cancelled;
     } catch (error) { await persistence.exec('ROLLBACK'); throw error; }
@@ -3376,13 +3394,17 @@ route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
   if (!allowed) fail(409, 'cannot_cancel');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
-    await cancelBeforePickup(order.id, user.role === 'admin' ? 'support_cancelled' : 'customer_cancelled', user.id);
-    if (user.role === 'admin') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', '{}', ?)`, user.id, order.id, Date.now()));
-    else if (typeof cancelReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify({ reason: cancelReason }), Date.now()));
+    const changed = await cancelBeforePickup(order.id, user.role === 'admin' ? 'support_cancelled' : 'customer_cancelled', user.id);
+    if (changed) {
+      if (user.role === 'admin') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', '{}', ?)`, user.id, order.id, Date.now()));
+      else if (typeof cancelReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify({ reason: cancelReason }), Date.now()));
+    }
     const cancelled = (await getOrder(order.id, user));
-    if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);
-    if (user.role === 'admin') await queuePush([order.customerId ?? null], 'cancelled', order.id); // support cancelled it for the sender
-    wakeOrderLive(order.id);
+    if (changed) {
+      if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);
+      if (user.role === 'admin') await queuePush([order.customerId ?? null], 'cancelled', order.id); // support cancelled it for the sender
+      wakeOrderLive(order.id);
+    }
     (await persistence.exec('COMMIT'));
     return cancelled;
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
@@ -3541,6 +3563,7 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
   // Optional goodwill credit for the next order (SPEC-dispute-credit.md), funded like every promo.
   const credit = body.creditShekels == null ? null : Number.isInteger(body.creditShekels) && body.creditShekels >= 1 && body.creditShekels <= 50
     ? body.creditShekels as number : fail(400, 'invalid_input');
+  needStaff(await staffActor(persistence, user), fail, ...(credit ? ['finance'] : ['support', 'finance']));
   const dispute = (await one('SELECT * FROM order_disputes WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
   // A blocked or deleted customer could never redeem it; resolve without a credit instead.
   if (credit && (await one('SELECT status FROM users WHERE id = ?', dispute.customer_id))?.status !== 'active') fail(409, 'customer_inactive');
@@ -5303,6 +5326,8 @@ route('GET', '/api/admin/users', async ({ user, query }) => {
 // The partner:souq account owns every Souq delivery, so the admin user routes never list, edit, reset or delete it.
 const editUser: Handler = async ({ user, params, body }) => {
   need(user, 'admin');
+  const actor = await staffActor(persistence, user);
+  needStaff(actor, fail, 'support');
   const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
   if (target.role === 'admin') fail(409, 'cannot_change_admin');
   // The role the editing admin saw: another admin's role change in between is refused, not silently reverted.
@@ -5324,6 +5349,8 @@ const editUser: Handler = async ({ user, params, body }) => {
   if (email && (await one('SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id <> ?', email, target.id))) fail(409, 'email_taken');
   const identityChanged = phone !== target.phone || email !== (target.email ?? null);
   const roleChanged = role !== target.role;
+  // Scoped support staff can update non-sensitive details (e.g. name); identity, role or status changes require platform_admin.
+  if (identityChanged || roleChanged || status !== target.status) needStaff(actor, fail);
   const vehicleChanged = vehicle !== target.vehicle || (accountModes && plate !== (target.plate ?? null));
   const recheck = identityChanged || (!addingCaptain && vehicleChanged) || (status !== target.status && status === 'pending');
   const identityOrRoleChange = recheck || (!accountModes && roleChanged);
@@ -5552,6 +5579,7 @@ route('POST', '/api/admin/users/:id', editUser); // existing clients
 route('PATCH', '/api/admin/users/:id', editUser);
 route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'driver_reviewer');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
@@ -5592,6 +5620,7 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
 });
 route('DELETE', '/api/admin/users/:id', async ({ user, params }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail);
   const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
   if (target.role === 'admin') fail(409, 'cannot_change_admin');
   return (await deleteAccount((await toUser(target)), user.id));
@@ -5674,6 +5703,7 @@ route('GET', '/api/admin/subscriptions', async ({ user }) => {
 
 route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'finance');
   // T22: the decision reads, checks and writes inside one transaction with a status predicate on the
   // update, so a concurrent activate/reject race has exactly one outcome; the loser is already_decided.
   return (await persistence.atomic({ purpose: 'admin_subscription_decision' }, async () => {
@@ -5706,6 +5736,7 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
 
 route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...body } }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'finance');
   const payroll = query.get('payroll') === '1';
   if (Object.hasOwn(body, 'pickupPayPerKm')) {
     if (!payroll) fail(400, 'invalid_setting');
