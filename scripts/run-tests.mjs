@@ -250,7 +250,8 @@ const suites = [
   "market-pack.test.mjs",
   "payment-rails.test.mjs",
   "digital-settlement-ui.test.mjs",
-  "wallet-contract.test.mjs"
+  "wallet-contract.test.mjs",
+  "wallet-screen.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new tests/*.test.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

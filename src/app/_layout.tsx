@@ -130,6 +130,7 @@ function Routes() {
       <Stack.Screen name="book" options={onMap} />
       <Stack.Screen name="place-suggest" />
       <Stack.Screen name="places" />
+      <Stack.Screen name="wallet" />
       <Stack.Screen name="shop/index" />
       <Stack.Screen name="shop/[id]" />
       <Stack.Screen name="shop/cart" />

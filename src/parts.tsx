@@ -19,6 +19,8 @@ import {
 } from './ui';
 import { themeChoices, themedStyles, useTheme } from './theme-context';
 import { face, lineOf } from './theme';
+import { formatMoney } from './format-money';
+import type { WalletBalanceSummary } from './wallet-contract';
 
 // Each service wears its line's accent (theme.ts lines): Ride blue, Send (parcel and freight) olive, Shop berry. Clay now means
 // only the logo pin and the destination; ONE-12: the accent stays on the icon and badge.
@@ -365,6 +367,17 @@ function InviteRow() {
   </View>;
 }
 
+// The customer's own credits, read-only here: the row carries the balance only when there is something to show.
+// A failed or offline load leaves the row quiet, so Account keeps rendering without an error banner.
+function WalletRow() {
+  const { c, language } = useCopy();
+  const { data } = useApi<WalletBalanceSummary>('/me/wallet');
+  const value = data && data.creditCount > 0
+    ? formatMoney(data.availableMajor, language, data.currency.symbol[language], { exponent: data.currency.exponent })
+    : undefined;
+  return <ListRow icon="wallet-outline" label={c.wallet} value={value} onPress={() => router.push('/wallet')} />;
+}
+
 export function PlanCard({ disclosure = false }: { disclosure?: boolean } = {}) {
   const { palette, tones } = useTheme();
   const { me, refresh } = useSession();
@@ -636,6 +649,7 @@ export function AccountScreen() {
     </ListGroup>
     {profile?.mode !== 'shop' && user.role === 'customer' && <ListGroup bare>
       <PlanCard disclosure />
+      <WalletRow />
       <InviteRow />
     </ListGroup>}
     <ListGroup bare>

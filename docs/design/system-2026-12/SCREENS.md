@@ -115,8 +115,14 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Title, `Choices` Current · Past (with count), service `FilterChips`, `OrderRow`s (line glyph, route, one caption with time or what's needed, money over the state word). Past grouped by day.
 
 ### P-Account · Account — `parts.tsx AccountScreen`
-- Profile header row (avatar with dot, name, phone LTR, "Personal", Switch button) → P-Switcher. Rows on the ground: Wind Plus, Invite friends; Settings: Saved places, Language, Appearance, Notifications (blocked → "Off · Turn on" in amber), Email (Verify), Password; Help: Help and support, Privacy; Sign out. Delete account under Privacy.
+- Profile header row (avatar with dot, name, phone LTR, "Personal", Switch button) → P-Switcher. Rows on the ground: Wind Plus, Wallet (balance when credits exist), Invite friends; Settings: Saved places, Language, Appearance, Notifications (blocked → "Off · Turn on" in amber), Email (Verify), Password; Help: Help and support, Privacy; Sign out. Delete account under Privacy.
 - **Inventory:** the Wind Plus card, invite card with code, appearance segmented card, notification explanation paragraph → rows that open their own screens · "My shop" row → the switcher · "Handover by your code" → Help (it is a how-to) · Roads → Home map chip.
+
+### P-Wallet · Wallet — `src/app/wallet.tsx`
+- **Job:** see the credit available to spend and what expires next. **Hero:** the available balance in the wallet's own currency. **Primary:** none; read-only.
+- **Layout:** back header · hero `Card` (available label, display balance, next-expiry caption when one exists) · Credits `Section`: one `MoneyLine` per credit (referral, goodwill or promo) with a single caption line (code LTR · expiry) · empty credits: `Empty` "No credits", no action.
+- **States:** first load `SkeletonList rows={3}` · failed load `Loading` with Retry · empty ledger · any mix of the three credit kinds.
+- **Inventory:** no top-up, redeem, upsell or nudge control; the ledger is read-only.
 
 ### P-Switcher · Switch profile — `src/app/profiles.tsx`
 - Modal sheet: one row per profile with live state (Personal · 1 order on the way ✓; Captain · Offline; Shop · Open · 3 new orders with count). Add a profile rows only for profiles you don't have. Caption: "Switching keeps your drafts. You can't switch during a job." (FLOWS §2.3 rules).
