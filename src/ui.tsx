@@ -925,7 +925,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   listIcon: { width: space[8], height: space[8], borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   listCopy: { flex: 1, minWidth: 0 },
   listLabel: { fontSize: 15, lineHeight: 26, fontFamily: face.medium, color: palette.ink },
-  listValue: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary },
+  listValue: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary, fontVariant: ['tabular-nums'] },
   empty: { alignItems: 'center', gap: space[2], paddingVertical: space[8], paddingHorizontal: space[3] },
   emptyIcon: { width: sizes.controlLg, height: sizes.controlLg, borderRadius: radius.lg, backgroundColor: palette.olivePale, justifyContent: 'center', alignItems: 'center', marginBottom: space[1] },
   rail: { width: sizes.adminRail, backgroundColor: palette.card, paddingHorizontal: space[3], paddingVertical: space[4] },

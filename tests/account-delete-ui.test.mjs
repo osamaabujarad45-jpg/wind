@@ -28,9 +28,10 @@ function account({ linked = true } = {}) {
     react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-native': { Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View', Share: {} },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {} }, './model': model, './booking': {}, './map-math': {}, './copy': copy,
+    './format-money': { formatMoney: () => '' },
     './api': { api: async (path, body) => { calls.push({ path, body });
       if (path.endsWith('/challenge')) { if (!linked) throw new Error('entra_unavailable'); if (challengeFails) throw new Error('offline'); return { nonce: `nonce-${++challengeCount}` }; }
-      return {}; }, apiSessionRevision: () => revision, errorCode: e => e.message },
+      return {}; }, apiSessionRevision: () => revision, errorCode: e => e.message, useApi: () => ({ data: undefined }) },
     './push': { pushSupported: () => false }, './native-push-row': { NativePushRow: 'NativePushRow' }, './profile-switch': {},
     './session': { useSession: () => ({ me: { user: { id: 1, role: 'customer', name: 'Test', phone: '0599000000' } }, forget: async () => { forgot++; }, signOut: async () => {}, language: 'en', setLanguage() {} }) },
     './use-once': { useOnce: () => { let busy = false; return async work => { if (busy) return; busy = true; try { return await work(); } finally { busy = false; } }; } },
