@@ -292,7 +292,8 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
 function savedPlacesScreen(language, data, calls, confirm = () => { throw new Error('unexpected confirmation'); }) {
   const ui = Object.fromEntries('Button Choices ErrorText Field Header ListGroup ListRow Loading Screen Txt'.split(' ').map(name => [name, name]));
   return harness('app/places.tsx', false, { modules: {
-    'react-native': { View: 'View', AccessibilityInfo: { announceForAccessibility() {} } },
+    'react-native': { BackHandler: { addEventListener: () => ({ remove() {} }) }, View: 'View', AccessibilityInfo: { announceForAccessibility() {} } },
+    'expo-router': { Redirect: 'Redirect' },
     '../model': model, '../pin-sheet': { __esModule: true, default: 'PinSheet' },
     '../api': { api: async (...args) => { calls.push(args); return data; }, useApi: () => ({ data, setData() {}, reload() {} }) },
     '../ui': { ...ui, useCopy: () => ({ c: copy[language], language }), haptic: { success() {} }, fill, confirm },

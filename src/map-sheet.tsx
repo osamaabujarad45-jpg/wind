@@ -29,7 +29,7 @@ function SheetDim({ y, travel }: { y: Animated.Value; travel: number }) {
     style={[StyleSheet.absoluteFill, { backgroundColor: sheetDepth.dim, zIndex: layers.mapOverlay, opacity }]} />;
 }
 
-export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = sheet.full, onRefresh, scrollHeader = false, expandable = true }: {
+export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, expandable = true }: {
   header: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode;
   open: boolean; onOpenChange: (open: boolean) => void;
   /** The closed height: the map keeps its camera and pin clear of it. */
@@ -38,6 +38,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   safeBottom?: boolean;
   scrollRef?: React.RefObject<ScrollView | null>;
   expandedRatio?: number;
+  /** Keep an expanded portrait sheet below the screen's floating top chrome (back, order pill, safety, help). */
+  topClearance?: number;
   onRefresh?: () => Promise<unknown>;
   /** Keep a growing summary reachable without covering the map or moving the drag handle off-screen. */
   scrollHeader?: boolean;
@@ -59,11 +61,29 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const grip = expandable ? GRIP : 16;
   const peek = grip + headerHeight + (footer ? footerHeight : padBottom);
   const [room, setRoom] = useState(0); // the height above the keyboard, so an open sheet's top stays below the status bar
-  // The scrolling header and the footer share the limit, so a tall footer cannot push the peek over the map's top bar;
-  // the header still keeps HEADER_MIN (one option row and a bit of the next) and scrolls the rest.
-  const share = Math.floor(((room || screen) - insets.top) * (open ? 0.36 : 0.65)) - grip;
-  const headerLimit = Math.max(0, Math.min(HEADER_MIN, share - padBottom), share - (footer ? footerHeight : padBottom));
-  const expanded = !expandable ? peek : Math.min((room || screen) - insets.top, side ? screen : Math.max(peek, Math.round(screen * expandedRatio)));
+  const available = Math.max(0, (room || screen) - insets.top);
+  const footerShare = footer ? footerHeight : padBottom;
+  // MAP.md §1 / COMPONENTS.md §4: closed sheet stays within sheet.peekMax (45%) so the map keeps its share;
+  // open, the header yields to the body (at most HEADER_MIN and 32% of available height). Both bounds use Math.min.
+  // The closed header yields to the budget entirely: a readable floor above the budget could only ever push the closed
+  // sheet past peekMax and crush the map strip (15 Dec: 320x568 at 200% text left the strip under 25%; the header
+  // scrolls and the sheet can be expanded, so the map's share wins).
+  const closedBudget = Math.floor(available * sheet.peekMax) - grip - footerShare;
+  // A footer taller than the remaining closed budget cannot keep the sheet inside peekMax: cap its container so its
+  // BoundedFooter scrolls instead. BoundedFooter alone caps at 45% of the window, which does not leave room for the grip.
+  const footerMax = Math.max(0, Math.floor(available * sheet.peekMax) - grip);
+  const openBudget = Math.floor(available * 0.32) - grip;
+  // Side sheet sits beside the map at full window height (no peek strip to protect): keep the header readable
+  // (Book error/recovery cards, Home live strips, PlaceSheet details) while leaving at least 72px for the body.
+  const sideBudget = Math.max(Math.floor(available * 0.45) - grip - footerShare, available - grip - footerShare - 72);
+  const headerLimit = side
+    ? Math.max(0, Math.min(HEADER_MIN, sideBudget))
+    : open
+      ? Math.max(0, Math.min(HEADER_MIN, openBudget))
+      : Math.max(0, closedBudget);
+  const topBound = Math.max(insets.top, topClearance);
+  const maxExpanded = side ? screen : Math.max(peek, (room || screen) - topBound);
+  const expanded = !expandable ? peek : Math.min(maxExpanded, side ? screen : Math.max(peek, Math.round(screen * expandedRatio)));
   const travel = Math.max(0, expanded - peek);
   const keyboardUp = room > 0 && room < screen - 150; // only footers read this, and no sheet with a footer sits inside tabs
   const [y] = useState(() => new Animated.Value(open ? 0 : travel)); // 0 is fully open
@@ -143,7 +163,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
               <View style={styles.grip} />
             </Pressable>
           </View> : <View style={{ height: grip }} />}
-          <View onLayout={e => setHeaderHeight(Math.ceil(e.nativeEvent.layout.height))}>
+          <View onLayout={e => setHeaderHeight(Math.ceil(e.nativeEvent.layout.height))} style={open && scrollHeader && styles.scrolledHeaderDivider}>
             {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{header}</ScrollView> : header}
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
@@ -157,7 +177,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
         {/* React Native Web also applies the scroll style to its refresh wrapper. Reserve the footer height only once. */}
         {footer && <View style={{ height: footerHeight, flexShrink: 0 }} />}
       </Animated.View>
-      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: space[3] + (keyboardUp ? 0 : padBottom) }]} onLayout={e => setFooterHeight(Math.ceil(e.nativeEvent.layout.height))}>{footer}</View>}
+      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: space[3] + (keyboardUp ? 0 : padBottom) }, !side && { maxHeight: footerMax }]} onLayout={e => setFooterHeight(Math.ceil(e.nativeEvent.layout.height))}>{footer}</View>}
     </View>
   </KeyboardAvoidingView>
   </>;
@@ -172,6 +192,7 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   sideLeft: { left: 0, right: 'auto', width: SIDE_SHEET, alignSelf: 'auto' },
   handleArea: { paddingHorizontal: space[4], cursor: 'grab', touchAction: 'none' } as object,
   scrollableHandleArea: { cursor: 'auto', touchAction: 'auto' } as object,
+  scrolledHeaderDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.hair, marginBottom: space[2] },
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: GRIP, alignItems: 'center', justifyContent: 'center' },
   grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 2, backgroundColor: palette.field },

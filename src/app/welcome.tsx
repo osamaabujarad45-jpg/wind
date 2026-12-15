@@ -17,11 +17,12 @@ const NIGHT_INK = colors.day.inverse, STONE = colors.day.onInverse; // the hero 
 export default function Welcome() {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const { finishOnboarding, language, setLanguage } = useSession();
   const { c } = useCopy();
   const column = Math.min(width, 640);
-  const hero = Math.round(column * HERO_RATIO);
+  // Cap the hero by the viewport too, so a landscape or short window keeps the Start button in reach without scrolling.
+  const hero = Math.min(Math.round(column * HERO_RATIO), Math.round(height * 0.52));
   const lines: { icon: IconName; label: string }[] = [
     { icon: 'car-outline', label: c.personalRide }, { icon: 'cube-outline', label: c.personalSend }, { icon: 'bag-handle-outline', label: c.personalShop },
   ];

@@ -52,8 +52,12 @@ export default function Earnings() {
     await once(async () => {
       if (decided.current.has(entry.id)) return;
       setBusy(entry.id); setFailure('');
-      try { await api(`/driver/cash/${entry.id}/confirm`, { decision }); decided.current.add(entry.id); haptic.success(); await cash.reload(); }
-      catch (e) { setFailure(err(e)); } finally { setBusy(null); }
+      try {
+        await api(`/driver/cash/${entry.id}/confirm`, { decision });
+        decided.current.add(entry.id);
+        haptic.success();
+        await cash.reload();
+      } catch (e) { setFailure(err(e)); } finally { setBusy(null); }
     });
   }
 
@@ -62,10 +66,12 @@ export default function Earnings() {
       <Txt variant="label">{c.cashPending}</Txt>
       <Txt variant="title" style={styles.amount}>{handoverValue(handover)}</Txt>
       <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>
+      {cash.error ? <Button title={c.retry} onPress={() => { void cash.reload(); }} /> : <>
       <Button title={c.cashConfirm} icon="checkmark-circle-outline" loading={busy === handover.id} disabled={busy !== null}
         onPress={() => confirm(`${c.cashConfirm}: ${handoverValue(handover)}${rtl ? '؟' : '?'}`, () => decide(handover, 'confirm'), c.cashConfirm, c.no, false)} />
       <Button title={c.cashDispute} variant="ghost" disabled={busy !== null}
         onPress={() => confirm(c.cashDisputeConfirm, () => decide(handover, 'dispute'), c.cashDispute, c.no)} />
+      </>}
     </View>
   </BoundedFooter>;
 

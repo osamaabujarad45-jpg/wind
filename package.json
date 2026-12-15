@@ -62,6 +62,8 @@
     "test:jobs-ui": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-jobs-pages.mjs",
     "test:location": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-customer-location.mjs",
     "test:android-browser": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-android-browser.mjs",
+    "test:real-user-ui": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-real-user-ui.mjs",
+    "test:phone-real-user": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-phone-real-user.mjs",
     "test:expanded-phone": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning scripts/check-expanded-services.mjs",
     "test": "node scripts/run-tests.mjs",
     "lint": "expo lint",

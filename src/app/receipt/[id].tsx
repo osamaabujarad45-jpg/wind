@@ -32,7 +32,14 @@ export default function Receipt() {
   const [ratingError, setRatingError] = useState('');
   const rateOnce = useOnce();
 
-  if (!order || !me) return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText>{error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
+  // Signed out, or the session was revoked (a 401): a Retry only loops. Offer Sign in instead.
+  if (!order || !me) {
+    const signedOut = !me || error === 'unauthorized' || error === 'session_changed';
+    return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText>
+      {signedOut ? <Button title={c.signIn} icon="log-in-outline" onPress={() => router.replace('/auth')} />
+        : error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}
+    </Screen>;
+  }
 
   // a receipt exists only for a completed order (the order screen links it only then): a deep link to any other order
   // opens the order itself, so a cancelled job never shows earnings

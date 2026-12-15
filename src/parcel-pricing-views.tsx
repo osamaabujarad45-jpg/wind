@@ -1,6 +1,6 @@
 // Wind 4 cash pricing views for parcel booking: B-ParcelPrice, B-PinNeeded, B-Unavailable.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { IN_CITY_DELIVERY_FARE, isolate, ltr, offerRange, PARCEL_PIECE_MAX, PARCEL_PIECE_MIN, type CashPayer, type Point } from './model';
 import { themedStyles, useTheme } from './theme-context';
 import { Badge, Button, Card, Choices, fill, Row, Stepper, Txt, useCopy } from './ui';
@@ -93,23 +93,29 @@ export function ParcelPinNeededCard({ cityName, parcelPrice, onAskWind, disabled
 }
 
 /** B-PinNeeded map overlay on the pin step: dashed town boundary ring + live area price chips. */
-export function ParcelPinOverlay({ townName, insideTown, parcelPrice, compact, bottomOffset = 138 }: {
-  townName: string; insideTown: boolean; parcelPrice: number; compact?: boolean; bottomOffset?: number;
+export function ParcelPinOverlay({ townName, insideTown, parcelPrice, compact, bottomOffset = 138, topInset = 0, bottomInset = 0, onChipsHeight }: {
+  townName: string; insideTown: boolean; parcelPrice: number; compact?: boolean; bottomOffset?: number; topInset?: number; bottomInset?: number; onChipsHeight?: (height: number) => void;
 }) {
   const styles = useStyles();
-  const { c, money } = useCopy();
+  const { c, money, rtl } = useCopy();
   const { floatShadow } = useTheme();
+  const { width, height } = useWindowDimensions();
+  const clearSpan = Math.min(width, Math.max(220, height - topInset - bottomInset));
+  const ring = Math.min(200, Math.round(clearSpan * 0.52));
   return <>
-    <View pointerEvents="none" style={styles.boundaryWrap}>
-      <View style={styles.boundaryRing} />
+    <View pointerEvents="none" style={[styles.boundaryWrap, { top: topInset, bottom: bottomInset }]}>
+      <View style={[styles.boundaryRing, { width: ring, height: ring, borderRadius: ring / 2 }]} />
     </View>
-    <View pointerEvents="none" style={[styles.pinChips, { bottom: bottomOffset }]}>
-      <Row gap={8} style={styles.chipsRow}>
-        {(!compact || insideTown) && <View style={[styles.areaChip, floatShadow, insideTown && styles.areaChipOn]}>
-          <Txt variant="caption" style={insideTown ? styles.areaChipOnText : undefined}>{`${townName} · ${money(IN_CITY_DELIVERY_FARE)}`}</Txt>
+    <View pointerEvents="none" style={[styles.pinChips, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: bottomOffset }]}
+      onLayout={e => onChipsHeight?.(Math.ceil(e.nativeEvent.layout.height))}>
+      {/* One line, never a wrapped stack: two stacked chips at 320 dp / large text pushed the drag coach out of the map
+          strip (15 Dec review). At large text only the tier that matches the pin shows (compact), and both shrink over truncating. */}
+      <Row gap={8} style={styles.chipsLine}>
+        {(!compact || insideTown) && <View style={[styles.areaChip, styles.areaChipFit, floatShadow, insideTown && styles.areaChipOn]}>
+          <Txt variant="caption" numberOfLines={1} style={insideTown ? styles.areaChipOnText : undefined}>{`${townName} · ${money(IN_CITY_DELIVERY_FARE)}`}</Txt>
         </View>}
-        {(!compact || !insideTown) && <View style={[styles.areaChip, floatShadow, !insideTown && styles.areaChipOn]}>
-          <Txt variant="caption" style={!insideTown ? styles.areaChipOnText : undefined}>{`${c.parcelTierInter} · ${money(parcelPrice)}`}</Txt>
+        {(!compact || !insideTown) && <View style={[styles.areaChip, styles.areaChipFit, floatShadow, !insideTown && styles.areaChipOn]}>
+          <Txt variant="caption" numberOfLines={1} style={!insideTown ? styles.areaChipOnText : undefined}>{`${c.parcelTierInter} · ${money(parcelPrice)}`}</Txt>
         </View>}
       </Row>
     </View>
@@ -160,10 +166,12 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   pieces: { alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 },
   card: { gap: 8 },
   chipsRow: { flexWrap: 'wrap' },
+  chipsLine: { flexWrap: 'nowrap' },
+  areaChipFit: { flexShrink: 1 },
   areaChip: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, justifyContent: 'center' },
   areaChipOn: { backgroundColor: palette.ink, borderColor: palette.ink },
   areaChipOnText: { color: palette.card },
   boundaryWrap: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
-  boundaryRing: { width: 220, height: 220, borderRadius: 110, borderWidth: 2, borderStyle: 'dashed', borderColor: palette.secondary, opacity: 0.7 },
-  pinChips: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
+  boundaryRing: { borderWidth: 2, borderStyle: 'dashed', borderColor: palette.secondary, opacity: 0.7 },
+  pinChips: { position: 'absolute', alignItems: 'center' },
 }));

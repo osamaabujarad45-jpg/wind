@@ -98,7 +98,7 @@ export default function Roads() {
         {cities.map(item => {
           const on = draft.cities.includes(item.id);
           return <Press key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={item[language]}
-            disabled={!on && draft.cities.length >= 3}
+            disabled={!!busy || (!on && draft.cities.length >= 3)}
             onPress={() => setDraft(d => ({ ...d, cities: on ? d.cities.filter(x => x !== item.id) : [...d.cities, item.id] }))}
             style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.pill, justifyContent: 'center', backgroundColor: on ? palette.forest : palette.card }}>
             <Txt variant="label" style={{ color: on ? palette.onFill : palette.ink }}>{item[language]}</Txt>
@@ -108,7 +108,8 @@ export default function Roads() {
       {canPin && <Button title={draft.point ? c.roadMove : c.roadPlace} icon="location-outline" variant="soft" disabled={!!busy || !draft.cities.length} reason={busy ? c.wait_busy : c.road_need_cities}
         onPress={() => setPinFor({ id: 'draft', start: draft.point ?? city(draft.cities[0]) })} />}
       {!!draft.point && <Txt variant="caption" style={{ marginBottom: space[2], color: palette.olive }}>{c.roadPlaced}</Txt>}
-      <Button title={c.roadAdd} icon="add-circle-outline" loading={busy === 'add'} disabled={!!busy || draft.name.trim().length < 3 || !draft.cities.length} reason={busy ? c.wait_busy : c.road_need_name}
+      <Button title={c.roadAdd} icon="add-circle-outline" loading={busy === 'add'} disabled={!!busy || draft.name.trim().length < 3 || !draft.cities.length}
+        reason={busy ? c.wait_busy : draft.name.trim().length >= 3 && !draft.cities.length ? c.road_need_cities : c.road_need_name}
         onPress={() => send('add', '/admin/roads', { name: draft.name.trim(), cities: draft.cities, ...(draft.point && { point: draft.point }) })
           .then(ok => ok && setDraft({ name: '', cities: [] }))} />
     </Card>}

@@ -27,10 +27,13 @@ export default function Users() {
   const path = `/admin/users?q=${encodeURIComponent(asked)}${role === 'all' ? '' : `&role=${role}`}`;
   const fetched = useApi<User[]>(path);
   const { error, reload } = fetched;
-  const [kept, setKept] = useState<User[] | null>(null);
-  if (fetched.data && fetched.data !== kept) setKept(fetched.data); // adjusted during render, not in an effect
+  // Keep the rows already on screen only for the path that fetched them: a new role tab or search must not show (or leave
+  // actionable) the previous tab's users while its own answer loads.
+  const [kept, setKept] = useState<{ path: string; rows: User[] } | null>(null);
+  if (fetched.data && fetched.data !== kept?.rows) setKept({ path, rows: fetched.data }); // adjusted during render, not in an effect
   else if (error && !fetched.data && kept) setKept(null); // revoked access or a failed search shows no rows from before
-  const data = fetched.data ?? (error ? null : kept);
+  const held = kept?.path === path ? kept.rows : null;
+  const data = fetched.data ?? (error ? null : held);
   const [busy, setBusy] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
   const [actionError, setActionError] = useState('');

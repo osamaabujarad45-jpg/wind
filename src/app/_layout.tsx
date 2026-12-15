@@ -149,6 +149,7 @@ function Routes() {
       <Stack.Screen name="receipt/[id]" />
       <Stack.Screen name="profile" />
       <Stack.Screen name="roads" />
+      <Stack.Screen name="support" />
     </Stack.Protected>
     <Stack.Protected guard={!!profile}>
       <Stack.Screen name="profiles" />

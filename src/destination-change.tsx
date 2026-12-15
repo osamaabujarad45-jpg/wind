@@ -27,6 +27,13 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
   const selectedAvailable = isServiceCity(selected);
   const endpoint = `/orders/${order.id}/destination`;
 
+  // A stale pick (a city that left the served list after a refresh, or an inactive drop-off restored from the order) would leave
+  // no chip selected and every action refused; reset it during render to a served city so the chooser always shows a real selection.
+  if (!selectedAvailable) {
+    const next = isServiceCity(order.dropoffCity) ? order.dropoffCity : serviceCities[0]?.id;
+    if (next && next !== selected) setSelected(next);
+  }
+
   async function requestQuote() {
     if (busy || !note.trim() || !selectedAvailable) return;
     setBusy('quote'); setError('');
@@ -63,7 +70,7 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
       <Txt variant="caption">{c.destinationCash}</Txt>
       {change.road.estimated && <Txt variant="caption">{c.destinationEstimated}</Txt>}
       {(change.road.slow.length > 0 || change.road.closed.length > 0) && <Txt variant="caption">{fill(c.destinationRoads, { names: [...change.road.slow, ...change.road.closed].join(' · ') })}</Txt>}
-      {(expired || stale) && <Txt variant="caption">{c.destinationExpired}</Txt>}
+      {(expired || stale) && <Txt variant="caption">{stale ? c.err_order_changed : c.destinationExpired}</Txt>}
     </View>}
     {!pending && customer && !editing && <View style={{ marginTop: 10 }}><Button title={c.changeDestination} variant="outline" onPress={() => setEditing(true)} /></View>}
     {!pending && customer && editing && <View style={{ marginTop: 10, gap: 8 }}>
@@ -74,17 +81,23 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
       {/* A new landmark is a new place: an unpinned one prices as city to city, so say how to keep the local fare. */}
       {canPin && order.service === 'parcel' && !!order.pickupPoint && selected === order.pickupCity && !point && <Txt variant="caption">{c.standardParcelHint}</Txt>}
       <Button title={c.destinationQuote} variant="outline" loading={busy === 'quote'} disabled={!!busy || !note.trim() || !selectedAvailable} reason={busy ? c.wait_busy : !selectedAvailable ? c.err_invalid_city : c.fieldRequired} onPress={requestQuote} />
-      {preview && <Button title={c.destinationRequest} loading={busy === 'propose'} disabled={!!busy || expired || stale} reason={busy ? c.wait_busy : c.destinationExpired}
+      {preview && <Button title={c.destinationRequest} loading={busy === 'propose'} disabled={!!busy || expired || stale} reason={busy ? c.wait_busy : stale ? c.err_order_changed : c.destinationExpired}
         onPress={() => command('propose', preview.quote.id)} />}
       <Button title={c.cancel} variant="ghost" disabled={!!busy} reason={c.wait_busy} onPress={() => { setEditing(false); edit(); }} />
     </View>}
     {pending && customer && <View style={{ marginTop: 10 }}><Button title={c.destinationWithdraw} variant="outline" loading={busy === 'withdraw'} disabled={!!busy || expired}
       reason={busy ? c.wait_busy : c.destinationExpired} onPress={() => command('withdraw', pending.id)} /></View>}
-    {pending && driver && <Row gap={8} style={{ marginTop: 10 }}>
-      <Button title={c.destinationAccept} loading={busy === 'decision'} disabled={!!busy || expired || !isServiceCity(pending.city)} reason={busy ? c.wait_busy : expired ? c.destinationExpired : c.err_invalid_city}
-        onPress={() => command('decision', pending.id, 'accept')} />
-      <Button title={c.destinationDecline} variant="outline" disabled={!!busy || expired} reason={busy ? c.wait_busy : c.destinationExpired}
-        onPress={() => command('decision', pending.id, 'decline')} />
+    {pending && driver && <Row gap={8} style={{ marginTop: 10, flexWrap: 'wrap' }}>
+      {/* Each action fills its half and shrinks; at 320dp with 200% Arabic text the labels wrap inside the buttons instead of
+          clipping off the row's right edge, and the pair stacks when even that is too wide. */}
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: '40%', minWidth: 0 }}>
+        <Button title={c.destinationAccept} loading={busy === 'decision'} disabled={!!busy || expired || !isServiceCity(pending.city)} reason={busy ? c.wait_busy : expired ? c.destinationExpired : c.err_invalid_city}
+          onPress={() => command('decision', pending.id, 'accept')} />
+      </View>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: '40%', minWidth: 0 }}>
+        <Button title={c.destinationDecline} variant="outline" disabled={!!busy || expired} reason={busy ? c.wait_busy : c.destinationExpired}
+          onPress={() => command('decision', pending.id, 'decline')} />
+      </View>
     </Row>}
     <ErrorText>{error}</ErrorText>
     {pin && <PinSheet title={c.destinationPin} start={point ?? city(selected)} onClose={() => setPin(false)} onConfirm={next => {

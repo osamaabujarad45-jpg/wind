@@ -2,8 +2,9 @@
 // (nothing collected yet) to another. Every refusal the driver accept enforces is enforced here: the same driver checks
 // (driver-refusal.ts), the measured eligibility guard, the commission snapshot, ride lifecycle and offer cleanup. The
 // order row is the compare-and-set, so two admins or a racing driver accept move it exactly once.
-import type { Row } from '../db/persistence.ts';
+import type { Persistence, Row } from '../db/persistence.ts';
 import { driverRefusal, type RefusalDeps, type RefusalOrder } from './driver-refusal.ts';
+import { needStaff, staffActor } from './ops.ts';
 
 type Fail = (status: number, message: string) => never;
 type Register = (method: string, path: string, handler: (ctx: { user: any; params: string[]; body: Row }) => Promise<unknown>, flag?: boolean) => unknown;
@@ -40,6 +41,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
 
   route('GET', '/api/admin/orders/:id/assignable-drivers', async ({ user, params }) => {
     deps.need(user, 'admin');
+    needStaff(await staffActor(deps.db as unknown as Persistence, user), fail, 'dispatcher');
     const order = (await one('SELECT * FROM orders WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
     if (!ASSIGNABLE.includes(order.status as string)) fail(409, 'cannot_assign');
     if (deps.orderPaused && await deps.orderPaused(refusalOrder(order))) return [];
@@ -61,6 +63,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
 
   route('POST', '/api/admin/orders/:id/assign', async ({ user, params, body }) => {
     deps.need(user, 'admin');
+    needStaff(await staffActor(deps.db as unknown as Persistence, user), fail, 'dispatcher');
     const orderId = Number(params[0]), driverId = Number(body.driverId);
     if (!Number.isSafeInteger(driverId) || driverId < 1) fail(400, 'invalid_input');
     const reason = deps.text(body.reason, 500);

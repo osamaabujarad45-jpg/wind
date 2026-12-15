@@ -100,10 +100,10 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
       if (saved) onSaved(false);
     }} items={HOURS_PRESETS.map(p => ({ key: p.id, label: p.allDay ? c.merchantHours24 : ltr(`${p.open}–${p.close}`) }))} />
     <Row gap={12} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
-      <View style={{ flexGrow: 1, flexBasis: 138 }}>
+      <View style={{ flexGrow: 1, flexBasis: 138, minWidth: 0 }}>
         <Field label={c.merchantOpens} value={opens} onChangeText={edit(v => setOpens(clockText(v)))} keyboardType="number-pad" maxLength={5} />
       </View>
-      <View style={{ flexGrow: 1, flexBasis: 138 }}>
+      <View style={{ flexGrow: 1, flexBasis: 138, minWidth: 0 }}>
         <Field label={c.merchantCloses} value={closes} onChangeText={edit(v => setCloses(clockText(v)))} keyboardType="number-pad" maxLength={5} onSubmitEditing={ok && !busy ? save : undefined} />
       </View>
     </Row>

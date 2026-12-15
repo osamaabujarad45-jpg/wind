@@ -3,7 +3,7 @@
 import { StyleSheet, View } from 'react-native';
 import { captainEarningsBreakdown, isolate, OFFER_TTL_MS, offerCustomerCash, type Offer, type Order } from './model';
 import { themedStyles } from './theme-context';
-import { Avatar, Badge, Button, Card, fill, Row, Txt, useCopy } from './ui';
+import { Avatar, Badge, Button, Card, fill, Reason, Row, Txt, useCopy } from './ui';
 import { MoneyLine, SafetyRow } from './wind-kit';
 
 function formatCountdown(remainingMs: number): string {
@@ -30,19 +30,23 @@ export function CustomerOffersPanel({ order, now, busy, onAccept }: {
   const promoCap = order.promoAmount ?? order.discount;
   const sorted = sortOffersByCash(order.offers ?? [], promoCap);
   if (!sorted.length) return null;
+  // Promote the cheapest still-live offer so an expired cheapest card never leaves every live offer demoted to outline.
+  const firstLive = sorted.findIndex(o => o.createdAt + OFFER_TTL_MS - now > 0);
   return <View style={styles.stack}>
     <Txt variant="caption">{c.offersSortedCash}</Txt>
     {sorted.map((offer, index) => {
       const cash = offerCustomerCash(offer.price, promoCap);
       const promo = offer.price - cash;
       const endsAt = offer.createdAt + OFFER_TTL_MS;
+      const expired = endsAt - now <= 0; // a 0:00 countdown means the offer lapsed; its Accept must not stay live
+      const isTopLive = index === firstLive;
       const baseLine = order.recommendedPrice != null && offer.price === order.recommendedPrice
         ? fill(c.offerTakesPrice, { p: money(offer.price) })
         : fill(c.offerHisPrice, { p: money(offer.price) });
       const meta = [offer.vehicle && c[offer.vehicle], offer.rating == null ? c.newDriver : `★ ${offer.rating}`,
         offer.priceRating != null && fill(c.priceStars, { r: offer.priceRating }),
         !!offer.trips && fill(c.tripsCount, { n: offer.trips })].filter(Boolean).join(' · ');
-      return <Card key={offer.driverId} style={[styles.offerCard, index === 0 && styles.offerCardTop]}>
+      return <Card key={offer.driverId} style={[styles.offerCard, isTopLive && styles.offerCardTop]}>
         <Row gap={10}>
           <Avatar name={offer.name} />
           <View style={styles.grow}>
@@ -62,8 +66,8 @@ export function CustomerOffersPanel({ order, now, busy, onAccept }: {
             {fill(c.offerEndsIn, { t: formatCountdown(endsAt - now) })}
           </Txt>
         </Row>
-        <Button title={fill(c.offerAcceptCash, { p: money(cash) })} variant={index === 0 ? 'primary' : 'outline'}
-          loading={busy === `offer${offer.driverId}`} disabled={!!busy} reason={c.wait_busy}
+        <Button title={fill(c.offerAcceptCash, { p: money(cash) })} variant={isTopLive ? 'primary' : 'outline'}
+          loading={busy === `offer${offer.driverId}`} disabled={!!busy || expired} reason={expired ? c.err_offer_expired : busy ? c.wait_busy : undefined}
           onPress={() => onAccept(offer)} />
       </Card>;
     })}
@@ -84,6 +88,7 @@ export function ReassignedHigherOfferCard({ order, offer, now, busy, onAccept, o
   const promo = offer.price - cash;
   const diff = offer.price - prev.agreedPrice;
   const endsAt = offer.createdAt + OFFER_TTL_MS;
+  const expired = endsAt - now <= 0; // at 0:00 the higher offer has lapsed; its Accept must not stay live
   const meta = [offer.vehicle && c[offer.vehicle], offer.rating == null ? c.newDriver : `★ ${offer.rating}`,
     fill(c.offerEndsIn, { t: formatCountdown(endsAt - now) })].filter(Boolean).join(' · ');
   return <View style={styles.stack}>
@@ -104,8 +109,9 @@ export function ReassignedHigherOfferCard({ order, offer, now, busy, onAccept, o
       </View>
     </Row>
     <View style={styles.actions}>
-      <Button title={fill(c.offerAcceptCash, { p: money(cash) })} loading={busy === `offer${offer.driverId}`} disabled={!!busy}
-        onPress={() => onAccept(offer)} />
+      <Button title={fill(c.offerAcceptCash, { p: money(cash) })} variant={expired ? 'outline' : 'primary'} loading={busy === `offer${offer.driverId}`} disabled={!!busy || expired}
+        hint={expired ? c.err_offer_expired : busy ? c.wait_busy : undefined} onPress={() => onAccept(offer)} />
+      {expired && <Reason>{c.err_offer_expired}</Reason>}
       <Button title={fill(c.priceChangedKeep, { old: money(prev.agreedPrice) })} variant="outline"
         loading={busy === `decline${offer.driverId}`} disabled={!!busy} onPress={() => onKeepLooking(offer)} />
       <Button title={c.priceChangedCancel} variant="ghost" loading={busy === 'cancel'} disabled={!!busy} onPress={onCancel} />

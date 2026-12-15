@@ -4,7 +4,7 @@
 import { canOrderAgain } from './booking.ts';
 import { finishedStatuses, type Order, type Role } from './model.ts';
 
-export type ReceiptAgain = { kind: 'book'; href: { pathname: '/book'; params: { again: string } } } | { kind: 'shop' };
+export type ReceiptAgain = { kind: 'book'; href: { pathname: '/book'; params: { again: string; service: Order['service'] } } } | { kind: 'shop' };
 export type ReceiptActions = {
   again: ReceiptAgain | null;
   report: { pathname: '/support'; params: { order: string } } | null;
@@ -15,7 +15,7 @@ export function receiptActions(order: Pick<Order, 'id' | 'service' | 'status'>, 
   if (role !== 'customer') return { again: null, report: null, lostItem: null };
   const id = String(order.id);
   const again: ReceiptAgain | null = order.service === 'shop' ? (['completed', 'cancelled', 'returned'].includes(order.status) ? { kind: 'shop' } : null)
-    : canOrderAgain(order, role) ? { kind: 'book', href: { pathname: '/book', params: { again: id } } } : null;
+    : canOrderAgain(order, role) ? { kind: 'book', href: { pathname: '/book', params: { again: id, service: order.service } } } : null;
   const lostItem = finishedStatuses.includes(order.status) ? { pathname: '/support' as const, params: { order: id, topic: 'lost_item' as const } } : null;
   return { again, report: { pathname: '/support', params: { order: id } }, lostItem };
 }
