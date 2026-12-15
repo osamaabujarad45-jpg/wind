@@ -88,6 +88,8 @@ shop-funded as recommended; P4 build with no return fare. G-H-03 stays not for t
   contact window, and for how long. Recommendation: 30 days, the sender's own orders only, with "remove".
 - **G-H-03 promo codes on shop orders:** recommendation: not for the pilot.
 - P2 Q1–Q7, P3 Q1–Q7 and P4 Q1–Q4 stay in their specs.
+- Tickets (11 Dec 2026): P2a/P2b (`SPEC-scheduled-shop-delivery.md`), P3a/P3b (`SPEC-free-delivery-progress.md`,
+  build spec added), P4 is one app ticket (`SPEC-parcel-inflight-statement.md`, no server change).
 
 ## Not planned
 
