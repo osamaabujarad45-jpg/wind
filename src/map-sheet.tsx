@@ -5,7 +5,7 @@ import { Animated, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from 'expo-router';
 import { useReducedMotion } from './motion';
-import { useCopy } from './ui';
+import { useCopy, useViewportHeight } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { layers, motion, sheet, sheetDepth, sizes, space } from './theme';
 import { aloud } from './model';
@@ -51,7 +51,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const { c, rtl } = useCopy();
   const still = useReducedMotion();
   const focused = useIsFocused();
-  const { height: screen } = useWindowDimensions();
+  const { height: windowHeight } = useWindowDimensions();
+  const screen = useViewportHeight();
   const side = useSideSheet();
   const insets = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState(0), [footerHeight, setFooterHeight] = useState(0);
@@ -61,7 +62,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const grip = expandable ? GRIP : 16;
   const peek = grip + headerHeight + (footer ? footerHeight : padBottom);
   const [room, setRoom] = useState(0); // the height above the keyboard, so an open sheet's top stays below the status bar
-  const available = Math.max(0, (room || screen) - insets.top);
+  // The browser viewport can be taller than the navigator content root when a bottom tab bar is present.
+  // A sheet must fit both the visible viewport and its parent, or its expanded detent rises over top chrome.
+  const sheetHeight = Platform.OS === 'web' ? Math.min(screen, room || screen) : room || screen;
+  const available = Math.max(0, sheetHeight - insets.top);
   const footerShare = footer ? footerHeight : padBottom;
   // MAP.md §1 / COMPONENTS.md §4: closed sheet stays within sheet.peekMax (45%) so the map keeps its share;
   // open, the header yields to the body (at most HEADER_MIN and 32% of available height). Both bounds use Math.min.
@@ -82,10 +86,12 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
       ? Math.max(0, Math.min(HEADER_MIN, openBudget))
       : Math.max(0, closedBudget);
   const topBound = Math.max(insets.top, topClearance);
-  const maxExpanded = side ? screen : Math.max(peek, (room || screen) - topBound);
-  const expanded = !expandable ? peek : Math.min(maxExpanded, side ? screen : Math.max(peek, Math.round(screen * expandedRatio)));
+  const maxExpanded = side ? sheetHeight : Math.max(peek, sheetHeight - topBound);
+  const expanded = !expandable ? peek : Math.min(maxExpanded, side ? sheetHeight : Math.max(peek, Math.round(sheetHeight * expandedRatio)));
   const travel = Math.max(0, expanded - peek);
-  const keyboardUp = room > 0 && room < screen - 150; // only footers read this, and no sheet with a footer sits inside tabs
+  const keyboardUp = Platform.OS === 'web'
+    ? screen < windowHeight - 150
+    : room > 0 && room < screen - 150; // only footers read this, and no sheet with a footer sits inside tabs
   const [y] = useState(() => new Animated.Value(open ? 0 : travel)); // 0 is fully open
   const canDim = expandable && !side;
   const animateDim = canDim && !still && travel > 0;
@@ -102,8 +108,9 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     const cur = latest.current;
     if (cur.open || !(cur.headerHeight > 0 || (cur.hasFooter && cur.footerHeight > 0))) return;
     const nextPeek = cur.grip + cur.headerHeight + (cur.hasFooter ? cur.footerHeight : cur.padBottom);
-    const nextMaxExpanded = cur.side ? cur.screen : Math.max(nextPeek, (cur.room || cur.screen) - cur.topBound);
-    const nextExpanded = !cur.expandable ? nextPeek : Math.min(nextMaxExpanded, cur.side ? cur.screen : Math.max(nextPeek, Math.round(cur.screen * cur.expandedRatio)));
+    const nextSheetHeight = Platform.OS === 'web' ? Math.min(cur.screen, cur.room || cur.screen) : cur.room || cur.screen;
+    const nextMaxExpanded = cur.side ? nextSheetHeight : Math.max(nextPeek, nextSheetHeight - cur.topBound);
+    const nextExpanded = !cur.expandable ? nextPeek : Math.min(nextMaxExpanded, cur.side ? nextSheetHeight : Math.max(nextPeek, Math.round(nextSheetHeight * cur.expandedRatio)));
     const nextTravel = Math.max(0, nextExpanded - nextPeek);
     at.current = nextTravel;
     y.setValue(nextTravel);

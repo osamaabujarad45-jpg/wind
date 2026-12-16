@@ -2,7 +2,7 @@
 // and vehicle, and a live position only while it is fresh. Polls like the order screen.
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SUPPORT_URL, useApi, useLiveFix } from '../../api';
 import { locationState, newerFix, publicEtaRemainingMs, publicFixAgeMs, publicFixClock, retainedPublicFix } from '../../location-state';
 import type { JourneyEta } from '../../journey-contracts';
@@ -86,9 +86,10 @@ export default function TrackScreen() {
 
   // A failed poll must not leave revoked tracking or stale GPS visible — but it must not blank the page either:
   // the last answer stays with a note that the updates are paused.
-  if (error === 'not_found') return <Screen><Header title={c.trackTitle} /><Empty icon="link-outline" title={c.trackEnded} /></Screen>;
+  const homeAction = <Button title={c.home} onPress={() => router.replace('/')} />;
+  if (error === 'not_found') return <Screen><Header title={c.trackTitle} /><Empty icon="link-outline" title={c.trackEnded} action={homeAction} /></Screen>;
   if (!data) return <Screen><Header title={c.trackTitle} />
-    {!valid ? <Empty icon="link-outline" title={c.trackEnded} /> : error
+    {!valid ? <Empty icon="link-outline" title={c.trackEnded} action={homeAction} /> : error
       ? <Empty icon="cloud-offline-outline" title={c.err_network} action={<Button title={c.retry} onPress={reload} />} />
       : <><SkeletonCard /><SkeletonList rows={2} decorative /></>}</Screen>;
 

@@ -70,8 +70,10 @@ atLeast(styles.input.minHeight, 'the Field');
 atLeast(styles.chip.minHeight, 'a day or time chip');
 atLeast(motion.choice.minHeight, 'a choice');
 atLeast(partStyles.stop.minHeight, 'a route stop');
-const schedule = between(book, '<ListRow icon="calendar-outline" label={c[service]}', 'footer={<View style={styles.bookingFooter}>');
+const schedule = between(book, '<ListRow icon="calendar-outline" label={c.whenTitle}', 'footer={<View style={styles.bookingFooter}>');
 assert.match(schedule, /onPress=\{\(\) => .*reveal\('schedule'\)/, 'the schedule row opens the schedule section');
+assert.match(book, /<SceneMap fill shared inert=\{step === 'search'\} tilt=\{step === 'trip' && !sheetOpen\}/,
+  'the map 3D/2D control hides behind the expanded booking review sheet');
 assert.deepEqual([
   ['the Booking schedule row', styles.listRow.minHeight],
   ['a promo, credit or saved-place row', bookStyles.textAction.minHeight],

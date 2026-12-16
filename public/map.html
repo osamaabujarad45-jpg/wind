@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/Ss5d601dt44HDi9lLoshObfvqmvcLmAA+f5qHWg14w='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-DtQr1qMDh4/PyjBmgsvW5SxkCXg5gqBtbXgjLA4+YYc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -172,7 +172,7 @@ function routeFramePoints({ pickup, dropoff, driver, focus, road, approach }) {
 const localName = ['let', 'n', ['to-string', ['get', 'name']],
   ['case', ['any', ...[...'אבהוילמרתנשק'].map(letter => ['>=', ['index-of', letter, ['var', 'n']], 0])], '', ['var', 'n']]];
 const labelField = language => language === 'ar'
-  ? ['coalesce', ['get', 'name:ar'], ['get', 'name:en'], ['get', 'name:latin'], localName]
+  ? ['coalesce', ['get', 'name:ar'], '']
   : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
 function onRoad(p, line, metres = 40) {
   if (!line?.length) return { latitude: p.latitude, longitude: p.longitude };
@@ -250,6 +250,13 @@ const map = new ml.Map({
   dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 45, maxZoom: 18, minZoom: minZoom(), renderWorldCopies: false,
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // a 2.8× phone draws twice the pixels for no visible gain on a map
   fadeDuration: 150,
+});
+// Some regional styles reference optional POI icons that are absent from the
+// sprite. A transparent fallback keeps MapLibre's console clean and leaves
+// the corresponding label visible.
+map.on('styleimagemissing', event => {
+  if (map.hasImage(event.id)) return;
+  map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
 });
 map.touchZoomRotate.disableRotation();
 const canvasLabel = () => map.getCanvas().setAttribute('aria-label', !pinning() ? (config.language === 'ar' ? 'الخريطة' : 'Map')
@@ -435,8 +442,7 @@ function restyle() {
     const { id, type } = layer;
     if (OWN_LAYERS.has(id)) continue; // ours take their theme colours in setTheme, never the basemap's
     if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
-      map.setLayoutProperty(id, 'text-field', config.language === 'ar' && layer['source-layer'] === 'transportation_name'
-        ? ['coalesce', ['get', 'name:ar'], ''] : labelField(config.language));
+      map.setLayoutProperty(id, 'text-field', labelField(config.language));
     if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id); // shown only by the 3D control (applyThreeD)
     if (type === 'fill-extrusion' || id.includes('shield')) { map.setLayoutProperty(id, 'visibility', 'none'); continue; }
     if (type === 'background') paint(id, 'background-color', M.land);

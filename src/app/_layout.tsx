@@ -167,6 +167,11 @@ function Routes() {
 // the library's light grey behind it.
 function NavigationThemed({ children }: { children: React.ReactNode }) {
   const { name, palette } = useTheme();
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    document.documentElement.style.backgroundColor = palette.paper;
+    document.body.style.backgroundColor = palette.paper;
+  }, [palette.paper]);
   // Day keeps the library theme as it was; Night takes the Night palette.
   const value = useMemo(() => name === 'night' ? { ...DarkTheme, dark: true, colors: { ...DarkTheme.colors, primary: palette.forest,
     background: palette.paper, card: palette.card, text: palette.ink, border: palette.hair, notification: palette.warn } } : DefaultTheme, [name, palette]);

@@ -59,7 +59,7 @@ export function MapProviderBoundary({ platform, route, pin, google: Google, base
   const props = route ?? pin;
   const column = !!route && !!route.fill; // the full-screen route fallback carries Retry in its own column
   return <View style={[props?.fill ? StyleSheet.absoluteFill : { height: props?.height ?? 220, width: '100%' }, { backgroundColor: palette.mapWash }]}>
-    {route && <RoutePreview {...route} onRetry={column ? () => retryMapProviders(choice.key) : undefined} />}
+    {route && <RoutePreview {...route} insets={route.fallbackInsets ?? route.insets} onRetry={column ? () => retryMapProviders(choice.key) : undefined} />}
     {!column && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={c.retry} onPress={() => retryMapProviders(choice.key)}
         style={{ minHeight: 48, minWidth: 48, padding: 12, backgroundColor: palette.card, borderRadius: 12, transform: [

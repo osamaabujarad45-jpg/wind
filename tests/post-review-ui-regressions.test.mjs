@@ -24,6 +24,7 @@ const auth = read('../src/app/auth.tsx');
 const profile = read('../src/app/profile.tsx');
 const help = read('../src/app/help.tsx');
 const ui = read('../src/ui.tsx');
+const notFound = read('../src/app/+not-found.tsx');
 const arabic = /[؀-ۿ]/;
 const between = (source, from, to) => {
   const start = source.indexOf(from);
@@ -181,6 +182,7 @@ assert.match(help, /linkFailed \? c\.err_link_open_failed/);
 
 // 14. A disabled Button's reason is also its accessibility hint; a spoken-only hint covers a reason shown elsewhere.
 assert.match(ui, /accessibilityHint=\{off \? reason \|\| hint : undefined\}/);
+assert.match(notFound, /<Empty icon="map-outline" title=\{c\.notFoundTitle\}/, 'unknown routes use the design-system map empty-state icon');
 
 assert.ok(order.includes("{isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')) && <Card>"), 'the owner can reset a locked ride or parcel code from the order the Dashboard links to');
 assert.ok(scene.includes("...(night && { theme: 'night' as const })"), 'scene maps keep the Night theme');

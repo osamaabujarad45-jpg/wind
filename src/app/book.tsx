@@ -421,6 +421,18 @@ function BookForm() {
     if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
+    if (!place.point && !place.note.trim()) {
+      // A city result is already a valid route stop. Keep the city-level booking flow used by
+      // the offline list. Saved landmarks and smaller localities carry a note and still need a pin.
+      if (which === 'pickup') {
+        setPickupCity(place.city); setPickupPoint(null); setPickupChosen(true); setPickupNote(city(place.city)[language]);
+        if (dropoffChosen) setStep('trip'); else { setField('dropoff'); setStep('search'); }
+      } else {
+        setDropoffCity(place.city); setDropoffPoint(null); setDropoffChosen(true); setDropoffNote(city(place.city)[language]);
+        if (pickupChosen) setStep('trip'); else { setField('pickup'); setStep('search'); }
+      }
+      return;
+    }
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
       setLocalityPreview(false); setPinMoved(false);
       setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
@@ -1033,7 +1045,7 @@ function BookForm() {
   </Screen></View>;
   return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
-      <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip'} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
+      <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip' && !sheetOpen} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
         pickup={routeChosen && !localityPin ? previewFrom : null} dropoff={routeChosen && !localityPin ? previewTo : null} road={localityPin ? undefined : preview?.line} closed={localityPin ? undefined : preview?.closed} user={here}
         insets={step === 'pin'
           ? { top: pinTopHeight, bottom: pinFloat }
@@ -1164,7 +1176,7 @@ function BookForm() {
         {!ready && error && <Button title={c.help} variant="ghost" onPress={() => router.push('/help')} />}
         {copiedFrom !== null && !pending && <Txt variant="caption" style={{ marginBottom: 4 }}>{fill(sameFrom ? c.sendAnotherFrom : c.orderAgainFrom, { code: orderCode(copiedFrom) })}</Txt>}
 
-        {!pending && <ListRow icon="calendar-outline" label={c[service]}
+        {!pending && <ListRow icon="calendar-outline" label={c.whenTitle}
           value={scheduledFor !== null ? time(scheduledFor) : c.now} expanded={sheetOpen && scheduleOpen}
           onPress={() => { if (sheetOpen && scheduleOpen) setScheduleOpen(false); else reveal('schedule'); }} />}
       </View>}

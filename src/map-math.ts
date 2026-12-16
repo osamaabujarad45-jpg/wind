@@ -122,14 +122,13 @@ export function routeFramePoints({ pickup, dropoff, driver, focus, road, approac
 }
 
 /** Map label expression for the app language (OpenMapTiles name fields). */
-// Arabic falls back to the Latin name before the local one, so places without an Arabic name are still readable.
-// The local name is the last resort, and is dropped when it is Hebrew script: neither the Arabic nor the English
-// app reader can use it (street names at driver zoom). Places stay labelled through name:ar / name:en / name:latin.
+// Arabic labels stay Arabic-first. A Latin fallback made regional villages appear in English beside Arabic labels.
+// Features without an Arabic name stay unlabeled until the source supplies one. English keeps the local fallback.
 // ponytail: letter probe, not a script test; a Hebrew name with none of these twelve letters would still show.
 const localName = ['let', 'n', ['to-string', ['get', 'name']],
   ['case', ['any', ...[...'אבהוילמרתנשק'].map(letter => ['>=', ['index-of', letter, ['var', 'n']], 0])], '', ['var', 'n']]];
 export const labelField = (language: 'ar' | 'en') => language === 'ar'
-  ? ['coalesce', ['get', 'name:ar'], ['get', 'name:en'], ['get', 'name:latin'], localName]
+  ? ['coalesce', ['get', 'name:ar'], '']
   : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
 
 /** "Less than N minutes" wording for a short estimate: N from the upper bound (3, 5 or 10), else null. Missing, negative or non-finite input gets no bucket. */

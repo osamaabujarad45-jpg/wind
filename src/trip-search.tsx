@@ -5,7 +5,7 @@ import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, errorCode } from './api';
-import { city, crowKm, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
+import { city, crowKm, foldPlace, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
 import { ServiceIcon } from './parts';
 import { searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
@@ -151,7 +151,12 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     if (hit.kind === 'town' || hit.kind === 'area') {
       // The index point represents a locality, not a selected pickup or delivery spot.
       suggestSeq.current++; setAnswer(null); setWider(null); Keyboard.dismiss(); haptic.tap();
-      onMap(field, point, hit);
+      // A service-city result is the route's city stop, so keep the city-level flow used by
+      // the offline city list. Smaller localities still need the pin confirmation.
+      const serviceCity = serviceCities.find(item => item.id === near_
+        && (foldPlace(item.en) === foldPlace(hit.name) || foldPlace(item.ar) === foldPlace(hit.name)));
+      if (serviceCity) pick({ city: serviceCity.id, point: null, note: '' });
+      else onMap(field, point, hit);
     } else pick({ city: near_, point, note: hit.name });
   };
   const wideKey = shown?.seq;
