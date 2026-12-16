@@ -93,6 +93,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const sideScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
   const sideMax = flatten(sideScroll.props.style).maxHeight;
   assert.ok(sideMax >= 120, `landscape side-sheet headerLimit (${sideMax}) must stay readable for errors and recovery cards`);
+  assert.equal(flatten(find(tree, n => n.type === 'Animated.View').props.style).right, 0, 'landscape LTR side-sheet stays pinned to right:0');
   dims.width = 390; dims.height = 844;
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
   headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
@@ -154,7 +155,17 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   peekTree = render(peekOnlyProps);
   assert.equal(flatten(find(peekTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, 0, 'expandable=false header+footer shrink keeps y === 0 after re-render');
 
-  console.log('PASS MapSheet PEEK_MAX (45%), landscape side-sheet header floor, Math.min headerLimit, topClearance cap, and footer-only/async-header/peek-only snap');
+  // 1g. Portrait tablet (>640dp) centers MapSheet & footer (no left:0/right:0 overriding alignSelf:'center'); landscape side-sheet stays edge-pinned
+  const portraitRoomStyle = flatten(find(tree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end').props.style);
+  const portraitSheetStyle = flatten(find(tree, n => n.type === 'Animated.View').props.style);
+  const portraitFooterStyle = flatten(childrenOf(find(tree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end'))[1].props.style);
+  assert.equal(portraitRoomStyle.alignItems, 'center', 'MapSheet portrait container centers sheets narrower than wide tablets');
+  assert.equal(portraitSheetStyle.left, undefined, 'Portrait MapSheet omits left:0 so maxWidth centers instead of pinning left');
+  assert.equal(portraitSheetStyle.right, undefined, 'Portrait MapSheet omits right:0 so maxWidth centers instead of pinning left');
+  assert.equal(portraitFooterStyle.left, undefined, 'Portrait MapSheet footer omits left:0 so maxWidth centers instead of pinning left');
+  assert.equal(portraitFooterStyle.right, undefined, 'Portrait MapSheet footer omits right:0 so maxWidth centers instead of pinning left');
+
+  console.log('PASS MapSheet PEEK_MAX (45%), landscape side-sheet header floor, Math.min headerLimit, topClearance cap, portrait tablet centering, and footer-only/async-header/peek-only snap');
 }
 
 // 2. Order cancel / problem / safety focused panel mode + CancelOrderCard spinner
@@ -203,6 +214,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.match(supportSrc, /BackHandler/, 'Admin support intercepts hardware Back on phone');
   const welcomeSrc = read('src/app/welcome.tsx');
   assert.match(welcomeSrc, /0\.52/, 'Welcome hero caps height by viewport on landscape/short screens');
+  assert.match(welcomeSrc, /<StatusBar\s+style="light"\s*\/>/, 'Welcome dusk hero keeps light status bar icons in Day theme');
   const roadsSrc = read('src/app/roads.tsx');
   assert.match(roadsSrc, /road_need_cities/, 'Roads admin Add button distinguishes missing cities from missing name');
   assert.match(roadsSrc, /disabled=\{!!busy \|\| \(!on && draft\.cities\.length >= 3\)\}/, 'Roads city chips lock while Add is in flight');

@@ -166,7 +166,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
       importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden
       style={[StyleSheet.absoluteFill, !animateDim && styles.dim, { zIndex: layers.mapOverlay }]} />}
     <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior="padding">
-    <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end' }} onLayout={e => { const h = Math.floor(e.nativeEvent.layout.height); latest.current.room = h; snapClosedFromLayout(); setRoom(h); }}>
+    <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }} onLayout={e => { const h = Math.floor(e.nativeEvent.layout.height); latest.current.room = h; snapClosedFromLayout(); setRoom(h); }}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
         <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea]}>
           {expandable ? <View {...(scrollHeader && pan.panHandlers)} style={styles.grab}>
@@ -196,7 +196,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
 
 const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.create({
   // The rim: a 1 px highlight on the top edge lifts the sheet off the map by day; at night it is the line colour.
-  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: sheet.radius, borderTopRightRadius: sheet.radius,
+  // Omit left/right in portrait so alignItems:'center' + maxWidth centers the sheet on wide tablets (>640dp); side/sideLeft pin to an edge in landscape.
+  sheet: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: sheet.radius, borderTopRightRadius: sheet.radius,
     borderTopWidth: 1, borderTopColor: sheetDepth.rim[name], ...sheetShadow },
   dim: { backgroundColor: sheetDepth.dim },
   side: { left: 'auto', right: 0, width: SIDE_SHEET, alignSelf: 'auto' },
@@ -207,6 +208,6 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: GRIP, alignItems: 'center', justifyContent: 'center' },
   grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 2, backgroundColor: palette.field },
-  footer: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], paddingTop: space[3], backgroundColor: palette.paper,
+  footer: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], paddingTop: space[3], backgroundColor: palette.paper,
     borderTopWidth: 1, borderTopColor: palette.hair },
 }));

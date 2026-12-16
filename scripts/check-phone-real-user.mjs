@@ -315,7 +315,21 @@ try {
   assert.ok(ready, 'Android Chrome CDP endpoint did not become ready on Galaxy A53');
 
   browser = await chromium.connectOverCDP(cdp, { timeout: 30_000 });
-  page = await browser.contexts()[0].newPage();
+  const ctx = browser.contexts()[0];
+  try {
+    page = await ctx.newPage();
+  } catch {
+    // Older Android Chrome (e.g. Chrome 101 on Android 9 Tab S4) rejects Playwright's Target.createTarget;
+    // reuse an isolated about:blank tab or open one via CDP /json/new without touching user tabs.
+    page = ctx.pages().find(p => p.url() === 'about:blank');
+    if (!page) {
+      await fetch(`${cdp}/json/new?about:blank`, { method: 'PUT' }).catch(() => fetch(`${cdp}/json/new?about:blank`));
+      await browser.close();
+      browser = await chromium.connectOverCDP(cdp, { timeout: 30_000 });
+      page = browser.contexts()[0].pages().find(p => p.url() === 'about:blank');
+    }
+    assert.ok(page, 'Could not open or attach to an isolated about:blank tab in Android Chrome');
+  }
   await page.goto(base + '/auth', { waitUntil: 'domcontentloaded' });
   page.setDefaultTimeout(20_000);
   await page.bringToFront();

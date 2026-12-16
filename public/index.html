@@ -23,8 +23,6 @@
       }
       html, body {
         height: 100%;
-        min-height: 100vh;
-        min-height: 100dvh;
         overscroll-behavior-y: none;
         -webkit-tap-highlight-color: transparent;
       }
@@ -32,9 +30,11 @@
       #root {
         display: flex;
         height: 100%;
-        min-height: 100vh;
-        min-height: 100dvh;
         flex: 1;
+      }
+      /* Keep 100% height as the fallback so pre-108 Android Chrome does not overflow past the URL bar and clip footers. */
+      @supports (height: 100dvh) {
+        html, body, #root { min-height: 100dvh; }
       }
     </style>
   </head>
