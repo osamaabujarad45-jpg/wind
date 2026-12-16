@@ -72,6 +72,8 @@ Done when you can name the reason for every sentence left on screen, in Arabic a
 - **Icons stand alone.** A tinted tile behind an icon marks a service line (Ride, Send, Shop) and nothing else.
 - **Colour is information.** Service hues only on service glyphs; clay only on the logo pin and destination; amber waits on a person; solid red is a real problem.
 - **Spacing does the grouping** on the 4px scale: 8 within a group, 16 to 24 between groups. Touch targets are 44px with 8px between them.
+- **A row names its field.** A settings or booking row's label is the thing it controls ("Pickup time"); its value slot holds the current choice — never the service or screen name.
+- **No dead ends.** The screen scrolls; the primary button stays reachable with the keyboard up and any sheet open; every empty list says the next step; every error page keeps a labelled way back. A screen with zero controls is a bug.
 - **Motion** explains a change of state; nothing animates on arrival just to be seen. Respect reduced motion.
 
 ## 4. Arabic first
@@ -105,7 +107,7 @@ Done when every line is true, with evidence:
 
 1. `node scripts/design-check.mjs` passes. After cutting text, run it with `--update` to lower the budget. It only ratchets down. Required text (§2 table) that needs more room gets a hand edit of `docs/design/text-budget.json`, with the requirement named in the commit. The script cannot see a hand edit, so any raised number in that file is a review item.
 2. `npx tsc --noEmit`, `npx expo lint` and the affected tests pass, and `npm run screens` passes in the Docker sandbox. You **opened** the new Arabic and English captures and read the Arabic, looking for lost dots and cut letters.
-3. Checked at 390 and 320 wide, at 200% text, and Night where the screen has it. New controls have accessibility names and states.
+3. Checked at 390 and 320 wide, at 200% text, and Night where the screen has it. A screen with map chrome, a sheet or a side-by-side layout is also checked at 711 dp wide (Tab S4) — controls never overlap text or map labels. A web frame change is verified on the installed Home-Screen web app (`navigator.standalone === true`, non-zero insets), not only in a browser tab. New controls have accessibility names and states.
 4. Your inventory from step 1 is walked again against the result.
 5. Edited `public/map.html`? Its CSP `sha256` matches the inline script (`tests/booking-map-feedback.test.mjs`). A stale hash blanks every map.
 6. The independent reviewer's brief includes this file and your inventory, and asks them to check: every applicable row of the §2 "never cut" table, any raised number in `text-budget.json`, and text built from computed keys.
@@ -114,5 +116,5 @@ Done when every line is true, with evidence:
 
 - **A new or changed string only** (no layout change): §2, §4, §7.1 and the Arabic read.
 - **Notification text** (`server/push.ts`, `public/sw.js`): one short line, no names, places or message text, and the next action. §2 and §4 apply; the checker counts `server/push.ts`.
-- **Map overlay** (`public/map.html`): the maps section of the design system, §4, and §7.5.
+- **Map overlay** (`public/map.html`): the maps section of the design system, §4, and §7 item 5 (of this skill's Verify list).
 - **Review of someone's UI change:** walk §1's inventory against the diff, then §2, §3, §6 and §7.

@@ -56,7 +56,20 @@ Primitives live in `src/ui.tsx`: `Screen, Header, Row, Section, Card, ListGroup,
 
 ## 7. The map contract
 
-Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; nothing moves under a finger; the pin panel has one height; the camera has one owner. Edits to `public/map.html` need a new CSP `sha256` for the inline script (`tests/booking-map-feedback.test.mjs`), or every map goes blank.
+Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; nothing moves under a finger; the pin panel has one height; the camera has one owner. Edits to `public/map.html` need a new CSP `sha256` for the inline script (`tests/booking-map-feedback.test.mjs`), or every map goes blank. Two more rules from device QA (16 December): **map labels speak the UI language at every zoom** (Arabic first; a style fallback to Latin names is a bug), and **every icon the style references loads** — a sprite that logs missing images (`addImage` failures) ships broken.
+
+## 7.5 Screen frame: scroll, footers, dead ends (16 December 2026)
+
+Device QA on iPhone Safari and the Tab S4 found whole classes of failure the older sections did not name. These rules are part of the system from today; gaps are tracked as V1–V8 in [`AUDIT-2026-12-06.md`](AUDIT-2026-12-06.md).
+
+- **A screen scrolls.** A scroll container never sets `overflow: 'hidden'`; content taller than the viewport scrolls under the user's finger on web and natively on Android. A container may clip its *painted* edges, never its scrolling.
+- **The primary action survives the keyboard and the sheet.** The pinned footer button is visible with the details sheet open or collapsed, and while a field is focused. If the keyboard covers it, the focused field scrolls into view and the button returns when the keyboard closes. A flow where the submit button is unreachable is a bug, not a state.
+- **Reachability without anchors.** Free scrolling is the primary way to reach content. Anchor CTAs (a footer button that scrolls to the next required field) may *add* a path, never replace scrolling: if any field below the fold is reachable only through an anchor chain, the screen is broken.
+- **A row names its field.** A `ListRow` (or any settings/booking row) label names the thing it controls ("Pickup time" / موعد الاستلام); the value slot holds its current choice. The service or screen name is not a row label.
+- **No dead ends.** Every list page has an empty state (`Empty`) that names the next step; every error page (order not found, expired track link, deleted account) keeps the tab bar or a labelled way back; a screen with zero controls is a bug. Unknown routes render the Wind not-found screen (Arabic first, kit styled) — never the framework's development 404.
+- **The frame takes the theme.** The web page background (html/body, including the overscroll rubber-band area) is `ground` in both themes; a browser-default colour may never show.
+- **Tablet and wide viewports.** Controls floating over the map or a sheet never overlap text, captions or map labels at any width — check 390, 320 and 711 dp wide. Side-sheet and centred-sheet layouts keep the same rule.
+- **The installed web app is a real app frame.** On the installed Home-Screen web app `navigator.standalone` is true and `env(safe-area-inset-*)` are honoured (top chrome clears the status bar, bottom clears the home indicator). Verifying a phone build without standalone true and non-zero insets does not verify the frame.
 
 ## 8. Accessibility contract
 
@@ -75,10 +88,11 @@ Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; not
 
 1. `node scripts/design-check.mjs` (text budget only ratchets down), `node tests/design-tokens.test.mjs`, `tests/design-theme.test.mjs`, `tests/type-face.test.mjs`.
 2. `npx tsc --noEmit`, `npx expo lint`, affected tests — run in the Docker cloud sandbox (`AGENTS.md`), one job at a time.
-3. `npm run screens` in the sandbox; open the Arabic and English PNGs and read the Arabic for lost dots; check 390 and 320 wide, 200% text, Night.
-4. Galaxy A53 (physical, never an emulator): the affected flow at 200% text with TalkBack.
-5. Walk the screen's inventory again; every "never cut" row that applies is still visible.
-6. Independent review with the SKILL and the inventory in the brief.
+3. `npm run screens` in the sandbox; open the Arabic and English PNGs and read the Arabic for lost dots; check 390 and 320 wide, 200% text, Night. A screen with map chrome, a sheet or a side-by-side layout is also checked at 711 dp wide (Tab S4) for control-over-text overlap.
+4. A web frame change is verified on the installed Home-Screen web app (`navigator.standalone === true`, non-zero safe-area insets), not only in a browser tab.
+5. Galaxy A53 (physical, never an emulator): the affected flow at 200% text with TalkBack.
+6. Walk the screen's inventory again; every "never cut" row that applies is still visible.
+7. Independent review with the SKILL and the inventory in the brief.
 
 ## 11. Decision log
 
@@ -88,7 +102,10 @@ Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; not
 | 2026-12-03 | Design system 3: map contract, kit, SCREENS for every mode (`system-2026-12/`). |
 | 2026-12-06 | Canonical entry + `design/tokens.json` + cross-agent entry files. Day olive darkened; sheet grip uses `field`. Every screen is in scope; one PR per slice. |
 | 2026-12-07 | Owner approved adopting **Wind 4** brand (`brand-4/`): limestone `#F5EFE5`, warm ink `#1A1612`, clay `#E05A2B`, night ember `#FF9466`, Safety Sky `#2A5FBF`, clay-ring waw mark, and one-screen Dusk Welcome, keeping post-Dec-3 focus rings, map ground parity, and safety contracts intact. |
+| 2026-12-16 | §7.5 screen-frame contracts (scroll, footer CTA, no dead ends, row naming, themed frame, tablet widths, installed-web-app frame) and two map rules (label language, sprite completeness), from iPhone + Tab S4 device QA. Gaps V1–V8 in the audit file; fixes are implementation slices that keep doc, kit and screens together. |
 
 ## 12. Known gaps (tracked in [`AUDIT-2026-12-06.md`](AUDIT-2026-12-06.md))
+
+**From device QA, 16 December (§7, §7.5):** V1 scroll containers clip scrolling (`src/ui.tsx:193-194` `overflow:'hidden'` — touch scroll dead on web, all Screens); V2 parcel submit CTA below the fold while a field is focused; V3 the Book schedule row is labelled with the service name, not "Pickup time"; V4 dead ends — `/places` (empty state repeats the title with no next step and no add affordance), `/track` expired-link (zero controls), unknown routes (English framework 404); V5 web frame background not themed (browser-default overscroll strip); V6 map labels fall back to Latin at regional zooms + missing style icons (`office`, `sports_centre`, `gate`); V7 tablet overlaps — driver-jobs caption behind "شغّل الموقع", map stop-label under the sheet header (Tab S4, 711 dp); V8 installed-web-app frame unverified (app runs as a Safari tab; standalone + insets unchecked). Fix slices: doc, kit and screens together, one PR per slice.
 
 Scales exist (`space`, `radius`, `sizes`, `motion`, `layers`) and `wind-kit.tsx`, `map-sheet.tsx`, `support.tsx`, `admin/support.tsx`, `admin-layout.tsx`, `admin/settings.tsx`, `(customer)/orders.tsx`, `shop/index.tsx`, `(customer)/index.tsx`, `driver/index.tsx` and `order/[id].tsx` (top chrome) adopt them, while older screens still carry literal spacing/radii (A18, A19, S4, S5); kit adoption on remaining screens (remaining `PersonRow`, `Banner`, `Note` captions, `Countdown`, `Skeleton` loads) continues slice by slice. Closed since 6 Dec: map colours (`mapColors` + `tests/map-ground-parity.test.mjs`), RTL/reduced-motion/spoken-marks guards (`tests/design-rtl-motion.test.mjs`), web keyboard focus rings (`A16`), full-screen pin (`#188`), `Button` `secondary`/`lg` (`COMPONENTS.md §3`), canonical `MapSheet` tokens (`0.92 / 24 / 36` + `Skeleton` shimmer in R2.1), R2.2 kit adoption (`Skeleton`/`SkeletonList`/`SkeletonCard` on Home/Orders/Shop/Earnings/Order Live, `JourneyRail` + `Note` on Order Live, and `Choices tabs="underline"` on Shop), R2.3 (`PersonRow` with Safety Sky verification on Order Live, `MapChip` + `Banner` + `SkeletonList` on Captain Jobs, and token cleanup on `driver/index.tsx` & `order/[id].tsx`), R2.4c (`Banner` alert + `SkeletonList` on Captain Earnings cash settlement, `Countdown` on the server clock + `Note` + `SkeletonList` on the office hold, kit `Skeleton` on the Book pin step, and token cleanup on `driver/earnings.tsx`, `office-ui.tsx` & `book.tsx`), and W1-T4 (all building extrusion layers with Wind 4 Day/Night directional light, neutral viewport light in 2D, and a hidden no-op-free tilt control with `aria-pressed` in `public/map.html`; Send size `OptionRow` rows and presence command-error `Banner` / background-location `Note` adoption with token spacing). The office hold `Countdown` shows minutes, then hours, rather than mm:ss, because holds run for 1–7 days.
