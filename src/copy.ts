@@ -2247,6 +2247,7 @@ const ar = {
   err_ride_already_active: 'لديك رحلة مفتوحة. أكملها أو ألغِها قبل طلب رحلة أخرى.',
   err_rider_ride_active: 'لدى هذا الراكب رحلة أخرى جارية.',
   err_too_many_searching: 'لديك طلبات كثيرة قيد البحث عن سائق. أكملها أو ألغِ واحداً قبل إرسال طلب جديد.',
+  notFoundTitle: 'الصفحة غير موجودة',
   err_not_found: 'غير موجود أو لم يعد متاحاً.',
   // Every refusal the API can return gets its own words: a generic message hides what actually changed.
   err_cannot_advance: 'هذه الخطوة لم تعد متاحة. حدّث الصفحة.',
@@ -4566,6 +4567,7 @@ const en: Copy = {
   err_ride_already_active: 'You already have an open ride. Complete or cancel it before requesting another.',
   err_rider_ride_active: 'This rider already has another active ride.',
   err_too_many_searching: 'You have several orders still searching for a driver. Complete or cancel one before sending a new request.',
+  notFoundTitle: 'Page not found',
   err_not_found: 'Not found or no longer available.',
   // Every refusal the API can return gets its own words: a generic message hides what actually changed.
   err_cannot_advance: 'This step is not available any more. Refresh the screen.',

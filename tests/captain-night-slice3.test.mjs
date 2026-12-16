@@ -240,6 +240,8 @@ test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in J
     'Offer your price button respects offline and cash-ceiling guards');
   assert.doesNotMatch(jobs.split('header={<View style={styles.summary}>')[1].split('</View>}>')[0], /c\.noChangeDriver/,
     'c.noChangeDriver moved out of sticky sheet header into decision card');
+  assert.match(jobs, /offlineNotice: \{ marginBottom: space\[6\] \}/,
+    'offline reason keeps a measured gap above the docked availability action');
   assert.match(earnings, /hero: \{ backgroundColor: palette\.card, borderRadius: radius\.lg, borderWidth: 1, borderColor: palette\.line, padding: space\[4\]/,
     'Earnings hero uses elevated Night/Day card surface');
   assert.match(earnings, /flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start'/,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, BackHandler, View } from 'react-native';
-import { Redirect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { api, useApi } from '../api';
 import { city, isolate, isServiceStop, withinCityRange, type Places, type Point, type SavedPlace, aloud } from '../model';
 import PinSheet from '../pin-sheet';
@@ -122,7 +122,8 @@ export default function SavedPlaces() {
       {data.saved.map(place => <ListRow key={place.id} icon={placeIcon(place.label)}
         label={place.label === 'other' ? isolate(place.note) : c[`place_${place.label}`]}
         value={isolate(detailFor(place))} below multiline onPress={() => open(place)} />)}
-    </ListGroup> : <Empty icon="bookmark-outline" title={c.savedPlaces} />}
+    </ListGroup> : <Empty icon="bookmark-outline" title={c.savedPlaces} body={c.savePlace}
+      action={<Button title={c.home} onPress={() => router.replace('/')} />} />}
     {pinFor && editing && <PinSheet title={c.setOnMap} start={pinFor.start} onClose={() => setPinFor(null)}
       pointIssue={point => withinCityRange(editing.city, point) ? undefined : fill(c.savedPlacePinInsideCity, { city: city(editing.city)[language] })}
       onConfirm={point => { setPinFor(null); setDraft(current => current && { ...current, point }); setPointChanged(true); }} />}

@@ -190,8 +190,8 @@ export function Screen({ children, onRefresh, footer, scrollRef }: {
   // Android is edge-to-edge, so the keyboard no longer resizes the window: pad by the overlap instead. The ScrollView then
   // shrinks and Android scrolls the focused field into view, and the footer rides on the keyboard. iOS screens wrap their own.
   return <SafeAreaView edges={inTabs ? ['top'] : ['top', 'bottom']} style={[styles.safe, wide && styles.safeWide]}>
-    <KeyboardAvoidingView style={{ flex: 1, overflow: 'hidden' }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
-      <ScrollView ref={scrollRef} style={{ flex: 1, overflow: 'hidden' }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+    <KeyboardAvoidingView style={{ flex: 1, overflow: Platform.OS === 'web' ? 'visible' : 'hidden' }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+      <ScrollView ref={scrollRef} style={{ flex: 1, overflow: Platform.OS === 'web' ? 'scroll' : 'hidden' }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}>
         {children}
       </ScrollView>
@@ -275,10 +275,36 @@ type TextVariant = 'display' | 'h1' | 'h2' | 'title' | 'body' | 'label' | 'capti
 export { maxScale };
 export function useLines(n?: number) { return linesFor(n, useWindowDimensions().fontScale); }
 
+/** Use the visible browser viewport for web sheets and footers. */
+export function useViewportHeight() {
+  const { height: windowHeight } = useWindowDimensions();
+  const [height, setHeight] = useState(windowHeight);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const read = () => {
+      const layoutHeight = typeof document !== 'undefined' ? document.documentElement.clientHeight : 0;
+      const visualHeight = window.visualViewport?.height ?? 0;
+      const candidates = [windowHeight, layoutHeight, visualHeight].filter(value => Number.isFinite(value) && value > 0);
+      const next = candidates.length ? Math.round(Math.min(...candidates)) : windowHeight;
+      setHeight(previous => previous === next ? previous : next);
+    };
+    read();
+    window.addEventListener('resize', read);
+    window.visualViewport?.addEventListener('resize', read);
+    window.visualViewport?.addEventListener('scroll', read);
+    return () => {
+      window.removeEventListener('resize', read);
+      window.visualViewport?.removeEventListener('resize', read);
+      window.visualViewport?.removeEventListener('scroll', read);
+    };
+  }, [windowHeight]);
+  return Platform.OS === 'web' ? height : windowHeight;
+}
+
 // Sheet footer (MapSheet renders it outside the scroll body). Capped at 45% of the window and scrollable past that, so at 200%
 // text the advance button is reached by scrolling the footer instead of being cut off.
 export function BoundedFooter({ children, share = 0.45 }: { children: React.ReactNode; share?: number }) {
-  const { height } = useWindowDimensions();
+  const height = useViewportHeight();
   return <ScrollView style={{ maxHeight: height * share, flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 

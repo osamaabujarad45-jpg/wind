@@ -254,7 +254,7 @@ export default function Home() {
     </View>}
     {place ? <PlaceSheet place={place} here={here} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
       onClose={() => setPlace(null)} onPeek={setPeek} />
-    : <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} topClearance={topBar} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
+    : <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
       header={<View style={{ paddingBottom: 4 }}>
         {strips.length > 0 && <View style={styles.strips}>{strips.map(order => <LiveOrderStrip key={order.id} order={order} />)}</View>}

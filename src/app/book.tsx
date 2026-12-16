@@ -421,6 +421,18 @@ function BookForm() {
     if (!isServiceStop(place.city, place.point)) { setError(c.placeUnavailable); return; }
     locationRequest.current?.abort(); setLocating(false);
     if (which === 'pickup') { pickupTouched.current = true; describeSeq.current++; }
+    if (!place.point && !place.note.trim()) {
+      // A city result is already a valid route stop. Keep the city-level booking flow used by
+      // the offline list. Saved landmarks and smaller localities carry a note and still need a pin.
+      if (which === 'pickup') {
+        setPickupCity(place.city); setPickupPoint(null); setPickupChosen(true); setPickupNote(city(place.city)[language]);
+        if (dropoffChosen) setStep('trip'); else { setField('dropoff'); setStep('search'); }
+      } else {
+        setDropoffCity(place.city); setDropoffPoint(null); setDropoffChosen(true); setDropoffNote(city(place.city)[language]);
+        if (pickupChosen) setStep('trip'); else { setField('pickup'); setStep('search'); }
+      }
+      return;
+    }
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
       setLocalityPreview(false); setPinMoved(false);
       setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
@@ -1164,7 +1176,7 @@ function BookForm() {
         {!ready && error && <Button title={c.help} variant="ghost" onPress={() => router.push('/help')} />}
         {copiedFrom !== null && !pending && <Txt variant="caption" style={{ marginBottom: 4 }}>{fill(sameFrom ? c.sendAnotherFrom : c.orderAgainFrom, { code: orderCode(copiedFrom) })}</Txt>}
 
-        {!pending && <ListRow icon="calendar-outline" label={c[service]}
+        {!pending && <ListRow icon="calendar-outline" label={c.whenTitle}
           value={scheduledFor !== null ? time(scheduledFor) : c.now} expanded={sheetOpen && scheduleOpen}
           onPress={() => { if (sheetOpen && scheduleOpen) setScheduleOpen(false); else reveal('schedule'); }} />}
       </View>}

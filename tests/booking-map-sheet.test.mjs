@@ -56,7 +56,7 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }, options
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     './motion': { useReducedMotion: () => true },
     ...themeModules('./'),
-    './ui': { useCopy: () => ({ c: copy, rtl: state.rtl, language: state.language }) },
+    './ui': { useCopy: () => ({ c: copy, rtl: state.rtl, language: state.language }), useViewportHeight: () => dims.height },
     './map-page': { MAP_GROUND: 'ground', MapPage: 'MapPage' },
     './map-host-state': { currentMapHost: () => null }, // no persistent host: the screen boots its own page
     'expo-router': { useIsFocused: () => state.focused },

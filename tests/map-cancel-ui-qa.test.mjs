@@ -40,7 +40,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
     'expo-router': { useIsFocused: () => true },
     './motion': { useReducedMotion: () => true },
     ...themeModules('./'),
-    './ui': { useCopy: () => ({ c: copy, rtl: false, language: 'en' }) },
+    './ui': { useCopy: () => ({ c: copy, rtl: false, language: 'en' }), useViewportHeight: () => dims.height },
     './model': { aloud },
   };
   const compiled = ts.transpileModule(read('src/map-sheet.tsx'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
@@ -103,6 +103,14 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   tree = render({ ...props, open: true });
   const expandedHeight = flatten(find(tree, n => n.type === 'Animated.View').props.style).height;
   assert.equal(expandedHeight, 844 - 76, 'expanded MapSheet stops cleanly below topClearance');
+
+  // A tab navigator leaves a shorter content root below its tab bar. The expanded sheet must use that
+  // root height, otherwise its viewport-sized sheet rises over the floating top controls.
+  room.props.onLayout({ nativeEvent: { layout: { height: 778 } } });
+  tree = render({ ...props, open: true, topClearance: 64 });
+  const tabRootExpandedHeight = flatten(find(tree, n => n.type === 'Animated.View').props.style).height;
+  assert.equal(tabRootExpandedHeight, 778 - 64, 'expanded MapSheet stays below top chrome inside a tab root');
+  room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
 
   // Empty-header sheet with a footer (e.g. Home before/without active orders) must still measure from footerHeight and snap y synchronously when header grows asynchronously.
   hooks.length = 0;
@@ -178,6 +186,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.match(orderSrc, /!focusedPanel && finding && !accept/, 'focused cancel/problem/safety panels suppress competing offers header');
   assert.match(orderSrc, /!focusedPanel && activeStatuses\.includes\(order\.status\)/, 'focused panels suppress competing live summary header');
   assert.match(orderSrc, /topClearance=\{topBar\}/, 'order MapSheet clears top bar');
+  assert.match(orderSrc, /insets=\{\{ top: topBar, bottom: peek \+ space\[6\]/, 'order map reserves one label line above the sheet on tablets');
   assert.match(orderSrc, /params: \{ again: String\(order\.id\), service: order\.service \}/, 'Order again passes order service immediately');
   assert.match(orderSrc, /const handleSheetOpenChange = \(next: boolean\) => \{[\s\S]*setCancelSheet\(\{ id, open: false \}\)/, 'collapsing MapSheet resets cancel/problem/safety panel state');
 
