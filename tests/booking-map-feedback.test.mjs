@@ -103,8 +103,8 @@ assert.match(book, /quoteWindow: \{ minHeight: (?:4[89]|[5-9]\d|sizes\.control)/
 assert.ok(sizes.control >= 48, 'sizes.control (the quote region floor) is still at least 48');
 assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !parcelNeedsPin && !routeClosedNow && !quoting && !quoteFailed && !!smart/, 'a loading, failed, unpinned or closed-route quote cannot supply the fare');
 assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
-assert.match(book, /footer=\{<>[\s\S]*?<BoundedFooter>[\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?title=\{requestTitle\}[\s\S]*?<\/BoundedFooter>/,
-  'the fare, cash terms and route precede Request in the same scroll area');
+assert.match(book, /footer=\{<View style=\{styles\.bookingFooter\}>[\s\S]*?<BoundedFooter>[\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?<\/BoundedFooter>[\s\S]*?<View style=\{styles\.bookingAction\}>[\s\S]*?\{bookingAction\}/,
+  'the fare, cash terms and pending route precede the pinned Request action');
 const ar = copy.slice(copy.indexOf('const ar = {'), copy.indexOf('const en: Copy = {'));
 assert.match(ar, /swapDone: '[^']*[\u0600-\u06ff]/);
 for (const file of ['../src/app/(customer)/index.tsx', '../src/app/order/[id].tsx', '../src/driver-map.tsx']) {

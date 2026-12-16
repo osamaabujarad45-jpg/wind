@@ -190,7 +190,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 {
   const bookSrc = read('src/app/book.tsx');
   assert.match(bookSrc, /topClearance=\{topBar\}/, 'Book MapSheet clears floating top Route card');
-  assert.match(bookSrc, /\{\(sheetOpen \|\| !!pending\) && <>\s*<RouteLine/, 'Book closed peek footer omits duplicate RouteLine already shown in top card');
+  assert.match(bookSrc, /\{!!pending && <>\s*<RouteLine/, 'Book footer keeps RouteLine only for pending recovery context');
   assert.match(bookSrc, /setPriority\(f\.priority === 'same_day' && canSameDay \? 'same_day' : 'standard'\)/, 'Order again normalizes same_day after cutoff');
   assert.match(bookSrc, /if \(p\.service !== 'ride'\) setGoodsOk\(true\)/, 'Pending parcel/freight recovery restores goodsOk');
   assert.match(bookSrc, /const chosen = slot !== null \? slot : slots\[0\] \?\? null;/, 'Aged-out manual schedule slot is not silently remapped');
