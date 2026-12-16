@@ -100,6 +100,12 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **ProfileChip** — 44 pill: avatar 32 (with the red dot when another profile needs you), optional state (captain: dot + Online/Offline), name, chevron. Opens Switch profile. The avatar is the shared `Avatar`, whose letter does not scale, so it stays inside the disc at 200%. The name stays on one line and shrinks before the chevron is pushed off. The chip shrinks in its row. The spoken name is the plain first name and how many updates wait in other profiles. `MapChip` and `ProfileChip` use the float shadow and 4 vertical padding.
 
+**Screen** (`ui.tsx`) — the frame every non-map page uses: `KeyboardAvoidingView` > `ScrollView` + optional pinned `footer` and `onRefresh`. Neither container sets `overflow: 'hidden'` (`SYSTEM.md` §7.5, V1): clip paint on a child, never the scroll. The footer (`BoundedFooter`) stays reachable with the keyboard open; a focused field scrolls into view above it.
+
+**Empty** (`ui.tsx`) — `icon`, `title`, optional `body`, optional `action`. The title states the state (\"No saved places yet\"), never repeats the screen's own title. Give it an `action` whenever a next step exists (a labelled button into the flow that fills the list); an error page's `action` is the way back or home. One `Empty` per page, centred in the free area, under the `Header`.
+
+**ListRow** (`ui.tsx`) — `label` names the field it controls (\"Pickup time\"), `value` holds the current choice. A service or screen name is never a row label.
+
 ## 5. Accessibility, every component
 
 - Touch targets 44 minimum with 8 between; text 4.5:1 in Day and Night; focus ring 2 px `focus` with 2 px offset on web.

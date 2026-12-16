@@ -24,6 +24,11 @@ Gestures: one-finger drag, pinch and wheel always work (`greedy`); rotate and ti
 
 Detents (`MapSheet`): **peek** = grip + header + footer, never more than `PEEK_MAX` (45%) of the window — past that the header scrolls (`scrollHeader`); **full** = `FULL_RATIO` (92%), capped below `topClearance` so expanded sheets never cover top map bars. At full, the map is dimmed 18%, portrait floating map controls recede so they never collide with the sheet, and a tap on the dim collapses the sheet.
 
+### Two asset rules (16 December, from device QA; gaps V6)
+
+5. **Labels speak the UI language at every zoom.** In the Arabic UI a place label is its Arabic name or no label; a Latin label ("RESHIT", "OZ TSION") is a bug. Today `labelField` in `public/map.html` coalesces `name:ar` → `name:en` → `name:latin` → a Hebrew-filtered local name, so any town the tiles carry without `name:ar` falls back to Latin. The English UI keeps `name:en` → `name:latin`.
+6. **Every icon the style references loads.** A sprite image the style asks for that is missing (`office`, `sports_centre`, `gate`) is logged as `addImage` failures on every load and ships a hole in the map. Ship the full sprite, or register a `styleimagemissing` resolver (none exists in `map.html` today).
+
 ## 3. Pin states (full-screen Uber-style floating pin)
 
 | State | Pin | Top floating pill — line 1 (`label`, 1 line) | Top floating pill — line 2 (`caption`, 1 line) | Bottom floating control |
@@ -49,6 +54,8 @@ Coordinates are read aloud (`pinCoordinatesSpoken` as the address block's access
 | 3. Full-screen pin with constant clearance | `src/app/book.tsx` & `src/pin-sheet.tsx`: no opaque bottom or landscape side slide. Bottom clearance is unmeasured `pinFloat = Math.round(PIN_FLOAT + PIN_FLOAT_GROWTH × (scale − 1)) + safe.bottom` (`PIN_FLOAT = 76`, `PIN_FLOAT_GROWTH = 18`; same in `pin-sheet.tsx` via `PIN_SHEET_FLOAT`). Map insets stay `{ top: pinTopHeight, bottom: pinFloat }`. The floating top pill locks its address `ScrollView` to fixed height `PIN_ADDRESS` (`54` × scale in `book.tsx`, `PIN_SHEET_ADDRESS = 48` × scale in `pin-sheet.tsx`), holding 1-line name + 1-line caption, skeletons while moving/locating, or 2-line outside-area notice. Search lives in the top pill (or once in the bottom card on `mapFailed`); mapped-place phone/website sit in the end-corner control stack (`styles.locate`). While dragging (`pinMoving` / `positioning === 'gesture'`), floating controls and Confirm fade out (`opacity: 0`, `pointerEvents: 'none'`) without altering map insets. Location error floats under the top pill (`styles.pinNotice`), with Open settings on native when it helps. | 1.1.14+ |
 | 4. One camera owner | `map.html`: a drag or pinch sets `pinDragged` in pin mode and `moved` in route mode (Recenter appears); search/locate send a new `center`; follow and fit only run when nothing above them holds the camera | 1.1.14 + branch |
 | Web gestures | `src/google-map.web.tsx`: both Google maps use `gestureHandling: 'greedy'` | branch |
+| 5. Labels speak the UI language | `public/map.html` `labelField` (line ~174) and the `text-field` loop in `restyle()` (line ~437); Arabic drops the `name:en`/`name:latin` fallbacks for place layers | open (V6) |
+| 6. Every icon loads | `public/map.html` style sprite; no `styleimagemissing` handler yet | open (V6) |
 
 The CSP `script-src` hash in `public/map.html` must match the inline module after any edit (`tests/map-security.test.mjs`):
 ```sh

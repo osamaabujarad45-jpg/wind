@@ -87,6 +87,12 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### P-SystemStates · Location off · Offline · Map failed
 - Location off: neutral `Banner` with Turn on; search works. Offline: inverse toast "No connection. Tracking paused at 15:31."; the car fades to 45%; hero greys; every action that needs the server reads "— waiting for connection" and is disabled; never invented movement (S10). Map failed: sunken ground, the route as text (`RoutePreview`) with "Retry map"; booking continues.
 
+### P-DeadEnds · Saved places empty · Expired tracking link · Not found (16 December, V4)
+- Rule: no page is a dead end (`SYSTEM.md` §7.5). One `Empty` under the `Header`; the title states the state, the action is the next step or the way back.
+- **Saved places** (`src/app/places.tsx`, empty): title \"No saved places yet\" (not the screen title); one primary action to Book, where Save place already lives (`book.tsx` `SavePlace`). No second creation flow on this screen.
+- **Expired tracking link** (`src/app/track/[token].tsx`, `not_found`): keeps `trackEnded`; adds a labelled way back (Home when signed in, otherwise the Wind welcome). A guest's page with zero controls is a bug.
+- **Not found** (`src/app/+not-found.tsx`, new): kit `Screen` with `Empty` icon `map-outline`, an Arabic-first title and one action \"Home\". Replaces Expo Router's English development 404. New strings: `notFoundTitle`, `notFoundHome` (Arabic first, in `copy.ts`).
+
 ### P-SuggestPlace · Suggest a missing place — `src/place-suggestion.tsx`, `src/app/place-suggest.tsx`
 - **Flow:** the location comes first, from Set on map (full screen pin, title "Where is it?") — never a fixed point (finding L9). Then this form: Location set row with Change, Name in Arabic (required), Name in English, Kind of place (picker), Phone, Hours, consent check ("This is a shop or public place, not a private home. Wind may edit or hide it after review."), "Your suggestions · 1 in review" row (statuses pending / approved / hidden with the reason). Footer "Send for review".
 - **Inventory:** the coordinates micro line → removed (the Location row) · the suggestions card at the top → the row at the end · the form card → fields on the ground.
