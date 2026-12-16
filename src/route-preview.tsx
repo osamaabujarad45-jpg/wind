@@ -26,6 +26,8 @@ export type RouteMapProps = {
   forceBaseline?: boolean;
   /** Fill the parent instead of a fixed height, with the app's chrome over it. */
   fill?: boolean; insets?: MapInsets; padding?: number;
+  /** Insets for the fallback route column when camera framing needs extra clearance. */
+  fallbackInsets?: MapInsets;
   /** The camera stays on the car at street level (the driver) instead of framing the car with the next stop. */
   follow?: boolean;
   /** The customer's own position, as a blue dot. */
