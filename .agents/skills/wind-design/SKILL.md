@@ -116,5 +116,5 @@ Done when every line is true, with evidence:
 
 - **A new or changed string only** (no layout change): §2, §4, §7.1 and the Arabic read.
 - **Notification text** (`server/push.ts`, `public/sw.js`): one short line, no names, places or message text, and the next action. §2 and §4 apply; the checker counts `server/push.ts`.
-- **Map overlay** (`public/map.html`): the maps section of the design system, §4, and §7.5.
+- **Map overlay** (`public/map.html`): the maps section of the design system, §4, and §7 item 5 (of this skill's Verify list).
 - **Review of someone's UI change:** walk §1's inventory against the diff, then §2, §3, §6 and §7.
