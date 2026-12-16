@@ -15,7 +15,7 @@ import { canShowOnRenderer, routeProvider } from '../map-provider';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
-import { OptionRow, Skeleton } from '../wind-kit';
+import { Note, OptionRow, Skeleton } from '../wind-kit';
 import { parcelCashTerms, ParcelPinNeededCard, ParcelPinOverlay, ParcelPriceSection, pinSupportDraft, routeSupportDraft, RouteUnavailableCard, type RouteUnavailableMode } from '../parcel-pricing-views';
 import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
@@ -130,6 +130,7 @@ function BookForm() {
   const [contact, setContact] = useState(me?.user.phone ?? '');
   const [detail, setDetail] = useState('');
   const [goodsOk, setGoodsOk] = useState(false); // SHIP-16: the sender confirms each booking holds nothing prohibited
+  const [goodsOpen, setGoodsOpen] = useState(false);
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   // G-U-04: a ride for someone else sends the rider's phone as the pickup contact, with the booker's word that they agreed.
@@ -999,8 +1000,8 @@ function BookForm() {
   } } as never);
   const requestTitle = askCaptainOffline ? c.bookAndGoOffline
     : scheduledFor !== null ? c.scheduleRequest
-    : service === 'parcel' && hasQuote ? payCash ? fill(c.parcelRequestCash, { p: money(pay) }) : fill(c.parcelRequestPay, { p: money(pay), m: railName })
-    : service === 'ride' && hasQuote ? payCash ? fill(c.rideRequestCash, { p: money(pay) }) : fill(c.rideRequestPay, { p: money(pay), m: railName })
+    : service === 'parcel' && hasQuote ? payCash ? fill(c.parcelRequest, { p: money(pay) }) : fill(c.parcelRequestPay, { p: money(pay), m: railName })
+    : service === 'ride' && hasQuote ? payCash ? fill(c.rideRequest, { p: money(pay) }) : fill(c.rideRequestPay, { p: money(pay), m: railName })
     : c.request;
   const reviewing = hasQuote && !missingField && !missingStop;
   const showFare = hasQuote && (!sheetOpen || reviewing) && !keyboardInset;
@@ -1011,6 +1012,19 @@ function BookForm() {
   const parcelCashLine = parcelCashTerms(c, cashPayer, recipientName);
   const serviceControlsLocked = busy || !!pending || !ready || locating;
   const holdReason = pending ? undefined : requestReason ?? (!missingStop && sheetOpen ? missingField?.reason : undefined);
+  // Keep the primary action pinned below the explanatory footer content. At large text sizes the content scrolls,
+  // while the action and any blocking reason remain visible and reachable.
+  const bookingAction = pending ? <Button title={c.retry} onPress={submit} loading={busy} disabled={submitBlocked} />
+    : !ready && error ? <Button title={c.retry} onPress={retryStorage} />
+    : !available ? <Button title={c.retry} onPress={retryAvailability} loading={refreshingAvailability} />
+    : routeUnavailableMode === 'closed' ? <Button title={c.routePickLaterTime} icon="calendar-outline" onPress={() => { setWhen('later'); reveal('schedule'); }} />
+    : routeUnavailableMode ? <Button title={outsidePickup ? c.routeChangePickup : c.routeChangeDestination} icon="search-outline" onPress={() => edit_(outsidePickup ? 'pickup' : 'dropoff')} />
+    : quoteFailed ? <Button title={c.retry} onPress={requote} />
+    : missingStop && !locked ? <Button title={parcelNeedsPin ? fill(c.pinNeededUse, { p: money(IN_CITY_DELIVERY_FARE) }) : freightPinsMissing ? word(missingStop === 'pickup' ? 'pickupOnMap' : 'dropoffOnMap') : missingStop === 'pickup' ? c.whereFrom : c.whereTo}
+      onPress={() => (freightPinsMissing || parcelNeedsPin) ? openPin(missingStop) : edit_(missingStop)} />
+    : missingField && !submitBlocked && !busy ? <Button title={missingField.label} onPress={() => reveal(missingField.section)} />
+    : keyboardInset > 0 && reviewing && !submitBlocked && !busy ? <Button title={c.bookingReviewFare} onPress={Keyboard.dismiss} />
+    : <Button title={requestTitle} onPress={submit} loading={busy} disabled={submitBlocked || scopeIncomplete} />;
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!ready && (homeDestination || params.again)) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen>
     <Header title={service === 'ride' ? c.whereTo : c.personalSendWhere} back />
@@ -1150,11 +1164,11 @@ function BookForm() {
         {!ready && error && <Button title={c.help} variant="ghost" onPress={() => router.push('/help')} />}
         {copiedFrom !== null && !pending && <Txt variant="caption" style={{ marginBottom: 4 }}>{fill(sameFrom ? c.sendAnotherFrom : c.orderAgainFrom, { code: orderCode(copiedFrom) })}</Txt>}
 
-        {!pending && <ListRow icon="calendar-outline" label={c.whenTitle}
-          value={[c[service], scheduledFor !== null ? time(scheduledFor) : c.now].join(' · ')} expanded={sheetOpen && scheduleOpen}
+        {!pending && <ListRow icon="calendar-outline" label={c[service]}
+          value={scheduledFor !== null ? time(scheduledFor) : c.now} expanded={sheetOpen && scheduleOpen}
           onPress={() => { if (sheetOpen && scheduleOpen) setScheduleOpen(false); else reveal('schedule'); }} />}
       </View>}
-      footer={<>
+      footer={<View style={styles.bookingFooter}>
         <BoundedFooter>
         {(showFare || pending || quoteStatus) && <View style={[styles.quoteWindow, styles.quote]}>
           {quoteStatus ? <View accessibilityLiveRegion="polite"><Reason>{quoteStatus}</Reason></View> : <>
@@ -1164,36 +1178,26 @@ function BookForm() {
               <Txt variant="display" header>{money(pay)}</Txt>
             </Row>
             {applied && <Txt variant="caption">{`${c.fare} ${money(price)} · ${fill(c.promoApplied, { code: isolate(applied.code), d: money(applied.discount) })}`}</Txt>}
-            {hasQuote && !smart.standard && (sheetOpen || !showCash) && <Txt variant="caption">{c.offersHint}</Txt>}
+            {hasQuote && !smart.standard && !sheetOpen && !showCash && <Txt variant="caption">{c.offersHint}</Txt>}
             {hasQuote && smart.estimated && <Txt variant="caption">{c.destinationEstimated}</Txt>}
           </>}
         </View>}
         {showCash && <View style={styles.cashTerms}>
-          {payCash ? <>
-            <Txt variant="label">{service === 'parcel' ? parcelCashLine : c.bookingCashTerms}</Txt>
-            <Txt variant="caption">{c.noChangeBook}</Txt>
-          </> : <Txt variant="label">{fill(c.payByRail, { m: railName })}</Txt>}
-          {(sheetOpen || !!pending) && <>
+          {payCash ? <Note icon="cash-outline">{`${service === 'parcel' ? parcelCashLine : c.bookingCashTerms} · ${c.noChangeBook}`}</Note>
+            : <Txt variant="label">{fill(c.payByRail, { m: railName })}</Txt>}
+          {!!pending && <>
             <RouteLine from={pickupTitle} to={dropoffTitle} ride={service === 'ride'} />
             <Txt variant="label">{[c[service], scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })].join(' · ')}</Txt>
           </>}
           {declaredScope && <Txt variant="caption">{fill(c.freightWindow, { from: time(declaredScope.loadingAfter), to: time(declaredScope.loadingBefore) })}</Txt>}
         </View>}
         {askCaptainOffline && <Reason>{c.err_captain_confirm_offline}</Reason>}
-        {pending ? <Button title={c.retry} onPress={submit} loading={busy} disabled={submitBlocked} />
-          : !ready && error ? <Button title={c.retry} onPress={retryStorage} />
-          : !available ? <Button title={c.retry} onPress={retryAvailability} loading={refreshingAvailability} />
-          : routeUnavailableMode === 'closed' ? <Button title={c.routePickLaterTime} icon="calendar-outline" onPress={() => { setWhen('later'); reveal('schedule'); }} />
-          : routeUnavailableMode ? <Button title={outsidePickup ? c.routeChangePickup : c.routeChangeDestination} icon="search-outline" onPress={() => edit_(outsidePickup ? 'pickup' : 'dropoff')} />
-          : quoteFailed ? <Button title={c.retry} onPress={requote} />
-          : missingStop && !locked ? <Button title={parcelNeedsPin ? fill(c.pinNeededUse, { p: money(IN_CITY_DELIVERY_FARE) }) : freightPinsMissing ? word(missingStop === 'pickup' ? 'pickupOnMap' : 'dropoffOnMap') : missingStop === 'pickup' ? c.whereFrom : c.whereTo}
-            onPress={() => (freightPinsMissing || parcelNeedsPin) ? openPin(missingStop) : edit_(missingStop)} />
-          : missingField && !submitBlocked && !busy ? <Button title={missingField.label} onPress={() => reveal(missingField.section)} />
-          : keyboardInset > 0 && reviewing && !submitBlocked && !busy ? <Button title={c.bookingReviewFare} onPress={Keyboard.dismiss} />
-          : <Button title={requestTitle} onPress={submit} loading={busy} disabled={submitBlocked || scopeIncomplete} />}
-        {holdReason && !quoteStatus && !routeUnavailableMode && <Reason>{holdReason}</Reason>}
         </BoundedFooter>
-      </>}>
+        <View style={styles.bookingAction}>
+          {bookingAction}
+          {holdReason && !quoteStatus && !routeUnavailableMode && <Reason>{holdReason}</Reason>}
+        </View>
+      </View>}>
       {/* Service choices scroll with the form, so a short peek never cuts a row in half. */}
         {!pending && <View accessibilityRole="radiogroup" accessibilityLabel={c.personalServices} style={styles.services}>
           {([enabledServices.includes('ride') ? 'ride' : undefined, send] as const).map(line => {
@@ -1254,8 +1258,8 @@ function BookForm() {
           {isCustomer && parcelForm && !locked && !recipientPhone.trim() && <PastRecipients items={pastRecipients} onPick={pickRecipient} onRemove={removeRecipient} />}
         </View>
         {!locked && <View style={styles.group} onLayout={e => { offsets.current.goods = e.nativeEvent.layout.y; }}>
-          <Txt variant="label">{c.prohibitedTitle}</Txt>
-          <Txt variant="caption">{c.prohibitedList}</Txt>
+          <ListRow icon="alert-circle-outline" label={c.prohibitedTitle} expanded={goodsOpen || !!invalid.goods} onPress={() => setGoodsOpen(open => !open)} />
+          {(goodsOpen || !!invalid.goods) && <Txt variant="caption" style={styles.prohibitedList}>{c.prohibitedList}</Txt>}
           <Check checked={goodsOk} label={c.prohibitedConfirm} error={invalid.goods}
             onChange={v => { setGoodsOk(v); if (v) setInvalid(i => ({ ...i, goods: undefined })); }} />
         </View>}
@@ -1453,6 +1457,9 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   quoteWindow: { minHeight: sizes.control, flexGrow: 0 },
   quote: { justifyContent: 'center', flexGrow: 1 },
   cashTerms: { paddingBottom: space[2] },
+  prohibitedList: { paddingHorizontal: space[2], paddingBottom: space[1] },
+  bookingFooter: { width: '100%', flexShrink: 1 },
+  bookingAction: { paddingTop: space[2], flexShrink: 0 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], paddingBottom: space[2], zIndex: layers.topBar },
   topCard: { alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
   pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2] },
