@@ -3,6 +3,7 @@
 // after the first booking), so nothing here asks for anything.
 import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../session';
 import { InstallLink } from '../install-link';
@@ -28,6 +29,8 @@ export default function Welcome() {
   ];
 
   return <View style={styles.root}>
+    {/* The dusk hero is always dark at the top edge, even in Day theme. */}
+    <StatusBar style="light" />
     <ScrollView bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
       <View style={{ height: hero, width: column, alignSelf: 'center' }}>
         <Image source={HERO} style={{ position: 'absolute', top: 0, left: 0, width: column, height: hero }} resizeMode="cover" accessibilityIgnoresInvertColors

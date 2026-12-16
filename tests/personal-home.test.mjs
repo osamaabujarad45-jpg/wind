@@ -44,6 +44,7 @@ function harness(opts = {}) {
       PanResponder: { create: config => ({ panHandlers: {}, config }) }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: run => opts.focus?.push(run) },
     'react-native-safe-area-context': passthrough,
+    'expo-status-bar': passthrough,
     '@expo/vector-icons': passthrough,
     'src/ui.tsx': { ...Object.fromEntries(['Appear', 'BoundedFooter', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name])),
       iconSize: {}, headingFont: {}, haptic: { tap() {} }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]), useLines: n => n,
@@ -316,6 +317,7 @@ test('Orders hides unavailable filters and keeps orders from disabled services r
 test('Welcome (Wind 4) is one screen: the line, one sentence, the three lines, and Let\'s go completes onboarding immediately', async () => {
   const h = harness({ enabled: ['parcel'] });
   const tree = await h.render('welcome');
+  assert.ok(nodes(tree).some(n => n.type === 'StatusBar' && n.props.style === 'light'), 'dusk hero keeps light status bar icons');
   assert.equal(nodes(tree).filter(n => n.type === 'Card').length, 0, 'no card: the sheet is the screen');
   assert.ok(!nodes(tree).some(n => n.props.accessibilityRole === 'radio'));
   // The hero illustration is decoration: screen readers skip it.

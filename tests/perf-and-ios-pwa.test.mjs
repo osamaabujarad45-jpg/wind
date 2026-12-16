@@ -25,7 +25,8 @@ test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-ar
   assert.match(html, /--sab:\s*env\(safe-area-inset-bottom,\s*0px\)/);
   assert.match(html, /--sal:\s*env\(safe-area-inset-left,\s*0px\)/);
   assert.match(html, /--sar:\s*env\(safe-area-inset-right,\s*0px\)/);
-  assert.match(html, /min-height:\s*100vh;\s*min-height:\s*100dvh;/);
+  assert.match(html, /@supports\s*\(height:\s*100dvh\)\s*\{\s*html,\s*body,\s*#root\s*\{\s*min-height:\s*100dvh;\s*\}\s*\}/);
+  assert.doesNotMatch(html, /min-height:\s*100vh/, 'unconditional 100vh overflows pre-108 Android Chrome viewports and clips bottom footers');
   assert.match(html, /overscroll-behavior-y:\s*none;/);
   assert.match(html, /-webkit-tap-highlight-color:\s*transparent;/);
 });
