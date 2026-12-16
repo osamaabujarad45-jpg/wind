@@ -22,7 +22,7 @@ Boards: **MapContract**, **MapPin**, **MapSheet** (page "Map behaviour").
 
 Gestures: one-finger drag, pinch and wheel always work (`greedy`); rotate and tilt are off; a tap in pin mode moves the pin there; a tap on a place opens Place details without moving the map; the cursor is `grab`/`grabbing`; every overlay is `pointerEvents="box-none"` outside its own hit area.
 
-Detents (`MapSheet`): **peek** = grip + header + footer, never more than `PEEK_MAX` (45%) of the window — past that the header scrolls (`scrollHeader`); **full** = `FULL_RATIO` (92%). At full, the map is dimmed 18% and still; a tap on the dim collapses the sheet.
+Detents (`MapSheet`): **peek** = grip + header + footer, never more than `PEEK_MAX` (45%) of the window — past that the header scrolls (`scrollHeader`); **full** = `FULL_RATIO` (92%), capped below `topClearance` so expanded sheets never cover top map bars. At full, the map is dimmed 18%, portrait floating map controls recede so they never collide with the sheet, and a tap on the dim collapses the sheet.
 
 ## 3. Pin states (full-screen Uber-style floating pin)
 

@@ -2,6 +2,7 @@
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
 import { captainEarningsBreakdown, isolate, OFFER_TTL_MS, offerCustomerCash, type Offer, type Order } from './model';
+import { space } from './theme';
 import { themedStyles } from './theme-context';
 import { Avatar, Badge, Button, Card, fill, Reason, Row, Txt, useCopy } from './ui';
 import { MoneyLine, SafetyRow } from './wind-kit';
@@ -48,7 +49,7 @@ export function CustomerOffersPanel({ order, now, busy, onAccept }: {
         !!offer.trips && fill(c.tripsCount, { n: offer.trips })].filter(Boolean).join(' · ');
       return <Card key={offer.driverId} style={[styles.offerCard, isTopLive && styles.offerCardTop]}>
         <Row gap={10}>
-          <Avatar name={offer.name} />
+          <Avatar name={offer.name} size={36} />
           <View style={styles.grow}>
             <Txt variant="title">{isolate(offer.name)}</Txt>
             <Txt variant="caption">{meta}</Txt>
@@ -147,13 +148,13 @@ export function CaptainOfferBreakdown({ order, proposed, priceOK, lo, hi, commis
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  stack: { gap: 10, paddingVertical: 6 },
-  offerCard: { gap: 8 },
+  stack: { gap: space[2], paddingVertical: 0 },
+  offerCard: { gap: space[1], padding: space[3] },
   offerCardTop: { borderWidth: 2, borderColor: palette.ink },
   grow: { flex: 1, minWidth: 0 },
   amountCol: { alignItems: 'flex-end' },
   tabular: { fontVariant: ['tabular-nums'] },
   subLine: { justifyContent: 'space-between', flexWrap: 'wrap' },
   breakdownCard: { gap: 2, borderWidth: 1, borderColor: palette.hair },
-  actions: { gap: 6, marginTop: 4 },
+  actions: { gap: space[2], marginTop: space[1] },
 }));

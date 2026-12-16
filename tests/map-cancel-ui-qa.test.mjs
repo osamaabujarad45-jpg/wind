@@ -102,13 +102,67 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   tree = render({ ...props, open: true });
   const expandedHeight = flatten(find(tree, n => n.type === 'Animated.View').props.style).height;
   assert.equal(expandedHeight, 844 - 76, 'expanded MapSheet stops cleanly below topClearance');
-  console.log('PASS MapSheet PEEK_MAX (45%), landscape side-sheet header floor, Math.min headerLimit, and topClearance cap');
+
+  // Empty-header sheet with a footer (e.g. Home before/without active orders) must still measure from footerHeight and snap y synchronously when header grows asynchronously.
+  hooks.length = 0;
+  cursor = 0;
+  let emptyTree = render({ ...props, header: null, open: false });
+  const emptyRoom = find(emptyTree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end');
+  const emptySheet = find(emptyTree, n => n.type === 'Animated.View');
+  const emptyHeaderWrap = childrenOf(childrenOf(emptySheet)[0])[1];
+  const emptyFooterWrap = childrenOf(emptyRoom)[1];
+  emptyRoom.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
+  emptyHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 0 } } });
+  emptyFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 140 } } });
+  emptyTree = render({ ...props, header: null, open: false });
+  const yAfterFooter = flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value;
+  assert.equal(yAfterFooter, (844 - 76) - (48 + 0 + 140), 'footer-only sheet snaps y to closed detent even when headerHeight is 0');
+  // Now async active orders arrive in header (148px): onLayout snaps y immediately before the next commit/paint.
+  emptyHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 148 } } });
+  assert.equal(flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, (844 - 76) - (48 + 148 + 140), 'async header growth snaps closed sheet y synchronously in onLayout');
+
+  // Same-pass sibling onLayouts (room -> header -> footer without an intermediate render) must keep both fresh heights.
+  hooks.length = 0;
+  cursor = 0;
+  const passTree = render({ ...props, open: false });
+  const passRoom = find(passTree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end');
+  const passSheet = find(passTree, n => n.type === 'Animated.View');
+  const passHeaderWrap = childrenOf(childrenOf(passSheet)[0])[1];
+  const passFooterWrap = childrenOf(passRoom)[1];
+  passRoom.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
+  passHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 148 } } });
+  passFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 140 } } });
+  assert.equal(flatten(passSheet.props.style).transform[0].translateY.value, (844 - 76) - (48 + 148 + 140), 'same-pass header+footer onLayouts preserve both heights without overwriting y');
+
+  // Peek-only sheet (expandable=false, e.g. PlaceSheet): shrinking header and footer must keep y === 0 both synchronously and after re-render.
+  hooks.length = 0;
+  cursor = 0;
+  const peekOnlyProps = { ...props, expandable: false, open: false };
+  let peekTree = render(peekOnlyProps);
+  const peekRoom = find(peekTree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end');
+  const peekSheet = find(peekTree, n => n.type === 'Animated.View');
+  const peekHeaderWrap = childrenOf(childrenOf(peekSheet)[0])[1];
+  const peekFooterWrap = childrenOf(peekRoom)[1];
+  peekRoom.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
+  peekHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 200 } } });
+  peekFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 120 } } });
+  peekTree = render(peekOnlyProps);
+  const peekSheetAfter = find(peekTree, n => n.type === 'Animated.View');
+  childrenOf(childrenOf(peekSheetAfter)[0])[1].props.onLayout({ nativeEvent: { layout: { height: 120 } } });
+  childrenOf(find(peekTree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end'))[1].props.onLayout({ nativeEvent: { layout: { height: 60 } } });
+  assert.equal(flatten(peekSheetAfter.props.style).transform[0].translateY.value, 0, 'expandable=false header+footer shrink keeps y === 0 synchronously');
+  peekTree = render(peekOnlyProps);
+  assert.equal(flatten(find(peekTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, 0, 'expandable=false header+footer shrink keeps y === 0 after re-render');
+
+  console.log('PASS MapSheet PEEK_MAX (45%), landscape side-sheet header floor, Math.min headerLimit, topClearance cap, and footer-only/async-header/peek-only snap');
 }
 
 // 2. Order cancel / problem / safety focused panel mode + CancelOrderCard spinner
 {
   const orderSrc = read('src/app/order/[id].tsx');
   assert.match(orderSrc, /const focusedPanel = cancelOpen \|\| problemOpen \|\| safetyOpen;/, 'order screen isolates focused decision panels');
+  assert.match(orderSrc, /problemSheet\.mode === 'no_show' && rideNoShow/, 'NoShow focusedPanel gates on live rideNoShow eligibility so wait extension releases focusedPanel');
+  assert.match(orderSrc, /if \(problemSheet\?\.id === id && !problemOpen\) setProblemSheet\(null\);/, 'ineligible panel clears stale problemSheet so later grace expiry cannot re-enter focusedPanel while closed');
   assert.match(orderSrc, /footer=\{focusedPanel \? undefined :/, 'focused cancel/problem/safety panels suppress competing footer buttons');
   assert.match(orderSrc, /!focusedPanel && finding && !accept/, 'focused cancel/problem/safety panels suppress competing offers header');
   assert.match(orderSrc, /!focusedPanel && activeStatuses\.includes\(order\.status\)/, 'focused panels suppress competing live summary header');

@@ -89,8 +89,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const [y] = useState(() => new Animated.Value(open ? 0 : travel)); // 0 is fully open
   const canDim = expandable && !side;
   const animateDim = canDim && !still && travel > 0;
-  const latest = useRef({ travel, open, onOpenChange, still });
-  useEffect(() => { latest.current = { travel, open, onOpenChange, still }; });
+  const latest = useRef({ travel, open, onOpenChange, still, expandable, side, screen, room, topBound, expandedRatio, grip, headerHeight, footerHeight, padBottom, hasFooter: !!footer });
+  useEffect(() => { latest.current = { travel, open, onOpenChange, still, expandable, side, screen, room, topBound, expandedRatio, grip, headerHeight, footerHeight, padBottom, hasFooter: !!footer }; });
   const at = useRef(0);
   const settle = (next: boolean, animate = !still) => {
     const to = next ? 0 : latest.current.travel;
@@ -98,13 +98,24 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     if (animate) Animated.spring(y, { toValue: to, useNativeDriver: nativeDriver, ...motion.sheetSpring }).start();
     else y.setValue(to);
   };
+  const snapClosedFromLayout = () => {
+    const cur = latest.current;
+    if (cur.open || !(cur.headerHeight > 0 || (cur.hasFooter && cur.footerHeight > 0))) return;
+    const nextPeek = cur.grip + cur.headerHeight + (cur.hasFooter ? cur.footerHeight : cur.padBottom);
+    const nextMaxExpanded = cur.side ? cur.screen : Math.max(nextPeek, (cur.room || cur.screen) - cur.topBound);
+    const nextExpanded = !cur.expandable ? nextPeek : Math.min(nextMaxExpanded, cur.side ? cur.screen : Math.max(nextPeek, Math.round(cur.screen * cur.expandedRatio)));
+    const nextTravel = Math.max(0, nextExpanded - nextPeek);
+    at.current = nextTravel;
+    y.setValue(nextTravel);
+  };
   const settleRef = useRef(settle);
   useEffect(() => { settleRef.current = settle; });
   const [refreshing, setRefreshing] = useState(false);
   const refresh = onRefresh && (async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } });
   // The body stays mounted for the slide. On web, inert keeps its hidden controls out of the tab order.
   const webBody = nativeDriver ? undefined : { inert: !open };
-  const measured = headerHeight > 0;
+  // A sheet with a footer and an empty header (e.g. Home with no active orders) is still measured once its footer lays out.
+  const measured = headerHeight > 0 || (!!footer && footerHeight > 0);
   useEffect(() => { if (measured) settleRef.current(open, false); }, [measured, travel, still]); // eslint-disable-line react-hooks/exhaustive-deps -- remeasure or motion preference changes snap to the current detent
   useEffect(() => { if (measured) settleRef.current(open); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of state animates
   // COMPONENTS.md §4: Back (Android) collapses an open sheet first, only while this route is focused.
@@ -155,7 +166,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
       importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden
       style={[StyleSheet.absoluteFill, !animateDim && styles.dim, { zIndex: layers.mapOverlay }]} />}
     <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior="padding">
-    <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end' }} onLayout={e => setRoom(Math.floor(e.nativeEvent.layout.height))}>
+    <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end' }} onLayout={e => { const h = Math.floor(e.nativeEvent.layout.height); latest.current.room = h; snapClosedFromLayout(); setRoom(h); }}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
         <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea]}>
           {expandable ? <View {...(scrollHeader && pan.panHandlers)} style={styles.grab}>
@@ -163,7 +174,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
               <View style={styles.grip} />
             </Pressable>
           </View> : <View style={{ height: grip }} />}
-          <View onLayout={e => setHeaderHeight(Math.ceil(e.nativeEvent.layout.height))} style={open && scrollHeader && styles.scrolledHeaderDivider}>
+          <View onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
             {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{header}</ScrollView> : header}
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
@@ -177,7 +188,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
         {/* React Native Web also applies the scroll style to its refresh wrapper. Reserve the footer height only once. */}
         {footer && <View style={{ height: footerHeight, flexShrink: 0 }} />}
       </Animated.View>
-      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: space[3] + (keyboardUp ? 0 : padBottom) }, !side && { maxHeight: footerMax }]} onLayout={e => setFooterHeight(Math.ceil(e.nativeEvent.layout.height))}>{footer}</View>}
+      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: space[3] + (keyboardUp ? 0 : padBottom) }, !side && { maxHeight: footerMax }]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); latest.current.footerHeight = h; snapClosedFromLayout(); setFooterHeight(h); }}>{footer}</View>}
     </View>
   </KeyboardAvoidingView>
   </>;
