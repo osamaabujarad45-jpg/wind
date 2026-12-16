@@ -220,10 +220,22 @@ function OrderDetail({ me }: { me: Me | null }) {
   }, [hasLiveCountdown]);
 
   // Focused decision panels live above the early return so the cleanup effect below stays an unconditional hook.
+  const waitingEndsAt = order?.journey?.waiting?.waitingEndsAt ?? order?.ride?.graceUntil;
+  const rideNoShow = !!order && me?.user.role === 'driver' && order.driverId === me.user.id
+    && order.service === 'ride' && !!order.ride && !order.safetyHold
+    && ['assigned', 'at_pickup'].includes(order.status) && waitingEndsAt != null
+    && order.recovery?.assignmentEpoch != null && secondsUntil(waitingEndsAt, now, order.journey) <= 0;
   const cancelOpen = me?.user.role === 'customer' && !!order && ['searching', 'assigned', 'at_pickup'].includes(order.status) && order.service !== 'shop' && cancelSheet.id === id && cancelSheet.open;
-  const problemOpen = !!order && me?.user.role === 'driver' && order.driverId === me.user.id && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && (problemSheet.mode === 'problem' || (problemSheet.mode === 'no_show' && order.service === 'ride' && !!order.ride));
+  const problemOpen = !!order && me?.user.role === 'driver' && order.driverId === me.user.id && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && (problemSheet.mode === 'problem' || (problemSheet.mode === 'no_show' && rideNoShow));
   const safetyOpen = !!order && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && activeStatuses.includes(order.status) && safety?.id === id && safety.open;
   const focusedPanel = cancelOpen || problemOpen || safetyOpen;
+  // Clear stale panel state during render once an order-state or grace-window change makes it ineligible,
+  // so a later expiry (e.g. extended ride grace ending) cannot silently re-enter focusedPanel while closed.
+  if (order && me) {
+    if (problemSheet?.id === id && !problemOpen) setProblemSheet(null);
+    if (cancelSheet.id === id && cancelSheet.open && !cancelOpen) setCancelSheet({ id, open: false });
+    if (safety?.id === id && safety.open && !safetyOpen) setSafety({ id, open: false });
+  }
   // A focused panel closed by an order-state change (not through its exit handler) still releases the saved sheet state.
   useEffect(() => {
     if (focusedPanel || openPanels.current.size === 0) return;
@@ -316,7 +328,6 @@ function OrderDetail({ me }: { me: Me | null }) {
   const advanceReason = order.service === 'shop' && order.status === 'in_transit' && !sealsReady(order, seals) ? c.shopSealsNeeded : doorStep && !doorValid ? c.doorInvalid : doorStep && !doorReady ? c.doorReasonHint : rideAction === 'locked' ? undefined : codeShort ? (code ? c.codeFourDigits : codeLabel) : c.wait_busy;
   const boarding = order.journey?.boarding;
   const boardingPin = boarding ? boarding.shouldShow ? boarding.pin : undefined : order.ride?.boardingCode;
-  const waitingEndsAt = order.journey?.waiting?.waitingEndsAt ?? order.ride?.graceUntil;
   // The captain can arrive (and start the waiting clock) while the order is still `assigned`.
   const arrived = order.service === 'ride' && order.status === 'assigned' && (order.ride?.arrivedAt != null || waitingEndsAt != null);
   const goodsTaken = order.status === 'returning' && !!(order.supportHasGoods || order.driverTrackingEnded); // the sender gets only the tracking flag
@@ -326,9 +337,6 @@ function OrderDetail({ me }: { me: Me | null }) {
   const next = (isCustomer || mine) && (!order.safetyHold || order.status === 'on_hold') && !goodsWithSupport
     && !(isCustomer && (arrived || order.service === 'shop' && ['assigned', 'at_pickup'].includes(order.status) || order.status === 'at_pickup' && !!boardingPin))
     && nextHint;
-  const rideNoShow = mine && order.service === 'ride' && !!order.ride && !order.safetyHold
-    && ['assigned', 'at_pickup'].includes(order.status) && waitingEndsAt != null
-    && order.recovery?.assignmentEpoch != null && secondsUntil(waitingEndsAt, now, order.journey) <= 0;
   const fareChange = order.journey?.lastFareChange;
   // Same rule as the jobs board (H-02, Sol R2-M5): with presence on, an offline idle captain goes online first.
   const offlineIdle = me?.capabilities?.driverPresence !== false && !work.orders.length && work.presenceState !== 'online';
@@ -579,7 +587,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       : <CustomerOffersPanel order={order} now={now} busy={busy} onAccept={acceptCustomerOffer} />
     : null;
   const offerRows = offersAtPeek && <View>
-    {!reassignedHigherOffer && <Txt variant="title" header>{c.driverOffers}</Txt>}
+    {!reassignedHigherOffer && <Txt variant="label" header>{c.driverOffers}</Txt>}
     {offerList}
   </View>;
   const active = activeStatuses.includes(order.status);
@@ -1046,7 +1054,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </SafeAreaView>
     <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} onRefresh={reload} scrollRef={sheetScroll}
       scrollHeader={!focusedPanel && (active || finding)}
-      header={<View style={{ paddingBottom: focusedPanel ? 4 : 10 }}>
+      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
@@ -1061,9 +1069,9 @@ function OrderDetail({ me }: { me: Me | null }) {
       <Txt variant="h2" numberOfLines={2} style={{ flex: 1 }}>{fill(c.scheduledFor, { t: time(booked) })}</Txt>
     </Row>}
     {/* P-Searching (G2): the state line, then the offers at peek; Help is the top bar's, Cancel the footer's. */}
-    {!focusedPanel && finding && !accept && <View style={{ gap: 8, paddingBottom: 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
+    {!focusedPanel && finding && !accept && <View style={{ gap: offersAtPeek ? 4 : 8, paddingBottom: offersAtPeek ? 0 : 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
       <Row gap={10}>
-        {isCustomer && <Radar color={palette.forest} size={40}><Ionicons name="hourglass-outline" size={18} color={palette.forest} /></Radar>}
+        {isCustomer && <Radar color={palette.forest} size={offersAtPeek ? 32 : 40}><Ionicons name="hourglass-outline" size={offersAtPeek ? 16 : 18} color={palette.forest} /></Radar>}
         <Txt variant="h2" header style={{ flex: 1 }}>{c.findingTitle}</Txt>
         {/* The wait sits beside the state word, its own text, so the title reads the same at every minute. */}
         {isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted' && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>}

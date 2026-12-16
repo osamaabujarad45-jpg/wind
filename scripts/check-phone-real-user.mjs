@@ -151,7 +151,7 @@ const { server: apiServer, promote, shutdown } = await import('../server/main.ts
 await new Promise(r => apiServer.listen(0, '127.0.0.1', r));
 const internalApi = `http://127.0.0.1:${apiServer.address().port}`;
 
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json; charset=utf-8', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const proxy = createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, base).pathname);
   if (pathname.startsWith('/api/') || pathname.startsWith('/map/') || pathname.startsWith('/vendor/')) {
@@ -340,18 +340,19 @@ try {
     await page.waitForURL(url => url.origin === base);
     await seedStorage(lang, seed.rides[lang].token, { freshGuide: true });
 
-    // 1. Home peek + expand/collapse on real Galaxy A53 screen
+    // 1. Home peek + expand/collapse on real Galaxy A53 screen (wait for seeded active strip before auditing peek)
     await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: c.whereTo, exact: false }).or(page.getByRole('button', { name: c.personalSendWhere, exact: false })).first().waitFor();
-    reports.push(await auditPage(page, 'a53-01-home-peek', lang, { outDir, minMapPct: 35, alwaysShot: true, settleMs: 700 }));
+    await page.getByText(c.findingTitle, { exact: false }).first().waitFor({ timeout: 8000 }).catch(() => {});
+    reports.push(await auditPage(page, 'a53-01-home-peek', lang, { outDir, minMapPct: 35, alwaysShot: true, settleMs: 900 }));
     await page.getByRole('button', { name: c.sheetExpand, exact: true }).first().click();
     reports.push(await auditPage(page, 'a53-01b-home-expanded', lang, { outDir, expectMapOpen: true, alwaysShot: lang === 'ar', settleMs: 500 }));
     await page.getByRole('button', { name: c.sheetCollapse, exact: true }).first().click();
 
     // 2. Book Pin step + REAL touchscreen drag on the physical Galaxy A53 GPU!
     await page.goto(`${base}/book?service=parcel&from=ramallah&to=nablus`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1000);
-    reports.push(await auditPage(page, 'a53-02-book-trip-peek', lang, { outDir, minMapPct: 32, alwaysShot: lang === 'ar', settleMs: 600 }));
+    await page.waitForTimeout(1600);
+    reports.push(await auditPage(page, 'a53-02-book-trip-peek', lang, { outDir, minMapPct: 32, alwaysShot: lang === 'ar', settleMs: 900 }));
     await page.getByRole('button', { name: new RegExp(`^${c.pickup.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:`) }).first().click();
     await page.getByRole('button', { name: c.setOnMap, exact: true }).click();
     await page.waitForTimeout(1800);
@@ -391,8 +392,8 @@ try {
     await page.getByRole('button', { name: c.cancelRideFree, exact: true }).click();
     await page.waitForTimeout(1000);
     await page.getByRole('button', { name: c.orderAgain, exact: true }).first().click();
-    await page.waitForTimeout(1500);
-    reports.push(await auditPage(page, 'a53-03c-book-after-cancel-order-again', lang, { outDir, minMapPct: 34, alwaysShot: true, settleMs: 800 }));
+    await page.waitForTimeout(2000);
+    reports.push(await auditPage(page, 'a53-03c-book-after-cancel-order-again', lang, { outDir, minMapPct: 34, alwaysShot: true, settleMs: 1000 }));
 
     // 4. Driver active order + ProblemSheetCard on real phone
     await seedStorage(lang, seed.driver);
