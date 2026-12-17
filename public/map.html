@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-DtQr1qMDh4/PyjBmgsvW5SxkCXg5gqBtbXgjLA4+YYc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-8tbFIo6MAbVXyyydmmXQMgdNWHXd4HCSIBBj6z8yYJo='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -33,11 +33,41 @@
   #pin-base:has(+ #pin.lift) { transform: scale(.7); opacity: .55; box-shadow: 0 0 3px rgba(0,0,0,.4); }
   html.pin-snap #pin { transition: transform .16s ease-out; }
   html.pin-snap #pin-base { transition-property: transform, opacity; }
-  #recenter { position: absolute; bottom: calc(var(--inset-bottom) + 34px); right: calc(var(--inset-right) + 10px); width: 48px; height: 48px; border-radius: 24px; border: 0; background: #fff;
+  #recenter { position: absolute; bottom: calc(var(--inset-bottom) + 52px); right: calc(var(--inset-right) + 10px); width: 48px; height: 48px; border-radius: 24px; border: 0; background: #fff;
     box-shadow: 0 2px 8px rgba(0,0,0,.18); display: none; align-items: center; justify-content: center; padding: 0; }
   .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: var(--inset-bottom); }
   .maplibregl-ctrl-bottom-right { right: var(--inset-right); }
+  #map.placing-pin .maplibregl-ctrl-bottom-right { top: calc(var(--inset-top) + 8px); bottom: auto; }
   .maplibregl-ctrl-bottom-left { left: var(--inset-left); }
+  /* Keep MapLibre's own toggle and links. Expanding inline puts the credits
+     underneath the native pin confirmation, outside the WebView's stacking order. */
+  /* Reset MapLibre's translate(0) so fixed credits use the map viewport. */
+  #map .maplibregl-ctrl-attrib.maplibregl-compact { transform: none; margin: 0; padding: 0; width: 44px; height: 44px; background: transparent; }
+  #map .maplibregl-ctrl-attrib-button { width: 44px; height: 44px; border: 10px solid transparent; border-radius: 50%;
+    background-color: #fff; background-clip: padding-box; background-repeat: no-repeat; background-position: center; }
+  #map .maplibregl-ctrl-attrib-inner {
+    position: fixed; top: calc(var(--inset-top) + 12px); left: var(--inset-left); right: var(--inset-right);
+    width: min(320px, max(120px, calc(100% - var(--inset-left) - var(--inset-right) - var(--credits-gutters, 128px))));
+    max-height: max(44px, calc(100% - var(--inset-top) - var(--inset-bottom) - 64px));
+    box-sizing: border-box; overflow: auto; overflow-wrap: anywhere; margin: 0 auto; padding: 6px 8px;
+    background: #fff; color: #1A1612; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.18);
+    font: 600 13px/1.7 system-ui, sans-serif; text-align: center;
+  }
+  #map.placing-pin { --credits-gutters: 120px; }
+  #map.placing-pin .maplibregl-ctrl-attrib-inner { max-height: max(44px, calc((100% - var(--inset-top) - var(--inset-bottom)) / 2 - 58px)); }
+  @media (max-height: 519px) and (min-width: 480px) {
+    #map.placing-pin .maplibregl-ctrl-attrib-inner {
+      left: auto; right: calc(var(--inset-right) + 52px);
+      width: calc((100% - var(--inset-left) - var(--inset-right)) / 2 - 80px);
+      max-height: max(44px, calc(100% - var(--inset-top) - var(--inset-bottom) - 52px));
+    }
+  }
+  #map .maplibregl-ctrl-attrib-inner a { display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px; color: inherit; text-decoration: underline; }
+  /* Driver Jobs owns the end corner with Road status. Keep the compact credits toggle on the opposite edge. */
+  #map.driver-controls-right .maplibregl-ctrl-bottom-right { left: var(--inset-left); right: auto; width: 44px; }
+  #map.driver-controls-right .maplibregl-ctrl-bottom-right .maplibregl-ctrl { float: left; margin: 0; }
+  #map.credits-hidden .maplibregl-ctrl-attrib { display: none; }
+  .night #map .maplibregl-ctrl-attrib-inner { background: #1C1814; color: #F3ECE1; }
   .stop { position: relative; }
   .stop-label { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); box-sizing: border-box; max-width: var(--stop-chip-width, 170px); display: flex; align-items: center; gap: 6px; white-space: nowrap;
     background: #fff; color: #1A1612; font: 600 12px/1.75 "Readex Pro", system-ui, sans-serif; padding: 3px 10px; border-radius: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.22); pointer-events: none; }
@@ -204,7 +234,7 @@ ml.setRTLTextPlugin('/vendor/mapbox-gl-rtl-text.js', true).catch(() => undefined
 
 const state = { mode: config.mode ?? 'route', pinKind: config.pinKind === 'pickup' ? 'pickup' : 'dropoff', pickup: config.pickup ?? null, dropoff: config.dropoff ?? null, center: config.center ?? null,
   driver: config.driver ?? null, road: null, approach: null, closed: [], focus: undefined, user: config.user ?? null,
-  insets: { top: 0, bottom: 0, ...config.insets }, labels: null, eta: null, tilt: !!config.tilt };
+  insets: { top: 0, bottom: 0, ...config.insets }, labels: null, eta: null, tilt: !!config.tilt, tiltHidden: !!config.tiltHidden };
 const pinning = () => state.mode === 'pin';
 const free = () => state.mode !== 'route';
 const minZoom = () => free() ? 7 : 0;
@@ -212,6 +242,8 @@ const firstPoints = free() ? [state.center] : [state.pickup, state.dropoff, ...(
 if (!firstPoints.every(validPoint)) { clearTimeout(timer); fail(); throw new Error('bad points'); }
 let padding = config.padding ?? 0; // a shared map host carries one page from screen to screen: each screen sends its own margin
 const mapEl = document.getElementById('map');
+mapEl.classList.toggle('driver-controls-right', config.controlsSide === 'right');
+mapEl.classList.toggle('credits-hidden', config.creditsHidden === true);
 const hasStopLabel = () => !!(state.labels?.pickup || state.labels?.dropoff || state.eta);
 const stripWidth = () => mapEl.clientWidth - (state.insets.left ?? 0) - (state.insets.right ?? 0);
 const labelTop = () => hasStopLabel() ? (state.eta && stripWidth() < 220 ? 68 : 44) : 0;
@@ -246,19 +278,36 @@ const map = new ml.Map({
   container: 'map', style: 'https://tiles.openfreemap.org/styles/liberty',
   ...(free() ? { center: [state.center.longitude, state.center.latitude], zoom: config.zoom ?? 16 } : { bounds: fitBounds(firstPoints), fitBoundsOptions: { padding: fitPadding(), maxZoom: 15 } }),
   attributionControl: { compact: true },
+  locale: { 'AttributionControl.ToggleAttribution': config.language === 'ar' ? 'مصادر الخريطة' : 'Map credits' },
   // North up, no finger tilt (MAP.md): only the 3D control pitches the camera, and never past 45°.
   dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 45, maxZoom: 18, minZoom: minZoom(), renderWorldCopies: false,
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // a 2.8× phone draws twice the pixels for no visible gain on a map
   fadeDuration: 150,
 });
-// Some regional styles reference optional POI icons that are absent from the
-// sprite. A transparent fallback keeps MapLibre's console clean and leaves
-// the corresponding label visible.
+// Missing POI sprites must leave labels visible.
 map.on('styleimagemissing', event => {
   if (map.hasImage(event.id)) return;
   map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
 });
 map.touchZoomRotate.disableRotation();
+// MapLibre closes the panel on outside clicks as well as on the toggle. Keep
+// the drag hint out of the way of its links in both WebViews and frames.
+const credits = mapEl.querySelector('.maplibregl-ctrl-attrib');
+const reportCredits = () => {
+  const open = !!credits?.classList.contains('maplibregl-compact-show');
+  if (credits && credits.open !== open) credits.open = open;
+  send({ type: 'credits', open });
+};
+function closeCredits() {
+  credits?.classList.remove('maplibregl-compact-show');
+  reportCredits();
+}
+if (credits) {
+  // MapLibre toggles the class on click. Stop the summary's second, native
+  // toggle so it cannot invert the state the observer just synchronized.
+  credits.querySelector('summary')?.addEventListener('click', event => event.preventDefault());
+  new MutationObserver(reportCredits).observe(credits, { attributes: true, attributeFilter: ['class'] });
+}
 const canvasLabel = () => map.getCanvas().setAttribute('aria-label', !pinning() ? (config.language === 'ar' ? 'الخريطة' : 'Map')
   : config.language === 'ar' ? 'الخريطة. حرّكها أو اضغط على مكان لوضع الدبوس.' : 'Map. Move it or tap a place to position the pin.');
 canvasLabel();
@@ -277,8 +326,8 @@ const announceReady = () => {
   if (failed || !mapLoaded || !baseTileLoaded || announcedReady) return;
   announcedReady = true;
   clearTimeout(timer);
-  document.querySelector('.maplibregl-compact-show')?.classList.remove('maplibregl-compact-show');
   send({ type: 'ready' });
+  closeCredits();
 };
 // MapLibre can emit load even when every vector source request failed. Require
 // an actual basemap tile, not a GeoJSON overlay, before enabling the pin.
@@ -335,11 +384,14 @@ window.wind = update => {
   const newScene = update.scene !== undefined && update.scene !== drawnScene;
   if (newScene) drawnScene = update.scene;
   Object.assign(state, update);
+  if ('creditsHidden' in update) mapEl.classList.toggle('credits-hidden', update.creditsHidden === true);
+  if (newScene || state.mode !== drawnMode) closeCredits();
   if (update.insets) { state.insets = { top: 0, bottom: 0, ...update.insets }; insetCss(); if (!ready) pinAt(freePadding()); }
   if ('pinKind' in update) { state.pinKind = update.pinKind === 'pickup' ? 'pickup' : 'dropoff'; drawPin(); }
   const margin = Number.isFinite(update.padding) && update.padding >= 0 && update.padding !== padding;
   if (margin) padding = update.padding;
   if ('theme' in update) setTheme(update.theme === 'night');
+  if ('tiltHidden' in update) drawTilt();
   if (free() && update.center) pinDragged = false;
   if (ready) {
     if (newScene) enterScene();
@@ -516,7 +568,7 @@ function applyThreeD(animate = true) {
 const tilt = document.getElementById('tilt');
 if (config.language === 'ar') { tilt.style.right = 'auto'; tilt.style.left = 'calc(var(--inset-left) + 10px)'; }
 function drawTilt() {
-  tilt.hidden = !state.tilt || pinning() || still() || webglLost || failed || (ready && !buildingLayers.length);
+  tilt.hidden = !state.tilt || !!state.tiltHidden || pinning() || still() || webglLost || failed || (ready && !buildingLayers.length);
   tilt.textContent = threeD ? '2D' : '3D';
   tilt.setAttribute('aria-label', String(config.buildings ?? '3D buildings'));
   tilt.setAttribute('aria-pressed', String(threeD));
@@ -569,6 +621,7 @@ function applyMode() {
   if (map.getMinZoom() !== minZoom()) map.setMinZoom(minZoom());
   drawPin();
   pinEl.hidden = pinBase.hidden = !pinning();
+  mapEl.classList.toggle('placing-pin', pinning());
   canvasLabel();
   applyThreeD(false); // pin mode is flat and plain: pitch 0 and no buildings, at once. First: a pitch jump would cancel the refit below.
   if (free()) {

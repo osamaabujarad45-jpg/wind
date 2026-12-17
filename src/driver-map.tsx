@@ -32,5 +32,5 @@ export function DriverMap({ active, preview, top = 60, bottom, label, onHere, on
   }, [active]);
   const shown = preview ?? (active ? center : null);
   const at = shown ?? cities[0];
-  return <SceneMap fill mode="browse" center={{ latitude: at.latitude, longitude: at.longitude }} zoom={shown ? 15 : 9} user={preview ?? (active ? dot : null)} insets={{ top, bottom, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} label={label} />;
+  return <SceneMap fill mode="browse" center={{ latitude: at.latitude, longitude: at.longitude }} zoom={shown ? 15 : 9} user={preview ?? (active ? dot : null)} controlsSide={rtl ? 'left' : 'right'} insets={{ top, bottom, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} label={label} />;
 }

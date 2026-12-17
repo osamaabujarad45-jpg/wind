@@ -40,7 +40,7 @@ export type RouteMapProps = {
   shared?: boolean; tilt?: boolean;
 };
 export type PinMapProps = { center: Point; onChange: (point: Point) => void; onGesture?: () => void; onMoving?: () => void; onLoading?: () => void; onReady?: () => void; onFail?: () => void; height?: number;
-  fill?: boolean; insets?: MapInsets; user?: UserDot | null;
+  fill?: boolean; insets?: MapInsets; user?: UserDot | null; onCredits?: (open: boolean) => void;
   /** Baseline only: the camera zoom, and the zoom the user's pinch settled on (the zoom buttons of a full-screen pin). */
   zoom?: number; onZoom?: (zoom: number) => void;
   /** Public surfaces draw the baseline renderer only. */
@@ -100,7 +100,9 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   preview: { alignSelf: 'stretch', width: '100%', height: '100%', minHeight: 156, backgroundColor: palette.mapWash, overflow: 'hidden' },
   fullScreenPreview: { minHeight: 0 },
   drawing: { position: 'absolute' },
-  overlay: { position: 'absolute' },
+  // Pin the fallback overlay to both horizontal edges as well as the uncovered vertical slot. Without explicit
+  // edges, browser layout keeps the first measured auto-width/height when the sheet or viewport resizes.
+  overlay: { position: 'absolute', left: 0, right: 0 },
   column: { flexGrow: 1, justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   words: { backgroundColor: palette.card, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, gap: 2 },
   retry: { alignSelf: 'center', minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 16, backgroundColor: palette.card, borderRadius: 12 },

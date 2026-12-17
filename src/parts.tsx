@@ -9,7 +9,7 @@ import { NativePushRow } from './native-push-row';
 import { city, HISTORY_PAGE, isOpen, isolate, keepOlder, ltr, orderCode, withOlder, type Order, type Referral, type Service, aloud } from './model';
 import { dayKey, HEBRON } from './booking';
 import { arrivingNow, etaBucket, kmLabel } from './map-math';
-import { useSession } from './session';
+import { useSession, type Me } from './session';
 import { useOnce } from './use-once';
 import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraRequest } from './entra-auth';
 import { statusText, type Copy } from './copy';
@@ -519,14 +519,19 @@ export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
   </Appear>;
 }
 
+export function needsVerifyEmailNudge(me: Me | null | undefined, allowAdd = false): boolean {
+  const offerAdd = allowAdd && !!me?.capabilities?.offerRecoveryEmail;
+  const offerVerify = !!(me?.user.email && !me.user.emailVerifiedAt
+    && (me.capabilities?.emailVerification || me.capabilities?.emailResetLinkProof));
+  return offerAdd || offerVerify;
+}
+
 export function VerifyEmailNudge({ allowAdd = false, inline = false }: { allowAdd?: boolean; inline?: boolean }) {
   const { palette } = useTheme();
   const { me } = useSession();
   const { c } = useCopy();
   const offerAdd = allowAdd && !!me?.capabilities?.offerRecoveryEmail;
-  const offerVerify = me?.user.email && !me.user.emailVerifiedAt
-    && (me.capabilities?.emailVerification || me.capabilities?.emailResetLinkProof);
-  if (!offerAdd && !offerVerify) return null;
+  if (!needsVerifyEmailNudge(me, allowAdd)) return null;
   const title = offerAdd ? c.emailAdd : c.emailVerifyTitle;
   const guidance = offerAdd ? c.emailRecoveryNudge : c.emailVerifyForRecovery;
   if (inline) return <Txt variant="caption" style={{ paddingHorizontal: 14, paddingBottom: 8 }}>{guidance}</Txt>;

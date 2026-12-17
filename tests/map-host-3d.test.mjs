@@ -237,7 +237,7 @@ function load(file, modules, extra = {}) {
   assert.doesNotMatch(sheet, /styles\.panel\b|borderTopLeftRadius/, 'no opaque bottom slide covers the full-screen map');
   assert.match(sheet, /<PinMap fill height=\{height\}/);
   assert.match(sheet, /const pinFloat = Math\.round\(PIN_SHEET_FLOAT \+ PIN_SHEET_FLOAT_GROWTH \* \(scale - 1\)\) \+ \(safe\?\.bottom \?\? 0\);/, 'one fixed floating bottom clearance from text size only');
-  assert.match(sheet, /insets=\{\{ top: topHeight, bottom: pinFloat \}\}/, 'the pin sits at the centre of the free area');
+  assert.match(sheet, /insets=\{\{ top: topHeight, bottom: pinFloat, left: safe\?\.left, right: safe\?\.right \}\}/, 'the pin sits at the centre of the free area');
   assert.match(sheet, /reversePlace\(point, language, request\.signal\)/, 'what is under the pin is named, abortably');
   assert.match(sheet, /return \(\) => \{ request\.abort\(\); clearTimeout\(timer\); \};/, 'a new drag or closing aborts the request');
   assert.match(sheet, /const label = settled && answer\?\.key === spot \? answer\.hit : null;/, 'a moved pin never shows the last spot’s name');
@@ -496,7 +496,7 @@ function hostHarness() {
 {
   const calls = [];
   const ctx = { state: { mode: 'route' }, map: { getMinZoom: () => 0, setMinZoom() {}, setPadding: () => calls.push('padding'), jumpTo: () => calls.push('jump') },
-    minZoom: () => 0, drawPin() {}, pinEl: {}, pinBase: {}, canvasLabel() {}, free: () => false, pinning: () => false, still: () => false,
+    minZoom: () => 0, drawPin() {}, pinEl: {}, pinBase: {}, mapEl: { classList: { toggle() {} } }, canvasLabel() {}, free: () => false, pinning: () => false, still: () => false,
     applyThreeD: () => calls.push('threeD'), drawStops: () => calls.push('stops'), refit: () => calls.push('refit') };
   runInNewContext(`let drawnMode = 'pin', moved = true, pinDragged = true; ${segment('function applyMode()', "map.once('style.load'")} applyMode();`, ctx);
   assert.ok(calls.indexOf('threeD') >= 0 && calls.indexOf('threeD') < calls.indexOf('refit'), 'pin → route: the pitch settles first, so its jump cannot cancel the new fitBounds');
@@ -544,8 +544,8 @@ function hostHarness() {
   const sheet = read('../src/pin-sheet.tsx');
   assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1, height: Math\.round\(PIN_SHEET_ADDRESS \* scale\) \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>[\s\S]*?\{!failed && <View[\s\S]*?<Button title=\{c\.confirmPin\}/,
     'the address scrolls in a fixed-height floating top pill while Confirm floats at the bottom');
-  assert.match(sheet, /bottom: pinFloat \+ \(rtl \? 12 : 44\)/, 'English controls clear MapLibre’s bottom-right attribution');
-  assert.match(sheet, /flexDirection: short \? row : 'column'/, 'a sideways phone lays the controls in one row');
+  assert.match(sheet, /style=\{\[styles\.controls, end, \{ bottom: pinFloat \+ 4 \}, dragging && styles\.hidden\]\}/, 'floating controls stay above the confirm action');
+  assert.match(sheet, /<ScrollView style=\{\{ maxHeight: railRoom, flexGrow: 0 \}\} contentContainerStyle=\{\{ gap: 8 \}\}>/, 'controls stay in a scrollable rail when text or the viewport grows');
   assert.match(sheet, /\{zoomable && <IconButton compact icon="add"[\s\S]*\{zoomable && <IconButton compact icon="remove"/);
   assert.match(sheet, /\[title, label\?\.name, detail \|\| hint \|\| c\.pinSheetHint, spoken\]/, 'MAP.md §3: the pin’s title and coordinates are spoken');
   assert.match(read('../src/route-map.native.tsx'), /export const usePinZoom = \(\) => false;/, 'iOS (Apple or Google) has no zoom buttons');

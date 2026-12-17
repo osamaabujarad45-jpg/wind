@@ -50,7 +50,7 @@ function harness(opts = {}) {
       iconSize: {}, headingFont: {}, haptic: { tap() {} }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]), useLines: n => n,
       useCopy: () => ({ c: load('src/copy.ts').copy.en, row: 'row', language: 'en', rtl: false }) },
     'src/theme-context.tsx': { useTheme: () => ({ palette: {} }), themedStyles: make => () => make({}, {}) },
-    'src/parts.tsx': { OrderRow: 'OrderRow', ServiceIcon: 'ServiceIcon', useOrders: () => ({ data: orders }), tripTitle: () => 'Route' },
+    'src/parts.tsx': { OrderRow: 'OrderRow', ServiceIcon: 'ServiceIcon', useOrders: () => ({ data: orders }), tripTitle: () => 'Route', needsVerifyEmailNudge: () => !!opts.emailNudge },
     'src/api.ts': { useApi: (path, pollMs, gate) => {
       if (gate?.canLoad) opts.polls?.push({ path, pollMs, gate });
       return path === '/orders' ? { data: orders, error, reload } : path?.startsWith('/me/places') ? { data: places, reload: () => {} } : { data: undefined };
@@ -253,7 +253,13 @@ test('Personal home leads with the order that needs the customer, then a live ri
   const later = { ...trip, id: 5, service: 'parcel', status: 'searching', scheduledFor: Date.now() + 3_600_000 };
   const stripIds = tree => nodes(tree).filter(n => typeof n.type === 'function' && n.type.name === 'LiveOrderStrip').map(n => n.props.order.id);
   const moreLink = tree => nodes(tree).find(n => n.props.accessibilityRole === 'link' && /Other current orders|طلبات جارية أخرى/.test(n.props.accessibilityLabel ?? ''));
+  const single = harness({ orders: [search], places: { saved: [], recent: [] } });
+  const one = nodes(await single.render(home)).find(n => n.type === 'MapSheet');
+  assert.equal(one.props.expandable, true, 'even one order needs a grip when large text consumes the peek');
+  one.props.onOpenChange(true);
+  assert.deepEqual(Array.from(stripIds(nodes(await single.render(home)).find(n => n.type === 'MapSheet').props.children)), [4]);
   const h = harness({ orders: [later, search, parcel, shop, ride] });
+  nodes(await h.render(home)).find(n => n.type === 'MapSheet').props.onPeekSpace(240);
   const first = await h.render(home);
   assert.deepEqual(stripIds(first), [2, 1], 'two live strips lead: the timed consent, then the live ride (not the assigned parcel)');
   assert.deepEqual(visibleOrderIds(first), [], 'no full order card competes with the strips');
@@ -261,9 +267,35 @@ test('Personal home leads with the order that needs the customer, then a live ri
   assert.ok(more, 'the rest are one link away');
   more.props.onPress();
   assert.equal(h.pushes.at(-1), '/orders');
-  const second = await harness({ orders: [parcel, shop] }).render(home);
+  nodes(first).find(n => n.type === 'MapSheet').props.onOpenChange(true);
+  const expanded = nodes(await h.render(home)).find(n => n.type === 'MapSheet');
+  assert.equal(expanded.props.open, true);
+  assert.deepEqual(stripIds(expanded.props.header), [], 'the capped header cannot slice a second live order');
+  assert.deepEqual(Array.from(stripIds(expanded.props.children)), [2, 1], 'expanded orders scroll with Home');
+  const phone = harness({ orders: [parcel, shop] });
+  nodes(await phone.render(home)).find(n => n.type === 'MapSheet').props.onPeekSpace(240);
+  const second = await phone.render(home);
   assert.deepEqual(stripIds(second), [2, 3]);
   assert.equal(moreLink(second), undefined, 'no more link when every live order has a strip');
+  const sheet = nodes(second).find(n => n.type === 'MapSheet');
+  sheet.props.onPeekSpace(110); // OPPO CPH2127, 360dp wide, measured after the service footer
+  const peek = await phone.render(home);
+  assert.deepEqual(stripIds(peek), [2], 'only the urgent order fits above the tabs');
+  const stripGroup = tree => nodes(tree).find(n => n.props.onLayout && stripIds(n).length && n.type === 'View');
+  stripGroup(peek).props.onLayout({ nativeEvent: { layout: { height: 64 } } });
+  assert.equal(stripGroup(await phone.render(home)).props.style[1].marginBottom, 0);
+  sheet.props.onPeekSpace(85);
+  const short = await phone.render(home);
+  assert.equal(stripGroup(short).props.style[1].marginBottom, 21, 'no half link at the scroll boundary');
+  moreLink(short).props.onPress();
+  assert.equal(phone.pushes.at(-1), '/orders');
+  sheet.props.onPeekSpace(27);
+  assert.deepEqual(stripIds(await phone.render(home)), [], 'the enlarged footer leaves no sliver of a card');
+  sheet.props.onOpenChange(true);
+  assert.deepEqual(stripIds(await phone.render(home)), [2, 3], 'both orders appear when expanded');
+  sheet.props.onOpenChange(false);
+  sheet.props.onPeekSpace(240);
+  assert.deepEqual(stripIds(await phone.render(home)), [2, 3], 'a taller peek restores both orders');
 });
 
 test('Orders filters current and past work by service, including old loads under Send', async () => {
@@ -497,4 +529,33 @@ test('Home defers cache writes until hydration completes and preserves cached fi
   assert.equal(afterPlacesOnly.saved[0]?.note, 'Office', 'live /me/places updates saved places');
   assert.equal(afterPlacesOnly.recent[0]?.note, 'Clock Tower', 'cached recent destinations survive places-only partial load');
   assert.equal(afterPlacesOnly.shopDelivery?.note, 'Blue Gate', 'cached shopDelivery survives places-only partial load');
+});
+
+test('Home sheet stays non-expandable when body is empty and hides 3D toggle while open in portrait', async () => {
+  const emptyHome = harness({ orders: [], places: { saved: [], recent: [] } });
+  const emptyTree = await emptyHome.render(home);
+  const emptySheet = nodes(emptyTree).find(n => n.type === 'MapSheet');
+  assert.equal(emptySheet?.props.expandable, false, 'empty Home sheet does not expand into a blank cream screen');
+  assert.equal(emptySheet?.props.open, false);
+
+  const withPlaces = harness({
+    orders: [],
+    places: { saved: [{ id: 1, label: 'home', city: 'ramallah', note: 'Al-Manara', point: { latitude: 31.9038, longitude: 35.2034 } }], recent: [] },
+  });
+  let tree = await withPlaces.render(home);
+  const sheet = nodes(tree).find(n => n.type === 'MapSheet');
+  assert.equal(sheet?.props.expandable, true, 'Home sheet expands when saved places exist');
+  const mapNode = t => nodes(t).find(n => n.type === 'SceneMap' || n.type?.name === 'SceneMap');
+  assert.equal(mapNode(tree)?.props.tiltHidden, false, '3D toggle stays visible while sheet is at peek');
+  sheet.props.onOpenChange(true);
+  tree = await withPlaces.render(home);
+  assert.equal(mapNode(tree)?.props.tiltHidden, true, '3D toggle hides behind expanded portrait sheet');
+
+  // Switching to Shop when no nudge/error/cars exist collapses and locks expansion cleanly.
+  const shopTab = nodes(tree).find(n => n.type === 'Pressable' && n.props.accessibilityLabel === 'Shop');
+  shopTab.props.onPress();
+  tree = await withPlaces.render(home);
+  assert.equal(nodes(tree).find(n => n.type === 'MapSheet')?.props.expandable, false, 'Shop tab with empty body is not expandable');
+  assert.equal(nodes(tree).find(n => n.type === 'MapSheet')?.props.open, false, 'switching to empty Shop tab closes open sheet');
+  assert.equal(mapNode(tree)?.props.tiltHidden, false, 'closing sheet restores 3D toggle');
 });

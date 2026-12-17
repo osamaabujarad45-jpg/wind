@@ -29,11 +29,13 @@ function SheetDim({ y, travel }: { y: Animated.Value; travel: number }) {
     style={[StyleSheet.absoluteFill, { backgroundColor: sheetDepth.dim, zIndex: layers.mapOverlay, opacity }]} />;
 }
 
-export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, expandable = true }: {
+export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, onPeekSpace, safeBottom = true, scrollRef, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, expandable = true }: {
   header: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode;
   open: boolean; onOpenChange: (open: boolean) => void;
   /** The closed height: the map keeps its camera and pin clear of it. */
   onPeek?: (height: number) => void;
+  /** Room for summary content after the grip and measured footer, independent of the summary itself. */
+  onPeekSpace?: (height: number) => void;
   /** False inside tabs, where the tab bar already clears the system navigation bar. */
   safeBottom?: boolean;
   scrollRef?: React.RefObject<ScrollView | null>;
@@ -85,6 +87,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     : open
       ? Math.max(0, Math.min(HEADER_MIN, openBudget))
       : Math.max(0, closedBudget);
+  const peekMeasured = !open && room > 0 && (!footer || footerHeight > 0);
+  useEffect(() => {
+    if (peekMeasured) onPeekSpace?.(headerLimit);
+  }, [peekMeasured, onPeekSpace, headerLimit]);
   const topBound = Math.max(insets.top, topClearance);
   const maxExpanded = side ? sheetHeight : Math.max(peek, sheetHeight - topBound);
   const expanded = !expandable ? peek : Math.min(maxExpanded, side ? sheetHeight : Math.max(peek, Math.round(sheetHeight * expandedRatio)));

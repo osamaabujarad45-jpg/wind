@@ -16,14 +16,14 @@ import { SceneMap } from '../../scene-map';
 import { mapHostActive } from '../../map-host-state';
 import type { MapPlaceTap } from '../../map-bridge';
 import { PlaceSheet } from '../../place-sheet';
-import { statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
+import { needsVerifyEmailNudge, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from '../../place-detail';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
 import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs, SkeletonList } from '../../wind-kit';
-import { layers, radius, space } from '../../theme';
+import { layers, radius, sizes, space, type as typography } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
@@ -175,6 +175,9 @@ export default function Home() {
   const [open, setOpen] = useState(false);
   const [peek, setPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
+  // The shared map extends behind the tab bar. The sheet is measured inside
+  // the tab, so include the remaining height exactly once for the host.
+  const [sceneHeight, setSceneHeight] = useState(0);
   const side = useSideSheet();
   const [focused, setFocused] = useState(true);
   const [place, setPlace] = useState<MapPlaceTap | null>(null); // P-Place: a place tapped on the map
@@ -217,11 +220,22 @@ export default function Home() {
   }, [accountId]));
 
   // P-HomeActive (G3): up to two live strips at the top of the peek, most urgent first, then a link to the rest in Orders.
-  const stripCount = height < 660 || fontScale > wrapAbove ? 1 : 2;
+  // Window height alone misses the tab bar, safe areas and service footer. Reserve both
+  // title lines and the caption so a second card never starts behind the service tabs.
+  const [peekSpace, setPeekSpace] = useState<number | null>(null);
+  const compact = !open && active.length > 1;
+  const stripHeight = Math.max(sizes.rowTall, Math.ceil((2 * typography.title.line + typography.caption.line) * fontScale) + 2 * space[1]);
+  const pairHeight = 2 * stripHeight + space[2] + (active.length > 2 ? sizes.touchMin : 0);
+  const stripCount = compact && ((peekSpace ?? 0) < pairHeight || fontScale > wrapAbove) ? 1 : 2;
   const strips = active.slice(0, stripCount);
   const primaryDriver = strips[0] && !strips[0].driverTrackingEnded && strips[0].driverLocation ? strips[0].driverLocation : null;
   const more = active.length - strips.length;
   const moreLabel = fill(c.personalMoreActive, { n: more });
+  // On short browser viewports, start the link below the scroll boundary if its
+  // whole tap target cannot fit. The grip also reveals the remaining orders.
+  const [stripContent, setStripContent] = useState(0);
+  const remaining = (peekSpace ?? 0) - stripContent;
+  const linkGap = compact && remaining > 0 && remaining < sizes.touchMin ? remaining : 0;
   // P-Home: ServiceTabs (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
   const services = choice && <View style={styles.services}>
     <ServiceTabs label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
@@ -234,8 +248,24 @@ export default function Home() {
       router.push({ pathname: '/shop', params: { destinationOrder: String(shopAddress.id) } });
     }} />
     : <Txt variant="label">{c.serviceUnavailable}</Txt>;
-  return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
-    {focused && <SceneMap fill shared tilt onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
+  // The limited peek header can cut off a second live order. Expanded, keep
+  // all live orders and the rest of Home in one continuous scroll area.
+  const liveOrders = <>
+    {strips.length > 0 && <View style={[styles.strips, compact && { marginBottom: linkGap }]}
+      onLayout={compact ? e => setStripContent(Math.ceil(e.nativeEvent.layout.height)) : undefined}>
+      {strips.map(order => <LiveOrderStrip key={order.id} order={order} compact={compact} />)}
+    </View>}
+    {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
+      <Txt variant="label" style={{ color: palette.olive }}>{moreLabel}</Txt>
+    </Press>}
+  </>;
+  const hasHomeBody = active.length > 0 || needsVerifyEmailNudge(me) || !!error || !data || !!cars
+    || (!!service && service !== 'shop' && (quickPlaces.length > 0 || !!here));
+  const sheetOpen = hasHomeBody && open;
+  if (!hasHomeBody && open) setOpen(false);
+  return <View onLayout={mapHostActive() ? e => setSceneHeight(e.nativeEvent.layout.height) : undefined}
+    pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
+    {focused && <SceneMap fill shared sceneHeight={sceneHeight} tilt tiltHidden={sheetOpen && !side} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">
@@ -246,24 +276,23 @@ export default function Home() {
         <MapChip icon="trail-sign-outline" label={c.personalRoads} onPress={() => router.push('/roads')} />
       </View>
     </SafeAreaView>
-    {!(open && !side) && <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 44) }]}>
+    {!(sheetOpen && !side) && <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 52) }]}>
       <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
     </View>}
-    {!!locationNote && !(open && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 66 : 98) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
+    {!!locationNote && !(sheetOpen && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 68 : 108) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
     {place ? <PlaceSheet place={place} here={here} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
       onClose={() => setPlace(null)} onPeek={setPeek} />
-    : <MapSheet open={open} onOpenChange={setOpen} onPeek={setPeek} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
+    : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
-      header={<View style={{ paddingBottom: 4 }}>
-        {strips.length > 0 && <View style={styles.strips}>{strips.map(order => <LiveOrderStrip key={order.id} order={order} />)}</View>}
-        {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
-          <Txt variant="label" style={{ color: palette.olive }}>{moreLabel}</Txt>
-        </Press>}
-        {!!error && !open && <View accessibilityLiveRegion="polite" style={styles.banner}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
-        {!open && renderPlaces(0, peekPlaces)}
+      header={!sheetOpen && <View style={{ paddingBottom: compact ? 0 : space[1] }}>
+        {/* An enlarged service footer may leave less than one card. The grip opens the full list. */}
+        {(peekSpace === null || peekSpace >= sizes.rowTall) && liveOrders}
+        {!!error && <View accessibilityLiveRegion="polite" style={styles.banner}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
+        {renderPlaces(0, peekPlaces)}
       </View>}>
+      {sheetOpen && liveOrders}
       <VerifyEmailNudge />
       <ErrorText>{error && c.updatesPaused}</ErrorText>
       {!data && (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={2} />)}
@@ -271,11 +300,11 @@ export default function Home() {
         <Ionicons name="car-outline" size={iconSize.sm} color={palette.olive} />
         <Txt variant="caption" style={{ flex: 1 }}>{nearbyLabel}</Txt>
       </Row>}
-      {open && service && service !== 'shop' && quickPlaces.length > 0 && <>
+      {sheetOpen && service && service !== 'shop' && quickPlaces.length > 0 && <>
         <Section title={c.personalSavedAndRecent} />
         {renderPlaces(0)}
       </>}
-      {open && service && service !== 'shop' && placeAt && <>
+      {sheetOpen && service && service !== 'shop' && placeAt && <>
         <Section title={c.personalNearbyPlaces} />
         <ErrorText>{nearbyPlaces.error && err(nearbyPlaces.error)}</ErrorText>
         {!nearbyPlaces.data && (nearbyPlaces.error ? <Loading failed onRetry={nearbyPlaces.reload} /> : <SkeletonList rows={3} />)}
@@ -300,7 +329,7 @@ export default function Home() {
 }
 
 /** One live order as a strip: the state word, then who · plate · where (or the route before a captain is assigned). */
-function LiveOrderStrip({ order }: { order: Order }) {
+function LiveOrderStrip({ order, compact }: { order: Order; compact: boolean }) {
   const { c, language, rtl } = useCopy();
   const { time } = useFormat();
   const route = tripTitle(order, language, rtl);
@@ -309,7 +338,7 @@ function LiveOrderStrip({ order }: { order: Order }) {
   const subtitle = who.filter(Boolean).join(' · ');
   const title = statusText(c, order);
   // The shop asked about a change: the order waits on the customer, so the strip asks for attention, not patience.
-  return <LiveStrip status={order.status} attention={order.shop?.state === 'awaiting_approval'} title={title} subtitle={subtitle}
+  return <LiveStrip compact={compact} status={order.status} attention={order.shop?.state === 'awaiting_approval'} title={title} subtitle={subtitle}
     accessibilityLabel={[orderCode(order.id), c[order.service], title, subtitle].join(', ')} onPress={() => router.push(`/order/${order.id}`)} />;
 }
 
