@@ -1,7 +1,7 @@
 // Edit profile: display name (POST /api/me). The phone card proves control with a code and changes the number only with the current password.
 import { cloneElement, useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, apiSessionRevision } from '../api';
 import { announce } from '../announcements';
 import { ltr, normalizeEmail } from '../model';

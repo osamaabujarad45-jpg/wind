@@ -178,6 +178,8 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.match(orderSrc, /!focusedPanel && finding && !accept/, 'focused cancel/problem/safety panels suppress competing offers header');
   assert.match(orderSrc, /!focusedPanel && activeStatuses\.includes\(order\.status\)/, 'focused panels suppress competing live summary header');
   assert.match(orderSrc, /topClearance=\{topBar\}/, 'order MapSheet clears top bar');
+  assert.match(orderSrc, /\{!focusedPanel && <>/, 'focused cancel/problem/safety panels suppress competing order body sections');
+  assert.match(orderSrc, /expandedRatio=\{cancelOpen \|\| problemOpen \? 0\.66 : sheet\.full\}/, 'cancel and problem panels keep map visible above the sheet');
   assert.match(orderSrc, /params: \{ again: String\(order\.id\), service: order\.service \}/, 'Order again passes order service immediately');
   assert.match(orderSrc, /const handleSheetOpenChange = \(next: boolean\) => \{[\s\S]*setCancelSheet\(\{ id, open: false \}\)/, 'collapsing MapSheet resets cancel/problem/safety panel state');
 

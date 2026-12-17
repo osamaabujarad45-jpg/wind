@@ -47,6 +47,14 @@ export type SceneMapProps = {
 };
 
 let scenes = 0;
+const EMPTY_CARS: { latitude: number; longitude: number }[] = [];
+const carsCache = new WeakMap<Point[], { latitude: number; longitude: number }[]>();
+function mapCars(cars?: Point[] | null) {
+  if (!cars?.length) return EMPTY_CARS;
+  let cached = carsCache.get(cars);
+  if (!cached) { cached = cars.map(car => ({ latitude: car.latitude, longitude: car.longitude })); carsCache.set(cars, cached); }
+  return cached;
+}
 
 export function SceneMap(props: SceneMapProps) {
   // The persistent host (src/map-host.tsx) draws a full-screen `shared` map on Android; iOS and web boot each screen's own page.
@@ -112,7 +120,7 @@ export function SceneMapView(props: SceneMapProps) {
     // Cleared fields cross as cleared: the next screen on a shared page never keeps the last one's focus or insets.
     closed: closed ?? [], focus: focus ?? null, stale: !!stale, follow: !!follow, user: dot, insets: insets ?? { top: 0, bottom: 0 }, labels: labels ?? null, eta: eta ?? null, ...(spokenLabel && { label: spokenLabel }),
     // Always send the collection so a later empty response removes markers from the page.
-    cars: (cars ?? []).map(car => ({ latitude: car.latitude, longitude: car.longitude })),
+    cars: mapCars(cars),
     theme: night ? 'night' as const : 'day' as const, padding: margin, tilt: !!props.tilt, ...(props.scene !== undefined && { scene: props.scene }) };
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     {/* Never a blank box while the page loads over a slow connection. */}

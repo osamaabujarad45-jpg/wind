@@ -1,5 +1,4 @@
 const API_PREFIX = '/api/';
-const NUMERIC_ID = /^\d+$/;
 const TRACK_TOKEN = /^[a-f0-9]{64}$/;
 const percentile = (values: readonly number[], fraction: number): number | null => {
   if (!values.length) return null;

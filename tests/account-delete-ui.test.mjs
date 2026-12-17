@@ -27,7 +27,7 @@ function account({ linked = true } = {}) {
   const modules = {
     react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-native': { Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View', Share: {} },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {} }, './model': model, './booking': {}, './map-math': {}, './copy': copy,
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' }, 'expo-router': { router: {} }, './model': model, './booking': {}, './map-math': {}, './copy': copy,
     './format-money': { formatMoney: () => '' },
     './api': { api: async (path, body) => { calls.push({ path, body });
       if (path.endsWith('/challenge')) { if (!linked) throw new Error('entra_unavailable'); if (challengeFails) throw new Error('offline'); return { nonce: `nonce-${++challengeCount}` }; }

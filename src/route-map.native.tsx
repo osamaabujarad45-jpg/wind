@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import MapView, { Circle, Marker, Polyline } from 'react-native-maps';
 import { bearing, glider, fitBounds, overviewFrame, pinFrame, routeFramePoints, type OverviewFrame } from './map-math';
 import GoogleRouteMap, { PinMap as GooglePinMap } from './google-map.native';

@@ -23,7 +23,7 @@ const modules = {
     return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; changed = true; }];
   } },
   'react-native': { StyleSheet: { create: value => value, hairlineWidth: 1 }, View: 'View' },
-  '@expo/vector-icons': { Ionicons: 'Ionicons' },
+  '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
   '../../api': {
     useApi: path => path === '/driver/cash' ? { data, reload: async () => {} } : {},
     api: async (path, command) => { requests.push([path, command.decision]); },

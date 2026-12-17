@@ -3,7 +3,7 @@
 // ListRow, Badge, Pulse, Radar, Empty, CodeField, Choices, FilterChips, Stepper, TabBar) stay in ./ui and are used as they are.
 import { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { OrderStatus, Service } from './model';
 import { journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';

@@ -50,20 +50,34 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     const timer = setTimeout(() => { if (!terminal.current) { terminal.current = true; failed.current(); } }, mapReadyMs() + 5_000); // after the page's own deadline
     return () => clearTimeout(timer);
   }, [state]);
-  const json = update ? JSON.stringify(update) : '';
+  const fieldCache = useRef<Record<string, { value: unknown; json: string }>>({});
   useEffect(() => {
     // The page can take updates as soon as its style is parsed; the tiles may still be loading.
-    if (!json) return;
-    const parsed = JSON.parse(json) as { center?: Point; zoom?: number; mode?: string; scene?: unknown } & Record<string, unknown>;
+    if (!update) return;
+    const parsed = update as { center?: Point; zoom?: number; mode?: string; scene?: unknown } & Record<string, unknown>;
+    const entries = Object.entries(parsed);
+    let fingerprint = '';
+    const cachedJson: Record<string, string> = {};
+    for (let i = 0; i < entries.length; i++) {
+      const [key, value] = entries[i]!;
+      const cached = fieldCache.current[key];
+      const serialized = cached && Object.is(cached.value, value) ? cached.json : JSON.stringify(value);
+      if (serialized !== undefined) {
+        if (!cached || !Object.is(cached.value, value)) fieldCache.current[key] = { value, json: serialized };
+        cachedJson[key] = serialized;
+        fingerprint += `${key}:${serialized}\0`;
+      }
+    }
+    if (!fingerprint) return;
     const { center, ...rest } = parsed;
     // Only a new centre re-arms the guard: another field changing, or drawing→ready, must not undo a gesture that already took over.
-    const centerKey = center ? JSON.stringify(center) : '';
+    const centerKey = center ? (cachedJson.center ?? JSON.stringify(center)) : '';
     if (center && armed.current !== centerKey) {
       armed.current = centerKey;
       expectedCenter.current = center; // the centre the bridge must report; a gesture invalidates it
     }
-    if (state === 'loading' || sent.current === json) return;
-    sent.current = json;
+    if (state === 'loading' || sent.current === fingerprint) return;
+    sent.current = fingerprint;
     // A gesture report is already on screen, and a centre already sent must not pull the camera back when another field
     // changes: only a centre that is new, and not the one the map just reported, crosses as a camera command. Entering a
     // mode always carries it: the page goes back to the last centre it was told, which may be older than the camera.
@@ -79,7 +93,13 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     const echo = !center || (!entered && sameCamera);
     if (center) cameraSent.current = { center, zoom: parsed.zoom };
     // Only fields that changed cross again; the page's first message (a fresh boot or reload) gets the whole snapshot.
-    const { changed, seen } = changedFields(rest, crossed.current);
+    const prevCrossed = crossed.current;
+    const changed: Record<string, unknown> = {}, seen: Record<string, string> = { ...prevCrossed };
+    for (const [key, value] of Object.entries(rest)) {
+      const serialized = cachedJson[key] ?? JSON.stringify(value);
+      if (!prevCrossed || prevCrossed[key] !== serialized) changed[key] = value;
+      seen[key] = serialized;
+    }
     crossed.current = seen;
     // Entering a mode resets the page's map label: it is sent with the mode even when its words did not change.
     if (('mode' in changed || 'scene' in changed) && 'label' in rest) changed.label = rest.label;
@@ -87,7 +107,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     const message = echo ? changed : { ...changed, center, ...(Number.isFinite(parsed.zoom) && { zoom: parsed.zoom }) };
     if (!Object.keys(message).length) return;
     send.current(JSON.stringify(message));
-  }, [state, json, boot]);
+  }, [state, update, boot]);
   const receive = (data: unknown) => {
     if (terminal.current) return;
     let m: MapMessage;

@@ -107,7 +107,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
       View: 'View',
     },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './api': { api: apiImpl, errorCode: () => '' },
     './model': model,
     './parts': { ServiceIcon: 'ServiceIcon' },
@@ -126,7 +126,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
       useCopy: () => ({ c: copy[language], language, row: language === 'ar' ? 'row-reverse' : 'row', rtl: language === 'ar', align: language === 'ar' ? 'right' : 'left', openLink }),
     },
     './theme-context': { useTheme: () => ({ palette: {} }), themedStyles: fn => () => fn({}) },
-    './theme': { face: { medium: 'ReadexPro_500Medium' } },
+    './theme': { face: { medium: 'ReadexPro_500Medium' }, layers: { modal: 7 } },
   };
 
   const { TripSearch, formatSearchDistance } = compileModule('src/trip-search.tsx', mocks, {

@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { statusText } from './copy';
 import { city, isolate, runSheet, type Order } from './model';
 import { useTheme } from './theme-context';

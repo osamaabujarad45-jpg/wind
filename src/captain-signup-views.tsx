@@ -2,7 +2,7 @@
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, StyleSheet, Switch, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, ltr, type Vehicle } from './model';
 import {
   CAPTAIN_VEHICLE_ORDER,

@@ -2,7 +2,7 @@
 // /help?topic=password opens that answer directly (linked from "Forgot password?" on sign-in).
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, privacyUrl, SUPPORT_URL } from '../api';
 import { apiSessionRevision, apiSessionSigningOut, subscribeApiSessionRevision } from '../api-client';

@@ -4,7 +4,7 @@
 // diagram-with-Retry on failure — but readiness waits for loaded tiles, not map initialization.
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { fitBounds, overviewFrame, pinFrame, routeFramePoints, type OverviewFrame } from './map-math';
 import { useReducedMotion } from './motion';

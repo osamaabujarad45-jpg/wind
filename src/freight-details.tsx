@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { freightFieldProblem, type FreightDraft, type FreightFieldKey } from './freight-scope';
 import type { Order } from './model';
 import { useFormat } from './parts';

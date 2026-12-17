@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion, ZoomIn } from '../../motion';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api, API_URL, ApiError, apiSessionRevision, useApi, useLiveFix } from '../../api';
 import { canOrderAgain, canSendAnother, newRequestId, scheduleSlots } from '../../booking';
@@ -48,7 +48,7 @@ import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../
 import {
   Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
-import { layers, motion, radius, space } from '../../theme';
+import { layers, motion, radius, sheet, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
 
@@ -175,11 +175,13 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Live ETA ignores checkpoints; a recent slow/closed report on the route drops its upper bound (SPEC-road-aware-eta.md).
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
   const alerts = order ? roadAlerts(roads, order.pickupCity, order.dropoffCity) : [];
+  const liveClock = !order || (!finishedStatuses.includes(order.status) && order.status !== 'cancelled') || !!order.blockReview;
   useFocusEffect(useCallback(() => {
     setNow(Date.now());
+    if (!liveClock) return;
     const timer = setInterval(() => setNow(Date.now()), 5_000); // location age and arrival clock stay current
     return () => clearInterval(timer);
-  }, []));
+  }, [liveClock]));
 
   // "Messages only" is remembered per account on this device, so the next order opens with the rider's last choice.
   useEffect(() => {
@@ -668,6 +670,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       }}
       onMessage={canChat ? () => { setCallTarget(null); openChat?.(); } : undefined}
       onClose={() => setCallTarget(null)} />}
+    {!focusedPanel && <>
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
       <Row gap={8}>
         <Ionicons name="checkmark-circle" size={20} color={palette.olive} />
@@ -1023,6 +1026,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       {maneuver && <ListRow label={c.helpWithOrder} icon="help-circle-outline"
         onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} />}
     </View>
+    </>}
   </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
@@ -1052,7 +1056,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         </View>
       </View>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} onRefresh={reload} scrollRef={sheetScroll}
+    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll}
       scrollHeader={!focusedPanel && (active || finding)}
       header={<View style={{ paddingBottom: focusedPanel || offersAtPeek ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}

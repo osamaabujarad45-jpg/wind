@@ -3,7 +3,7 @@ import { deadlineMilliseconds, serverOffset } from '../api-clock';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Keyboard, Linking, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '../api';
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
@@ -146,10 +146,12 @@ function BookForm() {
   const sharedSeats = service === 'ride' && shared && pooling && sharedCorridor;
   const [priority, setPriority] = useState<ParcelPriority>('standard'); // A12: parcels only
   const [cashPayer, setCashPayer] = useState<CashPayer>('sender'); // B-ParcelPrice (7 Dec 2026): sender at pickup vs recipient at delivery
-  // 12:00 Jerusalem, judged on the server's clock; the form re-judges it every 15 s.
-  const [clock, setClock] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 15_000); return () => clearInterval(timer); }, []);
-  const sameDayOpen = sameDayBookingOpen(clock + serverOffset());
+  // 12:00 Jerusalem, judged on the server's clock; the form re-judges it every 15 s (no re-render until the cutoff flips).
+  const [sameDayOpen, setSameDayOpen] = useState(() => sameDayBookingOpen(Date.now() + serverOffset()));
+  useEffect(() => {
+    const timer = setInterval(() => setSameDayOpen(sameDayBookingOpen(Date.now() + serverOffset())), 15_000);
+    return () => clearInterval(timer);
+  }, []);
   const [loadingHelp, setLoadingHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -428,10 +430,10 @@ function BookForm() {
     }
     if (which === 'pickup') {
       setPickupCity(place.city); setPickupPoint(place.point); setPickupChosen(true); edit('pickupNote', setPickupNote)(place.note);
-      if (dropoffChosen) setStep('trip'); else { setField('dropoff'); setStep('search'); }
+      if (dropoffChosen) { resizeBookingSheet(false); setStep('trip'); } else { setField('dropoff'); setStep('search'); }
     } else {
       setDropoffCity(place.city); setDropoffPoint(place.point); setDropoffChosen(true); edit('dropoffNote', setDropoffNote)(place.note);
-      if (pickupChosen) setStep('trip'); else { setField('pickup'); setStep('search'); }
+      if (pickupChosen) { resizeBookingSheet(false); setStep('trip'); } else { setField('pickup'); setStep('search'); }
     }
   };
   const applyHomeDestination = useEffectEvent((place: TripPlace) => applyPlace('dropoff', place));
@@ -1092,7 +1094,7 @@ function BookForm() {
         const locateCount = 3 + (!locating && !pinMoving && !!pinServed && !!pinPhone ? 1 : 0) + (!locating && !pinMoving && !!pinServed && !!pinWebsite ? 1 : 0);
         const stackRow = side || pinFloat + pinDockClearance + (rtl ? 12 : 44) + locateCount * 56 > windowHeight - pinTopHeight - 8;
         return <View pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-          style={[styles.locate, rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat + pinDockClearance + (rtl ? 12 : 44) }, stackRow && { flexDirection: row }, pinMoving && styles.pinHidden]}>
+          style={[styles.locate, { zIndex: layers.controls }, rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat + pinDockClearance + (rtl ? 12 : 44) }, stackRow && { flexDirection: row }, pinMoving && styles.pinHidden]}>
           {/* The mapped place's phone and site live in the end-corner stack so the address keeps full width even at 320dp. */}
           {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
           {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
@@ -1462,17 +1464,17 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   bookingAction: { paddingTop: space[2], flexShrink: 0 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], paddingBottom: space[2], zIndex: layers.topBar },
   topCard: { alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
-  pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2] },
+  pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   pinTopRow: { alignItems: 'center', gap: space[2] },
   pinTopCard: { flex: 1, alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.xl, paddingHorizontal: space[3], paddingVertical: space[1], borderWidth: 1, borderColor: palette.line },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
   locate: { position: 'absolute', gap: space[2] },
   pinAddress: { justifyContent: 'center' },
-  pinNotice: { position: 'absolute', left: space[3], right: space[3] },
-  pinCoach: { position: 'absolute', alignItems: 'center' },
+  pinNotice: { position: 'absolute', left: space[3], right: space[3], zIndex: layers.topBar },
+  pinCoach: { position: 'absolute', alignItems: 'center', zIndex: layers.controls },
   pinNoticeCard: { alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], minHeight: sizes.control },
-  pinAction: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space[4], paddingBottom: space[3], alignItems: 'center' },
+  pinAction: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space[4], paddingBottom: space[3], alignItems: 'center', zIndex: layers.dock },
   pinActionInner: { width: '100%', maxWidth: 420 },
   pinAskWind: { marginTop: space[2], alignSelf: 'center', backgroundColor: palette.card, borderRadius: radius.pill, borderWidth: 1, borderColor: palette.line },
   pinUnavailableCard: { gap: space[3], padding: space[4], borderRadius: radius.lg, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, type TextInput } from 'react-native';
 import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { city, foldPlace, isolate, isOpen, orderCode, type Service } from '../../model';
 import { bookingService, personalServices, type PersonalService } from '../../personal-services';
 import { MoreOrders, OrderRow, useOrders } from '../../parts';
@@ -54,16 +54,16 @@ export default function Orders() {
     void storage.set(presetsKey, JSON.stringify(next)).catch(() => {});
   };
   const labels = { ride: c.personalRide, send: c.personalSend, shop: c.personalShop };
-  const periodOrders = data?.filter(order => isOpen(order) === (period === 'current'));
+  const periodOrders = useMemo(() => data?.filter(order => isOpen(order) === (period === 'current')), [data, period]);
   const enabled = me?.capabilities?.enabledServices ?? ['parcel'];
-  const existingLines = new Set(periodOrders?.map(order => orderLine(order.service)));
+  const existingLines = useMemo(() => new Set(periodOrders?.map(order => orderLine(order.service))), [periodOrders]);
   const lines = personalServices.filter(line => bookingService(line, enabled) || existingLines.has(line));
   const service = selectedService !== 'all' && lines.includes(selectedService) ? selectedService : 'all';
-  const byService = service === 'all' ? periodOrders : periodOrders?.filter(order => orderLine(order.service) === service);
+  const byService = useMemo(() => (service === 'all' ? periodOrders : periodOrders?.filter(order => orderLine(order.service) === service)), [periodOrders, service]);
   const needle = foldPlace(query);
-  const visible = !needle ? byService : byService?.filter(order => foldPlace([order.recipientName, order.recipientPhone, orderCode(order.id), String(order.id),
+  const visible = useMemo(() => (!needle ? byService : byService?.filter(order => foldPlace([order.recipientName, order.recipientPhone, orderCode(order.id), String(order.id),
     city(order.pickupCity).ar, city(order.pickupCity).en, city(order.dropoffCity).ar, city(order.dropoffCity).en]
-    .filter(Boolean).join(' ')).includes(needle));
+    .filter(Boolean).join(' ')).includes(needle))), [byService, needle]);
   // Past may still have older pages. Neither a tally nor an empty claim describes unseen orders.
   const partialHistory = period === 'past' && !!more;
   const parcels = partialHistory ? [] : (visible ?? []).filter(order => order.service === 'parcel');

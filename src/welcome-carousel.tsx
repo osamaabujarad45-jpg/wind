@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PanResponder, ScrollView, StyleSheet, useWindowDimensions, View, type ColorValue, type DimensionValue } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { CopyKey } from './copy';
 import type { Service } from './model';
 import { InstallLink } from './install-link';

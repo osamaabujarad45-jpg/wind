@@ -1,3 +1,5 @@
+import { createHash, createHmac } from 'node:crypto';
+
 export type SmsResult = { state: 'accepted'|'failed'|'unknown'|'obsolete'; attempted: boolean; httpStatus?: number };
 export type PhoneConfig = { enabled: boolean; hmacKey?: Buffer; secretVersion: string; provider: 'ooredoo_communication' | 'acs';
   acsEndpoint: string; acsKey: string; acsSender: string;
@@ -108,7 +110,6 @@ export class OoredooCommunication {
   }
 }
 
-import { createHash, createHmac } from 'node:crypto';
 
 /** Azure Communication Services SMS (REST 2021-03-07, HMAC-SHA256 key auth).
  * Same acceptance contract as Ooredoo: 202 means the provider accepted the

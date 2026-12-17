@@ -132,7 +132,7 @@ for (const [input, expected] of [
   const modules = {
     react, 'react/jsx-runtime': { Fragment: 'Fragment', jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: {}, Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {} },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' }, 'expo-router': { router: {} },
     '../api': { apiSessionRevision: () => 0, api: async (path, body) => {
       calls.push({ path, body });
       if (path === '/auth/options') return { registrationOpen: true, emailReset: !linkMode, ...(linkMode && { emailResetLinkProof: true }) };

@@ -41,7 +41,7 @@ function harness(mode) {
     'react-native': { Platform: { OS: 'android' }, View: 'View',
       AppState: { get currentState() { return world.app; }, addEventListener: (_event, fn) => { appListeners.add(fn); return { remove: () => appListeners.delete(fn) }; } } },
     'expo-constants': { __esModule: true, default: { expoConfig: { extra: { googleMaps: { android: true } } } } },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './api': { useApi },
     './map-mode': { useMapMode: () => [mode] },
     './ui': {},

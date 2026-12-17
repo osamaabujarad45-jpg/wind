@@ -32,7 +32,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
       },
     },
     'react-native': { Linking: { openSettings: async () => {}, openURL: async () => {}, sendIntent: async () => {} }, Platform: { OS: 'android' }, StyleSheet: { create: x => x, hairlineWidth: 1 }, View: 'View' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'expo-router': { router: { push() {} }, useFocusEffect() {} },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '../../api': { api: async () => ({}), ApiError: Error, apiSessionRevision: () => 1, SUPPORT_URL: '', useApi: path => path === '/driver/earnings' ? { data: { today: { net: 0, earnedNet: 0, jobs: 0 } }, reload: async () => {} } : path?.startsWith('/jobs') ? { data: { version: 1, jobs, nextCursor: null }, reload: async () => {} } : { data: { eligibleForMatching: true }, reload: async () => {} } },

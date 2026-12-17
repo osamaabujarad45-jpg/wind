@@ -5,7 +5,7 @@
 // Retry; MapLibre stays the default and the fallback, and Google geometry never reaches a MapLibre overlay.
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { farJump, fitBounds, glideMs, overviewFrame, pinFrame, routeFramePoints, turn, type OverviewFrame } from './map-math';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { mapReadyMs } from './runtime-config';

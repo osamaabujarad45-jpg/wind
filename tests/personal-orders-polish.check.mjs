@@ -40,6 +40,7 @@ function ordersScreen(lang) {
   const mock = {
     react: {
       useEffect() {},
+      useMemo: fn => fn(),
       useRef: () => ({ current: searchInput }),
       useState(initial) {
         const key = slot++;
@@ -52,7 +53,7 @@ function ordersScreen(lang) {
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
     'react-native': { View: 'View', StyleSheet: { hairlineWidth: 1 } },
     'expo-router': { router: { navigate: path => calls.push(path) } },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '../../model': model,
     '../../personal-services': personal,
     '../../parts': { MoreOrders: 'MoreOrders', OrderRow: 'OrderRow', useOrders: () => context },

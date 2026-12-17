@@ -85,7 +85,7 @@ expectMatch(ms, `\\.\\.\\.motion\\.sheetSpring\\b`, 'map-sheet.tsx spring must r
   const stubs = {
     react: { ...React, useEffect: () => {}, useState: v => [v, () => {}] },
     'react-native': { Animated: {}, Platform: { OS: 'ios' }, Pressable: 'Pressable', StyleSheet: { create: s => s }, View: 'View', useWindowDimensions: () => ({ fontScale: 1 }) },
-    '@expo/vector-icons': { Ionicons },
+    '@expo/vector-icons': { Ionicons }, '@expo/vector-icons/Ionicons': { __esModule: true, default: Ionicons },
     './theme': { journeyState, layers, lineOf: {}, motion, radius: {}, sizes: {}, space: {} },
     './theme-context': { themedStyles: () => () => ({}), useTheme: () => ({ stateLook: stateLook.day }) },
     './motion': { useReducedMotion: () => false },

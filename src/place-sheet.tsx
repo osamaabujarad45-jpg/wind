@@ -30,8 +30,8 @@ export function placeDistance(from: Point | null | undefined, to: Point, c: { km
   return km < 1 ? fill(c.mAway, { m: Math.max(10, Math.round(km * 100) * 10) }) : fill(c.kmAway, { km: km < 10 ? km.toFixed(1) : Math.round(km) });
 }
 
-export function PlaceSheet({ place, here, service, onClose, onPeek }: {
-  place: MapPlaceTap; here?: Point | null; service?: Service; onClose: () => void; onPeek?: (height: number) => void;
+export function PlaceSheet({ place, here, service, topClearance = 0, onClose, onPeek }: {
+  place: MapPlaceTap; here?: Point | null; service?: Service; topClearance?: number; onClose: () => void; onPeek?: (height: number) => void;
 }) {
   const { palette } = useTheme();
   const { c, language, row, rtl, openLink } = useCopy();
@@ -68,7 +68,7 @@ export function PlaceSheet({ place, here, service, onClose, onPeek }: {
     onClose();
   };
   // Peek-only: everything about the place is in its summary, which scrolls at large text; there is no body to open into.
-  return <MapSheet open={false} onOpenChange={() => undefined} expandable={false} scrollHeader onPeek={onPeek} safeBottom={false}
+  return <MapSheet open={false} onOpenChange={() => undefined} expandable={false} scrollHeader topClearance={topClearance} onPeek={onPeek} safeBottom={false}
     header={<View style={styles.header}>
       <View style={[styles.title, { flexDirection: row }]}>
         <Txt variant="h1" header clamp={2} style={{ flex: 1 }}>{isolate(place.name)}</Txt>
