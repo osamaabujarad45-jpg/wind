@@ -572,6 +572,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const dockAccept = !shortUpright;
   // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
   const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
+  const compactSearch = isCustomer && finding && !offersAtPeek && !focusedPanel && !sheetShown && shortUpright;
+  const waitLabel = isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted' && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
   const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
     ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
     : null;
@@ -1056,9 +1058,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       </View>}
     </SafeAreaView>
     <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} onRefresh={reload} scrollRef={sheetScroll}
-      // A no-offer searching order needs its status line fully readable while collapsed, even in a
-      // 320x360 split window at 200% text. Offer rows still use the bounded header so the map keeps its share.
-      scrollHeader={!focusedPanel && (active || finding) && (!finding || sheetShown || offersAtPeek)}
+      scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
       header={<View style={{ paddingBottom: focusedPanel || offersAtPeek ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
@@ -1076,11 +1076,12 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* P-Searching (G2): the state line, then the offers at peek; Help is the top bar's, Cancel the footer's. */}
     {!focusedPanel && finding && !accept && <View style={{ gap: offersAtPeek ? 4 : 8, paddingBottom: offersAtPeek ? 0 : 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
       <Row gap={10}>
-        {isCustomer && <Radar color={palette.forest} size={offersAtPeek ? 32 : 40}><Ionicons name="hourglass-outline" size={offersAtPeek ? 16 : 18} color={palette.forest} /></Radar>}
-        <Txt variant="h2" header style={{ flex: 1 }}>{c.findingTitle}</Txt>
-        {/* The wait sits beside the state word, its own text, so the title reads the same at every minute. */}
-        {isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted' && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>}
+        {isCustomer && <Radar color={palette.forest} size={offersAtPeek || compactSearch ? 32 : 40}><Ionicons name="hourglass-outline" size={offersAtPeek ? 16 : 18} color={palette.forest} /></Radar>}
+        <Txt variant={compactSearch ? 'label' : 'h2'} header style={{ flex: 1 }}>{c.findingTitle}</Txt>
+        {!compactSearch && waitLabel}
       </Row>
+      {/* Keep a growing minute count from wrapping the title below the closed sheet's edge. */}
+      {compactSearch && waitLabel}
       {/* Addressed to the sender; a driver or admin viewing the same order reads the title only. */}
       {isCustomer && (order.dispatch?.state === 'exhausted' || !!order.scheduledFor && now > order.scheduledFor) && <Txt variant="caption">{order.dispatch?.state === 'exhausted' ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
       {isCustomer && order.dispatch?.state === 'exhausted' && <Button title={c.dispatchRetry} disabled={!!busy} loading={busy === 'dispatch-retry'}

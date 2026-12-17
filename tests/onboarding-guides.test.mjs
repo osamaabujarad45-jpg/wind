@@ -386,8 +386,8 @@ test('the routes: Welcome finishes onboarding, /tour goes back, and Help links t
   assert.match(open, /<Stack\.Screen name="tour"/, 'the tour is outside every guard, like Help');
   assert.match(read('../src/app/help.tsx'), /<ListRow label=\{c\.appTour\} icon="compass-outline" onPress=\{\(\) => router\.push\('\/tour'\)\} \/>/);
   const book = read('../src/app/book.tsx');
-  assert.match(book, /mapReady && !mapFailed && !creditsOpen && !side && \(service !== 'parcel' \|\| localityPin \|\| \(pinActionHeight > 0 && pinChipsHeight > 0\)\) && <View pointerEvents="box-none" style=\{\[styles\.pinCoach/);
-  assert.match(book, /<PinDragCoach moving=\{pinMoving\} \/>/);
+  assert.match(book, /<View pointerEvents="box-none" style=\{\[styles\.pinHelp,[\s\S]*?mapReady && !mapFailed && !locating && !creditsOpen && !locationError && !side && !shortPin && pinScale <= 1\.3 && <PinDragCoach moving=\{pinMoving\} \/>[\s\S]*?<\/View>/,
+    'PinDragCoach stays in the pinHelp action dock and yields while locating, reporting an error, in short landscape, or at large text');
   const driver = read('../src/app/driver/index.tsx');
   assert.match(driver, /\{profile\?\.captainOnline && !assigned && <CaptainOnlineGuide \/>\}/);
   // MapSheet scrim (layers.mapOverlay = 1) stays behind floating top bars (layers.topBar = 4) and below the sheet container (layers.sheet = 5).
