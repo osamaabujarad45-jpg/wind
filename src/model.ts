@@ -375,9 +375,14 @@ export function isLocalParcel(stops: ParcelStops): boolean {
 
 /** Same-town parcels start at ₪10, inter-town at ₪20; a large parcel adds parcelLarge (₪10) on either tier (7 Dec 2026). */
 export function parcelFare(s: Settings, o: ParcelStops & { option: string; plus?: boolean }): number {
-  const base = isLocalParcel(o) ? IN_CITY_DELIVERY_FARE : s.parcelPrice;
-  const fare = base + (o.option === 'large' ? s.parcelLarge : 0);
-  return Math.max(1, roundHalfUp(fare * (o.plus ? 1 - s.plusDiscount : 1)));
+  return parcelTierFare(s, isLocalParcel(o), o.option, o.plus);
+}
+
+/** Display both areas without fabricating stops. Round the complete fare once, including size. */
+export function parcelTierFare(s: Settings, local: boolean, option: string, plus = false): number {
+  const base = local ? IN_CITY_DELIVERY_FARE : s.parcelPrice;
+  const fare = base + (option === 'large' ? s.parcelLarge : 0);
+  return Math.max(1, roundHalfUp(fare * (plus ? 1 - s.plusDiscount : 1)));
 }
 
 /** Parcels a driver may carry at once; private rides, freight and shop orders are exclusive. */

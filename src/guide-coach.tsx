@@ -1,4 +1,4 @@
-// The first-time guides on screen (flags in ./guides): one quiet line each, never in the way. A pill over the map while placing
+// The first-time guides on screen (flags in ./guides): one quiet line each, never in the way. A hint by Confirm while placing
 // a pin, a hint in the captain's sheet the first time online, and the iPhone Add to Home Screen steps behind the install link.
 import { useState } from 'react';
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -10,20 +10,19 @@ import { useReducedMotion } from './motion';
 import { Button, iconSize, Press, Row, Txt, useCopy, type IconName } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 
-/** Over the pin step's map: shown the first time a pin is placed; the first drag of the map or a tap puts it away. */
+/** Beside the pin step's help action: shown the first time a pin is placed; the first drag of the map or a tap puts it away. */
 export function PinDragCoach({ moving }: { moving: boolean }) {
   const { c } = useCopy();
-  const { palette, floatShadow } = useTheme();
+  const { palette } = useTheme();
   const styles = useStyles();
   const { show, dismiss } = useGuide('pin_drag');
   // The drag the line asks for is its dismissal: once the map has moved, it stays away for this pin.
   const [moved, setMoved] = useState(false);
   if (moving && !moved) setMoved(true);
   if (!show || moving || moved) return null;
-  return <Press accessibilityLabel={c.guidePinDrag} accessibilityHint={c.close} onPress={dismiss} style={[styles.pill, floatShadow]}>
+  return <Press accessibilityLabel={c.guidePinDrag} accessibilityHint={c.close} onPress={dismiss} style={styles.pill}>
     <Row gap={8}>
-      <Ionicons name="move-outline" size={iconSize.md} color={palette.forest} />
-      <Txt variant="label" style={styles.pillText}>{c.guidePinDrag}</Txt>
+      <Txt variant="caption" style={styles.pillText}>{c.guidePinDrag}</Txt>
       <Ionicons name="close" size={iconSize.sm} color={palette.secondary} />
     </Row>
   </Press>;
@@ -51,13 +50,14 @@ function GuideLine({ icon, text, onClose }: { icon: IconName; text: string; onCl
   </View>;
 }
 
-const iosSteps: { icon: IconName; key: 'guideIosShare' | 'guideIosAdd' | 'guideIosConfirm' }[] = [
+const iosSteps: { icon: IconName; key: 'guideIosShare' | 'guideIosAdd' | 'guideIosWeb' | 'guideIosConfirm' }[] = [
   { icon: 'share-outline', key: 'guideIosShare' },
   { icon: 'add-circle-outline', key: 'guideIosAdd' },
+  { icon: 'toggle-outline', key: 'guideIosWeb' },
   { icon: 'checkmark-circle-outline', key: 'guideIosConfirm' },
 ];
 
-/** Safari on iPhone has no install prompt: the three taps, in the order Safari shows them, and the illustrated page. */
+/** Safari on iPhone has no install prompt: show the steps, in the order Safari shows them, and the illustrated page. */
 export function IosInstallSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { c } = useCopy();
   const { palette } = useTheme();
@@ -65,10 +65,10 @@ export function IosInstallSheet({ visible, onClose }: { visible: boolean; onClos
   const still = useReducedMotion();
   const insets = useSafeAreaInsets();
   return <Modal visible={visible} transparent animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
-    <View style={styles.modalRoot}>
+    <View style={[styles.modalRoot, { paddingLeft: insets.left, paddingRight: insets.right }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={c.close} onPress={onClose} style={[StyleSheet.absoluteFill, styles.scrim]} />
       <View accessibilityViewIsModal aria-modal style={[styles.sheet, { paddingBottom: 16 + insets.bottom }]}>
-        <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}>
           <Txt variant="h2" header>{c.guideIosTitle}</Txt>
           {iosSteps.map(({ icon, key }) => <Row key={key} gap={12} style={styles.step}>
             <Ionicons name={icon} size={iconSize.xl} color={palette.forest} />
@@ -84,7 +84,7 @@ export function IosInstallSheet({ visible, onClose }: { visible: boolean; onClos
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  pill: { minHeight: 44, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'center', backgroundColor: palette.card },
+  pill: { minHeight: 44, flexShrink: 1, borderRadius: 22, paddingHorizontal: 10, paddingVertical: 8, justifyContent: 'center', backgroundColor: palette.card },
   pillText: { flexShrink: 1 },
   line: { minHeight: 48, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, marginTop: 8, justifyContent: 'center', backgroundColor: palette.muted },
   lineText: { flex: 1, color: palette.ink },

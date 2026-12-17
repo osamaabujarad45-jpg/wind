@@ -61,13 +61,13 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     LatLngBounds: class { constructor() { this.points = []; } extend(point) { this.points.push(point); } },
     event: { clearInstanceListeners(map) { map.cleared = true; map.listeners.forEach(listener => listener.remove()); } },
   };
-  const modules = { react, 'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Modal: 'Modal', ScrollView: 'ScrollView', useWindowDimensions: () => ({ height: 844 }),
+  const modules = { react, 'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Modal: 'Modal', ScrollView: 'ScrollView', useWindowDimensions: () => preferences.window ?? { height: 844 },
     AppState: { addEventListener: () => ({ remove() {} }) },
-    Platform: { OS: 'web' }, StyleSheet: { create: value => value, absoluteFill: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 } } },
+    Platform: { OS: preferences.platform ?? 'web' }, StyleSheet: { create: value => value, absoluteFill: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 } } },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, './map-math': math, './route-preview': { __esModule: true, default: 'RoutePreview' },
     ...themeModules('./'),
-    './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', focusRing: () => ({}), isKeyboardFocus: () => false, webNoOutline: {}, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside', pinCoordinatesSpoken: 'Pin at {lat}, {lng}' } }) },
+    './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', focusRing: () => ({}), isKeyboardFocus: () => false, webNoOutline: {}, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationPermissionBlocked: 'Location blocked', presence_open_settings: 'Open settings', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside', pinCoordinatesSpoken: 'Pin at {lat}, {lng}' } }) },
     './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     // The full-screen pin names what is under it; the request is a boundary here (src/reverse-place.ts has its own test).
     './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text, aloud },
@@ -396,6 +396,24 @@ for (const language of ['en', 'ar']) for (const label of ['home', 'work']) for (
       `${file}: the map's frame is centred between the top bar and the panel`);
     h.unmount();
   }
+}
+{
+  const h = harness('pin-sheet.tsx', false, { platform: 'android', window: { width: 320, height: 568, fontScale: 2 } });
+  const notice = h.render(h.exports.PinLocationNotice, { message: 'Location blocked', top: 128, bottom: 94, onError() {} });
+  const scroll = notice.props.children;
+  assert.equal(scroll.type, 'ScrollView');
+  assert.equal(scroll.props.contentContainerStyle.flexDirection ?? 'column', 'column', 'Settings has its own row');
+  assert.equal(scroll.props.children[1].props.title, 'Open settings');
+  assert.equal(scroll.props.children[0].props.children.props.children, 'Location blocked');
+  assert.ok(scroll.props.style.maxHeight >= 48 && 128 + 4 + scroll.props.style.maxHeight < (568 + 128 - 94) / 2 - 40, 'notice clears the raised pin');
+  h.unmount();
+}
+{
+  const h = harness('pin-sheet.tsx', false, { platform: 'android', window: { width: 568, height: 320, fontScale: 2 } });
+  const notice = h.render(h.exports.PinLocationNotice, { message: 'Location blocked', top: 126, bottom: 94, onError() {} });
+  assert.ok(notice.props.style.at(-1).left >= 568 / 2 + 24, 'landscape notice stays beside the pin');
+  assert.ok(notice.props.children.props.style.maxHeight >= 48);
+  h.unmount();
 }
 {
   const h = harness('pin-sheet.tsx'); const requests = [];

@@ -156,7 +156,7 @@ const doubleText = async page => {
 };
 async function signup(page, phone, name, driver = false) {
   await page.goto(base + '/auth');
-  await page.getByRole('radio', { name: c.signUp, exact: true }).click();
+  await page.getByRole('button', { name: c.signUp, exact: true }).click();
   await field(page, c.name).fill(name);
   await field(page, c.recoveryEmailOptional).fill(`${phone}@example.test`);
   await field(page, c.phone).fill(phone);
@@ -176,7 +176,7 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
   await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
   await button(page, c.sheetExpand).click();
   await bookingField(page, service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
-  await bookingField(page, c.dropoffNote).fill('QA dropoff: office reception');
+  if (service !== 'ride') await bookingField(page, c.dropoffNote).fill('QA dropoff: office reception');
   await bookingField(page, c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
   if (service !== 'ride') {
     await bookingField(page, c.recipientPhone).fill('0599000707');
@@ -201,9 +201,50 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
     const prohibited = page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true });
     if (!(await prohibited.isChecked())) await prohibited.click();
   }
-  await button(page, new RegExp(`^${scheduled ? c.scheduleRequest : c.request}`)).click();
+  const requestAction = button(page, new RegExp(`^${scheduled ? c.scheduleRequest : c.request}`));
+  if (service === 'ride') {
+    let posts = 0;
+    const countOrder = request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders') posts++;
+    };
+    page.on('request', countOrder);
+    await bookingField(page, c.dropoffNote_ride).fill('QA dropoff: office reception');
+    const review = button(page, c.bookingReviewFare);
+    await review.waitFor();
+    assert.equal(await requestAction.count(), 0, 'the final text edit must not expose Request before review');
+    await review.click();
+    await requestAction.waitFor();
+    const cash = page.getByTestId('booking-summary').getByText(c.bookingCashTerms, { exact: true });
+    await cash.waitFor();
+    assert.ok(await cash.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }), 'review brings the cash terms into view');
+    page.off('request', countOrder);
+    assert.equal(posts, 0, 'the tap that ends editing cannot create an order');
+  }
+  if (lostResponse) {
+    await requestAction.waitFor();
+    await page.getByTestId('booking-summary').getByText(c.noChangeBook, { exact: true }).waitFor();
+    const offset = await page.getByTestId('booking-summary').evaluate(summary => {
+      for (let p = summary.parentElement; p; p = p.parentElement) {
+        if (!/auto|scroll/.test(getComputedStyle(p).overflowY)) continue;
+        const initial = p.scrollTop;
+        p.scrollTop = p.scrollHeight;
+        return { initial, end: p.scrollTop };
+      }
+    });
+    assert.ok(offset && offset.initial < 2 && offset.end > 100, 'completed booking brings the fare back into view before the user scrolls to the last field');
+  }
+  await requestAction.click();
   if (lostResponse) {
     await page.getByText(c.bookingPending, { exact: true }).waitFor();
+    await page.waitForFunction(() => {
+      const summary = document.querySelector('[data-testid="booking-summary"]');
+      if (!summary) return false;
+      const rect = summary.getBoundingClientRect();
+      return rect.y > 0 && summary.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + 20));
+    }, null, { timeout: 4000 });
     await page.reload();
     // T19 recovery: the read-only reconciliation finds the committed order on its own and navigates to it —
     // no second booking is created and no manual retry is needed for a confirmed-present command.

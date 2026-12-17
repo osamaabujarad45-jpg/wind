@@ -30,7 +30,7 @@ Every comprehensive QA sweep must cover all roles and exception paths (not only 
 - **Guest:** First launch / Welcome (portrait + short landscape), Tour swipe LTR/RTL, Auth (Sign in / Sign up), Help & Support signed-out, public `/track/<token>` (fresh, stale, revoked, and **uppercase hex token**), public place-suggest deep link.
 - **Customer — Maps, Booking & Cancel/Remake (highest priority):**
   - `Home` peek (with 0, 1, and 2+ live strips) + expanded sheet + **200% font scale** + map pan/POI tap (`PlaceSheet`).
-  - `Book` search → `Pin` step (fresh user with `PinDragCoach` + `ParcelPinOverlay` dashed boundary + area chips + locate/zoom stack at `390dp` and `320dp` in AR & EN) → confirm pin → `Trip` review (portrait `390dp`, narrow `320dp`, and **landscape `844×390` side-sheet header check**).
+  - `Book` search → `Pin` step (fresh user with a clear centre pin, conditional drag hint, calculated price on Confirm, map credits, and locate/zoom controls at `390dp` and `320dp` in AR & EN) → confirm pin → `Trip` review (portrait `390dp`, narrow `320dp`, and **landscape `844×390` side-sheet header check**).
   - `Order searching` (plain + **with multiple captain offers**) → tap Cancel → verify clean `CancelOrderCard` with zero overlap and zero duplicate footer Cancel → tap **Keep** → verify sheet collapses back to map peek → tap Cancel again → pick reason → confirm cancel → verify busy spinner + transition to cancelled order.
   - **Cancel → Remake (`Order again` `/book?again=<id>&service=...`) & Receipt → Order Again:** Verify full-screen map is visible (`>= 34%`), zero duplicate route in closed footer, zero sliced markers, same-day cutoff normalized after 12:00, and editing stops works cleanly.
   - `Order assigned` / `at_pickup` / `in_transit`: expand sheet → Cancel, Safety panel open/close, Fix pickup `PinSheet`, Chat, Destination change.
@@ -43,13 +43,13 @@ Every comprehensive QA sweep must cover all roles and exception paths (not only 
 
 Never use an Android emulator (`AGENTS.md`). All device testing runs on the connected physical Samsung Galaxy A53 (`SM-A5360`, serial `R5CTB0FJP9Z`):
 
-### A. Android Chrome CDP Real-Touchscreen Simulation (isolated local sandbox)
+### A. Android Chrome with the cloud Docker sandbox
 ```bash
 npm run test:phone-real-user
 ```
-- Uses an isolated temporary SQLite database on `127.0.0.1` via `adb reverse` + Android Chrome CDP via `adb forward`.
+- Set `PHONE_QA_SSH` to the sandbox SSH target and `PHONE_QA_WORKSPACE` to the synced `wind-…` checkout name. The runner builds the web app and serves isolated SQLite fixtures there. SSH and `adb reverse` connect the phone to this test server on loopback. Only the device controller runs on the USB host.
 - Never clears Chrome's profile or touches live production data in `ps.wind.app`.
-- Dispatches real touchscreen `Input.dispatchTouchEvent` single-finger pans and two-finger pinches on the phone's physical GPU and screen, runs the 7 geometry/overlap/map-visibility invariants in Arabic and English, and saves physical device screenshots under `.expo/phone-real-user/`.
+- Check the install icons, loaded map tiles, road geometry, touch drag, map credits and cancel/remake in Arabic and English. Inspect the screenshots under `.expo/phone-real-user/`. Keep browser results and installed native app results separate.
 - Always open the captured PNG screenshots and inspect Arabic text, RTL alignment, dots/diacritics, and map framing before signing off.
 
 ### B. Native Android Window Hierarchy Audit (`--native-audit`)
@@ -63,5 +63,5 @@ node scripts/check-phone-real-user.mjs --native-audit
   - Off-screen clipped interactive nodes
   - Disabled buttons inventory for manual review
 
-### C. Cloud Sandbox Gate (`t3-worker-b`)
+### C. Cloud Sandbox Gate
 Always run `npm run test:real-user-ui` plus `npm run screens` in the Docker cloud sandbox (one job at a time), download key Arabic & English PNGs, and inspect them directly.

@@ -3,6 +3,19 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
+// Help leaves the form mounted. Back must preserve typing without revealing the password.
+export async function checkPasswordAfterHelp(page, c) {
+  const input = page.getByLabel(c.password, { exact: true });
+  await input.fill('private-test-value');
+  await page.getByRole('button', { name: c.showPassword, exact: true }).click();
+  assert.equal(await input.evaluate(el => el.type), 'text');
+  await page.getByRole('link', { name: c.help, exact: true }).click();
+  await page.waitForURL('**/help');
+  await page.goBack();
+  await page.getByRole('button', { name: c.signIn, exact: true }).waitFor();
+  assert.equal(await input.evaluate(el => el.type), 'password');
+  assert.equal(await input.inputValue(), 'private-test-value');
+}
 /** Decode the installed-app icons from the same origin and URLs the browser uses. */
 export async function checkInstallIcons(page) {
   const icons = await page.evaluate(async () => {

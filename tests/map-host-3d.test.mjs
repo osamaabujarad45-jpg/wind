@@ -165,12 +165,15 @@ function load(file, modules, extra = {}) {
   assert.ok(hub && state.mapHostActive(), 'an enabled host registers while rendering, before the screens run their effects');
   assert.ok(!tree.props.children[0], 'no page until a screen asks for one');
   let homeReady = 0, bookReady = 0, orderReady = 0;
-  hub.claim(1, { mode: 'browse', label: 'Home', onReady: () => homeReady++ }); render();
+  tree.props.onLayout({ nativeEvent: { layout: { height: 1138 } } });
+  hub.claim(1, { mode: 'browse', label: 'Home', sceneHeight: 1056, insets: { top: 80, bottom: 350 }, onReady: () => homeReady++ }); render();
+  assert.deepEqual(plain(map().props.insets), { top: 80, bottom: 432 }, 'host includes the measured tab area once, even on edge-to-edge Android');
   assert.equal(map().type, 'SceneMapView'); assert.equal(map().props.label, 'Home'); assert.equal(map().props.scene, 1);
   map().props.onReady(); render();
   assert.equal(homeReady, 1);
   hub.release(1); hub.claim(2, { mode: 'browse', label: 'Book', onReady: () => bookReady++ }); render();
   assert.equal(map().props.label, 'Book', 'Book takes the same page');
+  assert.equal(map().props.insets, undefined, 'no Home tab clearance follows the camera into Book');
   assert.equal(bookReady, 1, 'a page that is already drawn tells the new screen at once');
   hub.claim(3, { mode: 'route', label: 'Order', onReady: () => orderReady++ }); render();
   hub.claim(2, { mode: 'route', label: 'Book again' }); render();
@@ -212,6 +215,11 @@ function load(file, modules, extra = {}) {
   for (const file of ['../src/app/(customer)/index.tsx', '../src/app/book.tsx']) assert.match(read(file), /<SceneMap fill shared/, `${file} draws on the shared host`);
   assert.match(read('../src/app/order/[id].tsx'), /<RouteMap fill shared tilt/, 'a live order draws on the shared host');
   assert.match(read('../src/app/_layout.tsx'), /<MapHostProvider><Stack/, 'the host sits under the stack');
+  const home = read('../src/app/(customer)/index.tsx');
+  assert.match(home, /sceneHeight=\{sceneHeight\}[\s\S]*?bottom: peek,/, 'Home supplies its scene height and unmodified peek to the shared host');
+  const map = read('../public/map.html');
+  assert.match(map, /\.maplibregl-ctrl-attrib\.maplibregl-compact \{[^}]*transform: none/, 'fixed credits position against the map instead of the transformed toggle');
+  assert.match(map, /#map \.maplibregl-ctrl-attrib-inner \{\s*position: fixed; top: calc\(var\(--inset-top\)/, 'expanded credits clear the address and bottom pin action');
 }
 
 // 5. Booking pin: abortable, cached reverse geocoding 100 ms after the map settles.
@@ -475,6 +483,13 @@ function hostHarness() {
   assert.ok(ctx.removed && ctx.cancelled === 7, 'the last car and its glide are gone');
   assert.deepEqual(plain(ctx.halo), plain(ctx.empty), 'and its accuracy halo');
   const wind = segment('window.wind = update => {', 'function centerPin(');
+  assert.match(wind, /if \(newScene \|\| state.mode !== drawnMode\) closeCredits\(\)/, 'Home and pin credits never carry over');
+  const events = [];
+  const classes = new Set(['maplibregl-compact-show']);
+  const credits = { open: true, classList: { contains: name => classes.has(name), remove: name => classes.delete(name) } };
+  runInNewContext(segment('const reportCredits =', 'if (credits) {') + 'closeCredits();', { credits, send: event => events.push(event.open) });
+  assert.equal(credits.open, false, 'native details and the visual state collapse together');
+  assert.deepEqual(events, [false]);
   assert.match(wind, /const newScene = update\.scene !== undefined && update\.scene !== drawnScene;/);
   assert.match(wind, /if \(newScene\) enterScene\(\);\n\s*if \('tilt' in update\) applyThreeD\(false\);[^\n]*\n\s*applyMode\(\);/, 'a new scene and a tilt change settle before any reframe');
 }
@@ -488,7 +503,13 @@ function hostHarness() {
     config: {}, document: { getElementById: () => tilt }, still: () => false, pinning: () => false };
   runInNewContext(`${segment('let threeD = false;', 'tilt.onclick')} globalThis.on = v => { threeD = v; }; globalThis.apply = applyThreeD;`, ctx);
   ctx.on(true); ctx.apply(false);
-  assert.equal(pitch, 40); assert.equal(layout.visibility, 'visible');
+  assert.equal(pitch, 40); assert.equal(layout.visibility, 'visible'); assert.equal(tilt.hidden, false);
+  ctx.state.tiltHidden = true; ctx.apply(false);
+  assert.equal(pitch, 40, 'hiding the 3D toggle behind an open sheet keeps active 3D pitch intact');
+  assert.equal(layout.visibility, 'visible', 'and keeps 3D building extrusions enabled');
+  assert.equal(tilt.hidden, true, 'while hiding the floating 3D/2D control so the sheet never slices it');
+  ctx.state.tiltHidden = false; ctx.apply(false);
+  assert.equal(tilt.hidden, false, 'closing the sheet restores the 3D/2D control');
   ctx.state.tilt = false; ctx.apply(false);
   assert.equal(pitch, 0, 'a screen without the 3D control (Book search) is flat at once, not stuck at 40°');
   assert.equal(layout.visibility, 'none'); assert.equal(tilt.hidden, true);
@@ -496,10 +517,12 @@ function hostHarness() {
 {
   const calls = [];
   const ctx = { state: { mode: 'route' }, map: { getMinZoom: () => 0, setMinZoom() {}, setPadding: () => calls.push('padding'), jumpTo: () => calls.push('jump') },
-    minZoom: () => 0, drawPin() {}, pinEl: {}, pinBase: {}, mapEl: { classList: { toggle() {} } }, canvasLabel() {}, free: () => false, pinning: () => false, still: () => false,
+    minZoom: () => 0, drawPin() {}, pinEl: {}, pinBase: {}, canvasLabel() {}, free: () => false, pinning: () => false, still: () => false,
+    mapEl: { classList: { toggle: (name, enabled) => calls.push([name, enabled]) } },
     applyThreeD: () => calls.push('threeD'), drawStops: () => calls.push('stops'), refit: () => calls.push('refit') };
   runInNewContext(`let drawnMode = 'pin', moved = true, pinDragged = true; ${segment('function applyMode()', "map.once('style.load'")} applyMode();`, ctx);
   assert.ok(calls.indexOf('threeD') >= 0 && calls.indexOf('threeD') < calls.indexOf('refit'), 'pin → route: the pitch settles first, so its jump cannot cancel the new fitBounds');
+  assert.ok(calls.some(([name, enabled]) => name === 'placing-pin' && enabled === false), 'leaving pin mode returns credits to the lower corner');
 }
 { // Live Day ↔ Night never repaints or records Wind's own layers as the basemap's.
   const touched = [];

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 // pricing-areas.ts is imported first so it can be an entry point on its own; it depends only on service-area.ts.
 import { classifyParcel, datasetServedCity, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
-import { cities, crowKm, defaultSettings, IN_CITY_DELIVERY_FARE, isLocalParcel, parcelFare, roundHalfUp, servedCity, serviceCities, SERVICE_KM } from '../src/model.ts';
+import { cities, crowKm, defaultSettings, IN_CITY_DELIVERY_FARE, isLocalParcel, parcelFare, parcelTierFare, roundHalfUp, servedCity, serviceCities, SERVICE_KM } from '../src/model.ts';
 
 // The pre-classifier isLocalParcel, copied verbatim as the reference.
 const referenceIsLocalParcel = ({ pickupCity, dropoffCity, pickupPoint, dropoffPoint }) =>
@@ -127,6 +127,10 @@ const pocketless = { ...PRICING_AREAS_V1, version: 'test-pocketless', cities: PR
 assert.equal(classifyParcel(pocketless, pocketParcel).category, 'unavailable', 'border pockets come from the dataset');
 
 // 5. parcelFare keeps its old values on both tiers and every size.
+for (const [local, small, large] of [[true, 9, 17], [false, 17, 26]]) {
+  assert.equal(parcelTierFare(defaultSettings, local, 'small', true), small);
+  assert.equal(parcelTierFare(defaultSettings, local, 'large', true), large);
+}
 const referenceFare = o => {
   const base = referenceIsLocalParcel(o) ? IN_CITY_DELIVERY_FARE : defaultSettings.parcelPrice;
   const fare = base + (o.option === 'large' ? defaultSettings.parcelLarge : 0);
@@ -136,6 +140,8 @@ for (const [label, stops] of [['same town', { pickupCity: a.id, dropoffCity: a.i
   for (const option of ['small', 'medium', 'large']) {
     for (const plus of [false, true]) {
       const o = { ...stops, option, plus };
+      assert.equal(parcelTierFare(defaultSettings, label === 'same town', option, plus), referenceFare(o),
+        'the area comparison must use the quoted size and plan');
       assert.equal(parcelFare(defaultSettings, o), referenceFare(o), `parcelFare ${label} ${option}${plus ? ' plus' : ''}`);
     }
   }

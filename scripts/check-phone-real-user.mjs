@@ -16,7 +16,7 @@ import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
-import { auditPage, checkInstallIcons } from './lib/ui-geometry-audit.mjs';
+import { auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const outDir = join(root, '.expo/phone-real-user');
@@ -376,13 +376,13 @@ try {
       await page.waitForFunction(() => document.querySelector('[data-testid="auth-hills"] img')?.naturalWidth > 0);
     }
     reports.push(await auditPage(page, 'auth-entry', lang, { outDir, alwaysShot: true }));
-    const password = page.getByLabel(c.password, { exact: true });
-    await password.waitFor();
-    assert.equal(await password.evaluate(input => input.type), 'password');
-    await page.getByRole('radio', { name: c.signUp, exact: true }).click();
+    await button(c.showPassword).click();
+    await button(c.hidePassword).click();
+    await checkPasswordAfterHelp(page, c);
+    await button(c.signUp).click();
     await button(c.createAccount).waitFor();
     reports.push(await auditPage(page, 'auth-register', lang, { outDir, alwaysShot: true }));
-    await page.getByRole('radio', { name: c.signIn, exact: true }).click();
+    await page.getByRole('link', { name: c.backToSignIn, exact: true }).click();
     await button(c.signIn).waitFor();
     await seedStorage(lang, seed.rides[lang].token, { freshGuide: true });
 
@@ -459,7 +459,7 @@ try {
     await page.getByRole('button', { name: c.orderAgain, exact: true }).first().click();
     await waitForMap();
     await waitForRoad();
-    await page.getByRole('button', { name: new RegExp(c.rideRequest.split('{p}').join('.+')), disabled: false }).waitFor();
+    await page.getByTestId('booking-action').getByRole('button', { name: new RegExp(c.rideRequestCash.split('{p}').join('.+')), disabled: false }).waitFor();
     reports.push(await auditPage(page, 'a53-03c-book-after-cancel-order-again', lang, { outDir, minMapPct: 34, alwaysShot: true, settleMs: 1000 }));
 
     // 4. Driver active order + ProblemSheetCard on real phone
