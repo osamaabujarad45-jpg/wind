@@ -304,6 +304,44 @@ try {
         await page.getByRole('button', { name: c.setOnMap, exact: true }).click();
         await page.waitForTimeout(1400);
         allReports.push(await auditPage(page, `02c-book-pin-parcel-fresh-${tag}`, lang, { outDir, minMapPct: 45, alwaysShot: lang === 'ar', saveShot: true }));
+        const map = page.frameLocator('iframe[data-wind-map]');
+        const toggle = map.locator('.maplibregl-ctrl-attrib-button');
+        await toggle.click();
+        await map.locator('.maplibregl-ctrl-attrib-inner a').first().waitFor();
+        await map.locator('.maplibregl-ctrl-attrib-inner').waitFor();
+        allReports.push(await auditPage(page, `02d-pin-credits-${tag}`, lang, { outDir, alwaysShot: true }));
+        await toggle.click();
+        await map.locator('.maplibregl-ctrl-attrib-inner').waitFor({ state: 'hidden' });
+        if (tag === '390') {
+          await page.context().setGeolocation(null);
+          await page.getByRole('button', { name: c.useLocation, exact: true }).click();
+          await page.getByTestId('pin-notice').waitFor();
+          await toggle.click();
+          await page.getByTestId('pin-notice').waitFor({ state: 'hidden' });
+          allReports.push(await auditPage(page, '02e-pin-credits-location-failure', lang, { outDir, alwaysShot: true }));
+        } else {
+          await page.setViewportSize({ width: 568, height: 320 });
+          allReports.push(await auditPage(page, '02f-pin-landscape', lang, { outDir, alwaysShot: true }));
+          await applyFontScale200(page);
+          allReports.push(await auditPage(page, '02g-pin-landscape-200pct', lang, { outDir, alwaysShot: true }));
+          await toggle.click();
+          await map.locator('.maplibregl-ctrl-attrib-inner').waitFor();
+          allReports.push(await auditPage(page, '02h-pin-landscape-credits-200pct', lang, { outDir, alwaysShot: true }));
+          await toggle.click();
+          await map.locator('.maplibregl-ctrl-attrib-inner').waitFor({ state: 'hidden' });
+          await page.setViewportSize(vp);
+          allReports.push(await auditPage(page, '02i-pin-portrait-200pct', lang, { outDir, alwaysShot: true }));
+          await page.context().setGeolocation(null);
+          await page.getByRole('button', { name: c.useLocation, exact: true }).click();
+          await page.getByTestId('pin-notice').waitFor();
+          await applyFontScale200(page);
+          allReports.push(await auditPage(page, '02j-pin-location-error-320', lang, { outDir, alwaysShot: true }));
+          await toggle.click();
+          await page.getByTestId('pin-notice').waitFor({ state: 'hidden' });
+          allReports.push(await auditPage(page, '02k-pin-credits-location-error-200pct', lang, { outDir, alwaysShot: true }));
+          await page.setViewportSize({ width: 568, height: 320 });
+          allReports.push(await auditPage(page, '02l-pin-landscape-error-200pct', lang, { outDir, alwaysShot: true }));
+        }
       });
     }
 

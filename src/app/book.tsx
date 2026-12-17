@@ -102,6 +102,7 @@ function BookForm() {
     return () => { shown.remove(); hidden.remove(); };
   }, []);
   const [pinMoving, setPinMoving] = useState(false);
+  const [creditsOpen, setCreditsOpen] = useState(false);
   const [pinLabel, setPinLabel] = useState<EnrichedMapHit | null>(null);
   const [pinNote, setPinNote] = useState(''); // a saved landmark keeps its words while its spot is confirmed
   const [mapReady, setMapReady] = useState(false);
@@ -1047,6 +1048,7 @@ function BookForm() {
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
       <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip' && !sheetOpen} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
         pickup={routeChosen && !localityPin ? previewFrom : null} dropoff={routeChosen && !localityPin ? previewTo : null} road={localityPin ? undefined : preview?.line} closed={localityPin ? undefined : preview?.closed} user={here}
+        onCredits={setCreditsOpen}
         insets={step === 'pin'
           ? { top: pinTopHeight, bottom: pinFloat }
           : { top: topBar, bottom: sheetPeek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={40}
@@ -1113,7 +1115,7 @@ function BookForm() {
           <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, Math.ceil(z) - 1)); }} />
         </View>;
       })()}
-      {!!locationError && <View pointerEvents="box-none" style={[styles.pinNotice, { top: pinTopHeight + 4 }]}>
+      {!!locationError && !creditsOpen && <View testID="pin-notice" pointerEvents="box-none" style={[styles.pinNotice, { top: pinTopHeight + 4 }]}>
         <View accessibilityLiveRegion="polite" style={[styles.pinNoticeCard, shadow, { flexDirection: row }]}>
           <Ionicons name="alert-circle" size={18} color={palette.warn} />
           <Txt variant="caption" numberOfLines={2} style={{ flex: 1, color: palette.ink }}>{locationError}</Txt>
@@ -1122,7 +1124,7 @@ function BookForm() {
         </View>
       </View>}
       {/* First pin on this device: one line on dragging the map, clearing the controls edge and parcel chips; the first drag puts it away. */}
-      {mapReady && !mapFailed && !side && (service !== 'parcel' || localityPin || (pinActionHeight > 0 && pinChipsHeight > 0)) && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: service === 'parcel' && !localityPin && pinActionHeight > 0 ? parcelPinBottom + pinChipsHeight + space[2] : pinFloat + pinDockClearance + 12 }]}>
+      {mapReady && !mapFailed && !creditsOpen && !side && (service !== 'parcel' || localityPin || (pinActionHeight > 0 && pinChipsHeight > 0)) && <View pointerEvents="box-none" style={[styles.pinCoach, rtl ? { left: 68, right: 16 } : { left: 16, right: 68 }, { bottom: service === 'parcel' && !localityPin && pinActionHeight > 0 ? parcelPinBottom + pinChipsHeight + space[2] : pinFloat + pinDockClearance + 12 }]}>
         <PinDragCoach moving={pinMoving} />
       </View>}
       {service === 'parcel' && !localityPin && mapReady && !mapFailed && !pinMoving && pinActionHeight > 0 && <ParcelPinOverlay

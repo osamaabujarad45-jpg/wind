@@ -15,14 +15,13 @@
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="preload" href="/vendor/mapbox-gl-rtl-text.js" as="fetch" crossorigin>
 <style>
-  /* One face from assets/fonts, cut to the letters of Arabic and English place names (others use the system font).
-     Fetched only by a labelled route. */
+  /* Subset for labelled routes only. */
   @font-face { font-family: "Readex Pro"; font-weight: 600; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2") format("woff2"); }
   :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; --pin-top: 0px; --pin-bottom: 0px; --pin-left: 0px; --pin-right: 0px; }
   html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #F1EADD; touch-action: none; overscroll-behavior: contain; user-select: none; }
   #map canvas { cursor: grab; }
   #map canvas:active { cursor: grabbing; }
-  /* The pin's point sits at the centre of the map's padding (--pin-*, set with the padding itself), so it moves only when the map does. */
+  /* Align the pin with the camera padding. */
   #pin { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 44px; height: 44px;
     margin: -42px 0 0 -22px; pointer-events: none; transform-origin: 50% 42px; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
   #pin[hidden], #pin-base[hidden] { display: none; }
@@ -39,9 +38,7 @@
   .maplibregl-ctrl-bottom-right { right: var(--inset-right); }
   #map.placing-pin .maplibregl-ctrl-bottom-right { top: calc(var(--inset-top) + 8px); bottom: auto; }
   .maplibregl-ctrl-bottom-left { left: var(--inset-left); }
-  /* Keep MapLibre's own toggle and links. Expanding inline puts the credits
-     underneath the native pin confirmation, outside the WebView's stacking order. */
-  /* Reset MapLibre's translate(0) so fixed credits use the map viewport. */
+  /* Undo MapLibre's transform so credits clear native controls. */
   #map .maplibregl-ctrl-attrib.maplibregl-compact { transform: none; margin: 0; padding: 0; width: 44px; height: 44px; background: transparent; }
   #map .maplibregl-ctrl-attrib-button { width: 44px; height: 44px; border: 10px solid transparent; border-radius: 50%;
     background-color: #fff; background-clip: padding-box; background-repeat: no-repeat; background-position: center; }
@@ -63,7 +60,7 @@
     }
   }
   #map .maplibregl-ctrl-attrib-inner a { display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px; color: inherit; text-decoration: underline; }
-  /* Driver Jobs owns the end corner with Road status. Keep the compact credits toggle on the opposite edge. */
+  /* Keep credits opposite Road status. */
   #map.driver-controls-right .maplibregl-ctrl-bottom-right { left: var(--inset-left); right: auto; width: 44px; }
   #map.driver-controls-right .maplibregl-ctrl-bottom-right .maplibregl-ctrl { float: left; margin: 0; }
   #map.credits-hidden .maplibregl-ctrl-attrib { display: none; }
@@ -78,11 +75,9 @@
   #map.narrow-route .stop-label b + span { min-width: 0; }
   #map.narrow-route .stop-label span.too-short { visibility: hidden; }
   .stop-label b { flex: none; background: #1A1612; color: #fff; border-radius: 9px; padding: 0 7px; font-weight: 600; }
-  /* Night (Wind 4): surface, ink and the ember accent from the Night tokens */
   .night #recenter { background: #1C1814; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
   .night .stop-label { background: #1C1814; color: #F3ECE1; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
   .night .stop-label b { background: #FF9466; color: #1A1612; }
-  /* 3D/2D: a compact control in the end corner under the top chrome, never in pin mode (pin mode hides it) */
   #tilt { position: absolute; top: calc(var(--inset-top) + 12px); right: calc(var(--inset-right) + 10px); min-width: 44px; height: 44px; border-radius: 22px; border: 0; padding: 0 10px;
     background: #fff; color: #1A1612; font: 600 13px/1.7 "Readex Pro", system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
   #tilt[hidden] { display: none; }

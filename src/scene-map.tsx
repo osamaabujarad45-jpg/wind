@@ -138,7 +138,7 @@ export function BaselineRoute(props: RouteMapProps) {
   const { pickup, dropoff, driver } = props;
   return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
     stale={props.stale} follow={props.follow} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
-    shared={props.shared} tilt={props.tilt}
+    shared={props.shared} tilt={props.tilt} tiltHidden={props.tiltHidden}
     label={`${c.routeOnMap}: ${fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} onFail={props.onFail}
     fallback={<RoutePreview {...props} insets={props.fallbackInsets ?? props.insets} />} />;
 }

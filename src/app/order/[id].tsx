@@ -1026,7 +1026,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
-    <RouteMap fill shared tilt pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
+    <RouteMap fill shared tilt tiltHidden={sheetShown && !side} pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
       driver={order.driverLocation} driverTitle={order.driverName} road={road} approach={approach} closed={closed} stale={!!location?.stale}
       // Keep route labels above the sheet rim on wide tablets. The measured peek clears the controls themselves,
       // while one label line needs a little extra camera padding to avoid landing under the sheet header.
@@ -1056,7 +1056,9 @@ function OrderDetail({ me }: { me: Me | null }) {
       </View>}
     </SafeAreaView>
     <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} onRefresh={reload} scrollRef={sheetScroll}
-      scrollHeader={!focusedPanel && (active || finding)}
+      // A no-offer searching order needs its status line fully readable while collapsed, even in a
+      // 320x360 split window at 200% text. Offer rows still use the bounded header so the map keeps its share.
+      scrollHeader={!focusedPanel && (active || finding) && (!finding || sheetShown || offersAtPeek)}
       header={<View style={{ paddingBottom: focusedPanel || offersAtPeek ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
