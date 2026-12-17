@@ -386,7 +386,7 @@ test('the routes: Welcome finishes onboarding, /tour goes back, and Help links t
   assert.match(open, /<Stack\.Screen name="tour"/, 'the tour is outside every guard, like Help');
   assert.match(read('../src/app/help.tsx'), /<ListRow label=\{c\.appTour\} icon="compass-outline" onPress=\{\(\) => router\.push\('\/tour'\)\} \/>/);
   const book = read('../src/app/book.tsx');
-  assert.match(book, /mapReady && !mapFailed && !side && \(service !== 'parcel' \|\| localityPin \|\| \(pinActionHeight > 0 && pinChipsHeight > 0\)\) && <View pointerEvents="box-none" style=\{\[styles\.pinCoach/);
+  assert.match(book, /mapReady && !mapFailed && !creditsOpen && !side && \(service !== 'parcel' \|\| localityPin \|\| \(pinActionHeight > 0 && pinChipsHeight > 0\)\) && <View pointerEvents="box-none" style=\{\[styles\.pinCoach/);
   assert.match(book, /<PinDragCoach moving=\{pinMoving\} \/>/);
   const driver = read('../src/app/driver/index.tsx');
   assert.match(driver, /\{profile\?\.captainOnline && !assigned && <CaptainOnlineGuide \/>\}/);
