@@ -232,7 +232,8 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
   assert.match(source, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| \(localityPin && !pinMoved\)\) return;/);
   assert.match(source, /road=\{localityPin \? undefined : preview\?\.line\}/);
   assert.match(source, /const pinParcelPrice = step === 'pin' && service === 'parcel' && !localityPin \? quote/);
-  assert.match(source, /service === 'parcel' && !localityPin && mapReady[^\n]*<ParcelPinOverlay/);
+  assert.match(source, /pinServed && pinParcelPrice !== null \? fill\(c.pinNeededUse, \{ p: money\(pinParcelPrice\) \}\)/,
+    'only the applicable quote appears on Confirm, never a base price over the map');
   // Behavioral check on real book.tsx callbacks + reverse-lookup effect: untouched locality skips reverse lookup,
   // while drag (onGesture), keyboard pan (onMoving), or Locate resolves the settled spot and passes its label into Confirm.
   const onMovingSrc = source.slice(source.indexOf('onMoving={') + 'onMoving={'.length, source.indexOf('} onGesture={'));

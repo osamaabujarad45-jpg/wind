@@ -13,7 +13,7 @@ import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
-import { applyFontScale200, auditPage } from './lib/ui-geometry-audit.mjs';
+import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const apiPort = Number(process.env.QA_API_PORT ?? 4291);
@@ -63,7 +63,7 @@ process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}`;
 const { server, db, promote, shutdown } = await import('../server/main.ts');
 await new Promise(r => server.listen(apiPort, '127.0.0.1', r));
 
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const web = createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, webBase).pathname);
   if (pathname.startsWith('/api/') || pathname.startsWith('/map/') || pathname.startsWith('/vendor/')) {
@@ -216,7 +216,7 @@ async function withSession(lang, token, { viewport = { width: 390, height: 844 }
     localStorage.setItem('theme', theme);
     if (onboarded) localStorage.setItem('onboarded', '1');
     if (token) localStorage.setItem('token', token);
-    if (!freshGuide) localStorage.setItem('wind.guide.pin_drag', '1');
+    if (!freshGuide) localStorage.setItem('wind.guides.v1', JSON.stringify({ pin_drag: Date.now() }));
   }, { lang, token, theme, freshGuide, onboarded });
   const page = await ctx.newPage();
   page.setDefaultTimeout(12_000);
@@ -254,6 +254,7 @@ try {
       await page.waitForTimeout(500);
       allReports.push(await auditPage(page, '00c-tour', lang, { outDir, saveShot: true }));
       await page.goto(webBase + '/auth', { waitUntil: 'domcontentloaded' });
+      await checkInstallIcons(page);
       await page.waitForTimeout(500);
       allReports.push(await auditPage(page, '00d-auth-signin', lang, { outDir, saveShot: true }));
       await page.goto(webBase + '/help', { waitUntil: 'domcontentloaded' });
@@ -269,6 +270,39 @@ try {
       }
       allReports.push(await auditPage(page, '00b-track-uppercase', lang, { outDir, saveShot: true }));
     });
+
+    // Browser geometry, form state and autofill. Device acceptance is separate.
+    for (const [width, height] of [[320, 568], [430, 932], [711, 1138], [844, 390]]) {
+      await withSession(lang, null, { viewport: { width, height }, theme: width === 320 ? 'night' : 'day' }, async page => {
+        const button = name => page.getByRole('button', { name, exact: true });
+        const password = page.getByLabel(c.password, { exact: true });
+        await page.goto(webBase + '/auth');
+        await button(c.signIn).waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        if (height >= 700) await page.waitForFunction(() => document.querySelector('[data-testid="auth-hills"] img')?.naturalWidth > 0);
+        allReports.push(await auditPage(page, `auth-${width}`, lang, { outDir, alwaysShot: true }));
+        assert.equal(await password.evaluate(input => input.type), 'password');
+        assert.equal(await password.getAttribute('autocomplete'), 'current-password');
+        await password.fill('private-test-value');
+        await button(c.showPassword).click();
+        assert.equal(await password.evaluate(input => input.type), 'text');
+        assert.equal(await password.inputValue(), 'private-test-value');
+        await button(c.hidePassword).click();
+        assert.equal(await password.evaluate(input => input.type), 'password');
+        await checkPasswordAfterHelp(page, c);
+        await button(c.signUp).click();
+        await button(c.createAccount).waitFor();
+        assert.equal(await password.inputValue(), '');
+        assert.equal(await password.getAttribute('autocomplete'), 'new-password');
+        allReports.push(await auditPage(page, `signup-${width}`, lang, { outDir, saveShot: true }));
+        await page.getByRole('link', { name: c.backToSignIn, exact: true }).click();
+        await button(c.signIn).waitFor();
+        await applyFontScale200(page);
+        allReports.push(await auditPage(page, `auth-200pct-${width}`, lang, { outDir, alwaysShot: true }));
+        await button(c.signIn).scrollIntoViewIfNeeded();
+        allReports.push(await auditPage(page, `auth-submit-200pct-${width}`, lang, { outDir, alwaysShot: true }));
+      });
+    }
 
     // FLOW 1: Home peek (minMapPct >= 38%) + Expanded sheet (topBar & locate unobstructed!)
     await withSession(lang, customer.token, {}, async (page) => {
@@ -395,6 +429,54 @@ try {
       await page.getByRole('button', { name: c.orderAgain, exact: true }).first().click();
       await page.waitForTimeout(1200);
       allReports.push(await auditPage(page, '03d-book-after-cancelled-ride-order-again', lang, { outDir, minMapPct: 34, alwaysShot: true, saveShot: true }));
+      // A scrolled-into-view check misses actions hidden below a short Safari viewport on first paint.
+      const request = page.getByTestId('booking-action').getByRole('button', {
+        name: new RegExp(c.rideRequestCash.split('{p}').join('.+')), disabled: false,
+      });
+      await request.waitFor();
+      for (const [width, height] of [[711, 1138], [375, 669], [320, 568], [568, 320]]) {
+        await page.setViewportSize({ width, height });
+        if (width === 320) await applyFontScale200(page);
+        for (const open of [false, true]) {
+          if (open) await page.getByRole('button', { name: c.sheetExpand, exact: true }).click();
+          if (width === 320 || width === 568) await applyFontScale200(page);
+          const stage = `03e-remake-${width}-${open ? 'expanded' : 'peek'}`;
+          allReports.push(await auditPage(page, stage, lang, { outDir, alwaysShot: true, expectMapOpen: open }));
+          const visible = await request.evaluate(button => {
+            const { left, right, top, bottom, height } = button.getBoundingClientRect();
+            return top >= 0 && bottom <= innerHeight + 0.5 && left >= 0 && right <= innerWidth + 0.5 && height >= 44 &&
+              [top + 4, (top + bottom) / 2, bottom - 4].every(y => button.contains(document.elementFromPoint((left + right) / 2, y)));
+          });
+          assert.ok(visible, `[${lang}] ${stage} must expose the full action without scrolling`);
+          if (open) {
+            if (width < height) assert.ok(await page.evaluate(() => {
+              const frame = [...document.querySelectorAll('iframe[data-wind-map]')].find(el => el.clientHeight >= innerHeight * 0.9);
+              return frame?.contentDocument?.getElementById('tilt')?.hidden;
+            }), 'Expanded booking must hide 3D on the full-screen map');
+            const summary = page.getByTestId('booking-summary');
+            const when = summary.getByRole('button', { name: new RegExp('^' + c.whenTitle) });
+            const services = page.getByRole('radiogroup', { name: c.personalServices, exact: true });
+            const scroller = node => {
+              for (let p = node.parentElement; p; p = p.parentElement) if (/scroll|auto/.test(getComputedStyle(p).overflowY)) return p;
+            };
+            const scroll = await summary.evaluateHandle(scroller);
+            const list = await services.evaluateHandle(scroller);
+            assert.ok(await scroll.evaluate((node, other) => !!node && node === other && node.clientHeight >= 64, list), 'Fare and service rows must share a usable scroll area');
+            await when.click({ trial: true });
+            for (const term of [c.bookingCashTerms, c.noChangeBook]) {
+              const item = summary.getByText(term, { exact: true });
+              await item.evaluate(node => node.scrollIntoView({ block: 'center' }));
+              assert.ok(await item.evaluate(node => {
+                const r = node.getBoundingClientRect();
+                return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+              }), 'Cash terms must be readable');
+            }
+            await services.getByRole('radio').last().click({ trial: true });
+            await request.click({ trial: true });
+            await page.getByRole('button', { name: c.sheetCollapse, exact: true }).click();
+          }
+        }
+      }
     });
 
     // FLOW 3B: Searching Parcel (NO offers) -> Cancel -> Confirm -> Order Again

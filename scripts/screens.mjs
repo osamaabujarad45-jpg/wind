@@ -96,6 +96,7 @@ process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}`;
 delete process.env.NODE_ENV;
 const { db, server, promote } = await import('../server/main.ts');
 const { quote, defaultSettings } = await import('../src/model.ts');
+const { formatMoney } = await import('../src/format-money.ts');
 const { scheduleSlots } = await import('../src/booking.ts');
 const { copy } = await import('../src/copy.ts');
 await new Promise(resolve => server.listen(API_PORT, resolve));
@@ -268,7 +269,7 @@ if (!args.includes('--no-build') || !existsSync(join(webDir, 'index.html'))) {
   });
   if (built.status !== 0) throw new Error('expo export failed');
 }
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.json': 'application/json' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.json': 'application/json' };
 const web = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let file = join(webDir, path);
@@ -498,7 +499,7 @@ for (const language of ['ar', 'en']) {
     if (screen.expand) { await page.getByRole('button', { name: copy[language].sheetExpand, exact: true }).first().click(); await page.waitForTimeout(700); }
     for (const click of screen.clicks ?? []) {
       const label = copy[language][click];
-      if (click === 'signUp') await page.getByRole('radio', { name: label, exact: true }).click();
+      if (click === 'signUp') await page.getByRole('button', { name: label, exact: true }).click();
       else if (click === 'themeTitle') await page.getByRole('button', { name: label }).click();
       else if (screen.id === 'sign-up' && click === 'driver')
         await page.getByRole('radio', { name: label, exact: true }).click();
@@ -1341,8 +1342,8 @@ if (!only || only.includes('booking-narrow')) {
         await textbox(t[`${view.service}Detail`]).fill('صندوق مغلق');
         await page.getByRole('checkbox', { name: t.prohibitedConfirm, exact: true }).check();
       } else {
-        const reviewFare = page.getByRole('button', { name: t.bookingReviewFare, exact: true });
-        if (await reviewFare.isVisible().catch(() => false)) await reviewFare.click();
+        // The last field still has focus. Review appears only after the scheduled quote arrives.
+        await page.getByRole('button', { name: t.bookingReviewFare, exact: true }).click();
       }
     }
     const ready = view.ready(t);
@@ -1363,8 +1364,16 @@ if (!only || only.includes('booking-narrow')) {
       }, scale);
       await page.waitForTimeout(400);
     }
+    if (view.service === 'parcel') {
+      // Layla has Plus. The two rounded totals are 17 and 26, so changing size costs 9, not 10.
+      const amount = value => formatMoney(value, language, '₪');
+      const comparison = t.parcelTierSummary.replace('{local}', amount(9)).replace('{inter}', amount(17));
+      assert.equal(await page.getByText(comparison, { exact: true }).count(), 1, where + ': Plus area prices');
+      assert.equal(await page.getByText(t.parcelSizeLargeDesc.replace('{extra}', amount(9)), { exact: true }).count(), 1, where + ': Plus size difference');
+      assert.equal(await page.getByText(t.plusApplied, { exact: true }).count(), 1, where + ': explain Plus once');
+    }
     if (view.id.startsWith('book-') && view.service) {
-      const terms = page.getByText(t.noChangeBook, { exact: false }).first();
+      const terms = page.getByText(t.noChangeBook, { exact: true }).first();
       await terms.scrollIntoViewIfNeeded();
       assert.ok(await terms.evaluate(el => {
         const r = el.getBoundingClientRect();

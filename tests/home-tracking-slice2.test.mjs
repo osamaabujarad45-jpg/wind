@@ -13,8 +13,10 @@ const sheet = read('../src/map-sheet.tsx');
 // 1. Customer Home: LTR locate clears MapLibre (i) attribution, and collapsed peek suppresses extra saved place when an active order leads.
 assert.match(home, /const peekPlaces = primary \|\| fontScale > wrapAbove \|\| height < 740 \? 0 : 1;/,
   'Home hides the extra quick place from collapsed peek when an active order leads');
+assert.match(read('../public/map.html'), /\.maplibregl-ctrl-attrib-button \{ width: 44px; height: 44px;/,
+  'Map credits keep a full 44px touch target');
 assert.match(home, /\{ bottom: \(side \? 0 : peek\) \+ \(rtl \? 12 : 52\) \}/,
-  'Home locate button lifts above OSM (i) attribution in LTR portrait and landscape');
+  'Home locate clears the 44px credits button by 8px in LTR portrait and landscape');
 // The pill is the kit's SearchPill (design system 3); the breathing room lives in its style.
 assert.match(home, /<SearchPill label=\{destination\}/, 'Home asks its question with the kit SearchPill');
 assert.match(read('../src/wind-kit.tsx'), /search: \{[^}]*paddingVertical: space\[3\]/,

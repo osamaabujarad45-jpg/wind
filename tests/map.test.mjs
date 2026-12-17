@@ -382,7 +382,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
     assert.ok(screen.includes('{!codeAtDoor && codes}'), 'and in the body everywhere else');
     // Booking: a refused retry or offline save reads in the header beside the pending card, not after the last field (review 8 Nov).
     { const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
-      const bookHeader = book.slice(book.indexOf('header={<View style={{ paddingBottom: 4 }}>'), book.indexOf('footer={<BoundedFooter>'));
+      const bookHeader = book.slice(book.indexOf('const bookingSummary ='), book.indexOf('if (!ready && (homeDestination || params.again)) return '));
       assert.equal(book.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 2, 'only the map and its shortcut loading screen render the booking error');
       assert.equal(bookHeader.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 1, 'the booking map shows its error once, in the sheet header');
       const shortcutLoading = book.slice(book.indexOf('if (!ready && (homeDestination || params.again)) return '), book.indexOf("return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>"));

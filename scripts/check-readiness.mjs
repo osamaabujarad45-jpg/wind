@@ -63,7 +63,8 @@ async function form(page, service = 'parcel') {
   await button(page, c.sheetExpand).click();
   const textbox = name => page.getByRole('textbox', { name, exact: true });
   await textbox(service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('Readiness pickup shop');
-  await textbox(c.dropoffNote).fill('Readiness destination office');
+  await textbox(service === 'ride' ? c.dropoffNote_ride : c.dropoffNote).fill('Readiness destination office');
+  if (service === 'ride') await button(page, c.bookingReviewFare).click();
   if (service !== 'ride') {
     await textbox(c[`${service}Detail`]).fill('Sealed test box');
     await page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true }).check();
