@@ -20,7 +20,6 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const only = args.find(a => a.startsWith('--only='))?.slice(7).split(',');
-const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // SCREENS_API_PORT / SCREENS_WEB_PORT let two runs share one machine (a gate sandbox serving several branches).
 const API_PORT = Number(process.env.SCREENS_API_PORT) || 4100, WEB_PORT = Number(process.env.SCREENS_WEB_PORT) || 4101;
 const webDir = join(root, '.screens', 'web');
@@ -499,13 +498,11 @@ for (const language of ['ar', 'en']) {
     if (screen.expand) { await page.getByRole('button', { name: copy[language].sheetExpand, exact: true }).first().click(); await page.waitForTimeout(700); }
     for (const click of screen.clicks ?? []) {
       const label = copy[language][click];
-      if (click === 'signUp' || screen.id === 'sign-up' && click === 'driver')
+      if (click === 'signUp') await page.getByRole('radio', { name: label, exact: true }).click();
+      else if (click === 'themeTitle') await page.getByRole('button', { name: label }).click();
+      else if (screen.id === 'sign-up' && click === 'driver')
         await page.getByRole('radio', { name: label, exact: true }).click();
-      else {
-        const accessible = page.getByRole('button', { name: label, exact: false }).first();
-        if (await accessible.count()) await accessible.click();
-        else await page.getByText(label, { exact: true }).first().click();
-      }
+      else await page.getByText(label, { exact: true }).first().click();
       await page.waitForTimeout(700);
     }
     if (screen.motion) await page.waitForTimeout(900); // mid-ripple
@@ -1243,7 +1240,20 @@ if (!only || only.includes('personal-home-narrow')) {
         if (style.lineHeight !== 'normal') element.style.lineHeight = `${parseFloat(style.lineHeight) * 2}px`;
       }
     });
+    await page.waitForFunction(() => !document.fonts || document.fonts.status === 'loaded');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await page.screenshot({ path: join(narrowDir, `home-shop-${language}-200.png`) });
+    // The radio boxes can be disjoint even when their enlarged glyphs and labels spill into a neighbour.
+    const services = page.getByRole('radiogroup', { name: t.personalServices, exact: true }).getByRole('radio');
+    assert.equal(await services.count(), 3);
+    const overflowing = await services.evaluateAll(tabs => tabs.filter(tab => {
+      const r = tab.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(tab);
+      return r.left < -1 || r.right > innerWidth + 1 || [...range.getClientRects()].some(box =>
+        box.width > 0 && (box.left < r.left - 1 || box.right > r.right + 1));
+    }).map(tab => tab.getAttribute('aria-label')));
+    assert.deepEqual(overflowing, [], `${language}: service labels and icons fit their own tabs at 200%`);
     const roads = page.getByRole('button', { name: t.personalRoads, exact: true });
     const roadsFit = await roads.getByText(t.personalRoads, { exact: true }).evaluate(node => {
       const range = document.createRange();
@@ -1322,9 +1332,7 @@ if (!only || only.includes('booking-narrow')) {
     await page.goto(`http://localhost:${WEB_PORT}${view.path}`, { waitUntil: 'load' });
     for (const name of view.open?.(t) ?? []) await page.getByRole('button', { name, exact: true }).or(page.getByRole('radio', { name, exact: true })).first().click();
     if (view.service) {
-      // The compact booking row is named after its service. Keep the legacy time-title fallback for older captures.
-      const bookingWhen = new RegExp(`^(?:${escapeRegExp(t[view.service])}|${escapeRegExp(t.whenTitle)})(?:\\s|:)`);
-      await page.getByRole('button', { name: bookingWhen }).click();
+      await page.getByRole('button', { name: new RegExp(`^${t.whenTitle}:`) }).click();
       await page.getByRole('radio', { name: t.later, exact: true }).click();
       const textbox = name => page.getByRole('textbox', { name, exact: true });
       await textbox(view.service === 'ride' ? t.pickupNote_ride : t.pickupNote).fill('مدخل المبنى');
@@ -1332,6 +1340,9 @@ if (!only || only.includes('booking-narrow')) {
       if (view.service !== 'ride') {
         await textbox(t[`${view.service}Detail`]).fill('صندوق مغلق');
         await page.getByRole('checkbox', { name: t.prohibitedConfirm, exact: true }).check();
+      } else {
+        const reviewFare = page.getByRole('button', { name: t.bookingReviewFare, exact: true });
+        if (await reviewFare.isVisible().catch(() => false)) await reviewFare.click();
       }
     }
     const ready = view.ready(t);
@@ -1353,7 +1364,6 @@ if (!only || only.includes('booking-narrow')) {
       await page.waitForTimeout(400);
     }
     if (view.id.startsWith('book-') && view.service) {
-      // Cash terms are a single compact Note after the footer cleanup, so the change rule may share a text node with the payer line.
       const terms = page.getByText(t.noChangeBook, { exact: false }).first();
       await terms.scrollIntoViewIfNeeded();
       assert.ok(await terms.evaluate(el => {

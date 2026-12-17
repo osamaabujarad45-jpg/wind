@@ -493,6 +493,16 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
       assert.equal(copy.metersPerPixelAtCoordinate(latitude, zoom, density), resolution, 'Android page and web projection agree');
     }
   }
+  { // Expanded live-order sheets must hide the 3D/2D control in portrait, including their default-open states.
+    const route = readFileSync(new URL('../src/route-preview.tsx', import.meta.url), 'utf8');
+    const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
+    const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
+    assert.match(route, /shared\?: boolean; tilt\?: boolean; tiltHidden\?: boolean;/, 'route maps expose the sheet occlusion state');
+    assert.match(scene, /shared=\{props\.shared\} tilt=\{props\.tilt\} tiltHidden=\{props\.tiltHidden\}/, 'BaselineRoute forwards tiltHidden to SceneMap');
+    assert.match(screen, /<RouteMap fill shared tilt tiltHidden=\{sheetShown && !side\} pickup=\{pickup\}/, 'live order hides tilt under a portrait sheet, including default-open sheets');
+    assert.match(screen, /scrollHeader=\{!focusedPanel && \(active \|\| finding\)\} compactFooter=\{compactSearch\}/,
+      'short searching sheets retain the map budget while making room for the status');
+  }
   assert.equal(metersPerPixelAtCoordinate(90, 15), metersPerPixelAtCoordinate(85.05112878, 15), 'Mercator clamps at square-world boundary');
   for (const args of [[NaN, 15], [32, Infinity], [32, 15, 0], [32, 15, -1], [32, 15, NaN], [32, 2000]]) {
     assert.throws(() => metersPerPixelAtCoordinate(...args), /invalid_map_resolution/);

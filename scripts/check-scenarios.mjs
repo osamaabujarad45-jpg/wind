@@ -829,17 +829,29 @@ try {
   const { column, columnRetry, between, placed, retryNow, wheel } = fallbackOn(short);
   await columnRetry.waitFor();
   const first = await until(between, placed, 'The fallback column never settled between the top bar and the order sheet');
-  // A column shorter than the stop names, so all of Retry starts out of view and only scrolling brings it in; it is
-  // still taller than the button and the padding under it.
-  const room = 72, height = Math.round(620 - (first.height - room));
-  assert.ok(height > 320, `The shortened screen must stay portrait, or the sheet moves to the side: ${height}px`);
-  await short.setViewportSize({ width: 320, height });
-  await until(between, state => placed(state) && Math.abs(state.height - room) <= 4, `The fallback column did not shrink to ${room}px from ${first.height}px`);
+  // The sheet shrinks with the viewport (45% cap), so subtracting the original
+  // column height does not predict the new gap. Enlarged text on a short portrait
+  // viewport leaves about 72px, enough for Retry only after scrolling past the stops.
+  await short.setViewportSize({ width: 320, height: 360 });
+  await doubleText(short);
+  await until(between, state => placed(state) && Math.abs(state.height - 72) <= 4,
+    `The enlarged fallback did not shrink to the narrow slot from ${first.height}px`);
+  const title = short.getByText(c.findingTitle, { exact: true });
+  const cancel = button(short, c.cancelOrder);
+  const grip = await button(short, c.sheetExpand).boundingBox();
+  assert.ok(grip.y >= 360 * 0.55 - 1, 'The collapsed sheet must leave at least 55% above the grip');
+  assert.ok(await title.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return [box.top + 1, box.bottom - 1].every(y => el.contains(document.elementFromPoint(box.x + box.width / 2, y)));
+  }), 'The entire order status must be visible above Cancel at 200% text');
+  const action = await cancel.boundingBox();
+  assert.ok(action.height >= 48 && action.y + action.height <= 360, 'Cancel stays fully visible with a 48px target');
   const before = await retryNow();
   assert.ok(before.top >= before.columnBottom - 0.5, `All of Retry must start below the visible column, or this stage proves nothing about scrolling: ${JSON.stringify(before)}`);
   await wheel();
   const reached = await until(retryNow, state => state.scrolled > before.scrolled && state.clear, 'The wheel did not scroll the whole Retry clear of the order sheet');
   assert.ok(reached.width >= 48 && reached.height >= 48, `The full-screen Retry keeps a 48px target: ${JSON.stringify(reached)}`);
+  await short.screenshot({ path: join(output, 'order-retry-large-text.png') });
   await short.unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
   await columnRetry.click();
   await mapOf(short).locator('.maplibregl-marker').first().waitFor();

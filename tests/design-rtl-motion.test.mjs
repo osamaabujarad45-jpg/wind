@@ -487,7 +487,8 @@ assert.ok(
 );
 assert.match(bookSource, /pinTopCard: \{ flex: 1, alignItems: 'center', gap: space\[2\], backgroundColor: palette\.card, borderRadius: radius\.xl/, 'pin top card radius on tokens');
 assert.match(bookSource, /pinUnavailableCard: \{ gap: space\[3\], padding: space\[4\], borderRadius: radius\.lg/, 'pin unavailable card on tokens');
-assert.ok(bookSource.includes('rtl ? { left: space[3] } : { right: space[3] }, { bottom: pinFloat'), 'pin locate stack sits on the same 12 edge as the pin notice');
+assert.ok(bookSource.includes('shortLandscape || rtl ? { left: safe.left + space[2] } : { right: safe.right + space[2] }, { bottom: pinDock'),
+  'pin locate stack mirrors the reading edge and clears the measured action dock');
 assert.doesNotMatch(bookSource, /borderRadius:\s*(?:18|22)\b|padding:\s*14\b/, 'book.tsx avoids off-scale 18/22 radius and 14 padding drift');
 assert.ok(sizes.control >= 48 && sizes.touchMin >= 44, 'the token touch floors stay at 48 / 44');
 

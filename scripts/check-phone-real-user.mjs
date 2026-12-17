@@ -1,4 +1,4 @@
-// Real-user simulation on the connected physical Samsung Galaxy A53 (SM-A5360, never an emulator).
+// Real-user simulation on the connected physical Android device (never an emulator).
 // Mode A (default): connects to Android Chrome via adb reverse + adb forward CDP (never clears Chrome profile or
 // touches production data), dispatches real touchscreen pans/pinches and drives real user journeys (Home, Book Pin,
 // Searching w/ Offers, Cancel -> Keep -> Cancel -> Confirm -> Order Again, Driver ProblemSheet) in AR & EN with
@@ -16,7 +16,7 @@ import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
-import { auditPage } from './lib/ui-geometry-audit.mjs';
+import { auditPage, checkInstallIcons } from './lib/ui-geometry-audit.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const outDir = join(root, '.expo/phone-real-user');
@@ -29,17 +29,22 @@ function resolveAdb() {
   return 'adb';
 }
 const adbBin = resolveAdb();
-const serial = process.env.ANDROID_SERIAL || 'R5CTB0FJP9Z';
+let serial;
 const adb = (args, opts = {}) => execFileSync(adbBin, ['-s', serial, ...args], { encoding: 'utf8', ...opts });
 
 function ensureDeviceConnected() {
-  const list = execFileSync(adbBin, ['devices'], { encoding: 'utf8' });
-  assert.ok(list.includes(`${serial}\tdevice`), `Physical Galaxy A53 (${serial}) is not attached/authorized. Run adb devices first.`);
+  const devices = execFileSync(adbBin, ['devices'], { encoding: 'utf8' }).split(/\r?\n/)
+    .filter(line => line.endsWith('\tdevice') && !line.startsWith('emulator-'))
+    .map(line => line.split('\t')[0]);
+  serial = process.env.ANDROID_SERIAL || (devices.length === 1 ? devices[0] : undefined);
+  assert.ok(serial && devices.includes(serial), 'Connect and authorize one physical Android device or select it with ANDROID_SERIAL.');
+  assert.notEqual(adb(['shell', 'getprop', 'ro.kernel.qemu']).trim(), '1', 'Physical devices only');
+  return adb(['shell', 'getprop', 'ro.product.model']).trim();
 }
 
 // ---------- Mode B: Native Android UIAutomator Bounds-Overlap & Touch-Target Auditor ----------
 function runNativeAudit() {
-  ensureDeviceConnected();
+  const model = ensureDeviceConnected();
   const densityText = adb(['shell', 'wm', 'density']).trim();
   const sizeText = adb(['shell', 'wm', 'size']).trim();
   const density = Number(/(\d+)/.exec(densityText)?.[1] ?? 450);
@@ -92,9 +97,9 @@ function runNativeAudit() {
     }
   }
 
-  const report = { serial, focus, screen: { width: screenW, height: screenH, density, minTouchPx }, shotPath, clickableCount: nodes.length, overlaps, undersized, clipped, disabled };
+  const report = { model, serial, focus, screen: { width: screenW, height: screenH, density, minTouchPx }, shotPath, clickableCount: nodes.length, overlaps, undersized, clipped, disabled };
   writeFileSync(join(outDir, 'native-report.json'), JSON.stringify(report, null, 2));
-  console.log('NATIVE_A53_AUDIT:', JSON.stringify({ focus, clickableCount: nodes.length, overlaps: overlaps.length, undersized: undersized.length, clipped: clipped.length, disabled: disabled.length, shotPath }));
+  console.log('NATIVE_ANDROID_AUDIT:', JSON.stringify({ model, focus, clickableCount: nodes.length, overlaps: overlaps.length, undersized: undersized.length, clipped: clipped.length, disabled: disabled.length, shotPath }));
   if (overlaps.length) {
     for (const o of overlaps) console.error('NATIVE_OVERLAP:', JSON.stringify(o));
     process.exit(1);
@@ -106,7 +111,7 @@ if (process.argv.includes('--native-audit')) {
   process.exit(0);
 }
 
-// ---------- Mode A: Real-User Simulation on Physical Galaxy A53 Chrome via CDP ----------
+// ---------- Mode A: Real-User Simulation on Physical Android Chrome via CDP ----------
 const apiPort = Number(process.env.PHONE_QA_API_PORT ?? 4194);
 const cdpPort = Number(process.env.PHONE_QA_CDP_PORT ?? 9232);
 const base = `http://localhost:${apiPort}`;
@@ -114,7 +119,7 @@ const webDir = resolve(process.env.PHONE_QA_WEB_DIR || join(root, '.expo/real-us
 
 async function serveFixtures() {
 if (!process.env.PHONE_QA_REUSE || !existsSync(join(webDir, 'index.html'))) {
-  console.log('Building web export for physical Galaxy A53 real-user QA...');
+  console.log('Building web export for physical Android real-user QA...');
   const build = spawnSync(process.execPath, [join(root, 'node_modules/expo/bin/cli'), 'export', '-p', 'web', '--max-workers', '1', '--clear', '--output-dir', webDir], {
     cwd: root,
     encoding: 'utf8',
@@ -138,20 +143,14 @@ delete process.env.WIND_POSTGRES_TEST_SCHEMA;
 delete process.env.DATABASE_URL;
 delete process.env.NODE_ENV;
 
-const osrm = createServer((req, res) => {
-  const raw = decodeURIComponent(new URL(req.url, base).pathname.split('/').pop() ?? '');
-  const points = raw.split(';').map(pair => pair.split(',').map(Number)).filter(pair => pair.length === 2 && pair.every(Number.isFinite));
-  res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify({ code: 'Ok', routes: [{ distance: 18_500, duration: 1200, geometry: { type: 'LineString', coordinates: points } }] }));
-});
-await new Promise(r => osrm.listen(0, '127.0.0.1', r));
-process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}`;
+// Physical acceptance follows real roads between the synthetic public landmarks.
+process.env.OSRM_URL ??= 'https://router.project-osrm.org';
 
 const { server: apiServer, promote, shutdown } = await import('../server/main.ts');
 await new Promise(r => apiServer.listen(0, '127.0.0.1', r));
 const internalApi = `http://127.0.0.1:${apiServer.address().port}`;
 
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json; charset=utf-8', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json; charset=utf-8', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const proxy = createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, base).pathname);
   if (pathname.startsWith('/api/') || pathname.startsWith('/map/') || pathname.startsWith('/vendor/')) {
@@ -267,7 +266,6 @@ console.log('WIND_FIXTURES ' + JSON.stringify({
 process.stdin.resume();
 await new Promise(resolve => process.stdin.once('end', resolve));
 await new Promise(r => proxy.close(r));
-await new Promise(r => osrm.close(r));
 await shutdown();
 }
 
@@ -276,7 +274,7 @@ if (process.argv.includes('--serve-fixtures')) {
   process.exit(0);
 }
 
-ensureDeviceConnected();
+const model = ensureDeviceConnected();
 const host = process.env.PHONE_QA_SSH;
 const workspace = process.env.PHONE_QA_WORKSPACE;
 assert.ok(host && /^[\w@.-]+$/.test(host) && !host.startsWith('-') && /^wind-[\w-]+$/.test(workspace), 'Set PHONE_QA_SSH and PHONE_QA_WORKSPACE to a synced cloud checkout');
@@ -312,7 +310,7 @@ try {
     } catch { /* wait for Chrome socket */ }
     await new Promise(r => setTimeout(r, 250));
   }
-  assert.ok(ready, 'Android Chrome CDP endpoint did not become ready on Galaxy A53');
+  assert.ok(ready, 'Android Chrome CDP endpoint did not become ready on Android');
 
   browser = await chromium.connectOverCDP(cdp, { timeout: 30_000 });
   const ctx = browser.contexts()[0];
@@ -330,12 +328,26 @@ try {
     }
     assert.ok(page, 'Could not open or attach to an isolated about:blank tab in Android Chrome');
   }
-  await page.goto(base + '/auth', { waitUntil: 'domcontentloaded' });
   page.setDefaultTimeout(20_000);
   await page.bringToFront();
   page.on('pageerror', e => runtimeErrors.push({ url: page.url(), type: 'pageerror', msg: e.message }));
   page.on('console', m => { if (m.type() === 'error') runtimeErrors.push({ url: page.url(), type: 'console.error', msg: m.text() }); });
   page.on('response', r => { if (r.status() >= 500) runtimeErrors.push({ url: page.url(), type: 'http5xx', msg: `${r.status()} ${r.url()}` }); });
+  // Enter the QA origin before starting Wind. A previous run's sandbox token
+  // is invalid in this run's fresh database and would trigger a real 401.
+  await page.goto(base + '/icons/apple-touch-icon.png');
+  await seedStorage('ar', null);
+  await page.goto(base + '/auth', { waitUntil: 'load' });
+  await checkInstallIcons(page);
+
+  // The sheet and its labels can appear before the first tile and camera fit.
+  const waitForMap = () => page.waitForFunction(() => {
+    // Home and Jobs leave room for the bottom tabs, which can exceed 10% of a short screen.
+    const map = [...document.querySelectorAll('iframe[data-wind-map]')].find(el =>
+      el.clientWidth >= innerWidth - 4 && el.clientHeight >= innerHeight - 80)?.contentWindow;
+    return map?.windBaseTile && !map.windTileFailed && map.windMap?.loaded()
+      && map.windMap.areTilesLoaded() && !map.windMap.isMoving();
+  }, null, { timeout: 30_000 });
 
   async function seedStorage(lang, token, { freshGuide = false } = {}) {
     await page.evaluate(({ lang, token, freshGuide }) => {
@@ -344,36 +356,65 @@ try {
       localStorage.setItem('onboarded', '1');
       if (token) localStorage.setItem('token', token);
       else localStorage.removeItem('token');
-      if (freshGuide) localStorage.removeItem('wind.guide.pin_drag');
-      else localStorage.setItem('wind.guide.pin_drag', '1');
+      const flags = JSON.parse(localStorage.getItem('wind.guides.v1') ?? '{}');
+      if (freshGuide) delete flags.pin_drag;
+      else flags.pin_drag = Date.now();
+      localStorage.setItem('wind.guides.v1', JSON.stringify(flags));
     }, { lang, token, freshGuide });
   }
 
   for (const lang of ['ar', 'en']) {
     const c = copy[lang];
-    await page.waitForURL(url => url.origin === base);
+    if (lang !== 'ar') {
+      await seedStorage(lang, null);
+      await page.goto(base + '/auth', { waitUntil: 'domcontentloaded' });
+    }
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button(c.signIn).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    if (await page.evaluate(() => window.innerHeight >= 700)) {
+      await page.waitForFunction(() => document.querySelector('[data-testid="auth-hills"] img')?.naturalWidth > 0);
+    }
+    reports.push(await auditPage(page, 'auth-entry', lang, { outDir, alwaysShot: true }));
+    const password = page.getByLabel(c.password, { exact: true });
+    await password.waitFor();
+    assert.equal(await password.evaluate(input => input.type), 'password');
+    await page.getByRole('radio', { name: c.signUp, exact: true }).click();
+    await button(c.createAccount).waitFor();
+    reports.push(await auditPage(page, 'auth-register', lang, { outDir, alwaysShot: true }));
+    await page.getByRole('radio', { name: c.signIn, exact: true }).click();
+    await button(c.signIn).waitFor();
     await seedStorage(lang, seed.rides[lang].token, { freshGuide: true });
 
-    // 1. Home peek + expand/collapse on real Galaxy A53 screen (wait for seeded active strip before auditing peek)
+    // 1. Home peek + expand/collapse on real Android screen (wait for seeded active strip before auditing peek)
     await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: c.whereTo, exact: false }).or(page.getByRole('button', { name: c.personalSendWhere, exact: false })).first().waitFor();
     await page.getByText(c.findingTitle, { exact: false }).first().waitFor({ timeout: 8000 }).catch(() => {});
+    await waitForMap();
     reports.push(await auditPage(page, 'a53-01-home-peek', lang, { outDir, minMapPct: 35, alwaysShot: true, settleMs: 900 }));
     await page.getByRole('button', { name: c.sheetExpand, exact: true }).first().click();
     reports.push(await auditPage(page, 'a53-01b-home-expanded', lang, { outDir, expectMapOpen: true, alwaysShot: lang === 'ar', settleMs: 500 }));
     await page.getByRole('button', { name: c.sheetCollapse, exact: true }).first().click();
 
-    // 2. Book Pin step + REAL touchscreen drag on the physical Galaxy A53 GPU!
+    // 2. Book Pin step + REAL touchscreen drag on the physical Android GPU!
     await page.goto(`${base}/book?service=parcel&from=ramallah&to=nablus`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1600);
+    await waitForMap();
+    const waitForRoad = () => page.waitForFunction(() => {
+      const view = [...document.querySelectorAll('iframe[data-wind-map]')].find(el => el.clientHeight >= innerHeight * 0.9)?.contentWindow;
+      return view?.windState?.road?.length > 2 && view.windMap?.getSource('road')?.serialize()?.data?.geometry?.type === 'LineString';
+    }, undefined, { timeout: 30000 });
+    await waitForRoad();
     reports.push(await auditPage(page, 'a53-02-book-trip-peek', lang, { outDir, minMapPct: 32, alwaysShot: lang === 'ar', settleMs: 900 }));
     await page.getByRole('button', { name: new RegExp(`^${c.pickup.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:`) }).first().click();
     await page.getByRole('button', { name: c.setOnMap, exact: true }).click();
-    await page.waitForTimeout(1800);
+    await waitForMap();
     reports.push(await auditPage(page, 'a53-02b-book-pin-fresh', lang, { outDir, minMapPct: 42, alwaysShot: true, settleMs: 600 }));
+    if (await page.evaluate(() => innerHeight >= 520)) await button(c.guidePinDrag).waitFor();
     // Real single-finger touch drag across the map center (dismisses PinDragCoach and settles pin)
     const cdpSession = await page.context().newCDPSession(page);
     const vp = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
+    const mapCenter = () => page.evaluate(() => document.querySelector('iframe[data-wind-map]').contentWindow.windMap.getCenter().toArray());
+    const beforeDrag = await mapCenter();
     const cx = Math.round(vp.w / 2), cy = Math.round(vp.h * 0.42);
     await cdpSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy, id: 1 }] });
     for (let dx = 10; dx <= 70; dx += 15) {
@@ -383,22 +424,32 @@ try {
     await cdpSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await page.waitForTimeout(900);
     await cdpSession.detach().catch(() => {});
+    await waitForMap();
+    await button(c.guidePinDrag).waitFor({ state: 'hidden' });
+    assert.notDeepEqual(await mapCenter(), beforeDrag, 'The map must move under a real touchscreen drag');
+    reports.push(await auditPage(page, 'pin-after-drag', lang, { outDir, minMapPct: 42, alwaysShot: true }));
+    const credits = page.frameLocator('iframe[data-wind-map]').locator('.maplibregl-ctrl-attrib-button');
+    await credits.click();
+    await page.frameLocator('iframe[data-wind-map]').locator('.maplibregl-ctrl-attrib-inner a').first().waitFor();
+    reports.push(await auditPage(page, 'pin-open-credits', lang, { outDir, alwaysShot: true }));
+    await credits.click();
 
     // 3. Searching Ride (WITH driver offer) -> Cancel -> Keep -> Cancel -> Confirm -> Cancelled -> Order Again!
     await page.goto(`${base}/order/${seed.rides[lang].id}`, { waitUntil: 'domcontentloaded' });
     await page.getByText(c.findingTitle, { exact: true }).waitFor();
-    reports.push(await auditPage(page, 'a53-03a-order-searching-offers', lang, { outDir, minMapPct: 35, alwaysShot: lang === 'ar', settleMs: 800 }));
+    await waitForMap();
+    reports.push(await auditPage(page, 'a53-03a-order-searching-offers', lang, { outDir, minMapPct: 35, alwaysShot: true, settleMs: 800 }));
     const cancelBtn = page.getByRole('button', { name: c.offerCancelFree, exact: true }).or(page.getByRole('button', { name: c.cancelOrder, exact: true }));
     await cancelBtn.first().click();
     await page.waitForTimeout(450);
     if (await page.getByRole('button', { name: c.offerCancelFree, exact: true }).count() > 0) {
-      behavioralFailures.push(`[${lang}] A53: Duplicate footer Cancel visible while CancelOrderCard is open`);
+      behavioralFailures.push(`[${lang}] ${model}: Duplicate footer Cancel visible while CancelOrderCard is open`);
     }
     reports.push(await auditPage(page, 'a53-03b-order-cancel-open', lang, { outDir, expectMapOpen: true, alwaysShot: true, settleMs: 450 }));
     await page.getByRole('button', { name: c.keepMyRide, exact: true }).click();
     await page.waitForTimeout(450);
     if (await page.getByRole('button', { name: c.sheetExpand, exact: true }).count() === 0) {
-      behavioralFailures.push(`[${lang}] A53: Keep did not collapse sheet back to map peek`);
+      behavioralFailures.push(`[${lang}] ${model}: Keep did not collapse sheet back to map peek`);
     }
     await cancelBtn.first().click();
     await page.waitForTimeout(350);
@@ -406,7 +457,9 @@ try {
     await page.getByRole('button', { name: c.cancelRideFree, exact: true }).click();
     await page.waitForTimeout(1000);
     await page.getByRole('button', { name: c.orderAgain, exact: true }).first().click();
-    await page.waitForTimeout(2000);
+    await waitForMap();
+    await waitForRoad();
+    await page.getByRole('button', { name: new RegExp(c.rideRequest.split('{p}').join('.+')), disabled: false }).waitFor();
     reports.push(await auditPage(page, 'a53-03c-book-after-cancel-order-again', lang, { outDir, minMapPct: 34, alwaysShot: true, settleMs: 1000 }));
 
     // 4. Driver active order + ProblemSheetCard on real phone
@@ -418,7 +471,7 @@ try {
     await page.getByRole('button', { name: c.problemButton, exact: true }).first().click();
     reports.push(await auditPage(page, 'a53-04-driver-problem-sheet', lang, { outDir, expectMapOpen: true, alwaysShot: lang === 'ar', settleMs: 500 }));
 
-    // 5. Real Galaxy A53 sweeps across Customer secondary, Shop, Driver Jobs (Night), Merchant, and Admin
+    // 5. Real Android sweeps across Customer secondary, Shop, Driver Jobs (Night), Merchant, and Admin
     await seedStorage(lang, seed.rides[lang].token);
     for (const [id, path] of [
       ['a53-05-orders', '/orders'],
@@ -429,7 +482,7 @@ try {
       await page.waitForTimeout(800);
       reports.push(await auditPage(page, id, lang, { outDir, saveShot: true, settleMs: 450 }));
     }
-    // Driver Jobs in Night mode on real Galaxy A53 screen
+    // Driver Jobs in Night mode on real Android screen
     await page.evaluate(({ lang, token }) => {
       localStorage.setItem('language', lang);
       localStorage.setItem('theme', 'night');
@@ -437,10 +490,11 @@ try {
       localStorage.setItem('token', token);
     }, { lang, token: seed.driver });
     await page.goto(`${base}/driver`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(900);
-    reports.push(await auditPage(page, 'a53-08-driver-jobs-night', lang, { outDir, minMapPct: 34, alwaysShot: lang === 'ar', settleMs: 500 }));
+    await page.getByText(c.captainLaunchOfflineNotice, { exact: true }).waitFor();
+    await waitForMap();
+    reports.push(await auditPage(page, 'a53-08-driver-jobs-night', lang, { outDir, minMapPct: 34, alwaysShot: true, settleMs: 500 }));
 
-    // Merchant order & Admin merchants/support on real Galaxy A53 screen
+    // Merchant order & Admin merchants/support on real Android screen
     await seedStorage(lang, seed.baker);
     await page.goto(`${base}/merchant/order/${seed.shopOrderId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(800);
@@ -453,13 +507,14 @@ try {
   }
 
   // Close only our isolated test tab (never touch the user's other Chrome tabs!)
+  await page.evaluate(() => localStorage.removeItem('token'));
   await page.close().catch(() => {});
 
   const totalFindings = reports.reduce((s, r) => s + r.findings.length, 0);
-  const summary = { serial, totalStages: reports.length, totalFindings, behavioralFailures, runtimeErrors, reports };
+  const summary = { model, serial, totalStages: reports.length, totalFindings, behavioralFailures, runtimeErrors, reports };
   writeFileSync(join(outDir, 'phone-report.json'), JSON.stringify(summary, null, 2));
   console.log('PHONE_REAL_USER_QA:', JSON.stringify({
-    serial,
+    model, serial,
     totalStages: summary.totalStages,
     totalFindings,
     behavioralFailuresCount: behavioralFailures.length,
@@ -469,10 +524,10 @@ try {
   for (const r of reports) for (const f of r.findings) console.error(`[${r.lang}] ${r.stage} FINDING:`, JSON.stringify(f));
   for (const b of behavioralFailures) console.error('BEHAVIOR_FAIL:', b);
   for (const e of runtimeErrors) console.error('RUNTIME_ERROR:', JSON.stringify(e));
-  assert.equal(totalFindings, 0, `Galaxy A53 QA found ${totalFindings} visual/overlap/map defects`);
-  assert.equal(behavioralFailures.length, 0, `Galaxy A53 QA found ${behavioralFailures.length} behavioral defects`);
-  assert.equal(runtimeErrors.length, 0, `Galaxy A53 QA found ${runtimeErrors.length} runtime errors`);
-  console.log(`PASS Galaxy A53 real-user simulation: ${reports.length} stages verified on physical device ${serial}`);
+  assert.equal(totalFindings, 0, `${model} QA found ${totalFindings} visual/overlap/map defects`);
+  assert.equal(behavioralFailures.length, 0, `${model} QA found ${behavioralFailures.length} behavioral defects`);
+  assert.equal(runtimeErrors.length, 0, `${model} QA found ${runtimeErrors.length} runtime errors`);
+  console.log(`PASS real-user QA: ${reports.length} stages verified on physical device ${model}`);
 } finally {
   if (page && !page.isClosed()) {
     console.error(runtimeErrors.slice(-4));

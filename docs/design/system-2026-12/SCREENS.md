@@ -52,6 +52,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### P-Searching · Finding a driver — `src/app/order/[id].tsx`
 - **Job:** wait, or pick a captain's offer. **Hero:** the state line and, when there are offers, "2 captains offered a price". **Primary:** none until an offer exists; each offer has Accept (first is primary, others secondary).
 - **Layout:** map: route, three rings from the pickup (`Radar`; one static ring with reduced motion) · back + Help chip · sheet: state (hourglass + "Finding a driver · 1 min") with the order code at the end; offers as rows: avatar, name ★, "Fair price ★ 4.6 · 312 trips · vehicle", price, Accept · footer: outline "Cancel request" and the caption "Free until you accept a captain. Others may still accept ₪ 34."
+- In short portrait windows, the collapsed customer sheet without offers uses a `label` heading and 4 dp vertical footer padding. The wait time follows the heading in the scrollable area. Keep the 48 dp grip, Cancel target and bottom safe inset. The sheet stays within 45% so map recovery remains reachable.
 - **States:** no offers → "Asking drivers near you" `h1` + `JourneyRail` step 0 · offers expire → row disappears with a toast · search window passed → P-TripExceptions (No driver).
 - **Inventory:** the centred car tile in rings in the sheet → rings on the map at the pickup · "Help with this order" outline button → Help chip in the top bar.
 
