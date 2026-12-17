@@ -1,6 +1,40 @@
 // Shared real-user DOM geometry, hit-test obstruction, cross-frame map-chrome overlap,
 // and unobstructed map-visibility auditor for both Playwright cloud QA and physical Galaxy A53 CDP runs.
+import assert from 'node:assert/strict';
 import { join } from 'node:path';
+
+// Help leaves the form mounted. Back must preserve typing without revealing the password.
+export async function checkPasswordAfterHelp(page, c) {
+  const input = page.getByLabel(c.password, { exact: true });
+  await input.fill('private-test-value');
+  await page.getByRole('button', { name: c.showPassword, exact: true }).click();
+  assert.equal(await input.evaluate(el => el.type), 'text');
+  await page.getByRole('link', { name: c.help, exact: true }).click();
+  await page.waitForURL('**/help');
+  await page.goBack();
+  await page.getByRole('button', { name: c.signIn, exact: true }).waitFor();
+  assert.equal(await input.evaluate(el => el.type), 'password');
+  assert.equal(await input.inputValue(), 'private-test-value');
+}
+
+/** Decode the installed-app icons from the same origin and URLs the browser uses. */
+export async function checkInstallIcons(page) {
+  const icons = await page.evaluate(async () => {
+    const response = await fetch(document.querySelector('link[rel="manifest"]').href);
+    if (!response.ok) throw new Error(`Install manifest returned ${response.status}`);
+    const manifest = await response.json();
+    const apple = document.querySelector('link[rel="apple-touch-icon"]');
+    return Promise.all([...manifest.icons, { src: apple.href, sizes: apple.sizes.value }].map(async icon => {
+      const img = new Image();
+      img.src = new URL(icon.src, response.url).href;
+      await img.decode();
+      const size = `${img.naturalWidth}x${img.naturalHeight}`;
+      if (icon.sizes !== size) throw new Error(`Incorrect install icon size: ${icon.src} (${size})`);
+      return size;
+    }));
+  });
+  assert.deepEqual(icons.sort(), ['180x180', '192x192', '512x512']);
+}
 
 /**
  * Simulate Android 200% font scale (same mechanism as scripts/check-scenarios.mjs) so geometry & overlap audits
@@ -9,7 +43,8 @@ import { join } from 'node:path';
 export async function applyFontScale200(page) {
   await page.evaluate(() => {
     for (const el of document.querySelectorAll('body *')) {
-      if (![...el.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim())) continue;
+      if (el.dataset.windQaScaled || ![...el.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim())) continue;
+      el.dataset.windQaScaled = '1';
       const computed = getComputedStyle(el);
       el.style.fontSize = `${parseFloat(computed.fontSize) * 2}px`;
       if (computed.lineHeight !== 'normal') el.style.lineHeight = `${parseFloat(computed.lineHeight) * 2}px`;
@@ -239,12 +274,12 @@ export async function auditPage(page, stage, lang, {
   if (checkMapChrome && !expectMapOpen) {
     for (const frame of page.frames().filter(f => f.url().includes('/map.html'))) {
       const frameEl = await frame.frameElement().catch(() => null);
-      if (!frameEl) continue;
+      if (!frameEl || !(await frameEl.isVisible())) continue;
       const fBox = await frameEl.boundingBox().catch(() => null);
       if (!fBox || fBox.width < 10 || fBox.height < 10) continue;
       const mapItems = await frame.evaluate(() => {
         const items = [];
-        for (const sel of ['#tilt', '#recenter', '.stop-label']) {
+        for (const sel of ['#pin', '#tilt', '#recenter', '.stop-label', '.maplibregl-ctrl-attrib-button', '.maplibregl-ctrl-attrib-inner']) {
           for (const el of document.querySelectorAll(sel)) {
             const s = getComputedStyle(el);
             if (el.hidden || s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) < 0.05) continue;
@@ -255,6 +290,11 @@ export async function auditPage(page, stage, lang, {
         }
         return items;
       }).catch(() => []);
+      const pin = mapItems.find(i => i.sel === '#pin');
+      const credits = mapItems.find(i => i.sel === '.maplibregl-ctrl-attrib-inner');
+      if (pin && credits && pin.left < credits.right && pin.right > credits.left && pin.top < credits.bottom && pin.bottom > credits.top) {
+        report.findings.push({ kind: 'MAP_CHROME_OVERLAP', pin, credits });
+      }
       for (const mi of mapItems) {
         const mr = { left: fBox.x + mi.left, top: fBox.y + mi.top, right: fBox.x + mi.right, bottom: fBox.y + mi.bottom };
         for (const oc of report.outerControls) {

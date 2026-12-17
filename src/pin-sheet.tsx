@@ -24,7 +24,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   pointIssue?: (point: Point) => string | undefined;
   onLocate?: (signal: AbortSignal, canRequest: boolean) => Promise<Point>; autoLocate?: boolean;
 }) {
-  const { palette, shadow } = useTheme();
+  const { shadow } = useTheme();
   const styles = useStyles();
   const { c, language, rtl, row } = useCopy();
   const still = useReducedMotion();
@@ -44,6 +44,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const [zoom, setZoom] = useState(ZOOM.start);
   const [answer, setAnswer] = useState<{ key: string; hit: EnrichedMapHit | null } | null>(null);
   const [topHeight, setTopHeight] = useState(0);
+  const [creditsOpen, setCreditsOpen] = useState(false);
   const zoomable = usePinZoom(); // Apple and Google pins zoom by pinch only: no buttons that would do nothing
   useEffect(() => {
     if (positioning !== 'gps' || locating) return;
@@ -100,16 +101,16 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const issue = settled && selected ? pointIssue?.(point) : undefined;
   const confirmable = settled && selected && !issue;
   const detail = label ? placeDetail(label, language) : '';
-  const end = rtl ? { left: 10 } : { right: 10 };
-  // English keeps MapLibre's (i) attribution in the bottom-right corner clear; a sideways phone lays the controls in one row.
   const short = height < 520;
+  const end = short || rtl ? { left: 8 + (safe?.left ?? 0) } : { right: 8 + (safe?.right ?? 0) };
+  const railRoom = Math.max(48, height - topHeight - pinFloat - (short || rtl ? 12 : 64));
   const spoken = fill(c.pinCoordinatesSpoken, { lat: point.latitude.toFixed(5), lng: point.longitude.toFixed(5) });
   const zoomTo = (next: number) => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)));
   return <Modal visible animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
     <View style={styles.frame} accessibilityViewIsModal>
       {/* The map mounts at once and fills the entire screen; no bottom slide covers it. */}
       <View style={StyleSheet.absoluteFill}>
-        <PinMap fill height={height} center={point} zoom={zoom} insets={{ top: topHeight, bottom: pinFloat }} onZoom={next => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)))}
+        <PinMap fill height={height} center={point} zoom={zoom} onCredits={setCreditsOpen} insets={{ top: topHeight, bottom: pinFloat, left: safe?.left, right: safe?.right }} onZoom={next => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)))}
           onChange={next => {
             const target = cameraTarget.current;
             if (target && Math.abs(target.latitude - next.latitude) + Math.abs(target.longitude - next.longitude) > 0.000001) return;
@@ -119,7 +120,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
             dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
           }} onLoading={() => { setReady(false); setFailed(false); }} onReady={() => { setReady(true); setFailed(false); }} onFail={() => { setReady(false); setFailed(true); }} />
       </View>
-      <SafeAreaView edges={['top']} pointerEvents="box-none" style={styles.top} onLayout={e => setTopHeight(Math.ceil(e.nativeEvent.layout.height))}>
+      <SafeAreaView edges={['top', 'left', 'right']} pointerEvents="box-none" style={styles.top} onLayout={e => setTopHeight(Math.ceil(e.nativeEvent.layout.height))}>
         <View pointerEvents="box-none" style={[styles.topRow, { flexDirection: row }]}>
           <IconButton compact icon="close" label={c.cancel} onPress={onClose} />
           <View style={[styles.topCard, shadow]}>
@@ -141,20 +142,15 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
           </View>
         </View>
       </SafeAreaView>
-      {!!locationError && <View pointerEvents="box-none" style={[styles.notice, { top: topHeight + 4 }]}>
-        <View accessibilityLiveRegion="polite" style={[styles.noticeCard, shadow, { flexDirection: row }]}>
-          <Txt variant="caption" numberOfLines={2} style={{ flex: 1, color: palette.ink }}>{locationError}</Txt>
-          {Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(locationError) &&
-            <Button title={c.presence_open_settings} size="sm" variant="ghost" onPress={() => { void (Platform.OS === 'android' && locationError === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => setLocationError(c.locationSettingsFailed)); }} />}
-        </View>
-      </View>}
+      {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={topHeight} bottom={pinFloat} onError={setLocationError} />}
       {/* UX-03: locate and zoom float in the end corner above Confirm and recede while dragging so the full map stays open. */}
       <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
-        style={[styles.controls, end, { bottom: pinFloat + (rtl ? 12 : 44), flexDirection: short ? row : 'column',
-          alignItems: short ? 'center' : rtl ? 'flex-start' : 'flex-end' }, dragging && styles.hidden]}>
+        style={[styles.controls, end, { bottom: pinFloat + 4 }, dragging && styles.hidden]}>
+        <ScrollView style={{ maxHeight: railRoom, flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
         {onLocate && <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />}
         {zoomable && <IconButton compact icon="add" label={c.pinZoomIn} disabled={!ready || zoom >= ZOOM.max} onPress={() => zoomTo(Math.floor(zoom) + 1)} />}
         {zoomable && <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!ready || zoom <= ZOOM.min} onPress={() => zoomTo(Math.ceil(zoom) - 1)} />}
+        </ScrollView>
       </View>
       {!failed && <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
         style={[styles.action, { paddingBottom: 12 + (safe?.bottom ?? 0) }, dragging && styles.hidden]}>
@@ -167,14 +163,38 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   </Modal>;
 }
 
+/** Keep location recovery above the pin. A settings action needs its own row at large type. */
+export function PinLocationNotice({ message, top, bottom, onError }: {
+  message: string; top: number; bottom: number; onError: (message: string) => void;
+}) {
+  const styles = useStyles();
+  const { shadow } = useTheme();
+  const { c } = useCopy();
+  const safe = useSafeAreaInsets();
+  const { height, width } = useWindowDimensions();
+  const gap = height - top - bottom;
+  const beside = gap < 200 && width - safe.left - safe.right >= 400;
+  const maxHeight = Math.max(48, beside ? gap - 12 : gap / 2 - 52);
+  const left = beside ? (width + safe.left - safe.right) / 2 + 28 : safe.left + 60;
+  const settings = Platform.OS !== 'web' && [c.locationPermissionBlocked, c.locationInaccurate, c.locationServicesDisabled].includes(message);
+  return <View testID="pin-notice" style={[styles.notice, shadow, { top: top + 4, left, right: safe.right + 60 }]}>
+    <ScrollView style={{ maxHeight, flexGrow: 0 }} contentContainerStyle={styles.noticeCard}>
+      <View accessibilityLiveRegion="polite"><Txt variant="caption" center>{message}</Txt></View>
+      {settings && <Button title={c.presence_open_settings} size="sm" variant="ghost" onPress={() => {
+        void (Platform.OS === 'android' && message === c.locationServicesDisabled ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS') : Linking.openSettings()).catch(() => onError(c.locationSettingsFailed));
+      }} />}
+    </ScrollView>
+  </View>;
+}
+
 const useStyles = themedStyles(palette => StyleSheet.create({
   frame: { flex: 1, backgroundColor: palette.paper },
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 10, paddingTop: 8 },
   topRow: { alignItems: 'center', gap: 8 },
   topCard: { flex: 1, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 22, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
-  notice: { position: 'absolute', left: 10, right: 10 },
-  noticeCard: { alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, backgroundColor: palette.card },
-  controls: { position: 'absolute', gap: 8 },
+  notice: { position: 'absolute', borderRadius: 12, backgroundColor: palette.card },
+  noticeCard: { gap: 8, padding: 8 },
+  controls: { position: 'absolute' },
   action: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, alignItems: 'center' },
   actionInner: { width: '100%', maxWidth: 420 },
   address: { justifyContent: 'center' },

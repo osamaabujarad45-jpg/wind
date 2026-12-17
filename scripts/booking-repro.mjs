@@ -104,9 +104,9 @@ async function login(page, identifier) {
 }
 async function signup(page, phone, name, driver = false) {
   await page.goto(base + '/auth');
-  await page.getByRole('radio', { name: c.signUp, exact: true }).click();
+  await page.getByRole('button', { name: c.signUp, exact: true }).click();
   await field(page, c.name).fill(name);
-  await field(page, c.email).fill(`${phone}@example.test`);
+  await field(page, c.recoveryEmailOptional).fill(`${phone}@example.test`);
   await field(page, c.phone).fill(phone);
   await field(page, c.password).fill(password);
   if (driver) {
@@ -125,7 +125,8 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
   await button(page, c.sheetExpand).click();
   const textbox = name => page.getByRole('textbox', { name, exact: true });
   await textbox(service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
-  await textbox(c.dropoffNote).fill('QA dropoff: office reception');
+  await textbox(service === 'ride' ? c.dropoffNote_ride : c.dropoffNote).fill('QA dropoff: office reception');
+  if (service === 'ride') await button(page, c.bookingReviewFare).click();
   await textbox(c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
   if (service !== 'ride') {
     await textbox(c.recipientPhone).fill('0599000707');

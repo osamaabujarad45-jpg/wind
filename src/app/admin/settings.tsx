@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { ScrollView, View } from 'react-native';
 import { AdminActions, AdminFields, AdminLine, AdminStatus } from '../../admin-layout';
 import { api, useApi } from '../../api';
 import { fractionSettings, invalidSetting, tariffNumber, type Settings, defaultSettings } from '../../model';
@@ -48,6 +48,7 @@ export default function AdminSettings() {
 function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: SettingsResponse | null }) {
   const { me, refresh, signOut, language, setLanguage } = useSession();
   const { c, money, err } = useCopy();
+  const scroll = useRef<ScrollView>(null);
   const [values, setValues] = useState(() => toText(initial));
   // Keys this admin has typed into since the server last confirmed the form. Only these are reviewed and sent:
   // comparing text against the mount value would miss a reversal (12 → 10 looks unedited when 10 was loaded).
@@ -155,7 +156,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     confirm(fill(c.settingsReview, { changes: changes.join('\n') }), () => void commit(patch, expected), c.save, c.cancel, false);
   }
 
-  return <Screen>
+  return <Screen scrollRef={scroll}>
     <Header title={c.settings} right={<IconButton icon="trail-sign-outline" label={c.roads} tone="muted" onPress={() => router.push('/roads')} />} />
     {groups.filter(group => group.title !== 'shopTimers' || me?.capabilities?.enabledServices?.includes('shop')).map(group => <AdminLine key={group.title}>
       <Txt variant="h2" header>{c[group.title]}</Txt>
@@ -170,7 +171,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
       {!!message && <View accessibilityLiveRegion="polite"><Txt variant="label">{message}</Txt></View>}
       <Button title={c.save} icon="save-outline" onPress={save} loading={busy} />
     </View>
-    <Promos />
+    <Promos scroll={scroll} />
     <View style={{ gap: space[2], marginTop: space[4] }}>
       <Button title={c.language} icon="language-outline" variant="soft" onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
       <ListGroup><PasswordCard /></ListGroup>
@@ -187,7 +188,7 @@ type Promo = { id: number; code: string; amount: number; maxUses: number; uses: 
 const blank = { code: '', amount: '10', maxUses: '100', days: '30', firstOrderOnly: false };
 
 // Promo codes (SPEC-promo-codes.md): fixed shekel discounts Wind funds through the driver cash ledger.
-function Promos() {
+function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
   const { palette } = useTheme();
   const { c, money, err } = useCopy();
   const { date } = useFormat();
@@ -197,6 +198,8 @@ function Promos() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [stopError, setStopError] = useState<{ id: number; message: string } | null>(null);
+  const sectionY = useRef(0);
+  const rowY = useRef<Record<number, number>>({});
   const set = (key: keyof typeof blank) => (v: string) => { setForm(f => ({ ...f, [key]: v })); setError(''); setStopError(null); setMessage(''); };
   async function create() {
     setBusy(true); setError(''); setStopError(null); setMessage('');
@@ -205,14 +208,18 @@ function Promos() {
       haptic.success(); setForm(blank); setMessage(c.promoCreated); reload();
     } catch (e) { haptic.error(); setError(err(e)); } finally { setBusy(false); }
   }
+  const revealStopError = (id: number) => {
+    requestAnimationFrame(() => scroll.current?.scrollTo({ y: Math.max(0, sectionY.current + (rowY.current[id] ?? 0) - space[4]), animated: true }));
+  };
   const stop = (p: Promo) => confirm(c.promoDeactivateConfirm, () => { setError(''); setStopError(null); api(`/admin/promos/${p.id}/deactivate`, {}).then(() => { haptic.success(); reload(); })
-    .catch(e => setStopError({ id: p.id, message: err(e) })); }, c.promoDeactivate, c.no);
-  return <AdminLine>
+    .catch(e => { setStopError({ id: p.id, message: err(e) }); revealStopError(p.id); }); }, c.promoDeactivate, c.no);
+  return <AdminLine onLayout={e => { sectionY.current = e.nativeEvent.layout.y; }}>
     <Txt variant="h2" header>{c.promos}</Txt>
     <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.promosHint}</Txt>
     {!!loadError && <ErrorText>{err(loadError)}</ErrorText>}
     {data?.length === 0 && <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.noPromos}</Txt>}
-    {data?.map(p => <Row key={p.id} gap={space[2]} style={{ paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: palette.hair }}>
+    {data?.map(p => <View key={p.id} onLayout={e => { rowY.current[p.id] = e.nativeEvent.layout.y; }}>
+      <Row gap={space[2]} style={{ paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: palette.hair }}>
       <View style={{ flex: 1 }}>
         <Row gap={space[2]}><Txt variant="title">{`${p.code} · ${money(p.amount)}`}</Txt>
           <AdminStatus tone={p.live ? 'good' : 'quiet'}>{p.live ? c.promoActive : p.active ? c.promoExpired : c.promoEnded}</AdminStatus></Row>
@@ -220,7 +227,8 @@ function Promos() {
         {stopError?.id === p.id && <ErrorText>{stopError.message}</ErrorText>}
       </View>
       {p.live && <IconButton icon="pause-circle-outline" tone="muted" label={`${c.promoDeactivate} ${p.code}`} onPress={() => stop(p)} />}
-    </Row>)}
+      </Row>
+    </View>)}
     <View style={{ marginTop: space[3] }}>
       <AdminFields>
         <Field label={c.promoCode} icon="pricetag-outline" value={form.code} onChangeText={set('code')} placeholder="WELCOME10" maxLength={16} />

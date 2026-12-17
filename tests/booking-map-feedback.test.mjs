@@ -103,8 +103,8 @@ assert.match(book, /quoteWindow: \{ minHeight: (?:4[89]|[5-9]\d|sizes\.control)/
 assert.ok(sizes.control >= 48, 'sizes.control (the quote region floor) is still at least 48');
 assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !parcelNeedsPin && !routeClosedNow && !quoting && !quoteFailed && !!smart/, 'a loading, failed, unpinned or closed-route quote cannot supply the fare');
 assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
-assert.match(book, /footer=\{<View style=\{styles\.bookingFooter\}>[\s\S]*?<BoundedFooter>[\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?<\/BoundedFooter>[\s\S]*?<View style=\{styles\.bookingAction\}>[\s\S]*?\{bookingAction\}/,
-  'the fare, cash terms and pending route precede the pinned Request action');
+assert.match(book, /const bookingSummary = [\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?holdReason[\s\S]*?header=\{sheetOpen \? null : bookingSummary\}\s*footer=\{<View testID="booking-action"[\s\S]*?title=\{requestTitle\}[\s\S]*?\{sheetOpen && bookingSummary\}/,
+  'fare, cash terms, route and blocking reason scroll above a separate, pinned Request action');
 const ar = copy.slice(copy.indexOf('const ar = {'), copy.indexOf('const en: Copy = {'));
 assert.match(ar, /swapDone: '[^']*[\u0600-\u06ff]/);
 for (const file of ['../src/app/(customer)/index.tsx', '../src/app/order/[id].tsx', '../src/driver-map.tsx']) {
@@ -139,7 +139,7 @@ assert.ok(page.includes("map.on('zoomend',") && page.includes("type: 'zoom'"), '
 const bridge = read('../src/map-bridge.ts');
 assert.ok(bridge.includes("m.type === 'zoom'") && bridge.includes('reportedZoom'), 'map-bridge tracks reported zoom without echo loops');
 assert.match(book, /pinKind=\{pinFor\}/, 'booking map distinguishes pickup vs dropoff pin');
-assert.match(book, /rtl \? 12 : 44/, 'LTR map controls clear MapLibre attribution button');
+assert.match(book, /railTop = pinTopHeight \+ \(shortPin \|\| rtl \? 8 : 60\)/, 'right-side control column clears the 44px credits target below the address');
 assert.match(book, /pointerEvents=\{pinMoving \? 'none' : 'box-none'\}[\s\S]*?style=\{\[styles\.locate/, 'floating map control container never intercepts map drags and hides while moving');
 assert.match(book, /<IconButton compact icon="remove" label=\{c\.pinZoomOut\}/, 'map controls use compact visual discs inside 48dp hit targets');
 assert.doesNotMatch(book, /styles\.pinPanel\b|styles\.pinFooter\b|PIN_SIDE_SHEET/, 'no opaque bottom or side slide covers the map while choosing a pin');
@@ -194,7 +194,7 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
 {
   assert.doesNotMatch(book, /setPinPanel|onLayout=\{e => setPinPanel|setPinFloat|onLayout=\{e => setPinFloat/, 'the bottom clearance is never measured');
   assert.match(book, /const pinFloat = Math\.round\(PIN_FLOAT \+ PIN_FLOAT_GROWTH \* \(pinScale - 1\)\) \+ safe\.bottom;/, 'one fixed bottom clearance from text scale and safe area');
-  assert.match(book, /\? \{ top: pinTopHeight, bottom: pinFloat \}/, 'the pin step map inset uses the fixed floating clearance and nothing else');
+  assert.match(book, /\? \{ top: pinTopHeight, bottom: pinFloat, left: safe.left, right: safe.right \}/, 'fixed clearance and landscape safe edges keep the pin centered');
   const pinSection = book.slice(book.indexOf("{step === 'pin' && <>"), book.indexOf("{step === 'trip' && <MapSheet"));
   const topPill = pinSection.slice(pinSection.indexOf('styles.pinTopCard'), pinSection.indexOf('</SafeAreaView>', pinSection.indexOf('styles.pinTopCard')));
   const locateStack = pinSection.slice(pinSection.indexOf('styles.locate'), pinSection.indexOf('{!!locationError'));
@@ -209,7 +209,9 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.match(pinSection, /numberOfLines=\{1\}>\{isolate\(pinNote/, 'the address is one line');
   assert.match(pinSection, /<Skeleton width="62%"[\s\S]*?<Skeleton width="38%"/, 'moving and locating hold both address lines with kit Skeleton shimmer');
   assert.match(pinSection, /accessibilityLabel=\{[\s\S]*?pinCoordinatesSpoken/, 'UX-03: the pin coordinates are still read aloud');
-  assert.match(book, /styles\.pinNotice, \{ top: pinTopHeight \+ 4 \}/, 'a location error floats under the top chip, outside the measured top inset');
+  assert.match(book, /const \[creditsOpen, setCreditsOpen\] = useState\(false\);/, 'booking tracks whether MapLibre credits are expanded');
+  assert.match(book, /<SceneMap[\s\S]*?onCredits=\{setCreditsOpen\}/, 'booking forwards the credits state from the map in Arabic and English');
+  assert.match(book, /!creditsOpen && <PinLocationNotice message=\{locationError\} top=\{pinTopHeight\}/, 'a location error floats under the top chip, outside the measured top inset');
   assert.doesNotMatch(copy, /pinTypedLabel|pinTypedMove/, 'typed coordinates live in Search (GEO-03), not on the pin');
 }
 // MAP-2: a finger on the map owns the camera. Padding that arrives mid-gesture waits for moveend, then eases.

@@ -70,10 +70,10 @@ atLeast(styles.input.minHeight, 'the Field');
 atLeast(styles.chip.minHeight, 'a day or time chip');
 atLeast(motion.choice.minHeight, 'a choice');
 atLeast(partStyles.stop.minHeight, 'a route stop');
-const schedule = between(book, '<ListRow icon="calendar-outline" label={c.whenTitle}', 'footer={<View style={styles.bookingFooter}>');
+const schedule = between(book, '<ListRow icon="calendar-outline" label={c.whenTitle} multiline', '{(showFare');
 assert.match(schedule, /onPress=\{\(\) => .*reveal\('schedule'\)/, 'the schedule row opens the schedule section');
-assert.match(book, /<SceneMap fill shared inert=\{step === 'search'\} tilt=\{step === 'trip' && !sheetOpen\}/,
-  'the map 3D/2D control hides behind the expanded booking review sheet');
+assert.match(book, /<SceneMap fill shared inert=\{step === 'search'\} tilt=\{step === 'trip'\} tiltHidden=\{step === 'trip' && sheetOpen && !side\}/,
+  'the expanded portrait review hides the 3D control without resetting the camera');
 assert.deepEqual([
   ['the Booking schedule row', styles.listRow.minHeight],
   ['a promo, credit or saved-place row', bookStyles.textAction.minHeight],
@@ -157,6 +157,9 @@ assert.match(sideRail, /accessibilityState=\{\{ selected: focused \}\}/, 'the si
 
 // ---------- the route spine names each end in the reader's language ----------
 const routeLine = between(parts, 'export function RouteLine', 'export function EtaLine');
+assert.match(book, /<RouteLine compact from=\{pickupTitle \|\| c.whereFrom\}/, 'long locked stops never expand over the booking form');
+assert.match(routeLine, /clamp=\{compact \? 1 : undefined\}/);
+assert.match(routeLine, /compact \? <View accessible accessibilityLabel=\{aloud\(/, 'locked stops still speak their full name and role');
 assert.match(routeLine, /ride \? c\.pickup_ride : c\.pickup/, 'the pickup word comes from the copy dictionary');
 assert.match(routeLine, /ride \? c\.dropoff_ride : c\.dropoff/, 'the drop-off word comes from the copy dictionary');
 assert.ok(!/['"]Pickup['"]|['"]Drop-off['"]|['"]Destination['"]|['"]Meeting point['"]/.test(routeLine),
@@ -193,7 +196,7 @@ for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'schedule
   const views = read('../src/parcel-pricing-views.tsx');
   const formatter = between(views, 'function pinSupportDraft(', 'export function routeSupportDraft');
   const open = between(book, 'const openPinSupport =', 'const openRouteSupport =');
-  const preview = between(book, '<Button title={c.pinNeededAskWind}', '/>').match(/onPress=\{(.+)\}/)?.[1];
+  const preview = between(book, '<Button label={c.pinNeededAskWind}', '/>').match(/onPress=\{(.+)\}/)?.[1];
   const review = between(book, '<ParcelPinNeededCard', '/>').match(/onAskWind=\{(.+)\}/)?.[1];
   assert.ok(preview && review);
   const callbacks = ts.transpileModule(`${formatter}\n${open}\nglobalThis.ask = { preview: ${preview}, review: ${review} };`,

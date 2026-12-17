@@ -56,6 +56,10 @@ export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, s
 | `RouteLine` | `parts.tsx` | keep, restyle as the floating route card (board P-Review): ring/square marks, 36 px lines, swap at the end | P-Review |
 | `OrderRow` | `parts.tsx` | keep; trailing column = money over the state word | P-Orders, C-Trips |
 
+### Password visibility (`src/ui.tsx`)
+
+Password fields with `revealable` start masked. The trailing 44 dp eye announces Show password or Hide password in the current language. Locking the field, navigating away or leaving the app masks it again. The keyboard and browser keep the same field and autofill purpose.
+
 ### `Button` additions (`src/ui.tsx`)
 
 ```ts
@@ -68,11 +72,11 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 ## 4. Component specs
 
-**MapSheet** — props `header`, `footer`, `children`, `open`, `onOpenChange`, `onPeek`, `scrollHeader`, `safeBottom`, `expandedRatio`, `topClearance`, `onRefresh`. Peek = grip 48 + header + footer; capped at 45% (header scrolls past that, and `footer` container caps at the remaining peek budget). Full = 92%, capped at `(room - max(insets.top, topClearance))` so expanded sheets stop below top map chrome. A drag never reports padding; release reports once. Open: the map gets an 18% dim that collapses the sheet on tap, and portrait floating map controls hide while open. Landscape under 520 high: 340 side sheet on the reading end, no dim. Back (Android) collapses an open sheet first.
+**MapSheet** — props `header`, `footer`, `children`, `open`, `onOpenChange`, `onPeek`, `scrollHeader`, `compactFooter`, `safeBottom`, `expandedRatio`, `topClearance`, `onRefresh`. Peek = grip 48 + header + footer; capped at 45% (header scrolls past that, and `footer` container caps at the remaining peek budget). Full = 92%, capped at `(room - max(insets.top, topClearance))` so expanded sheets stop below top map chrome. A drag never reports padding; release reports once. Open: the map gets an 18% dim that collapses the sheet on tap, and portrait floating map controls hide while open. Landscape under 520 high: 340 side sheet on the reading end, no dim. Back (Android) collapses an open sheet first.
 
 **Pin panel** — one height (`PIN_PANEL` 188 + text-size growth + safe area). Row 1: ring (pickup) or clay square (destination) + the step's word. Row 2: address `h2` one line + area caption one line, or two skeletons; a 44 px search button at the end. Row 3: the primary (Confirm / Search when outside or map failed). No field, no coordinates text, no second button.
 
-**MapControls** — end corner, 16 from the edge and from the sheet's resting peek; 44 buttons with 8 between; in landscape add the side sheet's width. Children are `IconButton`s (locate, zoom in, zoom out, Recenter, Safety).
+**MapControls** sit 16 from the end edge and 16 above the sheet’s resting peek. On the right, leave room for the 44-point map credits button plus an 8-point gap. Use 44-point buttons with 8 between them. In landscape add the side sheet’s width. Children are `IconButton`s (locate, zoom in, zoom out, Recenter, Safety).
 
 **ServiceTabs** — three equal tabs, 48 tall, underline 3 px forest under the selected one, glyph in the line colour, label ink when selected and ink-secondary otherwise. Only enabled lines appear (ONE-13). The choice is remembered. Each tab has 6 padding on every side. Above `wrapAbove` text size the tabs take the width their words need and wrap, instead of squeezing three labels into thirds. A radio group named by its `label` prop (Home: "Service"); each tab is a radio with `checked`, because picking one changes the question and the map, not a panel below it.
 
@@ -86,7 +90,7 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **JourneyRail** — five 6 px segments (radius 3) shared by Ride, Send and Shop (`booked`, `matched`, `on the way`, `arrived`, `done`). When `live` is true on an active, non-held order, the current segment shows a subtle lime `Pulse` (suppressed under reduced motion).
 
-**ParcelPinOverlay** (`src/parcel-pricing-views.tsx`) — floating parcel-pricing chips over the pin map (`floatShadow`, start/end RTL placement). Takes `bottomOffset` from the measured pin action dock so chips clear the dock cleanly, and `compact` to show one chip at large OS text sizes (`>= 1.5×`).
+**Parcel pin** — the applicable fare lives on Confirm. The price comparison belongs in the review and the missing-pin card. Avoid a second price on the street map.
 
 **PaymentMethodSelector** (`src/payment-method-selector.tsx`) — multi-rail checkout selector rendered via kit `Choices` + `Txt` (`c.paymentMethod`) from `useCopy().paymentMethods`. Returns `null` when fewer than 2 active rails exist (Palestine today: no change on screen), and fails closed to `effectivePaymentRail()` if a selected rail becomes unavailable. Mounted end to end in booking (`src/app/book.tsx`, inside the review sheet after the ride/parcel review) and Shop checkout (`src/app/shop/cart.tsx`, above the total). The chosen rail is saved in the command (`PendingBooking.payload.paymentMethod`, `ShopDelivery.paymentMethod`; absent is cash), validated by `POST /api/orders` (`validateOrderPaymentRail`: unknown 400 `invalid_payment_method`, inactive 409 `payment_method_unavailable`) and stored as `orders.payment_method`. Disclosure follows the rail: cash keeps the cash-only button and terms verbatim (`parcelRequestCash`, `rideRequestCash`, `bookingCashTerms`, parcel cash terms, `shopCashAtDoor`, `shopCashOnly`, `noChangeBook`); a non-cash rail shows `parcelRequestPay` / `rideRequestPay`, `payByRail`, `rideRuleRail` (the ride rule without its cash terms) and the `total` title, and hides the parcel cash who-pays choice.
 

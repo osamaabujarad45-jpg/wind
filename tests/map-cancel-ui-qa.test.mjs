@@ -200,15 +200,16 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 {
   const bookSrc = read('src/app/book.tsx');
   assert.match(bookSrc, /topClearance=\{topBar\}/, 'Book MapSheet clears floating top Route card');
-  assert.match(bookSrc, /\{!!pending && <>\s*<RouteLine/, 'Book footer keeps RouteLine only for pending recovery context');
+  assert.match(bookSrc, /\{!!pending && <>\s*<RouteLine/, 'Book closed peek footer omits duplicate RouteLine already shown in top card');
   assert.match(bookSrc, /setPriority\(f\.priority === 'same_day' && canSameDay \? 'same_day' : 'standard'\)/, 'Order again normalizes same_day after cutoff');
   assert.match(bookSrc, /if \(p\.service !== 'ride'\) setGoodsOk\(true\)/, 'Pending parcel/freight recovery restores goodsOk');
   assert.match(bookSrc, /const chosen = slot !== null \? slot : slots\[0\] \?\? null;/, 'Aged-out manual schedule slot is not silently remapped');
   assert.match(bookSrc, /styles\.pinAskWind/, 'Parcel pin support ghost action has a legible pill surface');
 
   const parcelSrc = read('src/parcel-pricing-views.tsx');
-  assert.match(parcelSrc, /rtl \? \{ left: 68, right: 16 \} : \{ left: 16, right: 68 \}/, 'ParcelPinOverlay chips clear floating zoom/locate stack in RTL & LTR');
-  assert.match(parcelSrc, /top: topInset, bottom: bottomInset/, 'ParcelPinOverlay dashed boundary ring centers inside map insets');
+  assert.doesNotMatch(parcelSrc, /boundaryRing|pinChips|ParcelPinOverlay/, 'the pin has no simulated town boundary or duplicate base prices');
+  assert.match(parcelSrc, /parcelTierSummary[\s\S]*?pinNeededBody/, 'area comparisons remain in booking review');
+  assert.match(bookSrc, /styles\.pinHelp[\s\S]*?!creditsOpen && !locationError && !shortPin[\s\S]*?<PinDragCoach/, 'a first-use tip never competes with map credits or errors');
   console.log('PASS Book compact closed footer, Pin overlay clearance, and booking state regressions');
 }
 
@@ -244,8 +245,13 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 
   const uiSrc = read('src/ui.tsx');
   assert.match(uiSrc, /const offset = React\.useRef<number \| null>\(null\)/, 'Rail tracks current scroll offset so tapping a visible chip never yanks the rail back');
+  assert.match(uiSrc, /contentContainerStyle=\{\[\{ flexDirection: row, gap, flexGrow: 1 \}, contentStyle\]\}/, 'Rail stretches short content so RTL FilterChips align to the right edge');
+  assert.match(uiSrc, /screenGround: \{ flex: 1, backgroundColor: palette\.paper \}/, 'Screen fills outer tablet margins beyond contentMax with palette.paper');
   assert.match(uiSrc, /items\.some\(item => item\.key === value\)/, 'FilterChips ignores stale layout boxes for aged-out values');
   assert.match(uiSrc, /input: \{[^}]*minWidth: 0/, 'Field TextInput allows flex shrinking so side-by-side inputs never overlap or clip at 390dp');
+
+  const parcelPricingSrc = read('src/parcel-pricing-views.tsx');
+  assert.match(parcelPricingSrc, /<Txt variant="caption" style=\{\{ flex: 1, minWidth: 160 \}\}>[\s\S]{0,120}parcelTierSummary/, 'Parcel tier summary uses flex:1 minWidth:160 so Android 9 never clips dual-isolate Arabic money');
 
   const merchOrderSrc = read('src/app/merchant/order/[id].tsx');
   assert.match(merchOrderSrc, /if \(idRef\.current !== sentId\) return;/, 'MerchantOrder ignores stale in-flight response after switching orders');

@@ -80,6 +80,6 @@ test('booking pin confirmation follows the address and profile switching names i
 
 test('admin reviews settings changes from an action after the editable settings', () => {
   const settings = read('src/app/admin/settings.tsx').split('function AdminSettingsForm')[1].split('type Promo')[0];
-  assert.match(settings, /<Screen>[\s\S]*?groups.filter[\s\S]*?<\/AdminLine>\)\}[\s\S]*?onPress=\{save\}[\s\S]*?<Promos/);
+  assert.match(settings, /<Screen(?:\s[^>]*)?>[\s\S]*?groups.filter[\s\S]*?<\/AdminLine>\)\}[\s\S]*?onPress=\{save\}[\s\S]*?<Promos/);
   assert.match(settings, /confirm\(fill\(c.settingsReview, \{ changes:/);
 });

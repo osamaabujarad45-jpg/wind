@@ -118,6 +118,8 @@ for (const [input, expected] of [
 // Exercise the real email-code callbacks and their request bodies, not just the helper in isolation.
 {
   let slots = [], cursor = 0, first = true;
+  let currentTime = 1_000_000, tick;
+  const advance = ms => { currentTime += ms; tick(); };
   const calls = []; let c = copy.en, language = 'en', linkMode = false, profileLinkMode = false, inboxConfirmed = false;
   const react = {
     cloneElement: (node, props) => ({ ...node, props: { ...node.props, ...props } }),
@@ -125,14 +127,21 @@ for (const [input, expected] of [
       return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useMemo(fn) { return fn(); },
-    useEffect(fn) { if (first) fn(); },
+    useEffect(fn, deps) {
+      const slot = slots[cursor++] ??= {};
+      if (first || deps?.some((value, i) => value !== slot.deps?.[i])) {
+        slot.deps = deps;
+        fn();
+      }
+    },
   };
   const ui = Object.fromEntries(['Appear', 'Avatar', 'BoundedFooter', 'Button', 'Check', 'Choices', 'Empty', 'ErrorText', 'Field', 'FilterChips', 'Header', 'Loading', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name]));
   const user = { id: 1, name: 'Test', email: 'test@example.com', emailVerifiedAt: null, createdAt: 0 };
   const modules = {
     react, 'react/jsx-runtime': { Fragment: 'Fragment', jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: {}, Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {} },
+    '../../assets/welcome-hills.jpg': 1,
+    'react-native': { Image: 'Image', useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }), KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: {}, Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {}, useIsFocused: () => true },
     '../api': { apiSessionRevision: () => 0, api: async (path, body) => {
       calls.push({ path, body });
       if (path === '/auth/options') return { registrationOpen: true, emailReset: !linkMode, ...(linkMode && { emailResetLinkProof: true }) };
@@ -146,14 +155,16 @@ for (const [input, expected] of [
       refresh: async () => { if (inboxConfirmed) user.emailVerifiedAt = 1; }, signIn: async () => {}, language }) },
     '../use-once': { useOnce: () => { let busy = false; return async work => { if (busy) return; busy = true; try { return await work(); } finally { busy = false; } }; } },
     '../entra-auth': { entraConfigured: false }, '../phone/client': { phoneApi: { capabilities: async () => ({ available: false, enabled: false }) } },
-    '../phone/flow': { codeInput, gateOf }, '../phone/notice': { takeAuthNotice: () => null },
+    '../phone/flow': { clock, codeInput, gateOf, secondsUntil }, '../phone/notice': { takeAuthNotice: () => null },
     '../ui': { ...ui, fill, haptic: { success() {}, error() {} }, useCopy: () => ({ c, err: error => String(error) }) },
     ...themeModules('../'),
   };
   const load = file => {
     const source = ts.transpileModule(readFileSync(new URL(`../src/app/${file}.tsx`, import.meta.url), 'utf8'),
       { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
-    const context = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; } };
+    const context = { exports: {}, Date: class extends Date { static now() { return currentTime; } },
+      setInterval: callback => { tick = callback; return 1; }, clearInterval() {},
+      require: name => { assert.ok(name in modules, name); return modules[name]; } };
     runInNewContext(source, context);
     return context.exports.default;
   };
@@ -177,6 +188,22 @@ for (const [input, expected] of [
   find(renderAuth(), node => node.type === 'Press' && node.props.accessibilityLabel === c.forgotPasswordEmail).props.onPress();
   find(renderAuth(), node => node.type === 'Field' && node.props.label === c.identifier).props.onChangeText('test@example.com');
   await button(renderAuth(), c.resetSend).onPress();
+  field(renderAuth()).onChangeText('123');
+  advance(59_999);
+  assert.equal(button(renderAuth(), c.emailResend).disabled, true);
+  assert.equal(button(renderAuth(), c.emailResend).reason, fill(c.phone_resend_wait, { t: '0:01' }));
+  await button(renderAuth(), c.emailResend).onPress();
+  assert.equal(calls.filter(call => call.path === '/auth/reset/code').length, 1);
+  assert.equal(field(renderAuth()).value, '123');
+  advance(1);
+  assert.equal(button(renderAuth(), c.emailResend).disabled, false);
+  const resendingCode = button(renderAuth(), c.emailResend).onPress();
+  assert.equal(button(renderAuth(), c.emailResend).loading, true);
+  assert.equal(button(renderAuth(), c.resetSave).loading, false);
+  assert.equal(button(renderAuth(), c.resetSave).disabled, true);
+  await resendingCode;
+  assert.equal(calls.filter(call => call.path === '/auth/reset/code').length, 2);
+  assert.equal(field(renderAuth()).value, '123', 'generic OK need not mean a new message was delivered');
   exercise(renderAuth);
   find(renderAuth(), node => node.type === 'Field' && node.props.label === c.newPassword).props.onChangeText('Synthetic-password-123');
   await button(renderAuth(), c.resetSave).onPress();
@@ -189,12 +216,30 @@ for (const [input, expected] of [
     find(renderAuth(), node => node.type === 'Press' && node.props.accessibilityLabel === c.forgotPasswordEmail).props.onPress();
     find(renderAuth(), node => node.type === 'Field' && node.props.label === c.identifier).props.onChangeText('test@example.com');
     assert.equal(field(renderAuth()), undefined, 'link mode never asks for a code');
-    await button(renderAuth(), c.resetSend).onPress();
+    await button(renderAuth(), c.emailSendLink).onPress();
     const request = calls.find(call => call.path === '/auth/reset/link/code');
     assert.equal(request.body.identifier, 'test@example.com');
     assert.equal(request.body.lang, language);
     assert.ok(find(renderAuth(), node => node.type === 'Txt' && node.props.children === c.resetLinkSent));
+    find(renderAuth(), node => node.type === 'Field' && node.props.label === c.emailLinkProof).props.onChangeText('old');
+    find(renderAuth(), node => node.type === 'Field' && node.props.label === c.newPassword).props.onChangeText('old password');
+    assert.equal(button(renderAuth(), c.emailResendLink).disabled, true);
+    assert.equal(button(renderAuth(), c.emailResendLink).reason, fill(c.phone_resend_wait, { t: '1:00' }));
+    await button(renderAuth(), c.emailResendLink).onPress();
+    assert.equal(calls.filter(call => call.path === '/auth/reset/link/code').length, 1);
+    assert.equal(find(renderAuth(), node => node.type === 'Field' && node.props.label === c.emailLinkProof).props.value, 'old');
+    assert.equal(find(renderAuth(), node => node.type === 'Field' && node.props.label === c.newPassword).props.value, 'old password');
+    advance(60_000);
+    assert.equal(button(renderAuth(), c.emailResendLink).disabled, false);
+    const resendingLink = button(renderAuth(), c.emailResendLink).onPress();
+    assert.equal(button(renderAuth(), c.emailResendLink).loading, true);
+    assert.equal(button(renderAuth(), c.resetSave).loading, false);
+    assert.equal(button(renderAuth(), c.resetSave).disabled, true);
+    await resendingLink;
+    assert.equal(calls.filter(call => call.path === '/auth/reset/link/code').length, 2);
+    assert.equal(find(renderAuth(), node => node.type === 'Field' && node.props.label === c.newPassword).props.value, 'old password');
     const mailbox = find(renderAuth(), node => node.type === 'Field' && node.props.label === c.emailLinkProof);
+    assert.equal(mailbox.props.value, 'old');
     mailbox.props.onChangeText('A'.repeat(32));
     find(renderAuth(), node => node.type === 'Field' && node.props.label === c.newPassword).props.onChangeText('Synthetic-password-123');
     await button(renderAuth(), c.resetSave).onPress();
@@ -225,7 +270,15 @@ for (const [input, expected] of [
       c = copy[language]; slots = []; first = true; calls.length = 0;
       renderAuth(); await Promise.resolve();
       const getField = label => find(renderAuth(), node => node.type === 'Field' && node.props.label === label)?.props;
-      find(renderAuth(), node => node.type === 'Choices' && node.props.label === c.authMode).props.onChange('up');
+      getField(c.identifier).onChangeText('previous@example.test');
+      getField(c.password).onChangeText('Do not carry this');
+      button(renderAuth(), c.signUp).onPress();
+      assert.equal(getField(c.phone).value, '');
+      assert.equal(getField(c.password).value, '');
+      getField(c.password).onChangeText('New registration password');
+      find(renderAuth(), node => node.type === 'Press' && node.props.accessibilityLabel === c.backToSignIn).props.onPress();
+      assert.equal(getField(c.password).value, '');
+      button(renderAuth(), c.signUp).onPress();
       for (const [label, value] of [[c.name, 'Wind test'], [c.phone, '0599991234'], [c.password, 'Synthetic-password-123']]) getField(label).onChangeText(value);
       find(renderAuth(), node => node.type === 'Check').props.onChange(true);
       const recovery = getField(c.recoveryEmailOptional);

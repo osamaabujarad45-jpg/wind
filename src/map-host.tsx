@@ -65,6 +65,7 @@ export function MapHostProvider({ children, enabled = mapHostSupported() }: { ch
   const { palette } = useTheme();
   const [claim, setClaim] = useState<Claim | null>(null);
   const [shown, setShown] = useState(false);
+  const [hostHeight, setHostHeight] = useState(0);
   const [active, setActive] = useState(false); // some screen holds a claim now (not parked, not mid-handover)
   const [store] = useState(() => hostStore(setClaim, setShown, setActive));
   // The page's callbacks reach the screen on top now, and only while it holds its claim. What a finger does on the page
@@ -77,6 +78,7 @@ export function MapHostProvider({ children, enabled = mapHostSupported() }: { ch
       onReady: () => { store.status = 'ready'; live()?.props.onReady?.(); },
       onFail: () => { store.status = 'failed'; const on = live(); if (on) on.props.onFail?.(); else store.reset(); },
       onCenter: (point: Parameters<NonNullable<SceneMapProps['onCenter']>>[0]) => touched()?.props.onCenter?.(point),
+      onCredits: (open: boolean) => live()?.props.onCredits?.(open),
       onZoom: (zoom: number) => touched()?.props.onZoom?.(zoom),
       onGesture: () => touched()?.props.onGesture?.(),
       onMoving: () => touched()?.props.onMoving?.(),
@@ -98,10 +100,16 @@ export function MapHostProvider({ children, enabled = mapHostSupported() }: { ch
   // screen reader focus, so nothing bleeds through to a screen that no longer owns it.
   const live = shown && active && !!claim && !claim.props.inert;
   // The ground under transparent map screens: with no map claimed (or a screen narrower than the window) they read as before.
-  return <View style={[styles.root, enabled && { backgroundColor: palette.paper }]}>
+  // Android window dimensions can exclude system bars that the edge-to-edge
+  // host fills. Compare layout measurements taken in the same coordinate system.
+  const insets = claim?.props.insets;
+  const sceneHeight = claim?.props.sceneHeight;
+  const tabInset = sceneHeight ? Math.max(0, hostHeight - sceneHeight) : 0;
+  const mapInsets = insets && tabInset ? { ...insets, bottom: (insets.bottom ?? 0) + tabInset } : insets;
+  return <View onLayout={enabled ? e => setHostHeight(e.nativeEvent.layout.height) : undefined} style={[styles.root, enabled && { backgroundColor: palette.paper }]}>
     {enabled && claim && <View style={[StyleSheet.absoluteFill, !shown && styles.parked]} pointerEvents={live ? 'box-none' : 'none'}
       accessibilityElementsHidden={!live} importantForAccessibility={live ? 'auto' : 'no-hide-descendants'} aria-hidden={!live}>
-      <SceneMapView {...claim.props} fill scene={claim.id} {...forward} />
+      <SceneMapView {...claim.props} insets={mapInsets} fill scene={claim.id} {...forward} />
     </View>}
     {children}
   </View>;
