@@ -7,6 +7,11 @@ import { storage } from './storage';
 import type { Order } from './model';
 let actionQueue: Promise<unknown> = Promise.resolve();
 
+function samePayload(a: DriverCommand['payload'], b: DriverCommand['payload']) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every(key => JSON.stringify(a[key as keyof typeof a]) === JSON.stringify(b[key as keyof typeof b]));
+}
+
 /** One acknowledged action at a time across screens; a failed write can never be presented as saved. */
 export function recoverDriverAction(actorId: number, order: Order, action?: DriverAction, payload: DriverCommand['payload'] = {}, allowed: () => boolean = () => true) {
   const revision = apiSessionRevision();
@@ -34,6 +39,19 @@ export function recoverDriverAction(actorId: number, order: Order, action?: Driv
       if (settled.state === 'other_order') return settled;
       if (settled.state !== 'empty') return { state: 'other_settled' as const, notice: otherOrderNotice(settled.state) };
       saved = null; earlier = false; // nothing was reconciled ahead of this action, so it simply goes ahead
+    }
+    if (saved && action !== undefined && saved.actorId === actorId && saved.orderId === order.id
+      && (saved.action !== action || !samePayload(saved.payload, payload))) {
+      // A user may correct a rejected proof while the old command is still stored after a lost reply.
+      // Reconcile that command first so an applied action is never duplicated. A definitive refusal clears
+      // the old intent and lets the newly entered proof create its own request.
+      const settled = await resumeDriverCommand(io, actorId, order);
+      if (settled.state === 'conflict') {
+        await recoveryStorage.write('command', null, 1);
+        return earlierOutcome(settled, true);
+      }
+      if (settled.state === 'applied') return earlierOutcome(settled, true);
+      if (settled.state === 'rejected') { saved = null; earlier = false; }
     }
     if (!saved) {
       // Refresh the recovery envelope while keeping the proof tied to the snapshot the Captain saw.
