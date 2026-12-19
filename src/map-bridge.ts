@@ -111,7 +111,11 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
   const receive = (data: unknown) => {
     if (terminal.current) return;
     let m: MapMessage;
-    try { m = JSON.parse(String(data)); } catch { return; }
+    try {
+      const parsed: unknown = JSON.parse(String(data));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      m = parsed as MapMessage;
+    } catch { return; }
     if (m.type === 'ready') { setState('ready'); events.onReady?.(); }
     else if (m.type === 'failed') fail();
     // The style is parsed and the map is drawing: the tiles may still be coming, but the map works.
@@ -123,9 +127,9 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     else if (m.type === 'gesture') { expectedCenter.current = null; events.onGesture?.(); }
     else if (m.type === 'moving') { expectedCenter.current = null; events.onMoving?.(); }
     else if (m.type === 'zoom' && Number.isFinite(m.zoom)) { reportedZoom.current = m.zoom; events.onZoom?.(m.zoom); }
-    else if (m.type === 'poi' && typeof m.name === 'string' && m.name.trim() && Number.isFinite(m.latitude) && Number.isFinite(m.longitude))
+    else if (m.type === 'poi' && typeof m.name === 'string' && m.name.trim() && Number.isFinite(m.latitude) && Math.abs(m.latitude) <= 90 && Number.isFinite(m.longitude) && Math.abs(m.longitude) <= 180)
       events.onPoi?.({ name: m.name.trim().slice(0, 120), latitude: m.latitude, longitude: m.longitude, class: typeof m.class === 'string' ? m.class.slice(0, 40) : '' });
-    else if (m.type === 'center' && Number.isFinite(m.latitude) && Number.isFinite(m.longitude)) {
+    else if (m.type === 'center' && Number.isFinite(m.latitude) && Math.abs(m.latitude) <= 90 && Number.isFinite(m.longitude) && Math.abs(m.longitude) <= 180) {
       const expected = expectedCenter.current;
       // Ignore the old viewport while a fresh fix is still crossing the bridge.
       if (expected && Math.abs(expected.latitude - m.latitude) + Math.abs(expected.longitude - m.longitude) > 0.000001) return;

@@ -169,6 +169,13 @@ assert.equal(snapshot.orders[0].lines, 1, 'a removed line is not counted');
 const stored = JSON.stringify(snapshot);
 for (const leak of ['Item', 'Second floor', 'contact', 'phone', 'dropoff', 'address', 'note']) assert.ok(!stored.includes(leak), `the copy never holds ${leak}`);
 assert.deepEqual(readMerchantSnapshot(JSON.parse(stored), now + 1000, maxAge, 5, 12), snapshot);
+for (const pickupCode of [4321, ['4321'], { toString: null }]) {
+  const ready = shopOrder(5, 'searching', 'ready', { pickupCode });
+  assert.equal(merchantSnapshot(5, 12, [ready], now).orders[0].pickupCode, null);
+  assert.equal(readMerchantSnapshot({ ...snapshot, orders: [{ ...snapshot.orders[4], pickupCode }] }, now, maxAge, 5, 12), null);
+}
+const leadingZero = merchantSnapshot(5, 12, [shopOrder(5, 'assigned', 'ready', { pickupCode: '0123' })], now);
+assert.equal(readMerchantSnapshot(leadingZero, now, maxAge, 5, 12).orders[0].pickupCode, '0123');
 assert.equal(readMerchantSnapshot(JSON.parse(stored), now + 1000, maxAge, 6, 12), null, 'another account never reads it');
 assert.equal(readMerchantSnapshot(JSON.parse(stored), now + 1000, maxAge, 5, 13), null, 'another shop never reads it');
 assert.equal(readMerchantSnapshot(JSON.parse(stored), now + maxAge, maxAge, 5, 12), null, 'it expires');

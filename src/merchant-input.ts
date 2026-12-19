@@ -32,8 +32,9 @@ export type WeightAssessment =
  * (for example typing "2" for 2 kg, or adding an extra zero) against the customer's ordered weight.
  */
 export function assessWeight(raw: string, orderedMilli: number, unitAgorot: number): WeightAssessment {
-  const digits = latinDigits(raw).replace(/\D/g, '').slice(0, 5);
+  const digits = latinDigits(raw).trim();
   if (!digits) return { state: 'empty' };
+  if (!/^\d+$/.test(digits)) return { state: 'invalid', grams: Number.NaN };
   const grams = Number(digits);
   if (!Number.isSafeInteger(grams) || grams < MIN_WEIGHT_GRAMS || grams > MAX_WEIGHT_GRAMS) {
     return { state: 'invalid', grams };

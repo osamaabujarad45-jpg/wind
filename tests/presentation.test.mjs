@@ -73,6 +73,10 @@ assert.notEqual(newBooking(payload).requestId, pending.requestId);
 // carry quotedPrice beside quoteId (the server answers quote_price_conflict).
 const quotedCommand = newBooking({ ...payload, quoteId: '123e4567-e89b-42d3-a456-426614174000' });
 assert.deepEqual(readBooking(JSON.stringify(quotedCommand)), quotedCommand);
+assert.throws(() => readBooking(JSON.stringify({ ...pending, requestId: [pending.requestId] })), /invalid_pending_booking/);
+assert.throws(() => readBooking(JSON.stringify({ ...pending, payload: { ...payload, quoteId: [quotedCommand.payload.quoteId] } })), /invalid_pending_booking/);
+assert.throws(() => readBooking(JSON.stringify({ ...pending, payload: { ...payload, pickupPoint: { latitude: 91, longitude: 35.2 } } })), /invalid_pending_booking/);
+assert.throws(() => readBooking(JSON.stringify({ ...pending, payload: { ...payload, dropoffPoint: { latitude: 31.9, longitude: -181 } } })), /invalid_pending_booking/);
 assert.throws(() => readBooking(JSON.stringify({ ...pending, payload: { ...payload, quoteId: 'not-a-uuid' } })));
 const locked = orderRequest(quotedCommand);
 assert.equal(locked.quoteId, quotedCommand.payload.quoteId);

@@ -27,7 +27,7 @@ async function read():Promise<PresenceRecord|null> {
       typeof value.deviceId==='string' && uuid.test(value.deviceId) && value.consentVersion===1 &&
       Number.isSafeInteger(value.heartbeatSeq) && value.heartbeatSeq>=0 && Number.isSafeInteger(value.locationSeq) && value.locationSeq>=0 &&
       (value.sessionId===undefined || (typeof value.sessionId==='string' && uuid.test(value.sessionId))) &&
-      (value.pending===undefined || (['online','offline'].includes(value.pending.kind) && uuid.test(value.pending.commandId))) &&
+      (value.pending===undefined || (['online','offline'].includes(value.pending.kind) && typeof value.pending.commandId==='string' && uuid.test(value.pending.commandId))) &&
       (value.leaseUntil===undefined || Number.isSafeInteger(value.leaseUntil)) && (value.lastTriedAt===undefined || Number.isSafeInteger(value.lastTriedAt)) &&
       (value.lastFixAt===undefined || Number.isSafeInteger(value.lastFixAt)))return value;
   } catch { /* Clear an invalid envelope before checking the server on an explicit start. */ }

@@ -43,7 +43,7 @@ export function parseCashSlot(raw: string | null): unknown {
 export function readCashCommand(raw: unknown, actorId: number): CashCommand | null {
   const c = raw as CashCommand | null;
   if (!c || typeof c !== 'object' || c.type !== 'admin_cash' || c.actorId !== actorId) return null;
-  if ((c.schemaVersion !== 1 && c.schemaVersion !== 2) || !uuid.test(String(c.requestId)) || !id(c.driverId) || !['remittance', 'adjustment', 'payout'].includes(c.kind)
+  if ((c.schemaVersion !== 1 && c.schemaVersion !== 2) || typeof c.requestId !== 'string' || !uuid.test(c.requestId) || !id(c.driverId) || !['remittance', 'adjustment', 'payout'].includes(c.kind)
     || !Number.isSafeInteger(c.amountCents) || c.amountCents === 0 || typeof c.note !== 'string' || c.note.length > 500) throw new Error('invalid_pending_command');
   return c;
 }

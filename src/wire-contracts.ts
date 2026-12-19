@@ -154,7 +154,7 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     let minExpiry: number | null = null;
     for (const item of w.credits as unknown[]) {
       requireContract(object(item) && typeof item.code === 'string' && item.code.length > 0
-        && ['referral_reward', 'goodwill_credit', 'promo_credit'].includes(String(item.kind))
+        && typeof item.kind === 'string' && ['referral_reward', 'goodwill_credit', 'promo_credit'].includes(item.kind)
         && integer(item.amountMinor, 1)
         && typeof item.amountMajor === 'number' && Number.isFinite(item.amountMajor) && item.amountMajor > 0
         && Math.abs(item.amountMajor - (item.amountMinor as number) / minorUnit) < 1e-6

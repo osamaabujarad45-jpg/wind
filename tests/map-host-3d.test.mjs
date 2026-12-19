@@ -74,6 +74,12 @@ function load(file, modules, extra = {}) {
   const sceneA = { mode: 'browse', center: { latitude: 31.9, longitude: 35.2 }, scene: 1 };
   render(sceneA); render({ ...sceneA, scene: 2 });
   assert.ok(sent.at(-1).center && sent.at(-1).scene === 2, 'a new scene re-sends the camera');
+  // Ignore malformed messages without breaking subsequent place taps.
+  for (const message of ['null', null, 'not JSON', '[]', 'false']) api.receive(message);
+  api.receive(JSON.stringify({ type: 'poi', name: 'x', latitude: 91, longitude: 35.21 }));
+  api.receive(JSON.stringify({ type: 'poi', name: 'x', latitude: 31.9, longitude: -181 }));
+  api.receive(JSON.stringify({ type: 'center', latitude: 91, longitude: 35.21 }));
+  api.receive(JSON.stringify({ type: 'center', latitude: 31.9, longitude: -181 }));
   // P-Place taps cross with a bounded name and a finite point only.
   api.receive(JSON.stringify({ type: 'poi', name: '  Al-Bireh Pharmacy ', latitude: 31.9, longitude: 35.21, class: 'pharmacy' }));
   api.receive(JSON.stringify({ type: 'poi', name: '', latitude: 31.9, longitude: 35.21 }));

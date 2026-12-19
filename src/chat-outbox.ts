@@ -16,7 +16,7 @@ export const outboxKey = (userId: number) => `chatOutbox.${userId}`;
 /** A saved outbox: well-formed entries younger than a day (a damaged record must never block the chat). */
 export function readOutbox(raw: unknown, now: number): Unsent[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter((u): u is Unsent => !!u && typeof u === 'object' && uuid.test(String(u.requestId)) && id(u.orderId)
+  return raw.filter((u): u is Unsent => !!u && typeof u === 'object' && typeof u.requestId === 'string' && uuid.test(u.requestId) && id(u.orderId)
     && typeof u.body === 'string' && u.body.trim().length > 0 && u.body.length <= 500 && Number.isSafeInteger(u.at)
     && now - u.at < UNSENT_TTL_MS && (u.afterId === null || Number.isSafeInteger(u.afterId))).slice(-MAX_UNSENT);
 }

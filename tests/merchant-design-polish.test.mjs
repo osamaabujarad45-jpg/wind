@@ -46,6 +46,11 @@ test('K8: assessWeight enforces server bounds (1..50,000 g) and flags unit-slip 
   assert.deepEqual(assessWeight('0', 1500, 800), { state: 'invalid', grams: 0 });
   assert.deepEqual(assessWeight('000', 1500, 800), { state: 'invalid', grams: 0 });
   assert.deepEqual(assessWeight(String(MAX_WEIGHT_GRAMS + 1), 1500, 800), { state: 'invalid', grams: 50_001 });
+  for (const input of ['100000', '٥٠٠٠٠٠', '1.5', '١٫٥', '-250', '12kg', '1 500', '1e3']) {
+    assert.equal(assessWeight(input, 1500, 800).state, 'invalid', `never turn ${input} into a different weight`);
+  }
+  assert.equal(assessWeight(' ۵۰۰۰۰ ', 1500, 800).grams, 50_000);
+  assert.equal(assessWeight('1', 1500, 800).state, 'valid');
 
   // Typical weight within 0.5x..2x ordered is valid and not an outlier
   assert.deepEqual(assessWeight('1600', 1500, 800), { state: 'valid', grams: 1600, priceAgorot: 1280, outlier: false });
@@ -76,6 +81,7 @@ test('K7/K8/K12 source wiring & Arabic/English copy parity', () => {
 
   // K8: Order screen shows ordered weight + price hint, validates range, and confirms outlier weights
   const merchantOrder = read('src/app/merchant/order/[id].tsx');
+  assert.match(merchantOrder, /onChangeText=\{setGrams\}/, 'preserve the entire entry until it is validated');
   assert.match(merchantOrder, /assessWeight\(grams,\s*l\.qtyMilli,\s*l\.unitAgorot\)/);
   assert.match(merchantOrder, /if \(weight\.outlier\) confirm\(/);
   assert.match(merchantOrder, /hint=\{orderedHint\}/);

@@ -24,6 +24,14 @@ try {
       url.endsWith('/location')?{accepted:true}:{state:'offline',ok:true};
     return new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}});};
   const runtime=await import('../src/driver-presence-runtime.ts');
+  const ownScope=createHash('sha256').update('synthetic-account').digest('hex');
+  const deviceId='00000000-0000-4000-8000-000000000099';
+  state.store.set('token','synthetic-account');
+  for(const commandId of [deviceId, [deviceId]]) {
+    state.store.set('wind.presence.context',JSON.stringify({version:1,scope:ownScope,deviceId,consentVersion:1,heartbeatSeq:0,locationSeq:0,pending:{kind:'online',commandId}}));
+    await runtime.validatePresenceContextOnLaunch();
+    assert.equal(state.store.has('wind.presence.context'),typeof commandId==='string','only a string command ID survives launch');
+  }
   state.store.set('token','synthetic-account');state.store.set('wind.presence.context','{broken');
   await runtime.validatePresenceContextOnLaunch();assert.equal(state.store.has('wind.presence.context'),false);assert.equal(state.calls.length,0,'launch never resumes or sends a request');
   const scope=createHash('sha256').update('another-account').digest('hex');
