@@ -1,6 +1,6 @@
 import { Children, useContext, useState, type ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Pressable, StyleSheet, useWindowDimensions, View, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
 import { sizes, space } from './theme';
 import { useTheme } from './theme-context';
 import { focusRing, isKeyboardFocus, Press, Rail, Row, Txt, webNoOutline, WideContext } from './ui';
@@ -13,9 +13,9 @@ export function useAdminColumns() {
   return wide && fontScale <= 1.25;
 }
 
-export function AdminLine({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+export function AdminLine({ children, style, onLayout }: { children: ReactNode; style?: StyleProp<ViewStyle>; onLayout?: (event: LayoutChangeEvent) => void }) {
   const { palette } = useTheme();
-  return <View style={[styles.line, { borderBottomColor: palette.line }, style]}>{children}</View>;
+  return <View onLayout={onLayout} style={[styles.line, { borderBottomColor: palette.line }, style]}>{children}</View>;
 }
 
 export function AdminActions({ children }: { children: ReactNode }) {

@@ -212,11 +212,7 @@ try {
   // A single point still produces a usable box instead of a zero-size one.
   const [[w, s], [e, n]] = fitBounds([{ latitude: 32, longitude: 35 }]);
   assert.ok(e - w > 0.005 && n - s > 0.005);
-  assert.deepEqual(labelField('ar').slice(0, 4), ['coalesce', ['get', 'name:ar'], ['get', 'name:en'], ['get', 'name:latin']]);
-  // The last resort is the local name unless it is Hebrew script (unreadable for both app languages).
-  const local = labelField('ar')[4];
-  assert.equal(local[0], 'let'); assert.deepEqual(local[2], ['to-string', ['get', 'name']]);
-  assert.ok(JSON.stringify(local).includes('"index-of","ו"') && JSON.stringify(local).includes('"index-of","י"'));
+  assert.deepEqual(labelField('ar'), ['coalesce', ['get', 'name:ar'], '']);
   assert.deepEqual(etaRange(10), [10, 15]);
   // "Less than N minutes" ladder on the upper bound: 0, 1, 2, the 3/5/10 edges, fractions either side, then no bucket at 10 and above.
   assert.deepEqual([0, 1, 2, 2.99, 3, 4, 4.99, 5, 9, 9.99, 10, 11, 1e9].map(m => etaBucket(m)), [3, 3, 3, 3, 5, 5, 5, 10, 10, 10, null, null, null]);
@@ -276,7 +272,9 @@ assert.ok(backtracks([[35.2, 32.0], [35.21, 32.0], [35.22, 32.0], [35.21, 32.0],
 assert.ok(!backtracks([[35.2, 32.0], [35.201, 32.0], [35.2, 32.0001], [35.19, 32.0]]), '~190 m loop: a U-turn, not a spur');
 assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.equal(roadPath({ latitude: 31.90381, longitude: 35.20341 }, { latitude: 32.2211, longitude: 35.2544 }), '/route?from=31.904,35.203&to=32.22110,35.25440');
-  assert.deepEqual(labelField('en'), ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], labelField('ar')[4]]);
+  const local = labelField('en')[3];
+  assert.equal(local[0], 'let'); assert.deepEqual(local[2], ['to-string', ['get', 'name']]);
+  assert.ok(JSON.stringify(local).includes('"index-of","ו"') && JSON.stringify(local).includes('"index-of","י"'));
 
   // T06: renderer capability and route provenance (tasks/maps-contract.md).
   // Each platform selects the renderer family actually baked into its binary; an unknown platform still
@@ -384,7 +382,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
     assert.ok(screen.includes('{!codeAtDoor && codes}'), 'and in the body everywhere else');
     // Booking: a refused retry or offline save reads in the header beside the pending card, not after the last field (review 8 Nov).
     { const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
-      const bookHeader = book.slice(book.indexOf('header={<View style={{ paddingBottom: 4 }}>'), book.indexOf('footer={<BoundedFooter>'));
+      const bookHeader = book.slice(book.indexOf('const bookingSummary ='), book.indexOf('if (!ready && (homeDestination || params.again)) return '));
       assert.equal(book.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 2, 'only the map and its shortcut loading screen render the booking error');
       assert.equal(bookHeader.match(/<ErrorText>\{error\}<\/ErrorText>/g)?.length, 1, 'the booking map shows its error once, in the sheet header');
       const shortcutLoading = book.slice(book.indexOf('if (!ready && (homeDestination || params.again)) return '), book.indexOf("return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>"));
@@ -494,6 +492,16 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
       assert.ok(Number.isFinite(resolution) && resolution > 0, 'polar resolution remains finite and positive');
       assert.equal(copy.metersPerPixelAtCoordinate(latitude, zoom, density), resolution, 'Android page and web projection agree');
     }
+  }
+  { // Expanded live-order sheets must hide the 3D/2D control in portrait, including their default-open states.
+    const route = readFileSync(new URL('../src/route-preview.tsx', import.meta.url), 'utf8');
+    const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
+    const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
+    assert.match(route, /shared\?: boolean; tilt\?: boolean; tiltHidden\?: boolean;/, 'route maps expose the sheet occlusion state');
+    assert.match(scene, /shared=\{props\.shared\} tilt=\{props\.tilt\} tiltHidden=\{props\.tiltHidden\}/, 'BaselineRoute forwards tiltHidden to SceneMap');
+    assert.match(screen, /<RouteMap fill shared tilt tiltHidden=\{sheetShown && !side\} pickup=\{pickup\}/, 'live order hides tilt under a portrait sheet, including default-open sheets');
+    assert.match(screen, /scrollHeader=\{!focusedPanel && \(active \|\| finding\)\} compactFooter=\{compactSearch\}/,
+      'short searching sheets retain the map budget while making room for the status');
   }
   assert.equal(metersPerPixelAtCoordinate(90, 15), metersPerPixelAtCoordinate(85.05112878, 15), 'Mercator clamps at square-world boundary');
   for (const args of [[NaN, 15], [32, Infinity], [32, 15, 0], [32, 15, -1], [32, 15, NaN], [32, 2000]]) {

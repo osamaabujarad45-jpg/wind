@@ -9,7 +9,7 @@ import { NativePushRow } from './native-push-row';
 import { city, HISTORY_PAGE, isOpen, isolate, keepOlder, ltr, orderCode, withOlder, type Order, type Referral, type Service, aloud } from './model';
 import { dayKey, HEBRON } from './booking';
 import { arrivingNow, etaBucket, kmLabel } from './map-math';
-import { useSession } from './session';
+import { useSession, type Me } from './session';
 import { useOnce } from './use-once';
 import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraRequest } from './entra-auth';
 import { statusText, type Copy } from './copy';
@@ -95,30 +95,31 @@ export function ServiceIcon({ service, size = 40 }: { service: Service; size?: n
 
 // Pickup (olive dot) joined to drop-off (clay square): the route spine used on booking, trip and job screens.
 // The word that names each end comes from the copy dictionary in the reader's language, never a literal.
-export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride }: {
-  from: string; to: string; fromNote?: string; toNote?: string; onFrom?: () => void; onTo?: () => void; ride?: boolean;
+export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, compact }: {
+  from: string; to: string; fromNote?: string; toNote?: string; onFrom?: () => void; onTo?: () => void; ride?: boolean; compact?: boolean;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row } = useCopy();
   const stop = (label: string, place: string, note: string | undefined, first: boolean, onPress?: () => void) => {
     const body = <View style={[styles.stop, { flexDirection: row }]}>
-      <View style={styles.rail}>
+      <View style={[styles.rail, compact && { paddingTop: 19 }]}>
         <View style={first ? styles.dot : styles.square} />
         {first && <View style={styles.spine} />}
       </View>
-      <View style={{ flex: 1, paddingBottom: first ? 12 : 0 }}>
-        <Txt variant="label">{label}</Txt>
+      <View style={{ flex: 1, justifyContent: 'center', paddingBottom: !compact && first ? 12 : 0 }}>
+        {!compact && <Txt variant="label">{label}</Txt>}
         <Row gap={6}>
-          <Txt variant="title" numberOfLines={1} style={{ flexShrink: 1 }}>{isolate(place)}</Txt>
+          <Txt variant={compact ? 'label' : 'title'} numberOfLines={1} clamp={compact ? 1 : undefined} style={{ flexShrink: 1 }}>{isolate(place)}</Txt>
           {onPress && <Ionicons name="chevron-down" size={iconSize.sm} color={palette.olive} />}
         </Row>
         {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
       </View>
     </View>;
-    return onPress ? <Press accessibilityLabel={`${label}: ${place}`} onPress={onPress}>{body}</Press> : body;
+    return onPress ? <Press accessibilityLabel={`${label}: ${place}`} onPress={onPress}>{body}</Press>
+      : compact ? <View accessible accessibilityLabel={aloud(`${label}: ${place}`)}>{body}</View> : body;
   };
-  return <View>
+  return <View style={compact && { gap: 8 }}>
     {stop(ride ? c.pickup_ride : c.pickup, from, fromNote, true, onFrom)}
     {stop(ride ? c.dropoff_ride : c.dropoff, to, toNote, false, onTo)}
   </View>;
@@ -519,14 +520,19 @@ export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
   </Appear>;
 }
 
+export function needsVerifyEmailNudge(me: Me | null | undefined, allowAdd = false): boolean {
+  const offerAdd = allowAdd && !!me?.capabilities?.offerRecoveryEmail;
+  const offerVerify = !!(me?.user.email && !me.user.emailVerifiedAt
+    && (me.capabilities?.emailVerification || me.capabilities?.emailResetLinkProof));
+  return offerAdd || offerVerify;
+}
+
 export function VerifyEmailNudge({ allowAdd = false, inline = false }: { allowAdd?: boolean; inline?: boolean }) {
   const { palette } = useTheme();
   const { me } = useSession();
   const { c } = useCopy();
   const offerAdd = allowAdd && !!me?.capabilities?.offerRecoveryEmail;
-  const offerVerify = me?.user.email && !me.user.emailVerifiedAt
-    && (me.capabilities?.emailVerification || me.capabilities?.emailResetLinkProof);
-  if (!offerAdd && !offerVerify) return null;
+  if (!needsVerifyEmailNudge(me, allowAdd)) return null;
   const title = offerAdd ? c.emailAdd : c.emailVerifyTitle;
   const guidance = offerAdd ? c.emailRecoveryNudge : c.emailVerifyForRecovery;
   if (inline) return <Txt variant="caption" style={{ paddingHorizontal: 14, paddingBottom: 8 }}>{guidance}</Txt>;

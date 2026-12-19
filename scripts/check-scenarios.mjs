@@ -156,7 +156,7 @@ const doubleText = async page => {
 };
 async function signup(page, phone, name, driver = false) {
   await page.goto(base + '/auth');
-  await page.getByRole('radio', { name: c.signUp, exact: true }).click();
+  await page.getByRole('button', { name: c.signUp, exact: true }).click();
   await field(page, c.name).fill(name);
   await field(page, c.recoveryEmailOptional).fill(`${phone}@example.test`);
   await field(page, c.phone).fill(phone);
@@ -176,7 +176,7 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
   await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
   await button(page, c.sheetExpand).click();
   await bookingField(page, service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
-  await bookingField(page, c.dropoffNote).fill('QA dropoff: office reception');
+  if (service !== 'ride') await bookingField(page, c.dropoffNote).fill('QA dropoff: office reception');
   await bookingField(page, c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
   if (service !== 'ride') {
     await bookingField(page, c.recipientPhone).fill('0599000707');
@@ -201,9 +201,50 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
     const prohibited = page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true });
     if (!(await prohibited.isChecked())) await prohibited.click();
   }
-  await button(page, new RegExp(`^${scheduled ? c.scheduleRequest : c.request}`)).click();
+  const requestAction = button(page, new RegExp(`^${scheduled ? c.scheduleRequest : c.request}`));
+  if (service === 'ride') {
+    let posts = 0;
+    const countOrder = request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders') posts++;
+    };
+    page.on('request', countOrder);
+    await bookingField(page, c.dropoffNote_ride).fill('QA dropoff: office reception');
+    const review = button(page, c.bookingReviewFare);
+    await review.waitFor();
+    assert.equal(await requestAction.count(), 0, 'the final text edit must not expose Request before review');
+    await review.click();
+    await requestAction.waitFor();
+    const cash = page.getByTestId('booking-summary').getByText(c.bookingCashTerms, { exact: true });
+    await cash.waitFor();
+    assert.ok(await cash.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }), 'review brings the cash terms into view');
+    page.off('request', countOrder);
+    assert.equal(posts, 0, 'the tap that ends editing cannot create an order');
+  }
+  if (lostResponse) {
+    await requestAction.waitFor();
+    await page.getByTestId('booking-summary').getByText(c.noChangeBook, { exact: true }).waitFor();
+    const offset = await page.getByTestId('booking-summary').evaluate(summary => {
+      for (let p = summary.parentElement; p; p = p.parentElement) {
+        if (!/auto|scroll/.test(getComputedStyle(p).overflowY)) continue;
+        const initial = p.scrollTop;
+        p.scrollTop = p.scrollHeight;
+        return { initial, end: p.scrollTop };
+      }
+    });
+    assert.ok(offset && offset.initial < 2 && offset.end > 100, 'completed booking brings the fare back into view before the user scrolls to the last field');
+  }
+  await requestAction.click();
   if (lostResponse) {
     await page.getByText(c.bookingPending, { exact: true }).waitFor();
+    await page.waitForFunction(() => {
+      const summary = document.querySelector('[data-testid="booking-summary"]');
+      if (!summary) return false;
+      const rect = summary.getBoundingClientRect();
+      return rect.y > 0 && summary.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + 20));
+    }, null, { timeout: 4000 });
     await page.reload();
     // T19 recovery: the read-only reconciliation finds the committed order on its own and navigates to it —
     // no second booking is created and no manual retry is needed for a confirmed-present command.
@@ -829,17 +870,29 @@ try {
   const { column, columnRetry, between, placed, retryNow, wheel } = fallbackOn(short);
   await columnRetry.waitFor();
   const first = await until(between, placed, 'The fallback column never settled between the top bar and the order sheet');
-  // A column shorter than the stop names, so all of Retry starts out of view and only scrolling brings it in; it is
-  // still taller than the button and the padding under it.
-  const room = 72, height = Math.round(620 - (first.height - room));
-  assert.ok(height > 320, `The shortened screen must stay portrait, or the sheet moves to the side: ${height}px`);
-  await short.setViewportSize({ width: 320, height });
-  await until(between, state => placed(state) && Math.abs(state.height - room) <= 4, `The fallback column did not shrink to ${room}px from ${first.height}px`);
+  // The sheet shrinks with the viewport (45% cap), so subtracting the original
+  // column height does not predict the new gap. Enlarged text on a short portrait
+  // viewport leaves about 72px, enough for Retry only after scrolling past the stops.
+  await short.setViewportSize({ width: 320, height: 360 });
+  await doubleText(short);
+  await until(between, state => placed(state) && Math.abs(state.height - 72) <= 4,
+    `The enlarged fallback did not shrink to the narrow slot from ${first.height}px`);
+  const title = short.getByText(c.findingTitle, { exact: true });
+  const cancel = button(short, c.cancelOrder);
+  const grip = await button(short, c.sheetExpand).boundingBox();
+  assert.ok(grip.y >= 360 * 0.55 - 1, 'The collapsed sheet must leave at least 55% above the grip');
+  assert.ok(await title.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return [box.top + 1, box.bottom - 1].every(y => el.contains(document.elementFromPoint(box.x + box.width / 2, y)));
+  }), 'The entire order status must be visible above Cancel at 200% text');
+  const action = await cancel.boundingBox();
+  assert.ok(action.height >= 48 && action.y + action.height <= 360, 'Cancel stays fully visible with a 48px target');
   const before = await retryNow();
   assert.ok(before.top >= before.columnBottom - 0.5, `All of Retry must start below the visible column, or this stage proves nothing about scrolling: ${JSON.stringify(before)}`);
   await wheel();
   const reached = await until(retryNow, state => state.scrolled > before.scrolled && state.clear, 'The wheel did not scroll the whole Retry clear of the order sheet');
   assert.ok(reached.width >= 48 && reached.height >= 48, `The full-screen Retry keeps a 48px target: ${JSON.stringify(reached)}`);
+  await short.screenshot({ path: join(output, 'order-retry-large-text.png') });
   await short.unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
   await columnRetry.click();
   await mapOf(short).locator('.maplibregl-marker').first().waitFor();

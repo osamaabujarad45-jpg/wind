@@ -41,9 +41,9 @@ function hooks() {
   };
 }
 
-function load(file, modules) {
+function load(file, modules, globals = {}) {
   const mod = { exports: {} };
-  runInNewContext(transpile(read(`../src/${file}`)), { module: mod, exports: mod.exports, require: name => {
+  runInNewContext(transpile(read(`../src/${file}`)), { ...globals, module: mod, exports: mod.exports, require: name => {
     assert.ok(name in modules, `${file}: missing stub ${name}`);
     return modules[name];
   } });
@@ -334,9 +334,9 @@ test('guide screens: the pin pill leaves on the first drag, the captain line has
   });
   const draw = (fn, props) => { h.reset(); return fn(props); };
   const pill = draw(coach.PinDragCoach, { moving: false });
-  assert.equal(pill.props.accessibilityLabel, 'Move the map to place the pin');
+  assert.equal(pill.props.accessibilityLabel, 'Drag the map');
   assert.ok(flat(pill.props.style).minHeight >= 44);
-  assert.equal(flat(pill.props.style).boxShadow, themeKit('day').floatShadow.boxShadow, 'it floats with the float shadow');
+  assert.equal(flat(pill.props.style).position, undefined, 'the guide flows beside help without a separate map overlay');
   assert.equal(draw(coach.PinDragCoach, { moving: true }), null, 'the drag puts it away');
   assert.equal(draw(coach.PinDragCoach, { moving: false }), null, 'and it stays away after the drag ends');
   h.remount();
@@ -345,7 +345,7 @@ test('guide screens: the pin pill leaves on the first drag, the captain line has
 
   const line = draw(coach.CaptainOnlineGuide, {});
   const rendered = line.type(line.props);
-  assert.ok(texts(rendered).includes('Accept a job or offer your price'));
+  assert.ok(texts(rendered).includes('Accept a job or name your price'));
   const close = labelled(rendered, 'Close');
   assert.ok(flat(close.props.style).minHeight >= 44 && flat(close.props.style).minWidth >= 44);
   close.props.onPress();
@@ -357,11 +357,37 @@ test('guide screens: the pin pill leaves on the first drag, the captain line has
   assert.equal(sheet.props.animationType, 'none', 'reduced motion: the sheet appears without sliding');
   const modal = nodes(sheet).find(n => n.props.accessibilityViewIsModal);
   assert.ok(modal, 'the sheet is modal to screen readers');
-  assert.deepEqual(texts(sheet).filter(text => /^Tap|^Choose/.test(text)), ['Tap Share', 'Choose Add to Home Screen', 'Tap Add']);
-  await button(sheet, 'Open the picture guide').props.onPress();
+  assert.deepEqual(texts(sheet).filter(text => /^In Safari|^Choose|^Enable|^Tap/.test(text)),
+    ['In Safari, tap Share', 'Choose Add to Home Screen', 'Enable “Open as Web App” if shown', 'Tap Add']);
+  await button(sheet, 'View illustrated steps').props.onPress();
   assert.equal(opened, 'https://wind.example/install.html#iphone');
   button(sheet, 'Close').props.onPress();
   assert.equal(closed, 1);
+});
+
+test('iPhone and touch iPad browsers show installation once per entry, installed apps omit it', () => {
+  for (const language of ['ar', 'en']) {
+    const c = copy[language];
+    for (const [userAgent, maxTouchPoints] of [['iPhone', 5], ['Macintosh', 5]]) {
+      for (const mode of ['browser', 'safari-installed', 'standalone']) {
+        const h = hooks();
+        const element = (type, props) => ({ type, props });
+        const { InstallLink } = load('install-link.tsx', {
+          react: h.react, 'react/jsx-runtime': { Fragment: 'Fragment', jsx: element, jsxs: element },
+          'react-native': { Platform: { OS: 'web' } }, './api': {}, './guide-coach': { IosInstallSheet: 'Sheet' },
+          './guides': { markGuideSeen() {} }, './ui': { Button: 'Button', useCopy: () => ({ c }) },
+        }, {
+          navigator: { userAgent, maxTouchPoints, standalone: mode === 'safari-installed' },
+          window: { matchMedia: query => ({ matches: query === '(display-mode: standalone)' && mode === 'standalone' }) },
+        });
+        const first = InstallLink();
+        if (mode !== 'browser') { assert.equal(first, null); continue; }
+        button(first, c.installIphone).props.onPress();
+        h.reset();
+        assert.equal(nodes(InstallLink()).find(n => n.type === 'Sheet').props.visible, true);
+      }
+    }
+  }
 });
 
 test('float shadow and sheet depth tokens, in Day and Night, reach every screen through useTheme()', () => {
@@ -386,8 +412,8 @@ test('the routes: Welcome finishes onboarding, /tour goes back, and Help links t
   assert.match(open, /<Stack\.Screen name="tour"/, 'the tour is outside every guard, like Help');
   assert.match(read('../src/app/help.tsx'), /<ListRow label=\{c\.appTour\} icon="compass-outline" onPress=\{\(\) => router\.push\('\/tour'\)\} \/>/);
   const book = read('../src/app/book.tsx');
-  assert.match(book, /mapReady && !mapFailed && !side && \(service !== 'parcel' \|\| localityPin \|\| \(pinActionHeight > 0 && pinChipsHeight > 0\)\) && <View pointerEvents="box-none" style=\{\[styles\.pinCoach/);
-  assert.match(book, /<PinDragCoach moving=\{pinMoving\} \/>/);
+  assert.match(book, /<View pointerEvents="box-none" style=\{\[styles\.pinHelp,[\s\S]*?mapReady && !mapFailed && !locating && !creditsOpen && !locationError && !side && !shortPin && pinScale <= 1\.3 && <PinDragCoach moving=\{pinMoving\} \/>[\s\S]*?<\/View>/,
+    'PinDragCoach stays in the pinHelp action dock and yields while locating, reporting an error, in short landscape, or at large text');
   const driver = read('../src/app/driver/index.tsx');
   assert.match(driver, /\{profile\?\.captainOnline && !assigned && <CaptainOnlineGuide \/>\}/);
   // MapSheet scrim (layers.mapOverlay = 1) stays behind floating top bars (layers.topBar = 4) and below the sheet container (layers.sheet = 5).

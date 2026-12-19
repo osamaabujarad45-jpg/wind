@@ -1,6 +1,6 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
-  AccessibilityInfo, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
+  AccessibilityInfo, ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -189,15 +189,17 @@ export function Screen({ children, onRefresh, footer, scrollRef }: {
   const wide = useContext(WideContext);
   // Android is edge-to-edge, so the keyboard no longer resizes the window: pad by the overlap instead. The ScrollView then
   // shrinks and Android scrolls the focused field into view, and the footer rides on the keyboard. iOS screens wrap their own.
-  return <SafeAreaView edges={inTabs ? ['top'] : ['top', 'bottom']} style={[styles.safe, wide && styles.safeWide]}>
-    <KeyboardAvoidingView style={{ flex: 1, overflow: 'hidden' }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
-      <ScrollView ref={scrollRef} style={{ flex: 1, overflow: 'hidden' }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
-        refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}>
-        {children}
-      </ScrollView>
-      {footer && <View style={styles.footer}>{footer}</View>}
-    </KeyboardAvoidingView>
-  </SafeAreaView>;
+  return <View style={styles.screenGround}>
+    <SafeAreaView edges={inTabs ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={[styles.safe, wide && styles.safeWide]}>
+      <KeyboardAvoidingView style={{ flex: 1, overflow: Platform.OS === 'web' ? 'visible' : 'hidden' }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
+        <ScrollView ref={scrollRef} style={{ flex: 1, overflow: Platform.OS === 'web' ? 'scroll' : 'hidden' }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+          refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}>
+          {children}
+        </ScrollView>
+        {footer && <View style={styles.footer}>{footer}</View>}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  </View>;
 }
 
 export function Header({ title, back = false, right, subtitle }: { title: string; back?: boolean; right?: React.ReactNode; subtitle?: string }) {
@@ -275,10 +277,36 @@ type TextVariant = 'display' | 'h1' | 'h2' | 'title' | 'body' | 'label' | 'capti
 export { maxScale };
 export function useLines(n?: number) { return linesFor(n, useWindowDimensions().fontScale); }
 
+/** Use the visible browser viewport for web sheets and footers. */
+export function useViewportHeight() {
+  const { height: windowHeight } = useWindowDimensions();
+  const [height, setHeight] = useState(windowHeight);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const read = () => {
+      const layoutHeight = typeof document !== 'undefined' ? document.documentElement.clientHeight : 0;
+      const visualHeight = window.visualViewport?.height ?? 0;
+      const candidates = [windowHeight, layoutHeight, visualHeight].filter(value => Number.isFinite(value) && value > 0);
+      const next = candidates.length ? Math.round(Math.min(...candidates)) : windowHeight;
+      setHeight(previous => previous === next ? previous : next);
+    };
+    read();
+    window.addEventListener('resize', read);
+    window.visualViewport?.addEventListener('resize', read);
+    window.visualViewport?.addEventListener('scroll', read);
+    return () => {
+      window.removeEventListener('resize', read);
+      window.visualViewport?.removeEventListener('resize', read);
+      window.visualViewport?.removeEventListener('scroll', read);
+    };
+  }, [windowHeight]);
+  return Platform.OS === 'web' ? height : windowHeight;
+}
+
 // Sheet footer (MapSheet renders it outside the scroll body). Capped at 45% of the window and scrollable past that, so at 200%
 // text the advance button is reached by scrolling the footer instead of being cut off.
 export function BoundedFooter({ children, share = 0.45 }: { children: React.ReactNode; share?: number }) {
-  const { height } = useWindowDimensions();
+  const height = useViewportHeight();
   return <ScrollView style={{ maxHeight: height * share, flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 
@@ -412,7 +440,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
     <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1, maxWidth: '100%' }}>
       {loading ? <ActivityIndicator size="small" color={look.fg} /> : icon && <Ionicons name={icon} size={small ? 16 : 18} color={look.fg}
         style={row === 'row-reverse' && /^(arrow-(forward|back)|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined} /* point the way Arabic reads */ />}
-      <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && styles.buttonTextSmall, large && styles.buttonTextLarge, { color: look.fg, flexShrink: 1 }]}>{tailRoom(title, inkFit)}</Text>
+      <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && styles.buttonTextSmall, large && styles.buttonTextLarge, !trailing && { textAlign: 'center' }, { color: look.fg, flexShrink: 1 }]}>{tailRoom(title, inkFit)}</Text>
     </View>
     {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, large && styles.buttonTextLarge, { color: variant === 'primary' && !off ? palette.lime : look.fg, fontVariant: ['tabular-nums'], flexShrink: 0 }]}>{trailing}</Text>}
   </Press>;
@@ -524,7 +552,7 @@ export function Rail({ children, gap = 8, style, contentStyle, reveal }: { child
   // Only a new reveal scrolls, and leaves a scrolled rail alone when the chosen chip is already in view.
   React.useEffect(() => { if (reveal) place(true); }, [place, reveal]);
   return <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} style={[{ flexGrow: 0 }, style]}
-    contentContainerStyle={[{ flexDirection: row, gap }, contentStyle]}
+    contentContainerStyle={[{ flexDirection: row, gap, flexGrow: 1 }, contentStyle]}
     scrollEventThrottle={16}
     onScroll={e => { offset.current = e.nativeEvent.contentOffset.x; }}
     onLayout={e => { size.current.view = e.nativeEvent.layout.width; place(offset.current !== null); }}
@@ -587,16 +615,26 @@ export function CodeField({ label, value, onChangeText, length = 6, disabled, on
 }
 
 // error: shown under the field it belongs to (SYSTEM.md: error text near fields), with a red edge.
-export function Field({ label, value, onChangeText, onBlur, placeholder, hint, multiline, keyboardType, secureTextEntry, autoComplete, autoCorrect, onSubmitEditing, returnKeyType, inputRef, icon, error, disabled, maxLength }: {
+export function Field({ label, value, onChangeText, onBlur, placeholder, hint, multiline, keyboardType, secureTextEntry, revealable, autoComplete, autoCorrect, onSubmitEditing, returnKeyType, inputRef, icon, error, disabled, maxLength }: {
   label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; multiline?: boolean;
   hint?: string; // a rule the value must meet, shown under the field while typing (a placeholder vanishes at the first letter)
-  keyboardType?: 'default' | 'phone-pad' | 'decimal-pad' | 'number-pad' | 'email-address'; secureTextEntry?: boolean; autoCorrect?: boolean; autoComplete?: 'tel' | 'password' | 'new-password' | 'name' | 'email' | 'username' | 'one-time-code';
+  keyboardType?: 'default' | 'phone-pad' | 'decimal-pad' | 'number-pad' | 'email-address'; secureTextEntry?: boolean; revealable?: boolean; autoCorrect?: boolean; autoComplete?: 'tel' | 'password' | 'new-password' | 'name' | 'email' | 'username' | 'one-time-code';
   onSubmitEditing?: () => void; onBlur?: () => void; returnKeyType?: 'go' | 'next'; inputRef?: React.RefObject<TextInput | null>; icon?: IconName; error?: string; disabled?: boolean; maxLength?: number;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { align, row } = useCopy();
-  const inputAlign = keyboardType === 'phone-pad' || keyboardType === 'decimal-pad' || keyboardType === 'number-pad' || keyboardType === 'email-address' ? 'left' : align;
+  const { align, row, c } = useCopy();
+  const [revealed, setRevealed] = useState(false);
+  const canReveal = secureTextEntry && revealable;
+  const visible = canReveal && revealed && !disabled;
+  // A failed submission or returning from Help must never restore a visible password.
+  if (revealed && (disabled || !canReveal)) setRevealed(false);
+  useEffect(() => {
+    if (!revealed) return;
+    const listener = AppState.addEventListener('change', state => { if (state !== 'active') setRevealed(false); });
+    return () => listener.remove();
+  }, [revealed]);
+  const inputAlign = keyboardType === 'phone-pad' || keyboardType === 'decimal-pad' || keyboardType === 'number-pad' || keyboardType === 'email-address' || autoComplete === 'username' ? 'left' : align;
   const [focused, setFocused] = useState(false);
   // Android 15 draws a line in the Arabic locale taller than layout measures it, so a multiline field grew short and hid its
   // first line (A53); size the box from the text the field actually drew.
@@ -619,15 +657,20 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
     <View style={[styles.inputWrap, { flexDirection: row }, focused && styles.inputFocused, disabled && styles.inputDisabled, !!error && styles.inputError, multiline && { alignItems: 'flex-start' }]}>
       {icon && <Ionicons name={icon} size={iconSize.md} color={error ? palette.error : palette.faint} style={multiline ? { marginTop: 13 } : undefined} />}
       <TextInput ref={ref} maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(label)} accessibilityHint={aloud(error || hint)} aria-disabled={disabled} editable={!disabled} maxLength={maxLength} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={disabled ? palette.secondary : palette.faint}
-        multiline={multiline} keyboardType={keyboardType} secureTextEntry={secureTextEntry} autoComplete={autoComplete} autoCorrect={autoCorrect} textAlign={inputAlign}
+        multiline={multiline} keyboardType={keyboardType} secureTextEntry={secureTextEntry && !visible} autoComplete={autoComplete === 'password' ? 'current-password' : autoComplete} autoCorrect={secureTextEntry ? false : autoCorrect} textAlign={inputAlign}
         onSubmitEditing={onSubmitEditing} returnKeyType={returnKeyType ?? (onSubmitEditing ? 'go' : undefined)} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur?.(); }}
         onContentSizeChange={multiline ? e => setTextHeight(Math.ceil(e.nativeEvent.contentSize.height)) : undefined}
-        autoCapitalize="none" /* measured: onContentSizeChange re-reads the height on every font change, and maxHeight caps it */ style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object), multiline && { lineHeight: 28 }, { textAlign: inputAlign }, disabled && { color: palette.secondary }, keyboardType === 'phone-pad' && { writingDirection: 'ltr' }, multiline && { minHeight: 70, maxHeight: 160, textAlignVertical: 'top', paddingTop: 12 }, multiline && textHeight > 0 && { height: textHeight }]} />
+        autoCapitalize="none" /* measured: onContentSizeChange re-reads the height on every font change, and maxHeight caps it */ style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object), multiline && { lineHeight: 28 }, { textAlign: inputAlign }, disabled && { color: palette.secondary }, (keyboardType === 'phone-pad' || autoComplete === 'username' || keyboardType === 'email-address') && { writingDirection: 'ltr' }, multiline && { minHeight: 70, maxHeight: 160, textAlignVertical: 'top', paddingTop: 12 }, multiline && textHeight > 0 && { height: textHeight }]} />
       {/* Android: a drag that starts on an unfocused field never reaches the page ScrollView, because ReactEditText keeps
           the touch whenever the field reports any scroll range (right-aligned text, or a line taller than the box at a large
           font scale; A53). Until focus this layer takes the touch, so the page scrolls; a tap focuses with the cursor at the end. */}
       {Platform.OS === 'android' && !focused && <Pressable style={StyleSheet.absoluteFill} accessible={false} importantForAccessibility="no" disabled={disabled}
         onPress={() => { ref.current?.focus(); ref.current?.setSelection(value.length, value.length); }} />}
+      {canReveal && <Press disabled={disabled} accessibilityLabel={visible ? c.hidePassword : c.showPassword}
+        onPress={() => setRevealed(current => !current)}
+        style={{ minWidth: sizes.touchMin, minHeight: sizes.touchMin, alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} size={iconSize.xl} color={palette.secondary} />
+      </Press>}
     </View>
     {!!error && <Row gap={5} style={{ marginTop: 5 }}>
       <Ionicons name="alert-circle" size={14} color={palette.error} />
@@ -885,6 +928,7 @@ const useChoiceMotion = themedStyles(palette => css.create({
 }));
 
 const useStyles = themedStyles(palette => StyleSheet.create({
+  screenGround: { flex: 1, backgroundColor: palette.paper },
   safe: { flex: 1, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper },
   safeWide: { maxWidth: 1120, paddingHorizontal: space[2] },
   content: { paddingHorizontal: size.gutter, paddingTop: space[2], paddingBottom: space[8] },

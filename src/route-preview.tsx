@@ -26,6 +26,8 @@ export type RouteMapProps = {
   forceBaseline?: boolean;
   /** Fill the parent instead of a fixed height, with the app's chrome over it. */
   fill?: boolean; insets?: MapInsets; padding?: number;
+  /** Insets for the fallback route column when camera framing needs extra clearance. */
+  fallbackInsets?: MapInsets;
   /** The camera stays on the car at street level (the driver) instead of framing the car with the next stop. */
   follow?: boolean;
   /** The customer's own position, as a blue dot. */
@@ -35,10 +37,10 @@ export type RouteMapProps = {
   /** Internal adapter failure signal; the shared provider boundary owns fallback and retry. */
   onFail?: () => void;
   /** Baseline only: draw in the persistent map host (FLOWS D7), and offer the 3D/2D control. Other renderers ignore both. */
-  shared?: boolean; tilt?: boolean;
+  shared?: boolean; tilt?: boolean; tiltHidden?: boolean;
 };
 export type PinMapProps = { center: Point; onChange: (point: Point) => void; onGesture?: () => void; onMoving?: () => void; onLoading?: () => void; onReady?: () => void; onFail?: () => void; height?: number;
-  fill?: boolean; insets?: MapInsets; user?: UserDot | null;
+  fill?: boolean; insets?: MapInsets; user?: UserDot | null; onCredits?: (open: boolean) => void;
   /** Baseline only: the camera zoom, and the zoom the user's pinch settled on (the zoom buttons of a full-screen pin). */
   zoom?: number; onZoom?: (zoom: number) => void;
   /** Public surfaces draw the baseline renderer only. */
@@ -62,7 +64,7 @@ export default function RoutePreview({ pickupTitle, dropoffTitle, fill, insets, 
   const uncovered = { top: insets?.top ?? 0, bottom: insets?.bottom ?? 0, left: insets?.left ?? 0, right: insets?.right ?? 0 };
   // One readable copy of the route: the drawing's label on a card, the words themselves on a full screen.
   const labelled = !plain && !fill;
-  return <View style={styles.preview}>
+  return <View style={[styles.preview, fill && styles.fullScreenPreview]}>
     <View style={[styles.road, { top: '22%', left: -20, right: -20, height: 10 }]} />
     <View style={[styles.road, { top: -20, bottom: -20, left: '36%', width: 8 }]} />
     <View style={[styles.road, { top: '78%', left: -20, right: -20, height: 6, opacity: 0.5 }]} />
@@ -96,8 +98,11 @@ export default function RoutePreview({ pickupTitle, dropoffTitle, fill, insets, 
 const useStyles = themedStyles(palette => StyleSheet.create({
   // It fills whatever slot the map had (a card, a taller tracking map, the full screen), also inside a centring wrapper.
   preview: { alignSelf: 'stretch', width: '100%', height: '100%', minHeight: 156, backgroundColor: palette.mapWash, overflow: 'hidden' },
+  fullScreenPreview: { minHeight: 0 },
   drawing: { position: 'absolute' },
-  overlay: { position: 'absolute' },
+  // Pin the fallback overlay to both horizontal edges as well as the uncovered vertical slot. Without explicit
+  // edges, browser layout keeps the first measured auto-width/height when the sheet or viewport resizes.
+  overlay: { position: 'absolute', left: 0, right: 0 },
   column: { flexGrow: 1, justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
   words: { backgroundColor: palette.card, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, gap: 2 },
   retry: { alignSelf: 'center', minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 16, backgroundColor: palette.card, borderRadius: 12 },

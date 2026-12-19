@@ -9,6 +9,7 @@ const track = read('../src/app/track/[token].tsx');
 const merchant = read('../src/app/merchant/order/[id].tsx');
 const merchantHome = read('../src/app/merchant/index.tsx');
 const driver = read('../src/app/driver/index.tsx');
+const driverMap = read('../src/driver-map.tsx');
 const driverWork = read('../src/driver-work.tsx');
 const presence = read('../src/driver-presence-card.tsx');
 const receipt = read('../src/app/receipt/[id].tsx');
@@ -24,6 +25,11 @@ const auth = read('../src/app/auth.tsx');
 const profile = read('../src/app/profile.tsx');
 const help = read('../src/app/help.tsx');
 const ui = read('../src/ui.tsx');
+const notFound = read('../src/app/+not-found.tsx');
+const settings = read('../src/app/admin/settings.tsx');
+const screensScript = read('../scripts/screens.mjs');
+const geometryAudit = read('../scripts/lib/ui-geometry-audit.mjs');
+const phoneQaScript = read('../scripts/check-phone-real-user.mjs');
 const arabic = /[؀-ۿ]/;
 const between = (source, from, to) => {
   const start = source.indexOf(from);
@@ -181,6 +187,17 @@ assert.match(help, /linkFailed \? c\.err_link_open_failed/);
 
 // 14. A disabled Button's reason is also its accessibility hint; a spoken-only hint covers a reason shown elsewhere.
 assert.match(ui, /accessibilityHint=\{off \? reason \|\| hint : undefined\}/);
+assert.match(notFound, /<Empty icon="map-outline" title=\{c\.notFoundTitle\}/, 'unknown routes use the design-system map empty-state icon');
+assert.match(settings, /<Screen scrollRef=\{scroll\}>[\s\S]*<Promos scroll=\{scroll\}/, 'admin settings gives promo failures the page scroll handle');
+assert.match(settings, /const revealStopError = \(id: number\)[\s\S]*scroll\.current\?\.scrollTo\(\{ y: Math\.max\(0, sectionY\.current \+ \(rowY\.current\[id\] \?\? 0\) - space\[4\]\)/, 'promo failures reveal the failed code row');
+assert.ok(screensScript.includes("if (click === 'signUp') await page.getByRole('button', { name: label, exact: true }).click()"), 'screens opens the standalone registration form');
+assert.ok(screensScript.includes('const terms = page.getByText(t.noChangeBook, { exact: true }).first()'), 'screens checks the dedicated cash change warning');
+assert.ok(screensScript.includes("await page.getByRole('button', { name: t.bookingReviewFare, exact: true }).click()"), 'scheduled rides wait for Review fare after editing, even when the quote arrives late');
+assert.match(geometryAudit, /export async function checkInstallIcons\(page\)/, 'physical QA can verify installed-app icons before device stages');
+assert.match(phoneQaScript, /await button\(c\.showPassword\)\.click\(\);\s*await button\(c\.hidePassword\)\.click\(\);/, 'physical QA exercises both password visibility states');
+assert.ok(phoneQaScript.includes('await button(c.signUp).click()'), 'physical QA opens registration through its button');
+assert.ok(phoneQaScript.includes("getByRole('link', { name: c.backToSignIn, exact: true }).click()"), 'physical QA returns from registration through the sign-in link');
+assert.match(phoneQaScript, /getByTestId\('booking-action'\)\.getByRole\('button', .*c\.rideRequestCash\.split\('\{p\}'\).*disabled: false.*\.waitFor\(\)/, 'physical QA waits for the enabled cash request action in the booking footer');
 
 assert.ok(order.includes("{isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')) && <Card>"), 'the owner can reset a locked ride or parcel code from the order the Dashboard links to');
 assert.ok(scene.includes("...(night && { theme: 'night' as const })"), 'scene maps keep the Night theme');
@@ -223,4 +240,11 @@ assert.match(read('../src/driver-work.tsx'), /if \(stopped \|\| \(denied && !fre
 assert.match(read('../src/driver-work.tsx'), /getCurrentPosition\(position => \{ if \(denials === at\) fix\(position\); \}, fail, options\)/, 'a heartbeat begun before a denial cannot lift it');
 assert.match(read('../src/driver-work.tsx'), /if \(error\.code !== 1\) return;\n\s*denials\+\+;/, 'every denial counts, even a repeat while already denied');
 assert.match(read('../src/driver-work.tsx'), /kept\.session === opened \? kept\.receipt : null/, 'a new sign-in starts without the old receipt');
+// The LTR driver map puts its outer Road status control in the end corner. Move MapLibre's
+// compact credits to the opposite edge so the attribution toggle remains independently tappable.
+assert.match(driverMap, /controlsSide=\{rtl \? 'left' : 'right'\}/, 'DriverMap tells the map which edge its outer controls occupy');
+assert.match(scene, /controlsSide\?: 'left' \| 'right'/, 'SceneMap exposes the map chrome side contract');
+assert.match(scene, /creditsHidden: !!props\.inert/, 'inert shared maps hide controls covered by the search panel');
+assert.match(mapPage, /driver-controls-right[\s\S]*maplibregl-ctrl-bottom-right/, 'map chrome moves attribution away from LTR driver controls');
+assert.match(mapPage, /credits-hidden[\s\S]*maplibregl-ctrl-attrib/, 'covered map credits are removed from hit testing');
 console.log('post-review UI regressions passed');

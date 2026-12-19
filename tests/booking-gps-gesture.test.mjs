@@ -206,6 +206,7 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
   const chosen = [], previews = [];
   const pickHit = ts.transpileModule(search.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const context = { ...leaving, setWider() {}, servedCity: () => 'ramallah',
+    serviceCities: [{ id: 'nablus', ar: 'نابلس', en: 'Nablus' }], foldPlace: value => value.toLowerCase(),
     onMap(field, at, locality) { order.push('preview'); previews.push([field, at.latitude, locality]); },
     pick(place) { chosen.push(place); },
   };
@@ -221,13 +222,18 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
   for (const kind of ['street', 'junction', 'poi', 'health', undefined]) context.pickHit({ ...at, kind });
   assert.equal(chosen.length, 5);
   assert.ok(chosen.every(place => place.point.latitude === at.latitude), 'precise and legacy untyped map hits retain the current pick path');
+  context.servedCity = () => 'nablus';
+  context.pickHit({ ...at, name: 'Nablus', kind: 'town' });
+  assert.equal(JSON.stringify(chosen.pop()), JSON.stringify({ city: 'nablus', point: null, note: '' }), 'a service-city result keeps the city-level flow');
+  assert.equal(order.splice(0).join(','), 'dismiss', 'city selection still dismisses the keyboard before leaving search');
 }
 // Preview state must not be a route, quote or reverse lookup input while untouched; repositioning restores reverse lookup and Confirm note.
 {
   assert.match(source, /if \(step !== 'pin' \|\| !pinPoint \|\| pinMoving \|\| \(localityPin && !pinMoved\)\) return;/);
   assert.match(source, /road=\{localityPin \? undefined : preview\?\.line\}/);
   assert.match(source, /const pinParcelPrice = step === 'pin' && service === 'parcel' && !localityPin \? quote/);
-  assert.match(source, /service === 'parcel' && !localityPin && mapReady[^\n]*<ParcelPinOverlay/);
+  assert.match(source, /pinServed && pinParcelPrice !== null \? fill\(c.pinNeededUse, \{ p: money\(pinParcelPrice\) \}\)/,
+    'only the applicable quote appears on Confirm, never a base price over the map');
   // Behavioral check on real book.tsx callbacks + reverse-lookup effect: untouched locality skips reverse lookup,
   // while drag (onGesture), keyboard pan (onMoving), or Locate resolves the settled spot and passes its label into Confirm.
   const onMovingSrc = source.slice(source.indexOf('onMoving={') + 'onMoving={'.length, source.indexOf('} onGesture={'));

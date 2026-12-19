@@ -44,7 +44,9 @@ export function ServiceTabs({ value, onChange, items, label: groupLabel }: { val
   const reduced = useReducedMotion();
   // Large text: tabs take the width their words need and wrap, instead of squeezing three labels into thirds.
   const large = useWindowDimensions().fontScale > wrapAbove;
-  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tabs, { flexDirection: row }, large && { flexWrap: 'wrap' }]}>
+  // Browser text enlargement can leave fontScale at 1. Let flex layout measure each
+  // icon and word together before deciding how many equal tabs fit on the row.
+  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tabs, { flexDirection: row }, (large || Platform.OS === 'web') && { flexWrap: 'wrap' }]}>
     {items.map(({ line, label }) => {
       const on = line === value;
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
@@ -84,12 +86,12 @@ export function StateMark({ status }: { status: OrderStatus }) {
 
 /** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */
 /** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change). */
-export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou }: { status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
+export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou, compact = false }: { compact?: boolean; status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
   const { palette, shadow, stateLook } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const attention = waitsOnYou || journeyState[status] === 'attention';
-  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, { flexDirection: row }]}>
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, compact && { paddingVertical: space[1] }, { flexDirection: row }]}>
     {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={2} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
@@ -326,7 +328,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tabs: { borderBottomWidth: 1, borderBottomColor: palette.hair },
   // Equal thirds, or (large text) each tab as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
   tab: { minHeight: sizes.control, alignItems: 'center', justifyContent: 'center', gap: space[2], paddingHorizontal: space[2], paddingVertical: space[2] },
-  tabEqual: { flex: 1 },
+  tabEqual: { flex: 1, ...(Platform.OS === 'web' && { minWidth: 'max-content' }) } as object,
   tabLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
   search: { minHeight: 52, borderRadius: radius.pill, backgroundColor: palette.muted, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] }, // room for Arabic descenders and hamzas

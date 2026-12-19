@@ -5,7 +5,7 @@ import { Animated, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from 'expo-router';
 import { useReducedMotion } from './motion';
-import { useCopy } from './ui';
+import { useCopy, useViewportHeight } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { layers, motion, sheet, sheetDepth, sizes, space } from './theme';
 import { aloud } from './model';
@@ -29,11 +29,13 @@ function SheetDim({ y, travel }: { y: Animated.Value; travel: number }) {
     style={[StyleSheet.absoluteFill, { backgroundColor: sheetDepth.dim, zIndex: layers.mapOverlay, opacity }]} />;
 }
 
-export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, safeBottom = true, scrollRef, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, expandable = true }: {
+export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, onPeekSpace, safeBottom = true, scrollRef, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, compactFooter = false, expandable = true }: {
   header: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode;
   open: boolean; onOpenChange: (open: boolean) => void;
   /** The closed height: the map keeps its camera and pin clear of it. */
   onPeek?: (height: number) => void;
+  /** Room for summary content after the grip and measured footer, independent of the summary itself. */
+  onPeekSpace?: (height: number) => void;
   /** False inside tabs, where the tab bar already clears the system navigation bar. */
   safeBottom?: boolean;
   scrollRef?: React.RefObject<ScrollView | null>;
@@ -43,6 +45,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   onRefresh?: () => Promise<unknown>;
   /** Keep a growing summary reachable without covering the map or moving the drag handle off-screen. */
   scrollHeader?: boolean;
+  /** In short windows reclaim padding for a status line, preserving the full action and safe inset. */
+  compactFooter?: boolean;
   /** False: a peek-only sheet (no body to open into): no grip, no drag, never a tall empty sheet. */
   expandable?: boolean;
 }) {
@@ -51,7 +55,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const { c, rtl } = useCopy();
   const still = useReducedMotion();
   const focused = useIsFocused();
-  const { height: screen } = useWindowDimensions();
+  const { height: windowHeight } = useWindowDimensions();
+  const screen = useViewportHeight();
   const side = useSideSheet();
   const insets = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState(0), [footerHeight, setFooterHeight] = useState(0);
@@ -61,7 +66,11 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const grip = expandable ? GRIP : 16;
   const peek = grip + headerHeight + (footer ? footerHeight : padBottom);
   const [room, setRoom] = useState(0); // the height above the keyboard, so an open sheet's top stays below the status bar
-  const available = Math.max(0, (room || screen) - insets.top);
+  // The browser viewport can be taller than the navigator content root when a bottom tab bar is present.
+  // A sheet must fit both the visible viewport and its parent, or its expanded detent rises over top chrome.
+  const sheetHeight = Platform.OS === 'web' ? Math.min(screen, room || screen) : room || screen;
+  const available = Math.max(0, sheetHeight - insets.top);
+  const footerPadding = compactFooter ? space[1] : space[3];
   const footerShare = footer ? footerHeight : padBottom;
   // MAP.md §1 / COMPONENTS.md §4: closed sheet stays within sheet.peekMax (45%) so the map keeps its share;
   // open, the header yields to the body (at most HEADER_MIN and 32% of available height). Both bounds use Math.min.
@@ -81,11 +90,17 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     : open
       ? Math.max(0, Math.min(HEADER_MIN, openBudget))
       : Math.max(0, closedBudget);
+  const peekMeasured = !open && room > 0 && (!footer || footerHeight > 0);
+  useEffect(() => {
+    if (peekMeasured) onPeekSpace?.(headerLimit);
+  }, [peekMeasured, onPeekSpace, headerLimit]);
   const topBound = Math.max(insets.top, topClearance);
-  const maxExpanded = side ? screen : Math.max(peek, (room || screen) - topBound);
-  const expanded = !expandable ? peek : Math.min(maxExpanded, side ? screen : Math.max(peek, Math.round(screen * expandedRatio)));
+  const maxExpanded = side ? sheetHeight : Math.max(peek, sheetHeight - topBound);
+  const expanded = !expandable ? peek : Math.min(maxExpanded, side ? sheetHeight : Math.max(peek, Math.round(sheetHeight * expandedRatio)));
   const travel = Math.max(0, expanded - peek);
-  const keyboardUp = room > 0 && room < screen - 150; // only footers read this, and no sheet with a footer sits inside tabs
+  const keyboardUp = Platform.OS === 'web'
+    ? screen < windowHeight - 150
+    : room > 0 && room < screen - 150; // only footers read this, and no sheet with a footer sits inside tabs
   const [y] = useState(() => new Animated.Value(open ? 0 : travel)); // 0 is fully open
   const canDim = expandable && !side;
   const animateDim = canDim && !still && travel > 0;
@@ -102,8 +117,9 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     const cur = latest.current;
     if (cur.open || !(cur.headerHeight > 0 || (cur.hasFooter && cur.footerHeight > 0))) return;
     const nextPeek = cur.grip + cur.headerHeight + (cur.hasFooter ? cur.footerHeight : cur.padBottom);
-    const nextMaxExpanded = cur.side ? cur.screen : Math.max(nextPeek, (cur.room || cur.screen) - cur.topBound);
-    const nextExpanded = !cur.expandable ? nextPeek : Math.min(nextMaxExpanded, cur.side ? cur.screen : Math.max(nextPeek, Math.round(cur.screen * cur.expandedRatio)));
+    const nextSheetHeight = Platform.OS === 'web' ? Math.min(cur.screen, cur.room || cur.screen) : cur.room || cur.screen;
+    const nextMaxExpanded = cur.side ? nextSheetHeight : Math.max(nextPeek, nextSheetHeight - cur.topBound);
+    const nextExpanded = !cur.expandable ? nextPeek : Math.min(nextMaxExpanded, cur.side ? nextSheetHeight : Math.max(nextPeek, Math.round(nextSheetHeight * cur.expandedRatio)));
     const nextTravel = Math.max(0, nextExpanded - nextPeek);
     at.current = nextTravel;
     y.setValue(nextTravel);
@@ -188,7 +204,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
         {/* React Native Web also applies the scroll style to its refresh wrapper. Reserve the footer height only once. */}
         {footer && <View style={{ height: footerHeight, flexShrink: 0 }} />}
       </Animated.View>
-      {footer && <View style={[styles.footer, sideStyle, { paddingBottom: space[3] + (keyboardUp ? 0 : padBottom) }, !side && { maxHeight: footerMax }]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.footerHeight) return; latest.current.footerHeight = h; snapClosedFromLayout(); setFooterHeight(h); }}>{footer}</View>}
+      {footer && <View style={[styles.footer, sideStyle, { paddingTop: footerPadding, paddingBottom: footerPadding + (keyboardUp ? 0 : padBottom) }, !side && { maxHeight: footerMax }]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.footerHeight) return; latest.current.footerHeight = h; snapClosedFromLayout(); setFooterHeight(h); }}>{footer}</View>}
     </View>
   </KeyboardAvoidingView>
   </>;
@@ -208,6 +224,6 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: GRIP, alignItems: 'center', justifyContent: 'center' },
   grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 2, backgroundColor: palette.field },
-  footer: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], paddingTop: space[3], backgroundColor: palette.paper,
+  footer: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], backgroundColor: palette.paper,
     borderTopWidth: 1, borderTopColor: palette.hair },
 }));

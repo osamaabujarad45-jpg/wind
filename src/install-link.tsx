@@ -16,7 +16,7 @@ function installTarget(): Device {
 
 /** The web app's way to the real install: the APK on Android, Safari's Add to Home Screen on iPhone, the download page elsewhere.
  *  Hidden inside the native app and inside an installed Home Screen app. iPadOS reports as a Mac with touch. On iPhone the
- *  three Safari taps open over the page (guide `ios_a2hs`); until they have been seen once the link is an outline, then text. */
+ *  Safari steps open over the page (guide `ios_a2hs`); until they have been seen once the link is an outline, then text. */
 export function InstallLink() {
   const { c } = useCopy();
   const [device] = useState(installTarget);

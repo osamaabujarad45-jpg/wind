@@ -1,7 +1,7 @@
 {
   "catalogue": {
-    "copyWords": 16868,
-    "pushWords": 589,
+    "copyWords": 16512,
+    "pushWords": 586,
     "workerWords": 427
   },
   "files": {
@@ -37,7 +37,7 @@
     },
     "src/app/(customer)/index.tsx": {
       "explanations": 3,
-      "words": 57,
+      "words": 55,
       "reasons": 0
     },
     "src/app/(customer)/orders.tsx": {
@@ -106,13 +106,13 @@
       "reasons": 7
     },
     "src/app/auth.tsx": {
-      "explanations": 12,
-      "words": 253,
+      "explanations": 11,
+      "words": 237,
       "reasons": 4
     },
     "src/app/book.tsx": {
-      "explanations": 40,
-      "words": 855,
+      "explanations": 35,
+      "words": 641,
       "reasons": 2
     },
     "src/app/captain-apply.tsx": {
@@ -132,12 +132,12 @@
     },
     "src/app/driver/earnings.tsx": {
       "explanations": 6,
-      "words": 123,
+      "words": 121,
       "reasons": 0
     },
     "src/app/driver/index.tsx": {
       "explanations": 25,
-      "words": 469,
+      "words": 468,
       "reasons": 0
     },
     "src/app/driver/trips.tsx": {
@@ -182,12 +182,17 @@
     },
     "src/app/order/[id].tsx": {
       "explanations": 93,
-      "words": 2037,
+      "words": 2028,
       "reasons": 15
     },
     "src/app/place-suggest.tsx": {
       "explanations": 0,
       "words": 0,
+      "reasons": 0
+    },
+    "src/app/places.tsx": {
+      "explanations": 1,
+      "words": 15,
       "reasons": 0
     },
     "src/app/profile.tsx": {
@@ -217,7 +222,7 @@
     },
     "src/app/shop/cart.tsx": {
       "explanations": 11,
-      "words": 216,
+      "words": 211,
       "reasons": 1
     },
     "src/app/shop/index.tsx": {
@@ -238,6 +243,11 @@
     "src/app/track/[token].tsx": {
       "explanations": 3,
       "words": 57,
+      "reasons": 0
+    },
+    "src/app/wallet.tsx": {
+      "explanations": 0,
+      "words": 0,
       "reasons": 0
     },
     "src/app/welcome.tsx": {
@@ -262,7 +272,7 @@
     },
     "src/cash-code-views.tsx": {
       "explanations": 10,
-      "words": 231,
+      "words": 230,
       "reasons": 0
     },
     "src/custody.tsx": {
@@ -272,7 +282,7 @@
     },
     "src/destination-change.tsx": {
       "explanations": 10,
-      "words": 173,
+      "words": 169,
       "reasons": 7
     },
     "src/driver-map.tsx": {
@@ -282,12 +292,12 @@
     },
     "src/driver-offer-clock.tsx": {
       "explanations": 2,
-      "words": 33,
+      "words": 32,
       "reasons": 0
     },
     "src/driver-presence-card.tsx": {
       "explanations": 12,
-      "words": 493,
+      "words": 492,
       "reasons": 1
     },
     "src/driver-support-card.tsx": {
@@ -302,7 +312,7 @@
     },
     "src/flow-views.tsx": {
       "explanations": 16,
-      "words": 345,
+      "words": 344,
       "reasons": 1
     },
     "src/freight-details.tsx": {
@@ -312,7 +322,7 @@
     },
     "src/google-map.native.tsx": {
       "explanations": 1,
-      "words": 40,
+      "words": 21,
       "reasons": 0
     },
     "src/google-map.web.tsx": {
@@ -382,7 +392,7 @@
     },
     "src/offer-pricing-views.tsx": {
       "explanations": 8,
-      "words": 159,
+      "words": 158,
       "reasons": 1
     },
     "src/office-ui.tsx": {
@@ -391,28 +401,33 @@
       "reasons": 2
     },
     "src/parcel-pricing-views.tsx": {
-      "explanations": 9,
-      "words": 206,
+      "explanations": 8,
+      "words": 170,
       "reasons": 0
     },
     "src/parts.tsx": {
       "explanations": 15,
-      "words": 275,
+      "words": 272,
       "reasons": 2
     },
+    "src/payment-method-selector.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
     "src/phone-card.tsx": {
-      "explanations": 14,
-      "words": 213,
+      "explanations": 13,
+      "words": 199,
       "reasons": 5
     },
     "src/phone-recovery.tsx": {
-      "explanations": 9,
-      "words": 181,
+      "explanations": 8,
+      "words": 167,
       "reasons": 3
     },
     "src/pin-sheet.tsx": {
       "explanations": 9,
-      "words": 284,
+      "words": 163,
       "reasons": 0
     },
     "src/place-sheet.tsx": {
@@ -447,7 +462,7 @@
     },
     "src/route-map.native.tsx": {
       "explanations": 1,
-      "words": 40,
+      "words": 21,
       "reasons": 0
     },
     "src/route-map.tsx": {
@@ -477,7 +492,7 @@
     },
     "src/shop-pricing-views.tsx": {
       "explanations": 6,
-      "words": 158,
+      "words": 156,
       "reasons": 0
     },
     "src/shop-ui.tsx": {

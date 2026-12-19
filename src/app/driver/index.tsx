@@ -483,7 +483,7 @@ export default function Jobs() {
               <Ionicons name={profile.captainOnline ? 'radio-outline' : 'power-outline'} size={16} color={profile.captainOnline ? palette.olive : palette.secondary} />
               <Txt variant={!assigned && (!selected || idleOffline) ? 'h1' : 'label'} style={{ flex: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
             </Row>
-            {!profile.captainOnline && profile.captainOfflineReason && <Txt variant="caption">
+            {!profile.captainOnline && profile.captainOfflineReason && <Txt variant="caption" style={styles.offlineNotice}>
               {profile.captainOfflineReason === 'idle' ? c.captainIdleNotice
                 : profile.captainOfflineReason === 'ride_due' ? c.captainRideNotice : c.captainLaunchOfflineNotice}
             </Txt>}
@@ -643,6 +643,9 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   approval: { gap: space[3], paddingVertical: space[6] },
   summary: { paddingBottom: space[3], gap: space[2] },
+  // The collapsed sheet reserves the footer after measuring its header. Keep the offline reason above the docked
+  // location/availability action on tall tablets where the two are otherwise close to the same baseline.
+  offlineNotice: { marginBottom: space[6] },
   statusAction: { minHeight: sizes.touchMin, justifyContent: 'center' },
   section: { paddingVertical: space[3], gap: space[2] },
   rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },

@@ -116,7 +116,7 @@ function run(source, fileName, modules) {
   assert.match(read('src/app/_layout.tsx'), /contentStyle: \{ backgroundColor: 'transparent', pointerEvents: 'box-none'/);
   assert.match(read('src/app/(customer)/_layout.tsx'), /sceneStyle: \{ backgroundColor: 'transparent', pointerEvents: 'box-none'/);
   for (const file of ['src/app/(customer)/index.tsx', 'src/app/book.tsx', 'src/app/order/[id].tsx']) {
-    assert.match(read(file), /<View pointerEvents=\{mapHostActive\(\) \? 'box-none' : 'auto'\} style=\{\{ flex: 1, backgroundColor: mapHostActive\(\) \? 'transparent'/, `${file} root passes empty space through`);
+    assert.match(read(file), /<View(?:\s+onLayout=\{[^}]+\})?\s+pointerEvents=\{mapHostActive\(\) \? 'box-none' : 'auto'\} style=\{\{ flex: 1, backgroundColor: mapHostActive\(\) \? 'transparent'/, `${file} root passes empty space through`);
   }
   // Each tab's outer wrapper (bottom tabs' MaybeScreen) and the tab container are react-native-screens views: plain
   // Android ViewGroups that never claim a touch. With screens switched off they become React Native Views that would.

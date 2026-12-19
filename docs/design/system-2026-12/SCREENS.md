@@ -33,18 +33,19 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **New strings:** `placeSetDestination` "Set as destination" / "اجعلها الوجهة"; `placeSetPickup` "Set as pickup" / "اجعلها نقطة الاستلام"; `placeSuggestEdit` "Suggest an edit" / "اقترح تعديلًا".
 
 ### P-Pin · Set on map — `src/app/book.tsx` (pin step) — **done**
-- See `MAP.md §3`. Top: back + the step's title as a chip. End corner: locate, zoom in, zoom out. Fixed panel. Prototype board has a `state` tweak for the five states.
+- See `MAP.md §3`. Keep the address and Search at the top, locate and zoom at the edge, and Confirm with the applicable quote at the bottom. Parcel customers can also ask Wind to check the pin. Keep area comparisons in the booking review.
 
 ### P-Review · Review and request — `src/app/book.tsx` (trip step)
 - **Job:** confirm the trip and its price. **Hero:** the selected option's price. **Primary:** "Request ride ₪ 34" (`controlLg`, price trailing in lime).
-- **Layout:** map with the route fitted in the free area, ETA callout at the destination, "Pickup" label · floating route card (back, two lines, swap) · sheet peek stays within `MAP.md §1` `PEEK_MAX` (45%): one compact `When` row naming the active service and time (with `OptionRow`s for switching Ride/Send and line options placed at the top of the scrollable sheet body so closed peek never cuts a row in half or crushes the map at 320dp/200%) · footer: price + `Note` "Cash at drop-off. The driver may not carry change." + primary (repeating route/service details only when expanded or recovering a pending booking).
+- **Layout** — fit the route in the clear part of the map. The floating route card has Back, two editable single-line stops and Swap. Read each stop’s role and full name aloud. Keep the closed sheet within `MAP.md §1` (45%). Show the service and time in one row when space allows. Stack them at compact widths. When expanded, the schedule, price, payment terms and service choices scroll together. Repeat the route only for pending recovery. Pin only the primary action above the bottom safe area.
 - **States:** quoting → price slot keeps its width with a skeleton, primary disabled "Calculating price" · quote failed → "—" and the primary becomes "Try again" · `price_changed` 409 → the new price in the button and a toast "The price changed to ₪ 36" · service unavailable → `Banner` neutral with Retry · pending booking (recovery) → card in the header with Retry / Edit / Discard (existing logic, restyled as a card: it is the decision object) · locked while sending → whole sheet disabled with the primary "Sending…".
 - **Inventory:** the two big service blocks with tinted tiles → `OptionRow`s · "Request" + "Calculating price…" under it → the primary's own label · promo, schedule, recipient, notes, contact → P-ReviewMore · `swapNotice` sentence → a toast with Undo.
 - **New strings:** `reviewPriceFor` "Price for {km} km · {min} min" / "السعر لمسافة {km} كم · {min} د"; `reviewSlowAdds` "{name} slow +{m} min" / "{name} بطيء +{m} د".
 
 ### P-ReviewMore · Review, expanded (full detent)
-- Map dimmed. Title "Ride details" with collapse. Sections: When (Now / Schedule — `Choices`, schedule opens `SlotPicker`), Who is riding (Me / Someone else → name and phone fields), Note for the driver (`pickupNote`), Promo (row; applied promo shows "−₪ 5 on this ride" and Remove), price breakdown (`kv` rows: Fare, Promo, total "Cash to the driver"). Footer: the cash `Note` + primary with the final total.
-- Contact phone field (when the account has none) sits here above the breakdown.
+- Dim the map and keep the collapse control visible. The pickup time, fare, payment terms, service options, schedule, rider details, notes and promo share one scroll area. Pin the action with the final total above the safe area.
+- Keep the contact phone field in the form and show a missing or invalid number beside the field.
+- When the last required field is completed while typing, show “Review fare” first. Its tap dismisses the keyboard and reveals the fare, payer, payment time and change warning. Only a separate Request tap can create the order.
 
 ### P-SendDetails · Send: parcel details
 - **Primary:** "Request delivery ₪ 17". Sizes as `OptionRow` (Small · Medium · Large load), what it is, recipient name and phone, who pays (Me at pickup / Recipient at delivery — the amount in the section title), and the prohibited-goods `Note` with "What can I send" (SRS). Large load opens the freight fields (`FreightScopeForm`) below the sizes.
@@ -52,6 +53,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### P-Searching · Finding a driver — `src/app/order/[id].tsx`
 - **Job:** wait, or pick a captain's offer. **Hero:** the state line and, when there are offers, "2 captains offered a price". **Primary:** none until an offer exists; each offer has Accept (first is primary, others secondary).
 - **Layout:** map: route, three rings from the pickup (`Radar`; one static ring with reduced motion) · back + Help chip · sheet: state (hourglass + "Finding a driver · 1 min") with the order code at the end; offers as rows: avatar, name ★, "Fair price ★ 4.6 · 312 trips · vehicle", price, Accept · footer: outline "Cancel request" and the caption "Free until you accept a captain. Others may still accept ₪ 34."
+- In short portrait windows, the collapsed customer sheet without offers uses a `label` heading and 4 dp vertical footer padding. The wait time follows the heading in the scrollable area. Keep the 48 dp grip, Cancel target and bottom safe inset. The sheet stays within 45% so map recovery remains reachable.
 - **States:** no offers → "Asking drivers near you" `h1` + `JourneyRail` step 0 · offers expire → row disappears with a toast · search window passed → P-TripExceptions (No driver).
 - **Inventory:** the centred car tile in rings in the sheet → rings on the map at the pickup · "Help with this order" outline button → Help chip in the top bar.
 
@@ -87,6 +89,12 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### P-SystemStates · Location off · Offline · Map failed
 - Location off: neutral `Banner` with Turn on; search works. Offline: inverse toast "No connection. Tracking paused at 15:31."; the car fades to 45%; hero greys; every action that needs the server reads "— waiting for connection" and is disabled; never invented movement (S10). Map failed: sunken ground, the route as text (`RoutePreview`) with "Retry map"; booking continues.
 
+### P-DeadEnds · Saved places empty · Expired tracking link · Not found (16 December, V4)
+- **Status: open (V4).** Target design; today `places.tsx:125` renders `Empty` with the screen title and no action, `track/[token].tsx:89` has no `back` and no action, and `src/app/+not-found.tsx` does not exist. Rule: no page is a dead end (`SYSTEM.md` §7.5). One `Empty` under the `Header`; the title states the state, the action is the next step or the way back.
+- **Saved places** (`src/app/places.tsx`, empty): title \"No saved places yet\" (not the screen title); one primary action to Book, where Save place already lives (`book.tsx` `SavePlace`). No second creation flow on this screen.
+- **Expired tracking link** (`src/app/track/[token].tsx`, `not_found`): keeps `trackEnded`; adds a labelled way back (Home when signed in, otherwise the Wind welcome). A guest's page with zero controls is a bug.
+- **Not found** (`src/app/+not-found.tsx`, new): kit `Screen` with `Empty` icon `map-outline`, an Arabic-first title and one action \"Home\". Replaces Expo Router's English development 404. New strings: `notFoundTitle`, `notFoundHome` (Arabic first, in `copy.ts`).
+
 ### P-SuggestPlace · Suggest a missing place — `src/place-suggestion.tsx`, `src/app/place-suggest.tsx`
 - **Flow:** the location comes first, from Set on map (full screen pin, title "Where is it?") — never a fixed point (finding L9). Then this form: Location set row with Change, Name in Arabic (required), Name in English, Kind of place (picker), Phone, Hours, consent check ("This is a shop or public place, not a private home. Wind may edit or hide it after review."), "Your suggestions · 1 in review" row (statuses pending / approved / hidden with the reason). Footer "Send for review".
 - **Inventory:** the coordinates micro line → removed (the Location row) · the suggestions card at the top → the row at the end · the form card → fields on the ground.
@@ -106,7 +114,9 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Modal sheet over the order with a scrim. Shop name, the change as `h1`, the removed item struck through, the suggested item, new cash total, `Countdown` "Answer within 4:12" with outcome "If time runs out, the shop removes it and your total becomes ₪ 20." Footer: "Accept the change ₪ 28" and outline "Remove the item · ₪ 20". Timer on the server clock (finding §7.1).
 
 ### P-SignIn · Sign in — `src/app/auth.tsx`
-- Language switch top end, logo, "Sign in", phone, password (show toggle), "Forgot password?", footer Sign in + "New to Wind? Create an account".
+- Pair the mark and wordmark with the language switch, then show a crop of the Welcome hills above the Sign in heading. Omit the illustration on short screens or at large text sizes. Keep the form centered at up to 448 dp on tablets.
+- Email or mobile number, password with a show/hide control, then password help. Keep Sign in and Create an account together in the scroll, followed by phone recovery or its availability message. Keep Help and privacy with browser installation. Contact lives in Help and stays prominent on blocked accounts and closed registration.
+- Standalone registration opens with Back to sign in. Keep optional recovery email, role and vehicle controls where the server requires them, consent and both legal links. Clear passwords, proof and consent on form changes. Server policy controls which registration and reset paths are offered.
 
 ### P-SignUp · Sign up at request (S1)
 - Sheet over the review map: "Create your account", "Your ride to Al-Manara is saved. One step to request it.", name, phone, password, consent check; primary blocked as "Agree to the terms to continue" until checked; "I have an account". On success the draft resumes and the request is sent.
