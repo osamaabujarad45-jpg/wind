@@ -30,6 +30,7 @@ function harness(opts = {}) {
         return [state[i], value => { state[i] = typeof value === 'function' ? value(state[i]) : value; }];
       },
       useRef(current) { const i = cursor++; return state[i] ??= { current }; },
+      useMemo: f => f(),
       useEffect(run, deps) {
         const i = cursor++;
         if (!deps || !state[i] || deps.some((d, k) => !Object.is(d, state[i][k]))) effects.push(() => {

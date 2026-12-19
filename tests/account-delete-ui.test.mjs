@@ -18,6 +18,7 @@ function account({ linked = true } = {}) {
   let revision = 1, cursor = 0, effects = [], calls = [], forgot = 0, resolveMicrosoft, refreshChallenge, challengeFails = false, challengeCount = 0;
   const slots = [], same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
   const react = {
+    memo: component => component,
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useState(value) { const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value };
       return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
