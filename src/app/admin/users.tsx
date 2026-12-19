@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSession } from '../../session';
 import { ScrollView, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { AdminActions, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, ApiError, useApi } from '../../api';
 import { isolate, listSep, ltr, vehicles, type Role, type User, type Vehicle } from '../../model';

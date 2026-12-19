@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { useApi } from '../../api';
 import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../../customer-location';
@@ -279,10 +279,10 @@ export default function Home() {
     {!(sheetOpen && !side) && <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 52) }]}>
       <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
     </View>}
-    {!!locationNote && !(sheetOpen && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 68 : 108) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
+    {!!locationNote && !place && !(sheetOpen && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 68 : 108) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
-    {place ? <PlaceSheet place={place} here={here} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
+    {place ? <PlaceSheet place={place} here={here} topClearance={topBar} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
       onClose={() => setPlace(null)} onPeek={setPeek} />
     : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}

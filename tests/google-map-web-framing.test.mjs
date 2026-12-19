@@ -142,7 +142,7 @@ function harness(preferences = {}) {
       StyleSheet: { create: value => value, absoluteFill: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 } },
     },
     'react/jsx-runtime': { jsx: (type, p) => ({ type, props: p }), jsxs: (type, p) => ({ type, props: p }) },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './map-math': math,
     './route-preview': { __esModule: true, default: 'RoutePreview' },
     './model': { aloud },

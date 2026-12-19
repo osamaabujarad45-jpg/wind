@@ -44,7 +44,7 @@ function form(language = 'en') {
     react,
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-native': { View: 'View' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './freight-scope': freight,
     './parts': { useFormat: () => ({ time: value => value }) },
     './ui': { ...Object.fromEntries(['Card', 'Field', 'Press', 'Row', 'Txt'].map(name => [name, name])),

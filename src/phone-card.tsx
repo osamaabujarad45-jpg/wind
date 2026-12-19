@@ -3,7 +3,7 @@
 // The code and password live in this component only. They are never stored, logged or sent anywhere but the phone route.
 import { cloneElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { errorCode } from './api';
 import { ltr } from './model';
 import { setAuthNotice } from './phone/notice';

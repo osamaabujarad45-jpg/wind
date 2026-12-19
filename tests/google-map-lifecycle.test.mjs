@@ -65,7 +65,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     AppState: { addEventListener: () => ({ remove() {} }) },
     Platform: { OS: preferences.platform ?? 'web' }, StyleSheet: { create: value => value, absoluteFill: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 } } },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' }, './map-math': math, './route-preview': { __esModule: true, default: 'RoutePreview' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' }, './map-math': math, './route-preview': { __esModule: true, default: 'RoutePreview' },
     ...themeModules('./'),
     './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', focusRing: () => ({}), isKeyboardFocus: () => false, webNoOutline: {}, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationPermissionBlocked: 'Location blocked', presence_open_settings: 'Open settings', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside', pinCoordinatesSpoken: 'Pin at {lat}, {lng}' } }) },
     './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
@@ -167,8 +167,10 @@ for (const file of ['google-map.native.tsx', 'route-map.native.tsx']) for (const
 for (const rtl of [false, true]) for (const file of ['google-map.native.tsx', 'route-map.native.tsx']) {
   const h = harness(file, false, { rtl });
   h.render(file === 'google-map.native.tsx' ? h.exports.default : h.exports.TestRoute, { pickup: first, dropoff: latest, pickupTitle: 'A', dropoffTitle: 'B' });
-  const label = find(h.tree, 'MapView').accessibilityLabel;
+  const map = find(h.tree, 'MapView');
+  const label = map.accessibilityLabel;
   assert.ok(label?.startsWith('Route map: A to B') && !/[←→]/.test(label), file + ': native route is described in words, never a spoken arrow');
+  if (file === 'google-map.native.tsx') assert.equal(map.onTouchStart, undefined, 'Google Recenter waits for a camera gesture, not a no-op touch');
   h.unmount();
 }
 

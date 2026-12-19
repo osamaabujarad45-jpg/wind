@@ -1,7 +1,7 @@
 // Wind 4 cash pricing views for cash collection & codes: D-Collect, D-TripCode, O-PickupCode.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { collectCashSummary, isolate, ltr, type Order, type OrderPaymentSettlement } from './model';
 import type { PaymentRailId } from './payment-rails';
 import { digitalSettlement, isCashOrder, railStatusLine } from './receipt-payment';

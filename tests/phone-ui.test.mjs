@@ -141,7 +141,7 @@ for (const [input, expected] of [
     react, 'react/jsx-runtime': { Fragment: 'Fragment', jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     '../../assets/welcome-hills.jpg': 1,
     'react-native': { Image: 'Image', useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }), KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: {}, Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {}, useIsFocused: () => true },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' }, 'expo-router': { router: {}, useIsFocused: () => true },
     '../api': { apiSessionRevision: () => 0, api: async (path, body) => {
       calls.push({ path, body });
       if (path === '/auth/options') return { registrationOpen: true, emailReset: !linkMode, ...(linkMode && { emailResetLinkProof: true }) };

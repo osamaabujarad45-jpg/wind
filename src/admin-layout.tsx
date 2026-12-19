@@ -1,5 +1,5 @@
 import { Children, useContext, useState, type ReactNode } from 'react';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Pressable, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
 import { sizes, space } from './theme';
 import { useTheme } from './theme-context';

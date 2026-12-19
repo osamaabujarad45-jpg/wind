@@ -3,7 +3,7 @@ import { deadlineMilliseconds, serverOffset } from '../api-clock';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Keyboard, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '../api';
 import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
@@ -119,7 +119,6 @@ function BookForm() {
   const [sheetPeek, setSheetPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const [pinTopHeight, setPinTopHeight] = useState(0);
-  const [pinActionHeight, setPinActionHeight] = useState(0);
   // MAP-3 (design system 2026-12): the pin panel has one height. It is never measured, so nothing it shows (an address
   // arriving, a skeleton, an error) changes the map's padding and moves the pin under the customer's finger.
   const safe = useSafeAreaInsets();
@@ -146,10 +145,12 @@ function BookForm() {
   const sharedSeats = service === 'ride' && shared && pooling && sharedCorridor;
   const [priority, setPriority] = useState<ParcelPriority>('standard'); // A12: parcels only
   const [cashPayer, setCashPayer] = useState<CashPayer>('sender'); // B-ParcelPrice (7 Dec 2026): sender at pickup vs recipient at delivery
-  // 12:00 Jerusalem, judged on the server's clock; the form re-judges it every 15 s.
-  const [clock, setClock] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setClock(Date.now()), 15_000); return () => clearInterval(timer); }, []);
-  const sameDayOpen = sameDayBookingOpen(clock + serverOffset());
+  // 12:00 Jerusalem, judged on the server's clock; the form re-judges it every 15 s (no re-render until the cutoff flips).
+  const [sameDayOpen, setSameDayOpen] = useState(() => sameDayBookingOpen(Date.now() + serverOffset()));
+  useEffect(() => {
+    const timer = setInterval(() => setSameDayOpen(sameDayBookingOpen(Date.now() + serverOffset())), 15_000);
+    return () => clearInterval(timer);
+  }, []);
   const [loadingHelp, setLoadingHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -444,10 +445,10 @@ function BookForm() {
     }
     if (which === 'pickup') {
       setPickupCity(place.city); setPickupPoint(place.point); setPickupChosen(true); edit('pickupNote', setPickupNote)(place.note);
-      if (dropoffChosen) setStep('trip'); else { setField('dropoff'); setStep('search'); }
+      if (dropoffChosen) { resizeBookingSheet(false); setStep('trip'); } else { setField('dropoff'); setStep('search'); }
     } else {
       setDropoffCity(place.city); setDropoffPoint(place.point); setDropoffChosen(true); edit('dropoffNote', setDropoffNote)(place.note);
-      if (pickupChosen) setStep('trip'); else { setField('pickup'); setStep('search'); }
+      if (pickupChosen) { resizeBookingSheet(false); setStep('trip'); } else { setField('pickup'); setStep('search'); }
     }
   };
   const applyHomeDestination = useEffectEvent((place: TripPlace) => applyPlace('dropoff', place));
@@ -971,12 +972,10 @@ function BookForm() {
   const viewportHeight = Platform.OS === 'web' && typeof document !== 'undefined' ? document.documentElement.clientHeight : windowHeight;
   // Pin step dock/rail geometry: keep the action row clear of the pin at large text and short landscape heights,
   // and let the controls scroll above the dock instead of colliding with the notice or MapLibre attribution.
-  const pinDock = Math.max(pinFloat, pinActionHeight);
   const shortPin = viewportHeight < 520;
   const shortLandscape = shortPin && viewportWidth > viewportHeight;
   const inlineActions = shortLandscape && viewportWidth - safe.left - safe.right >= 480;
   const railTop = pinTopHeight + (shortLandscape || rtl ? 8 : 60);
-  const railRoom = Math.max(sizes.control, viewportHeight - railTop - pinDock - space[1]);
   function reveal(section: FormSection) {
     setSheetOpen(true);
     if (section === 'schedule') setScheduleOpen(true);
@@ -1056,7 +1055,7 @@ function BookForm() {
   const showFare = hasQuote && (!sheetOpen || reviewing) && !keyboardInset;
   // "Cash only" is a never-cut item (SKILL §2): once a route is chosen it stays in the summary while the quote loads or
   // fails on a slow network, not only after it lands. The amount itself stays in the quote window above, gated separately.
-  const showCash = !!pending || ((reviewing || quoting || quoteFailed) && !keyboardInset);
+  const showCash = !!pending || ((showFare || quoting || quoteFailed) && !keyboardInset);
   const quoteStatus = ready && available && !pending && !parcelNeedsPin && !routeUnavailableMode && (quoting || quoteFailed) ? requestReason : null;
   const parcelCashLine = parcelCashTerms(c, cashPayer, recipientName);
   const serviceControlsLocked = busy || !!pending || !ready || locating;
@@ -1188,44 +1187,49 @@ function BookForm() {
           </View>
         </View>
       </SafeAreaView>
+      {/* Keep the rail and actions in one layout pass, including the frame when parcel help appears. */}
       <View pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-          style={[styles.locate, shortLandscape || rtl ? { left: safe.left + space[2] } : { right: safe.right + space[2] }, { bottom: pinDock + space[1] }, pinMoving && styles.pinHidden]}>
-          <ScrollView style={{ maxHeight: railRoom, flexGrow: 0 }} contentContainerStyle={{ gap: space[2] }} keyboardShouldPersistTaps="handled">
-            {/* The mapped place's phone and site live in the end-corner stack so the address keeps full width even at 320dp. */}
-            {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
-            {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
-            <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
-            <IconButton compact icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 18} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(18, Math.floor(z) + 1)); }} />
-            <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, Math.ceil(z) - 1)); }} />
-          </ScrollView>
+        style={[styles.pinDock, { top: railTop }, pinMoving && styles.pinHidden]}>
+        <View pointerEvents="box-none" style={{ flex: 1, marginBottom: space[1] }}>
+          <View pointerEvents="box-none" style={[styles.locate, shortLandscape || rtl ? { left: safe.left + space[2] } : { right: safe.right + space[2] }]}>
+            <ScrollView style={{ maxHeight: '100%', flexGrow: 0 }} contentContainerStyle={{ gap: space[2] }} keyboardShouldPersistTaps="handled">
+              {/* The mapped place's phone and site live in the end-corner stack so the address keeps full width even at 320dp. */}
+              {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
+              {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
+              <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
+              <IconButton compact icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 18} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(18, Math.floor(z) + 1)); }} />
+              <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, Math.ceil(z) - 1)); }} />
+            </ScrollView>
+          </View>
+        </View>
+        <SafeAreaView edges={['bottom', 'left', 'right']} pointerEvents="box-none"
+          style={[styles.pinAction, { minHeight: pinFloat }, shortLandscape && { paddingBottom: 0 }]}>
+          <View pointerEvents="box-none" style={[styles.pinActionInner, inlineActions && { maxWidth: 640 }]}>
+            {mapFailed ? <View style={[styles.pinUnavailableCard, shadow]}>
+              <Txt variant="caption">{c.pinUnavailable}</Txt>
+              <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
+            </View>
+              : <View style={inlineActions ? [styles.pinActionRow, { flexDirection: row }] : [shadow, styles.pinActionStack]}>
+                <View style={inlineActions ? styles.pinActionPrimary : styles.pinActionStack}>
+                  <Button title={pinServed && pinParcelPrice !== null ? fill(c.pinNeededUse, { p: money(pinParcelPrice) }) : (pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot)} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
+                    // The skeleton in the floating top pill is the visible reason; focusing the dimmed button says it too.
+                    hint={locating ? c.locating : !mapReady ? c.pin_wait : pinMoving ? undefined : !pinServed ? c.pinOutsideArea : undefined} />
+                </View>
+                <View pointerEvents="box-none" style={[styles.pinHelp, { flexDirection: inlineActions ? row : 'column' }, inlineActions && styles.pinActionHelp]}>
+                  {mapReady && !mapFailed && !locating && !creditsOpen && !locationError && !side && !shortPin && pinScale <= 1.3 && <PinDragCoach moving={pinMoving} />}
+                  {service === 'parcel' && mapReady && !locating && !pinMoving && (shortLandscape
+                    ? <IconButton compact icon="help-circle-outline" label={c.pinNeededAskWind}
+                      onPress={() => openPinSupport(pinPoint, pinNote || pinLabel?.name || '')} />
+                    : <View style={[styles.pinAskWind, shadow]}>
+                      <Button label={c.pinNeededAskWind} title={c.pinAskShort} variant="ghost" size="sm"
+                        onPress={() => openPinSupport(pinPoint, pinNote || pinLabel?.name || '')} />
+                    </View>)}
+                </View>
+              </View>}
+          </View>
+        </SafeAreaView>
       </View>
       {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={pinTopHeight} bottom={pinFloat} onError={setLocationError} />}
-      <SafeAreaView edges={['bottom', 'left', 'right']} pointerEvents={pinMoving ? 'none' : 'box-none'} accessibilityElementsHidden={pinMoving} importantForAccessibility={pinMoving ? 'no-hide-descendants' : 'auto'}
-        onLayout={event => setPinActionHeight(event.nativeEvent.layout.height)} style={[styles.pinAction, shortLandscape && { paddingBottom: 0 }, pinMoving && styles.pinHidden]}>
-        <View pointerEvents="box-none" style={[styles.pinActionInner, inlineActions && { maxWidth: 640 }]}>
-          {mapFailed ? <View style={[styles.pinUnavailableCard, shadow]}>
-            <Txt variant="caption">{c.pinUnavailable}</Txt>
-            <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
-          </View>
-            : <View style={inlineActions ? [styles.pinActionRow, { flexDirection: row }] : [shadow, styles.pinActionStack]}>
-              <View style={inlineActions ? styles.pinActionPrimary : styles.pinActionStack}>
-                <Button title={pinServed && pinParcelPrice !== null ? fill(c.pinNeededUse, { p: money(pinParcelPrice) }) : (pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot)} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
-                  // The skeleton in the floating top pill is the visible reason; focusing the dimmed button says it too.
-                  hint={locating ? c.locating : !mapReady ? c.pin_wait : pinMoving ? undefined : !pinServed ? c.pinOutsideArea : undefined} />
-              </View>
-              <View pointerEvents="box-none" style={[styles.pinHelp, { flexDirection: inlineActions ? row : 'column' }, inlineActions && styles.pinActionHelp]}>
-                {mapReady && !mapFailed && !locating && !creditsOpen && !locationError && !side && !shortPin && pinScale <= 1.3 && <PinDragCoach moving={pinMoving} />}
-                {service === 'parcel' && mapReady && !locating && !pinMoving && (shortLandscape
-                  ? <IconButton compact icon="help-circle-outline" label={c.pinNeededAskWind}
-                    onPress={() => openPinSupport(pinPoint, pinNote || pinLabel?.name || '')} />
-                  : <View style={[styles.pinAskWind, shadow]}>
-                    <Button label={c.pinNeededAskWind} title={c.pinAskShort} variant="ghost" size="sm"
-                      onPress={() => openPinSupport(pinPoint, pinNote || pinLabel?.name || '')} />
-                  </View>)}
-              </View>
-            </View>}
-        </View>
-      </SafeAreaView>
     </>}
 
     {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={resizeBookingSheet} onPeek={setSheetPeek} topClearance={topBar} scrollRef={scrollRef} scrollHeader
@@ -1504,14 +1508,15 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   cashTerms: { paddingBottom: space[2] },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], paddingBottom: space[2], zIndex: layers.topBar },
   topCard: { alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
-  pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2] },
+  pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   pinTopRow: { alignItems: 'center', gap: space[2] },
   pinTopCard: { flex: 1, alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.xl, paddingHorizontal: space[3], paddingVertical: space[1], borderWidth: 1, borderColor: palette.line },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
-  locate: { position: 'absolute' },
+  locate: { position: 'absolute', bottom: 0, maxHeight: '100%' },
   pinAddress: { justifyContent: 'center' },
-  pinAction: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space[4], paddingBottom: space[3], alignItems: 'center' },
+  pinDock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: layers.dock },
+  pinAction: { paddingHorizontal: space[4], paddingBottom: space[3], alignItems: 'center', justifyContent: 'flex-end' },
   pinActionInner: { width: '100%', maxWidth: 420 },
   pinActionStack: { width: '100%', minWidth: 0 },
   pinActionRow: { width: '100%', minWidth: 0, gap: space[2], alignItems: 'center' },

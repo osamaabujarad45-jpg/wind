@@ -7,7 +7,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
 import { assessWeight } from '../../../merchant-input';
 import { useOnce } from '../../../use-once';
-import { isolate, latinDigits, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
+import { isolate, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
 import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, useCountdown } from '../../../shop-ui';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
@@ -167,7 +167,7 @@ export default function MerchantOrder() {
         {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
           {weight && <>
             <Field label={fill(c.merchantActualWeight, { item: name(l) })} value={grams}
-              onChangeText={t => setGrams(latinDigits(t).replace(/\D/g, '').slice(0, 5))}
+              onChangeText={setGrams}
               placeholder={String(l.qtyMilli)} hint={orderedHint}
               error={weight.state === 'invalid' ? c.merchantWeightRange : undefined} keyboardType="number-pad" disabled={!!busy} />
             {weight.state === 'valid' && <View accessibilityLiveRegion="polite">

@@ -103,6 +103,40 @@ assert.equal(advanceRequest(noCodeAttempt, 5, { ...noCodeProof, expectedProofVer
   assert.equal(writes[0].expectedProofVersion, 4);
   assert.equal(requests.at(-1).body.expectedProofVersion, 4);
 }
+{
+  const pickupOrder = { ...order, status: 'at_pickup' };
+  const stale = newDriverCommand(9, pickupOrder, 'advance', { code: '0000' }, 1000, 60_000);
+  const writes = [], sends = [], events = [];
+  let receiptCount = 0;
+  const dependencies = {
+    './api': { ApiError: Error, api: async (path, body) => {
+      if (path.includes('/actions/')) {
+        receiptCount++;
+        return receiptCount === 1
+          ? { orderId: pickupOrder.id, requestId: path.split('/').at(-1), schemaVersion: 1, state: 'rejected', error: 'wrong_code', httpStatus: 400 }
+          : { orderId: pickupOrder.id, requestId: path.split('/').at(-1), schemaVersion: 1, state: 'unknown' };
+      }
+      if (path.includes('?')) return pickupOrder;
+      sends.push(body); events.push(`send:${body.code}`);
+      return { ...pickupOrder, status: 'in_transit' };
+    } },
+    './api-client': { apiSessionRevision: () => 1, serverOffset: () => 0 },
+    './driver-command': driverCommands,
+    './recovery-storage': { recoveryStorage: { read: async () => stale, write: async (_key, value) => { writes.push(value); events.push(value === null ? 'clear' : `save:${value.payload.code}`); } } },
+    './runtime-config': { effectiveRuntime: () => ({ values: { commandMaxAgeMs: 60_000 } }) },
+    './storage': { storage: { exclusive: work => work() } },
+  };
+  const exports = {};
+  runInNewContext(ts.transpileModule(recovery, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+    { exports, require: name => dependencies[name] });
+  const result = await exports.recoverDriverAction(9, pickupOrder, 'advance', { code: '1234' });
+  assert.equal(result.state, 'applied', 'a corrected proof gets a new command after a rejected saved proof');
+  assert.equal(sends.length, 1, 'only the corrected proof is sent');
+  assert.equal(sends.at(-1).code, '1234', 'the newly entered proof is the wire value');
+  assert.equal(writes[0], null, 'the rejected stale command is cleared before retry');
+  assert.equal(writes[1].payload.code, '1234', 'the replacement command is saved with the corrected proof');
+  assert.deepEqual(events.slice(0, 3), ['clear', 'save:1234', 'send:1234'], 'the stale command is cleared before the replacement is sent');
+}
 let saved = structuredClone(command), sends = 0, valid = true;
 const receipt = state => ({ schemaVersion: 1, orderId: 5, requestId: command.requestId, state });
 const io = { read: async () => saved, write: async c => { saved = c; }, valid: () => valid,

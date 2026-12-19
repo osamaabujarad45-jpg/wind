@@ -1,6 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { CaptainNextStop, nextCaptainStop } from '../../captain-next-stop';
 import { statusText } from '../../copy';
 import { activeStatuses, city, ltr, orderCode, runSheet, type Order } from '../../model';

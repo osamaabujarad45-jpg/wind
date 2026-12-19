@@ -4,7 +4,7 @@
 // diagram-with-Retry on failure — but readiness waits for loaded tiles, not map initialization.
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { fitBounds, overviewFrame, pinFrame, routeFramePoints, type OverviewFrame } from './map-math';
 import { useReducedMotion } from './motion';
@@ -97,7 +97,7 @@ export default function RouteMap(props: RouteMapProps) {
       setLayout(width > 0 && height > 0 ? [width, height].join('x') : '');
     }} ref={view} style={StyleSheet.absoluteFill} provider={PROVIDER_GOOGLE} initialRegion={region} pitchEnabled={false} rotateEnabled={false}
     accessibilityLabel={aloud(`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}${driver ? ` · ${driverTitle ?? ''}` : ''}`)}
-    onMapLoaded={() => setReady(true)} onTouchStart={() => setMoved(true)} onPanDrag={() => setMoved(true)}
+    onMapLoaded={() => setReady(true)} onPanDrag={() => setMoved(true)}
     // A pinch the native recogniser claims before React sees the touch still reports a gesture-driven region change.
     onRegionChangeStart={(_, details) => { if (details?.isGesture) setMoved(true); }}>
     {/* Lines follow roads only (provider geometry); never a straight pickup→dropoff line. */}

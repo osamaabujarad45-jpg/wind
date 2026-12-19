@@ -69,7 +69,7 @@ export class Persistence {
   private readonly sqliteStatements = new Map<string, StatementSync>();
   private readonly owners = new AsyncLocalStorage<Owner | undefined>();
   private sqliteLocked = false;
-  private readonly sqliteWaiters: Array<() => void> = [];
+  private readonly sqliteWaiters: (() => void)[] = [];
   private sqliteFailure?: Error;
   private readonly acquireTimeout: number;
   private _nonOrderChanges = 0;

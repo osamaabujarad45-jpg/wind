@@ -16,11 +16,6 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const get = (url = '/map/v1/map.html', headers = {}) => fetch(origin + url, { headers });
 try {
-  const hills = readFileSync(new URL('../assets/welcome-hills.jpg', import.meta.url));
-  writeFileSync(join(root, 'welcome-hills.jpg'), hills);
-  const artwork = await get('/welcome-hills.jpg');
-  assert.equal(artwork.headers.get('content-type'), 'image/jpeg');
-  assert.deepEqual(Buffer.from(await artwork.arrayBuffer()), hills);
   const cold = await get();
   assert.equal(cold.status, 200); assert.equal(await cold.text(), page);
   assert.equal(cold.headers.get('cache-control'), 'no-cache', 'every load asks the server, so a release reaches installed apps at once');
@@ -37,6 +32,15 @@ try {
   assert.equal(legacy.headers.get('cache-control'), 'no-cache');
   const compressed = await get(undefined, { 'Accept-Encoding': 'br' });
   assert.equal(compressed.headers.get('content-encoding'), 'br'); assert.equal(await compressed.text(), page);
+  const hero = readFileSync(new URL('../assets/welcome-hills.jpg', import.meta.url));
+  for (const extension of ['jpg', 'jpeg']) {
+    const asset = `welcome-hills.${extension}`;
+    writeFileSync(join(root, asset), hero);
+    const image = await get('/' + asset);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), hero);
+  }
   for (const file of ['ReadexPro-SemiBold.woff2']) {
     const font = await get(`/${fonts}/${file}`, { 'Accept-Encoding': 'br' });
     assert.equal(font.status, 200);

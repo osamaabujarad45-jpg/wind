@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion, ZoomIn } from '../../motion';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api, API_URL, ApiError, apiSessionRevision, useApi, useLiveFix } from '../../api';
 import { canOrderAgain, canSendAnother, newRequestId, scheduleSlots } from '../../booking';
@@ -14,7 +14,8 @@ import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
 import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
-import { isLiveWatchableStatus, orderLiveStateTag } from '../../order-live-state';
+import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
+import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
@@ -48,7 +49,7 @@ import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../
 import {
   Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
-import { layers, motion, radius, space } from '../../theme';
+import { layers, motion, radius, sheet, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
 
@@ -175,11 +176,27 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Live ETA ignores checkpoints; a recent slow/closed report on the route drops its upper bound (SPEC-road-aware-eta.md).
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
   const alerts = order ? roadAlerts(roads, order.pickupCity, order.dropoffCity) : [];
+  const liveClock = !order || (!finishedStatuses.includes(order.status) && order.status !== 'cancelled') || !!order.blockReview;
+  const offset = serverOffset();
+  const windows = order && orderWindows(order, now + offset);
+  const nextChange = liveClock ? null : windows?.next;
   useFocusEffect(useCallback(() => {
     setNow(Date.now());
+    if (!liveClock) {
+      if (nextChange == null) return;
+      const deadline = nextChange - offset;
+      let timer: ReturnType<typeof setTimeout>;
+      const wake = () => {
+        const at = Date.now();
+        if (at >= deadline) setNow(at);
+        else timer = setTimeout(wake, Math.min(deadline - at, 2_147_483_647));
+      };
+      wake();
+      return () => clearTimeout(timer);
+    }
     const timer = setInterval(() => setNow(Date.now()), 5_000); // location age and arrival clock stay current
     return () => clearInterval(timer);
-  }, []));
+  }, [liveClock, nextChange, offset]));
 
   // "Messages only" is remembered per account on this device, so the next order opens with the rider's last choice.
   useEffect(() => {
@@ -341,7 +358,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Same rule as the jobs board (H-02, Sol R2-M5): with presence on, an offline idle captain goes online first.
   const offlineIdle = me?.capabilities?.driverPresence !== false && !work.orders.length && work.presenceState !== 'online';
   const atPickup = order.status === 'at_pickup';
-  const canDispute = isCustomer && finishedStatuses.includes(order.status) && now - (order.completedAt ?? order.updatedAt) <= 7 * 86_400_000;
+  const canDispute = isCustomer && windows?.disputable;
+  const contactVisible = activeStatuses.includes(order.status) || windows?.recent;
 
   async function act(key: string, path: string, body: object = {}, after?: () => void) {
     if (!order || busy || acting.current || key === 'accept' && (!work.known || !canTake(work.orders, order.service, order, me?.user.vehicle ?? null))) return;
@@ -661,7 +679,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
         onKeep={() => closePanel('cancel', () => setCancelSheet({ id, open: false }))}
         onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { sheetBeforePanel.current = null; openPanels.current.clear(); setCancelSheet({ id, open: false }); }); }} />}
-    {callTarget?.id === id && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
+    {callTarget?.id === id && (isAdmin || contactVisible) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
       onDial={() => {
         const p = callTarget.phone;
         setCallAttempts(prev => ({ id, count: (prev.id === id ? prev.count : 0) + 1 }));
@@ -670,6 +688,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       }}
       onMessage={canChat ? () => { setCallTarget(null); openChat?.(); } : undefined}
       onClose={() => setCallTarget(null)} />}
+    {!focusedPanel && <>
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
       <Row gap={8}>
         <Ionicons name="checkmark-circle" size={20} color={palette.olive} />
@@ -786,7 +805,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.exceptionReason && order.status === 'returning' &&
       <Txt variant="caption" style={[styles.infoRow, { color: palette.warn }]}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
 
-    {order.driverName && (isAdmin || (isCustomer && !live && (activeStatuses.includes(order.status) || now - order.updatedAt <= 86_400_000))) ? <Appear index={3}>
+    {order.driverName && (isAdmin || (isCustomer && !live && contactVisible)) ? <Appear index={3}>
       <View style={styles.section}>
         <Person title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} phone={order.driverPhone}
           sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
@@ -795,7 +814,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </Appear> : null}
 
     {/* Over the live map the sheet header already names the customer: only the extra contacts stay here (A53, 8 Nov). */}
-    {(isAdmin || (mine && (activeStatuses.includes(order.status) || now - order.updatedAt <= 86_400_000))) && order.contact
+    {(isAdmin || (mine && contactVisible)) && order.contact
       && (isAdmin || !live || (order.pickupContact && order.pickupContact !== order.contact) || !!order.recipientPhone) ? <Appear index={3}>
       <View style={styles.section}>
         {(isAdmin || !live) && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} />}
@@ -811,7 +830,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!codeAtDoor && codes}
 
     {/* Codes sit above the chat: they are what the customer needs at the door. */}
-    {(isAdmin || ((isCustomer || mine) && (activeStatuses.includes(order.status) || (order.driverId && now - order.updatedAt <= 86_400_000)))) && order.driverId &&
+    {(isAdmin || ((isCustomer || mine) && contactVisible)) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
         open={chatOpen.id === id && chatOpen.open} onOpenChange={open => setChatOpen({ id, open })}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {
@@ -1025,6 +1044,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       {maneuver && <ListRow label={c.helpWithOrder} icon="help-circle-outline"
         onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} />}
     </View>
+    </>}
   </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
@@ -1057,7 +1077,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         </View>
       </View>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} onRefresh={reload} scrollRef={sheetScroll}
+    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll}
       scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
       header={<View style={{ paddingBottom: focusedPanel || offersAtPeek ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}

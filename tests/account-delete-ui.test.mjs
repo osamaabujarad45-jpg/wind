@@ -18,6 +18,7 @@ function account({ linked = true } = {}) {
   let revision = 1, cursor = 0, effects = [], calls = [], forgot = 0, resolveMicrosoft, refreshChallenge, challengeFails = false, challengeCount = 0;
   const slots = [], same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
   const react = {
+    memo: component => component,
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useState(value) { const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value };
       return [slot.value, next => { slot.value = typeof next === 'function' ? next(slot.value) : next; }]; },
@@ -27,7 +28,7 @@ function account({ linked = true } = {}) {
   const modules = {
     react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'react-native': { Platform: { OS: 'web' }, StyleSheet: { create: value => value }, View: 'View', Share: {} },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-router': { router: {} }, './model': model, './booking': {}, './map-math': {}, './copy': copy,
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' }, 'expo-router': { router: {} }, './model': model, './booking': {}, './map-math': {}, './copy': copy,
     './format-money': { formatMoney: () => '' },
     './api': { api: async (path, body) => { calls.push({ path, body });
       if (path.endsWith('/challenge')) { if (!linked) throw new Error('entra_unavailable'); if (challengeFails) throw new Error('offline'); return { nonce: `nonce-${++challengeCount}` }; }

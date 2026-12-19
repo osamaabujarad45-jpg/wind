@@ -1,7 +1,7 @@
 // Pieces shared by the customer, driver and admin screens.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Platform, Share, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { api, apiSessionRevision, errorCode, privacyUrl, SUPPORT_URL, useApi } from './api';
 import { disablePush, enablePush, pushState, pushSupported, type PushState } from './push';
@@ -211,7 +211,7 @@ export function tripTitle(order: Pick<Order, 'pickupCity' | 'dropoffCity' | 'pic
   return `${rtl ? '\u200f' : '\u200e'}${place(here ? order.pickupNote! : city(order.pickupCity)[language])} ${rtl ? '←' : '→'} ${place(here ? order.dropoffNote! : city(order.dropoffCity)[language])}`;
 }
 
-export function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
+export const OrderRow = memo(function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
   order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean;
 }) {
   const { lines, palette, statusTone } = useTheme();
@@ -304,7 +304,7 @@ export function OrderRow({ order, index = 0, status = true, compact = false, gro
       </Press>
     </Card>
   </Appear>;
-}
+});
 
 // Web Push on/off for this browser (SPEC-web-push.md); the result is announced. Admins reach it from their dashboard, since
 // the alerts they get (SPEC-notification-audit.md) would otherwise have no way to be switched on.

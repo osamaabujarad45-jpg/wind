@@ -81,6 +81,7 @@ function account({ role = 'customer', mode = 'personal', language = 'en', wallet
   const effects = [];
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
   const react = {
+    memo(value) { return value; },
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useState(value) {
       const slot = slots[cursor++] ??= { value: typeof value === 'function' ? value() : value };
@@ -101,7 +102,7 @@ function account({ role = 'customer', mode = 'personal', language = 'en', wallet
       AccessibilityInfo: { announceForAccessibility() {} }, Linking: { openURL: async () => {} },
       Platform: { OS: 'web' }, Share: { share: async () => ({}) }, StyleSheet: { create: value => value, hairlineWidth: 1 }, View: 'View',
     },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'expo-router': { router: { push: path => pushes.push(path), replace() {}, canGoBack: () => true, back() {} } },
     './api': {
       api: async () => ({}), apiSessionRevision: () => 1, errorCode: error => String(error), privacyUrl: () => 'https://wind.test/privacy',

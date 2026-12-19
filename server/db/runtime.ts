@@ -1,4 +1,4 @@
-﻿import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { Persistence } from './persistence.ts';
 
 /** PostgreSQL is an isolated test target until WP03 schema/import acceptance. Never auto-fail over writes. */

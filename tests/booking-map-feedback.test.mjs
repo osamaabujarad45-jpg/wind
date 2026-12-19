@@ -101,6 +101,7 @@ assert.match(book, /<View accessibilityLiveRegion="polite"[^\n]*<Txt[^\n]*swapNo
 assert.match(book, /\(showFare \|\| pending \|\| quoteStatus\) && <View style=\{\[styles.quoteWindow/, 'loading, failure and a settled quote share the same region');
 assert.match(book, /quoteWindow: \{ minHeight: (?:4[89]|[5-9]\d|sizes\.control)/, 'the quote region keeps space as its state changes');
 assert.ok(sizes.control >= 48, 'sizes.control (the quote region floor) is still at least 48');
+assert.match(book, /const showCash = !!pending \|\| \(\(showFare \|\| quoting \|\| quoteFailed\) && !keyboardInset\)/, 'payment terms stay in the peek when the quote arrives before form completion');
 assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !parcelNeedsPin && !routeClosedNow && !quoting && !quoteFailed && !!smart/, 'a loading, failed, unpinned or closed-route quote cannot supply the fare');
 assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
 assert.match(book, /const bookingSummary = [\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?holdReason[\s\S]*?header=\{sheetOpen \? null : bookingSummary\}\s*footer=\{<View testID="booking-action"[\s\S]*?title=\{requestTitle\}[\s\S]*?\{sheetOpen && bookingSummary\}/,
@@ -139,7 +140,7 @@ assert.ok(page.includes("map.on('zoomend',") && page.includes("type: 'zoom'"), '
 const bridge = read('../src/map-bridge.ts');
 assert.ok(bridge.includes("m.type === 'zoom'") && bridge.includes('reportedZoom'), 'map-bridge tracks reported zoom without echo loops');
 assert.match(book, /pinKind=\{pinFor\}/, 'booking map distinguishes pickup vs dropoff pin');
-assert.match(book, /const railTop = pinTopHeight \+ \(shortLandscape \|\| rtl \? 8 : 60\);[\s\S]*?maxHeight: railRoom/, 'map controls scroll clear of MapLibre attribution and the action dock in short landscape');
+assert.match(book, /const railTop = pinTopHeight \+ \(shortLandscape \|\| rtl \? 8 : 60\);[\s\S]*?styles\.pinDock, \{ top: railTop \}[\s\S]*?flex: 1, marginBottom: space\[1\][\s\S]*?styles\.locate[\s\S]*?maxHeight: '100%'/, 'map controls scroll clear of MapLibre attribution and the action dock in short landscape');
 assert.match(book, /pointerEvents=\{pinMoving \? 'none' : 'box-none'\}[\s\S]*?style=\{\[styles\.locate/, 'floating map control container never intercepts map drags and hides while moving');
 assert.match(book, /<IconButton compact icon="remove" label=\{c\.pinZoomOut\}/, 'map controls use compact visual discs inside 48dp hit targets');
 assert.doesNotMatch(book, /styles\.pinPanel\b|styles\.pinFooter\b|PIN_SIDE_SHEET/, 'no opaque bottom or side slide covers the map while choosing a pin');
@@ -209,7 +210,7 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.match(locateStack, /pinPhone[\s\S]*?pinWebsite/, 'phone and website buttons sit in the floating end-corner control stack');
   assert.equal((pinSection.match(/c\.pinUnavailable/g) ?? []).length, 1, 'map-failed message is shown once, not duplicated in top and bottom');
   assert.match(topPill, /\{!mapFailed && <IconButton compact icon="search"/, 'top Search icon hides on map failure so Search appears once');
-  assert.match(pinSection, /styles\.pinAction,[\s\S]*?pinMoving && styles\.pinHidden/, 'bottom Confirm pill floats directly over the map and recedes while dragging');
+  assert.match(pinSection, /styles\.pinDock,[\s\S]*?pinMoving && styles\.pinHidden[\s\S]*?styles\.locate[\s\S]*?styles\.pinAction, \{ minHeight: pinFloat \}/, 'bottom Confirm pill floats directly over the map and recedes while dragging');
   assert.doesNotMatch(pinSection, /keyboardInset|<Field|pinTools|borderTopLeftRadius/, 'no opaque bottom sheet, field, keyboard lift or growing tools box on the pin step');
   assert.match(pinSection, /numberOfLines=\{1\}>\{isolate\(pinNote/, 'the address is one line');
   assert.match(pinSection, /<Skeleton width="62%"[\s\S]*?<Skeleton width="38%"/, 'moving and locating hold both address lines with kit Skeleton shimmer');

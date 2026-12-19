@@ -182,7 +182,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
       importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden
       style={[StyleSheet.absoluteFill, !animateDim && styles.dim, { zIndex: layers.mapOverlay }]} />}
     <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior="padding">
-    <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }} onLayout={e => { const h = Math.floor(e.nativeEvent.layout.height); latest.current.room = h; snapClosedFromLayout(); setRoom(h); }}>
+    <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }} onLayout={e => { const h = Math.floor(e.nativeEvent.layout.height); if (h === latest.current.room) return; latest.current.room = h; snapClosedFromLayout(); setRoom(h); }}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
         <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea]}>
           {expandable ? <View {...(scrollHeader && pan.panHandlers)} style={styles.grab}>
@@ -190,7 +190,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
               <View style={styles.grip} />
             </Pressable>
           </View> : <View style={{ height: grip }} />}
-          <View onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
+          <View onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.headerHeight) return; latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
             {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{header}</ScrollView> : header}
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
@@ -204,7 +204,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
         {/* React Native Web also applies the scroll style to its refresh wrapper. Reserve the footer height only once. */}
         {footer && <View style={{ height: footerHeight, flexShrink: 0 }} />}
       </Animated.View>
-      {footer && <View style={[styles.footer, sideStyle, { paddingTop: footerPadding, paddingBottom: footerPadding + (keyboardUp ? 0 : padBottom) }, !side && { maxHeight: footerMax }]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); latest.current.footerHeight = h; snapClosedFromLayout(); setFooterHeight(h); }}>{footer}</View>}
+      {footer && <View style={[styles.footer, sideStyle, { paddingTop: footerPadding, paddingBottom: footerPadding + (keyboardUp ? 0 : padBottom) }, !side && { maxHeight: footerMax }]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.footerHeight) return; latest.current.footerHeight = h; snapClosedFromLayout(); setFooterHeight(h); }}>{footer}</View>}
     </View>
   </KeyboardAvoidingView>
   </>;

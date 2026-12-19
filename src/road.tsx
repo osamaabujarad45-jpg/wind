@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AppState, Platform, View } from 'react-native';
 import Constants from 'expo-constants';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { deadlineSeconds } from './api-clock';
 import type { JourneyEta } from './journey-contracts';
 import type { NavStep } from './nav-steps';
@@ -42,16 +42,17 @@ export function useRoad(order: Order | undefined, stepsLanguage?: 'ar' | 'en' | 
   // provenance fails closed. The renderer also decides where the approach route is fetched from.
   const [mode] = useMapMode();
   const foreground = useForeground();
+  // A courier with other stops first is not heading straight here: no ETA or approach line (SPEC-courier-run-eta.md).
+  // Nor after support took the goods from a returning captain: there is no stop left to head to.
+  const driver = active && !order?.sharedRun && !(order?.status === 'returning' && order.supportHasGoods) ? order?.driverLocation : null;
+  const hasDriver = !!driver;
   const [{ wall: now, monotonic }, setNow] = useState(() => ({ wall: Date.now(), monotonic: performance.now() }));
-  useEffect(() => { if (!foreground) return; const timer = setInterval(() => setNow({ wall: Date.now(), monotonic: performance.now() }), 1000); return () => clearInterval(timer); }, [foreground]);
+  useEffect(() => { if (!foreground || !hasDriver) return; const timer = setInterval(() => setNow({ wall: Date.now(), monotonic: performance.now() }), 1000); return () => clearInterval(timer); }, [foreground, hasDriver]);
   const renderer = selectRenderer(Platform.OS, Constants.expoConfig?.extra?.googleMaps, mode);
   const showable = (route: RoadRoute | undefined) => route && canShowOnRenderer(routeProvider(route.provider), renderer) ? route : undefined;
   const route = showable(useApi<RoadRoute>(from && to && (active || order?.status === 'searching') ? roadPath(from, to, 5) : null).data);
   // Before collection (and when returning to the sender) the driver heads to pickup, otherwise to dropoff.
   const toPickup = !!order && ['assigned', 'at_pickup', 'returning'].includes(order.status);
-  // A courier with other stops first is not heading straight here: no ETA or approach line (SPEC-courier-run-eta.md).
-  // Nor after support took the goods from a returning captain: there is no stop left to head to.
-  const driver = active && !order?.sharedRun && !(order?.status === 'returning' && order.supportHasGoods) ? order?.driverLocation : null;
   const target = toPickup ? from : to;
   const fixKey = driver ? `${order?.id}:${order?.driverId}:${order?.recovery?.assignmentEpoch}:${driver.updatedAt}` : '';
   const [fixClock, setFixClock] = useState<{ key: string; clock?: ReturnType<typeof publicFixClock> }>({ key: '' });

@@ -34,7 +34,8 @@ export function merchantSnapshot(actorId: number, merchantId: number, orders: re
   const rows = orders.flatMap(order => {
     const bucket = merchantBucket(order);
     if (!order.shop || bucket === 'done') return [];
-    const code = bucket === 'ready' && /^\d{4}$/.test(order.shop.pickupCode ?? '') ? order.shop.pickupCode : null;
+    const code = bucket === 'ready' && typeof order.shop.pickupCode === 'string' && /^\d{4}$/.test(order.shop.pickupCode)
+      ? order.shop.pickupCode : null;
     return [{ id: order.id, bucket, lines: order.shop.lines.filter(line => !line.removed).length, goodsAgorot: order.shop.goodsAgorot, pickupCode: code } as MerchantRow];
   });
   return { schemaVersion: 1, actorId, merchantId, savedAt: now, orders: rows.slice(0, MERCHANT_SNAPSHOT_ROWS) };
@@ -48,7 +49,8 @@ export function readMerchantSnapshot(input: unknown, now: number, maxAge: number
   const rows: MerchantRow[] = [];
   for (const row of s.orders) {
     if (!row || !Number.isSafeInteger(row.id) || row.id < 1 || !active.includes(row.bucket) || !Number.isSafeInteger(row.lines) || row.lines < 0
-      || !Number.isSafeInteger(row.goodsAgorot) || row.goodsAgorot < 0 || (row.pickupCode !== null && !/^\d{4}$/.test(String(row.pickupCode)))) return null;
+      || !Number.isSafeInteger(row.goodsAgorot) || row.goodsAgorot < 0
+      || (row.pickupCode !== null && (typeof row.pickupCode !== 'string' || !/^\d{4}$/.test(row.pickupCode)))) return null;
     rows.push({ id: row.id, bucket: row.bucket, lines: row.lines, goodsAgorot: row.goodsAgorot, pickupCode: row.bucket === 'ready' ? row.pickupCode : null });
   }
   return { schemaVersion: 1, actorId, merchantId, savedAt: s.savedAt, orders: rows };

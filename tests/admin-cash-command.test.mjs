@@ -6,6 +6,7 @@ import { copy } from '../src/copy.ts';
 // A-01: a remittance whose reply is lost survives an app restart and a forced sign-out, and is settled only by the admin's
 // own command receipt or a definite refusal; never shown as recorded or failed by guess.
 const command = newCashCommand(7, 42, 'remittance', 1250, 'Office handover', '0b8f6a52-6c1e-4f7a-9d2b-3e4f5a6b7c8d');
+assert.throws(() => readCashCommand({ ...command, requestId: [command.requestId] }, 7), /invalid_pending_command/);
 const rig = ({ receipt = async () => ({ entry: null }), send = async () => ({ id: 99, reference: 'R-99' }) } = {}) => {
   const io = { stored: null, sends: 0, receipts: 0, locks: 0, read: async () => io.stored,
     write: async c => { io.stored = c; }, receipt: async c => { io.receipts++; return receipt(c); }, send: async c => { io.sends++; return send(c); },

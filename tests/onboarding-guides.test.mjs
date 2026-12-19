@@ -65,7 +65,7 @@ function tour({ language = 'en', me = null, theme = 'day', dims = { width: 390, 
       useWindowDimensions: () => dims,
     },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './install-link': { InstallLink: 'InstallLink' },
     './model': { aloud },
     './session': { useSession: () => ({ me, language, setLanguage: next => switched.push(next) }) },
@@ -320,7 +320,7 @@ test('guide screens: the pin pill leaves on the first drag, the captain line has
   let opened = '';
   const shared = {
     react: h.react, 'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './ui': { Button: 'Button', Press: 'Press', Row: 'Row', Txt: 'Txt', iconSize: { sm: 16, md: 18, xl: 22 }, useCopy: () => ({ c: copy.en }) },
     './theme-context': themeContextMock('day'),
   };

@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { css, cubicBezier, FadeInDown, useReducedMotion } from './motion';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { BottomTabBarHeightContext, type BottomTabBarProps } from 'expo-router/js-tabs';
@@ -71,12 +71,12 @@ export function useCopy() {
     (n: number) => formatMoney(n, language, market.currency.symbol[language], { exponent: market.currency.exponent }),
     [language, market],
   );
-  return {
+  return useMemo(() => ({
     c: copy[language], language, rtl, market, paymentMethods, openLink,
     row: rtl ? 'row-reverse' as const : 'row' as const,
     align: rtl ? 'right' as const : 'left' as const,
     err, money,
-  };
+  }), [language, rtl, market, paymentMethods, openLink, err, money]);
 }
 
 export { fill };

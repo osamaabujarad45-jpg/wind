@@ -1,7 +1,7 @@
 import { useSession } from '../../session';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, router } from 'expo-router';
 import { AdminLine, useAdminColumns } from '../../admin-layout';
 import { useApi } from '../../api';

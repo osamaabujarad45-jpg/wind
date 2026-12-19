@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, errorCode } from './api';
 import { city, crowKm, foldPlace, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
 import { ServiceIcon } from './parts';
@@ -13,7 +13,7 @@ import { LINK_INPUT_LIMIT, placeInputValue, sharedSearchInput, type SharedLocati
 import type { CopyKey } from './copy';
 import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, Txt, useCopy, type IconName } from './ui';
 import { themedStyles, useTheme } from './theme-context';
-import { face } from './theme';
+import { face, layers } from './theme';
 
 export type TripPlace = { city: CityId; point: Point | null; note: string };
 export type TripField = 'pickup' | 'dropoff';
@@ -255,7 +255,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: palette.paper },
+  screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: layers.modal, backgroundColor: palette.paper },
   column: { flex: 1 },
   top: { gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12, backgroundColor: palette.card, borderBottomWidth: 1, borderBottomColor: palette.hair },
   bar: { alignItems: 'center', gap: 8 },

@@ -30,6 +30,7 @@ function harness(opts = {}) {
         return [state[i], value => { state[i] = typeof value === 'function' ? value(state[i]) : value; }];
       },
       useRef(current) { const i = cursor++; return state[i] ??= { current }; },
+      useMemo: f => f(),
       useEffect(run, deps) {
         const i = cursor++;
         if (!deps || !state[i] || deps.some((d, k) => !Object.is(d, state[i][k]))) effects.push(() => {
@@ -45,7 +46,7 @@ function harness(opts = {}) {
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: run => opts.focus?.push(run) },
     'react-native-safe-area-context': passthrough,
     'expo-status-bar': passthrough,
-    '@expo/vector-icons': passthrough,
+    '@expo/vector-icons': passthrough, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'src/ui.tsx': { ...Object.fromEntries(['Appear', 'BoundedFooter', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name])),
       iconSize: {}, headingFont: {}, haptic: { tap() {} }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]), useLines: n => n,
       useCopy: () => ({ c: load('src/copy.ts').copy.en, row: 'row', language: 'en', rtl: false }) },

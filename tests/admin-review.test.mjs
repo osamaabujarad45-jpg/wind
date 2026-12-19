@@ -103,7 +103,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
     '../../wind-kit': { SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList' },
     ...themeModules('../../'),
     'expo-router': { router: {} },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
   };
   const context = { exports: {}, require: name => { assert.ok(name in modules, `unexpected import ${name}`); return modules[name]; } };
   runInNewContext(ts.transpileModule(read(`src/app/admin/${file}.tsx`), {

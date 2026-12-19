@@ -3,7 +3,7 @@
 // automatic requests stay "not active" until requestsOn is true (the server reports eligibleForMatching:false today).
 import { useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { CopyKey } from './copy';
 import type { BackgroundResult } from './background-permission';
 import { CaptainDisclosure } from './captain-disclosure';

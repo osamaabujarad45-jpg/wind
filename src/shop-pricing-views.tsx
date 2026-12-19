@@ -1,7 +1,7 @@
 // Wind 4 cash pricing views for shop delivery (Group 5): P-CartPrice, D-ShopFee, and P-DriverLowered.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, isolate, SHOP_DELIVERY_MIN_FARE, shopDeliveryBreakdown, shopDeliveryFeeChips, type Order } from './model';
 import { themedStyles, useTheme } from './theme-context';
 import { Button, Card, fill, Press, Row, Txt, useCopy } from './ui';

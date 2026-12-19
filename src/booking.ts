@@ -80,7 +80,7 @@ export function readBooking(saved: string | null): PendingBooking | null {
   if (saved === null) return null;
   const booking: PendingBooking = JSON.parse(saved);
   const p = booking?.payload;
-  if (!uuid.test(booking?.requestId) || !p || !services.includes(p.service) || !isCity(p.pickupCity) || !isCity(p.dropoffCity)
+  if (typeof booking?.requestId !== 'string' || !uuid.test(booking.requestId) || !p || !services.includes(p.service) || !isCity(p.pickupCity) || !isCity(p.dropoffCity)
     || !optionsFor(p.service).includes(p.option) || typeof p.shared !== 'boolean' || (p.shared && p.service !== 'ride') || typeof p.loadingHelp !== 'boolean'
     || !Number.isFinite(p.quotedPrice) || p.quotedPrice < 1
     || ['pickupNote', 'dropoffNote', 'contact', 'detail'].some(key => typeof p[key as 'detail'] !== 'string')
@@ -94,12 +94,13 @@ export function readBooking(saved: string | null): PendingBooking | null {
     || (p.pickupContact !== undefined && (p.service !== 'ride' || typeof p.pickupContact !== 'string' || !isValidPhone(p.pickupContact) || p.riderConsent !== true))
     || (p.riderConsent !== undefined && (p.riderConsent !== true || p.pickupContact === undefined))
     || (p.paymentMethod !== undefined && (!isPaymentRailId(p.paymentMethod) || (p.paymentMethod !== 'cash' && p.cashPayer !== undefined)))
-    || (p.quoteId !== undefined && !uuid.test(p.quoteId))
+    || (p.quoteId !== undefined && (typeof p.quoteId !== 'string' || !uuid.test(p.quoteId)))
     || (p.declaredScope !== undefined && (p.service !== 'freight' || !validFreightScope(p.declaredScope)))
     || (booking.sentAt !== undefined && !Number.isFinite(booking.sentAt))
     || (booking.attemptedAt !== undefined && !Number.isFinite(booking.attemptedAt))
     || (booking.commandExpiresAt !== undefined && !Number.isSafeInteger(booking.commandExpiresAt))
-    || [p.pickupPoint, p.dropoffPoint].some(point => point != null && (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)))
+    || [p.pickupPoint, p.dropoffPoint].some(point => point != null && (!Number.isFinite(point.latitude) || Math.abs(point.latitude) > 90
+      || !Number.isFinite(point.longitude) || Math.abs(point.longitude) > 180))
     || p.pickupPoint === undefined) {
     throw new Error('invalid_pending_booking');
   }

@@ -52,7 +52,7 @@ const partStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(pa
   return (${literal(parts, 'StyleSheet.create(')}); })()`, native);
 const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const radius = ${JSON.stringify(radius)}; const sizes = ${JSON.stringify(sizes)}; const space = ${JSON.stringify(space)}; const sheetShadow = {};
   return (${literal(book, 'StyleSheet.create(')}); })()`, native);
-const searchStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const theme = { name: 'day', shadow: {} };
+const searchStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const theme = { name: 'day', shadow: {} };
   return (${literal(search, 'StyleSheet.create(')}); })()`, native);
 
 // ---------- the target is a box, not a slop over the neighbour ----------

@@ -1,4 +1,15 @@
-import { activeStatuses, type OrderStatus } from './model.ts';
+import { activeStatuses, finishedStatuses, type Order, type OrderStatus } from './model.ts';
+
+/** Both server windows include the last millisecond. Only wake a closed order when a window ends. */
+export function orderWindows(order: Pick<Order, 'status' | 'updatedAt' | 'completedAt'>, serverNow: number) {
+  const day = 86_400_000;
+  const contactEnd = order.updatedAt + day + 1;
+  const disputeEnd = (order.completedAt ?? order.updatedAt) + 7 * day + 1;
+  const recent = serverNow < contactEnd;
+  const disputable = finishedStatuses.includes(order.status) && serverNow < disputeEnd;
+  const next = Math.min(recent ? contactEnd : Infinity, disputable ? disputeEnd : Infinity);
+  return { recent, disputable, next: Number.isFinite(next) ? next : null };
+}
 
 type LiveOffer = { driverId?: number | null; price?: number | null };
 
