@@ -167,8 +167,10 @@ for (const file of ['google-map.native.tsx', 'route-map.native.tsx']) for (const
 for (const rtl of [false, true]) for (const file of ['google-map.native.tsx', 'route-map.native.tsx']) {
   const h = harness(file, false, { rtl });
   h.render(file === 'google-map.native.tsx' ? h.exports.default : h.exports.TestRoute, { pickup: first, dropoff: latest, pickupTitle: 'A', dropoffTitle: 'B' });
-  const label = find(h.tree, 'MapView').accessibilityLabel;
+  const map = find(h.tree, 'MapView');
+  const label = map.accessibilityLabel;
   assert.ok(label?.startsWith('Route map: A to B') && !/[←→]/.test(label), file + ': native route is described in words, never a spoken arrow');
+  if (file === 'google-map.native.tsx') assert.equal(map.onTouchStart, undefined, 'Google Recenter waits for a camera gesture, not a no-op touch');
   h.unmount();
 }
 

@@ -16,7 +16,7 @@ import {
   type CaptainPaperKey,
   type CarStepInput,
 } from './captain-signup';
-import { face, palettes } from './theme';
+import { face, palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Button, Card, ErrorText, Field, fill, maxScale, Press, Row, Txt, useCopy } from './ui';
 import { SafetyRow } from './wind-kit';
@@ -27,7 +27,7 @@ export function CaptainSignupSteps({ active }: { active: 2 | 3 | 4 }) {
   const styles = useStyles();
   const { c } = useCopy();
   const steps = [c.captainStepYou, c.captainStepCar, c.captainStepPapers, c.captainStepReview];
-  return <Row gap={6} style={{ marginBottom: 14 }}>
+  return <Row gap={space[2]} style={{ marginBottom: space[3] }}>
     {steps.map((label, idx) => {
       const done = idx + 1 <= active;
       return <View key={label} style={styles.stepCol}>
@@ -424,33 +424,33 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  stack: { gap: 12 },
-  stepCol: { flex: 1, gap: 4 },
+  stack: { gap: space[3] },
+  stepCol: { flex: 1, gap: space[1] },
   stepBar: { height: 4, borderRadius: 2 },
-  chipsWrap: { flexWrap: 'wrap', gap: 8 },
-  chip: { minHeight: 44, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
-  splitRow: { justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
-  stepBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  chipsWrap: { flexWrap: 'wrap', gap: space[2] },
+  chip: { minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.md, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  splitRow: { justifyContent: 'space-between', alignItems: 'center', paddingVertical: space[1] },
+  stepBtn: { width: sizes.control, height: sizes.control, borderRadius: radius.pill, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   dim: { opacity: 0.45 },
   num: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
-  papersCard: { paddingVertical: 4, paddingHorizontal: 14, gap: 0 },
-  paperRow: { alignItems: 'center', gap: 12, paddingVertical: 12, minHeight: 60 },
+  papersCard: { paddingVertical: space[1], paddingHorizontal: space[3], gap: 0 },
+  paperRow: { alignItems: 'center', gap: space[3], paddingVertical: space[3], minHeight: sizes.rowTall },
   paperDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
-  paperBadge: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  paperGrow: { flex: 1, minWidth: 0, gap: 2 },
-  addBtn: { minHeight: 44, minWidth: 64, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
-  addedTag: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' },
-  camBackdrop: { flex: 1, paddingHorizontal: 16, paddingTop: 52, paddingBottom: 32, justifyContent: 'space-between' },
-  camClose: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  camTag: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999 },
-  camFrame: { alignSelf: 'center', width: '92%', maxWidth: 340, height: 210, borderRadius: 16, borderWidth: 3, alignItems: 'center', justifyContent: 'center', padding: 16 },
-  camStatusRow: { flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
-  camChip: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999 },
-  camFooter: { alignItems: 'center', paddingBottom: 12 },
-  shutterOuter: { width: 76, height: 76, borderRadius: 38, borderWidth: 4, alignItems: 'center', justifyContent: 'center' },
-  shutterInner: { width: 62, height: 62, borderRadius: 31 },
-  camNativeBox: { gap: 10 },
-  nightPrimaryBtn: { minHeight: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
-  nightOutlineBtn: { minHeight: 48, borderRadius: 999, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
-  nightInput: { minHeight: 48, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, fontFamily: face.regular, fontSize: 15, lineHeight: 26 },
+  paperBadge: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  paperGrow: { flex: 1, minWidth: 0, gap: space[1] },
+  addBtn: { minHeight: sizes.touchMin, minWidth: 64, paddingHorizontal: space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  addedTag: { minHeight: sizes.touchMin, paddingHorizontal: space[2], justifyContent: 'center' },
+  camBackdrop: { flex: 1, paddingHorizontal: space[4], paddingTop: space[12], paddingBottom: space[8], justifyContent: 'space-between' },
+  camClose: { width: sizes.touchMin, height: sizes.touchMin, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  camTag: { paddingHorizontal: space[3], paddingVertical: space[1], borderRadius: radius.pill },
+  camFrame: { alignSelf: 'center', width: '92%', maxWidth: 340, height: 210, borderRadius: radius.lg, borderWidth: 3, alignItems: 'center', justifyContent: 'center', padding: space[4] },
+  camStatusRow: { flexWrap: 'wrap', gap: space[2], justifyContent: 'center' },
+  camChip: { paddingHorizontal: space[3], paddingVertical: space[1], borderRadius: radius.pill },
+  camFooter: { alignItems: 'center', paddingBottom: space[3] },
+  shutterOuter: { width: 76, height: 76, borderRadius: radius.pill, borderWidth: 4, alignItems: 'center', justifyContent: 'center' },
+  shutterInner: { width: 62, height: 62, borderRadius: radius.pill },
+  camNativeBox: { gap: space[3] },
+  nightPrimaryBtn: { minHeight: sizes.controlLg, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[5] },
+  nightOutlineBtn: { minHeight: sizes.control, borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[4] },
+  nightInput: { minHeight: sizes.control, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space[3], fontFamily: face.regular, fontSize: 15, lineHeight: 26 },
 }));

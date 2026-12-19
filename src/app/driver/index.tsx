@@ -25,11 +25,11 @@ import { useSession } from '../../session';
 import { DriverSupportCard } from '../../driver-support-card';
 import { CaptainOnlineGuide } from '../../guide-coach';
 import { OfferClock } from '../../driver-offer-clock';
-import { ProfileButton } from '../../profile-switch';
-import { BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, IconButton, iconSize, ListRow, Loading, Press, Reason, Row, Screen, Txt, useCopy } from '../../ui';
+import { openProfiles, profilesLabel, ProfileButton, useProfileUpdates } from '../../profile-switch';
+import { BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, IconButton, iconSize, ListRow, Loading, Press, Pulse, Reason, Row, Screen, Txt, useCopy } from '../../ui';
 import { layers, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, MapChip, MapControls, SkeletonList } from '../../wind-kit';
+import { Banner, MapChip, MapControls, ProfileChip, SkeletonList } from '../../wind-kit';
 
 type JobsPage = { version: 1; jobs: Order[]; nextCursor: string | null };
 
@@ -47,10 +47,12 @@ export default function Jobs() {
   const styles = useStyles();
   const { me, refresh, setCaptainOnline } = useSession();
   const { c, money, err, language, rtl } = useCopy();
+  const profileUpdates = useProfileUpdates();
   const side = useSideSheet();
   const { time } = useFormat();
   const active = me?.user.status === 'active';
   const profile = me?.accountProfile;
+  const firstName = (me?.user?.name ?? '').trim().split(/\s+/)[0] ?? '';
   const canBrowse = active && (!profile || profile.captainOnline);
   const [availabilityPending, setAvailabilityPending] = useState(false);
   // A cursor is valid only for this driver and destination filter; changing either returns to the first page.
@@ -315,8 +317,10 @@ export default function Jobs() {
   const selectedOnPage = selection?.page === pageKey ? selection : null;
   // Preserve canTake capacity for parcel/shared runs: only auto-select a compatible job while carrying an active trip.
   const takeableJobs = jobs?.filter(job => !blocked(job)) ?? [];
-  const defaultJob = assigned ? takeableJobs[0] : jobs?.[0];
-  if (!selectedOnPage && defaultJob) setSelection({ page: pageKey, id: defaultJob.id, chosen: false });
+  // C-Online is row-first. A normal open job waits for a row tap, while a live dispatched offer
+  // remains an immediate decision because its countdown is already running.
+  const defaultJob = assigned ? takeableJobs[0] : jobs?.find(job => !!job.dispatch?.myOffer);
+  if (!selectedOnPage && defaultJob) setSelection({ page: pageKey, id: defaultJob.id, chosen: !assigned && !!defaultJob.dispatch?.myOffer });
   // A poll can remove the order someone was reading. Require a new selection before showing another decision.
   const selected = jobs?.find(job => job.id === selectedOnPage?.id && (!assigned || selectedOnPage?.chosen || !blocked(job)));
   const selectedShopChips = selected?.service === 'shop' && selected.shop ? shopDeliveryFeeChips(selected.shop.deliveryFeeAgorot) : [];
@@ -416,12 +420,17 @@ export default function Jobs() {
     {focused && <DriverMap key={driverId} active={mapActive} preview={preview} top={topBar || 60} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start' }} pointerEvents="box-none">
-        <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />
-        <ProfileButton />
+        {profile ? <ProfileChip initial={firstName.toUpperCase()} name={isolate(firstName)} dot={profileUpdates > 0} onPress={openProfiles}
+          state={<Row gap={4}><Pulse color={profile.captainOnline ? palette.olive : palette.secondary} size={8} /><Txt variant="caption">{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt></Row>}
+          label={`${firstName ? `${firstName}. ` : ''}${profilesLabel(c, profileUpdates)}`} />
+          : <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />}
+        <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', alignItems: 'center', gap: space[2] }}>
+          <MapChip icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
+          {!profile && <ProfileButton />}
+        </View>
       </View>
     </SafeAreaView>
     {!(open && !side) && <MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>
-      <IconButton icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
       {!presenceOn && !mapActive && !preview && <IconButton icon="locate" label={c.useLocation} onPress={locate} />}
     </MapControls>}
 

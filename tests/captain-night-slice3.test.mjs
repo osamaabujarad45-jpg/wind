@@ -1,6 +1,6 @@
 // Slice 3 Captain Night & Dispatch/Earnings regressions (DOT-N4):
 // Verifies canTake-aware parcel/shared capacity preservation, current-trip-first collapse,
-// reachable explicit Offers path for allowed offers, idle dispatched timed offer auto-open,
+// reachable explicit Offers path for allowed offers, row-first online jobs, idle dispatched timed offer auto-open,
 // exhausted-capacity suppression of auto-opened blocked cards, Night elevated decision/hero surfaces,
 // and long-text wrapping on Jobs and Earnings.
 import assert from 'node:assert/strict';
@@ -57,9 +57,9 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../offer-pricing-views': { CaptainOfferBreakdown: 'CaptainOfferBreakdown' },
     '../../ride-pricing-views': { CaptainSharedJobCard: 'CaptainSharedJobCard' },
     '../../shop-pricing-views': { CaptainShopFeePanel: 'CaptainShopFeePanel' },
-    '../../profile-switch': { ProfileButton: 'ProfileButton' },
-    '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
-    '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', MapControls: 'MapControls', SkeletonList: 'SkeletonList' },
+    '../../profile-switch': { ProfileButton: 'ProfileButton', openProfiles() {}, profilesLabel: (_c, n) => n ? `Updates ${n}` : 'Profiles', useProfileUpdates: () => 0 },
+    '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Pulse: 'Pulse', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
+    '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', MapControls: 'MapControls', ProfileChip: 'ProfileChip', SkeletonList: 'SkeletonList' },
     ...themeModules('../../'),
   };
   const sandbox = { exports: {}, require: name => { assert.ok(name in modules, `missing stub: ${name}`); return modules[name]; }, AbortController };
@@ -135,6 +135,21 @@ test('DOT-N4 fixture 3: idle captain with dispatched timed offer still opens imm
   assert.equal(sheet.props.open, true, 'idle timed offer auto-opens');
   assert.ok(walk(tree).some(n => n.props.testID === 'captain-job-decision-20'));
   assert.ok(walk(tree).some(n => n.type === 'OfferClock'));
+});
+
+test('C-Online keeps ordinary jobs row-first until a captain chooses one', () => {
+  const job = makeOrder(21, 'parcel');
+  const h = harness({ jobs: [job] });
+  const initial = h.render();
+  const sheet = walk(initial).find(n => n.type === 'MapSheet');
+  assert.equal(sheet.props.open, true, 'the online board opens to the job list');
+  assert.equal(walk(initial).find(n => n.props.testID === 'captain-job-decision-21'), undefined, 'a normal job does not become a decision card before selection');
+  const row = walk(initial).find(n => n.props.testID === 'captain-job-choice-21');
+  assert.ok(row, 'the ordinary job remains a selectable row');
+  const rowPress = walk(row).find(n => n.type === 'Press');
+  assert.ok(rowPress, 'the ordinary job row exposes a press target');
+  rowPress.props.onPress();
+  assert.ok(walk(h.render()).some(n => n.props.testID === 'captain-job-decision-21'), 'the decision card appears after selecting the row');
 });
 
 test('DOT-N4 fixture 4: exhausted capacity (active exclusive ride) keeps sheet collapsed, suppresses auto-selected blocked decision card, and preserves GPS diagnostics', () => {
