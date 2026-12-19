@@ -13,6 +13,10 @@ assert.notEqual(queue(list, 8, 'On my way', 3_000, 41).entry.requestId, a.reques
 assert.deepEqual(readOutbox(JSON.parse(JSON.stringify(list)), 5_000), list, 'what is saved reads back the same');
 assert.deepEqual(readOutbox(list, 1_000 + UNSENT_TTL_MS), [{ ...list[1] }].filter(u => 1_000 + UNSENT_TTL_MS - u.at < UNSENT_TTL_MS), 'a day-old text is pruned');
 assert.deepEqual(readOutbox('nope', 0), []);
+const [uncertain, emptyHistory] = readOutbox([{ ...a, afterId: -1 }, { ...list[1], afterId: 0 }], 5_000);
+assert.deepEqual(uncertain, { ...a, afterId: null }, 'keep the retry ID when the history cursor is damaged');
+assert.deepEqual(delivered([uncertain], order, [{ id: 1, mine: true, body: a.body }]), [], 'an older identical message cannot clear the retry');
+assert.equal(emptyHistory.afterId, 0, 'zero represents a loaded, empty history');
 assert.deepEqual(readOutbox([{ ...a, requestId: [a.requestId] }, { ...a, requestId: { toString: null } }, a], 5_000), [a],
   'malformed request IDs cannot block the next valid message');
 assert.deepEqual(readOutbox([{ requestId: 'x', orderId: 7, body: 'a', at: 1, afterId: null }, null], 2), [], 'damaged entries never block the chat');

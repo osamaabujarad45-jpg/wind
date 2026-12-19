@@ -43,7 +43,7 @@ const offerWindowSeconds = (offer: { expiresAt: number; issuedAt: number }) => {
 type JobSelection = { page: string; id: number; chosen: boolean };
 
 export default function Jobs() {
-  const { palette } = useTheme();
+  const { palette, stateLook } = useTheme();
   const styles = useStyles();
   const { me, refresh, setCaptainOnline } = useSession();
   const { c, money, err, language, rtl } = useCopy();
@@ -421,8 +421,13 @@ export default function Jobs() {
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start' }} pointerEvents="box-none">
         {profile ? <ProfileChip initial={firstName.toUpperCase()} name={isolate(firstName)} dot={profileUpdates > 0} onPress={openProfiles}
-          state={<Row gap={4}><Pulse color={profile.captainOnline ? palette.olive : palette.secondary} size={8} /><Txt variant="caption">{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt></Row>}
-          label={`${firstName ? `${firstName}. ` : ''}${profilesLabel(c, profileUpdates)}`} />
+          state={<Row gap={space[1]}>
+            {profile.captainOnline
+              ? <Pulse color={stateLook.live.mark} size={space[2]} />
+              : <View style={{ width: space[2], height: space[2], borderRadius: radius.pill, backgroundColor: stateLook.wait.mark }} />}
+            <Txt variant="caption">{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
+          </Row>}
+          label={`${firstName ? `${firstName}. ` : ''}${profile.captainOnline ? c.captainOnline : c.captainOffline}. ${profilesLabel(c, profileUpdates)}`} />
           : <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />}
         <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', alignItems: 'center', gap: space[2] }}>
           <MapChip icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />

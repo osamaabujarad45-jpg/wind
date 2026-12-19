@@ -43,6 +43,7 @@ const suites = [
   "driver-presence-card.test.mjs",
   "second-tick.test.mjs",
   "personal-home.test.mjs",
+  "personal-orders-polish.check.mjs",
   "account-profiles.test.mjs",
   "persistence-cleanup.test.mjs",
   "profile-switching.test.mjs",
@@ -173,6 +174,7 @@ const suites = [
   "customer-location.test.mjs",
   "place-search.test.mjs",
   "place-index.test.mjs",
+  "locality-preview-http.check.mjs",
   "place-recall.test.mjs",
   "place-contributions.test.mjs",
   "place-withdrawals.test.mjs",
@@ -254,16 +256,16 @@ const suites = [
   "wallet-screen.test.mjs",
   "map-cancel-ui-qa.test.mjs"
 ];
-// Exempt with the reason it cannot run here. A new tests/*.test.mjs must be listed above or
+// Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.
 const exempt = new Map([
   ['db-persistence.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
   ['db-api.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
   ['pg-review-hardening.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
 ]);
-// Selection discipline: every *.test.mjs on disk must be selected or explicitly exempt.
+// Include standalone checks so they cannot silently fall out of the default run.
 // This is what silently skipped four real suites (REVIEW-2026-10-29, P1 #4).
-const onDisk = readdirSync(new URL('../tests/', import.meta.url)).filter(f => f.endsWith('.test.mjs'));
+const onDisk = readdirSync(new URL('../tests/', import.meta.url)).filter(f => f.endsWith('.test.mjs') || f.endsWith('.check.mjs'));
 const orphaned = onDisk.filter(f => !suites.includes(f) && !exempt.has(f));
 if (orphaned.length) throw new Error('Test files are not selected and not exempt: ' + orphaned.join(', '));
 // A repeat would run one suite twice and inflate the gate count.

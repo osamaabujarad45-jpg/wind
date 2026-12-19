@@ -14,7 +14,8 @@ import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
 import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
-import { isLiveWatchableStatus, orderLiveStateTag } from '../../order-live-state';
+import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
+import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
@@ -176,12 +177,26 @@ function OrderDetail({ me }: { me: Me | null }) {
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
   const alerts = order ? roadAlerts(roads, order.pickupCity, order.dropoffCity) : [];
   const liveClock = !order || (!finishedStatuses.includes(order.status) && order.status !== 'cancelled') || !!order.blockReview;
+  const offset = serverOffset();
+  const windows = order && orderWindows(order, now + offset);
+  const nextChange = liveClock ? null : windows?.next;
   useFocusEffect(useCallback(() => {
     setNow(Date.now());
-    if (!liveClock) return;
+    if (!liveClock) {
+      if (nextChange == null) return;
+      const deadline = nextChange - offset;
+      let timer: ReturnType<typeof setTimeout>;
+      const wake = () => {
+        const at = Date.now();
+        if (at >= deadline) setNow(at);
+        else timer = setTimeout(wake, Math.min(deadline - at, 2_147_483_647));
+      };
+      wake();
+      return () => clearTimeout(timer);
+    }
     const timer = setInterval(() => setNow(Date.now()), 5_000); // location age and arrival clock stay current
     return () => clearInterval(timer);
-  }, [liveClock]));
+  }, [liveClock, nextChange, offset]));
 
   // "Messages only" is remembered per account on this device, so the next order opens with the rider's last choice.
   useEffect(() => {
@@ -343,7 +358,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Same rule as the jobs board (H-02, Sol R2-M5): with presence on, an offline idle captain goes online first.
   const offlineIdle = me?.capabilities?.driverPresence !== false && !work.orders.length && work.presenceState !== 'online';
   const atPickup = order.status === 'at_pickup';
-  const canDispute = isCustomer && finishedStatuses.includes(order.status) && now - (order.completedAt ?? order.updatedAt) <= 7 * 86_400_000;
+  const canDispute = isCustomer && windows?.disputable;
+  const contactVisible = activeStatuses.includes(order.status) || windows?.recent;
 
   async function act(key: string, path: string, body: object = {}, after?: () => void) {
     if (!order || busy || acting.current || key === 'accept' && (!work.known || !canTake(work.orders, order.service, order, me?.user.vehicle ?? null))) return;
@@ -661,7 +677,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
         onKeep={() => closePanel('cancel', () => setCancelSheet({ id, open: false }))}
         onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { sheetBeforePanel.current = null; openPanels.current.clear(); setCancelSheet({ id, open: false }); }); }} />}
-    {callTarget?.id === id && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
+    {callTarget?.id === id && (isAdmin || contactVisible) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
       onDial={() => {
         const p = callTarget.phone;
         setCallAttempts(prev => ({ id, count: (prev.id === id ? prev.count : 0) + 1 }));
@@ -787,7 +803,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.exceptionReason && order.status === 'returning' &&
       <Txt variant="caption" style={[styles.infoRow, { color: palette.warn }]}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
 
-    {order.driverName && (isAdmin || (isCustomer && !live && (activeStatuses.includes(order.status) || now - order.updatedAt <= 86_400_000))) ? <Appear index={3}>
+    {order.driverName && (isAdmin || (isCustomer && !live && contactVisible)) ? <Appear index={3}>
       <View style={styles.section}>
         <Person title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} phone={order.driverPhone}
           sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
@@ -796,7 +812,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </Appear> : null}
 
     {/* Over the live map the sheet header already names the customer: only the extra contacts stay here (A53, 8 Nov). */}
-    {(isAdmin || (mine && (activeStatuses.includes(order.status) || now - order.updatedAt <= 86_400_000))) && order.contact
+    {(isAdmin || (mine && contactVisible)) && order.contact
       && (isAdmin || !live || (order.pickupContact && order.pickupContact !== order.contact) || !!order.recipientPhone) ? <Appear index={3}>
       <View style={styles.section}>
         {(isAdmin || !live) && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} />}
@@ -812,7 +828,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!codeAtDoor && codes}
 
     {/* Codes sit above the chat: they are what the customer needs at the door. */}
-    {(isAdmin || ((isCustomer || mine) && (activeStatuses.includes(order.status) || (order.driverId && now - order.updatedAt <= 86_400_000)))) && order.driverId &&
+    {(isAdmin || ((isCustomer || mine) && contactVisible)) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
         open={chatOpen.id === id && chatOpen.open} onOpenChange={open => setChatOpen({ id, open })}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {

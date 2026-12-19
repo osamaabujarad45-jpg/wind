@@ -5,7 +5,19 @@ import { tmpdir } from 'node:os';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { defaultSettings, quote } from '../src/model.ts';
-import { orderLiveStateTag, trackLiveStateTag, isLiveWatchableStatus } from '../src/order-live-state.ts';
+import { orderLiveStateTag, trackLiveStateTag, isLiveWatchableStatus, orderWindows } from '../src/order-live-state.ts';
+
+const dayMs = 86_400_000;
+for (const status of ['completed', 'returned']) {
+  const closed = { status, updatedAt: 2000, completedAt: 1000 };
+  const contact = closed.updatedAt + dayMs, dispute = closed.completedAt + 7 * dayMs;
+  assert.deepEqual(orderWindows(closed, contact), { recent: true, disputable: true, next: contact + 1 });
+  assert.deepEqual(orderWindows(closed, contact + 1), { recent: false, disputable: true, next: dispute + 1 });
+  assert.equal(orderWindows(closed, dispute).disputable, true);
+  assert.deepEqual(orderWindows(closed, dispute + 1), { recent: false, disputable: false, next: null });
+  assert.equal(orderWindows({ ...closed, completedAt: null }, dispute + 1).next, closed.updatedAt + 7 * dayMs + 1);
+}
+assert.deepEqual(orderWindows({ status: 'cancelled', updatedAt: 0 }, dayMs + 1), { recent: false, disputable: false, next: null });
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-live-sync-'));
 process.env.DB_PATH = join(dir, 'test.db');

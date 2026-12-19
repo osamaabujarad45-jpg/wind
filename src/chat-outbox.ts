@@ -18,7 +18,10 @@ export function readOutbox(raw: unknown, now: number): Unsent[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((u): u is Unsent => !!u && typeof u === 'object' && typeof u.requestId === 'string' && uuid.test(u.requestId) && id(u.orderId)
     && typeof u.body === 'string' && u.body.trim().length > 0 && u.body.length <= 500 && Number.isSafeInteger(u.at)
-    && now - u.at < UNSENT_TTL_MS && (u.afterId === null || Number.isSafeInteger(u.afterId))).slice(-MAX_UNSENT);
+    && now - u.at < UNSENT_TTL_MS && (u.afterId === null || Number.isSafeInteger(u.afterId)))
+    .slice(-MAX_UNSENT)
+    // A negative cursor cannot prove delivery. Keep the original request ID for a safe resend.
+    .map(u => u.afterId !== null && u.afterId < 0 ? { ...u, afterId: null } : u);
 }
 
 /** The entry to send. Sending a text that is already waiting unsent for this order retries that entry (same id): a

@@ -5,6 +5,19 @@ import { configureApi, request, ApiError } from '../src/api-client.ts';
 const order = { id: 1, customerId: 2, driverId: null, service: 'parcel', status: 'searching', pickupCity: 'ramallah', dropoffCity: 'nablus',
   price: 20, createdAt: 1, updatedAt: 1, pickupNote: '', dropoffNote: '' };
 assert.deepEqual(readOrder({ ...order, futureAdditiveField: true }).futureAdditiveField, true);
+const merchantOrder = { ...order, service: 'shop', shop: { pickupCode: '0123', returnCode: null } };
+for (const [path, method] of [['orders/1', 'GET'], ['merchant/orders', 'GET'], ['merchant/orders/1/ready', 'POST'], ['merchant/orders/1/lines/2', 'POST']]) {
+  const check = shop => {
+    const row = { ...merchantOrder, shop };
+    validateApiResponse('https://wind.invalid/api/' + path, path === 'merchant/orders' ? { orders: [row] } : row, method, 1);
+  };
+  check(merchantOrder.shop);
+  check({ pickupCode: null, returnCode: '4321' });
+  check({});
+  for (const field of ['pickupCode', 'returnCode']) {
+    for (const code of [1234, ['1234'], '123', '12345', 'abcd']) assert.throws(() => check({ [field]: code }), /invalid_response/);
+  }
+}
 // Horizon 2 Pillar 4: the booked rail is one of the known rails; an older server that omits it still reads (as cash).
 assert.equal(readOrder(order).paymentMethod, undefined);
 for (const rail of ['cash', 'card', 'apple_pay', 'google_pay', 'mada']) assert.equal(readOrder({ ...order, paymentMethod: rail }).paymentMethod, rail);

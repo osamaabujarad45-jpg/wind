@@ -56,6 +56,12 @@ export function readOrder(value: unknown): Order {
   requireContract(integer(o.id,1) && services.includes(o.service) && statuses.includes(o.status) && isCity(o.pickupCity) && isCity(o.dropoffCity)
     && finite(o.price) && integer(o.createdAt) && integer(o.updatedAt) && typeof o.pickupNote === 'string' && typeof o.dropoffNote === 'string');
   for (const id of [o.customerId,o.driverId]) requireContract(id === null || integer(id,1));
+  if (o.shop != null) {
+    requireContract(object(o.shop));
+    for (const code of [o.shop.pickupCode, o.shop.returnCode]) {
+      requireContract(code == null || (typeof code === 'string' && /^\d{4}$/.test(code)));
+    }
+  }
   for (const point of [o.pickupPoint,o.bookedPickupPoint,o.pendingPickup?.point,o.dropoffPoint,o.driverLocation]) if (point != null) requireContract(object(point)
     && typeof point.latitude === 'number' && Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90
     && typeof point.longitude === 'number' && Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180);
@@ -184,7 +190,11 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     requireContract(object(value) && hasCity(value.merchant));
     return;
   }
-  if (path.endsWith('/api/admin/shop/attention')) {
+  if (method === 'POST' && /\/api\/merchant\/orders\/\d+\/(?:accept|extend|reject|preparing|ready|lines\/\d+)$/.test(path)) {
+    readOrder(value);
+    return;
+  }
+  if (path.endsWith('/api/admin/shop/attention') || path.endsWith('/api/merchant/orders')) {
     requireContract(object(value) && Array.isArray(value.orders));
     (value as RecordValue).orders.forEach(readOrder);
     return;

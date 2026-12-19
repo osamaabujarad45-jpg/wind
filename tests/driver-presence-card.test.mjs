@@ -83,7 +83,9 @@ assert.match(copy.en.presence_bg_not_on, /Job sharing works while Wind is open/)
 
 // Driver screen wiring: the presence card replaces the false strip, starts only from its own presses, background is its own tap.
 const screen = readFileSync(new URL('../src/app/driver/index.tsx', import.meta.url), 'utf8');
-assert.ok(!/c\.online\b|c\.onlineNote|Pulse/.test(screen), 'the false ready strip and its pulse are gone');
+assert.doesNotMatch(screen, /c\.online\b|c\.onlineNote/, 'the false ready strip is gone');
+assert.equal(screen.match(/<Pulse\b/g)?.length, 1, 'no second pulse may imply requests are available');
+assert.match(screen, /<ProfileChip\b[^]*?state=\{<Row[^>]*>\s*\{profile\.captainOnline\s*\? <Pulse\b/, 'only an online profile has a live dot');
 assert.ok(/useDriverPresencePanel\(\{/.test(screen) && /requestsOn: work.presenceState === 'online' && matching.data\?\.eligibleForMatching === true/.test(screen),
   'requests require an online state and explicit server eligibility; unknown capability stays off');
 assert.ok(!/useEffect/.test(screen), 'the driver screen runs nothing on mount');

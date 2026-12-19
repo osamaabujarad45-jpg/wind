@@ -16,7 +16,7 @@ import { themeModules } from './theme-mock.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharing', presenceState = 'online', language = 'ar' } = {}) {
+function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharing', presenceState = 'online', language = 'ar', accountProfile } = {}) {
   let states = [], cursor = 0, changed = false;
   const jsx = (type, props) => ({ type, props });
   const c = copy[language];
@@ -50,7 +50,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../use-second-tick': { useSecondTick: () => ({ now: 1_000_000, current: true }) },
     '../../local-alert': { localAlert() {}, useNewIds() {} },
     '../../use-once': { useOnce: () => work => work() },
-    '../../session': { useSession: () => ({ me: { user: { id: 7, status: 'active', vehicle, phone: '0599000002' }, plan: 'plus', settings: model.defaultSettings, capabilities: { driverPresence: true } }, refresh: async () => {}, setCaptainOnline: async () => {} }) },
+    '../../session': { useSession: () => ({ me: { accountProfile, user: { id: 7, status: 'active', vehicle, phone: '0599000002' }, plan: 'plus', settings: model.defaultSettings, capabilities: { driverPresence: true } }, refresh: async () => {}, setCaptainOnline: async () => {} }) },
     '../../driver-support-card': { DriverSupportCard: 'DriverSupportCard' },
     '../../guide-coach': { CaptainOnlineGuide: 'CaptainOnlineGuide' },
     '../../driver-offer-clock': { OfferClock: 'OfferClock' },
@@ -82,6 +82,21 @@ function walk(node) {
   if (!node?.props) return [];
   return [node, ...walk(node.props.header), ...walk(node.props.children), ...walk(node.props.footer)];
 }
+
+test('The captain profile reports account availability, independent of device presence', () => {
+  for (const language of ['ar', 'en']) for (const captainOnline of [false, true]) {
+    const accountProfile = { captainOnline, captain: { state: 'approved' } };
+    const tree = harness({ language, accountProfile, presenceState: captainOnline ? 'offline' : 'online' }).render();
+    const chip = walk(tree).find(n => n.type === 'ProfileChip');
+    const state = walk(chip.props.state);
+    const label = captainOnline ? copy[language].captainOnline : copy[language].captainOffline;
+    assert.ok(chip.props.label.includes(label));
+    assert.equal(state.find(n => n.type === 'Txt').props.children, label);
+    assert.equal(state.some(n => n.type === 'Pulse'), captainOnline);
+    if (!captainOnline) assert.ok(state.some(n => n.type === 'View' && n.props.style.backgroundColor));
+  }
+  assert.ok(!walk(harness().render()).some(n => n.type === 'Pulse'), 'no readiness pulse on the legacy board');
+});
 
 const makeOrder = (id, service, extra = {}) => ({
   id, service, status: 'searching', pickupCity: 'ramallah', dropoffCity: 'nablus',

@@ -109,10 +109,10 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     send.current(JSON.stringify(message));
   }, [state, update, boot]);
   const receive = (data: unknown) => {
-    if (terminal.current) return;
+    if (terminal.current || typeof data !== 'string') return;
     let m: MapMessage;
     try {
-      const parsed: unknown = JSON.parse(String(data));
+      const parsed: unknown = JSON.parse(data);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
       m = parsed as MapMessage;
     } catch { return; }
