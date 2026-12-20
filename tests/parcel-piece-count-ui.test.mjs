@@ -20,7 +20,7 @@ assert.equal(clampParcelPieceCount(12), 9, 'piece count clamps at nine');
 assert.equal(parcelPieceCountText(copy.en.parcelPiecesValue, undefined), null, 'missing piece count stays hidden');
 assert.equal(parcelPieceCountText(copy.en.parcelPiecesValue, 1), null, 'one piece stays hidden');
 assert.equal(parcelPieceCountText(copy.en.parcelPiecesValue, 3), '⁦3⁩ pieces', 'multiple pieces use the compact value');
-assert.equal(parcelPieceCountText(copy.ar.parcelPiecesValue, 3), '⁦3⁩ قطع', 'Arabic uses the matching compact value');
+assert.equal(parcelPieceCountText(copy.ar.parcelPiecesValue, 3), 'قطع: ⁦3⁩', 'Arabic uses the matching compact value');
 
 const parcelBody = orderRequest(command('parcel', 4));
 assert.equal(parcelBody.pieceCount, 4, 'parcel bookings carry the selected piece count');
