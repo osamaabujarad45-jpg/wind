@@ -4,13 +4,17 @@ param(
     [string]$IdentityFile = "$env:USERPROFILE\.ssh\wind-azure",
     [string]$ContainerName = 'wind-api',
     [string]$OutputDirectory = "$env:LOCALAPPDATA\SouqWindPrivate\backups",
-    [switch]$VerifyLatest
+    [switch]$VerifyLatest,
+    [switch]$AllowLegacyDockerHost
 )
 
 # Windows DPAPI keeps database contents out of source files, console output and
 # plaintext local files. Restore requires this Windows account's DPAPI keys.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if (-not $AllowLegacyDockerHost) {
+    throw 'scripts/backup-azure.ps1 is retired (15 Nov Docker host only). Use infra/vm-israel/backup.sh per docs/operations/deploy.md, or pass -AllowLegacyDockerHost explicitly.'
+}
 if (-not $IsWindows) { throw 'This backup transport requires Windows DPAPI.' }
 if ($ContainerName -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') { throw 'Invalid container name.' }
 if (-not (Test-Path -LiteralPath $IdentityFile -PathType Leaf)) { throw 'SSH identity is unavailable.' }

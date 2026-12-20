@@ -269,7 +269,8 @@ const suites = [
   "app-flavor.test.mjs",
   "map-place-hygiene-p1.test.mjs",
   "zero-pii-telemetry.test.mjs",
-  "money-captain-p1.test.mjs"
+  "money-captain-p1.test.mjs",
+  "ops-a11y-bicep-p1.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

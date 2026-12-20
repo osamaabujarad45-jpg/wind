@@ -2337,6 +2337,10 @@ const ar = {
   // UX-03 accessible pin (begin)
   pinZoomIn: 'تكبير الخريطة',
   pinZoomOut: 'تصغير الخريطة',
+  pinNudgeNorth: 'شمال',
+  pinNudgeSouth: 'جنوب',
+  pinNudgeEast: 'شرق',
+  pinNudgeWest: 'غرب',
   pinCoordinatesSpoken: 'الدبوس عند خط العرض {lat} وخط الطول {lng}',
   // UX-03 accessible pin (end)
   sharedLocationUse: 'استخدم هذا الموقع المشارك',
@@ -4664,6 +4668,10 @@ const en: Copy = {
   // UX-03 accessible pin (begin)
   pinZoomIn: 'Zoom in',
   pinZoomOut: 'Zoom out',
+  pinNudgeNorth: 'North',
+  pinNudgeSouth: 'South',
+  pinNudgeEast: 'East',
+  pinNudgeWest: 'West',
   pinCoordinatesSpoken: 'Pin at latitude {lat}, longitude {lng}',
   // UX-03 accessible pin (end)
   sharedLocationUse: 'Use this shared location',
