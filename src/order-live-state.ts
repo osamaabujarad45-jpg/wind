@@ -1,9 +1,9 @@
 import { activeStatuses, finishedStatuses, type Order, type OrderStatus } from './model.ts';
 
 /** Both server windows include the last millisecond. Only wake a closed order when a window ends. */
-export function orderWindows(order: Pick<Order, 'status' | 'updatedAt' | 'completedAt'>, serverNow: number) {
+export function orderWindows(order: Pick<Order, 'status' | 'updatedAt' | 'completedAt'> & { dispute?: Order['dispute'] }, serverNow: number) {
   const day = 86_400_000;
-  const contactEnd = order.updatedAt + day + 1;
+  const contactEnd = (order.dispute ? order.completedAt ?? order.updatedAt : order.updatedAt) + day + 1;
   const disputeEnd = (order.completedAt ?? order.updatedAt) + 7 * day + 1;
   const recent = serverNow < contactEnd;
   const disputable = finishedStatuses.includes(order.status) && serverNow < disputeEnd;
@@ -25,6 +25,7 @@ type LiveOrderState = {
   shop?: unknown;
   destinationChange?: unknown;
   pendingPickup?: unknown;
+  dispute?: { status: string } | null;
 };
 
 const stringField = (value: unknown, key: string) => value && typeof value === 'object' && key in value
@@ -51,6 +52,7 @@ export function orderLiveStateTag(o: LiveOrderState): string {
     nestedStringField(o.shop, 'change', 'id'),
     stringField(o.destinationChange, 'id'),
     ...(o.pendingPickup ? [stringField(o.pendingPickup, 'id')] : []),
+    ...(o.dispute ? [`dispute:${o.dispute.status}`] : []),
   ]);
 }
 

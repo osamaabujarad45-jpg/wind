@@ -56,7 +56,7 @@ export function stopBackgroundLocation(expectedId?: string) {
     await stopNativeLocation();
   });
 }
-export function startBackgroundLocation(actor: number, orderId: number, orderIds?: number[], valid: () => boolean = () => true) {
+export function startBackgroundLocation(actor: number, orderId: number, orderIds?: number[], valid: () => boolean = () => true, lang?: 'ar' | 'en') {
   const generation = authorityGeneration;
   const modeRevision = apiModeRevision();
   return serial(async () => {
@@ -102,6 +102,8 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
       context = trackingEnabled && previous?.token === token && previous.actor === actor && previous.orderId === orderId && previous.modeRevision === modeRevision
         ? previous : { id: Crypto.randomUUID(), token, actor, orderId, modeRevision };
     }
+    const storedLang = lang ?? (await SecureStore.getItemAsync('language').catch(() => null));
+    const resolvedLang: 'ar' | 'en' = storedLang === 'en' ? 'en' : 'ar';
     await SecureStore.setItemAsync(CONTEXT, JSON.stringify(context), accessible); invalidateRead(CONTEXT);
     if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) return;
     // Registration can survive process replacement while its Android foreground service does not.
@@ -114,9 +116,11 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
         accuracy: Location.Accuracy.High, timeInterval: 3_000, distanceInterval: 0, activityType: Location.ActivityType.AutomotiveNavigation,
         deferredUpdatesInterval: 3_000, deferredUpdatesDistance: 0,
         pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
-        foregroundService: { notificationTitle: 'Wind',
-          notificationBody: 'مشاركة الموقع أثناء التوصيل · Sharing location during delivery',
-          notificationColor: '#1A1612', killServiceOnDestroy: false },
+        foregroundService: {
+          notificationTitle: resolvedLang === 'en' ? 'Wind' : 'ويند',
+          notificationBody: resolvedLang === 'en' ? 'Sharing location during delivery' : 'مشاركة الموقع أثناء التوصيل',
+          notificationColor: '#1A1612', killServiceOnDestroy: false,
+        },
       });
     } catch (error) { trackingEnabled = false; await SecureStore.deleteItemAsync(CONTEXT); throw error; }
   });

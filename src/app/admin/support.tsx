@@ -6,6 +6,7 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
 import { newRequestId } from '../../command-id';
+import { useOnce } from '../../use-once';
 import { city, isCity, isolate, ltr, orderCode } from '../../model';
 import { useFormat } from '../../parts';
 import {
@@ -131,17 +132,21 @@ function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: 
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [older, setOlder] = useState<{ messages: Message[]; more: boolean } | null>(null);
   const requestId = useRef<string | null>(null);
+  const once = useOnce();
   const town = (place: string) => isCity(place) ? city(place)[language] : place;
 
-  async function act(name: string, path: string, body: object = {}) {
-    setBusy(name); setFailure('');
-    try { setData(await api<Detail>(path, body)); haptic.success(); onChanged(); return true; }
-    catch (e) {
-      haptic.error(); setFailure(err(e));
-      if ((e as { status?: number })?.status === 409) void reload(); // a new message or a newer conversation: show it now
-      return false;
-    }
-    finally { setBusy(null); }
+  async function act(name: string, path: string, body: object = {}): Promise<boolean> {
+    const result = await once(async () => {
+      setBusy(name); setFailure('');
+      try { setData(await api<Detail>(path, body)); haptic.success(); onChanged(); return true; }
+      catch (e) {
+        haptic.error(); setFailure(err(e));
+        if ((e as { status?: number })?.status === 409) void reload(); // a new message or a newer conversation: show it now
+        return false;
+      }
+      finally { setBusy(null); }
+    });
+    return result === true;
   }
   async function reply() {
     const sent = draft;

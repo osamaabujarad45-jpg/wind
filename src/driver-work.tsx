@@ -37,7 +37,7 @@ const samePermission = (a: NonNullable<Work['permission']> | undefined, b: NonNu
 
 // One assignment source for offer availability and foreground tracking, including the order screen.
 export function DriverWorkProvider({ children }: { children: ReactNode }) {
-  const { me, ready, locationCleanupRequired } = useSession();
+  const { me, ready, locationCleanupRequired, language } = useSession();
   const isCaptain = me?.user.role === 'driver' && (!me.accountProfile || me.accountProfile.mode === 'captain');
   const actor = !locationCleanupRequired && isCaptain && me.user.status === 'active' ? me.user.id : null;
   const actorRef = useRef(actor);
@@ -422,14 +422,14 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       if (!cancelled) setBgResult(previous => previous?.actor === actor && previous.granted === p.granted ? previous : { actor, granted: p.granted });
     }).catch(() => {});
     void startBackgroundLocation(actor, nativeOrderId, activeGpsTestEnabled ? activeOrderKey.split(',').map(Number) : undefined,
-      () => !cancelled && lifecycleRef.current.active && lifecycleRef.current.revision === lifecycle.revision).then(status).catch(() => {
+      () => !cancelled && lifecycleRef.current.active && lifecycleRef.current.revision === lifecycle.revision, language).then(status).catch(() => {
       if (!cancelled) setTrackingResult(previous =>
         previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === 'off' && previous.diagnostics === undefined
           ? previous : { actor, orderId: nativeOrderId, value: 'off' });
     });
     const timer = setInterval(status, 3_000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision]);
+  }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision, language]);
 
   const savedTracking = trackingResult?.actor === actor && trackingResult.orderId === order?.id ? trackingResult.value : undefined;
   const tracking: Tracking = !order ? 'idle' : !foreground || !permission?.granted || !servicesEnabled ? 'off' : savedTracking ?? 'starting';

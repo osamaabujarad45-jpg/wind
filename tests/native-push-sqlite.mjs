@@ -108,7 +108,7 @@ assert.ok(!/Rana|Lina|0599|Ramallah|Nablus|₪/.test(sent[0].body + sent[0].titl
   await settle();
   assert.deepEqual(sent.map(m => m.to), [customerToken]);
   assert.equal(sent[0].data.url, `/order/${order.id}`);
-  assert.equal(sent[0].body, 'قبل سائق طلبك وهو في الطريق.');
+  assert.equal(sent[0].body, 'قبل كابتن طلبك وهو في الطريق.');
   assert.ok(sent[0].ttl <= 3600);
 
   // A second token for the same device replaces the first, and a phone passed to another account leaves the old one.

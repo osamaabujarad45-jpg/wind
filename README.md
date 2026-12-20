@@ -10,20 +10,14 @@ One Expo app serves three roles, chosen by the account that signs in:
 
 The API is `server/main.ts`: Node 24 with `node:http` and `node:sqlite`. Its only npm dependency is `pg`, for the gated PostgreSQL path.
 
-## Current workspace verification — 29 October 2026
+## Current live deployment — 20 December 2026 (`1.1.18`)
 
-The workspace targets Android 1.0.13 / code 17 and Expo SDK 57; the signed preview
-(code 16) is installed on the connected A53 and was tested there, including native
-background tracking against this branch's API. On 29 October the candidate API
-image and corrected web bundle were deployed to the Azure VM (production moved to AWS on 12 November, to a new Azure subscription on 15 November, and on 16 November to
-`https://4.223.118.16.sslip.io` on a student Azure subscription: `docs/operations/deploy.md`); the Android and web apps
-share one origin; `check:deployment` passed against `https://4.223.118.16.sslip.io` on 16 November. The release is still not
-public; see the [29 October readiness report](reports/release-readiness-2026-10-29.md).
-Email codes (Cloudflare Email Service) need a sending domain first. The live-tracking
-pass of 22 October (plausible GPS yardstick, driver identity in the live push,
-follow-camera on every platform, background polling pauses) is recorded in
-[the QA report](docs/QA-2026-10-21.md) and the
-[readiness workflow](docs/QA-WORKFLOW-2026-10-21.md).
+The workspace targets **1.1.18** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://20.217.202.98.sslip.io`** (release `/opt/wind-releases/20261220084157` from `master` `663edeb6`, PR #315, SQLite `user_version=3`; fallback `/opt/wind-releases/20261219232807` at `7bca23d1`). See [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md), and [`docs/operations/deploy.md`](docs/operations/deploy.md) for the live record and rollback steps.
+
+- **Android APK:** signed EAS Android APK `1.1.18` `vc77` (EAS build `e91a82b5-3853-4de1-866e-e71a59ce36db`, SHA-256 `2691bfe1…042fd09`) passed in-place upgrade acceptance on the physical OPPO `CPH2127` (`L1_CRASHES=0`, `L2_CRASHES=0`, AR/EN verified) and is published live at `/download/wind.apk` and `/download/latest.json` (`publishedAt: 1797756676000`); `wind-1.1.17-vc76.apk` (`5db8b539…`) is retained on disk as rollback.
+- **Controlled pilot scope:** Wind is designed as one app for three lines (ride, send, shop), while the selected **controlled-pilot runtime scope** (owner decision C73, 17 December 2026) is **parcel-only SQLite** (`WIND_ENABLED_SERVICES=parcel`). See [`tasks/pilot-gap-register.md`](tasks/pilot-gap-register.md) for reconciled capabilities and open invitation blockers.
+- **Retired/historical hosts:** earlier Railway (`wind-production-72aa.up.railway.app`) and student-subscription Azure (`4.223.118.16.sslip.io`) endpoints are retired.
+- Email codes (Cloudflare Email Service) need a sending domain first. The live-tracking pass of 22 October is recorded in [the QA report](docs/QA-2026-10-21.md) and the [readiness workflow](docs/QA-WORKFLOW-2026-10-21.md).
 
 ## Release reference — 4 October 2026 (historical)
 
@@ -48,12 +42,13 @@ follow-camera on every platform, background polling pauses) is recorded in
 The final device, API, signed-artifact and backup checks are recorded in
 `../Deployment-2026-10-03/`.
 
-## Run locally
+## Run tests and builds (remote Docker sandbox)
+
+> **Owner test-resource rule (`AGENTS.md`, 18 December 2026):** Run all tests, builds, installs, and Docker workloads on an existing remote Docker sandbox over SSH — never run local `npm install`, Docker Desktop, WSL, or local builds on the PC. Use Node `24.12.0` with prepared Linux dependencies matching the lockfile (do not run `npm ci` or `npm install` in the sandbox due to local vendor overrides).
 
 ```bash
-npm install
-npm run server                      # API on :4000, database in ./wind.db
-npm start                           # Expo; open in Expo Go, or press w for web
+npm run server                      # API on :4000, database in ./wind.db (remote sandbox)
+npm start                           # Expo dev server (remote sandbox / approved workflow)
 npm run promote -- 0599123456       # after registering that number in the app, make it an admin
 ```
 
@@ -79,12 +74,26 @@ load from OpenFreeMap. The role suite controls GPS and OSRM responses for repeat
 failure/retry checks. Results and screenshots are under `.expo/scenarios/`.
 
 For an attached, unlocked Android phone with Chrome and USB debugging enabled,
-after `test:scenarios`:
+after running `test:scenarios` on the remote Docker sandbox (which binds remote `127.0.0.1:4188` inside the runner):
+
+On this PC (ADB + bidirectional SSH tunnel to the sandbox):
 
 ```bash
 adb reverse tcp:4188 tcp:4188
 adb forward tcp:9228 localabstract:chrome_devtools_remote
-npm run test:android-browser
+ssh -N -L 4188:127.0.0.1:4188 -R 9228:127.0.0.1:9228 <sandbox-ssh-target>
+# Open a unique local test tab on the phone (e.g. http://localhost:4188/auth?phoneCheck=<id>)
+```
+
+Inside the remote sandbox (pointed at that exact tab URL so it skips local ADB):
+
+```bash
+WIND_ANDROID_BROWSER_TARGET="http://localhost:4188/auth?phoneCheck=<id>" npm run test:android-browser
+```
+
+Afterward on this PC, tear down the tunnels:
+
+```bash
 adb reverse --remove tcp:4188
 adb forward --remove tcp:9228
 ```
@@ -105,10 +114,11 @@ The logo is the Arabic و drawn as a gust of wind holding a destination dot. `sc
 
 ## Deploy
 
-The [29 October release readiness report](reports/release-readiness-2026-10-29.md)
-records the current Azure endpoint, verified checks and remaining public-launch
-gates. The historical Railway release reference above is a legacy deployment; the
-live web app no longer calls it.
+The current live deployment runbook is [`docs/operations/deploy.md`](docs/operations/deploy.md)
+(Israel Central Azure VM at `https://20.217.202.98.sslip.io`, currently running
+`1.1.18` release `/opt/wind-releases/20261220084157`). Earlier Railway and
+`4.223.118.16.sslip.io` references above are historical/retired; the live web
+and mobile apps no longer call them.
 
 ### 1. API
 
@@ -231,7 +241,7 @@ EXPO_PUBLIC_API_URL=https://<api> npx expo export --platform web
 npx eas-cli@latest deploy
 ```
 
-The Railway image also exports and serves this single-page web build at the API's HTTPS origin. On iPhone, open that URL in Safari and choose **Share → Add to Home Screen**. It is the free, installable access path until an Apple Developer Program membership is available for TestFlight/App Store distribution.
+The Israel Central VM (`https://20.217.202.98.sslip.io`) exports and serves this single-page web build at the API's HTTPS origin (see `docs/operations/deploy.md`). On iPhone, open that URL in Safari and choose **Share → Add to Home Screen**. It is the free, installable access path until an Apple Developer Program membership is available for TestFlight/App Store distribution.
 
 ### Store submission notes
 

@@ -181,7 +181,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     {open && canDim && <Pressable testID="map-sheet-dim" onPress={() => onOpenChange(false)} focusable={false} accessible={false}
       importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden
       style={[StyleSheet.absoluteFill, !animateDim && styles.dim, { zIndex: layers.mapOverlay }]} />}
-    <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior="padding">
+    <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
     <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }} onLayout={e => { const h = Math.floor(e.nativeEvent.layout.height); if (h === latest.current.room) return; latest.current.room = h; snapClosedFromLayout(); setRoom(h); }}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
         <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea]}>

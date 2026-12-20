@@ -43,6 +43,7 @@ import { themedStyles, useTheme } from '../theme-context';
 // (and recedes while dragging) while the resolved address and Search sit in a compact floating top pill. Both heights are fixed
 // from text scale and safe area, never measured dynamically during drag, so the pin never shifts under the finger.
 const PIN_FLOAT = 76, PIN_FLOAT_GROWTH = 18, PIN_ADDRESS = 54;
+const pointKey = (p: Point | null) => p ? `${p.latitude},${p.longitude}` : '';
 
 type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'rider' | 'contact' | 'scope' | 'schedule';
 
@@ -96,12 +97,40 @@ function BookForm() {
   const setPinZoom = (next: number | ((z: number) => number)) =>
     setPinZoomState(cur => ({ stop: pinFor, zoom: typeof next === 'function' ? next(cur.stop === pinFor ? cur.zoom : 15) : next }));
   // The window does not resize under the keyboard (A53, 1.1.1 QA); the trip sheet reads its height to keep its actions clear.
-  const [keyboardInset, setKeyboardInset] = useState(0);
+  // On mobile web/Safari keyboardDidShow/Hide do not fire and RN Web Dimensions follows visualViewport.height * scale,
+  // so compare visualViewport.height against layout height only while a text input is focused and zoom is unpinched.
+  const [nativeKeyboardInset, setNativeKeyboardInset] = useState(0);
+  const [webKeyboardInset, setWebKeyboardInset] = useState(0);
   useEffect(() => {
-    const shown = Keyboard.addListener('keyboardDidShow', e => setKeyboardInset(e.endCoordinates.height));
-    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardInset(0));
+    const shown = Keyboard.addListener('keyboardDidShow', e => setNativeKeyboardInset(e.endCoordinates.height));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setNativeKeyboardInset(0));
     return () => { shown.remove(); hidden.remove(); };
   }, []);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => {
+      const el = document.activeElement as HTMLElement | null;
+      const focusedInput = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+      const scale = vv.scale ?? 1;
+      const layoutH = Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0);
+      const shrink = layoutH - vv.height;
+      setWebKeyboardInset(focusedInput && scale <= 1.05 && shrink > 120 ? Math.round(shrink) : 0);
+    };
+    sync();
+    vv.addEventListener('resize', sync);
+    window.addEventListener('resize', sync);
+    document.addEventListener('focusin', sync);
+    document.addEventListener('focusout', sync);
+    return () => {
+      vv.removeEventListener('resize', sync);
+      window.removeEventListener('resize', sync);
+      document.removeEventListener('focusin', sync);
+      document.removeEventListener('focusout', sync);
+    };
+  }, []);
+  const keyboardInset = Math.max(nativeKeyboardInset, webKeyboardInset);
   const [pinMoving, setPinMoving] = useState(false);
   const [creditsOpen, setCreditsOpen] = useState(false);
   const [pinLabel, setPinLabel] = useState<EnrichedMapHit | null>(null);
@@ -211,7 +240,7 @@ function BookForm() {
   const scheduledFor = pending ? pending.payload.scheduledFor ?? null : when === 'later' ? chosen : null;
   const wantsScope = service === 'freight' && me?.capabilities?.declaredScope === true;
   // The offline-captain consent belongs to the trip it was asked for: change the service, either end or the time and the question is gone.
-  const consentKey = JSON.stringify([service, pickupCity, pickupPoint, dropoffCity, dropoffPoint, scheduledFor]);
+  const consentKey = `${service}|${pickupCity}|${pointKey(pickupPoint)}|${dropoffCity}|${pointKey(dropoffPoint)}|${scheduledFor ?? ''}`;
   const askCaptainOffline = offlineAskedFor === consentKey;
   // An immediate load's window starts when its quote does: every re-quote (expiry, price change, retry) restarts it,
   // so the declared start is at most one quote lifetime old, not a half-hour bucket.
@@ -728,8 +757,11 @@ function BookForm() {
   // server quote with a different set of components, even when both totals happen to round to the same shekels.
   const parcelLocal = service === 'parcel' && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint });
   const parcelNeedsPin = service === 'parcel' && routeChosen && pickupCity === dropoffCity && (!pickupPoint || !dropoffPoint);
-  const settingsKey = JSON.stringify(settings);
-  const priceKey = JSON.stringify([service, option, loadingHelp, sharedSeats, pickupCity, dropoffCity, pickupPoint, dropoffPoint, scheduledFor, declaredScope, quotePriority, plus, settingsKey, priceTick]);
+  const settingsKey = useMemo(() => (settings
+    ? Object.entries(settings).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${String(v)}`).join('&')
+    : ''), [settings]);
+  const declaredScopeKey = useMemo(() => (declaredScope ? JSON.stringify(declaredScope) : ''), [declaredScope]);
+  const priceKey = `${service}|${option}|${loadingHelp ? 1 : 0}|${sharedSeats ? 1 : 0}|${pickupCity}|${pointKey(pickupPoint)}|${dropoffCity}|${pointKey(dropoffPoint)}|${scheduledFor ?? ''}|${declaredScopeKey}|${quotePriority}|${plus ? 1 : 0}|${settingsKey}|${priceTick}`;
   const [priceOpen, setPriceOpen] = useState(false);
   const [quoted, setQuoted] = useState<{ key: string; quote: PriceQuote | null; error?: unknown } | null>(null);
   useEffect(() => {
@@ -828,7 +860,7 @@ function BookForm() {
     if (Object.values(problems).some(Boolean)) {
       haptic.error();
       setInvalid(problems);
-      if (error === c.fixMarked && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(c.fixMarked); // the same text again changes nothing for ErrorText to announce
+      if (error === c.fixMarked && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.fixMarked)); // the same text again changes nothing for ErrorText to announce
       setError(c.fixMarked); fixMarked.current = true;
       setSheetOpen(true);
       // The pinned action brings the first incomplete section into view.
@@ -1089,7 +1121,7 @@ function BookForm() {
     {sheetOpen && copiedFrom !== null && !pending && <Txt variant="caption" style={{ marginBottom: 4 }}>{fill(sameFrom ? c.sendAnotherFrom : c.orderAgainFrom, { code: orderCode(copiedFrom) })}</Txt>}
 
     {!pending && <ListRow icon="calendar-outline" label={c.whenTitle} multiline below={scheduledFor !== null || windowWidth < 360 || side}
-      value={[c[service], scheduledFor !== null ? time(scheduledFor) : c.now].join(' · ')} expanded={sheetOpen && scheduleOpen}
+      value={scheduledFor !== null ? time(scheduledFor) : c.now} expanded={sheetOpen && scheduleOpen}
       onPress={() => { if (sheetOpen && scheduleOpen) setScheduleOpen(false); else reveal('schedule'); }} />}
     {(showFare || pending || quoteStatus) && <View style={[styles.quoteWindow, styles.quote]}>
       {quoteStatus ? <View accessibilityLiveRegion="polite"><Reason>{quoteStatus}</Reason></View> : <>

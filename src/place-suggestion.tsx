@@ -6,6 +6,7 @@ import { placeFormProblems, placePhoneDigits, visibleText, type PlaceField } fro
 import PinSheet from './pin-sheet';
 import { BaselinePin } from './scene-map';
 import { Button, Card, Check, ErrorText, Field, Header, Screen, Txt, useCopy } from './ui';
+import { radius, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 
 export type PlaceSuggestionDraft = { city: CityId; point: Point | null; nameAr?: string; nameEn?: string };
@@ -96,7 +97,7 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
 }
 
 const useStyles = themedStyles(() => StyleSheet.create({
-  map: { borderRadius: 16, overflow: 'hidden', marginBottom: 6 },
-  mapActions: { marginBottom: 6 },
-  consent: { borderTopWidth: 1, marginTop: 4, paddingTop: 8 },
+  map: { borderRadius: radius.lg, overflow: 'hidden', marginBottom: space[2] },
+  mapActions: { marginBottom: space[2] },
+  consent: { borderTopWidth: 1, marginTop: space[1], paddingTop: space[2] },
 }));

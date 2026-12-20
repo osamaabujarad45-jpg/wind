@@ -46,7 +46,7 @@ export default function Jobs() {
   const { palette, stateLook } = useTheme();
   const styles = useStyles();
   const { me, refresh, setCaptainOnline } = useSession();
-  const { c, money, err, language, rtl } = useCopy();
+  const { c, money, err, language, rtl, openLink } = useCopy();
   const profileUpdates = useProfileUpdates();
   const side = useSideSheet();
   const { time } = useFormat();
@@ -301,9 +301,20 @@ export default function Jobs() {
     onOpenSettings: () => { void Linking.openSettings(); },
   }, consentOpen);
 
+  const pageKey = `${pageScope}:${cursor ?? ''}`;
+  const selectedOnPage = selection?.page === pageKey ? selection : null;
+  // Preserve canTake capacity for parcel/shared runs: only auto-select a compatible job while carrying an active trip.
+  const takeableJobs = jobs?.filter(job => !blocked(job)) ?? [];
+  // C-Online is row-first. A normal open job waits for a row tap, while a live dispatched offer
+  // remains an immediate decision because its countdown is already running.
+  const defaultJob = assigned ? takeableJobs[0] : jobs?.find(job => !!job.dispatch?.myOffer);
+  if (active && !selectedOnPage && defaultJob) {
+    setSelection({ page: pageKey, id: defaultJob.id, chosen: !assigned && !!defaultJob.dispatch?.myOffer });
+  }
+
   if (!active) return <Screen onRefresh={refresh} footer={SUPPORT_URL ? <BoundedFooter>
     <Button title={SUPPORT_URL.startsWith('https://wa.me/') ? c.whatsappSupport : c.support}
-      icon={SUPPORT_URL.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} onPress={() => { void Linking.openURL(SUPPORT_URL!); }} />
+      icon={SUPPORT_URL.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} onPress={() => openLink(SUPPORT_URL!)} />
   </BoundedFooter> : undefined}>
     <View style={styles.approval}>
       <Ionicons name="shield-checkmark-outline" size={28} color={palette.olive} />
@@ -313,14 +324,6 @@ export default function Jobs() {
     <VerifyEmailNudge />
   </Screen>;
 
-  const pageKey = `${pageScope}:${cursor ?? ''}`;
-  const selectedOnPage = selection?.page === pageKey ? selection : null;
-  // Preserve canTake capacity for parcel/shared runs: only auto-select a compatible job while carrying an active trip.
-  const takeableJobs = jobs?.filter(job => !blocked(job)) ?? [];
-  // C-Online is row-first. A normal open job waits for a row tap, while a live dispatched offer
-  // remains an immediate decision because its countdown is already running.
-  const defaultJob = assigned ? takeableJobs[0] : jobs?.find(job => !!job.dispatch?.myOffer);
-  if (!selectedOnPage && defaultJob) setSelection({ page: pageKey, id: defaultJob.id, chosen: !assigned && !!defaultJob.dispatch?.myOffer });
   // A poll can remove the order someone was reading. Require a new selection before showing another decision.
   const selected = jobs?.find(job => job.id === selectedOnPage?.id && (!assigned || selectedOnPage?.chosen || !blocked(job)));
   const selectedShopChips = selected?.service === 'shop' && selected.shop ? shopDeliveryFeeChips(selected.shop.deliveryFeeAgorot) : [];

@@ -83,14 +83,18 @@ export { fill };
 
 // A call or website link that cannot open says so; it never fails silently.
 function launchLink(url: string, failure: string) {
-  Linking.openURL(url).catch(() => { if (Platform.OS === 'web') window.alert(failure); else Alert.alert('', failure); });
+  Linking.openURL(url).catch(() => { if (Platform.OS === 'web') window.alert(aloud(failure)); else Alert.alert('', aloud(failure)); });
 }
+// Preserve line breaks in multi-line confirmations while stripping bidi isolates per line.
+const aloudLines = (value: string) => value.split('\n').map(aloud).join('\n');
+
 // Native confirm on iOS/Android; window.confirm on web where Alert buttons don't render.
 // The action names the dialog and the message goes in the body: Android cuts alert titles at two lines.
 // `destructive` is false for an approval or a save, which iOS would otherwise draw in red.
 export function confirm(message: string, onYes: () => void, yes: string, no: string, destructive = true) {
-  if (Platform.OS === 'web') { if (window.confirm(message)) onYes(); return; }
-  Alert.alert(yes, message, [{ text: no, style: 'cancel' }, { text: yes, style: destructive ? 'destructive' : 'default', onPress: onYes }]);
+  const body = aloudLines(message);
+  if (Platform.OS === 'web') { if (window.confirm(body)) onYes(); return; }
+  Alert.alert(aloud(yes), body, [{ text: aloud(no), style: 'cancel' }, { text: aloud(yes), style: destructive ? 'destructive' : 'default', onPress: onYes }]);
 }
 
 // One haptic per committed action, always alongside a visual change. No-op on web.
@@ -801,18 +805,6 @@ export function Empty({ icon, title, body, action }: { icon: IconName; title: st
     <Txt variant="h2" center>{title}</Txt>
     {body && <Txt center style={{ maxWidth: 300 }}>{body}</Txt>}
     {action && <View style={{ alignSelf: 'stretch', marginTop: 8 }}>{action}</View>}
-  </Appear>;
-}
-
-// One figure with its name; `detail` is an optional plain count beneath it (never a "label · count" string).
-export function Stat({ label, value, tone = 'card', index = 0, detail }: { label: string; value: string; tone?: 'card' | 'olive' | 'warn' | 'muted'; index?: number; detail?: string }) {
-  // Tiles in a row stretch to the same height (one with a detail line made its neighbour look short), and the figure leads.
-  return <Appear index={index} style={{ flexGrow: 1, flexBasis: 140, alignSelf: 'stretch' }}>
-    <Card tone={tone} style={{ marginBottom: 0, paddingVertical: 12, flex: 1 }}>
-      <Txt variant="caption" numberOfLines={2}>{label}</Txt>{/* two lines: "Completed order value" was cut to "Completed order va…" */}
-      <Txt variant="h1" style={{ marginTop: 2, fontVariant: ['tabular-nums'] }}>{value}</Txt>
-      {!!detail && <Txt variant="caption" numberOfLines={2} style={{ marginTop: 2 }}>{detail}</Txt>}{/* two lines: "Trips: 1 · Wind commission −₪ 2.55" was cut */}
-    </Card>
   </Appear>;
 }
 

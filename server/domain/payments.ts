@@ -123,10 +123,12 @@ export class Payments {
       const orderCurrency = typeof order.currency === 'string' && order.currency ? order.currency : 'ILS';
       if (orderCurrency !== amountCheck.currency) this.fail(409, 'currency_mismatch');
       if (Number(order.price_minor) !== amountCheck.amountMinor) this.fail(409, 'amount_mismatch');
-      const created = await this.db.one("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,?::uuid,?,'ILS','pending','fake',?,?,?) ON CONFLICT(business_ref) DO NOTHING RETURNING *", id, ref, orderId, order.quote_id ?? null, amountCheck.amountMinor, actor.id, now, now);
+      // Refuse before the provider can charge. Recheck on capture as well, after the external call.
+      await this.settlementGate(orderId, 'card');
+      const created = await this.db.one("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,?::uuid,?,?,'pending','fake',?,?,?) ON CONFLICT(business_ref) DO NOTHING RETURNING *", id, ref, orderId, order.quote_id ?? null, amountCheck.amountMinor, amountCheck.currency, actor.id, now, now);
       if (created) return null;
       const existing = (await this.db.one('SELECT * FROM payment_intents WHERE business_ref=?', ref))!;
-      if (Number(existing.amount_minor) !== amountCheck.amountMinor) this.fail(409, 'idempotency_conflict');
+      if (Number(existing.amount_minor) !== amountCheck.amountMinor || existing.currency !== amountCheck.currency) this.fail(409, 'idempotency_conflict');
       return existing;
     });
     if (prior) return prior;
@@ -149,16 +151,19 @@ export class Payments {
    * makes a concurrent capture/cash race pick exactly one winner. New intents are refused for dead orders in
    * createIntent; recording a capture the provider already made must stay open on a cancelled/returned order
    * (it is the safe, refundable direction — like the ledger's cash return), so no order-status check lives here. */
-  private async settlementGate(orderId: number, direction: 'card' | 'cash') {
-    if (this.db.backend === 'postgres') await this.db.run("SELECT pg_advisory_xact_lock(hashtextextended('wind_settlement:' || ?, 0))", orderId);
+  async settlementGate(orderId: number, direction: 'card' | 'cash') {
+    if (this.db.backend !== 'postgres') return;
+    await this.db.run("SELECT pg_advisory_xact_lock(hashtextextended('wind_settlement:' || ?, 0))", orderId);
     if (direction === 'card') {
       const cash = await this.db.one('SELECT collected_minor FROM cash_receipts WHERE order_id=?', orderId);
       const order = await this.db.one('SELECT collected_cents FROM orders WHERE id=?', orderId);
-      const collected = Math.max(0, Number(cash?.collected_minor ?? 0), Number(order?.collected_cents ?? 0));
+      const cod = await this.db.one('SELECT collected_minor FROM merchant_cod WHERE order_id=?', orderId);
+      const collected = Math.max(0, Number(cash?.collected_minor ?? 0), Number(order?.collected_cents ?? 0), Number(cod?.collected_minor ?? 0));
       const decision = canSettleWithRail('card', { cashCollectedMinor: collected, digitalCapturedMinor: 0, digitalRefundedMinor: 0 });
       if (!decision.allowed) this.fail(409, 'settlement_conflict');
     } else {
-      const card = await this.db.one("SELECT id FROM payment_intents WHERE order_id=? AND status IN ('captured','partially_refunded')", orderId);
+      // A provider may already have charged a pending intent, including after a timeout.
+      const card = await this.db.one("SELECT id FROM payment_intents WHERE order_id=? AND status IN ('created','pending','captured','partially_refunded')", orderId);
       const decision = canSettleWithRail('cash', { cashCollectedMinor: 0, digitalCapturedMinor: card ? 1 : 0, digitalRefundedMinor: 0 });
       if (!decision.allowed) this.fail(409, 'settlement_conflict');
     }
@@ -185,9 +190,7 @@ export class Payments {
     return this.recordQueryResult(intent, await provider.query(String(intent.id)));
   }
   async query(actor: Actor, orderId: number) {
-    const provider = await this.providerGate();
-    const intent = await this.getIntent(actor, orderId) ?? this.fail(404, 'not_found');
-    return (await this.recordQueryResult(intent, await provider.query(String(intent.id))))!;
+    return await this.getIntent(actor, orderId) ?? this.fail(404, 'not_found');
   }
   async applyProviderEvent(event: Row, signature?: string) {
     if (!(await this.verify(event, signature))) this.fail(401, 'invalid_signature');
@@ -267,23 +270,24 @@ export class Payments {
   }
   async refundOrder(actor: Actor, orderId: number, body: Row) { await this.providerGate(); needStaff(await staffActor(this.db, actor), this.fail, 'finance'); const intent = await this.db.one('SELECT id FROM payment_intents WHERE order_id=?', orderId) ?? this.fail(404, 'not_found'); return this.refund(actor, String(intent.id), body.amountMinor, body.reason, body.requestId); }
   async createCod(actor: Actor, orderId: number, body: Row) {
-    await this.gate(); this.codWrites(); const order = await this.order(actor, orderId); this.owner(actor, order);
-    // A shop order collects its goods through the shop ledger; a second COD would be a second collection at the door.
-    if (['searching', 'cancelled'].includes(order.status) || order.service === 'shop') this.fail(409, 'cod_unavailable');
-    if (typeof body.beneficiary !== 'string' || !body.beneficiary.trim() || !Number.isSafeInteger(body.goodsMinor) || body.goodsMinor < 0 || body.goodsMinor > COD_LIMIT_MINOR || !Number.isSafeInteger(body.remittanceDueAt) || body.remittanceDueAt <= 0) this.fail(400, 'invalid_input');
-    const ceiling = Number((await this.db.one("SELECT value FROM settings WHERE key = 'orderCashCeiling'"))?.value ?? defaultSettings.orderCashCeiling);
+    await this.gate(); this.codWrites();
     return this.tx(async () => {
+      const order = await this.order(actor, orderId, true); this.owner(actor, order);
+      // A shop order collects its goods through the shop ledger; a second COD would be a second collection at the door.
+      if (['searching', 'cancelled'].includes(order.status) || order.service === 'shop') this.fail(409, 'cod_unavailable');
+      if (typeof body.beneficiary !== 'string' || !body.beneficiary.trim() || !Number.isSafeInteger(body.goodsMinor) || body.goodsMinor < 0 || body.goodsMinor > COD_LIMIT_MINOR || !Number.isSafeInteger(body.remittanceDueAt) || body.remittanceDueAt <= 0) this.fail(400, 'invalid_input');
+      const ceiling = Number((await this.db.one("SELECT value FROM settings WHERE key = 'orderCashCeiling'"))?.value ?? defaultSettings.orderCashCeiling);
       // ADM-12: goods COD collects the fare plus the goods at the door, under the per-order cash ceiling.
       // The order row is locked so a concurrent fare change (destination, release) sees this COD or waits for it.
-      const fare = (await this.db.one('SELECT price FROM orders WHERE id=? FOR UPDATE', orderId))!;
-      if (Math.round(Number(fare.price) * 100) + body.goodsMinor > Math.round(ceiling * 100)) this.fail(409, 'over_cash_ceiling');
+      if (Math.round(Number(order.price) * 100) + body.goodsMinor > Math.round(ceiling * 100)) this.fail(409, 'over_cash_ceiling');
+      await this.settlementGate(orderId, 'cash');
       const id = randomUUID(); const row = await this.db.one("INSERT INTO merchant_cod(id,order_id,beneficiary,goods_minor,status,remittance_due_at,created_at) VALUES(?::uuid,?,?,?,'expected',?,?) ON CONFLICT(order_id) DO NOTHING RETURNING *", id, orderId, body.beneficiary.trim(), body.goodsMinor, body.remittanceDueAt, Date.now()); if (!row) this.fail(409, 'cod_exists'); await this.codEvent(id, 'expected', actor.id, null); return row; });
   }
   private async codEvent(id: string, action: string, actor: number, amount: number | null) { await this.db.run('INSERT INTO merchant_cod_events(id,cod_id,action,actor_id,amount_minor,created_at) VALUES(?::uuid,?::uuid,?,?,?,?)', randomUUID(), id, action, actor, amount, Date.now()); }
   async getCod(actor: Actor, orderId: number) { await this.gate(); await this.order(actor, orderId); return await this.db.one('SELECT * FROM merchant_cod WHERE order_id=?', orderId) ?? null; }
   async collectCod(actor: Actor, orderId: number, body: Row) {
     await this.gate(); return this.tx(async () => {
-      const order = await this.order(actor, orderId); this.driver(actor, order); if (order.service === 'shop') this.fail(409, 'cod_unavailable');
+      const order = await this.order(actor, orderId, true); this.driver(actor, order); if (order.service === 'shop') this.fail(409, 'cod_unavailable');
       if (!Number.isSafeInteger(body.amountMinor) || body.amountMinor <= 0) this.fail(400, 'invalid_amount');
       if (body.requestId != null && (typeof body.requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.requestId))) this.fail(400, 'invalid_input');
       const row = await this.db.one('SELECT * FROM merchant_cod WHERE order_id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found');
@@ -295,6 +299,7 @@ export class Payments {
       if (['searching', 'cancelled'].includes(order.status) || !['expected','partial'].includes(row.status)) this.fail(409, 'cod_unavailable');
       const total = Number(row.collected_minor) + body.amountMinor;
       if (total > Number(row.goods_minor) || total > COD_LIMIT_MINOR) this.fail(400, 'invalid_amount');
+      await this.settlementGate(orderId, 'cash');
       const status = total === Number(row.goods_minor) ? 'collected' : 'partial';
       await this.db.run('UPDATE merchant_cod SET collected_minor=?,collector_id=?,status=? WHERE id=?::uuid', total, actor.id, status, row.id);
       await this.db.run('INSERT INTO merchant_cod_events(id,cod_id,action,actor_id,amount_minor,request_id,created_at) VALUES(?::uuid,?::uuid,?,?,?,?,?)', randomUUID(), row.id, status, actor.id, body.amountMinor, body.requestId ?? null, Date.now());

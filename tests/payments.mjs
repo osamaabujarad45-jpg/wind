@@ -125,16 +125,19 @@ try {
   delete process.env.WIND_GOODS_COD; // G-COD: off by default whatever the schema allows (Sol R3-H6)
   await assert.rejects(pay.createCod(customer, order.id, {beneficiary:'merchant',goodsMinor:1000,remittanceDueAt:Date.now()+10000}), /cod_unavailable/);
   process.env.WIND_GOODS_COD = 'on';
-  await pay.createCod(customer, order.id, {beneficiary:'merchant',goodsMinor:1000,remittanceDueAt:Date.now()+10000});
-  assert.equal((await pay.collectCod(driver,order.id,{amountMinor:400})).status,'partial');
+  const goods = { beneficiary: 'merchant', goodsMinor: 1000, remittanceDueAt: Date.now() + 10000 };
+  await assert.rejects(pay.createCod(customer, order.id, goods), /settlement_conflict/, 'a partial card refund cannot open COD');
+  const cashOrderId = order2.id; // the full refund above released this order to cash
+  await pay.createCod(customer, cashOrderId, goods);
+  assert.equal((await pay.collectCod(driver,cashOrderId,{amountMinor:400})).status,'partial');
   delete process.env.WIND_GOODS_COD;
-  await assert.rejects(pay.collectCod(driver,order.id,{amountMinor:601}), e => e.status === 400);
+  await assert.rejects(pay.collectCod(driver,cashOrderId,{amountMinor:601}), e => e.status === 400);
   const finalCollect = randomUUID(), finalRemit = randomUUID();
-  assert.equal((await pay.collectCod(driver,order.id,{amountMinor:600,requestId:finalCollect})).status,'collected','existing COD can finish with the flag off');
-  assert.equal(Number((await pay.collectCod(driver,order.id,{amountMinor:600,requestId:finalCollect})).collected_minor), 1000, 'retrying a lost final response does not collect twice');
-  await assert.rejects(pay.collectCod(driver,order.id,{amountMinor:500,requestId:finalCollect}), e => e.status === 409 && e.message === 'idempotency_conflict');
-  assert.equal((await pay.remitCod(admin,order.id,{payoutRef:'synthetic',requestId:finalRemit})).status,'remitted');
-  assert.equal(Number((await pay.remitCod(admin,order.id,{payoutRef:'synthetic',requestId:finalRemit})).remitted_minor), 1000, 'retrying a lost final response does not remit twice');
+  assert.equal((await pay.collectCod(driver,cashOrderId,{amountMinor:600,requestId:finalCollect})).status,'collected','existing COD can finish with the flag off');
+  assert.equal(Number((await pay.collectCod(driver,cashOrderId,{amountMinor:600,requestId:finalCollect})).collected_minor), 1000, 'retrying a lost final response does not collect twice');
+  await assert.rejects(pay.collectCod(driver,cashOrderId,{amountMinor:500,requestId:finalCollect}), e => e.status === 409 && e.message === 'idempotency_conflict');
+  assert.equal((await pay.remitCod(admin,cashOrderId,{payoutRef:'synthetic',requestId:finalRemit})).status,'remitted');
+  assert.equal(Number((await pay.remitCod(admin,cashOrderId,{payoutRef:'synthetic',requestId:finalRemit})).remitted_minor), 1000, 'retrying a lost final response does not remit twice');
   assert.deepEqual(await f.db.one('SELECT price_minor,commission_minor FROM orders WHERE id=?', order.id), original);
   assert.deepEqual(await f.db.one('SELECT count(*) AS n FROM ledger_journals'), ledger);
   await assert.rejects(f.db.run('DELETE FROM payment_events WHERE id=?::uuid', dup.event.id));
@@ -159,8 +162,10 @@ try {
   const cashPrice = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', cashFirst.id)).price_minor);
   const receipt = await cashLedger.createReceipt(asDriver, cashFirst.id);
   await cashLedger.collect(asDriver, cashFirst.id, { amountMinor: receipt.dueMinor });
-  const cashIntent = await pay.createIntent(customer, cashFirst.id, { amountMinor: cashPrice });
-  await assert.rejects(pay.applyProviderEvent({ provider: 'fake', providerEventId: randomUUID(), intentId: cashIntent.id, eventType: 'captured' }, 'test-signature'), e => e.status === 409 && e.message === 'settlement_conflict');
+  const beforeCashIntent = provider.calls;
+  await assert.rejects(pay.createIntent(customer, cashFirst.id, { amountMinor: cashPrice }), e => e.status === 409 && e.message === 'settlement_conflict');
+  assert.equal(provider.calls, beforeCashIntent);
+  assert.equal(await f.db.one('SELECT id FROM payment_intents WHERE order_id=?', cashFirst.id), undefined);
   // A full card refund releases the order back to cash.
   const refunded = await settleByCard();
   const refundIntent = (await f.db.one('SELECT id FROM payment_intents WHERE order_id=?', refunded.id));
@@ -176,11 +181,17 @@ try {
   await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), secondPoll.id);
   const secondPollPrice = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', secondPoll.id)).price_minor);
   const secondPollReceipt = await cashLedger.createReceipt(asDriver, secondPoll.id);
+  const cashIntent = await pay.createIntent(customer, secondPoll.id, { amountMinor: secondPollPrice });
+  assert.equal((await f.call(`/orders/${secondPoll.id}/cash-receipt/collect`, { token: f.d1.token,
+    body: { amountMinor: secondPollReceipt.dueMinor }, expect: 409 })).error, 'settlement_conflict');
+  // Reproduce a legacy collector that predates the pending-intent HTTP gate, then deliver a late capture.
   await cashLedger.collect(asDriver, secondPoll.id, { amountMinor: secondPollReceipt.dueMinor });
-  await pay.createIntent(customer, secondPoll.id, { amountMinor: secondPollPrice });
+  await assert.rejects(pay.applyProviderEvent({ provider: 'fake', providerEventId: randomUUID(), intentId: cashIntent.id, eventType: 'captured' }, 'test-signature'), e => e.status === 409 && e.message === 'settlement_conflict');
   let polls = 0;
   provider.query = async id => ({ outcome: ++polls === 1 ? 'pending' : 'captured', providerRef: `fake:${id}` });
   try {
+    assert.equal((await pay.query(customer, secondPoll.id)).status, 'pending');
+    assert.equal(polls, 1, 'one provider request per poll');
     await assert.rejects(pay.query(customer, secondPoll.id), e => e.status === 409 && e.message === 'settlement_conflict');
     assert.equal(polls, 2, 'the second provider poll must use the same capture gate');
   } finally { delete provider.query; }
@@ -207,6 +218,26 @@ try {
     delete provider.query;
   }
   assert.equal((await staleQuery).status, 'refunded', 'an in-flight capture response rechecks status under the same lock as the gate');
+
+  // A card reservation can land between COD creation and cash collection. Neither the COD
+  // endpoint nor the legacy advance endpoint may take money while that charge stands.
+  for (const payer of ['sender', 'recipient']) {
+    const parcel = await f.book({ cashPayer: payer });
+    const status = payer === 'sender' ? 'at_pickup' : 'in_transit';
+    await f.db.run('UPDATE orders SET driver_id=?,status=?,assigned_at=? WHERE id=?', driver.id, status, Date.now(), parcel.id);
+    const amountMinor = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', parcel.id)).price_minor);
+    await pay.createCod(customer, parcel.id, goods);
+    const reserved = await pay.createIntent(customer, parcel.id, { amountMinor });
+    await assert.rejects(pay.collectCod(driver, parcel.id, { amountMinor: 100 }), /settlement_conflict/);
+    await pay.applyProviderEvent({ provider: 'fake', providerEventId: randomUUID(), intentId: reserved.id, eventType: 'captured' }, 'test-signature');
+    await assert.rejects(pay.collectCod(driver, parcel.id, { amountMinor: 100 }), /settlement_conflict/);
+    const body = { expectedStatus: status, requestId: randomUUID(), collectedCents: amountMinor,
+      code: payer === 'sender' ? parcel.pickupCode : parcel.handoverCode };
+    assert.equal((await f.call(`/orders/${parcel.id}/advance`, { token: f.d1.token, body, expect: 409 })).error, 'settlement_conflict');
+    assert.equal((await f.db.one('SELECT collected_cents FROM orders WHERE id=?', parcel.id)).collected_cents, null);
+    assert.equal(Number((await pay.getCod(driver, parcel.id)).collected_minor), 0);
+    await f.db.run("UPDATE orders SET status='completed',completed_at=? WHERE id=?", Date.now(), parcel.id);
+  }
 
   // T32: partial goods collection remits what was collected, the outstanding stays explicit, repeated
   // commands never double-move, and finance's exception authority closes a disputed COD terminally.

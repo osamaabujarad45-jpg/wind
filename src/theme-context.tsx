@@ -84,6 +84,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const name = resolveTheme(choice, captain, dark);
   const value = useMemo<Theme>(() => ({ ...themeKits[name], choice, setChoice, ready }), [name, choice, setChoice, ready]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const bg = value.palette.paper;
+    document.documentElement.style.backgroundColor = bg;
+    if (document.body) document.body.style.backgroundColor = bg;
+    const metas = document.querySelectorAll('meta[name="theme-color"]');
+    if (metas.length > 0) {
+      metas.forEach(meta => meta.setAttribute('content', bg));
+    } else {
+      const meta = document.createElement('meta');
+      meta.setAttribute('name', 'theme-color');
+      meta.setAttribute('content', bg);
+      document.head?.appendChild(meta);
+    }
+  }, [value.palette.paper]);
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 

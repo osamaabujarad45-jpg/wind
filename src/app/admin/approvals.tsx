@@ -9,6 +9,7 @@ import { api, useApi } from '../../api';
 import { city, isCity, isolate, ltr, type Merchant, type Subscription, type User } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
+import { useOnce } from '../../use-once';
 import { Button, confirm, Empty, ErrorText, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
@@ -25,6 +26,7 @@ export default function Approvals() {
   const placeSuggestions = useApi<{ suggestions: { id: number }[] }>('/admin/place-suggestions?status=pending', 30_000);
   const stats = useApi<{ pendingDrivers: number; pendingSubscriptions: number }>('/admin/stats', 30_000);
   const list = useRef<ScrollView>(null);
+  const once = useOnce();
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState('');
 
@@ -49,13 +51,13 @@ export default function Approvals() {
   const reload = async () => { await Promise.all([drivers.reload(), plans.reload(), stats.reload(), placeSuggestions.reload(), ...(shop ? [shops.reload()] : [])]); };
   const town = (place: string) => isCity(place) ? city(place)[language] : place;
 
-  async function decide(key: string, path: string, body: object) {
+  const decide = (key: string, path: string, body: object) => once(async () => {
     if (busy) return;
     setBusy(key); setFailure('');
     try { await api(path, body); haptic.success(); }
     catch (e) { haptic.error(); setFailure(err(e)); list.current?.scrollTo({ y: 0 }); } // another admin may have decided it first: the reload shows what happened
-    finally { setBusy(null); await reload(); }
-  }
+    finally { await reload(); setBusy(null); }
+  });
   const approveDriver = (u: User) => confirm(fill(c.approvalConfirm, { name: isolate(u.name) }),
     () => void decide(`driver${u.id}`, `/admin/users/${u.id}/approve`, u.captainApproval
       ? { expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision, expectedState: u.captainApproval.state } : {}), c.approve, c.cancel, false);

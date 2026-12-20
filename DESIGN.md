@@ -9,4 +9,4 @@ Wind is one Expo/React Native app (ride, send, shop; Arabic first, English secon
 
 Non-negotiables: one hero and one primary action per screen; state is a word plus an icon, never colour alone; Readex Pro via `face.*` with line height ≥ 1.7× size; 44 px touch targets; 200% text, TalkBack, RTL and reduced motion must work; the on-screen text budget (`docs/design/text-budget.json`) only goes down.
 
-Done means: `node scripts/design-check.mjs`, `node tests/design-tokens.test.mjs`, typecheck, lint, affected tests (Docker sandbox, one job at a time), `npm run screens` captures opened and the Arabic read, and a check on the physical Galaxy A53. Project rules, test sandbox, review and delivery gates are in [`AGENTS.md`](AGENTS.md).
+Done means: `node scripts/design-check.mjs`, `node tests/design-tokens.test.mjs`, typecheck, lint, affected tests (Docker sandbox, one job at a time), `npm run screens` captures opened and the Arabic read, and a check on the physical OPPO `CPH2127` (verify current device ID each time; Galaxy A53 is historical). Project rules, test sandbox, review and delivery gates are in [`AGENTS.md`](AGENTS.md).

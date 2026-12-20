@@ -5,6 +5,7 @@ import { api, useApi } from '../../api';
 import { fractionSettings, invalidSetting, tariffNumber, type Settings, defaultSettings } from '../../model';
 import { PasswordCard, useFormat } from '../../parts';
 import { useSession } from '../../session';
+import { useOnce } from '../../use-once';
 import { Button, Choices, confirm, ErrorText, Field, fill, haptic, Header, IconButton, ListGroup, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 import { router } from 'expo-router';
 import { space } from '../../theme';
@@ -47,7 +48,7 @@ export default function AdminSettings() {
 
 function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: SettingsResponse | null }) {
   const { me, refresh, signOut, language, setLanguage } = useSession();
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const scroll = useRef<ScrollView>(null);
   const [values, setValues] = useState(() => toText(initial));
   // Keys this admin has typed into since the server last confirmed the form. Only these are reviewed and sent:
@@ -74,7 +75,9 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     });
     setBaseline(current => current ? next : current); // a failed save left this unknown: do not invent a baseline
   }, [payroll]);
-  const inFlight = useRef(false); // a confirm built before this render must not send a second write
+  // Separate synchronous guards: web's window.confirm invokes commit() while save() is still on the stack.
+  const saveOnce = useOnce();
+  const commitOnce = useOnce();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [logoutError, setLogoutError] = useState('');
@@ -83,9 +86,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
   // The write carries exactly the keys the admin reviewed, so a concurrent edit to any other key survives.
   // `expected` is the value each of those keys had in the review: the server refuses the write if another admin
   // has changed one of them since, so a review never overwrites a change it did not show.
-  async function commit(patch: Record<string, number>, expected: Record<string, number>) {
-    if (inFlight.current) return;
-    inFlight.current = true;
+  const commit = (patch: Record<string, number>, expected: Record<string, number>) => commitOnce(async () => {
     setBusy(true);
     setError('');
     setMessage('');
@@ -108,10 +109,9 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
       haptic.error();
       setError(err(e));
     } finally {
-      inFlight.current = false;
       setBusy(false);
     }
-  }
+  });
 
   // After a failed save the last server state is unknown, so read /me directly. The session refresh
   // swallows network errors, which is why it cannot stand in for this read.
@@ -126,8 +126,8 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     } finally { setBusy(false); }
   }
 
-  async function save() {
-    if (busy || inFlight.current) return;
+  const save = () => saveOnce(async () => {
+    if (busy) return;
     setError('');
     setMessage('');
     // Catch it on the screen that can name the field, instead of letting the server
@@ -150,11 +150,11 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     if (!keys.length) { setMessage(c.saved); return; }
     // Shown the way the field shows it (percent for rates, ₪ for money), so the review reads like the form.
     const shown = (key: keyof Settings, value: number) => fractionSettings.includes(key) ? `${Math.round(value * 100)}%` : unitless(key) ? String(value) : money(value);
-    const changes = keys.map(key => `${c[`set_${key}`]}: ${shown(key, before[key])} → ${shown(key, numbers[key])}`);
+    const changes = keys.map(key => `${c[`set_${key}`]}: ${shown(key, before[key])} ${rtl ? '←' : '→'} ${shown(key, numbers[key])}`);
     const patch = Object.fromEntries(keys.map(key => [key, numbers[key]]));
     const expected = Object.fromEntries(keys.map(key => [key, before[key]]));
     confirm(fill(c.settingsReview, { changes: changes.join('\n') }), () => void commit(patch, expected), c.save, c.cancel, false);
-  }
+  });
 
   return <Screen scrollRef={scroll}>
     <Header title={c.settings} right={<IconButton icon="trail-sign-outline" label={c.roads} tone="muted" onPress={() => router.push('/roads')} />} />
@@ -198,21 +198,36 @@ function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [stopError, setStopError] = useState<{ id: number; message: string } | null>(null);
+  const [stoppingIdsState, setStoppingIdsState] = useState<Set<number>>(() => new Set());
+  const stoppingIds = useRef<Set<number>>(new Set());
   const sectionY = useRef(0);
   const rowY = useRef<Record<number, number>>({});
+  const createOnce = useOnce();
   const set = (key: keyof typeof blank) => (v: string) => { setForm(f => ({ ...f, [key]: v })); setError(''); setStopError(null); setMessage(''); };
-  async function create() {
+  const create = () => createOnce(async () => {
     setBusy(true); setError(''); setStopError(null); setMessage('');
     try {
       await api('/admin/promos', { code: form.code.trim(), amount: tariffNumber(form.amount), maxUses: tariffNumber(form.maxUses), days: tariffNumber(form.days), firstOrderOnly: form.firstOrderOnly });
       haptic.success(); setForm(blank); setMessage(c.promoCreated); reload();
     } catch (e) { haptic.error(); setError(err(e)); } finally { setBusy(false); }
-  }
+  });
   const revealStopError = (id: number) => {
     requestAnimationFrame(() => scroll.current?.scrollTo({ y: Math.max(0, sectionY.current + (rowY.current[id] ?? 0) - space[4]), animated: true }));
   };
-  const stop = (p: Promo) => confirm(c.promoDeactivateConfirm, () => { setError(''); setStopError(null); api(`/admin/promos/${p.id}/deactivate`, {}).then(() => { haptic.success(); reload(); })
-    .catch(e => { setStopError({ id: p.id, message: err(e) }); revealStopError(p.id); }); }, c.promoDeactivate, c.no);
+  const stop = (p: Promo) => confirm(c.promoDeactivateConfirm, () => {
+    if (stoppingIds.current.has(p.id)) return;
+    stoppingIds.current.add(p.id);
+    setStoppingIdsState(prev => { const next = new Set(prev); next.add(p.id); return next; });
+    void (async () => {
+      setError(''); setStopError(null);
+      try { await api(`/admin/promos/${p.id}/deactivate`, {}); haptic.success(); await reload(); }
+      catch (e) { setStopError({ id: p.id, message: err(e) }); revealStopError(p.id); }
+      finally {
+        stoppingIds.current.delete(p.id);
+        setStoppingIdsState(prev => { if (!prev.has(p.id)) return prev; const next = new Set(prev); next.delete(p.id); return next; });
+      }
+    })();
+  }, c.promoDeactivate, c.no);
   return <AdminLine onLayout={e => { sectionY.current = e.nativeEvent.layout.y; }}>
     <Txt variant="h2" header>{c.promos}</Txt>
     <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.promosHint}</Txt>
@@ -226,7 +241,7 @@ function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
         <Txt variant="micro">{fill(c.promoUses, { n: p.uses, max: p.maxUses, t: date(p.expiresAt) })}{p.firstOrderOnly ? ` · ${c.promoFirstOnly}` : ''}</Txt>
         {stopError?.id === p.id && <ErrorText>{stopError.message}</ErrorText>}
       </View>
-      {p.live && <IconButton icon="pause-circle-outline" tone="muted" label={`${c.promoDeactivate} ${p.code}`} onPress={() => stop(p)} />}
+      {p.live && <IconButton icon="pause-circle-outline" tone="muted" disabled={stoppingIdsState.has(p.id)} label={`${c.promoDeactivate} ${p.code}`} onPress={() => stop(p)} />}
       </Row>
     </View>)}
     <View style={{ marginTop: space[3] }}>

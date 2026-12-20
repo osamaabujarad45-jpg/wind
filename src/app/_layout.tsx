@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -85,7 +85,7 @@ function OfflineOrders({ summary }: { summary: OfflineSummary }) {
 function Routes() {
   const { palette } = useTheme();
   const { ready, offline, locationCleanupRequired, offlineSummary, me, onboarded, refresh } = useSession();
-  const { c } = useCopy();
+  const { c, openLink } = useCopy();
   const mustUpdate = useSyncExternalStore(subscribeClientUpdate, clientUpdateRequired);
   const rootKey = useRootNavigationState()?.key;
   const canOpenNotification = ready && !offline && !locationCleanupRequired && !mustUpdate && !!rootKey;
@@ -98,8 +98,8 @@ function Routes() {
     <Empty icon="cloud-download-outline" title={c.updateRequired} body={c.updateRequiredDesc} action={Platform.OS === 'web'
       ? <Button title={c.updateRequiredWeb} onPress={() => window.location.reload()} />
       : <View style={{ gap: 10, alignSelf: 'stretch' }}>
-        {UPDATE_URL && <Button title={c.updateRequired} icon="cloud-download-outline" onPress={() => { void Linking.openURL(UPDATE_URL!); }} />}
-        {SUPPORT_URL && <Button title={c.support} icon="chatbubble-outline" variant="ghost" onPress={() => { void Linking.openURL(SUPPORT_URL!); }} />}
+        {UPDATE_URL && <Button title={c.updateRequired} icon="cloud-download-outline" onPress={() => openLink(UPDATE_URL!)} />}
+        {SUPPORT_URL && <Button title={c.support} icon="chatbubble-outline" variant="ghost" onPress={() => openLink(SUPPORT_URL!)} />}
       </View>} />
   </View>;
   if (!ready) return null;

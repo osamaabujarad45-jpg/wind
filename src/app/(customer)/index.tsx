@@ -38,6 +38,8 @@ const bookNearby = (service: Service, hit: EnrichedMapHit) => {
   router.push({ pathname: '/book', params: { service, pick: 'to', to: placeCity, toLat: String(hit.latitude), toLng: String(hit.longitude), toNote: hit.name } });
 };
 
+const placeKey = (city: string, note: string) => `${city.length}:${city}:${note}`;
+
 export default function Home() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
@@ -95,7 +97,7 @@ export default function Home() {
       ? {
           ...built,
           recent: cachedPlaces.recent.filter(item =>
-            !built.saved.some(s => JSON.stringify([s.city, s.note]) === JSON.stringify([item.city, item.note]))
+            !built.saved.some(s => placeKey(s.city, s.note) === placeKey(item.city, item.note))
           ),
         }
       : built;
@@ -116,11 +118,11 @@ export default function Home() {
 
   // Keep landmark and pin together. Recent destinations reuse an order ID rather than putting the address in the URL.
   const saved = (places !== undefined ? places.saved : (cachedPlaces?.saved ?? [])).filter(place => isServiceStop(place.city, place.point));
-  const seen = new Set(saved.map(place => JSON.stringify([place.city, place.note])));
+  const seen = new Set(saved.map(place => placeKey(place.city, place.note)));
   const recentPlaces = data !== undefined
     ? orders.flatMap(order => {
         if (isOpen(order) || order.status === 'cancelled' || !order.dropoffNote || !isServiceStop(order.dropoffCity, order.dropoffPoint)) return [];
-        const key = JSON.stringify([order.dropoffCity, order.dropoffNote]);
+        const key = placeKey(order.dropoffCity, order.dropoffNote);
         if (seen.has(key)) return [];
         seen.add(key);
         return [{ key: `${order.id}:dropoff`, note: order.dropoffNote, city: order.dropoffCity, point: order.dropoffPoint ?? null,
@@ -128,7 +130,7 @@ export default function Home() {
       }).slice(0, 3)
     : (cachedPlaces?.recent ?? []).flatMap(item => {
         if (!item.note || !isServiceStop(item.city, item.point)) return [];
-        const key = JSON.stringify([item.city, item.note]);
+        const key = placeKey(item.city, item.note);
         if (seen.has(key)) return [];
         seen.add(key);
         return [{ key: `${item.orderId}:dropoff`, note: item.note, city: item.city, point: item.point,
