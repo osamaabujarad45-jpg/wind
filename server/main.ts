@@ -60,6 +60,7 @@ import { registerWalletRoutes } from './domain/wallet.ts';
 import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
+import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -806,6 +807,7 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
     const stats = await driverStatsBatch(ids);
     for (const id of ids) {
       if (accountModes && !await captainOnline(reader, id, now)) continue;
+      if (await eligibility.documentExpired(id, now)) continue;
       eligible.set(id, { load: await activeLoad(id, reader), stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
     }
   }
@@ -4355,7 +4357,8 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
       order.id, Number(params[1]), Date.now() - OFFER_TTL)) ?? fail(409, 'offer_expired');
     if (body?.expectedPrice !== undefined && Number(f.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
     if (staleOfferRevision(f.revision, body?.expectedRevision)) fail(409, 'offer_changed');
-    if (!servesFor(f.vehicle).includes(order.service) || await profileAssignmentRefusal({ id: order.id, service: order.service }, Number(f.id))) fail(409, 'offer_expired');
+    if (!servesFor(f.vehicle).includes(order.service) || await profileAssignmentRefusal({ id: order.id, service: order.service }, Number(f.id))
+      || await eligibility.documentRefusal(Number(f.id))) fail(409, 'offer_expired');
     // Offers outlive a driver's next job while they can still pool (RIDE-13): one that no longer fits the vehicle has lapsed.
     const offerCarrying = await activeLoad(Number(f.id));
     if (!canTake(offerCarrying, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle as Vehicle | null)) fail(409, 'offer_expired');
@@ -5381,6 +5384,7 @@ registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, t
   permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
   modeRefusal: profileAssignmentRefusal, documentRefusal: id => eligibility.documentRefusal(id), orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
   profileSwitching: accountModes, eligibility, measured: () => measuredCapability(persistence) });
+registerDriverDocsRoutes(route, { db: persistence, one, all, run, fail, need });
 
 route('GET', '/api/driver/cash', async ({ user, query }) => {
   need(user, 'driver');

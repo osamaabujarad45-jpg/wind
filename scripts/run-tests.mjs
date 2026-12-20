@@ -260,7 +260,8 @@ const suites = [
   "wallet-contract.test.mjs",
   "wallet-screen.test.mjs",
   "map-cancel-ui-qa.test.mjs",
-  "parcel-scope-gate.test.mjs"
+  "parcel-scope-gate.test.mjs",
+  "sqlite-driver-docs.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

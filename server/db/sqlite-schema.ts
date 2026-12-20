@@ -592,6 +592,61 @@ for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
 if (!orderCols.includes('payment_method'))
   db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','card','apple_pay','google_pay','mada'))");
 initializeSqliteAccountProfiles(db);
+// P63.3 (PR-P0-B): persisted captain document & vehicle eligibility on SQLite (additive; user_version stays 3 for rollback).
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS driver_doc_vehicles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plate TEXT NOT NULL UNIQUE,
+      class TEXT NOT NULL CHECK (class IN ('bicycle','motorcycle','car','van','truck')),
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+      state TEXT NOT NULL CHECK (state IN ('approved','suspended','expired')),
+      valid_until INTEGER NOT NULL,
+      reviewer_id INTEGER NOT NULL REFERENCES users(id),
+      evidence_ref TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 3 AND 160),
+      reason TEXT NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS driver_doc_eligibility (
+      driver_id INTEGER PRIMARY KEY REFERENCES users(id),
+      vehicle_id INTEGER NOT NULL REFERENCES driver_doc_vehicles(id),
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+      enrolled INTEGER NOT NULL DEFAULT 1 CHECK (enrolled IN (0,1)),
+      state TEXT NOT NULL CHECK (state IN ('approved','suspended','expired')),
+      valid_until INTEGER NOT NULL,
+      reviewer_id INTEGER NOT NULL REFERENCES users(id),
+      evidence_ref TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 3 AND 160),
+      reason TEXT NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS driver_doc_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      driver_id INTEGER REFERENCES users(id),
+      vehicle_id INTEGER REFERENCES driver_doc_vehicles(id),
+      vehicle_revision INTEGER,
+      kind TEXT NOT NULL CHECK (kind IN ('driver_license','vehicle_registration','vehicle_inspection','insurance_or_waiver')),
+      outcome TEXT NOT NULL CHECK (outcome IN ('approved','rejected','invalid','suspended')),
+      valid_from INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL CHECK (expires_at > valid_from),
+      evidence_ref TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 3 AND 160),
+      reviewer_id INTEGER NOT NULL REFERENCES users(id),
+      reason TEXT NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),
+      created_at INTEGER NOT NULL,
+      CHECK ((driver_id IS NULL) <> (vehicle_id IS NULL)),
+      CHECK ((kind = 'driver_license' AND driver_id IS NOT NULL)
+        OR (kind IN ('vehicle_registration','vehicle_inspection') AND vehicle_id IS NOT NULL AND vehicle_revision IS NOT NULL)
+        OR (kind = 'insurance_or_waiver' AND (driver_id IS NOT NULL OR vehicle_id IS NOT NULL)))
+    );
+    CREATE INDEX IF NOT EXISTS idx_driver_doc_checks_driver_kind ON driver_doc_checks(driver_id, kind, id DESC) WHERE driver_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_driver_doc_checks_vehicle_kind ON driver_doc_checks(vehicle_id, kind, id DESC) WHERE vehicle_id IS NOT NULL;
+    CREATE TRIGGER IF NOT EXISTS driver_doc_checks_no_update BEFORE UPDATE ON driver_doc_checks
+      BEGIN SELECT RAISE(ABORT, 'verification checks are append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS driver_doc_checks_no_delete BEFORE DELETE ON driver_doc_checks
+      BEGIN SELECT RAISE(ABORT, 'verification checks are append-only'); END;
+  `);
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.
 db.exec('BEGIN IMMEDIATE');

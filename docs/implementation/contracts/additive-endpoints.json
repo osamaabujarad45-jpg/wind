@@ -863,6 +863,16 @@
       "endpoints": [
         { "method": "GET", "path": "/api/me/wallet", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "p63-sqlite-driver-docs",
+      "source": "server/domain/driver-docs.ts",
+      "registrar": "registerDriverDocsRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/driver-docs/:driverId", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/driver-docs/:driverId", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/driver-docs/:driverId/revoke", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

@@ -56,12 +56,46 @@ export async function measuredScopes(db: Persistence, orderIds: number[]) {
 
 export type DocumentRefusal = 'driver_document_invalid' | 'vehicle_document_invalid';
 
-/** P63.3: the first lapsed document of an enrolled captain, or null. The rules are base()'s: the latest record of each kind must be
- *  approved, already valid and not yet expired, and vehicle papers must match the linked vehicle's current revision. A captain outside
- *  the measured cohort, SQLite and a schema without the eligibility tables keep the legacy flow. Read-only: base() re-checks under its
- *  locks, so this only refuses earlier (browsing, offers, admin lists), never approves. */
+/** P63.3: the first lapsed document of an enrolled captain, or null. Enforced on BOTH PostgreSQL and SQLite:
+ *  the latest record of each required kind (driver_license, vehicle_registration, vehicle_inspection) must be approved,
+ *  already valid and not yet expired, and vehicle papers must match the linked vehicle's current revision and class.
+ *  On SQLite, WIND_SQLITE_DRIVER_DOCS=required fails closed for captains without an eligibility row; otherwise any
+ *  captain with a persisted eligibility or license check row is strictly enforced. Read-only: callers re-check under
+ *  locks before mutating custody. */
 export async function driverDocumentRefusal(db: Persistence, driverId: number, now = Date.now()): Promise<DocumentRefusal | null> {
-  if (db.backend !== 'postgres') return null;
+  if (db.backend !== 'postgres') {
+    const tables = await db.memo('sqliteDocTables', async () => {
+      const rows = await db.all("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('driver_doc_eligibility','driver_doc_vehicles','driver_doc_checks')");
+      return rows.length === 3;
+    });
+    if (!tables) return null;
+    const required = process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
+    const cohort = await db.one('SELECT vehicle_id,enrolled,state,valid_until FROM driver_doc_eligibility WHERE driver_id=?', driverId);
+    const latestDriver = (kind: string) =>
+      db.one('SELECT outcome,valid_from,expires_at FROM driver_doc_checks WHERE driver_id=? AND kind=? ORDER BY id DESC LIMIT 1', driverId, kind);
+    const valid = (c: Row | undefined, vehicleRevision?: unknown) => !!c && c.outcome === 'approved' && Number(c.valid_from) <= now
+      && Number(c.expires_at) > now && (vehicleRevision === undefined || Number(c.vehicle_revision) === Number(vehicleRevision));
+    if (!cohort) {
+      if (required) return 'driver_document_invalid';
+      const check = await latestDriver('driver_license');
+      return check && !valid(check) ? 'driver_document_invalid' : null;
+    }
+    if (!Number(cohort.enrolled)) return required ? 'driver_document_invalid' : null;
+    if (cohort.state !== 'approved' || Number(cohort.valid_until) <= now) return 'driver_document_invalid';
+    if (!valid(await latestDriver('driver_license'))) return 'driver_document_invalid';
+    const [vehicle, user] = await Promise.all([
+      db.one('SELECT id,class,revision,state,valid_until FROM driver_doc_vehicles WHERE id=?', cohort.vehicle_id),
+      db.one('SELECT vehicle FROM users WHERE id=?', driverId),
+    ]);
+    if (!vehicle || vehicle.state !== 'approved' || Number(vehicle.valid_until) <= now || user?.vehicle !== vehicle.class)
+      return 'vehicle_document_invalid';
+    for (const kind of ['vehicle_registration', 'vehicle_inspection']) {
+      const check = await db.one('SELECT outcome,valid_from,expires_at,vehicle_revision FROM driver_doc_checks WHERE vehicle_id=? AND kind=? ORDER BY id DESC LIMIT 1',
+        Number(vehicle.id), kind);
+      if (!valid(check, vehicle.revision)) return 'vehicle_document_invalid';
+    }
+    return null;
+  }
   const tables = await db.memo('documentTables', () => db.one("SELECT to_regclass('driver_eligibility') d,to_regclass('verification_checks') c"));
   if (!tables?.d || !tables.c) return null;
   const cohort = await db.one('SELECT vehicle_id,enrolled FROM driver_eligibility WHERE driver_id=?', driverId);
@@ -285,9 +319,9 @@ export class Eligibility {
     if (requested!==undefined && requested!==1) this.fail(400,'invalid_capacity_protocol');
     if (expectedRequirementsRevision!==undefined) this.int(expectedRequirementsRevision,1,Number.MAX_SAFE_INTEGER);
     // P63.3: a lapsed document refuses accept, offer, offer acceptance, dispatch and admin assign before any capability branch,
-    // so a partially upgraded schema cannot skip it.
+    // so a partially upgraded schema cannot skip it. Customer offer_accept returns privacy-safe offer_expired.
     const lapsed=await this.documentRefusal(driverId);
-    if (lapsed) this.fail(409,lapsed);
+    if (lapsed) this.fail(409, kind === 'offer_accept' ? 'offer_expired' : lapsed);
     if (!(await measuredCapability(this.db))) {
       if (requested!==undefined) this.fail(409,'measured_protocol_unavailable');
       // A partially upgraded PostgreSQL schema may already contain enrolled drivers or

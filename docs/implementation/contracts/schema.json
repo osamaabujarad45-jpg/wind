@@ -64,6 +64,18 @@
     },
     {
       "type": "index",
+      "name": "idx_driver_doc_checks_driver_kind",
+      "tableName": "driver_doc_checks",
+      "sql": "CREATE INDEX idx_driver_doc_checks_driver_kind ON driver_doc_checks(driver_id, kind, id DESC) WHERE driver_id IS NOT NULL"
+    },
+    {
+      "type": "index",
+      "name": "idx_driver_doc_checks_vehicle_kind",
+      "tableName": "driver_doc_checks",
+      "sql": "CREATE INDEX idx_driver_doc_checks_vehicle_kind ON driver_doc_checks(vehicle_id, kind, id DESC) WHERE vehicle_id IS NOT NULL"
+    },
+    {
+      "type": "index",
       "name": "idx_orders_customer_status_id",
       "tableName": "orders",
       "sql": "CREATE INDEX idx_orders_customer_status_id ON orders(customer_id, status, id DESC)"
@@ -400,6 +412,24 @@
     },
     {
       "type": "table",
+      "name": "driver_doc_checks",
+      "tableName": "driver_doc_checks",
+      "sql": "CREATE TABLE driver_doc_checks (\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\n      driver_id INTEGER REFERENCES users(id),\n      vehicle_id INTEGER REFERENCES driver_doc_vehicles(id),\n      vehicle_revision INTEGER,\n      kind TEXT NOT NULL CHECK (kind IN ('driver_license','vehicle_registration','vehicle_inspection','insurance_or_waiver')),\n      outcome TEXT NOT NULL CHECK (outcome IN ('approved','rejected','invalid','suspended')),\n      valid_from INTEGER NOT NULL,\n      expires_at INTEGER NOT NULL CHECK (expires_at > valid_from),\n      evidence_ref TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 3 AND 160),\n      reviewer_id INTEGER NOT NULL REFERENCES users(id),\n      reason TEXT NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),\n      created_at INTEGER NOT NULL,\n      CHECK ((driver_id IS NULL) <> (vehicle_id IS NULL)),\n      CHECK ((kind = 'driver_license' AND driver_id IS NOT NULL)\n        OR (kind IN ('vehicle_registration','vehicle_inspection') AND vehicle_id IS NOT NULL AND vehicle_revision IS NOT NULL)\n        OR (kind = 'insurance_or_waiver' AND (driver_id IS NOT NULL OR vehicle_id IS NOT NULL)))\n    )"
+    },
+    {
+      "type": "table",
+      "name": "driver_doc_eligibility",
+      "tableName": "driver_doc_eligibility",
+      "sql": "CREATE TABLE driver_doc_eligibility (\n      driver_id INTEGER PRIMARY KEY REFERENCES users(id),\n      vehicle_id INTEGER NOT NULL REFERENCES driver_doc_vehicles(id),\n      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),\n      enrolled INTEGER NOT NULL DEFAULT 1 CHECK (enrolled IN (0,1)),\n      state TEXT NOT NULL CHECK (state IN ('approved','suspended','expired')),\n      valid_until INTEGER NOT NULL,\n      reviewer_id INTEGER NOT NULL REFERENCES users(id),\n      evidence_ref TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 3 AND 160),\n      reason TEXT NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),\n      updated_at INTEGER NOT NULL\n    )"
+    },
+    {
+      "type": "table",
+      "name": "driver_doc_vehicles",
+      "tableName": "driver_doc_vehicles",
+      "sql": "CREATE TABLE driver_doc_vehicles (\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\n      plate TEXT NOT NULL UNIQUE,\n      class TEXT NOT NULL CHECK (class IN ('bicycle','motorcycle','car','van','truck')),\n      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),\n      state TEXT NOT NULL CHECK (state IN ('approved','suspended','expired')),\n      valid_until INTEGER NOT NULL,\n      reviewer_id INTEGER NOT NULL REFERENCES users(id),\n      evidence_ref TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 3 AND 160),\n      reason TEXT NOT NULL CHECK (length(reason) BETWEEN 5 AND 500),\n      updated_at INTEGER NOT NULL\n    )"
+    },
+    {
+      "type": "table",
       "name": "driver_locations",
       "tableName": "driver_locations",
       "sql": "CREATE TABLE driver_locations (\n  driver_id INTEGER PRIMARY KEY REFERENCES users(id), lat REAL NOT NULL, lng REAL NOT NULL, updated_at INTEGER NOT NULL, heading REAL, accuracy REAL, good_lat REAL, good_lng REAL, good_at INTEGER, good_acc REAL)"
@@ -733,6 +763,18 @@
       "name": "cash_entries_no_edit",
       "tableName": "cash_entries",
       "sql": "CREATE TRIGGER cash_entries_no_edit BEFORE UPDATE ON cash_entries\n  WHEN OLD.status <> 'pending'\n    OR OLD.kind <> 'remittance'\n    OR NEW.status NOT IN ('confirmed','disputed')\n    OR NEW.decided_at IS NULL\n    OR OLD.resolved_by IS NOT NULL\n    OR OLD.resolution_note IS NOT NULL\n    OR ((NEW.resolved_by IS NULL) <> (NEW.resolution_note IS NULL))\n    OR (NEW.resolution_note IS NOT NULL AND length(trim(NEW.resolution_note)) < 5)\n    OR NEW.id IS NOT OLD.id\n    OR NEW.driver_id IS NOT OLD.driver_id\n    OR NEW.kind IS NOT OLD.kind\n    OR NEW.amount_cents IS NOT OLD.amount_cents\n    OR NEW.note IS NOT OLD.note\n    OR NEW.recorded_by IS NOT OLD.recorded_by\n    OR NEW.created_at IS NOT OLD.created_at\n    OR NEW.request_id IS NOT OLD.request_id\n    OR NEW.order_id IS NOT OLD.order_id\n    OR NEW.source IS NOT OLD.source\n  BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "driver_doc_checks_no_delete",
+      "tableName": "driver_doc_checks",
+      "sql": "CREATE TRIGGER driver_doc_checks_no_delete BEFORE DELETE ON driver_doc_checks\n      BEGIN SELECT RAISE(ABORT, 'verification checks are append-only'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "driver_doc_checks_no_update",
+      "tableName": "driver_doc_checks",
+      "sql": "CREATE TRIGGER driver_doc_checks_no_update BEFORE UPDATE ON driver_doc_checks\n      BEGIN SELECT RAISE(ABORT, 'verification checks are append-only'); END"
     },
     {
       "type": "trigger",
@@ -1565,6 +1607,353 @@
           "seq": 0,
           "table": "orders",
           "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "driver_doc_checks",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "driver_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "vehicle_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "vehicle_revision",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "kind",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "outcome",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "valid_from",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "expires_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "evidence_ref",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "reviewer_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "reason",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "reviewer_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "driver_doc_vehicles",
+          "from": "vehicle_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "users",
+          "from": "driver_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "driver_doc_eligibility",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "driver_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "vehicle_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "revision",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "1",
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "enrolled",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "1",
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "state",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "valid_until",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "reviewer_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "evidence_ref",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "reason",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "updated_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "reviewer_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "driver_doc_vehicles",
+          "from": "vehicle_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "users",
+          "from": "driver_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "driver_doc_vehicles",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "plate",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "class",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "revision",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "1",
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "state",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "valid_until",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "reviewer_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "evidence_ref",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "reason",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "updated_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "reviewer_id",
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",
