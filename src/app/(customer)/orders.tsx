@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, type TextInput } from 'react-native';
+import { FlatList, StyleSheet, View, type TextInput } from 'react-native';
 import { router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { city, foldPlace, isolate, isOpen, orderCode, type Service } from '../../model';
@@ -9,7 +9,7 @@ import { useSession } from '../../session';
 import { radius, space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { storage } from '../../storage';
-import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
@@ -83,7 +83,8 @@ export default function Orders() {
   const footer = !empty ? undefined : filtered
     ? <Button title={c.seeAll} variant={partialHistory ? 'ghost' : 'primary'} onPress={clearFilters} />
     : period === 'current' ? <Button title={c.home} onPress={() => router.navigate('/')} /> : undefined;
-  return <Screen onRefresh={reload} footer={footer}>
+  const refreshControl = usePullRefresh(reload);
+  const header = <View>
     <Header title={c.orders} />
     <Choices tabs="underline" label={c.orders} items={[{ key: 'current', label: c.personalCurrent }, { key: 'past', label: c.personalPast }]}
       value={period} onChange={setPeriod} />
@@ -105,11 +106,28 @@ export default function Orders() {
         <Txt variant="h2" center header>{filtered ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
       </View>}
     </View>
-    {!visible || (error && visible.length === 0)
-      ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />)
-      : visible.map(order => <View key={order.id} style={{ borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+  </View>;
+  return <Screen scroll={false} footer={footer}>
+    <FlatList
+      data={error && visible?.length === 0 ? [] : visible ?? []}
+      extraData={rtl}
+      keyExtractor={order => String(order.id)}
+      renderItem={({ item: order }) => <View style={{ borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <OrderRow order={order} grounded />
-      </View>)}
-    {visible && period === 'past' && <MoreOrders more={more} />}
+      </View>}
+      ListHeaderComponent={header}
+      ListEmptyComponent={!visible || (error && visible.length === 0)
+        ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />)
+        : undefined}
+      ListFooterComponent={visible && period === 'past' ? <MoreOrders more={more} /> : null}
+      refreshControl={refreshControl}
+      style={screenScrollStyle}
+      contentContainerStyle={screenContentStyle}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    />
   </Screen>;
 }

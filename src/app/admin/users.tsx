@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSession } from '../../session';
-import { ScrollView, View } from 'react-native';
+import { FlatList, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AdminActions, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, ApiError, useApi } from '../../api';
@@ -8,7 +8,7 @@ import { isolate, listSep, ltr, vehicles, type Role, type User, type Vehicle } f
 import { useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import {
-  Button, Card, Choices, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy,
+  Button, Card, Choices, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh,
 } from '../../ui';
 import { useTheme } from '../../theme-context';
 import { SkeletonList } from '../../wind-kit';
@@ -40,8 +40,8 @@ export default function Users() {
   // One user open at a time: a closed row is a scannable line (design review 17 Nov: ~300 px and four buttons per user).
   const [openId, setOpenId] = useState<number | null>(null);
   // The list is long and the error line sits above it: a failed action scrolls up to it, the card stays open as it was.
-  const list = useRef<ScrollView>(null);
-  const fail = (message: string) => { setActionError(message); list.current?.scrollTo({ y: 0 }); };
+  const list = useRef<FlatList<User>>(null);
+  const fail = (message: string) => { setActionError(message); list.current?.scrollToOffset({ offset: 0, animated: true }); };
   const [temp, setTemp] = useState<{ id: number; password: string } | null>(null);
   // Support caller check: a one-time code goes to the user's verified email and the caller reads it back.
   const [identity, setIdentity] = useState<{ id: number; code: string; confirmedAt?: number; proof?: string } | null>(null);
@@ -104,15 +104,23 @@ export default function Users() {
     } finally { pending.current = null; setBusy(null); }
   }
 
-  return <Screen onRefresh={reload} scrollRef={list}>
+  const refreshControl = usePullRefresh(reload);
+  const header = <View>
     <Header title={c.users} />
     <Field label={c.search} value={q} onChangeText={setQ} placeholder={c.usersSearch} />
     <View style={{ marginBottom: 12 }}>
       <AdminTabs label={c.users} items={(['all', 'customer', 'driver', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : c[key] }))} value={role} onChange={setRole} />
     </View>
     <ErrorText>{actionError || (error && err(error))}</ErrorText>
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0 ? <Empty icon="people-outline" title={c.noUsers} />
-      : data.map(user => <AdminLine key={user.id}>
+  </View>;
+
+  return <Screen scroll={false}>
+    <FlatList
+      ref={list}
+      data={data ?? []}
+      extraData={{ openId, busy, editing, temp, identity, attestation, columns, language }}
+      keyExtractor={user => String(user.id)}
+      renderItem={({ item: user }) => <AdminLine>
         <Press onPress={() => setOpenId(openId === user.id ? null : user.id)} accessibilityState={{ expanded: openId === user.id }}
           accessibilityLabel={[user.name, user.phone, c[user.role], c[user.status], user.vehicle && c[user.vehicle], user.permanentlyApprovedAt && c.permanentlyApproved].filter(Boolean).join(listSep(language))}
           style={{ minHeight: 44, justifyContent: 'center' }}>
@@ -192,6 +200,17 @@ export default function Users() {
               onPress={() => confirm(fill(c.deleteUserConfirm, { name: isolate(user.name) }), () => action(user, '', undefined, 'DELETE'), c.deleteAccount, c.cancel)} />
             </>}
           </View>}
-      </AdminLine>)}
+      </AdminLine>}
+      ListHeaderComponent={header}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="people-outline" title={c.noUsers} />}
+      refreshControl={refreshControl}
+      style={screenScrollStyle}
+      contentContainerStyle={screenContentStyle}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    />
   </Screen>;
 }

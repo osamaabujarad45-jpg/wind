@@ -75,7 +75,7 @@ export function CaptainCarStep({ value, onChange, onNext, busy }: {
 
     <Field label={c.captainMakeModel} value={value.make} onChangeText={make => onChange({ ...value, make })}
       placeholder={c.captainMakeHint} maxLength={40} disabled={busy} />
-    <Row gap={8} style={{ alignItems: 'flex-start' }}>
+    <Row gap={space[2]} style={{ alignItems: 'flex-start' }}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Field label={c.captainColour} value={value.colour} onChangeText={colour => onChange({ ...value, colour })}
           placeholder={c.captainColourHint} maxLength={30} disabled={busy} />
@@ -91,9 +91,9 @@ export function CaptainCarStep({ value, onChange, onNext, busy }: {
       onChangeText={plate => onChange({ ...value, plate })}
       placeholder={c.plateHint} maxLength={12} disabled={busy} />
 
-    {maxSeats > 0 && <Row gap={12} style={styles.splitRow}>
+    {maxSeats > 0 && <Row gap={space[3]} style={styles.splitRow}>
       <Txt variant="title" style={{ flex: 1 }}>{c.captainSeatsLabel}</Txt>
-      <Row gap={8}>
+      <Row gap={space[2]}>
         <Press accessibilityRole="button" accessibilityLabel={aloud(`${c.stepperDecrease} ${c.captainSeatsLabel}`)}
           disabled={busy || value.seats <= minSeats}
           onPress={() => onChange({ ...value, seats: clampSeats(value.vehicle, value.seats - 1) })}
@@ -110,7 +110,7 @@ export function CaptainCarStep({ value, onChange, onNext, busy }: {
       </Row>
     </Row>}
 
-    {canShare && <Row gap={12} style={styles.splitRow}>
+    {canShare && <Row gap={space[3]} style={styles.splitRow}>
       <View style={{ flex: 1 }}>
         <Txt variant="title">{c.captainSharedTitle}</Txt>
         <Txt variant="caption">{fill(c.captainSharedSub, { p: money(9) })}</Txt>
@@ -339,7 +339,7 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
 
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={resetAndClose}>
     <View style={[styles.camBackdrop, { backgroundColor: night.paper }]}>
-      <Row gap={12} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+      <Row gap={space[3]} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={resetAndClose}
           style={[styles.camClose, { backgroundColor: night.muted }]}>
           <Ionicons name="close" size={20} color={night.ink} />
@@ -347,15 +347,15 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
         <View style={[styles.camTag, { backgroundColor: night.muted }]}>
           <Txt variant="label" style={{ color: night.ink }}>{docTitle}</Txt>
         </View>
-        <View style={{ width: 44 }} />
+        <View style={{ width: sizes.touchMin }} />
       </Row>
 
       <View style={[styles.camFrame, { borderColor: night.forest, backgroundColor: night.card }]}>
         <Ionicons name={docKey === 'selfie' ? 'person-outline' : 'document-text-outline'} size={42} color={night.forest} />
-        {webDraft && <Txt variant="caption" center style={{ color: night.ink, marginTop: 8 }}>{webDraft.label}</Txt>}
+        {webDraft && <Txt variant="caption" center style={{ color: night.ink, marginTop: space[2] }}>{webDraft.label}</Txt>}
       </View>
 
-      <View style={{ alignItems: 'center', gap: 10 }}>
+      <View style={{ alignItems: 'center', gap: space[2] }}>
         <Txt variant="title" center style={{ color: night.ink }}>{c.docCameraFrameHint}</Txt>
         {webDraft && <View style={[styles.camStatusRow, { flexDirection: row }]}>
           <View style={[styles.camChip, { backgroundColor: webDraft.cornersOk ? night.olivePale : night.warnPale }]}>
@@ -370,10 +370,10 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
         <Txt variant="caption" center style={{ color: night.secondary }}>{c.docCameraNoFlashHint}</Txt>
       </View>
 
-      {!!pickerError && <View style={{ paddingHorizontal: 4 }}><ErrorText>{pickerError}</ErrorText></View>}
+      {!!pickerError && <View style={{ paddingHorizontal: space[1] }}><ErrorText>{pickerError}</ErrorText></View>}
 
       {isWeb ? <View style={styles.camFooter}>
-        {webDraft ? <View style={{ width: '100%', gap: 10 }}>
+        {webDraft ? <View style={{ width: '100%', gap: space[2] }}>
           <Press accessibilityRole="button" accessibilityLabel={aloud(c.docCameraConfirm)}
             onPress={() => {
               onCaptured(docKey, {
@@ -426,7 +426,7 @@ export function DocCameraModal({ visible, docKey, docTitle, onCaptured, onClose 
 const useStyles = themedStyles(palette => StyleSheet.create({
   stack: { gap: space[3] },
   stepCol: { flex: 1, gap: space[1] },
-  stepBar: { height: 4, borderRadius: 2 },
+  stepBar: { height: space[1], borderRadius: radius.pill },
   chipsWrap: { flexWrap: 'wrap', gap: space[2] },
   chip: { minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.md, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   splitRow: { justifyContent: 'space-between', alignItems: 'center', paddingVertical: space[1] },

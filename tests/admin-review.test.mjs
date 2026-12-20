@@ -77,6 +77,8 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
   const c = copy[language];
   const ui = new Proxy({
     fill, haptic: { success() {}, error() {} },
+    screenContentStyle: {}, screenScrollStyle: {},
+    usePullRefresh: onRefresh => ({ type: 'RefreshControl', props: { refreshing: false, onRefresh } }),
     confirm: (message, yes, yesLabel, noLabel) => dialogs.push({ message, yes, yesLabel, noLabel }),
     useCopy: () => ({ c, rtl: language === 'ar', err: e => typeof e === 'string' ? e : e.message, money: file === 'settings' ? n => formatMoney(n, language, c.nis) : String, largeText: false }),
   }, { get: (target, name) => name in target ? target[name] : String(name) });
@@ -85,7 +87,13 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
   const modules = {
     react,
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    'react-native': new Proxy({}, { get: (_, name) => String(name) }),
+    'react-native': new Proxy({
+      FlatList({ data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent, ListFooterComponent, refreshControl }) {
+        const part = value => typeof value === 'function' ? value() : value ?? null;
+        const rows = data?.length ? data.map((item, index) => renderItem({ item, index })) : [part(ListEmptyComponent)];
+        return { type: 'FlatList', props: { data, keyExtractor, refreshControl, children: [part(ListHeaderComponent), ...rows, part(ListFooterComponent)] } };
+      },
+    }, { get: (target, name) => name in target ? target[name] : String(name) }),
     '../../api': { api, ApiError, apiSessionRevision: () => 0, useApi: path => ({ data: path === '/me?payroll=1' ? payrollData : path in data ? data[path] : [], error: errors[path], reload: async () => {} }) },
     '../../model': model,
     '../../parts': { useFormat: () => ({ date: String, time: String }), PasswordCard: 'PasswordCard' },
@@ -538,7 +546,7 @@ for (const language of ['ar', 'en']) for (const status of ['pending', 'confirmed
   assert.ok(shows(tree, fill(expected, { r: model.ltr('R-000061') })), `${language}/${status}: the receipt reads its status`);
   if (status !== 'pending') assert.ok(!shows(tree, fill(c.cashRecorded, { r: model.ltr('R-000061') })), `${language}/${status}: no pending wording for a decided entry`);
   // Sol R26-L3: the disputed instruction (and any receipt) survives a pull-to-refresh: the refreshed lists do not show it.
-  await nodes(tree, 'Screen').find(props => props.onRefresh).onRefresh(); await flush();
+  await nodes(tree, 'FlatList').find(props => props.refreshControl?.props?.onRefresh).refreshControl.props.onRefresh(); await flush();
   assert.ok(shows(after.render(), fill(expected, { r: model.ltr('R-000061') })), `${language}/${status}: a refresh keeps the named receipt`);
 }
 console.log('Admin cash recovered receipt reads its status at the check and survives a refresh');
@@ -567,7 +575,7 @@ for (const language of ['ar', 'en']) {
   let tree = view.render();
   assert.ok(shows(tree, prefix + fill(c.cashRecorded, { r: model.ltr('REF-1') })), `${language}: the receipt names the captain`);
   assert.ok(!shows(tree, prefix + 'network'), `${language}: the failed attempt's line is replaced by the receipt`);
-  const refresh = nodes(tree, 'Screen').find(props => props.onRefresh)?.onRefresh;
+  const refresh = nodes(tree, 'FlatList').find(props => props.refreshControl?.props?.onRefresh)?.refreshControl.props.onRefresh;
   assert.ok(refresh, 'the cash screen refreshes');
   await refresh(); await flush();
   tree = view.render();

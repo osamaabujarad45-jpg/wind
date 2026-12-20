@@ -1,6 +1,6 @@
-import { useRef, useState, type RefObject } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { useOnce } from '../../use-once';
-import { Linking, ScrollView, View } from 'react-native';
+import { FlatList, Linking, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
@@ -8,7 +8,7 @@ import { fill, statusText } from '../../copy';
 import { useTheme } from '../../theme-context';
 import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus, type SafetyKind } from '../../model';
 import { MoreOrders, ServiceIcon, tripTitle, useFormat, useOrders } from '../../parts';
-import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, Txt, useCopy, confirm } from '../../ui';
+import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, confirm, usePullRefresh } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 type Filter = 'all' | 'disputes' | 'safety' | OrderStatus;
@@ -16,22 +16,35 @@ const filters: Filter[] = ['all', 'safety', 'on_hold', 'disputes', 'searching', 
 type DisputeRow = { id: number; orderId: number; reason: string; status: 'open' | 'resolved'; resolution: string | null; customerName: string };
 
 export default function AdminOrders() {
-  const { c, err } = useCopy();
+  const { c, err, language } = useCopy();
   const columns = useAdminColumns();
-  const list = useRef<ScrollView>(null);
   const { filter } = useLocalSearchParams<{ filter?: string }>();
   // Tabs stay mounted: use the current URL so dashboard alerts still select Safety on later visits.
   const status: Filter = filters.includes(filter as Filter) ? filter as Filter : 'all';
   const { data, error, reload, more } = useOrders(status === 'disputes' || status === 'safety' ? null : status === 'all' ? '/orders' : `/orders?status=${status}`, 15_000);
-  return <Screen onRefresh={reload} scrollRef={list}>
+  const refreshControl = usePullRefresh(reload);
+  const header = <View>
     <Header title={c.allOrders} />
     <AdminTabs label={c.allOrders} items={filters.map(key => ({ key, label: key === 'all' ? c.all : key === 'safety' ? c.safety : c[key] }))} value={status} onChange={filter => router.setParams({ filter })} />
-    {status === 'safety' ? <Incidents list={list} /> : status === 'disputes' ? <Disputes list={list} /> : <>
-      <ErrorText>{error && err(error)}</ErrorText>
-      {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0
-        ? <Empty icon="receipt-outline" title={c.noOrdersFilter} />
-        : <>{data.map(order => <DispatchRow key={order.id} order={order} columns={columns} />)}<MoreOrders more={more} /></>}
-    </>}
+  </View>;
+  return <Screen scroll={false}>
+    {status === 'safety' ? <Incidents header={header} /> : status === 'disputes' ? <Disputes header={header} /> : <FlatList
+      data={data ?? []}
+      extraData={{ columns, language }}
+      keyExtractor={order => String(order.id)}
+      renderItem={({ item: order }) => <DispatchRow order={order} columns={columns} />}
+      ListHeaderComponent={<View>{header}<ErrorText>{error && err(error)}</ErrorText></View>}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="receipt-outline" title={c.noOrdersFilter} />}
+      ListFooterComponent={data?.length ? <MoreOrders more={more} /> : null}
+      refreshControl={refreshControl}
+      style={screenScrollStyle}
+      contentContainerStyle={screenContentStyle}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    />}
   </Screen>;
 }
 
@@ -78,15 +91,17 @@ type IncidentRow = { id: number; orderId: number; kind: SafetyKind; note: string
   reporterName: string; reporterPhone: string; customerName: string; customerPhone: string; orderContact: string; driverName: string | null; driverPhone: string | null;
   latitude: number | null; longitude: number | null; createdAt: number };
 
-function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
-  const { c, err, rtl } = useCopy();
+function Incidents({ header }: { header: ReactElement }) {
+  const { c, err, language, rtl } = useCopy();
   const { time } = useFormat();
   const { data, error, reload } = useApi<IncidentRow[]>('/admin/incidents', 10_000);
+  const refreshControl = usePullRefresh(reload);
+  const list = useRef<FlatList<IncidentRow>>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
-  const fail = (message: string) => { setFailure(message); list.current?.scrollTo({ y: 0 }); };
+  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: true }); };
   // Open first, then what was already closed: a resolved report stays readable, it does not vanish.
   const rows = (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
   const once = useOnce();
@@ -96,9 +111,12 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
     catch (e) { fail(err(e)); } finally { setBusy(null); }
   });
   const call = (phone: string) => () => { Linking.openURL(`tel:${phone}`).catch(() => fail(c.callUnavailable)); };
-  return <>
-    <ErrorText>{failure || (error && err(error))}</ErrorText>
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : rows.length === 0 ? <Empty icon="shield-checkmark-outline" title={c.noIncidents} /> : rows.map(d => <AdminLine key={d.id}>
+  return <FlatList
+    ref={list}
+    data={data ? rows : []}
+    extraData={{ drafts, historyId, busy, language }}
+    keyExtractor={d => String(d.id)}
+    renderItem={({ item: d }) => <AdminLine>
       <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
         <Txt variant="title" style={{ flexShrink: 1 }}>{`${c[`safety_${d.kind}`]} · ${time(d.createdAt)}`}</Txt>
         {d.status === 'resolved' && <AdminStatus>{c.safetyResolved}</AdminStatus>}
@@ -128,8 +146,18 @@ function Incidents({ list }: { list: RefObject<ScrollView | null> }) {
           <Button title={c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
             disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => confirm(`${c.resolveDispute}: ${ltr(orderCode(d.orderId))}${rtl ? '\u061F' : '?'}`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
         </>}
-    </AdminLine>)}
-  </>;
+    </AdminLine>}
+    ListHeaderComponent={<View>{header}<ErrorText>{failure || (error && err(error))}</ErrorText></View>}
+    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="shield-checkmark-outline" title={c.noIncidents} />}
+    refreshControl={refreshControl}
+    style={screenScrollStyle}
+    contentContainerStyle={screenContentStyle}
+    initialNumToRender={12}
+    maxToRenderPerBatch={10}
+    windowSize={7}
+    keyboardShouldPersistTaps="handled"
+    showsVerticalScrollIndicator={false}
+  />;
 }
 
 // Blank = no credit; whole shekels 1–50 (Arabic-Indic digits allowed); undefined = invalid.
@@ -140,15 +168,17 @@ function creditOf(text = '') {
   return Number.isInteger(n) && n >= 1 && n <= 50 ? n : undefined;
 }
 
-function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
-  const { c, err, money, rtl } = useCopy();
+function Disputes({ header }: { header: ReactElement }) {
+  const { c, err, language, money, rtl } = useCopy();
   const { data, error, reload } = useApi<DisputeRow[]>('/admin/disputes', 15_000);
+  const refreshControl = usePullRefresh(reload);
+  const list = useRef<FlatList<DisputeRow>>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [credits, setCredits] = useState<Record<number, string>>({});
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
-  const fail = (message: string) => { setFailure(message); list.current?.scrollTo({ y: 0 }); };
+  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: true }); };
   const rows = (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
   const once = useOnce();
   const resolve = (id: number) => once(async () => {
@@ -160,9 +190,12 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
       reload();
     } catch (e) { fail(err(e)); } finally { setBusy(null); }
   });
-  return <>
-    <ErrorText>{failure || (error && err(error))}</ErrorText>
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : rows.length === 0 ? <Empty icon="flag-outline" title={c.noDisputes} /> : rows.map(d => <AdminLine key={d.id}>
+  return <FlatList
+    ref={list}
+    data={data ? rows : []}
+    extraData={{ drafts, credits, historyId, busy, language }}
+    keyExtractor={d => String(d.id)}
+    renderItem={({ item: d }) => <AdminLine>
       <AdminActions>
         <Button title={`${ltr(orderCode(d.orderId))} · ${isolate(d.customerName)}`} variant="ghost" size="sm" icon="receipt-outline"
           onPress={() => router.push(`/order/${d.orderId}`)} />
@@ -187,6 +220,16 @@ function Disputes({ list }: { list: RefObject<ScrollView | null> }) {
               reason={busy !== null ? c.wait_busy : (drafts[d.id] ?? '').trim().length < 5 ? c.reason_min5 : c.creditInvalid} onPress={() => confirm(`${c.resolveDispute}: ${ltr(orderCode(d.orderId))}${creditOf(credits[d.id]) ? ` + ${money(creditOf(credits[d.id])!)}` : ''}${rtl ? '\u061F' : '?'}`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
           </View>
         </>}
-    </AdminLine>)}
-  </>;
+    </AdminLine>}
+    ListHeaderComponent={<View>{header}<ErrorText>{failure || (error && err(error))}</ErrorText></View>}
+    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="flag-outline" title={c.noDisputes} />}
+    refreshControl={refreshControl}
+    style={screenScrollStyle}
+    contentContainerStyle={screenContentStyle}
+    initialNumToRender={12}
+    maxToRenderPerBatch={10}
+    windowSize={7}
+    keyboardShouldPersistTaps="handled"
+    showsVerticalScrollIndicator={false}
+  />;
 }

@@ -34,6 +34,7 @@ import { advanceRequest, type AdvanceRequest } from '../../driver-command';
 import { recoverDriverAction } from '../../driver-recovery';
 import { orderRecoveryBanner } from '../../order-recovery-banner';
 import { useDriverRecovery } from '../../use-driver-recovery';
+import { useSecondTick } from '../../use-second-tick';
 import { effectiveRuntime } from '../../runtime-config';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
 import { maneuverDistance, maneuverIcon, maneuverText, nextManeuver } from '../../nav-steps';
@@ -163,7 +164,17 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
-  const [now, setNow] = useState(Date.now);
+  const [slowNow, setSlowNow] = useState(Date.now);
+  const customerView = me?.user.role === 'customer' && order && order.customerId === me.user.id;
+  const baseLiveCountdown = (
+    !!customerView && (
+      (order?.status === 'searching' && !order.dispatch && !!order.offers?.length)
+      || (order?.service === 'parcel' && order?.status === 'at_pickup' && !order.safetyHold && (order.journey?.waiting?.waitingEndsAt ?? order.ride?.graceUntil) != null)
+    )
+  ) || (problemSheet?.id === id && (order?.journey?.waiting?.waitingEndsAt ?? order?.ride?.graceUntil) != null);
+  const hasExtraWait = extraWait?.id === id && extraWait.until > slowNow;
+  const tick = useSecondTick(baseLiveCountdown || hasExtraWait);
+  const now = tick.current ? Math.max(slowNow, tick.now) : slowNow;
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
   const sheetBeforePanel = useRef<boolean | null>(null);
@@ -184,20 +195,20 @@ function OrderDetail({ me }: { me: Me | null }) {
   const windows = order && orderWindows(order, now + offset);
   const nextChange = liveClock ? null : windows?.next;
   useFocusEffect(useCallback(() => {
-    setNow(Date.now());
+    setSlowNow(Date.now());
     if (!liveClock) {
       if (nextChange == null) return;
       const deadline = nextChange - offset;
       let timer: ReturnType<typeof setTimeout>;
       const wake = () => {
         const at = Date.now();
-        if (at >= deadline) setNow(at);
+        if (at >= deadline) setSlowNow(at);
         else timer = setTimeout(wake, Math.min(deadline - at, 2_147_483_647));
       };
       wake();
       return () => clearTimeout(timer);
     }
-    const timer = setInterval(() => setNow(Date.now()), 5_000); // location age and arrival clock stay current
+    const timer = setInterval(() => setSlowNow(Date.now()), 5_000); // location age and arrival clock stay current
     return () => clearInterval(timer);
   }, [liveClock, nextChange, offset]));
 
@@ -217,7 +228,6 @@ function OrderDetail({ me }: { me: Me | null }) {
   const customerLive = me?.user.role === 'customer' && !!order?.driverId && activeStatuses.includes(order.status);
   useEffect(() => { if (customerLive) void registerNativePush(language, 'once'); }, [customerLive, language]);
   // Without phone push (local-alert.ts): the customer's screen rings for a new driver offer, the driver taking the order and arriving.
-  const customerView = me?.user.role === 'customer' && order && order.customerId === me.user.id;
   useNewIds(customerView && order.status === 'searching' ? (order.offers ?? []).map(o => o.driverId) : undefined,
     () => localAlert(c.alertOfferTitle, c.alertOfferBody, `/order/${order!.id}`));
   useChange(customerView ? order.status : undefined, (_, next) => {
@@ -226,18 +236,6 @@ function OrderDetail({ me }: { me: Me | null }) {
   });
 
   const extraWaitLeft = extraWait?.id === id ? Math.max(0, Math.ceil((extraWait.until - now) / 1000)) : 0;
-  const hasLiveCountdown = (
-    !!customerView && (
-      (order?.status === 'searching' && !order.dispatch && !!order.offers?.length)
-      || (order?.service === 'parcel' && order?.status === 'at_pickup' && !order.safetyHold && (order.journey?.waiting?.waitingEndsAt ?? order.ride?.graceUntil) != null)
-    )
-  ) || (problemSheet?.id === id && (order?.journey?.waiting?.waitingEndsAt ?? order?.ride?.graceUntil) != null)
-    || extraWaitLeft > 0;
-  useEffect(() => {
-    if (!hasLiveCountdown) return;
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [hasLiveCountdown]);
 
   // Focused decision panels live above the early return so the cleanup effect below stays an unconditional hook.
   const waitingEndsAt = order?.journey?.waiting?.waitingEndsAt ?? order?.ride?.graceUntil;

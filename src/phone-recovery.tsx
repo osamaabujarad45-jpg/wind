@@ -7,6 +7,7 @@ import { commandSlot, memorySlot, stableDeviceId, storedSlot, type Commands, typ
 import { clock, codeInput, issueKey, normalizePhoneInput, phoneInputOk, secondsUntil, type Gate } from './phone/flow';
 import { recoveryIssueBody, recoveryProveBody } from './phone/requests';
 import { Button, ErrorText, Field, fill, haptic, Press, Txt, useCopy } from './ui';
+import { useSecondTick } from './use-second-tick';
 import type { CopyKey } from './copy';
 import { useTheme } from './theme-context';
 import { face } from './theme';
@@ -30,7 +31,7 @@ export function PhoneRecovery({ gate, onBack, onDone, layout }: {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [now, setNow] = useState(() => Date.now());
+  const { now } = useSecondTick(step === 'proof');
 
   useEffect(() => {
     alive.current = true;
@@ -40,12 +41,6 @@ export function PhoneRecovery({ gate, onBack, onDone, layout }: {
     return () => { alive.current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- err is rebuilt each render; this one-time load needs only the mount
   }, []);
-
-  useEffect(() => {
-    if (step !== 'proof') return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [step]);
 
   const left = secondsUntil(resendAt, now);
   const open = gate === 'ready' && !!device;

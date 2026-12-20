@@ -19,9 +19,14 @@ const other = { id: 8, role: 'customer', status: 'active', name: 'Other', phone:
 const verified = { id: 9, role: 'customer', status: 'active', name: 'Verified', phone: '0599000009', email: 'v@example.test', emailVerifiedAt: 1 };
 let emailReady = false, resetFailure = null; const resets = [];
 const ui = Object.fromEntries(['Appear','Badge','Button','Card','Choices','Empty','ErrorText','Field','FilterChips','Header','Loading','Press','Row','Screen','Txt'].map(name => [name, name]));
+const FlatList = ({ ref, data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent, ListFooterComponent, refreshControl }) => {
+  const part = value => typeof value === 'function' ? value() : value ?? null;
+  const rows = data?.length ? data.map((item, index) => renderItem({ item, index })) : [part(ListEmptyComponent)];
+  return { type: 'FlatList', props: { ref, data, keyExtractor, refreshControl, children: [part(ListHeaderComponent), ...rows, part(ListFooterComponent)] } };
+};
 const modules = {
   react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-  '../../session': { useSession: () => ({ me: { user: { id: 1 }, capabilities: { emailVerification: emailReady } } }) }, 'react-native': { View: 'View', ScrollView: 'ScrollView' }, '../../model': model,
+  '../../session': { useSession: () => ({ me: { user: { id: 1 }, capabilities: { emailVerification: emailReady } } }) }, 'react-native': { FlatList, View: 'View', ScrollView: 'ScrollView' }, '../../model': model,
   '../../parts': { useFormat: () => ({ date: () => '', time: () => '' }) }, '../../phone/flow': { codeInput: raw => raw },
   '../../admin-layout': {
     useAdminColumns: () => false, AdminLine: 'AdminLine', AdminActions: 'AdminActions',
@@ -34,7 +39,7 @@ const modules = {
     calls.push(body); if (calls.length === 1) throw new ApiError('carrying_parcels'); await new Promise(resolve => { complete = resolve; });
   } },
   '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
-  '../../ui': { ...ui, fill: copy.fill, useCopy: () => ({ c: copy.copy.en, err: e => e.message }),
+  '../../ui': { ...ui, screenContentStyle: {}, screenScrollStyle: {}, usePullRefresh: () => undefined, fill: copy.fill, useCopy: () => ({ c: copy.copy.en, err: e => e.message }),
     haptic: { success() {}, error() {} }, confirm: (_message, yes) => { confirmCount++; yes(); } },
   '../../wind-kit': { SkeletonList: 'SkeletonList' },
   ...themeModules('../../'),
@@ -43,7 +48,10 @@ const source = ts.transpileModule(readFileSync(new URL('../src/app/admin/users.t
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
 const context = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; } };
 runInNewContext(source, context);
-const render = () => { cursor = 0; return context.exports.default(); };
+const expand = node => !node || typeof node !== 'object' ? node
+  : typeof node.type === 'function' ? expand(node.type(node.props))
+  : node.props?.children === undefined ? node : { ...node, props: { ...node.props, children: [node.props.children].flat(Infinity).map(expand) } };
+const render = () => { cursor = 0; return expand(context.exports.default()); };
 function find(node, title) {
   if (!node || typeof node !== 'object') return;
   if (node.type === 'Button' && node.props.title === title) return node.props;
@@ -114,7 +122,12 @@ reset().onPress(); await flush();
 assert.deepEqual(resets.at(-1), { path: '/admin/users/9/password', body: { proof: '1.signature' } });
 // On the phone the reset sits far below the list's error line: a refusal showed nothing where the admin was looking.
 const scrolled = [];
-render().props.scrollRef.current = { scrollTo: at => scrolled.push(at.y) };
+const flatListRef = node => {
+  if (!node || typeof node !== 'object') return;
+  if (node.type === 'FlatList') return node.props.ref;
+  for (const child of [node.props?.children].flat(Infinity)) { const found = flatListRef(child); if (found) return found; }
+};
+flatListRef(render()).current = { scrollToOffset: at => scrolled.push(at.offset) };
 edit(1); note().onChangeText(written);
 resetFailure = new ApiError('attestation_required');
 reset().onPress(); await flush();
