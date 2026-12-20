@@ -58,6 +58,8 @@ const suites = [
   "google-maps-loader.test.mjs",
   "api.test.mjs",
   "server-hardening-w2.test.mjs",
+  "sw-push-parity.test.mjs",
+  "ui-hardening-w2.test.mjs",
   "privacy-location.test.mjs",
   "admin-settings.test.mjs",
   "admin-review.test.mjs",
