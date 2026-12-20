@@ -1,6 +1,6 @@
 // Wind 4 Captain sign-up flow (Group 7): Q-CaptainCar -> Q-CaptainPapers (+ Q-DocCamera) -> Review (D-Pending).
-import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { BackHandler, KeyboardAvoidingView, Platform, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api } from '../api';
@@ -38,6 +38,16 @@ export default function CaptainApply() {
   const [cameraDoc, setCameraDoc] = useState<CaptainPaperKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // Android hardware Back closes document camera or returns from Step 3 to Step 2 instead of discarding car info & photos.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (cameraDoc) { setCameraDoc(null); return true; }
+      if (step === 3 && !busy) { setStep(2); return true; }
+      return false;
+    });
+    return () => sub.remove();
+  }, [cameraDoc, step, busy]);
 
   if (!profile) return <Redirect href="/" />;
   if (profile.mode !== 'personal' && !profile.captain) return <Redirect href="/profiles" />;

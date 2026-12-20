@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, useApi } from '../../api';
 import { type CashBalance, cashLines } from '../../cash-lines';
@@ -43,8 +44,8 @@ export default function Earnings() {
   const meter = cashMeter(balance?.exposureCents, balance?.capCents);
   const pending = balance?.entries.filter(entry => entry.status === 'pending') ?? [];
   // Bind the footer to one entry, including across polls. A confirmed or removed row must not turn a repeat tap into a different handover.
-  if (selected === null && pending.length === 1) setSelected(pending[0].id);
-  const handover = pending.find(entry => entry.id === (busy ?? selected));
+  const effectiveSelected = selected ?? (pending.length === 1 ? pending[0].id : null);
+  const handover = pending.find(entry => entry.id === (busy ?? effectiveSelected));
   const reference = (entry: CashEntry) => entry.reference ? ltr(entry.reference) : undefined;
   const handoverValue = (entry: CashEntry) => [money(entry.amountCents / 100), reference(entry)].filter(Boolean).join(' · ');
 
@@ -127,8 +128,9 @@ export default function Earnings() {
         <Txt variant="caption" style={styles.note}>{c.earningsTipsNote}</Txt>
         {remaining !== undefined && (remaining > 0
           ? <><LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)} />{meter && <CapMeter meter={meter} />}
+            {meter?.warn && <Txt variant="caption" style={{ color: palette.warn }}>{c.cashCapNear}</Txt>}
             <Txt variant="caption" style={styles.note}>{c.cashCapRule}</Txt></>
-          : <View style={styles.capAlert}><Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} /></View>)}
+          : <View style={styles.capAlert}><Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} action={c.help} onAction={() => router.push('/help')} /></View>)}
         {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
         {pending.length > 1 || (!handover && pending.length > 0) ? <View accessibilityRole="radiogroup" accessibilityLabel={c.cashAwaitingYou}>

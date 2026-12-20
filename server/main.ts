@@ -413,6 +413,7 @@ const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.pho
   (SELECT p.code FROM promo_codes p WHERE p.id = od.credit_promo_id) dispute_credit_code, (SELECT p.amount FROM promo_codes p WHERE p.id = od.credit_promo_id) dispute_credit_amount,
   (SELECT MAX(si.id) FROM safety_incidents si WHERE si.order_id = o.id) safety_latest,
   (SELECT COUNT(*) FROM safety_incidents si WHERE si.order_id = o.id AND si.status = 'open') safety_open,
+  (SELECT failures FROM proof_attempts pa WHERE pa.order_id = o.id) proof_failures,
   EXISTS(SELECT 1 FROM orders x WHERE x.driver_id = o.driver_id AND x.id <> o.id AND x.status IN (${activeSql})) shared_run
   FROM orders o JOIN users c ON c.id = o.customer_id LEFT JOIN users d ON d.id = o.driver_id
   LEFT JOIN driver_locations l ON l.driver_id = o.driver_id AND l.updated_at >= COALESCE(o.assigned_at, 0) LEFT JOIN order_disputes od ON od.order_id = o.id`;
@@ -601,6 +602,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     // SHIP-04: parcel pickup code is shown only to the sender; the assigned captain learns only that pickup requires one.
     ...(personal && r.service === 'parcel' && r.pickup_code ? { pickupCode: r.pickup_code as string } : {}),
     ...(assigned && r.service === 'parcel' && r.pickup_code ? { pickupCodeRequired: true as const } : {}),
+    ...(Number(r.proof_failures ?? 0) >= 5 && (owner || assigned || viewer.role === 'admin') && activeStatuses.includes(r.status) ? { proofLocked: true as const } : {}),
     rating: r.rating ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
     // Stage times for the status timeline: known only where the state was reached.
     assignedAt: r.assigned_at ?? null, pickedUpAt: r.picked_up_at ?? null, completedAt: r.completed_at ?? null,
@@ -4588,7 +4590,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     if (expected && latinDigits(String(body.code ?? '').trim()) !== expected) {
       (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
       (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
-      if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders'); // the fifth miss locks it
+      if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`); // the fifth miss locks it
       fail(400, 'wrong_code');
     }
     const rate = await driverRate(user.id);
@@ -4620,7 +4622,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
       if (latinDigits(String(body.code ?? '').trim()) !== r.pickup_code) {
         (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
         (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
-        if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders');
+        if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`);
         fail(400, 'wrong_code');
       }
     }

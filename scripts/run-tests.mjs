@@ -264,7 +264,8 @@ const suites = [
   "sqlite-driver-docs.test.mjs",
   "sqlite-push-outbox.test.mjs",
   "security-privacy-p0f.test.mjs",
-  "ops-intake-reconcile-p0e.test.mjs"
+  "ops-intake-reconcile-p0e.test.mjs",
+  "ux-hardening-p1dh.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

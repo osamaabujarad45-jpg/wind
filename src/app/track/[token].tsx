@@ -26,7 +26,7 @@ export default function TrackScreen() {
   const { palette, statusTone } = useTheme();
   const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
-  const { c, language } = useCopy();
+  const { c, err, language } = useCopy();
   // Chat apps upper-case hex links: normalise before validating and before the request, so a valid link still opens.
   const normalizedToken = (token ?? '').trim().toLowerCase();
   const valid = /^[a-f0-9]{64}$/.test(normalizedToken);
@@ -90,7 +90,7 @@ export default function TrackScreen() {
   if (error === 'not_found') return <Screen><Header title={c.trackTitle} /><Empty icon="link-outline" title={c.trackEnded} action={homeAction} /></Screen>;
   if (!data) return <Screen><Header title={c.trackTitle} />
     {!valid ? <Empty icon="link-outline" title={c.trackEnded} action={homeAction} /> : error
-      ? <Empty icon="cloud-offline-outline" title={c.err_network} action={<Button title={c.retry} onPress={reload} />} />
+      ? <Empty icon="cloud-offline-outline" title={err(error)} action={<Button title={c.retry} onPress={reload} />} />
       : <><SkeletonCard /><SkeletonList rows={2} decorative /></>}</Screen>;
 
   const from = city(data.pickupCity), to = city(data.dropoffCity);

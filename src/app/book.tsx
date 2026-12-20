@@ -1110,6 +1110,7 @@ function BookForm() {
         <Txt variant="label">{scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })}</Txt>
       </Row>
       <Row gap={8} style={{ marginTop: 10, flexWrap: 'wrap' }}>
+        <Button title={c.bookingCheckStatus} size="sm" variant="ghost" disabled={busy || resolving} onPress={() => { void checkPending(pending); }} />
         <Button title={c.bookingEdit} size="sm" variant="ghost" disabled={!releasable || busy || resolving} onPress={() => { void release(true); }} />
         <Button title={c.bookingDiscard} size="sm" variant="ghost" disabled={!releasable || busy || resolving} onPress={() => { void release(false); }} />
       </Row>

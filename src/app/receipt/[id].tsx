@@ -35,8 +35,10 @@ export default function Receipt() {
   // Signed out, or the session was revoked (a 401): a Retry only loops. Offer Sign in instead.
   if (!order || !me) {
     const signedOut = !me || error === 'unauthorized' || error === 'session_changed';
+    const terminal = error === 'not_found' || error === 'forbidden';
     return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText>
       {signedOut ? <Button title={c.signIn} icon="log-in-outline" onPress={() => router.replace('/auth')} />
+        : terminal ? <Button title={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         : error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}
     </Screen>;
   }
