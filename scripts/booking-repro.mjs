@@ -1,6 +1,6 @@
 // Real UI journeys against a throwaway database. GPS and OSRM are controlled fixtures;
 // MapLibre, its worker, fonts, styles and map tiles load normally from their real URLs.
-// npm run test:scenarios [-- --no-build]
+// node scripts/booking-repro.mjs [--no-build]
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -48,6 +48,7 @@ const apiRoute = pathname => {
   return apiRoutes.get(pathname); // route/unroute share the same matcher identity; `*` is one path segment
 };
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const field = (page, name) => page.getByLabel(name, { exact: true });
 async function until(read, predicate, message) {
   const end = Date.now() + 20_000;
@@ -86,11 +87,6 @@ async function newPage(language = 'en', viewport = { width: 390, height: 844 }) 
   page.on('pageerror', e => errors.push({ stage, message: e.message }));
   page.on('response', r => { if (r.url().startsWith(base + '/api/')) requests.push({ stage, path: new URL(r.url()).pathname, status: r.status(),
     ...(r.url().endsWith('/api/location') && { location: r.request().postDataJSON() }) }); });
-  page.on('requestfinished', async request => {
-    if (!request.url().includes('/api/orders/commands/')) return;
-    try { const response = await request.response(); console.log('RECEIPT FINISHED', response?.status(), await response?.text()); }
-    catch (e) { console.log('RECEIPT ERROR', e.message); }
-  });
   page.on('dialog', dialog => dialog.accept());
   pages.push(page);
   return page;
@@ -133,30 +129,39 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
     await textbox(c.recipientName).fill('QA Recipient');
   }
   if (scheduled) {
-    await button(page, new RegExp(`^${c.whenTitle}:`)).click();
+    // The compact booking row is named after its service. Keep the time-title fallback
+    // for older exports so this reproduction follows the current accessibility contract.
+    const bookingWhen = new RegExp(`^(?:${escapeRegExp(c[service])}|${escapeRegExp(c.whenTitle)})(?:\\s|:)`);
+    await button(page, bookingWhen).click();
     await page.getByRole('radio', { name: c.later, exact: true }).click();
   }
+  if (service !== 'ride') {
+    const prohibited = page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true });
+    if (!(await prohibited.isChecked())) await prohibited.click();
+  }
+  let committedId;
   if (lostResponse) {
     const loseResponse = async route => {
       if (route.request().method() !== 'POST') return route.continue();
       await page.unroute(apiRoute('/api/orders'), loseResponse);
       const posted = await route.fetch();
-      console.log('LOST POST RESULT', posted.status(), await posted.text());
+      if (posted.ok()) committedId = (await posted.json()).id;
       await route.abort('connectionreset');
     };
     await page.route(apiRoute('/api/orders'), loseResponse);
     await page.route(apiRoute('/api/orders/commands/*'), route => route.fulfill({ status: 503, json: { error: 'temporarily_unavailable' } }));
   }
-  await button(page, new RegExp(`^${scheduled ? c.scheduleRequest : c.request}`)).click();
+  // The pending card appears before the POST. Wait for the first failed receipt
+  // lookup so reload cannot cancel the request before the server commits it.
+  await Promise.all([
+    lostResponse && page.waitForResponse(apiRoute('/api/orders/commands/*')),
+    button(page, new RegExp(`^${scheduled ? c.scheduleRequest : c.request}`)).click(),
+  ]);
   if (lostResponse) {
-    await Promise.race([
-      page.waitForURL(/\/order\/\d+$/),
-      page.waitForFunction(() => Object.keys(localStorage).some(key => key.startsWith('booking.'))),
-    ]);
-    console.log('REPRO before reload', await page.evaluate(() => Object.fromEntries(Object.entries(localStorage))));
+    await page.getByText(c.bookingPending, { exact: true }).waitFor();
+    assert.ok(Number.isInteger(committedId), 'The server must commit the order before reload');
     await page.unroute(apiRoute('/api/orders/commands/*'));
     await page.reload();
-    console.log('REPRO after reload', await page.evaluate(() => Object.fromEntries(Object.entries(localStorage))));
     // T19 recovery: the read-only reconciliation finds the committed order on its own and navigates to it —
     // no second booking is created and no manual retry is needed for a confirmed-present command.
   }
@@ -179,19 +184,24 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
     console.error('Booking recovery rows', db.prepare('SELECT o.id, o.status, c.request_id FROM orders o LEFT JOIN order_commands c ON c.order_id = o.id ORDER BY o.id').all());
     throw error;
   });
-  return Number(new URL(page.url()).pathname.split('/').pop());
+  const id = Number(new URL(page.url()).pathname.split('/').pop());
+  if (lostResponse) assert.equal(id, committedId, 'Recovery must open the original order');
+  return id;
 }
 
 try {
   const customerPage = await newPage();
   customerPage.on('framenavigated', frame => { if (frame === customerPage.mainFrame()) console.log('REPRO navigation', frame.url()); });
   customerPage.on('response', response => { if (response.url().includes('/api/orders')) console.log('REPRO response', response.status(), response.url()); });
-  await signup(customerPage, '0599000701', 'QA Customer');
+  const customerToken = await signup(customerPage, '0599000701', 'QA Customer');
   for (let attempt = 1; attempt <= 10; attempt++) {
     stage = `booking retry ${attempt}`;
     const before = db.prepare('SELECT COUNT(*) n FROM orders').get().n;
     const id = await booking(customerPage, { lostResponse: true });
     assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n, before + 1);
+    // Release this synthetic request before the next attempt hits the open-order limit.
+    await call(`/orders/${id}/cancel`, { token: customerToken, body: {} });
+    await atStatus(id, 'cancelled');
     console.log(`PASS recovery attempt ${attempt}: order ${id}`);
   }
 } catch (error) {

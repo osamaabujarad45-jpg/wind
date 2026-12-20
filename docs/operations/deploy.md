@@ -453,7 +453,7 @@ update reaches only builds with the same runtime version (the same `expo.version
   clean worktree of that commit (in PowerShell: `$env:WIND_RELEASE='1'; npx eas-cli@latest update ...`). `--environment production` bakes the production `EXPO_PUBLIC_*` values, as an APK build does;
   `WIND_RELEASE=1` makes `app.config.js` run its release checks (public HTTPS `EXPO_PUBLIC_API_URL`, no retired host), which
   `eas update` would otherwise skip because it is not an EAS build. Afterwards `npx eas-cli@latest update:list --branch production`
-  must show the new group with runtime version `1.1.17` (the current `app.json` version).
+  must show the new group with the runtime version of the intended installed build. A 1.1.18 update requires a 1.1.18 binary.
 - **First time only:** check the `production` channel with `npx eas-cli@latest channel:view
   production` (a branch `production` linked to it; create or link with `channel:create` / `channel:edit production --branch
   production` if missing). Then run `npx eas-cli@latest channel:protect production`, so only Release Managers, Admins and Owners can

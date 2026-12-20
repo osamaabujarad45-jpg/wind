@@ -52,6 +52,7 @@ const apiRoute = pathname => {
   return apiRoutes.get(pathname); // route/unroute share the same matcher identity; `*` is one path segment
 };
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 async function jobAccept(page, id) {
   const decision = page.getByTestId(`captain-job-decision-${id}`);
   const choice = page.getByTestId(`captain-job-choice-${id}`).getByRole('button');
@@ -183,7 +184,10 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
     await bookingField(page, c.recipientName).fill('QA Recipient');
   }
   if (scheduled) {
-    await button(page, new RegExp(`^${c.whenTitle}:`)).click();
+    // The compact booking row is named after its service. Keep the time-title fallback
+    // for older exports so this scenario remains useful across candidate snapshots.
+    const bookingWhen = new RegExp(`^(?:${escapeRegExp(c[service])}|${escapeRegExp(c.whenTitle)})(?:\\s|:)`);
+    await button(page, bookingWhen).click();
     await page.getByRole('radio', { name: c.later, exact: true }).click();
   }
   if (lostResponse) {

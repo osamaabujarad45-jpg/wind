@@ -317,7 +317,7 @@ Checkpoint P65 requires the reliability slices and isolated restore rehearsal to
 
 Walk every pilot-critical screen through the Wind design system and the wind-design skill inventory, covering loading, empty, offline, error, permission, expiry, Arabic/English, RTL, large text, spoken labels, reduced motion and 44 px targets. Prepare the exact signed QA artifact manifest and the connected-device matrix without installing anything until package, role, version, signer, digest, revision and isolated backend all match.
 
-Acceptance requires design/token/type-face checks, localized screen captures at 390 and 320 widths, and a device gate that fails closed when the artifact or authorized Android toolchain is absent. Verification uses the dedicated cloud worker for software checks and the physical Samsung only for an authorized exact artifact.
+Acceptance requires design/token/type-face checks, localized screen captures at 390 and 320 widths, and a device gate that fails closed when the artifact or authorized Android toolchain is absent. Verification uses the dedicated cloud worker for software checks and the connected physical OPPO only for an authorized exact artifact.
 
 Child slices are P66.1 design/accessibility inventory and screen captures, and P66.2 exact APK manifest/device preflight. P66.2 cannot install or launch until every provenance field matches.
 
@@ -378,3 +378,403 @@ Results and remaining release checks: [QA report](../docs/QA-2026-10-21.md).
 2. Client: useRoad skips the driver leg on a run; order page and public page show the run line (en+ar).
 3. Tests in tests/parcels.test.mjs, mutation-checked; tsc, lint, npm test, screens.
 4. Phone check (web app in the A53's Chrome against the local demo server), ship.
+
+## Candidate verification continuation — 17 December 2026
+
+HEAD `0ec1ee44` is a new UI, map-bridge and performance candidate. It changes 62 files, including shared layout primitives, booking and map surfaces, persistence runtime/provider helpers, phone export tooling and regression tests. The prior P62–P68 plan remains open and authoritative. Its cloud evidence cannot be reused for changed paths. The untracked owner files `Microsoft/`, `REA-HANDOFF.md`, `audit-scan.txt` and `selfIdentity.plist` stay untouched.
+
+This continuation adds verification and release-preparation slices only. It does not enable Google, payments, PostgreSQL production, live identity providers, a new service line or a public pilot. A task may close only with evidence from the exact candidate revision and the required evidence tier.
+
+### C69 — Reconcile the current candidate diff
+
+Inventory the 0ec1ee44 diff against the design system, route/provider contracts, persistence boundaries and affected regression suites. Classify each changed file as covered, requiring a focused test, or requiring device/provider evidence. Record findings in `tasks/evidence.md` and update the pilot gap register without closing historical tasks by implication.
+
+Acceptance requires every changed logical scope to have a verification command, an evidence tier and an owner for any external blocker. No generated artifact or owner file is modified.
+
+Verification uses `git diff 0ec1ee44^..0ec1ee44`, `git diff --check`, design inventory and focused test discovery. This is a read-only evidence slice.
+
+Dependencies: None.
+
+### C70 — Verify map, sheet and booking interaction regressions
+
+Run focused map lifecycle, map cancellation, booking controls, road approach, trip-search race, personal-home and screen-layout suites against the candidate. Exercise web exports at narrow and wide widths, including map-sheet closed, peek and expanded states, map failure, retry and stale-selection paths. Keep provider provenance, camera ownership and Arabic/English copy assertions intact.
+
+Acceptance requires no overlap or hidden action at supported widths, no stale map or offer panel after cancellation, no late response replacing a new selection, and no design text-budget increase.
+
+Verification runs focused suites, `node scripts/design-check.mjs`, token tests and the cloud web export. Physical Android D05/D06 remains a separate gate in C74.
+
+Dependencies: C69.
+
+Likely files: `src/map-bridge.ts`, `src/map-sheet.tsx`, `src/scene-map.tsx`, `src/app/book.tsx`, affected tests.
+
+### C71 — Measure performance and bundle claims
+
+Reproduce the claimed bundle reduction and render-churn improvements on the candidate. Capture export size, cold-start proxy, map readiness, booking p95 and representative rerender counts using existing scripts and fixtures. Separate deterministic local measurements from physical-device measurements.
+
+Acceptance requires the reported improvement to be reproducible, budgets in `docs/quality/performance.md` to match measured evidence, and no regression in map readiness, booking latency or accessibility rendering.
+
+Verification runs `npm run test:load`, relevant scenario/performance suites, web exports and the cloud gate. Phone timing stays blocked until an exact signed artifact is available.
+
+Dependencies: C69, C70.
+
+Likely files: `docs/quality/performance.md`, `scripts/`, `tests/perf-and-ios-pwa.test.mjs`, `tasks/evidence.md`.
+
+### C72 — Recheck changed runtime and provider seams
+
+Review candidate changes in persistence/runtime initialization, telemetry, phone-provider handling, worker behavior and phone-web export. Confirm runtime selection, push/provider failures, telemetry redaction and export origin remain fail-closed and compatible with SQLite, PostgreSQL 18 and the browser harness.
+
+Acceptance requires no production database or provider is contacted by tests, unsupported configuration fails clearly, sensitive payloads remain absent from logs, and old clients retain the established endpoint contract.
+
+Verification runs affected unit, contracts, persistence, audit and export suites sequentially in the cloud sandbox.
+
+Dependencies: C69.
+
+Likely files: `server/db/persistence.ts`, `server/db/runtime.ts`, `server/domain/phone-provider.ts`, `server/domain/telemetry.ts`, `server/worker.ts`, `scripts/export-phone-web.mjs`.
+
+### C73 — Freeze the controlled-pilot scope and gap register
+
+Resolve the inconsistency between historical three-line documents and the current pilot register. Produce one authoritative decision table for parcel-only or a verified multi-line target, with each capability marked implemented, blocked, deferred or excluded. Record the owner's parcel-only selection explicitly, and link every release-blocking row to its owner and next evidence command.
+
+Acceptance requires one authoritative decision record, no dead entry point for an excluded capability, explicit money/custody authority, and no invitation plan before the selected scope's provider, operations and native gates are named.
+
+Verification is a read-only reconciliation of `tasks/pilot-gap-register.md`, `docs/CURRENT-WORK.md`, readiness checks and requirements documents, recorded in `tasks/evidence.md`.
+
+Dependencies: C69, P62, P64, P65.
+
+Likely files: `tasks/pilot-gap-register.md`, `tasks/evidence.md`, authoritative current-work documentation.
+
+### C74 — Clear or record the exact Android acceptance blocker
+
+Obtain or identify the signed QA artifact and authorized physical OPPO `CPH2127` session for the candidate. Verify package, version, signer, digest, source revision, isolated backend and install/update provenance before launching it. Run only supported D01–D15 cases that the artifact and device permit.
+
+Acceptance requires native evidence for each passed case and an explicit owner, artifact or access dependency for each blocked case. Browser screenshots and old APKs remain separate evidence tiers.
+
+Verification uses `npm run phone:check` and the physical-device matrix. No emulator, simulator or Chrome-profile reset is allowed.
+
+Dependencies: C70, C71, C73.
+
+Likely files: `tasks/evidence.md`, `docs/quality/device-matrix.md`, phone harness files only if a reproduced defect exists.
+
+### C74.1 — Run readiness against the selected parcel-only scope
+
+The readiness harness MUST accept the selected service list without enabling an excluded line. `WIND_READINESS_SERVICES=parcel` runs parcel readiness paths and skips freight-specific offer and safety stages. The historical expanded regression remains the default when the variable is unset.
+
+Acceptance requires the parcel-only readiness path to pass its browser and API checks, the expanded default path to retain its existing checks, and no production service configuration to be changed by the harness.
+
+Verification runs `WIND_READINESS_SERVICES=parcel npm run test:readiness`, the default `npm run test:readiness`, `node --check scripts/check-readiness.mjs`, lint and typecheck. Cloud readiness is run over SSH on the synchronized worker and recorded separately from native acceptance.
+
+Dependencies: C73, C74 preflight.
+
+Likely files: `scripts/check-readiness.mjs`, `tests/account-delete-ui.test.mjs`, `tasks/evidence.md`.
+
+### C75 — Final candidate gate and delivery decision
+
+Run the complete serialized cloud verification on the exact candidate after required fixes and evidence updates. Obtain independent read-only reviews of the final logical scopes, resolve required findings, and prepare the release record with revision, checks, artifact identity, deployment target, backup, rollback and pilot decision.
+
+Acceptance requires lint, app/server typechecks, design, contracts, unit, PostgreSQL 18 persistence, PostgreSQL 16 parity, browser/export, load, audit, readiness and available native/provider gates to be recorded. The outcome may remain pilot-blocked. Deployment, store submission, payment activation and live messaging require documented owner gates.
+
+Verification follows `docs/operations/deploy.md` and the Docker cloud runner, one job at a time, with no production mutation during rehearsal.
+
+Dependencies: C71, C72, C73, C74, P67, P68.
+
+Likely files: `tasks/evidence.md`, release and deployment records.
+
+Status on 18 December 2026: the synchronized exact-candidate Docker run passed 249 integration suites, and direct SSH cloud readiness passed both the parcel-only and expanded modes. Local lint, app/server typecheck and diff checks passed. The final delivery decision is recorded as blocked because C74, live provider, SQLite operations and P67/P68 evidence remain unavailable.
+
+### Candidate continuation checkpoint
+
+- [ ] C69–C72 classify and verify every changed logical scope.
+- [ ] C73 records one controlled-pilot service scope and all blockers.
+- [ ] C74 records exact native evidence or the smallest actionable blocker.
+- [x] C75 completes the available final cloud gate and records a blocked delivery decision without claiming readiness prematurely.
+
+## Review and priority update — 17 December 2026
+
+The C69–C75 sequence is directionally correct, but four gaps need to be explicit before execution.
+
+- C69 needs a concrete output. A changed-file list alone cannot show that behavior is covered. It must produce a candidate coverage matrix with one row per logical scope, its changed source/test files, focused command, evidence tier, and unresolved owner or provider dependency.
+- C71 names bundle and rerender claims without pinning a baseline, measurement source, or repeat count. Measurements must compare the candidate with `0ec1ee44^` using the same export settings and fixture load, and report raw values alongside any budget verdict.
+- C73 asks for an approved pilot scope even though approval is an owner decision. The task can prepare the reconciled options and blocker record, but it cannot mark a scope approved without that decision.
+- C74 combines artifact provenance, device access and execution. The provenance preflight should happen first and should leave the task blocked when any identity field or authorized device is missing.
+
+### Priority order
+
+1. **C69.1 — Build the candidate coverage matrix.** This is the first actionable task and requires no provider, device, deployment or owner decision.
+2. **C72 — Recheck changed runtime and provider seams.** These changes can affect persistence, telemetry and provider safety, so they should be verified before relying on UI evidence.
+3. **C70 — Verify map, sheet and booking interactions.** Run the focused web and unit checks after the changed runtime boundaries are classified.
+4. **C71 — Measure performance and bundle claims.** Use the C70 result and a pinned parent baseline.
+5. **C73 — Prepare the pilot-scope decision record.** Treat owner approval as an explicit blocker when unresolved.
+6. **C74 — Run artifact provenance preflight, then physical acceptance if unblocked.** Do not build or install an unverified artifact to clear the task.
+7. **C75 — Run final gates and delivery review.** This remains last because it depends on all candidate evidence and the older P67/P68 pilot work.
+
+### C69.1 — Build the candidate coverage matrix
+
+- [x] Capture current HEAD, parent `0ec1ee44^`, dirty paths and the exact 62-file candidate diff.
+- [x] Group changes into UI/layout, map/booking, runtime/provider, tooling and test-only scopes. Identify each changed test's production behavior and its source caller.
+- [x] For every logical scope, record the focused command, evidence tier, expected result and unresolved blocker in `tasks/candidate-0ec1ee44-matrix.md` or the designated evidence register. Use the correct filename before writing.
+- [x] Exclude `Microsoft/`, `REA-HANDOFF.md`, `audit-scan.txt` and `selfIdentity.plist` from candidate scope and record that they were preserved.
+- [x] Do not mark a scope covered solely because a test file changed. Coverage requires a passing behavior check or a documented external blocker.
+
+**Verification:** `git rev-parse HEAD`; `git status --short`; `git diff --name-status 0ec1ee44^..0ec1ee44`; `git diff --check`; focused test discovery. This task is read-only apart from the evidence matrix.
+
+**Dependencies:** None.
+
+**Estimated scope:** Small to medium, one evidence file.
+
+### Revised checkpoint after C69.1
+
+- [x] All 62 candidate files are accounted for by logical scope.
+- [x] C72, C70, C71, C73 and C74 each have a precise command and evidence tier.
+- [x] Owner decisions and unavailable device/provider gates are recorded as blockers, not silently treated as passes.
+
+## Systematic quality and enhancement plan — 18 December 2026
+
+This section is the next planning wave for the user's request to find and resolve defects and worthwhile enhancements across the UI, frontend, API, backend and databases. It extends the existing plan and leaves all incomplete historical items open. The coverage matrix is maintained in [tasks/systematic-quality-audit.md](systematic-quality-audit.md).
+
+### Non-negotiable execution contract
+
+1. Start with Q0 and take the lowest-numbered eligible task. Do not skip a row because a nearby screen or test passed.
+2. Keep each implementation slice small enough to review and revert atomically. A task touching more than five logical files or spanning more than one focused session must be split into child tasks before editing.
+3. Every defect follows reproduce, minimize, root-cause, regression test, focused fix, affected cloud/device verification, atomic commit and evidence reconciliation.
+4. Every enhancement records the user problem, Wind design-system section, affected callers, API/schema impact, privacy/security impact, performance budget, rollout flag, rollback path and evidence tier before implementation.
+5. Use Cloud A and Cloud B only for isolated workspaces and independent jobs. Serialize shared ports, databases, migrations, backups, device sessions and evidence-file writes.
+6. The physical acceptance target is the connected OPPO `CPH2127`. No emulator is allowed. C74 remains blocked until candidate-bound role APKs pass provenance checks.
+7. The selected pilot remains parcel-only SQLite. Ride, shop, live providers, production PostgreSQL, payment activation and invitation traffic remain gated decisions.
+8. A task can be `passed`, `blocked`, `deferred`, `excluded` or `untested`. `blocked` is never silently converted to `passed` by a lower evidence tier.
+
+### Common acceptance contract for every Q task
+
+- The task names its exact candidate revision and baseline where comparison is required.
+- All applicable routes, roles, states and device conditions are enumerated in the matrix.
+- Focused tests pass, or every failure has a reproducible command, owner, next action and stop condition.
+- Evidence is redacted and linked from `tasks/evidence.md`.
+- `git diff --check` passes and no unrelated owner files are changed.
+- A rollback or revert rule is recorded before a change is enabled.
+
+### Ordered work packages
+
+#### Q0 — Establish governance, baselines and evidence truth
+
+**Description:** Freeze the candidate/parent pair, inspect the dirty worktree, verify available cloud workers and the OPPO session, and create the evidence ledger and resource-lock register.
+
+**Strict acceptance:** `0ec1ee444cd962769b724c53a12038f5777796b2` and its parent are recorded. Existing uncommitted owner files are listed and excluded. Cloud A, Cloud B and the OPPO are identified without mutating production or resetting device data. Every subsequent artifact has a candidate SHA and evidence tier.
+
+**Verification:** `git status --short`; `git rev-parse HEAD`; `git diff --check`; Docker context and cloud connectivity checks; `device_list`; `device_open` for the OPPO only when native work begins.
+
+**Dependencies:** None. **Files likely touched:** `tasks/evidence.md`, `tasks/systematic-quality-audit.md`. **Scope:** S. **Evidence:** baseline ledger and environment records. **Blocker:** missing cloud certificate or device session is recorded and does not block read-only inventory. **Rollback:** revert ledger-only changes if they contain unrelated paths.
+
+#### Q1 — Inventory routes, callers, tests and uncovered surfaces
+
+**Description:** Enumerate every `src/app` route, shared component, API endpoint, domain command, worker job, schema/migration, index and registered test. Join each UI action to its frontend caller, endpoint and persistence effect.
+
+**Strict acceptance:** Every route listed in the matrix has an owner, state list, caller and focused command. Every endpoint has authn/authz, validation, idempotency, error, pagination and persistence coverage status. Orphaned routes, untested endpoints and dead claims have explicit dispositions.
+
+**Verification:** `rg --files src/app server tests`; route and endpoint inventory scripts; `scripts/run-tests.mjs` registration audit; contract discovery; schema/migration list; compare against `REA-HANDOFF.md` and requirements.
+
+**Dependencies:** Q0. **Files likely touched:** `tasks/systematic-quality-audit.md`, `tasks/evidence.md`, optional generated inventory under `tasks/`. **Scope:** M. **Evidence:** route/API/database coverage matrix. **Blocker:** missing source or generated inventory is recorded as untested. **Rollback:** remove only generated inventory rows, never source.
+
+#### Q2 — Audit UI geometry, design-system fidelity and text behavior
+
+**Description:** Review every screen and shared control against Wind 4 rules, with particular attention to tiny overlaps, clipping, sheet/map collisions, hidden disabled states, Arabic composition and text-budget drift.
+
+**Strict acceptance:** At all required widths, orientations, languages, themes, font scales and reduced-motion settings there are no overlapping or clipped controls, no inaccessible target below 44pt/44dp, no hidden map chrome, no unexplained disabled state and no text-budget increase. Existing kit components are used where available.
+
+**Verification:** `node scripts/design-check.mjs`; `node tests/design-tokens.test.mjs`; browser export and visual matrix; `npm run test:real-user-ui`; manual screenshots opened and checked for Arabic and English.
+
+**Dependencies:** Q1. **Files likely touched:** affected route/component files, `src/theme.ts`, `src/wind-kit.tsx`, copy and evidence files only when a defect is reproduced. **Scope:** M. **Evidence:** redacted screenshot set, deterministic UI tests and design reports. **Blocker:** missing Chromium is recorded separately from native evidence. **Rollback:** revert the smallest visual change if any geometry invariant regresses.
+
+#### Q3 — Audit platform shell, insets, notifications and accessibility
+
+**Description:** Verify Android edge-to-edge, status/navigation bars, cutouts, keyboard and predictive back, iPhone notch/Dynamic Island safe areas, notification permission/channels, system font scaling and screen-reader semantics.
+
+**Strict acceptance:** No control is hidden behind a cutout, island, keyboard or system bar. Notification prompts are contextual and repeat-safe. Labels, roles, focus order, live regions and pressed/disabled states are exposed. Background and locked-screen behavior has an explicit support or blocker result.
+
+**Current evidence:** Deterministic and browser platform checks pass. Expo SDK 57 patch drift was aligned with `npx expo install --fix --npm`, the native runtime was versioned to 1.1.18 with `CLIENT_BUILD=10118`, and the full Cloud B integration gate passed with pinned Bicep. Physical OPPO, locked-screen, notification-permission and TalkBack evidence remains under C74.
+
+**Verification:** browser accessibility checks; `npm run screens`; native D02/D10/D11/D12 when a candidate artifact exists; OPPO Android 12 manual checks; iPhone rows remain blocked with an explicit missing-device record.
+
+**Dependencies:** Q2 and C74 provenance. **Files likely touched:** shell/layout components, notification adapter, accessibility tests and evidence. **Scope:** M. **Evidence:** accessibility report and device screenshots. **Blocker:** no iPhone hardware does not block Android rows. **Rollback:** disable only the affected platform path behind an existing capability gate.
+
+#### Q4 — Audit guest, authentication, account and session lifecycles
+
+**Description:** Exercise onboarding, sign-in, verification, password recovery, logout, session revocation, account deletion, stale sessions, role changes and expired credentials.
+
+**Strict acceptance:** Error copy is actionable and localized. Codes cannot be replayed or confused across accounts. Password hashes fail safely on malformed input and bounded hashing does not starve the event loop. Protected screens never render data after revocation. Account deletion covers dependent data and audit requirements.
+
+**Verification:** auth/account contract suites, persistence suites, browser role journeys, race tests for simultaneous logout/revoke/delete and device D03 when unblocked.
+
+**Dependencies:** Q1, Q3. **Files likely touched:** auth routes/domain, account screens, session persistence and tests. **Scope:** M. **Evidence:** redacted auth traces and regression tests. **Blocker:** external email/SMS provider remains provider-gated. **Rollback:** retain the prior auth path behind a controlled flag until replay and revocation checks pass.
+
+#### Q5 — Audit customer parcel booking and tracking journeys
+
+**Description:** Cover home, pickup/location, places, maps, quote, schedule, recipient, parcel count, booking, order, receipt, tracking, support, return and lost-item paths.
+
+**Strict acceptance:** Map, sheet and keyboard never obscure a required action. Permission denial, stale GPS, route failure, quote expiry, destination change, duplicate submit, late response, offline retry and uncertain booking each have deterministic outcomes. Parcel-only scope cannot expose ride/shop entry points. Public tracking is privacy- and cost-bounded.
+
+**Verification:** `npm run test:scenarios`; map/booking focused suites; contract and persistence booking tests; readiness in parcel mode; D05–D09 and D13 on OPPO when artifact is unblocked.
+
+**Current evidence:** The Cloud B scenario run reproduced and then cleared a stale harness locator that searched for `Pickup time:` after the booking row's accessibility name changed to the service label. The current and legacy labels are now accepted by the scenario helpers. Scheduled booking, cancellation, parcel, map, quote, tracking, lost-response and browser-error stages completed. OPPO D05–D09 and D13 remain blocked by C74 artifact provenance.
+
+**Dependencies:** Q2–Q4. **Files likely touched:** customer routes, map/booking modules, booking domain and tests. **Scope:** M. **Evidence:** scenario report, screenshots and API traces. **Blocker:** missing Chromium or APK is recorded per tier. **Rollback:** disable only the new interaction flag, preserving established parcel booking.
+
+#### Q6 — Audit captain/driver presence, dispatch and custody
+
+**Description:** Cover approval and expiry, presence, GPS, job offers, pagination, concurrent accept/release, pickup/dropoff proof, return, battery restrictions and reconnect.
+
+**Strict acceptance:** Expired or unauthorized captains cannot receive new work. Presence and location updates are bounded, fresh and scoped. Concurrent acceptance has one durable winner. Custody cannot regress after a transient failure. Background/locked tracking stops at the correct terminal state and does not leak another driver's data.
+
+**Verification:** driver contract/persistence/dispatch-race suites, load and worker checks, browser captain journeys, D04/D08–D10 on OPPO when unblocked.
+
+**Dependencies:** Q1, Q3, Q5. **Files likely touched:** driver routes, presence/dispatch/custody domains, worker and tests. **Scope:** M. **Evidence:** race traces, battery/timing record and device matrix. **Blocker:** live FCM/GPS provider is named rather than simulated as passed. **Rollback:** stop new dispatch behavior with existing eligibility gate while preserving active custody.
+
+#### Q7 — Audit merchant and shop surfaces without widening pilot scope
+
+**Description:** Test catalogue, shop scheduling, free delivery, parcel statement and order/settlement paths as REA proposals or existing gated behavior.
+
+**Strict acceptance:** Disabled shop has no reachable entry point under parcel-only scope. Each REA item is marked implemented, specified, deferred or excluded. If an enabled test path exists, empty/error/stock/price/schedule/order and settlement states are covered without claiming production readiness.
+
+**Verification:** `npm test -- --filter=shop-gate`; merchant/browser fixtures; API contracts; source reconciliation against `REA-HANDOFF.md`.
+
+**Dependencies:** Q1, Q5, Q16 decision. **Files likely touched:** shop/merchant routes, capability gates and evidence only for reproduced defects. **Scope:** S–M. **Evidence:** scope gate and REA disposition table. **Blocker:** owner decision required to reopen shop. **Rollback:** keep shop flag off and remove any accidental parcel-only entry point.
+
+#### Q8 — Audit admin, support, cash, places and settings
+
+**Description:** Exercise dashboards, users, approvals, cash adjustments, merchants, places, subscriptions, support, settings and destructive actions.
+
+**Strict acceptance:** Every protected action checks role and resource scope. Pagination is bounded. Cash/forgiveness requires the recorded approval policy and durable audit row. Dangerous actions require confirmation and cannot be duplicated. Support data and saved places respect ownership and redaction.
+
+**Verification:** API contracts, PG/SQLite persistence suites, admin/browser journeys, audit scanner and accessibility checks.
+
+**Dependencies:** Q1, Q4. **Files likely touched:** admin/support routes, cash/places/subscription domains and tests. **Scope:** M. **Evidence:** authz matrix, audit records and screenshots. **Blocker:** payment or external provider activation remains closed. **Rollback:** disable the affected admin command, preserving read-only diagnostics.
+
+#### Q9 — Audit frontend state, navigation, offline and race behavior
+
+**Description:** Inspect shared fetchers/hooks, navigation stacks, sheets, modals, map state, retries, app background/foreground and stale data handling.
+
+**Strict acceptance:** Every request has cancellation or stale-result protection where needed. Duplicate submissions are idempotent. Offline and reconnect states are explicit. Back/deep-link/unmount cannot leave orphaned overlays or update an unrelated order. Focus and keyboard state survives supported transitions.
+
+**Verification:** deterministic race/late-response suites, browser scenarios, React render profiling, navigation and offline fixture tests.
+
+**Dependencies:** Q2–Q8. **Files likely touched:** shared hooks/fetchers, navigation/layout and focused tests. **Scope:** M. **Evidence:** race timeline and render profile. **Blocker:** browser dependency absence is recorded without substituting unit evidence. **Rollback:** revert one state-machine change at a time.
+
+#### Q10 — Audit API contracts, authz, errors and idempotency
+
+**Description:** Build an endpoint-by-endpoint boundary matrix and test validation, authentication, authorization, resource scope, pagination, conflicts, retries, idempotency and old-client compatibility.
+
+**Strict acceptance:** Invalid input is rejected at the boundary with stable localized error semantics. Every protected endpoint has an explicit authz test. Idempotency keys distinguish replay, conflict and uncertain outcomes. Pagination cannot leak or skip records. 4xx/5xx responses do not expose secrets or stack traces.
+
+**Verification:** `npm run test:contracts`; endpoint inventory from Q1; property/fuzz tests for validators; replay and concurrency fixtures; telemetry redaction checks.
+
+**Dependencies:** Q1, Q4–Q8. **Files likely touched:** `server/main.ts`, domain commands, schemas, contract tests. **Scope:** M, split by domain before editing. **Evidence:** contract matrix and request/response corpus. **Blocker:** provider credentials are not required for boundary tests and stay isolated. **Rollback:** additive contract changes only until old-client checks pass.
+
+#### Q11 — Audit backend domains, workers, providers and telemetry
+
+**Description:** Inspect booking, parcel custody, ride/dispatch seams, shop, cash/ledger, push, worker/outbox, runtime readiness, routing and telemetry for concurrency, retries, timeouts and redaction.
+
+**Strict acceptance:** Durable state changes are transactional and replay-safe. Worker poison jobs have bounded retry and visibility. Provider failures return explicit unavailable states. Telemetry excludes secrets, tokens, raw provider bodies and unnecessary PII. Health/readiness does not infer live provider health from schema presence.
+
+**Verification:** unit/integration suites, worker replay tests, provider fake failure matrix, `npm run test:load`, audit scan and log redaction assertions.
+
+**Dependencies:** Q10. **Files likely touched:** domain modules, worker, provider adapters, telemetry and tests. **Scope:** M, split by domain. **Evidence:** failure matrix and worker traces. **Blocker:** real providers remain unavailable unless separately authorized. **Rollback:** disable the provider path while retaining deterministic fallback behavior.
+
+#### Q12 — Audit SQLite schema, migrations, indexes and operations
+
+**Description:** Check migration ordering and replay, transaction boundaries, WAL/lock behavior, foreign keys, idempotency uniqueness, backup/restore and query plans for the selected pilot.
+
+**Strict acceptance:** A fresh database and an upgraded database reach the same schema. Migrations are additive or have a tested rollback/recovery path. Crash/retry cannot duplicate money, custody or booking commands. Required indexes are used by bounded query plans. Backup restore passes integrity and application smoke checks.
+
+**Verification:** `npm run test:persistence` SQLite lane, migration replay fixtures, lock/crash simulations, `EXPLAIN QUERY PLAN`, backup/restore rehearsal and readiness checks.
+
+**Dependencies:** Q1, Q10–Q11. **Files likely touched:** SQLite schema/migrations, persistence tests, operations docs. **Scope:** M, split migration/index/backup slices. **Evidence:** schema hash, query plans and restore log. **Blocker:** no production database mutation. **Rollback:** restore the pre-migration snapshot and disable the candidate flag.
+
+#### Q13 — Audit PostgreSQL parity, migrations and cutover rehearsal
+
+**Description:** Compare SQLite and PostgreSQL behavior for supported contracts, including destination edits, parcel count, ledger, payments, locks, imports and schema versions.
+
+**Strict acceptance:** PG16 and PG18 test environments agree on contract outcomes where supported. Search path, transaction isolation, advisory locks, indexes and migration versions are explicit. Import/export preserves ownership, money and custody invariants. No PG production cutover is implied by test parity.
+
+**Verification:** `npm run test:persistence`; PG18 sidecar; PG16 parity suite; migration/import tests; deadlock and concurrent command fixtures; query plans.
+
+**Dependencies:** Q10–Q12. **Files likely touched:** PostgreSQL migrations/adapters/tests and cutover runbook. **Scope:** M, split by migration, parity and import. **Evidence:** versioned parity report. **Blocker:** production PG remains deferred by C73. **Rollback:** discard only disposable sidecars or restore rehearsal snapshot.
+
+#### Q14 — Measure performance and bundle claims against pinned baselines
+
+**Description:** Establish identical baselines for web export, bundle composition, cold/warm startup proxies, map readiness, render churn, API p95/p99, event-loop delay, memory, SQLite/PG query plans and load behavior.
+
+**Strict acceptance:** Every metric has fixture, host, cache state, repeat count and variance. Candidate beats the agreed budget or the optimization is reverted. No accessibility, correctness, memory or battery regression is hidden by a speed claim. Physical timing is separate from cloud timing.
+
+**Verification:** `npm run test:load`; export commands used by C71; performance suites; React profiling; DB `EXPLAIN`; cloud A/B repetitions; OPPO cold/warm timing after C74.
+
+**Dependencies:** Q2, Q5, Q9, Q12–Q13. **Files likely touched:** `docs/quality/performance.md`, scripts, focused tests and evidence. **Scope:** M, one bottleneck per child. **Evidence:** raw comparison table and profiles. **Blocker:** missing Chromium/device timing remains open. **Rollback:** revert neutral or worse optimization.
+
+#### Q15 — Audit security, privacy, dependencies and destructive paths
+
+**Description:** Threat-model auth, resource scope, public tracking, provider inputs, uploads, SSRF, logs, secrets, deletion/export, dependency risks and deployment configuration.
+
+**Strict acceptance:** Every protected resource has authz coverage. Public links reveal only intended data. No credentials or raw PII enter logs or artifacts. Destructive operations have authorization, confirmation, audit and recovery behavior. Dependency findings are classified with an owner and no unreviewed upgrade is applied.
+
+**Verification:** `npm run check:audit`; security contract suite; input/property tests; secret/PII scan; dependency audit; deletion/export and public-share fixtures.
+
+**Dependencies:** Q10–Q13. **Files likely touched:** security tests, redaction utilities, operations docs and only reproduced source defects. **Scope:** M. **Evidence:** threat model and finding register. **Blocker:** provider credentials are not invented. **Rollback:** disable the exposed path and rotate only with owner authorization.
+
+#### Q16 — Reconcile REA proposals and approve enhancement dispositions
+
+**Description:** Map every relevant REA finding to current implementation, Wind design, parcel-only scope and evidence. Include recipient edits, return requests, order search/counts, shop scheduling/free delivery/parcel statement, lost-item support and push-channel work.
+
+**Strict acceptance:** Each proposal is marked implemented, specified, deferred, excluded or blocked with rationale, affected users, contract impact and next task. No specification is called a product feature without implementation and evidence. Excluded ride/shop work creates no entry point.
+
+**Verification:** read-only reconciliation of `REA-HANDOFF.md`, requirements, current-work and gap register; contract/source anchors; design-system review for any proposed UI.
+
+**Dependencies:** Q1, Q2, Q5, Q7, Q8. **Files likely touched:** `tasks/pilot-gap-register.md`, `tasks/evidence.md`, REA disposition record. **Scope:** S–M. **Evidence:** proposal decision table. **Blocker:** owner selection is recorded as pending, never guessed. **Rollback:** remove only an unapproved proposal row.
+
+#### Q17 — Implement approved defects and enhancements as vertical slices
+
+**Description:** Execute the prioritized register in thin slices. Suggested children are `VS-01` geometry/accessibility, `VS-02` stale request/idempotency, `VS-03` authz/error contract, `VS-04` SQLite invariant, `VS-05` performance bottleneck and `VS-06` approved REA parcel enhancement.
+
+**Strict acceptance for each child:** one reproduction or user problem, one root-cause note, one regression test, one focused source change, affected cloud checks, device check when applicable, review record, atomic commit and rollback flag/path. No child changes an unapproved provider, payment, production target or scope.
+
+**Verification:** child-specific commands from Q2–Q16, then affected cloud lane and evidence reconciliation. Run lint and app/server typecheck at each checkpoint.
+
+**Dependencies:** only after the relevant audit row is actionable and Q16 disposition exists. **Files likely touched:** one bounded source seam, tests, docs/evidence. **Scope:** S–M per child. **Evidence:** reproduction, diff, test and before/after metrics. **Blocker:** unresolved owner/provider/device input leaves the child blocked. **Rollback:** revert the child commit or turn off its feature flag.
+
+#### Q18 — Cross-layer regression and OPPO acceptance
+
+**Description:** Re-run impacted role journeys from UI through API and persistence, then run the exact native D01–D15 matrix on the OPPO candidate artifact. Include offline, retry, notification, background GPS, keyboard, RTL and safe-area cases.
+
+**Strict acceptance:** No unexplained failure, skipped case or evidence-tier substitution. All parcel-only entry points, custody and money invariants hold. Device evidence identifies APK revision, signer, digest, backend, serial and case result. iPhone rows remain explicitly blocked if no physical iPhone is available.
+
+**Verification:** Cloud A browser/export and Cloud B persistence/load sequentially where resources permit; `WIND_PHONE_SERIAL=... npm run phone:check`; `npm run test:phone-real-user`; `npm run test:expanded-phone` only for in-scope services.
+
+**Dependencies:** Q17, C74 provenance, Q12–Q15. **Files likely touched:** evidence and device matrix, focused tests only for reproduced failures. **Scope:** M. **Evidence:** final cross-layer report and redacted screenshots. **Blocker:** missing candidate APK manifest or OPPO session. **Rollback:** do not promote the candidate; retain the last known-good artifact.
+
+#### Q19 — Final cloud gates, review, release and next-action decision
+
+**Description:** Run the serialized final gate on the exact candidate, reconcile all blockers, perform the required independent review policy where applicable, and prepare the delivery or blocked-release record.
+
+**Strict acceptance:** Lint, app/server typecheck, design, unit, contracts, PG18 persistence, PG16 parity, export/browser, load, audit, readiness, native and provider evidence are each marked with command and result. Backup, rollback, deployment target and pilot scope are explicit. The release is promoted only when every required gate passes.
+
+**Verification:** cloud runbook and `docs/operations/deploy.md`; `npm test`; `npm run test:persistence`; `npm run test:contracts`; readiness modes; export/scenario gates; `git diff --check`; final evidence review.
+
+**Dependencies:** Q0–Q18, C75 and P67/P68. **Files likely touched:** `tasks/evidence.md`, release/deployment records and only final approved source fixes. **Scope:** M. **Evidence:** release decision with revision, checks, device/build identity, PR/commit and next actionable task. **Blocker:** any missing required tier leaves the decision blocked. **Rollback:** use the documented last-known-good artifact, restore checkpoint and feature flags.
+
+### Checkpoints and priority discipline
+
+Run a checkpoint after Q1, Q3, Q6, Q9, Q13, Q16 and Q18. A checkpoint requires no unexplained failure, no silently skipped test, linked artifacts, opened Arabic screenshots, unchanged or reduced text budget, measured performance comparisons, and no unreviewed enhancement enabled. If a task is blocked, take the next independent eligible task and keep the blocker visible.
+
+### Immediate next task
+
+The next actionable task is **Q2.1c geometry and state coverage** on the remaining screens. The Q1.1 action-family mapping is recorded in `tasks/q1-action-family-matrix.md`. Continue with Q3.1c.2 native provenance when the candidate artifact is available, and keep the Expo 1.1.18 runtime and OPPO artifact blocker visible in every release checkpoint.
+
+### Execution checkpoint — Q1.1b and Q2.1, 18 December 2026
+
+- Q0.1 and Q1.1a are recorded in `tasks/evidence.md`. Cloud A and the physical OPPO remain unavailable.
+- Q1.1b is complete for the customer booking command. The UI caller, request receipt, payload-hash conflict, SQLite receipt tables, PostgreSQL transaction fence and revocation behavior have focused evidence. Q1.1c now records the remaining action-family callers and writes, while state and executable-result reconciliation stays open.
+- Q2.1a corrected a false-positive guest/auth harness by asserting the destination screen and walking all four tour slides. Q2.1b fixed the reproduced 320px/200% English auth-header overlap using the existing wrapping pattern. Q2.1c's browser geometry grid passed the required web sizes, languages, themes and 200% text run.
+- Q2.1c deterministic map, booking, form, RTL, mixed-number, reduced-motion and large-text checks passed on Cloud B. The exact-candidate `test:real-user-ui` gate passed 152 stages with zero overlaps, obstructions, crushed maps, behavioral failures or runtime errors. Native safe-area, keyboard, notification, TalkBack and older-Android rows remain blocked under C74 because the candidate-bound APK manifest and physical OPPO session are unavailable.
+- The exact working snapshot passed the full 249-suite integration gate after these changes. Native safe-area, keyboard, notification and physical-device evidence still belongs to Q3/C74.
+
+### Q1.1c action-family matrix, 18 December 2026
+
+- [x] Added [q1-action-family-matrix.md](q1-action-family-matrix.md) for cancellation, custody, recipient, cash, support, merchant, admin and provider callers.
+- [x] Every row records caller, endpoint or grouped endpoint set, durable effect, focused command, evidence tier and blocker. Shared helper and no-screen routes are explicitly labeled.
+- [ ] Q1 remains open until later Q2–Q13 slices execute the focused commands and attach current results to each row.

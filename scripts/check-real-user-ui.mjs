@@ -249,18 +249,49 @@ try {
       }
       allReports.push(await auditPage(page, '00-welcome-landscape', lang, { outDir, saveShot: true }));
     });
-    await withSession(lang, null, { onboarded: false }, async (page) => {
-      await page.goto(webBase + '/tour', { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(500);
-      allReports.push(await auditPage(page, '00c-tour', lang, { outDir, saveShot: true }));
+    // Reach each slide and its footer. A screenshot of the first slide cannot detect a broken transition.
+    for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
+      await withSession(lang, null, { viewport, onboarded: false }, async page => {
+        await page.goto(webBase + '/tour', { waitUntil: 'domcontentloaded' });
+        const titles = [c.tourRideTitle, c.tourParcelTitle, c.tourShopTitle, c.tourCashTitle];
+        for (const [i, title] of titles.entries()) {
+          await page.getByText(title, { exact: true }).waitFor();
+          if (i) assert.equal(await page.getByText(titles[i - 1], { exact: true }).count(), 0, 'previous slide still mounted');
+          const last = i === titles.length - 1;
+          const action = page.getByRole('button', { name: last ? c.tourDone : c.next, exact: true });
+          const stage = `00c-tour-${viewport.width}-${i + 1}`;
+          allReports.push(await auditPage(page, stage, lang, { outDir, alwaysShot: viewport.width === 320, saveShot: true }));
+          const box = await action.boundingBox();
+          assert.ok(box && box.height >= 44 && box.width >= 44 && box.x >= 0 && box.y >= 0 &&
+            box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, `${lang} ${stage} footer: ${JSON.stringify(box)}`);
+          if (!last) await action.click();
+        }
+      });
+    }
+    // The root stack redirects a fresh, non-onboarded /auth visit to /welcome.
+    await withSession(lang, null, { onboarded: true }, async (page) => {
       await page.goto(webBase + '/auth', { waitUntil: 'domcontentloaded' });
       await checkInstallIcons(page);
-      await page.waitForTimeout(500);
-      allReports.push(await auditPage(page, '00d-auth-signin', lang, { outDir, saveShot: true }));
+      await page.getByRole('button', { name: c.signIn, exact: true }).waitFor();
+      await page.getByLabel(c.identifier, { exact: true }).waitFor();
+      allReports.push(await auditPage(page, '00d-auth-signin', lang, { outDir, alwaysShot: true }));
+      await page.getByRole('button', { name: c.signUp, exact: true }).click();
+      await page.getByRole('button', { name: c.createAccount, exact: true }).waitFor();
+      await page.getByLabel(c.name, { exact: true }).waitFor();
+      allReports.push(await auditPage(page, '00d-auth-signup', lang, { outDir, alwaysShot: true }));
       await page.goto(webBase + '/help', { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(500);
+      await page.getByText(c.appTour).waitFor(); // ListRow wraps its visible text in bidi isolates.
       allReports.push(await auditPage(page, '00e-help-guest', lang, { outDir, saveShot: true }));
     });
+    for (const theme of ['day', 'night']) {
+      await withSession(lang, null, { viewport: { width: 320, height: 568 }, theme }, async page => {
+        await page.goto(webBase + '/auth', { waitUntil: 'domcontentloaded' });
+        await page.getByLabel(c.identifier, { exact: true }).waitFor();
+        await page.getByRole('button', { name: c.languageSwitch, exact: true }).waitFor();
+        await applyFontScale200(page);
+        allReports.push(await auditPage(page, `00f-signin-320-200pct-${theme}`, lang, { outDir, alwaysShot: true }));
+      });
+    }
     await withSession(lang, null, {}, async (page) => {
       const upperToken = shareLink.token.toUpperCase();
       await page.goto(`${webBase}/track/${upperToken}`, { waitUntil: 'domcontentloaded' });
@@ -544,7 +575,7 @@ try {
       allReports.push(await auditPage(page, '07c-driver-problem-sheet', lang, { outDir, expectMapOpen: true, alwaysShot: lang === 'ar', saveShot: true }));
     });
 
-    // FLOW 5: Full-app coverage across ALL remaining Customer, Shop, Driver, Merchant, and Admin routes (42/42 screens)
+    // FLOW 5: Additional role screens. Reject redirects before crediting the intended route.
     const extraRoutes = [
       ['08-orders', '/orders', customer.token],
       ['09-account', '/account', customer.token],
@@ -584,6 +615,7 @@ try {
       await withSession(lang, tok, {}, async (page) => {
         await page.goto(webBase + path, { waitUntil: 'domcontentloaded' });
         await page.waitForTimeout(700);
+        assert.equal(new URL(page.url()).pathname, new URL(path, webBase).pathname, `${lang} ${id} redirected`);
         allReports.push(await auditPage(page, id, lang, { outDir, saveShot: true }));
         // Verify Receipt -> Order Again opens /book with a non-crushed full-screen map
         if (id === '19-receipt') {

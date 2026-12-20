@@ -330,7 +330,7 @@ export function PushRow() {
     } catch { haptic.error(); setState(await pushState().catch(() => 'off' as const)); } finally { setBusy(false); }
   }
   return <>
-    <ListRow icon="notifications-outline" label={c.pushRow} tone="blue" onPress={toggle}
+    <ListRow icon="notifications-outline" label={c.pushRow} multiline tone="blue" onPress={toggle}
       value={busy ? '…' : state === 'on' ? c.pushOn : state === 'denied' ? c.pushDenied : c.pushOff} />
     {state === 'denied' && <Txt variant="caption" style={{ paddingHorizontal: 16, paddingBottom: 10 }}>{c.pushDeniedHelp}</Txt>}
   </>;

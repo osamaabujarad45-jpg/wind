@@ -2005,3 +2005,197 @@ Original check states below are historical; use current task evidence before rep
 - [x] tests: parcels.test.mjs (run flag, eta, last stop, finished, single job); 3/3 mutants killed; npm test, tsc, lint
 - [x] screens (78); A53 Chrome public page (Arabic): run line, no minutes; order page en (built-in browser, phone in owner's hands): run line, ETA back on the last stop; iPhone guide hidden on Android browsers
 - [x] ship (deploy eb841dcb). Order-page change reaches Android in the next APK
+
+## Candidate continuation — 17 December 2026
+
+These tasks extend the existing checklist for HEAD `0ec1ee44`. They do not close older unchecked tasks. Run them in order after reading the matching sections in `tasks/plan.md`; preserve the untracked owner files in the repository root.
+
+### C69: Reconcile the current candidate diff
+
+- [ ] Description: Inventory the 0ec1ee44 diff against design, route/provider, persistence and release contracts. Assign each changed scope a test, evidence tier and owner for external blockers.
+- [ ] Acceptance: Every changed logical scope is classified; historical tasks remain open unless their own evidence exists; no owner file is changed.
+- [ ] Verification: `git diff 0ec1ee44^..0ec1ee44`; `git diff --check`; focused test discovery; update `tasks/evidence.md`.
+- [ ] Dependencies: None.
+- [ ] Files likely touched: `tasks/evidence.md`.
+- [ ] Estimated scope: M.
+
+### C70: Verify map, sheet and booking interaction regressions
+
+- [x] Description: Exercise map lifecycle/cancellation, booking controls, road approach, trip-search race, personal-home and screen-layout paths at narrow and wide web widths.
+- [ ] Acceptance: No overlap, stale panel, late-selection overwrite or design text-budget regression is present; Arabic and English states remain covered. Deterministic checks passed, but browser scenario execution is blocked by the missing cloud Chromium binary and native map, keyboard and sheet acceptance remains pending C74.
+- [x] Verification: Focused map/booking suites; `node scripts/design-check.mjs`; token tests; cloud web export. The browser scenario command was attempted and blocked before execution because Playwright Chromium is absent from the cloud worker.
+- [ ] Dependencies: C69.
+- [x] Files likely touched: affected test/evidence files only unless a reproduced defect requires a source fix.
+- [ ] Estimated scope: M.
+
+**Evidence:** On the exact candidate, the map filter passed 14 suites and the booking filter passed 11 suites. Road approach and trip-search race each passed. The personal-home filter initially failed three Orders assertions because its harness lacked a `useMemo` stub required by the candidate’s `useMemo` change in `src/app/(customer)/orders.tsx`; adding `useMemo: f => f()` to `tests/personal-home.test.mjs` fixed the harness, and the rerun passed all 15 tests. `node tests/personal-orders-polish.check.mjs`, design check, design tokens, lint, app/server typecheck and a clean web export of 1,122 modules all passed. `CI=true npm run test:scenarios` was attempted in the cloud and stopped before running scenarios because Playwright Chromium is missing at `/home/agent/.cache/ms-playwright/chromium_headless_shell-1243/...`; no dependency installation was performed. Native map, keyboard and sheet acceptance remains pending C74.
+
+### C71: Measure performance and bundle claims
+
+- [x] Description: Reproduce the candidate bundle-size and render-churn claims and measure map readiness, booking p95 and cold-start proxies.
+- [ ] Acceptance: Measurements are reproducible, budgets match evidence, and no accessibility or interaction regression is hidden by optimization.
+- [x] Verification: `npm run test:load`; relevant performance/scenario suites; cloud exports; record phone timing as blocked until an exact artifact exists.
+- [ ] Dependencies: C69, C70.
+- [ ] Files likely touched: `docs/quality/performance.md`, `tasks/evidence.md`.
+- [ ] Estimated scope: M.
+
+**Evidence:** Parent `a71821eb1fb17f52780a95847a4fbe258d574ed8` and candidate `0ec1ee444cd962769b724c53a12038f5777796b2` were compared with identical Expo web export flags and two cloud load repetitions per revision. The fallback worker export measured `8,890,398` bytes and `1,176` modules for the parent versus `5,204,382` bytes and `1,122` modules for the candidate, a reproducible `3,686,016` byte reduction (`41.46%`). Entry JS changed from `2,777,814` to `2,778,914` raw bytes, gzip-9 from `715,760` to `716,016`, and Brotli-11 from `553,724` to `553,918`. Bundled fonts fell from `4,461,940` to `774,824` bytes (`82.63%`). The focused `perf-and-ios-pwa` suite passed 10/10 on both revisions. `npm run test:load` passed every gate on both revisions in both repetitions. Parent booking p95 values were `5.63` and `8.06` ms. Candidate values were `12.66` and `4.32` ms. Parent critical-command p95 values were `4.44` and `7.02` ms. Candidate values were `11.21` and `4.51` ms. The browser scenario command was blocked before execution by the missing cloud Chromium binary, and physical cold-start and map-readiness timing remains pending C74, so C71 acceptance stays open.
+
+### C72: Recheck changed runtime and provider seams
+
+- [x] Description: Verify persistence/runtime selection, telemetry redaction, phone-provider failure handling, worker behavior and phone-web export.
+- [x] Acceptance: SQLite, PG18 and browser harness remain compatible; unsupported providers fail clearly; sensitive payloads never enter logs.
+- [x] Verification: Affected unit, contract, persistence, audit and export suites in the cloud sandbox, sequentially.
+- [ ] Dependencies: C69.
+- [ ] Files likely touched: `server/db/persistence.ts`, `server/db/runtime.ts`, `server/domain/phone-provider.ts`, `server/domain/telemetry.ts`, `server/worker.ts`, `scripts/export-phone-web.mjs`.
+- [ ] Estimated scope: M.
+
+**Evidence:** The exact candidate passed the default cloud `npm test` gate with 249 suites, including runtime configuration, phone provider and telemetry coverage. `npm run test:contracts` passed 4 suites. `npm run test:persistence` passed against a bounded PostgreSQL 18 sidecar on fallback cloud worker `sbx_001m9kqe602dv5zk91t84qqa8hh`; a prior PG16 attempt failed the explicit version assertion and was excluded. `npm run phone:web` passed, exporting 1,122 modules in 40.3 seconds. The labeled PG18 sidecar was removed afterward. Live provider and physical-device evidence remain external gates.
+
+### C73: Freeze the controlled-pilot scope and gap register
+
+- [x] Description: Reconcile historical three-line claims with the current gap register and record the owner's parcel-only SQLite scope decision. The PostgreSQL-backed multi-line target is deferred.
+- [x] Acceptance: The gap register contains one authoritative decision table, every capability is implemented, blocked, deferred or excluded with an owner and next command, and ride/shop have no enabled entry point under the selected scope.
+- [x] Verification: Read-only reconciliation of current-work, requirements, readiness and gap-register documents; record the exact candidate revision, source anchors and deferred multi-line decision in `tasks/evidence.md`.
+- [ ] Dependencies: C69, P62, P64, P65.
+- [ ] Files likely touched: `tasks/pilot-gap-register.md`, `tasks/evidence.md`, authoritative current-work documentation.
+- [ ] Estimated scope: M.
+
+### C74: Clear or record the exact Android acceptance blocker on OPPO
+
+- [ ] Description: Match a signed QA artifact to the candidate revision and run supported D01–D15 cases on physical OPPO `CPH2127`.
+- [ ] Acceptance: Each case has native evidence or a named blocker and owner; browser evidence and old APKs remain separate.
+- [ ] Verification: `npm run phone:check` and the physical-device matrix. Never use an emulator or reset Chrome data.
+- [ ] Dependencies: C70, C71, C73.
+- [ ] Files likely touched: `tasks/evidence.md`, `docs/quality/device-matrix.md`.
+- [ ] Estimated scope: M.
+
+**C74 started:**
+
+- [x] Parcel-only scope is fixed for candidate `0ec1ee444cd962769b724c53a12038f5777796b2`.
+- [x] `npm run phone:check` ran the provenance preflight and stopped before ADB or app launch because the manifest has no matching candidate revision.
+- [x] Device discovery found physical OPPO `CPH2127`, Android 12, serial `<current-oppo-serial>`; no emulator was used.
+- [x] Build and verify all three signed candidate APKs on remote Docker. Install on OPPO and match the installed SHA-256 values to `.expo/phone-qa/apks-c74-0ec1ee44/artifacts.json`. Run `f24c78af-7e7a-4dbf-9bd5-5f3b062c0e45` supersedes the missing-manifest checks earlier on 18 December.
+- [x] D01 manual launch and relaunch for all roles and D02 parcel booking with driver and admin confirmation. See [C74 evidence](evidence.md#c74-remote-build-and-oppo-acceptance).
+- [ ] Run the automated `phone:check` gate with a remote backend and fresh request evidence, and finish the remaining native cases. Keep the working copy of 1.1.18 separate from the 1.1.17 candidate.
+
+### C74.1: Scope the readiness fixture to the selected pilot
+
+- [x] Description: Make the readiness harness accept the selected service scope without enabling excluded lines.
+- [x] Acceptance: A parcel-only run exercises parcel readiness paths and skips freight-specific stages, while the default expanded regression remains available.
+- [x] Verification: `WIND_READINESS_SERVICES=parcel npm run test:readiness`; default `npm run test:readiness`; `node --check scripts/check-readiness.mjs`; lint; typecheck.
+- [x] Cloud verification: direct SSH execution on synchronized worker `sbx_001m9kqe602dv5zk91t84qqa8hh` passed parcel-only readiness with 7 checks and the default expanded readiness with 9 checks. Earlier worker/cache failures remain recorded in `tasks/evidence.md`.
+- [x] Files touched: `scripts/check-readiness.mjs`, `tests/account-delete-ui.test.mjs`, `tasks/evidence.md`.
+
+### C75: Final candidate gate and delivery decision
+
+- [x] Description: Run the serialized cloud gate on the exact candidate, obtain independent reviews, resolve required findings and prepare the release record.
+- [x] Acceptance: The exact-candidate cloud gate and available checks are recorded, and the unresolved artifact, device, provider, operations and pilot gates are reported as blocked rather than promoted to ready.
+- [x] Verification: Synchronized Docker cloud `npm test` passed 249 suites on `sbx_001m9kqe602dv5zk91t84qqa8hh`; direct SSH cloud readiness passed parcel-only and expanded modes; local lint, app/server typecheck and diff checks passed. Existing exact-candidate contract, persistence, export, load and audit evidence remains linked in `tasks/evidence.md`.
+- [ ] Dependencies: C71, C72, C73, C74, P67, P68.
+- [ ] Files likely touched: `tasks/evidence.md`, release/deployment records.
+- [ ] Estimated scope: L; split into review and gate children before editing if the evidence update exceeds five files.
+
+**C75 result:** Blocked. C74's candidate-bound artifact and role APKs are unavailable for the physical OPPO `CPH2127`. Live provider, SQLite operations, P67/P68 rehearsal, backup/rollback and deployment-target evidence remain open.
+
+### Candidate continuation checkpoint
+
+- [ ] C69–C72 complete with exact-candidate evidence.
+- [x] C73 records the selected parcel-only service scope and all external blockers.
+- [ ] C74 records native acceptance or the smallest actionable blocker.
+- [x] C75 completes the available final cloud gate and records a blocked delivery decision without a premature readiness claim.
+
+## Review and priority update — 17 December 2026
+
+C69 is the first actionable task, but it needs a bounded child before execution.
+
+### Priority order
+
+1. **C69.1** Build the candidate coverage matrix from `0ec1ee44^..0ec1ee44`.
+2. **C72** Verify persistence, telemetry, provider and phone-export seams.
+3. **C70** Run map, sheet and booking interaction checks.
+4. **C71** Measure bundle and performance claims against the pinned parent baseline.
+5. **C73** Record the selected parcel-only scope and defer the multi-line option.
+6. **C74** Perform artifact provenance preflight, then physical acceptance if all fields match.
+7. **C75** Run final cloud gates, reviews and delivery evidence.
+
+### C69.1: Build the candidate coverage matrix
+
+- [x] Capture HEAD, parent `0ec1ee44^`, dirty paths and the exact 62-file candidate diff.
+- [x] Group changes into UI/layout, map/booking, runtime/provider, tooling and test-only scopes. Link changed tests to the production callers they exercise.
+- [x] Record one focused command, evidence tier, expected result and blocker for every logical scope in the candidate matrix.
+- [x] Preserve and explicitly exclude `Microsoft/`, `REA-HANDOFF.md`, `audit-scan.txt` and `selfIdentity.plist`.
+- [x] Require a passing behavior check or an explicit blocker before calling a scope covered. A changed test file alone is insufficient.
+
+**Verification:** `git rev-parse HEAD`; `git status --short`; `git diff --name-status 0ec1ee44^..0ec1ee44`; `git diff --check`; focused test discovery.
+
+**Evidence:** [candidate-0ec1ee44-matrix.md](candidate-0ec1ee44-matrix.md). The candidate diff contains 62 tracked files. `git diff --check 0ec1ee44^..0ec1ee44` passed. Seventeen changed `.test.mjs` files are registered in `scripts/run-tests.mjs`; `tests/personal-orders-polish.check.mjs` is a standalone gate and is recorded with its direct command. C70 and C72 deterministic, export and persistence evidence is now recorded, while browser-scenario and physical-device evidence remains pending or blocked as stated in those records.
+
+**Dependencies:** None.
+
+**Estimated scope:** S–M, one evidence file.
+
+### Review findings to carry into later tasks
+
+- [ ] C71 compares the candidate with `0ec1ee44^` using identical export settings and reports raw measurements and repeat counts.
+- [x] C73 records the owner's parcel-only decision and defers the multi-line option.
+- [x] C74 performs provenance checks before any install or launch and records missing artifact/device fields.
+- [ ] C75 remains dependent on the older P67/P68 pilot work and all required evidence tiers.
+
+### Revised checkpoint after C69.1
+
+- [ ] Every candidate file belongs to a logical scope with a command and evidence tier.
+- [ ] C72, C70, C71, C73 and C74 have precise next actions.
+- [ ] Device, provider and owner decisions are recorded as blockers rather than passes.
+
+## Systematic quality audit continuation — Q0–Q19
+
+The detailed matrix and acceptance contract live in [systematic-quality-audit.md](systematic-quality-audit.md). These checklist items are ordered and must not be marked complete from source presence alone.
+
+- [x] Q0.1 Record baseline, dirty paths, lane availability and device discovery in [evidence](evidence.md). Cloud A and the physical phone are unavailable.
+- [ ] Q1.1 Inventory every route, role, state, API endpoint, caller, worker, schema, index and registered test.
+  - [x] Q1.1a Reconcile all 48 router files and 274 endpoint declarations with the [source inventory](q1-inventory.md), including schema and runner lists.
+  - [x] Q1.1b Trace customer booking from `src/app/book.tsx` through `POST /api/orders`, `GET /api/orders/commands/:requestId`, `order_commands` and `order_command_rejections`. Cloud SQLite replay and PostgreSQL race suites passed. Q1.1c records the remaining action-level mapping.
+  - [x] Q1.1c Build [q1-action-family-matrix.md](q1-action-family-matrix.md) for cancellation, custody, recipient, cash, support, merchant, admin and provider callers. Each row records caller, endpoint, durable effect, focused command, evidence tier and blocker.
+- [ ] Q2.1 Audit Wind design-system fidelity, geometry, overlap, clipping, text budget and Arabic/English states.
+  - [x] Q2.1a Correct the guest tour/auth harness to assert the intended screen and exercise all four slides at 390px and 320px. Cloud B passed 148 stages with zero findings.
+  - [x] Q2.1b Fix the real 320px/200% English auth-header overlap by allowing the existing header row to wrap. Cloud B passed the corrected 152-stage suite, lint, typecheck and design gates.
+  - [ ] Q2.1c Continue the remaining screen/state geometry grid, including map sheets, keyboard-visible forms, Arabic mixed numerals, older Android and native safe areas.
+    - [x] Browser and deterministic portions passed on Cloud B. Focused map, booking, design, large-text, confirmation, Android-map-touch, map-host, locale and UI-regression suites passed. The exact candidate real-user gate passed 152 stages with zero findings across the required web widths, languages, themes, 200% text and reduced-motion paths.
+    - [ ] Native safe-area, notification, keyboard, TalkBack, older-Android and iPhone notch/Dynamic Island rows remain blocked by the missing candidate-bound APK manifest and unavailable physical OPPO session. See the Q2.1c entry in `tasks/evidence.md`.
+- [ ] Q3.1 Audit safe areas, edge-to-edge, notches, Dynamic Island, keyboard, notifications, font scale and accessibility.
+  - [x] Q3.1a Deterministic shell, accessibility, notification-channel and map-inset checks passed through the full integration gate and design/RTL suites.
+  - [ ] Q3.1b Physical OPPO safe-area, keyboard, notification-permission, locked-screen and TalkBack cases remain blocked by the missing candidate artifact and device session.
+  - [ ] Q3.1c Align the six Expo SDK 57 patch mismatches with `npx expo install`, then rerun doctor, lockfile checks, cloud gates and native artifact provenance before treating Q3 as complete.
+    - [x] Q3.1c.1 `npx expo install --fix --npm`, `npx expo install --check --json`, local/cloud doctor, cloud lint/typecheck and `BICEP_COMMAND=/home/agent/bicep/bicep CI=true npm test` passed. Native runtime advanced to 1.1.18 with a recorded fingerprint.
+    - [ ] Q3.1c.2 Build and verify the candidate-bound 1.1.18 APK manifest on OPPO `CPH2127` after C74 provenance inputs are supplied.
+- [ ] Q4.1 Audit guest/auth/account/session/recovery/deletion lifecycles and malformed-hash behavior.
+  - [x] Q4.1a Run malformed-hash, bounded-KDF, account-status, session-recovery and account-delete UI suites. Cloud B passed the focused registration, account-status, session-recovery and account-delete gates.
+  - [ ] Q4.1b Exercise real email/SMS/Entra recovery and physical stale-session behavior when provider credentials and the OPPO artifact are available.
+- [ ] Q5.1 Audit customer parcel booking, maps, quote, schedule, tracking, support, return and lost-item flows.
+  - [x] Q5.1a Cloud browser scenario reached scheduled delivery and completed the customer, map, quote, tracking, lost-response and cancellation stages after correcting the stale service-row locator in `scripts/check-scenarios.mjs` and `scripts/booking-repro.mjs`. Cloud lint and app/server typecheck passed.
+  - [ ] Q5.1b Run the exact signed parcel candidate through OPPO D05–D09 and D13, including native map, keyboard, notification and safe-area cases, after C74 provenance unblocks.
+- [ ] Q6.1 Audit captain presence, GPS, dispatch races, custody, background tracking and battery behavior.
+- [ ] Q7.1 Reconcile merchant/shop surfaces and keep disabled lines absent from the parcel-only pilot.
+- [ ] Q8.1 Audit admin, support, cash, places, subscriptions, settings, pagination, authz and destructive actions.
+- [ ] Q9.1 Audit frontend navigation, request cancellation, stale results, offline/retry and overlay lifecycle.
+- [ ] Q10.1 Audit every API boundary for validation, authz, scope, idempotency, pagination and stable errors.
+- [ ] Q11.1 Audit backend transactions, workers, outbox/provider failures, telemetry redaction and readiness semantics.
+- [ ] Q12.1 Audit SQLite migrations, locks, indexes, idempotency, backup/restore and query plans.
+- [ ] Q13.1 Audit PostgreSQL migration/parity/import/locking/query-plan behavior without reopening production cutover.
+- [ ] Q14.1 Measure bundle, startup, map, render, API, event-loop, memory and database performance against pinned baselines.
+- [ ] Q15.1 Audit security, privacy, SSRF/input paths, secrets, deletion/export and dependency findings.
+- [ ] Q16.1 Reconcile all REA findings and record implemented, specified, deferred, excluded or blocked dispositions.
+- [ ] Q17.1 Implement approved defects and enhancements as VS-01 through VS-06 thin vertical slices.
+- [ ] Q18.1 Run cross-layer regression and exact candidate D01–D15 acceptance on OPPO `CPH2127`.
+- [ ] Q19.1 Run final serialized cloud gates, reconcile evidence, review delivery and record the next action.
+
+### Q checkpoint gates
+
+- [ ] After Q1: every route and endpoint has a state list, owner, command and evidence tier.
+- [ ] After Q3: geometry, safe-area, notification and accessibility gaps are visible by platform and width.
+- [ ] After Q6: customer and captain parcel journeys have no unexplained race, scope or custody gap.
+- [ ] After Q9: frontend state and offline/retry behavior has deterministic coverage.
+- [ ] After Q13: SQLite and PostgreSQL evidence is separated by environment and no production cutover is implied.
+- [ ] After Q16: no REA specification is described as a shipped feature and no excluded line has an entry point.
+- [ ] After Q18: all native/cloud/provider blockers are named with owner and next command.

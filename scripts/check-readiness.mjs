@@ -17,7 +17,10 @@ process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-readiness-')), 'read
 process.env.WEB_ROOT = join(root, '.expo/location-review-web');
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
-process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight';
+const readinessServices = (process.env.WIND_READINESS_SERVICES ?? process.env.WIND_ENABLED_SERVICES ?? 'parcel,ride,freight')
+  .split(',').map(service => service.trim()).filter(Boolean);
+if (!readinessServices.includes('parcel')) readinessServices.unshift('parcel');
+process.env.WIND_ENABLED_SERVICES = [...new Set(readinessServices)].join(',');
 process.env.WIND_DRIVER_PRESENCE = 'off'; // Exercise the SQLite pilot's direct offers.
 const osrm = createServer((req, res) => {
   const coordinates = decodeURIComponent(new URL(req.url, base).pathname.split('/').pop()).split(';').map(p => p.split(',').map(Number));
@@ -147,52 +150,54 @@ try {
   assert.equal(await button(customerPage, new RegExp(c.roadReportAs.split('{s}')[0])).count(), 0);
   pass('admin adds checkpoint, driver reports slow traffic, customer reads without report permission');
 
-  stage = 'freight offer and destination filter';
-  await form(customerPage, 'freight');
-  await button(customerPage, c.bookingOptions).click();
-  await customerPage.getByRole('radiogroup', { name: c.loadingHelp }).getByRole('radio', { name: c.yes, exact: true }).check();
-  const freightId = await submit(customerPage);
-  await driverPage.goto(base + '/driver');
-  await button(driverPage, new RegExp(`^${c.headingTo}`)).click();
-  await driverPage.getByRole('radio', { name: 'Hebron', exact: true }).click();
-  await until(() => call('/me', { token: driver.token }), me => me.user.heading?.city === 'hebron', 'Destination filter missing');
-  await driverPage.getByText(c.noJobs, { exact: true }).waitFor();
-  await driverPage.getByRole('radio', { name: 'Nablus', exact: true }).click();
-  const decision = driverPage.getByTestId(`captain-job-decision-${freightId}`);
-  const choice = driverPage.getByTestId(`captain-job-choice-${freightId}`).getByRole('button');
-  await decision.or(choice).waitFor();
-  if (await choice.count()) await choice.click();
-  await decision.getByRole('button', { name: c.offerPrice, exact: true }).click();
-  const offerInput = decision.getByLabel(`${c.offerPrice} (₪)`, { exact: true });
-  const offered = Number(await offerInput.inputValue());
-  await button(driverPage, new RegExp(`^${c.sendOffer.split('{p}')[0]}`)).click();
-  await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => o.offers?.length === 1, 'Driver offer missing');
-  await customerPage.reload();
-  await button(customerPage, priceLabel(c.offerAcceptCash)).click();
-  await state(freightId, 'assigned');
-  const freight = await call(`/orders/${freightId}`, { token: customer.token });
-  assert.equal(freight.price, offered);
-  assert.equal(freight.loadingHelp, true);
-  pass('freight with loading help, driver destination filter, counter-offer and customer selection');
+  if (readinessServices.includes('freight')) {
+    stage = 'freight offer and destination filter';
+    await form(customerPage, 'freight');
+    await button(customerPage, c.bookingOptions).click();
+    await customerPage.getByRole('radiogroup', { name: c.loadingHelp }).getByRole('radio', { name: c.yes, exact: true }).check();
+    const freightId = await submit(customerPage);
+    await driverPage.goto(base + '/driver');
+    await button(driverPage, new RegExp(`^${c.headingTo}`)).click();
+    await driverPage.getByRole('radio', { name: 'Hebron', exact: true }).click();
+    await until(() => call('/me', { token: driver.token }), me => me.user.heading?.city === 'hebron', 'Destination filter missing');
+    await driverPage.getByText(c.noJobs, { exact: true }).waitFor();
+    await driverPage.getByRole('radio', { name: 'Nablus', exact: true }).click();
+    const decision = driverPage.getByTestId(`captain-job-decision-${freightId}`);
+    const choice = driverPage.getByTestId(`captain-job-choice-${freightId}`).getByRole('button');
+    await decision.or(choice).waitFor();
+    if (await choice.count()) await choice.click();
+    await decision.getByRole('button', { name: c.offerPrice, exact: true }).click();
+    const offerInput = decision.getByLabel(`${c.offerPrice} (₪)`, { exact: true });
+    const offered = Number(await offerInput.inputValue());
+    await button(driverPage, new RegExp(`^${c.sendOffer.split('{p}')[0]}`)).click();
+    await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => o.offers?.length === 1, 'Driver offer missing');
+    await customerPage.reload();
+    await button(customerPage, priceLabel(c.offerAcceptCash)).click();
+    await state(freightId, 'assigned');
+    const freight = await call(`/orders/${freightId}`, { token: customer.token });
+    assert.equal(freight.price, offered);
+    assert.equal(freight.loadingHelp, true);
+    pass('freight with loading help, driver destination filter, counter-offer and customer selection');
 
-  stage = 'safety';
-  await button(customerPage, c.safety).click();
-  await field(customerPage, c.problemNote).fill('Synthetic readiness safety report');
-  await button(customerPage, c.safetySend).click();
-  await customerPage.getByText(c.safetyReported, { exact: true }).waitFor();
-  assert.equal((await call(`/orders/${freightId}`, { token: driver.token })).safetyHold, true);
-  // The Orders tab may already be mounted when a dashboard alert opens it.
-  await adminPage.goto(base + '/admin/orders');
-  await adminPage.getByRole('tab', { name: c.dashboardTab, exact: true }).click();
-  await button(adminPage, `${c.safetyIncidents}: 1`).click();
-  await field(adminPage, c.resolution).fill('Synthetic review complete; both parties safe');
-  await button(adminPage, c.resolveDispute).click();
-  await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => !o.safetyHold, 'Safety hold did not clear');
-  await customerPage.reload();
-  await button(customerPage, c.sheetExpand).click();
-  await cancelFree(customerPage, c);
-  await state(freightId, 'cancelled');
-  pass('customer safety report holds the job; admin resolution restores actions');
+    stage = 'safety';
+    await button(customerPage, c.safety).click();
+    await field(customerPage, c.problemNote).fill('Synthetic readiness safety report');
+    await button(customerPage, c.safetySend).click();
+    await customerPage.getByText(c.safetyReported, { exact: true }).waitFor();
+    assert.equal((await call(`/orders/${freightId}`, { token: driver.token })).safetyHold, true);
+    // The Orders tab may already be mounted when a dashboard alert opens it.
+    await adminPage.goto(base + '/admin/orders');
+    await adminPage.getByRole('tab', { name: c.dashboardTab, exact: true }).click();
+    await button(adminPage, `${c.safetyIncidents}: 1`).click();
+    await field(adminPage, c.resolution).fill('Synthetic review complete; both parties safe');
+    await button(adminPage, c.resolveDispute).click();
+    await until(() => call(`/orders/${freightId}`, { token: customer.token }), o => !o.safetyHold, 'Safety hold did not clear');
+    await customerPage.reload();
+    await button(customerPage, c.sheetExpand).click();
+    await cancelFree(customerPage, c);
+    await state(freightId, 'cancelled');
+    pass('customer safety report holds the job; admin resolution restores actions');
+  }
 
   stage = 'delivery dispute and credit';
   await form(customerPage);

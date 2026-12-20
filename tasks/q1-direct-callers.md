@@ -1,0 +1,324 @@
+# Q1 direct caller extraction
+
+Generated from the current working snapshot. Template paths and helper-mediated calls are reconciled for the eight Q1.1 action families in [q1-action-family-matrix.md](q1-action-family-matrix.md). Other dynamic callers still require the state and executable-result checks owned by Q1–Q13.
+
+- direct literal UI API calls: 32
+- unique direct UI paths: 26
+- literal route declarations: 274
+- unique literal route paths: 253
+
+
+## Direct UI caller paths
+
+- <code>src/app/admin/settings.tsx:204</code> -> <code>/admin/promos</code>
+- <code>src/app/admin/settings.tsx:94</code> -> <code>/admin/settings?payroll=1</code>
+- <code>src/app/admin/settings.tsx:121</code> -> <code>/me?payroll=1</code>
+- <code>src/app/auth.tsx:170</code> -> <code>/auth/entra</code>
+- <code>src/app/auth.tsx:110</code> -> <code>/auth/login</code>
+- <code>src/app/auth.tsx:69</code> -> <code>/auth/options</code>
+- <code>src/app/auth.tsx:108</code> -> <code>/auth/reset</code>
+- <code>src/app/auth.tsx:107</code> -> <code>/auth/reset/link</code>
+- <code>src/app/book.tsx:298</code> -> <code>/me/places</code>
+- <code>src/app/book.tsx:359</code> -> <code>/me/places</code>
+- <code>src/app/book.tsx:311</code> -> <code>/me/recipients</code>
+- <code>src/app/book.tsx:337</code> -> <code>/me/recipients/remove</code>
+- <code>src/app/book.tsx:348</code> -> <code>/me/referral</code>
+- <code>src/app/book.tsx:887</code> -> <code>/me/referral</code>
+- <code>src/app/book.tsx:844</code> -> <code>/orders</code>
+- <code>src/app/book.tsx:718</code> -> <code>/price</code>
+- <code>src/app/book.tsx:766</code> -> <code>/promos/check</code>
+- <code>src/app/captain-apply.tsx:60</code> -> <code>/captain/application</code>
+- <code>src/app/driver/index.tsx:250</code> -> <code>/driver/heading</code>
+- <code>src/app/help.tsx:47</code> -> <code>/auth/options</code>
+- <code>src/app/help.tsx:65</code> -> <code>/orders</code>
+- <code>src/app/merchant/index.tsx:192</code> -> <code>/merchant/apply</code>
+- <code>src/app/profile.tsx:52</code> -> <code>/driver/ride-offer-settings</code>
+- <code>src/app/profile.tsx:35</code> -> <code>/me</code>
+- <code>src/app/profile.tsx:136</code> -> <code>/me/email</code>
+- <code>src/app/profile.tsx:129</code> -> <code>/me/email/code</code>
+- <code>src/app/profile.tsx:128</code> -> <code>/me/email/link</code>
+- <code>src/app/profile.tsx:132</code> -> <code>/me/email/link/confirm</code>
+- <code>src/app/profile.tsx:133</code> -> <code>/me/email/verify</code>
+- <code>src/app/profiles.tsx:124</code> -> <code>/session/other-phones</code>
+- <code>src/app/shop/cart.tsx:95</code> -> <code>/orders</code>
+- <code>src/app/support.tsx:80</code> -> <code>/support/messages</code>
+
+## Route declarations with direct callers
+
+- <code>GET /api/admin/promos</code> <- <code>server/main.ts:2086</code>
+- <code>GET /api/auth/options</code> <- <code>server/main.ts:1056</code>
+- <code>GET /api/me</code> <- <code>server/main.ts:1556</code>
+- <code>GET /api/me/places</code> <- <code>server/main.ts:1919</code>
+- <code>GET /api/me/recipients</code> <- <code>server/domain/recent-recipients.ts:66</code>
+- <code>GET /api/me/referral</code> <- <code>server/main.ts:2070</code>
+- <code>GET /api/orders</code> <- <code>server/main.ts:3332</code>
+- <code>POST /api/admin/promos</code> <- <code>server/main.ts:2087</code>
+- <code>POST /api/admin/settings</code> <- <code>server/main.ts:5737</code>
+- <code>POST /api/auth/entra</code> <- <code>server/domain/entra.ts:157</code>
+- <code>POST /api/auth/login</code> <- <code>server/main.ts:1134</code>
+- <code>POST /api/auth/reset</code> <- <code>server/main.ts:1517</code>
+- <code>POST /api/auth/reset/link</code> <- <code>server/domain/firebase-email.ts:178</code>
+- <code>POST /api/captain/application</code> <- <code>server/domain/session-mode.ts:159</code>
+- <code>POST /api/driver/heading</code> <- <code>server/main.ts:1687</code>
+- <code>POST /api/driver/ride-offer-settings</code> <- <code>server/domain/dispatch.ts:571</code>
+- <code>POST /api/me</code> <- <code>server/main.ts:1694</code>
+- <code>POST /api/me/email</code> <- <code>server/main.ts:1378</code>
+- <code>POST /api/me/email/code</code> <- <code>server/main.ts:1365</code>
+- <code>POST /api/me/email/link</code> <- <code>server/domain/firebase-email.ts:175</code>
+- <code>POST /api/me/email/link/confirm</code> <- <code>server/domain/firebase-email.ts:176</code>
+- <code>POST /api/me/email/verify</code> <- <code>server/main.ts:1393</code>
+- <code>POST /api/me/places</code> <- <code>server/main.ts:1935</code>
+- <code>POST /api/me/recipients/remove</code> <- <code>server/domain/recent-recipients.ts:74</code>
+- <code>POST /api/merchant/apply</code> <- <code>server/domain/shop.ts:204</code>
+- <code>POST /api/orders</code> <- <code>server/main.ts:3092</code>
+- <code>POST /api/price</code> <- <code>server/main.ts:2673</code>
+- <code>POST /api/promos/check</code> <- <code>server/main.ts:2020</code>
+- <code>POST /api/session/other-phones</code> <- <code>server/domain/session-mode.ts:158</code>
+- <code>POST /api/support/messages</code> <- <code>server/domain/support.ts:106</code>
+
+## Route declarations without a direct literal caller
+
+- <code>DELETE /api/admin/users/:id</code> <- <code>server/main.ts:5621</code>
+- <code>DELETE /api/jobs/:id/offer</code> <- <code>server/domain/offers.ts:25</code>
+- <code>DELETE /api/me/places/:id</code> <- <code>server/main.ts:1986</code>
+- <code>GET /api/admin/cash</code> <- <code>server/main.ts:5061</code>
+- <code>GET /api/admin/cash/commands/([^/]+)</code> <- <code>server/domain/cash-receipts.ts:15</code>
+- <code>GET /api/admin/cash/pending</code> <- <code>server/domain/cash-ops.ts:31</code>
+- <code>GET /api/admin/disputes</code> <- <code>server/main.ts:3552</code>
+- <code>GET /api/admin/eligibility</code> <- <code>server/domain/eligibility.ts:479</code>
+- <code>GET /api/admin/incidents</code> <- <code>server/main.ts:3630</code>
+- <code>GET /api/admin/ledger</code> <- <code>server/domain/ledger.ts:201</code>
+- <code>GET /api/admin/merchants</code> <- <code>server/domain/shop.ts:1144</code>
+- <code>GET /api/admin/office</code> <- <code>server/domain/office.ts:80</code>
+- <code>GET /api/admin/orders/:id/assignable-drivers</code> <- <code>server/domain/admin-assign.ts:42</code>
+- <code>GET /api/admin/orders/:id/office</code> <- <code>server/domain/office.ts:68</code>
+- <code>GET /api/admin/phone/review</code> <- <code>server/domain/phone-identity.ts:461</code>
+- <code>GET /api/admin/place-suggestions</code> <- <code>server/domain/place-contributions.ts:188</code>
+- <code>GET /api/admin/place-withdrawals</code> <- <code>server/domain/place-withdrawals.ts:120</code>
+- <code>GET /api/admin/routing</code> <- <code>server/domain/routing-status.ts:7</code>
+- <code>GET /api/admin/runtime</code> <- <code>server/domain/runtime-readiness.ts:105</code>
+- <code>GET /api/admin/shop/attention</code> <- <code>server/domain/shop.ts:1317</code>
+- <code>GET /api/admin/staff-actions</code> <- <code>server/domain/ops.ts:110</code>
+- <code>GET /api/admin/stats</code> <- <code>server/main.ts:5202</code>
+- <code>GET /api/admin/subscriptions</code> <- <code>server/main.ts:5698</code>
+- <code>GET /api/admin/support</code> <- <code>server/domain/support.ts:175</code>
+- <code>GET /api/admin/support/:id</code> <- <code>server/domain/support.ts:218</code>
+- <code>GET /api/admin/support/tags</code> <- <code>server/domain/support.ts:295</code>
+- <code>GET /api/admin/users</code> <- <code>server/main.ts:5303</code>
+- <code>GET /api/commands/([^/]+)</code> <- <code>server/domain/command-receipts.ts:18</code>
+- <code>GET /api/driver/cash</code> <- <code>server/main.ts:5037</code>
+- <code>GET /api/driver/earnings</code> <- <code>server/main.ts:4876</code>
+- <code>GET /api/driver/eligibility</code> <- <code>server/domain/eligibility.ts:463</code>
+- <code>GET /api/driver/ledger</code> <- <code>server/domain/ledger.ts:202</code>
+- <code>GET /api/driver/presence</code> <- <code>server/domain/presence.ts:189</code>
+- <code>GET /api/drivers/nearby</code> <- <code>server/domain/nearby.ts:43</code>
+- <code>GET /api/health</code> <- <code>server/main.ts:1055</code>
+- <code>GET /api/jobs</code> <- <code>server/main.ts:3820</code>
+- <code>GET /api/markets</code> <- <code>server/domain/markets.ts:14</code>
+- <code>GET /api/markets/([^/]+)</code> <- <code>server/domain/markets.ts:22</code>
+- <code>GET /api/me/phone</code> <- <code>server/domain/phone-identity.ts:456</code>
+- <code>GET /api/me/place-suggestions</code> <- <code>server/domain/place-contributions.ts:154</code>
+- <code>GET /api/me/places/suggestions</code> <- <code>server/domain/place-contributions.ts:155</code>
+- <code>GET /api/me/wallet</code> <- <code>server/domain/wallet.ts:49</code>
+- <code>GET /api/merchant</code> <- <code>server/domain/shop.ts:229</code>
+- <code>GET /api/merchant/catalogue</code> <- <code>server/domain/shop.ts:237</code>
+- <code>GET /api/merchant/orders</code> <- <code>server/domain/shop.ts:702</code>
+- <code>GET /api/merchant/statement</code> <- <code>server/domain/shop.ts:853</code>
+- <code>GET /api/opencode</code> <- <code>server/domain/opencode.ts:101</code>
+- <code>GET /api/opencode/([^/]+)</code> <- <code>server/domain/opencode.ts:100</code>
+- <code>GET /api/orders/:id</code> <- <code>server/main.ts:3358</code>
+- <code>GET /api/orders/:id/actions/([^/]+)</code> <- <code>server/domain/driver-receipts.ts:9</code>
+- <code>GET /api/orders/:id/cash-receipt</code> <- <code>server/domain/ledger.ts:198</code>
+- <code>GET /api/orders/:id/cod</code> <- <code>server/domain/payments.ts:352</code>
+- <code>GET /api/orders/:id/custody</code> <- <code>server/domain/custody.ts:26</code>
+- <code>GET /api/orders/:id/live</code> <- <code>server/main.ts:3370</code>
+- <code>GET /api/orders/:id/messages</code> <- <code>server/main.ts:3676</code>
+- <code>GET /api/orders/:id/objects</code> <- <code>server/domain/private-objects.ts:161</code>
+- <code>GET /api/orders/:id/objects/([0-9a-f-]{36})/content</code> <- <code>server/domain/private-objects.ts:163</code>
+- <code>GET /api/orders/:id/payments</code> <- <code>server/domain/payments.ts:348</code>
+- <code>GET /api/orders/:id/realtime</code> <- <code>server/domain/realtime.ts:141</code>
+- <code>GET /api/orders/:id/scope</code> <- <code>server/domain/resource-scope.ts:484</code>
+- <code>GET /api/orders/commands/([^/]+)</code> <- <code>server/domain/booking-receipts.ts:21</code>
+- <code>GET /api/partner/config</code> <- <code>server/main.ts:3223</code>
+- <code>GET /api/partner/orders/:id</code> <- <code>server/main.ts:3298</code>
+- <code>GET /api/partner/orders/by-reference</code> <- <code>server/main.ts:3292</code>
+- <code>GET /api/payments/methods</code> <- <code>server/domain/markets.ts:28</code>
+- <code>GET /api/phone/capabilities</code> <- <code>server/domain/phone-identity.ts:455</code>
+- <code>GET /api/places/nearby</code> <- <code>server/domain/place-index.ts:955</code>
+- <code>GET /api/places/resolve-link</code> <- <code>server/domain/place-link.ts:66</code>
+- <code>GET /api/places/reverse</code> <- <code>server/domain/place-index.ts:976</code>
+- <code>GET /api/places/search</code> <- <code>server/domain/place-search.ts:75</code>
+- <code>GET /api/places/suggest</code> <- <code>server/domain/place-index.ts:925</code>
+- <code>GET /api/push/key</code> <- <code>server/main.ts:2571</code>
+- <code>GET /api/ready</code> <- <code>server/main.ts:1058</code>
+- <code>GET /api/roads</code> <- <code>server/main.ts:3751</code>
+- <code>GET /api/route</code> <- <code>server/main.ts:4800</code>
+- <code>GET /api/route/google</code> <- <code>server/domain/google-routing.ts:262</code>
+- <code>GET /api/runtime/capabilities</code> <- <code>server/domain/runtime-readiness.ts:89</code>
+- <code>GET /api/runtime/configuration</code> <- <code>server/domain/runtime-readiness.ts:88</code>
+- <code>GET /api/session/notifications</code> <- <code>server/domain/session-mode.ts:160</code>
+- <code>GET /api/shop/merchants</code> <- <code>server/domain/shop.ts:300</code>
+- <code>GET /api/shop/merchants/:id</code> <- <code>server/domain/shop.ts:330</code>
+- <code>GET /api/support/cases</code> <- <code>server/domain/ops.ts:103</code>
+- <code>GET /api/support/thread</code> <- <code>server/domain/support.ts:99</code>
+- <code>GET /api/track/([a-f0-9]{64})</code> <- <code>server/main.ts:3490</code>
+- <code>GET /api/track/([a-f0-9]{64})/eta</code> <- <code>server/main.ts:4839</code>
+- <code>GET /api/track/([a-f0-9]{64})/live</code> <- <code>server/main.ts:3494</code>
+- <code>GET /api/track/([a-f0-9]{64})/realtime</code> <- <code>server/domain/realtime.ts:142</code>
+- <code>PATCH /api/admin/eligibility/vehicles/:id</code> <- <code>server/domain/eligibility.ts:528</code>
+- <code>PATCH /api/admin/users/:id</code> <- <code>server/main.ts:5579</code>
+- <code>PATCH /api/me/places/:id</code> <- <code>server/main.ts:1955</code>
+- <code>POST /api/admin/approvals</code> <- <code>server/domain/ops.ts:108</code>
+- <code>POST /api/admin/approvals/:id/decide</code> <- <code>server/domain/ops.ts:109</code>
+- <code>POST /api/admin/cash/:id/resolve</code> <- <code>server/domain/cash-ops.ts:39</code>
+- <code>POST /api/admin/cash/adjustment</code> <- <code>server/main.ts:5157</code>
+- <code>POST /api/admin/cash/remittance</code> <- <code>server/main.ts:5156</code>
+- <code>POST /api/admin/disputes/:id/resolve</code> <- <code>server/main.ts:3559</code>
+- <code>POST /api/admin/eligibility</code> <- <code>server/domain/eligibility.ts:487</code>
+- <code>POST /api/admin/eligibility/areas</code> <- <code>server/domain/eligibility.ts:497</code>
+- <code>POST /api/admin/eligibility/checks</code> <- <code>server/domain/eligibility.ts:555</code>
+- <code>POST /api/admin/eligibility/drivers/:id</code> <- <code>server/domain/eligibility.ts:539</code>
+- <code>POST /api/admin/eligibility/orders/:id</code> <- <code>server/domain/eligibility.ts:580</code>
+- <code>POST /api/admin/eligibility/orders/:id/recovery</code> <- <code>server/domain/eligibility.ts:668</code>
+- <code>POST /api/admin/eligibility/routes</code> <- <code>server/domain/eligibility.ts:507</code>
+- <code>POST /api/admin/eligibility/vehicles</code> <- <code>server/domain/eligibility.ts:521</code>
+- <code>POST /api/admin/incidents/:id/resolve</code> <- <code>server/main.ts:3641</code>
+- <code>POST /api/admin/ledger/import</code> <- <code>server/domain/ledger.ts:200</code>
+- <code>POST /api/admin/merchants/:id</code> <- <code>server/domain/shop.ts:1153</code>
+- <code>POST /api/admin/merchants/:id/payout</code> <- <code>server/domain/shop.ts:1178</code>
+- <code>POST /api/admin/orders/:id/arrival/override</code> <- <code>server/domain/ride-lifecycle.ts:346</code>
+- <code>POST /api/admin/orders/:id/assign</code> <- <code>server/domain/admin-assign.ts:64</code>
+- <code>POST /api/admin/orders/:id/block-review</code> <- <code>server/domain/block-review.ts:6</code>
+- <code>POST /api/admin/orders/:id/boarding-reset</code> <- <code>server/domain/ride-lifecycle.ts:347</code>
+- <code>POST /api/admin/orders/:id/office</code> <- <code>server/domain/office.ts:41</code>
+- <code>POST /api/admin/orders/:id/pickup-pay-review</code> <- <code>server/domain/pickup-pay-review.ts:7</code>
+- <code>POST /api/admin/orders/:id/proof-reset</code> <- <code>server/main.ts:5178</code>
+- <code>POST /api/admin/orders/:id/resolve</code> <- <code>server/main.ts:4293</code>
+- <code>POST /api/admin/orders/:id/shop/cancel</code> <- <code>server/domain/shop.ts:1201</code>
+- <code>POST /api/admin/orders/:id/shop/fault</code> <- <code>server/domain/shop.ts:1230</code>
+- <code>POST /api/admin/orders/:id/shop/lines/:line/remove</code> <- <code>server/domain/shop.ts:764</code>
+- <code>POST /api/admin/orders/:id/shop/refund</code> <- <code>server/domain/shop.ts:1263</code>
+- <code>POST /api/admin/orders/:id/shop/reset-pickup</code> <- <code>server/domain/shop.ts:1294</code>
+- <code>POST /api/admin/orders/:id/shop/unsellable</code> <- <code>server/domain/shop.ts:1242</code>
+- <code>POST /api/admin/phone/mappings</code> <- <code>server/domain/phone-identity.ts:462</code>
+- <code>POST /api/admin/place-suggestions/:id/approve</code> <- <code>server/domain/place-contributions.ts:225</code>
+- <code>POST /api/admin/place-suggestions/:id/decision</code> <- <code>server/domain/place-contributions.ts:227</code>
+- <code>POST /api/admin/place-suggestions/:id/hide</code> <- <code>server/domain/place-contributions.ts:226</code>
+- <code>POST /api/admin/place-withdrawals</code> <- <code>server/domain/place-withdrawals.ts:128</code>
+- <code>POST /api/admin/place-withdrawals/:id/restore</code> <- <code>server/domain/place-withdrawals.ts:169</code>
+- <code>POST /api/admin/promos/:id/deactivate</code> <- <code>server/main.ts:2098</code>
+- <code>POST /api/admin/roads</code> <- <code>server/main.ts:3764</code>
+- <code>POST /api/admin/roads/:id/place</code> <- <code>server/main.ts:3806</code>
+- <code>POST /api/admin/roads/:id/remove</code> <- <code>server/main.ts:3813</code>
+- <code>POST /api/admin/staff/:id/role</code> <- <code>server/domain/ops.ts:107</code>
+- <code>POST /api/admin/subscriptions/:id</code> <- <code>server/main.ts:5704</code>
+- <code>POST /api/admin/support/:id/close</code> <- <code>server/domain/support.ts:255</code>
+- <code>POST /api/admin/support/:id/reopen</code> <- <code>server/domain/support.ts:270</code>
+- <code>POST /api/admin/support/:id/reply</code> <- <code>server/domain/support.ts:220</code>
+- <code>POST /api/admin/support/:id/tags</code> <- <code>server/domain/support.ts:284</code>
+- <code>POST /api/admin/users/:id</code> <- <code>server/main.ts:5578</code>
+- <code>POST /api/admin/users/:id/approve</code> <- <code>server/main.ts:5580</code>
+- <code>POST /api/admin/users/:id/identity-check</code> <- <code>server/main.ts:5688</code>
+- <code>POST /api/admin/users/:id/identity-code</code> <- <code>server/main.ts:5680</code>
+- <code>POST /api/admin/users/:id/password</code> <- <code>server/main.ts:5653</code>
+- <code>POST /api/admin/users/:id/shop-review</code> <- <code>server/domain/shop.ts:1304</code>
+- <code>POST /api/auth/logout</code> <- <code>server/main.ts:1542</code>
+- <code>POST /api/auth/phone/recovery/challenges</code> <- <code>server/domain/phone-identity.ts:459</code>
+- <code>POST /api/auth/phone/recovery/verify</code> <- <code>server/domain/phone-identity.ts:460</code>
+- <code>POST /api/auth/register</code> <- <code>server/main.ts:1079</code>
+- <code>POST /api/auth/reset/code</code> <- <code>server/main.ts:1421</code>
+- <code>POST /api/auth/reset/link/code</code> <- <code>server/domain/firebase-email.ts:177</code>
+- <code>POST /api/driver/cash/:id/confirm</code> <- <code>server/main.ts:5049</code>
+- <code>POST /api/driver/eligibility/activate</code> <- <code>server/domain/eligibility.ts:470</code>
+- <code>POST /api/driver/presence/heartbeat</code> <- <code>server/domain/presence.ts:192</code>
+- <code>POST /api/driver/presence/location</code> <- <code>server/domain/presence.ts:193</code>
+- <code>POST /api/driver/presence/offline</code> <- <code>server/domain/presence.ts:191</code>
+- <code>POST /api/driver/presence/online</code> <- <code>server/domain/presence.ts:190</code>
+- <code>POST /api/jobs/:id/accept</code> <- <code>server/main.ts:3899</code>
+- <code>POST /api/jobs/:id/offer</code> <- <code>server/main.ts:3994</code>
+- <code>POST /api/location</code> <- <code>server/main.ts:4474</code>
+- <code>POST /api/location/session</code> <- <code>server/domain/active-gps-routes.ts:2</code>
+- <code>POST /api/me/delete</code> <- <code>server/main.ts:1855</code>
+- <code>POST /api/me/delete/challenge</code> <- <code>server/domain/entra.ts:158</code>
+- <code>POST /api/me/email/challenge</code> <- <code>server/domain/firebase-email.ts:174</code>
+- <code>POST /api/me/password</code> <- <code>server/main.ts:1717</code>
+- <code>POST /api/me/password/challenge</code> <- <code>server/domain/entra.ts:159</code>
+- <code>POST /api/me/phone/challenges</code> <- <code>server/domain/phone-identity.ts:457</code>
+- <code>POST /api/me/phone/verify</code> <- <code>server/domain/phone-identity.ts:458</code>
+- <code>POST /api/me/place-suggestions</code> <- <code>server/domain/place-contributions.ts:185</code>
+- <code>POST /api/me/places/suggestions</code> <- <code>server/domain/place-contributions.ts:186</code>
+- <code>POST /api/merchant/items</code> <- <code>server/domain/shop.ts:243</code>
+- <code>POST /api/merchant/items/:id</code> <- <code>server/domain/shop.ts:258</code>
+- <code>POST /api/merchant/orders/:id/accept</code> <- <code>server/domain/shop.ts:712</code>
+- <code>POST /api/merchant/orders/:id/extend</code> <- <code>server/domain/shop.ts:730</code>
+- <code>POST /api/merchant/orders/:id/lines/:line</code> <- <code>server/domain/shop.ts:756</code>
+- <code>POST /api/merchant/orders/:id/preparing</code> <- <code>server/domain/shop.ts:746</code>
+- <code>POST /api/merchant/orders/:id/ready</code> <- <code>server/domain/shop.ts:826</code>
+- <code>POST /api/merchant/orders/:id/reject</code> <- <code>server/domain/shop.ts:737</code>
+- <code>POST /api/merchant/settings</code> <- <code>server/domain/shop.ts:273</code>
+- <code>POST /api/offers/([0-9a-f-]{36})/decline</code> <- <code>server/domain/dispatch.ts:572</code>
+- <code>POST /api/opencode/run</code> <- <code>server/domain/opencode.ts:99</code>
+- <code>POST /api/orders/:id/advance</code> <- <code>server/main.ts:4383</code>
+- <code>POST /api/orders/:id/arrive</code> <- <code>server/domain/ride-lifecycle.ts:343</code>
+- <code>POST /api/orders/:id/cancel</code> <- <code>server/main.ts:3384</code>
+- <code>POST /api/orders/:id/cash-receipt</code> <- <code>server/domain/ledger.ts:197</code>
+- <code>POST /api/orders/:id/cash-receipt/collect</code> <- <code>server/domain/ledger.ts:199</code>
+- <code>POST /api/orders/:id/cod</code> <- <code>server/domain/payments.ts:351</code>
+- <code>POST /api/orders/:id/cod/collect</code> <- <code>server/domain/payments.ts:353</code>
+- <code>POST /api/orders/:id/cod/remit</code> <- <code>server/domain/payments.ts:354</code>
+- <code>POST /api/orders/:id/cod/resolve</code> <- <code>server/domain/payments.ts:355</code>
+- <code>POST /api/orders/:id/custody</code> <- <code>server/domain/resource-scope.ts:485</code>
+- <code>POST /api/orders/:id/destination/decision</code> <- <code>server/domain/destination-change.ts:169</code>
+- <code>POST /api/orders/:id/destination/propose</code> <- <code>server/domain/destination-change.ts:146</code>
+- <code>POST /api/orders/:id/destination/quote</code> <- <code>server/domain/destination-change.ts:103</code>
+- <code>POST /api/orders/:id/destination/withdraw</code> <- <code>server/domain/destination-change.ts:210</code>
+- <code>POST /api/orders/:id/dispatch/retry</code> <- <code>server/domain/dispatch.ts:573</code>
+- <code>POST /api/orders/:id/dispute</code> <- <code>server/main.ts:3527</code>
+- <code>POST /api/orders/:id/exception</code> <- <code>server/main.ts:4286</code>
+- <code>POST /api/orders/:id/messages</code> <- <code>server/main.ts:3681</code>
+- <code>POST /api/orders/:id/objects</code> <- <code>server/domain/private-objects.ts:160</code>
+- <code>POST /api/orders/:id/objects/([0-9a-f-]{36})/read</code> <- <code>server/domain/private-objects.ts:162</code>
+- <code>POST /api/orders/:id/offers/:driver/accept</code> <- <code>server/main.ts:4018</code>
+- <code>POST /api/orders/:id/offers/:driver/decline</code> <- <code>server/domain/offers.ts:35</code>
+- <code>POST /api/orders/:id/payments</code> <- <code>server/domain/payments.ts:347</code>
+- <code>POST /api/orders/:id/payments/refund</code> <- <code>server/domain/payments.ts:349</code>
+- <code>POST /api/orders/:id/pickup</code> <- <code>server/domain/pickup-change.ts:52</code>
+- <code>POST /api/orders/:id/pickup-check</code> <- <code>server/domain/resource-scope.ts:486</code>
+- <code>POST /api/orders/:id/pickup/decision</code> <- <code>server/domain/pickup-change.ts:79</code>
+- <code>POST /api/orders/:id/rate</code> <- <code>server/main.ts:3428</code>
+- <code>POST /api/orders/:id/recipient</code> <- <code>server/domain/order-recipient.ts:25</code>
+- <code>POST /api/orders/:id/release</code> <- <code>server/main.ts:4123</code>
+- <code>POST /api/orders/:id/resend-request</code> <- <code>server/domain/order-recipient.ts:59</code>
+- <code>POST /api/orders/:id/return-request</code> <- <code>server/domain/order-recipient.ts:40</code>
+- <code>POST /api/orders/:id/ride/grace-extension</code> <- <code>server/domain/ride-lifecycle.ts:345</code>
+- <code>POST /api/orders/:id/ride/no-show</code> <- <code>server/domain/ride-lifecycle.ts:344</code>
+- <code>POST /api/orders/:id/schedule</code> <- <code>server/main.ts:3415</code>
+- <code>POST /api/orders/:id/scope</code> <- <code>server/domain/resource-scope.ts:483</code>
+- <code>POST /api/orders/:id/scope/resolve</code> <- <code>server/domain/resource-scope.ts:487</code>
+- <code>POST /api/orders/:id/share</code> <- <code>server/main.ts:3473</code>
+- <code>POST /api/orders/:id/share/revoke</code> <- <code>server/main.ts:3480</code>
+- <code>POST /api/orders/:id/shop/again</code> <- <code>server/domain/shop.ts:664</code>
+- <code>POST /api/orders/:id/shop/consent</code> <- <code>server/domain/shop.ts:634</code>
+- <code>POST /api/orders/:id/shop/edit</code> <- <code>server/domain/shop.ts:547</code>
+- <code>POST /api/orders/:id/shop/handover</code> <- <code>server/domain/shop.ts:1119</code>
+- <code>POST /api/orders/:id/shop/rate</code> <- <code>server/domain/shop.ts:682</code>
+- <code>POST /api/orders/:id/sos</code> <- <code>server/main.ts:3601</code>
+- <code>POST /api/partner/orders</code> <- <code>server/main.ts:3245</code>
+- <code>POST /api/partner/orders/:id/cancel</code> <- <code>server/main.ts:3311</code>
+- <code>POST /api/partner/orders/:id/share</code> <- <code>server/main.ts:3479</code>
+- <code>POST /api/partner/quotes</code> <- <code>server/main.ts:3228</code>
+- <code>POST /api/payments/webhook</code> <- <code>server/domain/payments.ts:350</code>
+- <code>POST /api/push/native/preferences</code> <- <code>server/domain/native-push.ts:178</code>
+- <code>POST /api/push/native/register</code> <- <code>server/domain/native-push.ts:176</code>
+- <code>POST /api/push/native/unregister</code> <- <code>server/domain/native-push.ts:177</code>
+- <code>POST /api/push/subscribe</code> <- <code>server/main.ts:2572</code>
+- <code>POST /api/push/unsubscribe</code> <- <code>server/main.ts:2594</code>
+- <code>POST /api/roads/:id/report</code> <- <code>server/main.ts:3752</code>
+- <code>POST /api/runtime/diagnostics</code> <- <code>server/domain/runtime-readiness.ts:94</code>
+- <code>POST /api/session/captain/availability</code> <- <code>server/domain/session-mode.ts:157</code>
+- <code>POST /api/session/mode</code> <- <code>server/domain/session-mode.ts:156</code>
+- <code>POST /api/subscriptions</code> <- <code>server/main.ts:5160</code>
+- <code>POST /api/support/cases</code> <- <code>server/domain/ops.ts:102</code>
+- <code>POST /api/support/cases/:id/assign</code> <- <code>server/domain/ops.ts:104</code>
+- <code>POST /api/support/cases/:id/escalate</code> <- <code>server/domain/ops.ts:105</code>
+- <code>POST /api/support/cases/:id/resolve</code> <- <code>server/domain/ops.ts:106</code>

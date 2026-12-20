@@ -44,7 +44,7 @@ export function NativePushRow() {
     } finally { setBusy(false); }
   }
   return <>
-    <ListRow icon="notifications-outline" label={c.pushRow} tone="blue" onPress={() => { void press(); }}
+    <ListRow icon="notifications-outline" label={c.pushRow} multiline tone="blue" onPress={() => { void press(); }}
       value={busy ? '…' : state === 'on' ? c.pushOn : state === 'denied' ? c.pushDenied : c.pushOff} />
     {state === 'denied' && <Txt variant="caption" style={{ paddingHorizontal: 16, paddingBottom: 10 }}>{c.pushDeniedHelpNative}</Txt>}
   </>;
