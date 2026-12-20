@@ -120,7 +120,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
             dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
           }} onLoading={() => { setReady(false); setFailed(false); }} onReady={() => { setReady(true); setFailed(false); }} onFail={() => { setReady(false); setFailed(true); setCreditsOpen(false); }} />
       </View>
-      <SafeAreaView edges={['top', 'left', 'right']} pointerEvents="box-none" style={styles.top} onLayout={e => setTopHeight(Math.ceil(e.nativeEvent.layout.height))}>
+      <SafeAreaView edges={['top', 'left', 'right']} pointerEvents="box-none" style={styles.top} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopHeight(prev => prev === h ? prev : h); }}>
         <View pointerEvents="box-none" style={[styles.topRow, { flexDirection: row }]}>
           <IconButton compact icon="close" label={c.cancel} onPress={onClose} />
           <View style={[styles.topCard, shadow]}>

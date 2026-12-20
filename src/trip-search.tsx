@@ -7,7 +7,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, errorCode } from './api';
 import { city, crowKm, foldPlace, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
 import { ServiceIcon } from './parts';
-import { searchPlaces } from './place-search';
+import { rerankLocalHits, searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
 import { LINK_INPUT_LIMIT, placeInputValue, sharedSearchInput, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
@@ -25,6 +25,8 @@ const kindIcons: Record<string, IconName> = { town: 'business-outline', area: 'm
 // GEO-03: why a shared location cannot be used, in the words of the copy block.
 export const sharedMessage = { out_of_range: 'sharedLocationRange', outside_area: 'sharedLocationOutside', short_plus_code: 'sharedLocationShortCode',
   bad_plus_code: 'sharedLocationBadCode', bad_link: 'sharedLocationNoLink' } as const satisfies Record<SharedLocationError, CopyKey>;
+
+export { rerankLocalHits };
 
 /** Formats straight-line distance from the user's current anchor to a search result row (SCREENS.md P-Search). */
 export function formatSearchDistance(from: Point | null, to: Point | null | undefined, unit: string): string {
@@ -86,6 +88,13 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const term = location ? '' : inputText;
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
   const suggestSeq = useRef(0);
+  const widerAbort = useRef<AbortController | null>(null);
+  const abortWider = () => {
+    const active = widerAbort.current;
+    widerAbort.current = null;
+    if (active) try { active.abort(); } catch { /* ignore runtime abort errors */ }
+  };
+  useEffect(() => abortWider, []);
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
   const nearText = near ? `&near=${near.latitude.toFixed(4)},${near.longitude.toFixed(4)}` : '';
   const distanceOrigin = distanceFrom !== undefined ? distanceFrom : near;
@@ -108,6 +117,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
       live = false;
       if (suggestSeq.current === seq) suggestSeq.current = seq + 1;
       clearTimeout(timer);
+      abortWider();
       try { asking.abort(); } catch { /* ignore runtime abort errors; seq + live still drop stale answers */ }
     };
   }, [intent]);
@@ -162,21 +172,27 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const wideKey = shown?.seq;
   const wide = wider?.key === wideKey ? wider : null;
   // Drop server POI hits that duplicate a matching saved place (same name within 0.3 km).
-  const shownHits = shown?.hits.filter(hit => !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
+  const rawShownHits = shown?.hits.filter(hit => !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
+  const shownHits = rawShownHits && !near && distanceOrigin ? rerankLocalHits(rawShownHits, distanceOrigin) : rawShownHits;
   // The wider search repeats places already listed; only those copies are dropped, never a namesake elsewhere or a neighbour.
-  const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit))
+  const rawWideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit))
     && !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
+  const wideHits = rawWideHits && !near && distanceOrigin ? rerankLocalHits(rawWideHits, distanceOrigin) : rawWideHits;
   const searchWider = () => {
     if (wideKey === undefined || !isCurrent()) return;
+    abortWider();
+    const asking = new AbortController();
+    widerAbort.current = asking;
     const request = { key: wideKey, hits: null };
     setWider(request);
-    api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
-      .then(r => setWider(w => w === request ? { ...request, hits: r.hits.filter(hit => servedCity(hit)) } : w))
-      .catch(e => setWider(w => w === request ? { ...request, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w));
+    api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`, undefined, 'GET', asking.signal)
+      .then(r => { if (!asking.signal.aborted) setWider(w => w === request ? { ...request, hits: r.hits.filter(hit => servedCity(hit)) } : w); })
+      .catch(e => { if (!asking.signal.aborted) setWider(w => w === request ? { ...request, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w); });
   };
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
   const clearField = (which: TripField) => {
     suggestSeq.current++;
+    abortWider();
     setAnswer(null);
     setWider(null);
     setQuery(q => ({ ...q, [which]: '' }));

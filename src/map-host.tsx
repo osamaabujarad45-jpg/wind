@@ -106,7 +106,7 @@ export function MapHostProvider({ children, enabled = mapHostSupported() }: { ch
   const sceneHeight = claim?.props.sceneHeight;
   const tabInset = sceneHeight ? Math.max(0, hostHeight - sceneHeight) : 0;
   const mapInsets = insets && tabInset ? { ...insets, bottom: (insets.bottom ?? 0) + tabInset } : insets;
-  return <View onLayout={enabled ? e => setHostHeight(e.nativeEvent.layout.height) : undefined} style={[styles.root, enabled && { backgroundColor: palette.paper }]}>
+  return <View onLayout={enabled ? e => { const h = e.nativeEvent.layout.height; setHostHeight(prev => prev === h ? prev : h); } : undefined} style={[styles.root, enabled && { backgroundColor: palette.paper }]}>
     {enabled && claim && <View style={[StyleSheet.absoluteFill, !shown && styles.parked]} pointerEvents={live ? 'box-none' : 'none'}
       accessibilityElementsHidden={!live} importantForAccessibility={live ? 'auto' : 'no-hide-descendants'} aria-hidden={!live}>
       <SceneMapView {...claim.props} insets={mapInsets} fill scene={claim.id} {...forward} />

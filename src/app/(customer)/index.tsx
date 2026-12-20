@@ -254,7 +254,7 @@ export default function Home() {
   // all live orders and the rest of Home in one continuous scroll area.
   const liveOrders = <>
     {strips.length > 0 && <View style={[styles.strips, compact && { marginBottom: linkGap }]}
-      onLayout={compact ? e => setStripContent(Math.ceil(e.nativeEvent.layout.height)) : undefined}>
+      onLayout={compact ? e => { const h = Math.ceil(e.nativeEvent.layout.height); setStripContent(prev => prev === h ? prev : h); } : undefined}>
       {strips.map(order => <LiveOrderStrip key={order.id} order={order} compact={compact} />)}
     </View>}
     {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
@@ -265,11 +265,11 @@ export default function Home() {
     || (!!service && service !== 'shop' && (quickPlaces.length > 0 || !!here));
   const sheetOpen = hasHomeBody && open;
   if (!hasHomeBody && open) setOpen(false);
-  return <View onLayout={mapHostActive() ? e => setSceneHeight(e.nativeEvent.layout.height) : undefined}
+  return <View onLayout={mapHostActive() ? e => { const h = e.nativeEvent.layout.height; setSceneHeight(prev => prev === h ? prev : h); } : undefined}
     pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     {focused && <SceneMap fill shared sceneHeight={sceneHeight} tilt tiltHidden={sheetOpen && !side} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
-    <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
+    <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">
         {/* with account profiles the identity chip is the switcher's shortcut (FLOWS §2.2) */}
         {me?.accountProfile ? <View style={styles.identity}><ProfileChip initial={firstName.toUpperCase()} name={first} dot={updates > 0} onPress={openProfiles}

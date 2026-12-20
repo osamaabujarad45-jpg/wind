@@ -70,7 +70,7 @@ export default function RoutePreview({ pickupTitle, dropoffTitle, fill, insets, 
     <View style={[styles.road, { top: '78%', left: -20, right: -20, height: 6, opacity: 0.5 }]} />
     <View style={[styles.road, { top: -20, bottom: -20, left: '71%', width: 6, opacity: 0.5 }]} />
     {/* The route is drawn inside what the app's chrome leaves uncovered: on a full-screen map, between the top bar and the sheet. */}
-    <View style={[styles.drawing, uncovered]} onLayout={e => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+    <View style={[styles.drawing, uncovered]} onLayout={e => { const nw = e.nativeEvent.layout.width, nh = e.nativeEvent.layout.height; setBox(prev => prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }); }}
       accessible={labelled} accessibilityRole={labelled ? 'image' : undefined}
       accessibilityLabel={aloud(labelled ? `${c.routeDiagram}: ${fillIn(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}` : undefined)}>
       {w > 0 && h > 0 && <>

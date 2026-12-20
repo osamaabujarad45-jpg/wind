@@ -1,8 +1,18 @@
 // Local place search (T16): the towns in model.ts and the customer's saved places are the whole corpus.
 // It is pure and offline-safe — nothing here calls Google Places — and a hit is only ever a proposal:
 // the accepted place and its pin change on explicit confirmation, never on a search tap.
-import { city, foldPlace, isolate, isServiceStop, servedCity, serviceCities, type CityId, type Point, type SavedPlace } from './model.ts';
+import { city, crowKm, foldPlace, isolate, isServiceStop, servedCity, serviceCities, type CityId, type Point, type SavedPlace } from './model.ts';
 import { placeDetail, type EnrichedMapHit } from './place-detail.ts';
+
+/** Privacy-preserving on-device proximity tie-break when `near` is intentionally omitted for GPS privacy. */
+export function rerankLocalHits<T extends { latitude: number; longitude: number }>(hits: readonly T[], origin: Point | null | undefined): T[] {
+  if (!origin || hits.length < 2) return [...hits];
+  if (!Number.isFinite(origin.latitude) || !Number.isFinite(origin.longitude)) return [...hits];
+  return hits
+    .map((hit, index) => ({ hit, score: index * 8 + Math.min(crowKm(origin, hit), 60) * 0.8 }))
+    .sort((a, b) => a.score - b.score)
+    .map(entry => entry.hit);
+}
 
 /** A place the booking form could accept: a town, a saved landmark, or a confirmed map pin. */
 export type PlaceCandidate = { city: CityId; note: string; point: Point | null };

@@ -718,8 +718,15 @@ function placeTap(e) {
   const layers = map.getStyle().layers.filter(l => l.type === 'symbol' && /^(poi|airport)/.test(l.id)).map(l => l.id);
   if (!layers.length) return;
   const { x, y } = e.point;
-  // The first place under the finger that has a name to offer: a Hebrew-only label never hides a named one beside it.
-  const hit = map.queryRenderedFeatures([[x - 10, y - 10], [x + 10, y + 10]], { layers }).find(f => placeName(f.properties));
+  // 44x44 px WCAG touch target; pick the closest named POI when multiple sit inside the finger box.
+  const named = map.queryRenderedFeatures([[x - 22, y - 22], [x + 22, y + 22]], { layers }).filter(f => placeName(f.properties));
+  const hit = named.length > 1 && typeof map.project === 'function'
+    ? named.slice().sort((a, b) => {
+      const pa = a.geometry?.type === 'Point' ? map.project(a.geometry.coordinates) : e.point;
+      const pb = b.geometry?.type === 'Point' ? map.project(b.geometry.coordinates) : e.point;
+      return Math.hypot(pa.x - x, pa.y - y) - Math.hypot(pb.x - x, pb.y - y);
+    })[0]
+    : named[0];
   if (!hit) return;
   const p = hit.properties, name = placeName(p);
   const [longitude, latitude] = hit.geometry?.type === 'Point' ? hit.geometry.coordinates : [e.lngLat.lng, e.lngLat.lat];
