@@ -17,13 +17,20 @@ import { themeModules } from './theme-mock.mjs';
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharing', presenceState = 'online', language = 'ar', accountProfile } = {}) {
-  let states = [], cursor = 0, changed = false;
+  let states = [], effects = [], cursor = 0, changed = false;
   const jsx = (type, props) => ({ type, props });
   const c = copy[language];
   const modules = {
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     react: {
       useCallback: f => f,
+      useEffect: (fn, deps) => {
+        const i = cursor++;
+        const prev = states[i];
+        const run = !prev || !deps || deps.some((d, j) => !Object.is(d, prev[j]));
+        states[i] = deps;
+        if (run) effects.push(fn);
+      },
       useRef: current => { const i = cursor++; return states[i] ??= { current }; },
       useState: initial => {
         const i = cursor++;
@@ -68,8 +75,9 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
   }).outputText, sandbox);
   const render = () => {
     for (let pass = 0; pass < 4; pass++) {
-      cursor = 0; changed = false;
+      cursor = 0; changed = false; effects = [];
       const tree = sandbox.exports.default();
+      for (const run of effects) run();
       if (!changed) return tree;
     }
     assert.fail('driver/index.tsx did not settle');

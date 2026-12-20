@@ -85,12 +85,16 @@ export { fill };
 function launchLink(url: string, failure: string) {
   Linking.openURL(url).catch(() => { if (Platform.OS === 'web') window.alert(aloud(failure)); else Alert.alert('', aloud(failure)); });
 }
+// Preserve line breaks in multi-line confirmations while stripping bidi isolates per line.
+const aloudLines = (value: string) => value.split('\n').map(aloud).join('\n');
+
 // Native confirm on iOS/Android; window.confirm on web where Alert buttons don't render.
 // The action names the dialog and the message goes in the body: Android cuts alert titles at two lines.
 // `destructive` is false for an approval or a save, which iOS would otherwise draw in red.
 export function confirm(message: string, onYes: () => void, yes: string, no: string, destructive = true) {
-  if (Platform.OS === 'web') { if (window.confirm(aloud(message))) onYes(); return; }
-  Alert.alert(aloud(yes), aloud(message), [{ text: aloud(no), style: 'cancel' }, { text: aloud(yes), style: destructive ? 'destructive' : 'default', onPress: onYes }]);
+  const body = aloudLines(message);
+  if (Platform.OS === 'web') { if (window.confirm(body)) onYes(); return; }
+  Alert.alert(aloud(yes), body, [{ text: aloud(no), style: 'cancel' }, { text: aloud(yes), style: destructive ? 'destructive' : 'default', onPress: onYes }]);
 }
 
 // One haptic per committed action, always alongside a visual change. No-op on web.

@@ -14,14 +14,24 @@ const entries = [
 ];
 const data = { entries: entries.slice(), owedCents: 1200, commissionCents: 1200, discountsCents: 0, adjustmentsCents: 0, remittedCents: 0 };
 const requests = [];
-let states = [], cursor = 0, changed = false, language = 'en';
+let states = [], effects = [], cursor = 0, changed = false, language = 'en';
 const modules = {
   'react/jsx-runtime': { jsx, jsxs: jsx },
-  react: { useRef: value => ({ current: value }), useState: initial => {
-    const index = cursor++;
-    if (!(index in states)) states[index] = initial;
-    return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; changed = true; }];
-  } },
+  react: {
+    useRef: value => ({ current: value }),
+    useEffect: (fn, deps) => {
+      const index = cursor++;
+      const prev = states[index];
+      const run = !prev || !deps || deps.some((d, i) => !Object.is(d, prev[i]));
+      states[index] = deps;
+      if (run) effects.push(fn);
+    },
+    useState: initial => {
+      const index = cursor++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; changed = true; }];
+    },
+  },
   'react-native': { StyleSheet: { create: value => value, hairlineWidth: 1 }, View: 'View' },
   '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
   '../../api': {
@@ -44,9 +54,10 @@ runInNewContext(ts.transpileModule(readFileSync(new URL('../src/app/driver/earni
 
 const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node?.props ? [node, ...nodes(node.props.children)] : [];
 const render = () => {
-  for (let pass = 0; pass < 3; pass++) {
-    cursor = 0; changed = false;
+  for (let pass = 0; pass < 4; pass++) {
+    cursor = 0; changed = false; effects = [];
     const screen = sandbox.exports.default();
+    for (const run of effects) run();
     if (!changed) return screen;
   }
   assert.fail('Earnings did not settle');

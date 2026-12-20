@@ -100,6 +100,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
       AdminDisclosure: 'AdminDisclosure', AdminStatus: 'AdminStatus', AdminTabs: 'AdminTabs',
     },
     '../../ui': ui,
+    '../../use-once': { useOnce: () => { const busy = react.useRef(false); return async work => { if (busy.current) return; busy.current = true; try { return await work(); } finally { busy.current = false; } }; } },
     '../../wind-kit': { SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList' },
     ...themeModules('../../'),
     'expo-router': { router: {} },
@@ -152,6 +153,7 @@ const settingsCall = path => call => call.path === path;
 
 for (const language of ['ar', 'en']) {
   const c = copy[language];
+  const arrow = language === 'ar' ? '←' : '→';
   const typed12 = language === 'ar' ? arabicDigits(12) : '12';
   const typed14 = language === 'ar' ? arabicDigits(14) : '14';
 
@@ -172,7 +174,7 @@ for (const language of ['ar', 'en']) {
     assert.equal(config.calls.length, 0, 'no request before the admin confirms');
     assert.equal(config.dialogs.length, 1);
     const [review] = config.dialogs;
-    assert.equal(review.message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(10, language, c.nis)} → ${formatMoney(12, language, c.nis)}` }), 'only the changed key, old → new');
+    assert.equal(review.message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(10, language, c.nis)} ${arrow} ${formatMoney(12, language, c.nis)}` }), 'only the changed key, old → new');
     assert.equal(review.yesLabel, c.save);
     assert.equal(review.noLabel, c.cancel);
     review.yes(); await flush();
@@ -213,7 +215,7 @@ for (const language of ['ar', 'en']) {
     config.dialogs[0].yes(); await flush();
     field(config.render(), c.set_parcelPrice).onChangeText('10');
     await tap(config, c.save);
-    assert.equal(config.dialogs.at(-1).message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(12, language, c.nis)} → ${formatMoney(10, language, c.nis)}` }), 'compared against the saved 12, not the stale 10');
+    assert.equal(config.dialogs.at(-1).message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(12, language, c.nis)} ${arrow} ${formatMoney(10, language, c.nis)}` }), 'compared against the saved 12, not the stale 10');
     config.dialogs.at(-1).yes(); await flush();
     assert.equal(config.server().parcelPrice, 10);
   }
@@ -264,7 +266,7 @@ for (const language of ['ar', 'en']) {
     assert.ok(!shows(config.render(), c.saved));
     await tap(config, c.save);
     assert.equal(config.calls.at(-1).path, '/me', 'the next review is built from the server value');
-    assert.equal(config.dialogs.at(-1).message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(15, language, c.nis)} → ${formatMoney(12, language, c.nis)}` }));
+    assert.equal(config.dialogs.at(-1).message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(15, language, c.nis)} ${arrow} ${formatMoney(12, language, c.nis)}` }));
     config.dialogs.at(-1).yes(); await flush();
     assert.deepEqual(config.calls.at(-1).body, { parcelPrice: 12, expected: { parcelPrice: 15 } });
     assert.equal(config.server().parcelPrice, 12);
@@ -317,7 +319,7 @@ for (const language of ['ar', 'en']) {
     await tap(config, c.save);
     assert.equal(config.calls.at(-1).path, '/me', 'the stale baseline is replaced by a direct read of /me');
     assert.equal(config.dialogs.length, 2);
-    assert.equal(config.dialogs[1].message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(12, language, c.nis)} → ${formatMoney(10, language, c.nis)}` }));
+    assert.equal(config.dialogs[1].message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(12, language, c.nis)} ${arrow} ${formatMoney(10, language, c.nis)}` }));
     assert.ok(!shows(config.render(), c.saved), 'no "Saved" before the reversal is written');
     config.dialogs[1].yes(); await flush();
     assert.equal(config.server().parcelPrice, 10, 'the confirmed reversal reaches the server');
@@ -335,7 +337,7 @@ for (const language of ['ar', 'en']) {
     config.concurrentServerEdit({ commission: 0.2 });
     field(config.render(), c.set_parcelPrice).onChangeText(typed14);
     await tap(config, c.save);
-    assert.equal(config.dialogs.at(-1).message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(12, language, c.nis)} → ${formatMoney(14, language, c.nis)}` }), 'only the edited field is reviewed');
+    assert.equal(config.dialogs.at(-1).message, fill(c.settingsReview, { changes: `${c.set_parcelPrice}: ${formatMoney(12, language, c.nis)} ${arrow} ${formatMoney(14, language, c.nis)}` }), 'only the edited field is reviewed');
     config.dialogs.at(-1).yes(); await flush();
     assert.deepEqual(config.calls.filter(settingsCall('/admin/settings')).at(-1).body, { parcelPrice: 14, expected: { parcelPrice: 12 } }, 'the untouched commission is not sent');
     assert.equal(config.server().commission, 0.2, 'the other admin commission survives');

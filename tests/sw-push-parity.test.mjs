@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { webPushKind } from '../server/push.ts';
+import { copy } from '../src/copy.ts';
 
 const pushSource = readFileSync(new URL('../server/push.ts', import.meta.url), 'utf8');
 const pushBlock = /const pushWords: Record<string, \{ ar: string; en: string \}> = \{\r?\n([\s\S]*?)\r?\n\};/.exec(pushSource)?.[1];
@@ -43,7 +44,6 @@ for (const kind of ['merchant_order', 'shop_consent', 'shop_update', 'account_up
 assert.deepEqual(Object.keys(words.ar).sort(), Object.keys(words.en).sort(), 'public/sw.js ar and en keys match');
 
 // Placeholder parity check across src/copy.ts AR and EN dictionaries.
-import { copy } from '../src/copy.ts';
 const placeholders = value => [...String(value).matchAll(/\{[a-zA-Z0-9_]+\}/g)].map(m => m[0]).sort();
 for (const key of Object.keys(copy.ar)) {
   const arVal = copy.ar[key];

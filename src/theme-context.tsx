@@ -89,13 +89,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const bg = value.palette.paper;
     document.documentElement.style.backgroundColor = bg;
     if (document.body) document.body.style.backgroundColor = bg;
-    let meta = document.querySelector('meta[name="theme-color"]');
-    if (!meta) {
-      meta = document.createElement('meta');
+    const metas = document.querySelectorAll('meta[name="theme-color"]');
+    if (metas.length > 0) {
+      metas.forEach(meta => meta.setAttribute('content', bg));
+    } else {
+      const meta = document.createElement('meta');
       meta.setAttribute('name', 'theme-color');
+      meta.setAttribute('content', bg);
       document.head?.appendChild(meta);
     }
-    meta.setAttribute('content', bg);
   }, [value.palette.paper]);
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

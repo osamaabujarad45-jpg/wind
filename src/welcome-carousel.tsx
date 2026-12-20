@@ -104,7 +104,7 @@ export function WelcomeCarousel({ mode, onDone }: { mode: 'onboarding' | 'replay
         {index > 0 && <View style={styles.half}><Button title={c.back} variant="outline" onPress={() => go(index - 1)} /></View>}
         <View style={styles.half}>
           {last ? <Button title={mode === 'onboarding' ? c.start : c.tourDone} onPress={onDone} />
-            : <Button title={c.next} icon={rtl ? 'arrow-back' : 'arrow-forward'} onPress={() => go(index + 1)} />}
+            : <Button title={c.next} icon="arrow-forward" onPress={() => go(index + 1)} />}
         </View>
       </Row>
       {mode === 'onboarding' && last && <InstallLink />}

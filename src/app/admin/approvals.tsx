@@ -56,7 +56,7 @@ export default function Approvals() {
     setBusy(key); setFailure('');
     try { await api(path, body); haptic.success(); }
     catch (e) { haptic.error(); setFailure(err(e)); list.current?.scrollTo({ y: 0 }); } // another admin may have decided it first: the reload shows what happened
-    finally { setBusy(null); await reload(); }
+    finally { await reload(); setBusy(null); }
   });
   const approveDriver = (u: User) => confirm(fill(c.approvalConfirm, { name: isolate(u.name) }),
     () => void decide(`driver${u.id}`, `/admin/users/${u.id}/approve`, u.captainApproval

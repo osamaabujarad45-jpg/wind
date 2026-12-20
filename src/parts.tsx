@@ -194,7 +194,7 @@ export function useOrders(path: string | null, pollMs: number) {
 
 /** "Show older" under an orders list, with its own loading and error state. */
 export function MoreOrders({ more }: { more: ReturnType<typeof useOrders>['more'] }) {
-  const { c, err, openLink } = useCopy();
+  const { c, err } = useCopy();
   if (!more) return null;
   return <View style={{ marginTop: 8, gap: 8 }}>
     <ErrorText>{more.failure && err(more.failure)}</ErrorText>
@@ -467,7 +467,7 @@ export function useEntraReauth(challengePath: string, open: boolean) {
 
 export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
   const { palette } = useTheme();
-  const { c, err, openLink } = useCopy();
+  const { c, err } = useCopy();
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');

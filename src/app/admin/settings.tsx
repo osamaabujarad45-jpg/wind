@@ -48,7 +48,7 @@ export default function AdminSettings() {
 
 function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: SettingsResponse | null }) {
   const { me, refresh, signOut, language, setLanguage } = useSession();
-  const { c, money, err, rtl } = useCopy();
+  const { c, money, err } = useCopy();
   const scroll = useRef<ScrollView>(null);
   const [values, setValues] = useState(() => toText(initial));
   // Keys this admin has typed into since the server last confirmed the form. Only these are reviewed and sent:
@@ -190,7 +190,7 @@ const blank = { code: '', amount: '10', maxUses: '100', days: '30', firstOrderOn
 // Promo codes (SPEC-promo-codes.md): fixed shekel discounts Wind funds through the driver cash ledger.
 function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
   const { palette } = useTheme();
-  const { c, money, err, rtl } = useCopy();
+  const { c, money, err } = useCopy();
   const { date } = useFormat();
   const { data, error: loadError, reload } = useApi<Promo[]>('/admin/promos');
   const [form, setForm] = useState(blank);
@@ -198,10 +198,11 @@ function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [stopError, setStopError] = useState<{ id: number; message: string } | null>(null);
+  const [stoppingId, setStoppingId] = useState<number | null>(null);
+  const stoppingIds = useRef<Set<number>>(new Set());
   const sectionY = useRef(0);
   const rowY = useRef<Record<number, number>>({});
   const createOnce = useOnce();
-  const stopOnce = useOnce();
   const set = (key: keyof typeof blank) => (v: string) => { setForm(f => ({ ...f, [key]: v })); setError(''); setStopError(null); setMessage(''); };
   const create = () => createOnce(async () => {
     setBusy(true); setError(''); setStopError(null); setMessage('');
@@ -214,11 +215,15 @@ function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
     requestAnimationFrame(() => scroll.current?.scrollTo({ y: Math.max(0, sectionY.current + (rowY.current[id] ?? 0) - space[4]), animated: true }));
   };
   const stop = (p: Promo) => confirm(c.promoDeactivateConfirm, () => {
-    void stopOnce(async () => {
+    if (stoppingIds.current.has(p.id)) return;
+    stoppingIds.current.add(p.id);
+    setStoppingId(p.id);
+    void (async () => {
       setError(''); setStopError(null);
-      try { await api(`/admin/promos/${p.id}/deactivate`, {}); haptic.success(); reload(); }
+      try { await api(`/admin/promos/${p.id}/deactivate`, {}); haptic.success(); await reload(); }
       catch (e) { setStopError({ id: p.id, message: err(e) }); revealStopError(p.id); }
-    });
+      finally { stoppingIds.current.delete(p.id); setStoppingId(cur => cur === p.id ? null : cur); }
+    })();
   }, c.promoDeactivate, c.no);
   return <AdminLine onLayout={e => { sectionY.current = e.nativeEvent.layout.y; }}>
     <Txt variant="h2" header>{c.promos}</Txt>
@@ -233,7 +238,7 @@ function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
         <Txt variant="micro">{fill(c.promoUses, { n: p.uses, max: p.maxUses, t: date(p.expiresAt) })}{p.firstOrderOnly ? ` · ${c.promoFirstOnly}` : ''}</Txt>
         {stopError?.id === p.id && <ErrorText>{stopError.message}</ErrorText>}
       </View>
-      {p.live && <IconButton icon="pause-circle-outline" tone="muted" label={`${c.promoDeactivate} ${p.code}`} onPress={() => stop(p)} />}
+      {p.live && <IconButton icon="pause-circle-outline" tone="muted" disabled={stoppingId === p.id} label={`${c.promoDeactivate} ${p.code}`} onPress={() => stop(p)} />}
       </Row>
     </View>)}
     <View style={{ marginTop: space[3] }}>

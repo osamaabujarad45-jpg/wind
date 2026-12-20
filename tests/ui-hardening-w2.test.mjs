@@ -1,13 +1,13 @@
 // Regression test for W2-T2 UI hardening: V2 web keyboard behavior, V5 web frame theme sync,
-// V3 schedule row label + GPS search recovery, safe Linking.openURL calls, admin useOnce guards,
-// RTL directional icon mirroring, aloud() safety, render-phase setState & JSON.stringify cleanup,
-// token cleanup, and removal of dead exports Stat / markPresenceReconnecting.
+// V3 schedule row label, safe Linking.openURL calls, admin useOnce/per-row guards,
+// RTL directional icon safety (Button mirrors logical icons once), aloud() multiline safety,
+// render-phase setState & JSON.stringify cleanup, token cleanup, and dead export removal.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-// 1. SYSTEM.md §7.5 V2: MapSheet omits KeyboardAvoidingView padding on web; book.tsx supplements with useViewportHeight().
+// 1. SYSTEM.md §7.5 V2: MapSheet omits KeyboardAvoidingView padding on web; book.tsx compares visualViewport vs layout height with focus & zoom guards.
 const mapSheet = read('src/map-sheet.tsx');
 assert.match(
   mapSheet,
@@ -16,19 +16,23 @@ assert.match(
 );
 
 const book = read('src/app/book.tsx');
-assert.match(book, /useViewportHeight/, 'book.tsx imports and uses useViewportHeight for web keyboard detection');
 assert.match(
   book,
-  /const webKeyboardInset = Platform\.OS === 'web' && visibleHeight < windowHeight - 150/,
-  'book.tsx detects mobile web/Safari keyboard shrink via visualViewport height',
+  /const focusedInput = !!el && \(el\.tagName === 'INPUT' \|\| el\.tagName === 'TEXTAREA' \|\| el\.isContentEditable\);/,
+  'book.tsx gates web keyboard detection on active input focus',
 );
 assert.match(
   book,
-  /const keyboardInset = Math\.max\(nativeKeyboardInset, webKeyboardInset\);/,
-  'book.tsx combines native and web keyboard insets',
+  /const layoutH = Math\.max\(window\.innerHeight \|\| 0, document\.documentElement\?\.clientHeight \|\| 0\);/,
+  'book.tsx compares visualViewport height against layout height rather than RN Web Dimensions',
+);
+assert.match(
+  book,
+  /setWebKeyboardInset\(focusedInput && scale <= 1\.05 && shrink > 120 \? Math\.round\(shrink\) : 0\);/,
+  'book.tsx ignores pinch-zoom and small browser bar chrome changes',
 );
 
-// 2. SYSTEM.md §7.5 V5: ThemeProvider syncs html/body background and meta theme-color on web.
+// 2. SYSTEM.md §7.5 V5: ThemeProvider syncs html/body background and ALL meta[name="theme-color"] tags on web.
 const themeContext = read('src/theme-context.tsx');
 assert.match(
   themeContext,
@@ -37,20 +41,15 @@ assert.match(
 );
 assert.match(themeContext, /document\.documentElement\.style\.backgroundColor = bg;/, 'theme-context syncs documentElement backgroundColor');
 assert.match(themeContext, /if \(document\.body\) document\.body\.style\.backgroundColor = bg;/, 'theme-context syncs document.body backgroundColor');
-assert.match(themeContext, /document\.querySelector\('meta\[name="theme-color"\]'\)/, 'theme-context updates meta[name="theme-color"]');
-assert.match(themeContext, /meta\.setAttribute\('content', bg\);/, 'theme-context sets meta theme-color content to palette.paper');
+assert.match(themeContext, /document\.querySelectorAll\('meta\[name="theme-color"\]'\)/, 'theme-context updates all media-specific meta[name="theme-color"] tags');
 
-// 3. SYSTEM.md §7.5 V3 & weak-GPS fallback in book.tsx.
+// 3. SYSTEM.md §7.5 V3 in book.tsx (no redundant service name; no duplicate Search button inside pinHelp).
 assert.match(
   book,
   /<ListRow icon="calendar-outline" label=\{c\.whenTitle\} multiline below=\{scheduledFor !== null \|\| windowWidth < 360 \|\| side\}\s+value=\{scheduledFor !== null \? time\(scheduledFor\) : c\.now\}/,
   'book.tsx schedule ListRow shows time/now without redundant service name',
 );
-assert.match(
-  book,
-  /!!locationError && !creditsOpen && !mapFailed && !locating && !pinMoving[\s\S]{0,450}label=\{c\.searchLabel\}[\s\S]{0,200}setStep\('search'\)/,
-  'book.tsx offers an accessible Search action when GPS fails or times out',
-);
+assert.doesNotMatch(book, /!!locationError && !creditsOpen && !mapFailed && !locating && !pinMoving/, 'book.tsx avoids duplicating the existing top Search button in pinHelp');
 
 // 4. Safe Linking.openURL: zero uncaught direct calls in hardened files.
 for (const file of [
@@ -69,11 +68,11 @@ for (const line of openUrlLines) {
   assert.match(line, /\.(?:catch|then)\(/, `order/[id].tsx handles Linking.openURL promise rejection: ${line.trim()}`);
 }
 
-// 5. Double-submit guards (useOnce) on all five admin screens.
+// 5. Double-submit guards (useOnce / per-row Set) on all five admin screens.
 for (const [file, minCalls] of [
   ['src/app/admin/approvals.tsx', 1],
   ['src/app/admin/orders.tsx', 2],
-  ['src/app/admin/settings.tsx', 4],
+  ['src/app/admin/settings.tsx', 3],
   ['src/app/admin/subscriptions.tsx', 1],
   ['src/app/admin/support.tsx', 1],
 ]) {
@@ -82,20 +81,23 @@ for (const [file, minCalls] of [
   const calls = src.match(/\buseOnce\(\)/g)?.length ?? 0;
   assert.ok(calls >= minCalls, `${file} instantiates at least ${minCalls} useOnce() guard(s), found ${calls}`);
 }
-
-// 6. RTL directional icon mirroring & aloud() safety.
-assert.match(orderScreen, /icon=\{rtl \? 'arrow-forward-outline' : 'arrow-back-outline'\}/, 'order/[id].tsx mirrors returnRequest arrow icon');
-assert.match(orderScreen, /icon=\{rtl \? 'arrow-back-circle-outline' : 'arrow-forward-circle-outline'\}/, 'order/[id].tsx mirrors advance arrow icon');
-assert.match(read('src/welcome-carousel.tsx'), /icon=\{rtl \? 'arrow-back' : 'arrow-forward'\}/, 'welcome-carousel.tsx mirrors Next arrow icon');
+assert.match(read('src/app/admin/approvals.tsx'), /finally \{ await reload\(\); setBusy\(null\); \}/, 'approvals.tsx keeps busy set through reload completion');
 const adminSettings = read('src/app/admin/settings.tsx');
+assert.match(adminSettings, /const stoppingIds = useRef<Set<number>>\(new Set\(\)\);/, 'settings.tsx guards promo deactivation per row');
+
+// 6. RTL directional icons: Button already mirrors directional icons once (scaleX: -1); callers pass logical names.
+const ui = read('src/ui.tsx');
+assert.match(ui, /scaleX:\s*-1/, 'ui.tsx Button mirrors directional icons once in RTL');
+assert.match(orderScreen, /icon="arrow-back-outline"/, 'order/[id].tsx passes logical arrow-back-outline to Button');
+assert.match(orderScreen, /icon="arrow-forward-circle-outline"/, 'order/[id].tsx passes logical arrow-forward-circle-outline to Button');
+assert.match(read('src/welcome-carousel.tsx'), /icon="arrow-forward"/, 'welcome-carousel.tsx passes logical arrow-forward to Button');
 assert.match(adminSettings, /\$\{rtl \? '←' : '→'\}/, 'admin/settings.tsx mirrors change review arrow');
 
 assert.match(book, /announceForAccessibility\(aloud\(c\.fixMarked\)\)/, 'book.tsx wraps fixMarked announcement in aloud()');
 const merchantSettings = read('src/merchant-settings.tsx');
 assert.equal(merchantSettings.match(/announceForAccessibility\(aloud\(c\.saved\)\)/g)?.length ?? 0, 2, 'merchant-settings.tsx wraps both saved announcements in aloud()');
-const ui = read('src/ui.tsx');
 assert.match(ui, /window\.alert\(aloud\(failure\)\)[\s\S]*?Alert\.alert\('', aloud\(failure\)\)/, 'ui.tsx wraps launchLink failure alerts in aloud()');
-assert.match(ui, /window\.confirm\(aloud\(message\)\)[\s\S]*?Alert\.alert\(aloud\(yes\), aloud\(message\), \[\{ text: aloud\(no\)/, 'ui.tsx wraps confirm dialog strings in aloud()');
+assert.match(ui, /const aloudLines = \(value: string\) => value\.split\('\\n'\)\.map\(aloud\)\.join\('\\n'\);/, 'ui.tsx preserves multiline boundaries in confirm dialogs');
 
 // 7. No render-phase setState in hardened screens and no per-render JSON.stringify keys.
 assert.doesNotMatch(read('src/app/driver/index.tsx'), /if \(!selectedOnPage && defaultJob\) setSelection/, 'driver/index.tsx moves auto-selection out of render');

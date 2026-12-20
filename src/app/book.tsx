@@ -35,7 +35,7 @@ import { FreightScopeForm } from '../freight-details';
 import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
-import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy, useViewportHeight } from '../ui';
+import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { layers, radius, sizes, space } from '../theme';
 import { themedStyles, useTheme } from '../theme-context';
 
@@ -97,16 +97,39 @@ function BookForm() {
   const setPinZoom = (next: number | ((z: number) => number)) =>
     setPinZoomState(cur => ({ stop: pinFor, zoom: typeof next === 'function' ? next(cur.stop === pinFor ? cur.zoom : 15) : next }));
   // The window does not resize under the keyboard (A53, 1.1.1 QA); the trip sheet reads its height to keep its actions clear.
-  // On mobile web/Safari keyboardDidShow/Hide do not fire, so supplement with visualViewport shrink via useViewportHeight().
+  // On mobile web/Safari keyboardDidShow/Hide do not fire and RN Web Dimensions follows visualViewport.height * scale,
+  // so compare visualViewport.height against layout height only while a text input is focused and zoom is unpinched.
   const [nativeKeyboardInset, setNativeKeyboardInset] = useState(0);
+  const [webKeyboardInset, setWebKeyboardInset] = useState(0);
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', e => setNativeKeyboardInset(e.endCoordinates.height));
     const hidden = Keyboard.addListener('keyboardDidHide', () => setNativeKeyboardInset(0));
     return () => { shown.remove(); hidden.remove(); };
   }, []);
-  const visibleHeight = useViewportHeight();
-  const webKeyboardInset = Platform.OS === 'web' && visibleHeight < windowHeight - 150
-    ? windowHeight - visibleHeight : 0;
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => {
+      const el = document.activeElement as HTMLElement | null;
+      const focusedInput = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+      const scale = vv.scale ?? 1;
+      const layoutH = Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0);
+      const shrink = layoutH - vv.height;
+      setWebKeyboardInset(focusedInput && scale <= 1.05 && shrink > 120 ? Math.round(shrink) : 0);
+    };
+    sync();
+    vv.addEventListener('resize', sync);
+    window.addEventListener('resize', sync);
+    document.addEventListener('focusin', sync);
+    document.addEventListener('focusout', sync);
+    return () => {
+      vv.removeEventListener('resize', sync);
+      window.removeEventListener('resize', sync);
+      document.removeEventListener('focusin', sync);
+      document.removeEventListener('focusout', sync);
+    };
+  }, []);
   const keyboardInset = Math.max(nativeKeyboardInset, webKeyboardInset);
   const [pinMoving, setPinMoving] = useState(false);
   const [creditsOpen, setCreditsOpen] = useState(false);
@@ -1226,13 +1249,6 @@ function BookForm() {
                 </View>
                 <View pointerEvents="box-none" style={[styles.pinHelp, { flexDirection: inlineActions ? row : 'column' }, inlineActions && styles.pinActionHelp]}>
                   {mapReady && !mapFailed && !locating && !creditsOpen && !locationError && !side && !shortPin && pinScale <= 1.3 && <PinDragCoach moving={pinMoving} />}
-                  {!!locationError && !creditsOpen && !mapFailed && !locating && !pinMoving && (shortLandscape
-                    ? <IconButton compact icon="search" label={c.searchLabel}
-                      onPress={() => { locationRequest.current?.abort(); setLocating(false); setLocationError(''); setField(pinFor); setStep('search'); }} />
-                    : <View style={[styles.pinAskWind, shadow]}>
-                      <Button title={c.search} label={c.searchLabel} icon="search" variant="ghost" size="sm"
-                        onPress={() => { locationRequest.current?.abort(); setLocating(false); setLocationError(''); setField(pinFor); setStep('search'); }} />
-                    </View>)}
                   {service === 'parcel' && mapReady && !locating && !pinMoving && (shortLandscape
                     ? <IconButton compact icon="help-circle-outline" label={c.pinNeededAskWind}
                       onPress={() => openPinSupport(pinPoint, pinNote || pinLabel?.name || '')} />

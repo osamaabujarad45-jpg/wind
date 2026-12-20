@@ -739,7 +739,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       </View> : <Row gap={8} style={{ flexWrap: 'wrap', marginTop: order.returnRequestedAt ? 8 : 0 }}>
         <Button title={c.editRecipient} variant="outline" size="sm" icon="person-outline"
           onPress={() => { setRecipientName(order.recipientName ?? ''); setRecipientPhone(order.recipientPhone ?? ''); setRecipientOpen(true); }} />
-        {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <Button title={c.returnRequest} variant="outline" size="sm" icon={rtl ? 'arrow-forward-outline' : 'arrow-back-outline'}
+        {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <Button title={c.returnRequest} variant="outline" size="sm" icon="arrow-back-outline"
           loading={busy === 'return'} disabled={!!busy}
           onPress={() => act('return', `/orders/${order.id}/return-request`, {})} />}
         {!order.resendRequestedAt && order.resendHold?.allowed !== false && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' && <Button title={c.reattempt} variant="outline" size="sm" icon="refresh-outline"
@@ -1192,7 +1192,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
           : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
             : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
-          icon={rtl ? 'arrow-back-circle-outline' : 'arrow-forward-circle-outline'} variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
+          icon="arrow-forward-circle-outline" variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
           reason={advanceReason}
           onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`)
             : parcelFarKm !== null ? confirm(farFill(c.parcelPickupFarConfirm, c.parcelPickupFarCityConfirm), () => act('advance', `/orders/${order.id}/advance`, { code }), c.continue, c.no)
