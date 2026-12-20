@@ -882,6 +882,15 @@
         { "method": "GET", "path": "/api/admin/outbox/review", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/outbox/:id/dismiss", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "p0e-runtime-intake",
+      "source": "server/domain/intake.ts",
+      "registrar": "registerIntakeRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/intake", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/intake", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

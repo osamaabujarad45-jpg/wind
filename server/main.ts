@@ -61,6 +61,7 @@ import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
+import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
@@ -1307,6 +1308,8 @@ const opencodeService = createOpencode(persistence, fail);
 registerOpencodeRoutes(route, opencodeService);
 const ops = new Ops(persistence, fail);
 registerOpsRoutes(route, ops);
+const intake = new IntakeController({ db: persistence, one, run });
+registerIntakeRoutes(route, { db: persistence, intake, fail, need });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined });
 registerOutboxAdminRoutes(route, { db: persistence, one, all, run, fail, need });
@@ -1484,6 +1487,7 @@ async function me(user: User, payroll = false, sessionHash?: string, confirmSess
     capabilities: { enabledServices, pooling: enabledServices.includes('ride'), ...(await presenceOffered() ? {} : { driverPresence: false }),
       ...(accountModes && { accountProfiles: true }),
       ...(!subscriptionsEnabled ? { subscriptions: false } : {}),
+      ...(await intake.isPaused() ? { intakePaused: true } : {}),
       emailVerification: emailReady,
       ...(firebaseEmail.verificationEnabled ? { emailVerificationLink: true } : {}),
       ...(firebaseEmail.resetEnabled ? { emailResetLinkProof: true } : {}),
@@ -3028,6 +3032,7 @@ function riderConsent(user: User, service: unknown, contact: string | null, pick
 route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
+  if (await intake.isPaused()) fail(503, 'intake_paused');
   const quotesReady = await quotesAvailable(persistence);
   await (quotesReady ? limit : readRateLimit)(identityKey('price', user.id), 120, 10 * 60_000);
   parcelPieceCount(body.service, body.pieceCount);
@@ -3482,11 +3487,15 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     return current;
   };
   if (requestId == null) {
+    if (await intake.isPaused()) fail(503, 'intake_paused');
     await validateQuote();
     const recommended = input.quoteId ? undefined : await smart();
     user = (await authorize());
     (await persistence.exec('BEGIN IMMEDIATE'));
-    try { const order = (await createOrder(user, input, recommended, () => authorize(true))); (await persistence.exec('COMMIT')); return order; } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
+    try {
+      if (await intake.isPaused()) fail(503, 'intake_paused');
+      const order = (await createOrder(user, input, recommended, () => authorize(true))); (await persistence.exec('COMMIT')); return order;
+    } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   }
   if (typeof requestId !== 'string' || !uuid.test(requestId)) fail(400, 'invalid_request_id');
   // A command can commit only until its own deadline, so a missing receipt after it is a real absence.
@@ -3524,9 +3533,10 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     if (winner) return winner;
     throw error;
   };
-  const done = (await replay()); // a retried command returns its order even if today's price moved
+  const done = (await replay()); // a retried command returns its order even if today's price moved or intake paused
   if (done) return done;
   if (expired()) fail(409, 'booking_command_expired');
+  if (await intake.isPaused()) fail(503, 'intake_paused');
   let recommended: Awaited<ReturnType<typeof smart>>;
   try {
     // A saved command still names its cities even when its old locked quote is expired or purged.
@@ -3545,6 +3555,7 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     const raced = (await replay()); // the same command may have committed while routing was awaited
     if (raced) { (await persistence.exec('ROLLBACK')); return raced; }
     if (expired()) fail(409, 'booking_command_expired');
+    if (await intake.isPaused()) fail(503, 'intake_paused');
     order = (await createOrder(user, input, recommended, () => authorize(true)));
     (await run('INSERT INTO order_commands (user_id, request_id, payload_hash, order_id) VALUES (?, ?, ?, ?)', user.id, requestId, hash, order.id));
   } catch (error) {
@@ -3590,6 +3601,7 @@ route('GET', '/api/partner/config', ({ req }) => {
 
 route('POST', '/api/partner/quotes', async ({ req, body }) => {
   partner(req);
+  if (await intake.isPaused()) fail(503, 'intake_paused');
   if (!enabledServices.includes('parcel')) fail(409, 'service_unavailable');
   parcelPieceCount('parcel', body.pieceCount);
   if (body.shared !== false && body.shared != null) fail(409, 'pooling_unavailable');
@@ -3619,6 +3631,7 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
     }
     return (await getOrder(existing.order_id, (await partnerUser())));
   }
+  if (await intake.isPaused()) fail(503, 'intake_paused');
   const user = await partnerUser(); // its one-time placeholder KDF must precede the transaction
   // Same short atomic boundary the HTTP envelope used, including the partner_api audit purpose.
   let bookingFailed = false;
@@ -3629,6 +3642,13 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
       await persistence.exec('BEGIN IMMEDIATE'); // SQLite also needs the order and its reference to commit together.
       let order: Order;
       try {
+        const raced = await one('SELECT * FROM partner_orders WHERE external_ref = ?', ref);
+        if (raced) {
+          if (raced.payload_hash !== hash) fail(409, 'idempotency_conflict');
+          await persistence.exec('ROLLBACK');
+          return (await getOrder(raced.order_id, user));
+        }
+        if (await intake.isPaused()) fail(503, 'intake_paused');
         order = (await createOrder(user, { ...input, service: 'parcel' }, undefined, undefined, true));
         (await run('INSERT INTO partner_orders (external_ref, payload_hash, order_id) VALUES (?, ?, ?)', ref, hash, order.id));
       } catch (error) { bookingFailed = true; await persistence.exec('ROLLBACK'); throw error; }
@@ -6540,14 +6560,14 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     const verb = /^\/api\/jobs\/\d+\/accept$/.test(url.pathname) ? 'accept'
       : /^\/api\/offers\/[a-f0-9-]+\/decline$/i.test(url.pathname) ? 'decline' : undefined;
     if (verb && url.searchParams.get('journeyProtocol') === '1') payload = { error: code, offerFailure: offerFailure(verb, code, status) };
-    if (status >= 500 && !(error instanceof HttpError && ['route_unavailable', 'email_unavailable'].includes(error.message))) {
+    if (status >= 500 && !(error instanceof HttpError && ['route_unavailable', 'email_unavailable', 'intake_paused'].includes(error.message))) {
       logServerError('http_request_failed', error, { correlationId, httpStatus: status });
       // An unexpected failure tells the person its log id, so a report to support finds this line.
       // Deliberate refusals (unavailable, draining) keep their plain body.
       if (!(error instanceof HttpError)) payload = { ...(payload as object), reference: correlationId };
     }
   }
-  if (status === 429 || status === 503) res.setHeader('Retry-After', '60');
+  if (status === 429 || status === 503) res.setHeader('Retry-After', (payload as Row)?.error === 'intake_paused' ? '300' : '60');
   if (draining) res.setHeader('Connection', 'close');
   res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(payload));
 });
@@ -6565,6 +6585,19 @@ let firebaseSweepRunning = false;
 let outboxSweepTimer: ReturnType<typeof setInterval> | undefined;
 let outboxSweepJob: Promise<void> = Promise.resolve();
 let outboxSweepRunning = false;
+const maintenanceTimers: Array<() => void> = [];
+const maintenanceJobs = new Set<Promise<void>>();
+function scheduleMaintenance(work: () => Promise<void>, ms: number, once = false) {
+  const runJob = () => {
+    if (draining) return;
+    const job = persistence.detached(work).catch(error => { logServerError('maintenance_failed', error); })
+      .finally(() => { maintenanceJobs.delete(job); });
+    maintenanceJobs.add(job);
+  };
+  const timer = once ? setTimeout(runJob, ms) : setInterval(runJob, ms);
+  timer.unref();
+  maintenanceTimers.push(() => (once ? clearTimeout(timer) : clearInterval(timer)));
+}
 server.on('listening', () => {
   const minimumBuild = process.env.WIND_MIN_CLIENT_BUILD;
   if (minimumBuild && !(Number.isSafeInteger(Number(minimumBuild)) && Number(minimumBuild) > 0))
@@ -6673,11 +6706,12 @@ export async function shutdown() {
   if(presenceSweepTimer)clearInterval(presenceSweepTimer);
   if(firebaseSweepTimer)clearInterval(firebaseSweepTimer);
   if(outboxSweepTimer)clearInterval(outboxSweepTimer);
+  for (const stop of maintenanceTimers.splice(0)) stop();
   fixWaiters.forEach(set => set.forEach(waiter => waiter.wake())); // live watchers answer now instead of holding the close
   const force = setTimeout(() => server.closeAllConnections(), 10_000);
   force.unref();
   try { await new Promise<void>(resolve => server.close(() => resolve())); }
-  finally { clearTimeout(force); await presenceSweepJob; await firebaseSweepJob; await sqliteOutbox.drainAndStop(); await outboxSweepJob; await firebaseEmail.drain(); await phoneIdentity.drain(); await closePasswordHasher(); await persistence.close(); db.close(); }
+  finally { clearTimeout(force); await presenceSweepJob; await firebaseSweepJob; await sqliteOutbox.drainAndStop(); await outboxSweepJob; await Promise.allSettled([...maintenanceJobs]); await firebaseEmail.drain(); await phoneIdentity.drain(); await closePasswordHasher(); await persistence.close(); db.close(); }
 }
 
 // Phones aren't verified by SMS, so admin rights are granted from the server shell, never over the API.
@@ -6759,27 +6793,24 @@ if (import.meta.main) {
     finally { db.close(); }
   } else {
     (await pruneExpired());
-    const maintenance = async () => { try { (await pruneExpired()); (await alertMissedBackup()); } catch (error) { logServerError('maintenance_failed', error); } };
+    const maintenance = async () => { (await pruneExpired()); (await alertMissedBackup()); };
     // Five minutes after start too, so a restart does not wait an hour to notice a stale backup (and a stale alert allowance is
     // cleared before the next outage; Haiku PR #103 recheck 5). An install's dry run is stopped within about four minutes (60 tries
     // of a 3 s probe and 1 s pause), so it never gets here; even if it did, its database copy has every push target removed.
-    setTimeout(maintenance, 5 * 60_000).unref();
-    setInterval(maintenance, 60 * 60_000).unref(); // expired throttles never pile up
+    scheduleMaintenance(maintenance, 5 * 60_000, true);
+    scheduleMaintenance(maintenance, 60 * 60_000); // expired throttles never pile up
     const port = Number(process.env.PORT ?? 4000);
     server.listen(port, process.env.HOST ?? (production ? '127.0.0.1' : '0.0.0.0'), () => console.log(`Wind API on :${port}`));
-    setInterval(async () => { try { (await alertReleasedJobs()); } catch (error) { logServerError('maintenance_failed', error); } }, 60_000).unref(); // scheduled-job release alerts
-    setInterval(async () => { try { (await shopSweep()); } catch (error) { logServerError('maintenance_failed', error); } }, 60_000).unref(); // shop accept, consent, dispatch and licence timers
-    setInterval(async () => { try { (await remindOfficeJobs()); } catch (error) { logServerError('maintenance_failed', error); } }, 60 * 60_000).unref(); // SHIP-19 daily office reminders
-    setInterval(async () => { try { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); } catch (error) { logServerError('maintenance_failed', error); } }, 60_000).unref(); // T21 stale searching demand leaves the board, at most 50 a minute
+    scheduleMaintenance(async () => { (await alertReleasedJobs()); }, 60_000); // scheduled-job release alerts
+    scheduleMaintenance(async () => { (await shopSweep()); }, 60_000); // shop accept, consent, dispatch and licence timers
+    scheduleMaintenance(async () => { (await remindOfficeJobs()); }, 60 * 60_000); // SHIP-19 daily office reminders
+    scheduleMaintenance(async () => { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); }, 60_000); // T21 stale searching demand leaves the board, at most 50 a minute
     // A quote an in-flight booking held when its customer was deleted is scrubbed once the lock is gone.
-    if (persistence.backend === 'postgres' || persistence.backend === 'sqlite') setInterval(async () => {
-      if (draining) return;
-      try {
-        // SQLite: run while any quote row exists, so turning WIND_SQLITE_QUOTES off later still scrubs and purges old quotes.
-        const due = persistence.backend === 'sqlite' ? !!(await one('SELECT 1 AS x FROM quotes LIMIT 1')) : await quotesAvailable(persistence);
-        if (due) { await scrubDeletedQuotes(); await purgeExpiredQuotes(); }
-      } catch (error) { logServerError('maintenance_failed', error); }
-    }, 60_000).unref();
+    if (persistence.backend === 'postgres' || persistence.backend === 'sqlite') scheduleMaintenance(async () => {
+      // SQLite: run while any quote row exists, so turning WIND_SQLITE_QUOTES off later still scrubs and purges old quotes.
+      const due = persistence.backend === 'sqlite' ? !!(await one('SELECT 1 AS x FROM quotes LIMIT 1')) : await quotesAvailable(persistence);
+      if (due) { await scrubDeletedQuotes(); await purgeExpiredQuotes(); }
+    }, 60_000);
     process.once('SIGTERM', async () => { shutdown().catch(error => { logServerError('shutdown_failed', error); process.exitCode = 1; }); });
     process.once('SIGINT', async () => { shutdown().catch(error => { logServerError('shutdown_failed', error); process.exitCode = 1; }); });
   }
