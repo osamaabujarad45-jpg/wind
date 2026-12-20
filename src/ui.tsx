@@ -934,7 +934,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   screenGround: { flex: 1, backgroundColor: palette.paper },
   safe: { flex: 1, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper },
   safeWide: { maxWidth: 1120, paddingHorizontal: space[2] },
-  content: screenContentStyle,
+  content: { paddingHorizontal: size.gutter, paddingTop: space[2], paddingBottom: space[8] },
   footer: { paddingHorizontal: size.gutter, paddingTop: space[3], paddingBottom: space[2], backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.hair },
   header: { alignItems: 'center', gap: space[3], marginBottom: space[4], minHeight: size.control },
   headerRight: { flexShrink: 1, maxWidth: '55%' },
