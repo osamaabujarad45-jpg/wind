@@ -101,7 +101,7 @@ function Incidents({ header }: { header: ReactElement }) {
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
-  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: true }); };
+  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   // Open first, then what was already closed: a resolved report stays readable, it does not vanish.
   const rows = (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
   const once = useOnce();
@@ -178,7 +178,7 @@ function Disputes({ header }: { header: ReactElement }) {
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failure, setFailure] = useState('');
-  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: true }); };
+  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   const rows = (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
   const once = useOnce();
   const resolve = (id: number) => once(async () => {

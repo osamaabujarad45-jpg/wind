@@ -41,7 +41,7 @@ export default function Users() {
   const [openId, setOpenId] = useState<number | null>(null);
   // The list is long and the error line sits above it: a failed action scrolls up to it, the card stays open as it was.
   const list = useRef<FlatList<User>>(null);
-  const fail = (message: string) => { setActionError(message); list.current?.scrollToOffset({ offset: 0, animated: true }); };
+  const fail = (message: string) => { setActionError(message); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   const [temp, setTemp] = useState<{ id: number; password: string } | null>(null);
   // Support caller check: a one-time code goes to the user's verified email and the caller reads it back.
   const [identity, setIdentity] = useState<{ id: number; code: string; confirmedAt?: number; proof?: string } | null>(null);

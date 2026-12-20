@@ -39,7 +39,7 @@ export default function Auth() {
   const resetKey = normalizeEmail(phone) ?? normalizePhone(phone) ?? phone.trim();
   const [resetDeadlines, setResetDeadlines] = useState<ReadonlyMap<string, number>>(() => new Map());
   const resendAt = resetDeadlines.get(resetKey) ?? 0;
-  const { now } = useSecondTick(mode === 'reset' && resendAt > 0);
+  const { now } = useSecondTick(mode === 'reset' && resendAt > 0, resendAt);
   const wait = secondsUntil(resendAt, now);
   const [code, setCode] = useState('');
   const [blocked, setBlocked] = useState(false); // the server said so after a correct password; support is one tap away

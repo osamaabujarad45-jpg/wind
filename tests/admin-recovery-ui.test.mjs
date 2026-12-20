@@ -50,7 +50,8 @@ const context = { exports: {}, require: name => { assert.ok(name in modules, nam
 runInNewContext(source, context);
 const expand = node => !node || typeof node !== 'object' ? node
   : typeof node.type === 'function' ? expand(node.type(node.props))
-  : node.props?.children === undefined ? node : { ...node, props: { ...node.props, children: [node.props.children].flat(Infinity).map(expand) } };
+  : node.props?.children === undefined ? node
+  : { ...node, props: { ...node.props, children: Array.isArray(node.props.children) ? node.props.children.flat(Infinity).map(expand) : expand(node.props.children) } };
 const render = () => { cursor = 0; return expand(context.exports.default()); };
 function find(node, title) {
   if (!node || typeof node !== 'object') return;

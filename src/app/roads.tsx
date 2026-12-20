@@ -24,7 +24,7 @@ export default function Roads() {
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState('');
   const list = useRef<FlatList<Road>>(null);
-  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: true }); };
+  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   const [draft, setDraft] = useState<{ name: string; cities: CityId[]; point?: Point }>({ name: '', cities: [] });
   // Pin sheet: an existing checkpoint (its id) or the new one being added ('draft').
   const [pinFor, setPinFor] = useState<{ id: number | 'draft'; start: Point } | null>(null);

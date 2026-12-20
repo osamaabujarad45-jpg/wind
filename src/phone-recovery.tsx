@@ -31,7 +31,7 @@ export function PhoneRecovery({ gate, onBack, onDone, layout }: {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { now } = useSecondTick(step === 'proof');
+  const { now } = useSecondTick(step === 'proof' && resendAt > 0, resendAt);
 
   useEffect(() => {
     alive.current = true;

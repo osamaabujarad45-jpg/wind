@@ -74,7 +74,9 @@ export function PhoneCard({ layout }: { layout: ContactLayout }) {
   // The pending verification: one this screen just requested, or the newest one the server still holds for this session.
   const resumed = view && !isVerified ? latestChallenge(view.challenges, ['verify']) : null;
   const candidateTick = !!active || (!!resumed && resumed.deliveryState !== 'failed' && resumed.deliveryState !== 'obsolete' && resumed.deliveryState !== 'suppressed' && resumed.attempts < 5);
-  const { now } = useSecondTick(candidateTick);
+  const tickUntil = active ? Math.max(active.expiresAt, active.resendAt)
+    : resumed ? Math.max(resumed.expiresAt, resumed.resendAt) : undefined;
+  const { now } = useSecondTick(candidateTick, tickUntil);
   const resumable = !!resumed && codeUsable({ deliveryState: resumed.deliveryState, expiresAt: resumed.expiresAt, attempts: resumed.attempts }, now);
   const shown: Active | null = active ?? (resumable && resumed && user ? {
     purpose: 'verify', challengeId: resumed.id, phone: user.phone, expiresAt: resumed.expiresAt, resendAt: resumed.resendAt,

@@ -64,7 +64,7 @@ export default function AdminCash() {
   // One line per entry across both channels: a verdict replaces that entry's earlier line in the other channel too, so a
   // Retry that records after a failed attempt shows the receipt alone, and a refresh cannot bring the failure back (Sol R25-M1).
   const drop = (notice: Notice) => (shown: Notice[]) => typeof notice === 'string' ? shown : shown.filter(line => typeof line === 'string' || line.requestId !== notice.requestId);
-  const fail = (notice: Notice) => { setMessage(drop(notice)); setFailure(add(notice)); list.current?.scrollToOffset({ offset: 0, animated: true }); };
+  const fail = (notice: Notice) => { setMessage(drop(notice)); setFailure(add(notice)); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   const note = (notice: Notice) => { setFailure(drop(notice)); setMessage(add(notice)); };
   // The screen's direction leads and the name is isolated, as on the handover rows (A53 walk; Haiku r20 N20-2).
   const lines = (notices: Notice[]) => notices.map(notice => {

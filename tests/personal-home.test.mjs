@@ -41,13 +41,20 @@ function harness(opts = {}) {
       useCallback: f => f,
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { AppState: appState, ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', Image: 'Image' }, StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: {} },
+    'react-native': { AppState: appState, ...{ View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', Image: 'Image' },
+      ...kit({ FlatList: ({ data, renderItem, ListHeaderComponent, ListEmptyComponent, ListFooterComponent, refreshControl }) => {
+        const part = value => typeof value === 'function' ? value() : value ?? null;
+        const rows = data?.length ? data.map((item, index) => renderItem({ item, index })) : [part(ListEmptyComponent)];
+        return element('FlatList', { refreshControl, children: [part(ListHeaderComponent), ...rows, part(ListFooterComponent)] });
+      } }),
+      StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: {} },
       PanResponder: { create: config => ({ panHandlers: {}, config }) }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: run => opts.focus?.push(run) },
     'react-native-safe-area-context': passthrough,
     'expo-status-bar': passthrough,
     '@expo/vector-icons': passthrough, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'src/ui.tsx': { ...Object.fromEntries(['Appear', 'BoundedFooter', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name])),
+      screenContentStyle: {}, screenScrollStyle: {}, usePullRefresh: () => undefined,
       iconSize: {}, headingFont: {}, haptic: { tap() {} }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]), useLines: n => n,
       useCopy: () => ({ c: load('src/copy.ts').copy.en, row: 'row', language: 'en', rtl: false }) },
     'src/theme-context.tsx': { useTheme: () => ({ palette: {} }), themedStyles: make => () => make({}, {}) },

@@ -46,8 +46,8 @@ for (const [file, minLists] of migrated) {
   assert.match(src, /<Screen scroll=\{false\}/, `${file} disables outer ScrollView`);
   assert.doesNotMatch(src, /<Screen\s+onRefresh=/, `${file} delegates pull-to-refresh to FlatList`);
   assert.match(src, /import \{[^}]*\bFlatList\b[^}]*\} from 'react-native';/, `${file} imports FlatList`);
-  const listCount = src.match(/<FlatList\b/g)?.length ?? 0;
-  assert.ok(listCount >= minLists, `${file} renders at least ${minLists} FlatList(s), found ${listCount}`);
+  const listCount = src.match(/<FlatList(?=\s)/g)?.length ?? 0;
+  assert.equal(listCount, minLists, `${file} renders ${minLists} FlatList(s), found ${listCount}`);
   assert.equal(src.match(/\bkeyExtractor=/g)?.length ?? 0, listCount, `${file} sets keyExtractor on every FlatList`);
   assert.equal(src.match(/\bListHeaderComponent=/g)?.length ?? 0, listCount, `${file} sets ListHeaderComponent on every FlatList`);
   assert.equal(src.match(/\bListEmptyComponent=/g)?.length ?? 0, listCount, `${file} sets ListEmptyComponent on every FlatList`);
@@ -61,6 +61,7 @@ for (const [file, minLists] of migrated) {
   assert.equal(src.match(/\bshowsVerticalScrollIndicator=\{false\}/g)?.length ?? 0, listCount, `${file} hides vertical scrollbar`);
   assert.doesNotMatch(src, /List(?:Header|Empty|Footer)Component=\{\s*\(\)\s*=>/, `${file} passes elements instead of inline arrow components to FlatList slots`);
   assert.doesNotMatch(src, /\.scrollTo\(\{\s*y:\s*0\s*\}\)/, `${file} uses scrollToOffset instead of ScrollView.scrollTo`);
+  assert.doesNotMatch(src, /scrollToOffset\(\{\s*offset:\s*0,\s*animated:\s*true\s*\}\)/, `${file} respects reduced motion on error scrollToOffset`);
 }
 
 // Orders screen keeps its always-mounted polite empty-state region and MoreOrders footer.
@@ -128,9 +129,9 @@ assert.doesNotMatch(read('src/app/book.tsx'), /setInterval\([^\n]*\b1_?000\b/, '
   sandbox.exports = sandbox.module.exports;
   runInNewContext(source, sandbox);
   const { useSecondTick } = sandbox.module.exports;
-  const render = active => {
+  const render = (active, until) => {
     cursor = 0;
-    const result = useSecondTick(active);
+    const result = useSecondTick(active, until);
     if (pending) { cleanup?.(); cleanup = pending() ?? null; pending = null; }
     return result;
   };
@@ -145,8 +146,22 @@ assert.doesNotMatch(read('src/app/book.tsx'), /setInterval\([^\n]*\b1_?000\b/, '
   assert.deepEqual({ ...render(true) }, { now: 13_000, current: true }, 'interval tick advances now');
   assert.equal(render(false).current, false, 'deactivating marks clock non-current');
   assert.equal(intervals.size, 0, 'deactivating clears interval');
-  render(true);
-  assert.equal(intervals.size, 1);
+  // Deadline-aware stopping: creates no interval if already expired, and clears its interval once until is reached.
+  now = 20_000;
+  render(true, 19_000);
+  assert.equal(intervals.size, 0, 'already-expired deadline creates no interval');
+  assert.deepEqual({ ...render(true, 19_000) }, { now: 20_000, current: true }, 'already-expired deadline still aligns current clock');
+  render(true, 22_000);
+  assert.equal(intervals.size, 1, 'future deadline registers one 1s interval');
+  now = 21_000;
+  for (const fn of [...intervals.values()]) fn();
+  assert.equal(intervals.size, 1, 'interval keeps ticking before deadline');
+  now = 22_000;
+  for (const fn of [...intervals.values()]) fn();
+  assert.equal(intervals.size, 0, 'interval clears itself at deadline expiry');
+  // Reactivating with a new future deadline restarts the interval cleanly.
+  render(true, 25_000);
+  assert.equal(intervals.size, 1, 'new future deadline restarts ticking');
   cleanup?.();
   assert.equal(intervals.size, 0, 'unmounting clears interval');
 }
