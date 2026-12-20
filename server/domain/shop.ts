@@ -485,10 +485,16 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return out;
   };
   /** PAY-09: two refused-or-absent shop orders in 30 days with fault `none` pause cash shop orders until support reviews them. */
+  // Compare the JSON number itself. Malformed details, quoted IDs and other customers never lift a pause.
+  const reviewedCustomer = db.backend === 'postgres'
+    ? "CASE WHEN e.detail IS JSON OBJECT THEN (e.detail::json -> 'customerId')::text END"
+    : "CASE WHEN json_valid(e.detail) THEN e.detail -> '$.customerId' END";
+  // A dispute changes updated_at, but never the date of the original return.
   const cashPaused = async (customerId: number, now: number) => Number((await db.one(`SELECT COUNT(*) AS n FROM orders o JOIN shop_faults f ON f.order_id = o.id
-    WHERE o.customer_id = ? AND o.service = 'shop' AND o.exception_reason IN ('refused','absent') AND f.result = 'none' AND o.updated_at > ?
-    AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id IS NULL AND e.action = 'SHOP_CASH_REVIEWED' AND e.detail = ? AND e.created_at > o.updated_at)`,
-    customerId, now - 30 * DAY, JSON.stringify({ customerId })))!.n) >= 2;
+    WHERE o.customer_id = ? AND o.service = 'shop' AND o.exception_reason IN ('refused','absent') AND f.result = 'none'
+    AND COALESCE(o.completed_at, o.updated_at) > ? AND NOT EXISTS (SELECT 1 FROM security_events e
+      WHERE e.order_id IS NULL AND e.action = 'SHOP_CASH_REVIEWED' AND ${reviewedCustomer} = ?
+        AND e.created_at > COALESCE(o.completed_at, o.updated_at))`, customerId, now - 30 * DAY, String(customerId)))!.n) >= 2;
 
   /** `paymentMethod` is the rail createOrder already validated against the market (Horizon 2 Pillar 4); omitted is cash. */
   async function place(user: User, body: Row, paymentMethod: PaymentRailId = 'cash'): Promise<number> {
@@ -861,18 +867,22 @@ export function registerShop(route: Register, deps: ShopDeps) {
       entries: entries.map(e => ({ id: Number(e.id), orderId: e.order_id == null ? null : Number(e.order_id), kind: e.kind, amountAgorot: Number(e.amount_agorot),
         note: e.note, reference: e.reference ?? null, createdAt: Number(e.created_at) })) };
   }
-  /** Release this batch when a confirmed handover clears the captain's balance. Later work cannot re-hold the goods. */
+  /** Any confirmed entry can clear the captain's balance. Later work cannot re-hold those goods. */
   async function releaseSettledGoods(entry: Row) {
-    if (entry.kind !== 'remittance' || entry.status !== 'confirmed' || !await shopTables(db) || await deps.owedCents(entry.driver_id) > 0) return;
+    if (entry.status !== 'confirmed' || !await shopTables(db)) return;
+    const owed = await deps.owedCents(entry.driver_id);
+    if (!Number.isSafeInteger(owed) || owed > 0) return;
+    const detail = entry.kind === 'remittance' ? { remittanceId: entry.id } : { cashEntryId: entry.id, source: entry.source ?? entry.kind };
+    const actor = entry.resolved_by ?? (entry.kind === 'remittance' ? entry.driver_id : entry.recorded_by ?? entry.driver_id);
     await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
       SELECT ?, o.id, 'SHOP_GOODS_CASH_CLEARED', ?, ?
       FROM orders o JOIN shop_orders s ON s.order_id = o.id
       WHERE o.driver_id = ? AND o.status = 'completed'
         AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')`,
-    entry.resolved_by ?? entry.driver_id, JSON.stringify({ remittanceId: entry.id }), Date.now(), entry.driver_id);
+    actor, JSON.stringify(detail), Date.now(), entry.driver_id);
   }
 
-  /** Historical orders without a recorded settlement use the current balance until the next confirmed handover. */
+  /** Historical orders without a recorded settlement use the current balance until the next clearing entry. */
   async function unsettledGoods(merchantId: number) {
     let held = 0;
     for (const row of await db.all(`SELECT o.driver_id, SUM(s.goods_agorot) AS goods FROM shop_orders s JOIN orders o ON o.id = s.order_id
@@ -1310,7 +1320,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ? await db.one("SELECT 1 FROM orders WHERE customer_id = ? AND service = 'shop' LIMIT 1", id)
       : await db.one("SELECT 1 FROM users WHERE id = ? AND role = 'customer'", id);
     if (!buyer) fail(404, 'not_found');
-    await db.run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SHOP_CASH_REVIEWED', ?, ?)", user.id, JSON.stringify({ customerId: id }), Date.now());
+    await audit(user.id, null, 'SHOP_CASH_REVIEWED', { customerId: id });
     return { ok: true };
   });
   // The stuck list (DLV-12, DLV-13, DLV-22): orders an operator should look at now.
