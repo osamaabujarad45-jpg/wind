@@ -2971,7 +2971,8 @@ function riderConsent(user: User, service: unknown, contact: string | null, pick
 route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
-  await (quotesAvailable(persistence) ? limit : readRateLimit)(identityKey('price', user.id), 120, 10 * 60_000);
+  const quotesReady = await quotesAvailable(persistence);
+  await (quotesReady ? limit : readRateLimit)(identityKey('price', user.id), 120, 10 * 60_000);
   parcelPieceCount(body.service, body.pieceCount);
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
   // Ticket 11: one classification per in-app parcel price, from the declared cities and the pins, recorded on the quote.
@@ -2988,7 +2989,7 @@ route('POST', '/api/price', async ({ user, body }) => {
   const tariff = await settings();
   const base = await recommend(user, body, tariff);
   checkPriorityCutoff(base.priority ?? 'standard', fail);
-  if (!(await quotesAvailable(persistence))) return base;
+  if (!quotesReady) return base;
   const service = body.service as Service;
   const option = String(body.option);
   const contact = body.contact == null || body.contact === '' ? '' : normalizePhone(String(body.contact)) ?? '';
