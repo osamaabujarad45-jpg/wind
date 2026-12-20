@@ -108,15 +108,18 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
     // Re-register from the foreground so Expo refreshes the consumer and restarts that service.
     try {
       trackingEnabled = true;
+      const lang = (await SecureStore.getItemAsync('language').catch(() => null)) === 'en' ? 'en' : 'ar';
       await Location.startLocationUpdatesAsync(TASK, {
         // A fix every ~3 s while the job is active: the customer's marker can move continuously, not hop every 20 s.
         // Automotive navigation is iOS's profile for vehicle tracking (fixes filtered for road travel).
         accuracy: Location.Accuracy.High, timeInterval: 3_000, distanceInterval: 0, activityType: Location.ActivityType.AutomotiveNavigation,
         deferredUpdatesInterval: 3_000, deferredUpdatesDistance: 0,
         pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
-        foregroundService: { notificationTitle: 'Wind',
-          notificationBody: 'مشاركة الموقع أثناء التوصيل · Sharing location during delivery',
-          notificationColor: '#1A1612', killServiceOnDestroy: false },
+        foregroundService: {
+          notificationTitle: lang === 'en' ? 'Wind' : 'ويند',
+          notificationBody: lang === 'en' ? 'Sharing location during delivery' : 'مشاركة الموقع أثناء التوصيل',
+          notificationColor: '#1A1612', killServiceOnDestroy: false,
+        },
       });
     } catch (error) { trackingEnabled = false; await SecureStore.deleteItemAsync(CONTEXT); throw error; }
   });
