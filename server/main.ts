@@ -74,7 +74,7 @@ import { bestRoute, checkpointDelaySeconds, expectedMinutes, expectedSeconds } f
 import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, fetchQuote, fetchQuoteForUpdate, consumeQuote, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, createReadStream, existsSync, fchmodSync, fstatSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompress } from 'node:zlib';
@@ -200,10 +200,15 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
     res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: 'Accept-Encoding', ...(etag && { ETag: etag }) }).end();
     return true;
   }
+  const mapMetaCsp = map
+    ? /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(map.bytes.toString('utf8'))?.[1]
+    : undefined;
+  const mapCsp = mapMetaCsp ? `${mapMetaCsp}; frame-ancestors 'self'` : undefined;
   res.writeHead(200, {
     'Content-Type': contentType,
-    // map.html (the Android WebView map) runs an inline module, so it keeps the frame/sniff headers only.
-    ...(extension === '.html' && file !== resolve(webRoot, 'map.html') && { 'Content-Security-Policy': webCsp }),
+    // map.html (the Android WebView / web iframe map) gets its exact inline-module CSP + frame-ancestors 'self' + no geolocation.
+    ...(mapCsp ? { 'Content-Security-Policy': mapCsp, 'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' }
+      : extension === '.html' && file !== resolve(webRoot, 'map.html') ? { 'Content-Security-Policy': webCsp } : {}),
     'Cache-Control': cacheControl,
     ...(etag && { ETag: etag }),
     'Last-Modified': modified.toUTCString(),
@@ -931,7 +936,8 @@ type EntraClaims = Awaited<ReturnType<typeof verifyEntraIdToken>>;
 const entraExchange = async ({ body, req }: { body: Row; req: IncomingMessage }) => {
   if (!entra) fail(503, 'entra_unavailable');
   const idToken = typeof body.idToken === 'string' ? body.idToken : '';
-  (await limit(identityKey('entra-attempt', idToken.slice(-24) || 'empty'), 10, 10 * 60_000, false));
+  const entraAttemptKey = identityKey('entra-attempt', idToken ? sha(idToken) : 'empty');
+  (await limit(entraAttemptKey, 10, 10 * 60_000, false));
   const nonce = typeof body.nonce === 'string' ? body.nonce : '';
   if (!nonce) fail(401, 'invalid_token'); // the client always mints one; a token without it is not ours
   let claims;
@@ -939,7 +945,7 @@ const entraExchange = async ({ body, req }: { body: Row; req: IncomingMessage })
     claims = await verifyEntraIdToken(idToken, entra!, { nonce });
   } catch (error) {
     if (error instanceof EntraUnavailableError) fail(503, 'entra_unavailable');
-    (await limit(identityKey('entra-attempt', idToken.slice(-24) || 'empty'), 10, 10 * 60_000));
+    (await limit(entraAttemptKey, 10, 10 * 60_000));
     fail(401, 'invalid_token');
   }
   // One exchange per ID token: a captured token must not mint fresh sessions.
@@ -1522,7 +1528,7 @@ async function sendEmail(to: string, subject: string, lines: string[]) {
   let sent = false;
   try {
     const res = await fetch(`${cloudflareApi}/accounts/${cloudflareAccount}/email/sending/send`, {
-      method: 'POST', signal: AbortSignal.timeout(10_000),
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { Authorization: `Bearer ${cloudflareToken}`, 'Content-Type': 'application/json' },
       // Every line is fixed text plus digits: nothing user-supplied reaches the HTML.
       body: JSON.stringify({ to, from: emailFrom, subject, text: lines.join('\n'),
@@ -2065,11 +2071,12 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
       fail(409, 'active_orders');
     if (proof?.oid) await spendEntraProof(proof as EntraProof);
     (await run(`UPDATE users SET name = '—', phone = ?, email = NULL, phone_verified_at = NULL, email_verified_at = NULL, entra_oid = NULL,
-      approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL WHERE id = ?`, `deleted-${user.id}`, user.id));
+      approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL,
+      heading_city = NULL, heading_until = NULL WHERE id = ?`, `deleted-${user.id}`, user.id));
     await run('DELETE FROM captain_profiles WHERE user_id = ?', user.id);
     await run('UPDATE users SET captain_state = NULL WHERE id = ?', user.id);
     await phoneIdentity.forget(user.id, current?.phone, actorId);
-    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
+    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, return_code = NULL, exception_detail = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
       WHERE customer_id = ?`, user.id));
     await run('DELETE FROM pickup_changes WHERE customer_id = ?', user.id);
     // T33: the privacy scrub follows the capability on both backends (destination_changes hosts proposals).
@@ -2079,9 +2086,9 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await run('DELETE FROM hidden_recipients WHERE user_id = ?', user.id)); // the phones they hid are personal data too
     // Public place submissions are separate from private saved places. Approved rows keep their
     // content for other customers, while the deleted account and every audit actor are detached.
-    // A deleted customer's unreviewed proposals leave the queue; places already published stay, without their author.
+    // A deleted customer's unreviewed proposals leave the queue with submitted PII scrubbed; published places stay without their author.
     (await run("INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) SELECT id, NULL, 'hide', 'account_deleted', ? FROM place_suggestions WHERE author_id = ? AND status = 'pending'", Date.now(), user.id));
-    (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), user.id));
+    (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', name_ar = '—', name_en = '', phone = '', website = '', hours = '', note = '', lat = 0, lng = 0, reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), user.id));
     (await run("UPDATE place_suggestions SET author_id = NULL WHERE author_id = ?", user.id));
     (await run("UPDATE place_suggestion_audit SET actor_id = NULL WHERE actor_id = ?", user.id));
     (await run("UPDATE place_withdrawals SET created_by = NULL WHERE created_by = ?", user.id));
@@ -2124,6 +2131,23 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await run('DELETE FROM sessions WHERE user_id = ?', user.id));
     if (actorId !== null && actorId !== user.id) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
       actorId, JSON.stringify({ targetId: user.id }), Date.now()));
+    // S-03: durably append and fsync zero-PII deletion tombstone BEFORE commit (rolling back if the ledger write fails)
+    // and enforce 0600 permissions even when the ledger file already exists.
+    const ledgerPath = process.env.WIND_DELETION_LEDGER_PATH?.trim();
+    if (ledgerPath) {
+      const entry = JSON.stringify({
+        schemaVersion: 1,
+        userId: user.id,
+        deletedAt: Date.now(),
+        reason: actorId !== null && actorId !== user.id ? 'admin' : 'self',
+      });
+      const fd = openSync(ledgerPath, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND, 0o600);
+      try {
+        if (process.platform !== 'win32') fchmodSync(fd, 0o600);
+        writeSync(fd, `${entry}\n`, undefined, 'utf8');
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+    }
     (await persistence.exec('COMMIT'));
   } catch (error) {
     (await persistence.exec('ROLLBACK'));
@@ -5060,7 +5084,7 @@ class OutsideGraph extends Error {}
 async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.timeout(routingTimeout)): Promise<OsrmRoute[]> {
   try {
     const res = await fetch(`${osrmUrl}/route/v1/driving/${points.map(p => `${p.longitude},${p.latitude}`).join(';')}?overview=full&geometries=geojson&steps=true${extra}`,
-      { signal });
+      { redirect: 'error', signal });
     if (!res.ok) fail(503, 'route_unavailable');
     const j: any = await res.json();
     if (j?.code === 'NoRoute') {
@@ -5684,8 +5708,9 @@ route('GET', '/api/admin/stats', async ({ user }) => {
 
 route('GET', '/api/admin/users', async ({ user, query }) => {
   need(user, 'admin');
-  const role = query.get('role'), q = `%${query.get('q') ?? ''}%`;
-  const search = ['name','phone','email'].map(column => `${column} ${persistence.backend === 'postgres' ? "ILIKE ? ESCAPE ''" : 'LIKE ?'}`).join(' OR ');
+  const escaped = (query.get('q') ?? '').replace(/[\\%_]/g, '\\$&');
+  const role = query.get('role'), q = `%${escaped}%`;
+  const search = ['name','phone','email'].map(column => `${column} ${persistence.backend === 'postgres' ? "ILIKE ? ESCAPE '\\'" : "LIKE ? ESCAPE '\\'"}`).join(' OR ');
   if (accountModes) {
     const rows = await all(`SELECT u.*, p.vehicle AS application_vehicle, p.plate AS application_plate,
       p.state AS profile_state, p.revision AS profile_revision, p.application_id
@@ -6192,6 +6217,31 @@ async function orderProtocol(user: User, id: number, query: URLSearchParams) {
 
 // ---------- http ----------
 
+// S-07: iterative JSON depth & node-count guard (prevents stack overflow in recursive canonicalizers on 20 KB nested payloads).
+const MAX_JSON_DEPTH = 16, MAX_JSON_NODES = 2_000;
+function boundedJsonObject(value: unknown): value is Row {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const stack: { node: unknown; depth: number }[] = [{ node: value, depth: 0 }];
+  let seen = 0;
+  while (stack.length) {
+    const { node, depth } = stack.pop()!;
+    if (depth > MAX_JSON_DEPTH || ++seen > MAX_JSON_NODES) return false;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const item = node[i];
+        if (item && typeof item === 'object') stack.push({ node: item, depth: depth + 1 });
+      }
+    } else if (node && typeof node === 'object') {
+      const values = Object.values(node as Record<string, unknown>);
+      for (let i = 0; i < values.length; i++) {
+        const item = values[i];
+        if (item && typeof item === 'object') stack.push({ node: item, depth: depth + 1 });
+      }
+    }
+  }
+  return true;
+}
+
 async function readBody(req: IncomingMessage): Promise<Row> {
   const chunks: Buffer[] = [];
   let bytes = 0;
@@ -6203,8 +6253,10 @@ async function readBody(req: IncomingMessage): Promise<Row> {
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   if (!raw) return {};
-  try { const parsed = JSON.parse(raw); return parsed && typeof parsed === 'object' ? parsed : fail(400, 'invalid_json'); }
-  catch { return fail(400, 'invalid_json'); }
+  try {
+    const parsed = JSON.parse(raw);
+    return boundedJsonObject(parsed) ? parsed : fail(400, 'invalid_json');
+  } catch { return fail(400, 'invalid_json'); }
 }
 
 const bearer = (req: IncomingMessage) => /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1];
@@ -6236,7 +6288,12 @@ async function authenticate(req: IncomingMessage, touch = true, lockSession = fa
 
 let draining = false;
 // Per client address, per 10 minutes, before any password or email work.
-const publicAuthLimits: Record<string, number> = { '/api/auth/login': 50, '/api/auth/register': 20, '/api/auth/entra': 30, '/api/auth/reset/code': 10, '/api/auth/reset': 20, '/api/auth/reset/link/code': 10, '/api/auth/reset/link': 20 };
+const publicAuthLimits: Record<string, number> = {
+  '/api/auth/login': 50, '/api/auth/register': 20, '/api/auth/entra': 30,
+  '/api/auth/reset/code': 10, '/api/auth/reset': 20,
+  '/api/auth/reset/link/code': 10, '/api/auth/reset/link': 20,
+  '/api/auth/phone/recovery/challenges': 20, '/api/auth/phone/recovery/verify': 20,
+};
 export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) => {
   const requestStartedAt = performance.now();
   const requestPath = (() => {
@@ -6260,6 +6317,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  // Web SPA pickup & driver presence use same-origin navigator.geolocation; static legal/recovery/map pages override to geolocation=().
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), payment=(), usb=()');
   res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
   let url: URL;
@@ -6273,11 +6332,17 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     if (url.pathname.startsWith('/api/') && clientUpdateRequired(req.headers['x-wind-client'])) fail(426, 'client_update_required');
     if (req.method === 'GET' && url.pathname === '/recovery-email') {
       res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'sha256-${recoveryPageScriptHash}'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`);
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(recoveryPage);
       return;
     }
     const page = req.method === 'GET' ? publicPages.get(url.pathname) : undefined;
-    if (page) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page); return; }
+    if (page) {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page);
+      return;
+    }
     if (req.method === 'GET' && serveWeb(url.pathname, req, res)) return;
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');
