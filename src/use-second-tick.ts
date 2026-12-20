@@ -15,9 +15,10 @@ export function useSecondTick(active: boolean, until?: number) {
       const current = Date.now();
       setClock({ now: current, live: true });
       if (until !== undefined && until <= current && timer !== null) { clearInterval(timer); timer = null; }
+      return current;
     };
-    tick();
-    if (until === undefined || until > Date.now()) timer = setInterval(tick, 1000);
+    const first = tick();
+    if (until === undefined || until > first) timer = setInterval(tick, 1000);
     // Marking the clock stale here, not on the next activation, is what keeps a later re-activation from trusting it.
     return () => { if (timer !== null) clearInterval(timer); setClock(previous => ({ ...previous, live: false })); };
   }, [active, until]);

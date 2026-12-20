@@ -61,7 +61,18 @@ for (const [file, minLists] of migrated) {
   assert.equal(src.match(/\bshowsVerticalScrollIndicator=\{false\}/g)?.length ?? 0, listCount, `${file} hides vertical scrollbar`);
   assert.doesNotMatch(src, /List(?:Header|Empty|Footer)Component=\{\s*\(\)\s*=>/, `${file} passes elements instead of inline arrow components to FlatList slots`);
   assert.doesNotMatch(src, /\.scrollTo\(\{\s*y:\s*0\s*\}\)/, `${file} uses scrollToOffset instead of ScrollView.scrollTo`);
-  assert.doesNotMatch(src, /scrollToOffset\(\{\s*offset:\s*0,\s*animated:\s*true\s*\}\)/, `${file} respects reduced motion on error scrollToOffset`);
+  const expectedScrollJumps = file === 'src/app/admin/orders.tsx' ? 2
+    : ['src/app/roads.tsx', 'src/app/admin/users.tsx', 'src/app/admin/cash.tsx'].includes(file) ? 1 : 0;
+  assert.equal(
+    src.match(/scrollToOffset\(\{\s*offset:\s*0,\s*animated:\s*false\s*\}\)/g)?.length ?? 0,
+    expectedScrollJumps,
+    `${file} explicitly uses animated: false on all ${expectedScrollJumps} error scrollToOffset call(s)`,
+  );
+  assert.equal(
+    src.match(/scrollToOffset\(/g)?.length ?? 0,
+    expectedScrollJumps,
+    `${file} has no unguarded scrollToOffset calls`,
+  );
 }
 
 // Orders screen keeps its always-mounted polite empty-state region and MoreOrders footer.
@@ -162,6 +173,13 @@ assert.doesNotMatch(read('src/app/book.tsx'), /setInterval\([^\n]*\b1_?000\b/, '
   // Reactivating with a new future deadline restarts the interval cleanly.
   render(true, 25_000);
   assert.equal(intervals.size, 1, 'new future deadline restarts ticking');
+  // Boundary case: a clock read strictly before `until` registers an interval from that same timestamp (no straddle race).
+  let boundaryReads = 0;
+  sandbox.Date.now = () => (boundaryReads++ === 0 ? 29_999 : 30_000);
+  render(true, 30_000);
+  assert.equal(boundaryReads, 1, 'initial activation reads Date.now() once so rendered clock and interval guard cannot straddle expiry');
+  assert.equal(intervals.size, 1, 'boundary render strictly before until schedules interval so countdown can finish');
+  sandbox.Date.now = () => now;
   cleanup?.();
   assert.equal(intervals.size, 0, 'unmounting clears interval');
 }
