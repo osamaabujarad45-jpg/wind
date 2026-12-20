@@ -210,6 +210,8 @@ try {
   assert.equal((await report()).updatedAt, after.updatedAt);
   assert.equal(after.driverPhone, undefined);
   assert.equal(orderWindows(after, Date.now()).recent, false);
+  assert.equal(orderWindows({ ...after, dispute: undefined }, Date.now()).recent, false);
+  assert.equal(after.updatedAt, before.updatedAt + 1);
   assert.equal((await call(path + '/messages', { token: buyer, expect: 409 })).error, 'chat_closed');
   const opened = { ...before, dispute: after.dispute };
   assert.notEqual(orderLiveStateTag(before), orderLiveStateTag(opened));

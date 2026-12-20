@@ -396,8 +396,8 @@ export class Dispatch {
   async cancelForOrder(orderId: number, now = Date.now()) {
     if (!(await this.available())) return false;
     const round = await this.db.one("SELECT * FROM dispatch_rounds WHERE order_id=? AND state='open' ORDER BY round_number DESC LIMIT 1", orderId);
-    if (!round) return false;
-    await this.db.run("UPDATE dispatch_offers SET state='revoked',responded_at=? WHERE round_id=?::uuid AND state='open'", now, round.id);
+    const revokedOffers = (await this.db.run("UPDATE dispatch_offers SET state='revoked',responded_at=? WHERE order_id=? AND state='open'", now, orderId)).changes;
+    if (!round) return revokedOffers > 0;
     await this.db.run("UPDATE dispatch_rounds SET state='cancelled',close_reason='cancelled',closed_at=? WHERE id=?::uuid AND state='open'", now, round.id);
     return true;
   }

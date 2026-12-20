@@ -3606,10 +3606,10 @@ route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
     r.id, user.id, reason, Date.now())).changes;
   if (!inserted) await resent(); // a concurrent tap won the insert: replay it or refuse a different reason
   else {
-    // Some legacy orders use updated_at as their only completion timestamp. Advance their
-    // version by one tick instead of restarting the contact and dispute windows at filing time.
+    // Advance the order version by one tick instead of jumping updated_at to Date.now(), so
+    // neither customer/driver contact windows nor public /track timing are reopened on dispute.
     const nextVersion = Number(r.updated_at) + 1;
-    await run('UPDATE orders SET updated_at = ? WHERE id = ?', r.completed_at == null ? nextVersion : Math.max(Date.now(), nextVersion), r.id);
+    await run('UPDATE orders SET updated_at = ? WHERE id = ?', nextVersion, r.id);
     wakeOrderLive(r.id);
     await queuePush((await adminIds()), 'attention', r.id, '/admin/orders');
   }
@@ -4239,7 +4239,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
   const doorAtPickup = r.service === 'parcel' && r.cash_payer === 'sender' && next === 'in_transit';
   const doorAtDelivery = next === 'completed' && (r.service === 'shop' || (r.service === 'parcel' && r.cash_payer !== 'sender'));
   if (!doorAtPickup && !doorAtDelivery && (body.collectedCents !== undefined || body.varianceReason !== undefined)) fail(400, 'invalid_input');
-  if ((doorAtPickup || doorAtDelivery) && body.collectedCents > 0 && await paymentsAvailable(persistence))
+  if ((doorAtPickup || doorAtDelivery) && typeof body.collectedCents === 'number' && body.collectedCents > 0 && await paymentsAvailable(persistence))
     await payments.settlementGate(id, 'cash');
   await shop.beforeAdvance(r, next, body, user.id);
   await safetyFree(r.id, body);
