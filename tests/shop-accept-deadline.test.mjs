@@ -79,11 +79,15 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
     qtyLabel: (...args) => load('src/shop-ui.tsx').qtyLabel(...args),
     render(route = 'index') {
       const component = load(`src/app/merchant/${route}.tsx`).default;
+      const expand = node => !node || typeof node !== 'object' ? node
+        : Array.isArray(node) ? node.map(expand)
+        : typeof node.type === 'function' ? expand(node.type(node.props ?? {}))
+        : node;
       cursor = 0;
-      component();
+      expand(component());
       for (const effect of effects.splice(0)) effect();
       cursor = 0;
-      return component();
+      return expand(component());
     },
     advance(to) {
       for (;;) {
