@@ -9,6 +9,7 @@ const googleIosKey = process.env.GOOGLE_MAPS_IOS_KEY;
 const googleBrowserKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_BROWSER_KEY;
 // Android push: an EAS file variable holding the Firebase project's google-services.json, which names only the store package.
 const googleServicesFile = process.env.GOOGLE_SERVICES_JSON;
+const googleServicesCaptainFile = process.env.GOOGLE_SERVICES_CAPTAIN_JSON;
 
 // Store builds bake EXPO_PUBLIC_API_URL into the bundle. Missing or plain http would ship an app that
 // can't reach the server (release builds block cleartext), so fail the EAS build instead.
@@ -22,6 +23,25 @@ const testVariant = sandbox ? 'ordinary' : testRole;
 // Private locally-built Android Wind Control owner app (ps.wind.app.control): never built in EAS, never combined with
 // test variants, requires public HTTPS EXPO_PUBLIC_API_URL, disables OTA updates, carries zero secrets in extra.
 const ownerApp = process.env.WIND_OWNER_APP === '1';
+// Phase 17 (Owner Decision 2A): clean Consumer vs Captain flavor separation.
+// Consumer (ps.wind.app) carries ZERO background location and ZERO foreground location service permissions.
+// Captain (ps.wind.app.captain) is a separately packaged/signed binary with background delivery GPS enabled.
+const rawFlavor = process.env.WIND_APP_FLAVOR?.trim();
+if (rawFlavor && !['consumer', 'captain'].includes(rawFlavor)) {
+  throw new Error(`Invalid WIND_APP_FLAVOR (${rawFlavor}). Expected "consumer" or "captain".`);
+}
+if (rawFlavor && (ownerApp || testVariant)) {
+  throw new Error('WIND_APP_FLAVOR cannot be combined with WIND_OWNER_APP or phone test variants.');
+}
+const flavor = rawFlavor || 'consumer';
+const captainApp = !ownerApp && !testVariant && flavor === 'captain';
+const appFlavor = ownerApp ? 'control' : testVariant ? (sandbox || testRole === 'driver' ? 'captain' : 'consumer') : flavor;
+const backgroundLocationEnabled = captainApp || (!!testVariant && (sandbox || testRole === 'driver'));
+const CONSUMER_BLOCKED_LOCATION_PERMISSIONS = [
+  'android.permission.ACCESS_BACKGROUND_LOCATION',
+  'android.permission.FOREGROUND_SERVICE_LOCATION',
+  'android.permission.FOREGROUND_SERVICE',
+];
 if (ownerApp) {
   if (testVariant || process.env.EAS_BUILD || process.env.WIND_LOCAL_TEST === '1') {
     throw new Error('WIND_OWNER_APP=1 is for local private release builds only (never EAS or test variants).');
@@ -72,26 +92,67 @@ if (release) {
   }
 }
 
-module.exports = ({ config }) => ({
-  ...config,
-  ...(googleServicesFile && !testVariant && !ownerApp && { android: { ...config.android, googleServicesFile } }),
-  ...(ownerApp && {
-    name: 'Wind Control',
-    scheme: 'wind-control',
-    android: { ...config.android, package: 'ps.wind.app.control' },
-    updates: { ...config.updates, enabled: false },
-  }),
-  ...(testVariant && {
-    name: `Wind ${testVariant[0].toUpperCase() + testVariant.slice(1)} Test`,
-    scheme: `wind-test-${testVariant}`,
-    android: { ...config.android, package: `ps.wind.app.test${testVariant}` },
-    ios: { ...config.ios, bundleIdentifier: `ps.wind.app.test${testVariant}` },
-  }),
-  extra: { ...config.extra, ...(phoneTest && { phoneTest }), googleMaps },
-  plugins: [...config.plugins, 'expo-web-browser', 'expo-notifications',
-    ...(!ownerApp ? [['expo-sharing', { android: { enabled: true, singleShareMimeTypes: ['text/plain'] } }]] : []),
-    // A test variant never carries a Google key, even when one is in the environment.
-    ['react-native-maps', testVariant ? {} : { ...(googleAndroidKey && { androidGoogleMapsApiKey: googleAndroidKey }), ...(googleIosKey && { iosGoogleMapsApiKey: googleIosKey }) }],
-    './plugins/with-release-guard', './plugins/with-deadline-wake',
-    ...(testVariant ? ['./plugins/with-phone-test'] : [])],
-});
+const locationPluginForFlavor = backgroundLocationEnabled
+  ? ['expo-location', {
+    locationWhenInUsePermission: 'Wind uses your location for pickup and to share your position during active deliveries.',
+    locationAlwaysAndWhenInUsePermission: 'Wind shares the driver location during active deliveries, including when the screen is locked. Sharing stops when deliveries end or you sign out.',
+    isIosBackgroundLocationEnabled: true,
+    isAndroidBackgroundLocationEnabled: true,
+    isAndroidForegroundServiceEnabled: true,
+  }]
+  : ['expo-location', {
+    locationWhenInUsePermission: 'Wind uses your location for pickup and nearby landmarks.',
+    isIosBackgroundLocationEnabled: false,
+    isAndroidBackgroundLocationEnabled: false,
+    isAndroidForegroundServiceEnabled: false,
+  }];
+
+module.exports = ({ config }) => {
+  const baseBlocked = Array.isArray(config.android?.blockedPermissions) ? config.android.blockedPermissions : [];
+  const blockedPermissions = backgroundLocationEnabled
+    ? baseBlocked.filter(p => !CONSUMER_BLOCKED_LOCATION_PERMISSIONS.includes(p))
+    : Array.from(new Set([...baseBlocked, ...CONSUMER_BLOCKED_LOCATION_PERMISSIONS]));
+  const basePlugins = Array.isArray(config.plugins) ? config.plugins : [];
+  const hasLocationPlugin = basePlugins.some(entry => entry === 'expo-location' || (Array.isArray(entry) && entry[0] === 'expo-location'));
+  const resolvedBasePlugins = hasLocationPlugin
+    ? basePlugins.map(entry => (entry === 'expo-location' || (Array.isArray(entry) && entry[0] === 'expo-location')) ? locationPluginForFlavor : entry)
+    : [...basePlugins, locationPluginForFlavor];
+  const resolvedGoogleServices = testVariant || ownerApp
+    ? undefined
+    : captainApp ? googleServicesCaptainFile : googleServicesFile;
+  const androidBase = {
+    ...config.android,
+    blockedPermissions,
+    ...(resolvedGoogleServices && { googleServicesFile: resolvedGoogleServices }),
+  };
+
+  return {
+    ...config,
+    android: androidBase,
+    ...(captainApp && {
+      name: 'Wind Captain',
+      scheme: 'wind-captain',
+      android: { ...androidBase, package: 'ps.wind.app.captain' },
+      ios: { ...config.ios, bundleIdentifier: 'ps.wind.app.captain' },
+    }),
+    ...(ownerApp && {
+      name: 'Wind Control',
+      scheme: 'wind-control',
+      android: { ...androidBase, package: 'ps.wind.app.control' },
+      updates: { ...config.updates, enabled: false },
+    }),
+    ...(testVariant && {
+      name: `Wind ${testVariant[0].toUpperCase() + testVariant.slice(1)} Test`,
+      scheme: `wind-test-${testVariant}`,
+      android: { ...androidBase, package: `ps.wind.app.test${testVariant}` },
+      ios: { ...config.ios, bundleIdentifier: `ps.wind.app.test${testVariant}` },
+    }),
+    extra: { ...config.extra, appFlavor, backgroundLocationEnabled, ...(phoneTest && { phoneTest }), googleMaps },
+    plugins: [...resolvedBasePlugins, 'expo-web-browser', 'expo-notifications',
+      ...(!ownerApp ? [['expo-sharing', { android: { enabled: true, singleShareMimeTypes: ['text/plain'] } }]] : []),
+      // A test variant never carries a Google key, even when one is in the environment.
+      ['react-native-maps', testVariant ? {} : { ...(googleAndroidKey && { androidGoogleMapsApiKey: googleAndroidKey }), ...(googleIosKey && { iosGoogleMapsApiKey: googleIosKey }) }],
+      './plugins/with-release-guard', './plugins/with-deadline-wake',
+      ...(testVariant ? ['./plugins/with-phone-test'] : [])],
+  };
+};

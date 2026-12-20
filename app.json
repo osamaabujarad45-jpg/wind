@@ -3,7 +3,7 @@
     "name": "Wind",
     "slug": "wind",
     "scheme": "wind",
-    "version": "1.1.18",
+    "version": "1.1.19",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -39,11 +39,10 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Wind uses your location for pickup and to share your position during active deliveries.",
-          "locationAlwaysAndWhenInUsePermission": "Wind shares the driver location during active deliveries, including when the screen is locked. Sharing stops when deliveries end or you sign out.",
-          "isIosBackgroundLocationEnabled": true,
-          "isAndroidBackgroundLocationEnabled": true,
-          "isAndroidForegroundServiceEnabled": true
+          "locationWhenInUsePermission": "Wind uses your location for pickup and nearby landmarks.",
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
         }
       ],
       ["expo-font", { "fonts": ["./assets/fonts/ReadexPro-Regular.ttf", "./assets/fonts/ReadexPro-Medium.ttf", "./assets/fonts/ReadexPro-Bold.ttf", "./assets/fonts/ReadexPro-SemiBold.ttf"] }],
