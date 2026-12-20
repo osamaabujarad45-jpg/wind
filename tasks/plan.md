@@ -1,5 +1,13 @@
 # Implementation plan: finish Wind / Fastship
 
+## Current execution order · 20 December 2026
+
+Start with the [Wind v5.1 plan](wind-v5.1-plan.md), [58-requirement audit](wind-v5.1-audit.md) and [active queue](todo.md). These set priorities and evidence boundaries for the older work below. The audited source is `a50ceeec`. The last recorded web/API deployment is `33801bf9`. C73 selects parcel-only SQLite. C75 and pilot invitations remain blocked.
+
+First close the welcome and tariff scope mismatch, establish eligibility on the pilot database and resolve carrier/payment applicability. Keep working booking receipts and custody protections under regression. Complete release-specific field, provider and recovery checks before P67 and P68.
+
+## Earlier implementation plan
+
 Prepared 29 October 2026 against clean baseline `85b5a3a`. Task tracker: [todo.md](todo.md). Agent start prompt: [HANDOFF.md](HANDOFF.md). This is a planning deliverable, not implementation or production authorization.
 
 ## Objective and scope

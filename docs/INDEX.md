@@ -7,6 +7,7 @@ Start here to find the **single canonical file** for any question. Rules in [`AG
 | Rules & Delivery | [`AGENTS.md`](../AGENTS.md) | Remote Docker sandbox rule (18 Dec), subagent routing, standing delivery approval, design & competitor-pattern rules. |
 | Current Status | [`docs/CURRENT-WORK.md`](CURRENT-WORK.md) | Latest live release (`1.1.18`, `/opt/wind-releases/20261220095851`, `33801bf9`, PR #316), APK acceptance, active blockers, and recent merged PRs. |
 | UI & Design System | [`docs/design/SYSTEM.md`](design/SYSTEM.md) | Canonical **Wind 4** design system, tokens (`src/theme.ts` / `design/tokens.json`), kit (`src/wind-kit.tsx`), and `.agents/skills/wind-design/SKILL.md`. |
+| Engineering priorities | [Wind v5.1](../tasks/wind-v5.1-plan.md) | [58-requirement audit](../tasks/wind-v5.1-audit.md), 50-phase roadmap reconciliation and [active queue](../tasks/todo.md). |
 | Pilot Scope & Gaps | [`tasks/pilot-gap-register.md`](../tasks/pilot-gap-register.md) | Reconciled C73 controlled-pilot scope, capability matrix, PG schema version (`63`), and open invitation blockers. |
 | Backend & DB | [`server/main.ts`](../server/main.ts) | Node 24 HTTP + SQLite (`user_version=3`) runtime; gated PostgreSQL schema in [`server/db/postgres-schema.ts`](../server/db/postgres-schema.ts) (`63`). |
 | Deploy & Rollback | [`docs/operations/deploy.md`](operations/deploy.md) | Israel Central VM runbook (`https://20.217.202.98.sslip.io`), release checkpoints, rollback paths, and EAS APK/OTA records. |

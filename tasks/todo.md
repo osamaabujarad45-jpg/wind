@@ -1,5 +1,23 @@
 # App completion checklist — 29 October 2026
 
+## Active queue · Wind v5.1 · 20 December 2026
+
+Use the [execution plan](wind-v5.1-plan.md) for dependencies and [E01–E58 findings](wind-v5.1-audit.md) for source, owner and pass conditions. Previous checkmarks remain tied to their recorded revisions. All delivery and acceptance below is pending on the selected candidate.
+
+- [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
+- [ ] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs.
+- [ ] **P0 C** — Capture installed-client fixtures and verify restart, uncertain writes, actor changes and one durable outcome for every supported action.
+- [ ] **P0 E** — Reconcile price, proof, missing pieces, returns, disputed collections and corrections with zero unexplained agorot.
+- [ ] **P0 F** — Prove privileged access, privacy, safety hold, escalation, deletion and owner-only financial control.
+- [ ] **P0 G** — Close the post-commit message gap, verify provider identity and record approved channel delivery and outages.
+- [ ] **P1 D** — Verify entrances, checkpoint disruption, ETA quality, freshness and shutdown across roles.
+- [ ] **P1 H** — Run field discovery and C74 on a pinned signed release. Verify OPPO CPH2127, accessibility, other claimed devices and permission separation.
+- [ ] **P1 I** — Record software, supply chain, load, release, alert, restore and rollback evidence per candidate.
+- [ ] **P1 O** — Rehearse P67, reconcile the shift, and record P68/C75 and phase 20 before any invitation.
+- [ ] **P2 M, R, S, T and P3 X** — Keep database transition, additional services and optimizations behind their individual decisions.
+
+## Earlier checklist
+
 Read [plan.md](plan.md) and [HANDOFF.md](HANDOFF.md) first. All new items below are pending implementation, regardless of historical checks below. This extends the same app-completion work; the earlier checklist is preserved verbatim at the end.
 
 **Common verification for every task:** `npm run lint`, `npm run typecheck`, `git diff --check`, plus the focused commands below. Run commands individually and stop on first failure. UI acceptance uses the physical phone. Follow plan.md for prerequisites, PostgreSQL isolation and evidence format. Estimated scope is S (1–2 files) or M (3–5); split larger work into numbered children before editing. Register any new suite in its runner and include that file in the budget.
@@ -1932,7 +1950,7 @@ These tasks extend the existing checklist. Historical T01–T55 items remain ope
 ## P67: Rehearse the controlled 50-user pilot
 
 - [ ] Define cohort, invitation, consent, support ownership, feature flags, operating area, reconciliation, incident severity and stop criteria.
-- [ ] Run isolated rehearsal scenarios for customer, driver, recipient, shop and support roles, including offline/reconnect and Arabic/English.
+- [ ] Run isolated C73 rehearsal scenarios for sender, driver, app-less recipient, operator and support roles, including offline recovery and Arabic/English. Verify that shop is excluded. Rehearse merchant operations separately before shop activation.
 - [ ] Record rollback rehearsal and synthetic-versus-field evidence boundaries.
 
 **Verification:** isolated rehearsal report and runbook review.
