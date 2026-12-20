@@ -126,7 +126,7 @@ export default function Dashboard() {
       </AdminLine>
     </>}
     {/* The push toggle waits for the stats, so a suppressed owner never sees a working "On" first; suppressed, the Dashboard is the alert surface. */}
-    {data && <View style={{ marginTop: 16 }}>
+    {data && <View style={{ marginTop: space[4] }}>
       {data.adminPushAvailable === false ? <Row gap={space[2]} style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4] }}>
         <Ionicons name="notifications-off-outline" size={20} color={palette.faint} accessible={false} />
         <Txt variant="caption" style={{ flex: 1 }}>{c.adminPushDashboard}</Txt>
@@ -249,7 +249,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   grid: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: palette.muted },
   track: { flexGrow: 1 },
   bars: { height: 150, alignItems: 'flex-end', gap: space[1], borderBottomWidth: 1, borderBottomColor: palette.line },
-  hit: { flex: 1, minWidth: 44, height: '100%', justifyContent: 'flex-end', paddingHorizontal: space[2], borderRadius: radius.sm },
+  hit: { flex: 1, minWidth: sizes.touchMin, height: '100%', justifyContent: 'flex-end', paddingHorizontal: space[2], borderRadius: radius.sm },
   hitSelected: { backgroundColor: palette.card, borderWidth: 1, borderColor: palette.forest },
   column: { gap: 2 },
   segment: { minHeight: 2 },

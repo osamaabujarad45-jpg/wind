@@ -7,6 +7,7 @@ import { HelpLinks } from '../parts';
 import { InstallLink } from '../install-link';
 import { useSession, type Me } from '../session';
 import { useOnce } from '../use-once';
+import { useSecondTick } from '../use-second-tick';
 import { PhoneRecovery } from '../phone-recovery';
 import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraRequest } from '../entra-auth';
 import { phoneApi } from '../phone/client';
@@ -38,19 +39,8 @@ export default function Auth() {
   const resetKey = normalizeEmail(phone) ?? normalizePhone(phone) ?? phone.trim();
   const [resetDeadlines, setResetDeadlines] = useState<ReadonlyMap<string, number>>(() => new Map());
   const resendAt = resetDeadlines.get(resetKey) ?? 0;
-  const [now, setNow] = useState(() => Date.now());
+  const { now } = useSecondTick(mode === 'reset' && resendAt > 0);
   const wait = secondsUntil(resendAt, now);
-  useEffect(() => {
-    if (!resetDeadlines.size) return;
-    const timer = setInterval(() => {
-      const tick = Date.now();
-      setNow(tick);
-      if ([...resetDeadlines.values()].some(deadline => deadline <= tick)) {
-        setResetDeadlines(previous => new Map([...previous].filter(([, deadline]) => deadline > tick)));
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [resetDeadlines]);
   const [code, setCode] = useState('');
   const [blocked, setBlocked] = useState(false); // the server said so after a correct password; support is one tap away
   const [notice, setNotice] = useState(() => takeAuthNotice() ?? ''); // e.g. after a verified number change ended the last session
@@ -132,8 +122,11 @@ export default function Auth() {
           // A generic OK does not guarantee delivery. Keep the current proof and
           // password until the user changes the identifier or leaves recovery.
           const requested = Date.now();
-          setNow(requested);
-          setResetDeadlines(previous => new Map(previous).set(resetKey, requested + 60_000));
+          setResetDeadlines(previous => {
+            const next = new Map([...previous].filter(([, deadline]) => deadline > requested));
+            next.set(resetKey, requested + 60_000);
+            return next;
+          });
           setResetSent(true);
           setBusy(false);
           return;

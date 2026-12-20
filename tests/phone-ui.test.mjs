@@ -119,7 +119,9 @@ for (const [input, expected] of [
 {
   let slots = [], cursor = 0, first = true;
   let currentTime = 1_000_000, tick;
-  const advance = ms => { currentTime += ms; tick(); };
+  const timers = new Map();
+  let nextTimer = 0;
+  const advance = ms => { currentTime += ms; for (const callback of [...timers.values()]) callback(); };
   const calls = []; let c = copy.en, language = 'en', linkMode = false, profileLinkMode = false, inboxConfirmed = false;
   const react = {
     cloneElement: (node, props) => ({ ...node, props: { ...node.props, ...props } }),
@@ -131,7 +133,16 @@ for (const [input, expected] of [
       const slot = slots[cursor++] ??= {};
       if (first || deps?.some((value, i) => value !== slot.deps?.[i])) {
         slot.deps = deps;
-        fn();
+        if (typeof slot.cleanup === 'function') slot.cleanup();
+        slot.cleanup = fn();
+      }
+    },
+    useLayoutEffect(fn, deps) {
+      const slot = slots[cursor++] ??= {};
+      if (first || deps?.some((value, i) => value !== slot.deps?.[i])) {
+        slot.deps = deps;
+        if (typeof slot.cleanup === 'function') slot.cleanup();
+        slot.cleanup = fn();
       }
     },
   };
@@ -159,11 +170,20 @@ for (const [input, expected] of [
     '../ui': { ...ui, fill, haptic: { success() {}, error() {} }, useCopy: () => ({ c, err: error => String(error) }) },
     ...themeModules('../'),
   };
+  const setTimer = callback => { const id = ++nextTimer; timers.set(id, callback); tick = callback; return id; };
+  const clearTimer = id => { timers.delete(id); };
+  const secondTickSource = ts.transpileModule(readFileSync(new URL('../src/use-second-tick.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const secondTickContext = { exports: {}, Date: class extends Date { static now() { return currentTime; } },
+    setInterval: setTimer, clearInterval: clearTimer,
+    require: name => { assert.equal(name, 'react'); return react; } };
+  runInNewContext(secondTickSource, secondTickContext);
+  modules['../use-second-tick'] = secondTickContext.exports;
   const load = file => {
     const source = ts.transpileModule(readFileSync(new URL(`../src/app/${file}.tsx`, import.meta.url), 'utf8'),
       { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
     const context = { exports: {}, Date: class extends Date { static now() { return currentTime; } },
-      setInterval: callback => { tick = callback; return 1; }, clearInterval() {},
+      setInterval: setTimer, clearInterval: clearTimer,
       require: name => { assert.ok(name in modules, name); return modules[name]; } };
     runInNewContext(source, context);
     return context.exports.default;

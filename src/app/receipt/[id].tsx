@@ -116,7 +116,7 @@ export default function Receipt() {
           <ReceiptCashHeader amount={money(cash)} subtitle={payment.subtitle} />
         </View>
         <View style={styles.tear} />
-        {lines.map(([label, value], i) => <Row key={i} gap={stacked ? 2 : space[2]} style={[styles.line, stacked && styles.lineStacked]}>{/* two items can share a name (Sol R3-L2); the list is static */}
+        {lines.map(([label, value], i) => <Row key={i} gap={stacked ? space[1] : space[2]} style={[styles.line, stacked && styles.lineStacked]}>{/* two items can share a name (Sol R3-L2); the list is static */}
           <Txt variant="caption" style={stacked ? styles.stackedLabel : styles.label}>{label}</Txt>
           <Txt variant="title" style={stacked ? styles.stackedValue : styles.value}>{value}</Txt>
         </Row>)}

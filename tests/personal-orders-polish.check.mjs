@@ -12,7 +12,12 @@ const source = readFileSync(new URL('../src/app/(customer)/orders.tsx', import.m
 const { outputText } = ts.transpileModule(source, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
 } });
-const element = (type, props) => ({ type, props });
+const FlatList = ({ data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent, ListFooterComponent, refreshControl }) => {
+  const part = value => typeof value === 'function' ? value() : value ?? null;
+  const rows = data?.length ? data.map((item, index) => renderItem({ item, index })) : [part(ListEmptyComponent)];
+  return { type: 'FlatList', props: { data, keyExtractor, refreshControl, children: [part(ListHeaderComponent), ...rows, part(ListFooterComponent)] } };
+};
+const element = (type, props) => type === FlatList ? FlatList(props) : ({ type, props });
 function nodes(tree, type) {
   if (!tree || typeof tree !== 'object') return [];
   if (Array.isArray(tree)) return tree.flatMap(item => nodes(item, type));
@@ -51,7 +56,7 @@ function ordersScreen(lang) {
       },
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { View: 'View', StyleSheet: { hairlineWidth: 1 } },
+    'react-native': { FlatList, View: 'View', StyleSheet: { hairlineWidth: 1 } },
     'expo-router': { router: { navigate: path => calls.push(path) } },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '../../model': model,
@@ -63,6 +68,9 @@ function ordersScreen(lang) {
     '../../storage': { storage: { set() { throw new Error('Changing a filter must not write saved searches'); } } },
     '../../ui': Object.fromEntries([
       ...['Button', 'Choices', 'ErrorText', 'Field', 'FilterChips', 'Header', 'Loading', 'Press', 'Row', 'Screen', 'Txt'].map(key => [key, key]),
+      ['screenContentStyle', {}],
+      ['screenScrollStyle', {}],
+      ['usePullRefresh', onRefresh => ({ type: 'RefreshControl', props: { refreshing: false, onRefresh } })],
       ['useCopy', () => ({ c, rtl: lang === 'ar', err: String })],
     ]),
     '../../wind-kit': { SkeletonList: 'SkeletonList' },
