@@ -435,6 +435,7 @@ function pageReader(ids: number[], key: 'order' | 'driver' = 'order', orders?: M
     if (!shared.has(cacheKey)) shared.set(cacheKey, all(sql, ...params));
     return shared.get(cacheKey)!;
   };
+  let proposalSince: number | undefined;
   const read = async (sql: string, ...params: SQLInputValue[]): Promise<Row[]> => {
     if (!sql.startsWith('SELECT ')) throw new Error('Expected a read-only page query');
     if (orders && sql === 'SELECT * FROM orders WHERE id=?') {
@@ -450,12 +451,14 @@ function pageReader(ids: number[], key: 'order' | 'driver' = 'order', orders?: M
       : /\bWHERE (user_id|customer_id|driver_id)\s*=\s*\?/.exec(sql);
     // Shared capability probes and the viewer's own document checks.
     if (!match || sql.indexOf('?') !== match.index + match[0].length - 1) return readOnce(sql, params);
+    if (!ids.length) return [];
     const column = match[1]!;
     const id = Number(params[0]);
-    // Pending changes have two additional row-specific binds. Filter at the
-    // moment of serialization, before selecting the newest matching proposal.
+    // Pending changes have two additional row-specific binds. Keep a page-scoped expires_at lower bound in SQL
+    // so historical uncleaned expired rows are skipped, then filter exact driver_id & expires_at in JS.
     const proposal = sql.includes("AND driver_id = ? AND state = 'pending'") && sql.includes('AND expires_at > ?');
-    const rest = proposal ? [] : params.slice(1);
+    if (proposal && proposalSince === undefined) proposalSince = Math.max(0, Number(params[2]) - 5_000);
+    const rest = proposal ? [proposalSince!] : params.slice(1);
     const cacheKey = JSON.stringify([sql, rest]);
     let grouped = groups.get(cacheKey);
     if (!grouped) {
@@ -463,7 +466,7 @@ function pageReader(ids: number[], key: 'order' | 'driver' = 'order', orders?: M
       const query = sql.replace('SELECT ', `SELECT ${column} AS page_id, `)
         .replace(match[0], `WHERE ${column} IN (${placeholders(ids)})`)
         .replace(/ LIMIT (1|50)$/, '');
-      let bound = proposal ? query.replace(' AND driver_id = ?', '').replace('AND expires_at > ?', '') : query;
+      let bound = proposal ? query.replace(' AND driver_id = ?', '') : query;
       // Apply a limit within each order (latest reports, dispatch rounds, last 50 fare events).
       // Pending proposals instead need the driver and expiry filters before taking the first.
       const orderBy = / ORDER BY (.+)$/.exec(bound);
@@ -696,7 +699,8 @@ async function toOrders(rows: Row[], viewer: User, journey = false): Promise<Ord
         const order = await toOrder(row, viewer, undefined, load);
         if (!journey) return order;
         const { reader, ride } = await load();
-        if (order.driverId) order.driverRating = ratings?.get(order.driverId)?.rating ?? null;
+        if (order.driverId && (viewer.role === 'admin' || row.customer_id === viewer.id || row.driver_id === viewer.id))
+          order.driverRating = ratings?.get(order.driverId)?.rating ?? null;
         return journeyOrder(reader, ride ?? rideLifecycle, order, viewer);
       })));
     }
@@ -2967,7 +2971,7 @@ function riderConsent(user: User, service: unknown, contact: string | null, pick
 route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
-  await readRateLimit(identityKey('price', user.id), 120, 10 * 60_000);
+  await (quotesAvailable(persistence) ? limit : readRateLimit)(identityKey('price', user.id), 120, 10 * 60_000);
   parcelPieceCount(body.service, body.pieceCount);
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
   // Ticket 11: one classification per in-app parcel price, from the declared cities and the pins, recorded on the quote.
@@ -3633,9 +3637,9 @@ route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
 
 route('GET', '/api/orders', async ({ user, query, req }) => {
   need(user, 'customer', 'driver', 'admin');
-  if (user.accountMode === 'captain') await captainActivity(persistence, user.id, sha(bearer(req)!));
   const status = query.get('status'), before = query.get('before');
   const journey = query.get('journeyProtocol') === '1';
+  if (!journey && user.accountMode === 'captain') await captainActivity(persistence, user.id, sha(bearer(req)!));
   const where = user.role === 'admin' ? '1 = 1' : user.role === 'driver' ? 'o.driver_id = ?' : 'o.customer_id = ?';
   const args: SQLInputValue[] = user.role === 'admin' ? [] : [user.id];
   const filter = (status ? (args.push(status), ' AND o.status = ?') : '') + (journey && user.role === 'driver'
@@ -6376,6 +6380,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       });
       if (failure) throw failure;
     } else if (journeyHistory) {
+      // Update captain activity before entering the READ ONLY snapshot transaction so PG never sees a write in READ ONLY.
+      if (user?.accountMode === 'captain') await captainActivity(persistence, user.id, sha(bearer(req)!));
       // The history WHERE clause authorizes each row in this same snapshot.
       // Revalidate the session here instead of re-fetching every order by id.
       payload = await persistence.transaction(async () => {
