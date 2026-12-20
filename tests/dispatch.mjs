@@ -49,6 +49,12 @@ try {
   assert.ok(!Object.values(stored).includes(nearOffer.leaseNonce), 'only the nonce hash is stored');
   assert.equal(stored.eta_estimated, 1, 'no OSRM in tests: the straight-line estimate is marked, never faked as road ETA');
   assert.ok(Number(stored.expires_at) <= Number((await db.one('SELECT deadline_at FROM dispatch_rounds WHERE id=?::uuid', stored.round_id)).deadline_at));
+  // Neither a new counteroffer nor acceptance of a pre-existing quote can bypass the lease.
+  assert.equal((await call(`/jobs/${booked.id}/offer`, { token: near.driver.token, body: { price: booked.price }, expect: 409 })).error, 'dispatch_offer_required');
+  assert.equal(await db.one('SELECT 1 FROM order_offers WHERE order_id=?', booked.id), undefined);
+  await db.run('INSERT INTO order_offers(order_id,driver_id,price,created_at) VALUES(?,?,?,?)', booked.id, far.driver.user.id, booked.price, Date.now());
+  assert.equal((await call(`/orders/${booked.id}/offers/${far.driver.user.id}/accept`, { token: f.customer.token, body: {}, expect: 409 })).error, 'dispatch_offer_open');
+  assert.equal((await db.one('SELECT state FROM dispatch_offers WHERE id=?::uuid', nearOffer.id)).state, 'open');
 
   // A measured command on another order may hold the replacement captain while waiting for policy.
   const otherRider = await f.account();
@@ -63,6 +69,7 @@ try {
     return response;
   });
   assert.equal(declined.state, 'declined');
+  assert.equal((await call(`/jobs/${booked.id}/accept`, { token: far.driver.token, body: {}, expect: 409 })).error, 'dispatch_offer_required', 'an unfilled open round still belongs to dispatch');
   assert.equal(await new DurableWorker(db).processDispatchExpiries(), 1, 'worker fills the empty round when the replacement lock clears');
   const alerts = await db.one("SELECT COUNT(*) AS n FROM domain_events WHERE order_id=? AND type='notification.requested' AND payload->>'kind'='offer'", booked.id);
   assert.equal(Number(alerts.n), 2, 'both the original lease and the worker-issued replacement queue an alert');
