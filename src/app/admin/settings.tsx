@@ -48,7 +48,7 @@ export default function AdminSettings() {
 
 function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: SettingsResponse | null }) {
   const { me, refresh, signOut, language, setLanguage } = useSession();
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const scroll = useRef<ScrollView>(null);
   const [values, setValues] = useState(() => toText(initial));
   // Keys this admin has typed into since the server last confirmed the form. Only these are reviewed and sent:
@@ -198,7 +198,7 @@ function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [stopError, setStopError] = useState<{ id: number; message: string } | null>(null);
-  const [stoppingId, setStoppingId] = useState<number | null>(null);
+  const [stoppingIdsState, setStoppingIdsState] = useState<Set<number>>(() => new Set());
   const stoppingIds = useRef<Set<number>>(new Set());
   const sectionY = useRef(0);
   const rowY = useRef<Record<number, number>>({});
@@ -217,12 +217,15 @@ function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
   const stop = (p: Promo) => confirm(c.promoDeactivateConfirm, () => {
     if (stoppingIds.current.has(p.id)) return;
     stoppingIds.current.add(p.id);
-    setStoppingId(p.id);
+    setStoppingIdsState(prev => { const next = new Set(prev); next.add(p.id); return next; });
     void (async () => {
       setError(''); setStopError(null);
       try { await api(`/admin/promos/${p.id}/deactivate`, {}); haptic.success(); await reload(); }
       catch (e) { setStopError({ id: p.id, message: err(e) }); revealStopError(p.id); }
-      finally { stoppingIds.current.delete(p.id); setStoppingId(cur => cur === p.id ? null : cur); }
+      finally {
+        stoppingIds.current.delete(p.id);
+        setStoppingIdsState(prev => { if (!prev.has(p.id)) return prev; const next = new Set(prev); next.delete(p.id); return next; });
+      }
     })();
   }, c.promoDeactivate, c.no);
   return <AdminLine onLayout={e => { sectionY.current = e.nativeEvent.layout.y; }}>
@@ -238,7 +241,7 @@ function Promos({ scroll }: { scroll: RefObject<ScrollView | null> }) {
         <Txt variant="micro">{fill(c.promoUses, { n: p.uses, max: p.maxUses, t: date(p.expiresAt) })}{p.firstOrderOnly ? ` · ${c.promoFirstOnly}` : ''}</Txt>
         {stopError?.id === p.id && <ErrorText>{stopError.message}</ErrorText>}
       </View>
-      {p.live && <IconButton icon="pause-circle-outline" tone="muted" disabled={stoppingId === p.id} label={`${c.promoDeactivate} ${p.code}`} onPress={() => stop(p)} />}
+      {p.live && <IconButton icon="pause-circle-outline" tone="muted" disabled={stoppingIdsState.has(p.id)} label={`${c.promoDeactivate} ${p.code}`} onPress={() => stop(p)} />}
       </Row>
     </View>)}
     <View style={{ marginTop: space[3] }}>

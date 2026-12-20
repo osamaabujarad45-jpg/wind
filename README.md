@@ -14,7 +14,7 @@ The API is `server/main.ts`: Node 24 with `node:http` and `node:sqlite`. Its onl
 
 The workspace targets **1.1.18** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://20.217.202.98.sslip.io`** (release `/opt/wind-releases/20261220084157` from `master` `663edeb6`, PR #315, SQLite `user_version=3`; fallback `/opt/wind-releases/20261219232807` at `7bca23d1`). See [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md), and [`docs/operations/deploy.md`](docs/operations/deploy.md) for the live record and rollback steps.
 
-- **Android APK:** signed EAS Android APK `1.1.18` `vc77` (EAS build `e91a82b5-3853-4de1-866e-e71a59ce36db`) passed in-place upgrade acceptance on the physical OPPO `CPH2127` (`L1_CRASHES=0`, `L2_CRASHES=0`, AR/EN verified). Public `/download/wind.apk` remains `1.1.17` `vc76` pending dual APK-publish approval.
+- **Android APK:** signed EAS Android APK `1.1.18` `vc77` (EAS build `e91a82b5-3853-4de1-866e-e71a59ce36db`, SHA-256 `2691bfe1…042fd09`) passed in-place upgrade acceptance on the physical OPPO `CPH2127` (`L1_CRASHES=0`, `L2_CRASHES=0`, AR/EN verified) and is published live at `/download/wind.apk` and `/download/latest.json` (`publishedAt: 1797756676000`); `wind-1.1.17-vc76.apk` (`5db8b539…`) is retained on disk as rollback.
 - **Controlled pilot scope:** Wind is designed as one app for three lines (ride, send, shop), while the selected **controlled-pilot runtime scope** (owner decision C73, 17 December 2026) is **parcel-only SQLite** (`WIND_ENABLED_SERVICES=parcel`). See [`tasks/pilot-gap-register.md`](tasks/pilot-gap-register.md) for reconciled capabilities and open invitation blockers.
 - **Retired/historical hosts:** earlier Railway (`wind-production-72aa.up.railway.app`) and student-subscription Azure (`4.223.118.16.sslip.io`) endpoints are retired.
 - Email codes (Cloudflare Email Service) need a sending domain first. The live-tracking pass of 22 October is recorded in [the QA report](docs/QA-2026-10-21.md) and the [readiness workflow](docs/QA-WORKFLOW-2026-10-21.md).
@@ -74,14 +74,26 @@ load from OpenFreeMap. The role suite controls GPS and OSRM responses for repeat
 failure/retry checks. Results and screenshots are under `.expo/scenarios/`.
 
 For an attached, unlocked Android phone with Chrome and USB debugging enabled,
-after running `test:scenarios` on the remote Docker sandbox (which binds remote `127.0.0.1:4188`),
-forward the remote sandbox port to this PC over SSH first, then reverse it to the phone:
+after running `test:scenarios` on the remote Docker sandbox (which binds remote `127.0.0.1:4188` inside the runner):
+
+On this PC (ADB + bidirectional SSH tunnel to the sandbox):
 
 ```bash
-ssh -N -L 4188:127.0.0.1:4188 <sandbox-ssh-target>
 adb reverse tcp:4188 tcp:4188
 adb forward tcp:9228 localabstract:chrome_devtools_remote
-npm run test:android-browser
+ssh -N -L 4188:127.0.0.1:4188 -R 9228:127.0.0.1:9228 <sandbox-ssh-target>
+# Open a unique local test tab on the phone (e.g. http://localhost:4188/auth?phoneCheck=<id>)
+```
+
+Inside the remote sandbox (pointed at that exact tab URL so it skips local ADB):
+
+```bash
+WIND_ANDROID_BROWSER_TARGET="http://localhost:4188/auth?phoneCheck=<id>" npm run test:android-browser
+```
+
+Afterward on this PC, tear down the tunnels:
+
+```bash
 adb reverse --remove tcp:4188
 adb forward --remove tcp:9228
 ```

@@ -23,5 +23,5 @@ Start here to find the **single canonical file** for any question. Rules in [`AG
   - The **selected controlled-pilot runtime scope** (owner decision C73, 17 Dec 2026) is **parcel-only SQLite** (`WIND_ENABLED_SERVICES=parcel`). Ride and shop remain excluded from the controlled pilot until a new owner decision authorizes a multi-line PostgreSQL cutover (`tasks/pilot-gap-register.md`).
 - **Live origin & versioning (20 December 2026):**
   - Web/API origin: `https://20.217.202.98.sslip.io` (release `/opt/wind-releases/20261220084157`, `master` `663edeb6`, `1.1.18`, SQLite `user_version=3`).
-  - Signed Android APK `1.1.18` `vc77` passed in-place upgrade acceptance on physical OPPO `CPH2127`. Public `/download/wind.apk` remains `1.1.17` `vc76` pending dual APK-publish approval.
+  - Signed Android APK `1.1.18` `vc77` passed in-place upgrade acceptance on physical OPPO `CPH2127` and is published live at `/download/wind.apk` and `/download/latest.json` (`publishedAt: 1797756676000`), with `wind-1.1.17-vc76.apk` retained on disk as rollback.
   - Older hosts (Railway, `4.223.118.16.sslip.io`) are retired/historical.
