@@ -22,14 +22,37 @@ export default function AdminOrders() {
   // Tabs stay mounted: use the current URL so dashboard alerts still select Safety on later visits.
   const status: Filter = filters.includes(filter as Filter) ? filter as Filter : 'all';
   const { data, error, reload, more } = useOrders(status === 'disputes' || status === 'safety' ? null : status === 'all' ? '/orders' : `/orders?status=${status}`, 15_000);
+  const [query, setQuery] = useState('');
+  const trimmedQuery = latinDigits(query).trim();
+  const directOrderMatch = /^(?:wnd[- ]?|#)?0*([1-9]\d{0,8})$/i.exec(trimmedQuery);
+  const directOrderId = directOrderMatch ? Number(directOrderMatch[1]) : null;
+  const filtered = trimmedQuery && data ? data.filter(order => {
+    const q = trimmedQuery.toLowerCase();
+    return orderCode(order.id).toLowerCase().includes(q)
+      || String(order.id) === trimmedQuery
+      || (order.customerName ?? '').toLowerCase().includes(q)
+      || (order.driverName ?? '').toLowerCase().includes(q)
+      || order.pickupCity.toLowerCase().includes(q)
+      || order.dropoffCity.toLowerCase().includes(q);
+  }) : (data ?? []);
+  const openDirectOrder = () => {
+    if (directOrderId) router.push(`/order/${directOrderId}`);
+  };
   const refreshControl = usePullRefresh(reload);
   const header = <View>
     <Header title={c.allOrders} />
     <AdminTabs label={c.allOrders} items={filters.map(key => ({ key, label: key === 'all' ? c.all : key === 'safety' ? c.safety : c[key] }))} value={status} onChange={filter => router.setParams({ filter })} />
+    {status !== 'safety' && status !== 'disputes' && <Row gap={8} style={{ marginTop: 8, alignItems: 'flex-end' }}>
+      <View style={{ flex: 1 }}>
+        <Field label={c.search} icon="search-outline" placeholder={c.search} value={query} onChangeText={setQuery}
+          returnKeyType="go" onSubmitEditing={openDirectOrder} maxLength={40} />
+      </View>
+      {directOrderId !== null && <View style={{ marginBottom: 12 }}><Button title={ltr(orderCode(directOrderId))} size="sm" onPress={openDirectOrder} /></View>}
+    </Row>}
   </View>;
   return <Screen scroll={false}>
     {status === 'safety' ? <Incidents header={header} /> : status === 'disputes' ? <Disputes header={header} /> : <FlatList
-      data={data ?? []}
+      data={filtered}
       extraData={{ columns, language }}
       keyExtractor={order => String(order.id)}
       renderItem={({ item: order }) => <DispatchRow order={order} columns={columns} />}

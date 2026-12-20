@@ -35,7 +35,7 @@ import { destinationAvailable, destinationEligible, pendingDestination, register
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
-import { cashOwed } from './domain/money.ts';
+import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
 import { SESSION_DAYS, SESSION_IDLE_DAYS } from './domain/session-policy.ts';
@@ -5351,7 +5351,7 @@ async function cashBalances(where: string, ...params: SQLInputValue[]) {
     .map(r => ({ driverId: r.id as number, name: r.name as string, phone: r.phone as string,
       commissionCents: r.commission as number, discountsCents: r.discounts as number, adjustmentsCents: r.adjustments as number, remittedCents: r.remitted as number,
       // Promo discounts are Wind's cost: the driver collected that much less cash, so it comes off what they owe.
-      pendingCents: r.pending as number, shopCents: Number(r.shop_due), owedCents: cashOwed(r.commission, r.discounts, r.adjustments, r.remitted) + Number(r.shop_due), lastRemittanceAt: (r.last_remittance as number) ?? null }));
+      pendingCents: r.pending as number, shopCents: Number(r.shop_due), owedCents: sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due)), lastRemittanceAt: (r.last_remittance as number) ?? null }));
 }
 // The settled balance plus the full commission on active jobs (promo discounts on jobs in hand are not subtracted until they
 // finish, so the cap errs early). A customer's destination change on a job in hand can raise it past the cap: the cap
@@ -5366,7 +5366,7 @@ async function cashExposureCents(driverId: number) {
     ${shopReady ? `COALESCE((SELECT SUM(s.goods_cap_agorot + s.service_fee_agorot) FROM shop_orders s JOIN orders o ON o.id = s.order_id
       WHERE o.driver_id = u.id AND o.status IN (${activeSql})), 0)` : '0'} shop_hold
     FROM users u WHERE u.id = ?`, driverId));
-  return r ? cashOwed(r.commission, r.discounts, r.adjustments, r.remitted) + Number(r.shop_due) + Number(r.active) + Number(r.shop_hold) : 0;
+  return r ? sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due), Number(r.active), Number(r.shop_hold)) : 0;
 }
 const driverRate = async (driverId: number) => (await activePlan(driverId, 'driver')) === 'pro' ? (await settings()).proCommission : (await settings()).commission;
 /** Refuses work that would take a driver past settings.driverCashCap; `code` is what the caller is told. */

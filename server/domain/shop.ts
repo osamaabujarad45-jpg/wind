@@ -14,7 +14,7 @@ import type { PaymentRailId } from '../../src/payment-rails.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { officeState, returnCustody } from './office.ts';
 import {
-  adminShopCancels, goodsCapFor, handoverExceptions, isServiceCity, lineAgorot, merchantRejects, serviceCities, shopCategories, shopExceptionReasons, shopPolicies,
+  adminShopCancels, cashCeilingMinor, goodsCapFor, handoverExceptions, isServiceCity, lineAgorot, merchantRejects, serviceCities, shopCategories, shopExceptionReasons, shopPolicies,
   varianceAllowed, doorCashMaxCents, latinDigits, IN_CITY_DELIVERY_FARE, servedCity,
   type CityId, type HandoverException, type Merchant, type MerchantItem, type MerchantState, type Order, type Point, type Role,
   type Settings, type ShopCancelReason, type ShopChange, type ShopFault, type ShopLine, type ShopPolicy, type ShopView, type User, type VarianceReason,
@@ -138,7 +138,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const forUpdate = db.backend === 'postgres' ? ' FOR UPDATE' : '';
   const audit = (actor: number, order: number | null, action: string, detail: unknown = {}) =>
     db.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)', actor, order, action, JSON.stringify(detail), Date.now());
-  const ceilingAgorot = async () => Math.round((await settings()).orderCashCeiling * 100);
+  const ceilingAgorot = async () => cashCeilingMinor((await settings()).orderCashCeiling);
   /** DLV-13: when the open handover exception was raised (its newest exception check). */
   const exceptionSince = `(SELECT MAX(c.created_at) FROM shop_handover_checks c WHERE c.order_id = o.id AND c.result = 'exception')`;
   /** DLV-13: an open handover exception older than the owner-set minutes is the operator's to decide. */

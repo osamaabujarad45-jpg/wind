@@ -4,7 +4,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { activeMarket } from '../../src/market-pack.ts';
 import { canSettleWithRail, validatePaymentAmountMinor } from '../../src/payment-rails.ts';
-import { defaultSettings, paymentSettlementStates, type OrderPaymentSettlement, type PaymentSettlementState } from '../../src/model.ts';
+import { cashCeilingMinor, defaultSettings, paymentSettlementStates, type OrderPaymentSettlement, type PaymentSettlementState } from '../../src/model.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string };
@@ -279,7 +279,7 @@ export class Payments {
       const ceiling = Number((await this.db.one("SELECT value FROM settings WHERE key = 'orderCashCeiling'"))?.value ?? defaultSettings.orderCashCeiling);
       // ADM-12: goods COD collects the fare plus the goods at the door, under the per-order cash ceiling.
       // The order row is locked so a concurrent fare change (destination, release) sees this COD or waits for it.
-      if (Math.round(Number(order.price) * 100) + body.goodsMinor > Math.round(ceiling * 100)) this.fail(409, 'over_cash_ceiling');
+      if (Math.round(Number(order.price) * 100) + body.goodsMinor > cashCeilingMinor(ceiling)) this.fail(409, 'over_cash_ceiling');
       await this.settlementGate(orderId, 'cash');
       const id = randomUUID(); const row = await this.db.one("INSERT INTO merchant_cod(id,order_id,beneficiary,goods_minor,status,remittance_due_at,created_at) VALUES(?::uuid,?,?,?,'expected',?,?) ON CONFLICT(order_id) DO NOTHING RETURNING *", id, orderId, body.beneficiary.trim(), body.goodsMinor, body.remittanceDueAt, Date.now()); if (!row) this.fail(409, 'cod_exists'); await this.codEvent(id, 'expected', actor.id, null); return row; });
   }

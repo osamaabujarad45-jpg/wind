@@ -179,8 +179,10 @@ export const defaultSettings = {
   shopAgreeLimit: 0.1, shopAcceptMinutes: 5, shopConsentMinutes: 5, shopNoCaptainMinutes: 10, shopDispatchLeadMinutes: 15, shopHandoverMinutes: 10,
 };
 export type Settings = typeof defaultSettings;
+/** ADM-12: shared integer-agorot ceiling threshold (never rounds fractional ceilings up; +1e-9 guards IEEE-754 n.99*100). */
+export const cashCeilingMinor = (ceiling: number) => Math.floor(ceiling * 100 + 1e-9);
 /** ADM-12: true when an order's highest reachable door cash (₪) is above the per-order ceiling. */
-export const overCashCeiling = (s: Pick<Settings, 'orderCashCeiling'>, price: number) => price > s.orderCashCeiling;
+export const overCashCeiling = (s: Pick<Settings, 'orderCashCeiling'>, price: number) => Math.round(price * 100) > cashCeilingMinor(s.orderCashCeiling);
 export type Referral = { code: string; reward: number; joined: number; earned: number; credits: { code: string; amount: number; expiresAt: number }[] };
 export const fractionSettings: (keyof Settings)[] = ['sharedDiscount', 'plusDiscount', 'commission', 'proCommission', 'nightExtra', 'shopAgreeLimit'];
 

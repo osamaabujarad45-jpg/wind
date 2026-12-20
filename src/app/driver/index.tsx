@@ -3,7 +3,7 @@ import { Linking, Platform, StyleSheet, View, type ScrollView } from 'react-nati
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { api, ApiError, apiSessionRevision, SUPPORT_URL, useApi } from '../../api';
-import { canTake, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, parcelPieceCountText, poolable, seatsOf, shopDeliveryFeeChips, type CityId, type Order, type Point } from '../../model';
+import { canTake, cashMeter, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, parcelPieceCountText, poolable, seatsOf, shopDeliveryFeeChips, type CityId, type Order, type Point } from '../../model';
 import { CaptainOfferBreakdown } from '../../offer-pricing-views';
 import { CaptainSharedJobCard } from '../../ride-pricing-views';
 import { CaptainShopFeePanel } from '../../shop-pricing-views';
@@ -111,6 +111,12 @@ export default function Jobs() {
       `${city(job.pickupCity)[language]} ${rtl ? '←' : '→'} ${city(job.dropoffCity)[language]} · ${money(job.price - job.discount)}`, '/driver');
   });
   const matching = useApi<{ eligibleForMatching: boolean }>(active && work.presenceState === 'online' ? '/driver/presence' : null, 8000);
+  const cash = useApi<{ owedCents: number; capCents?: number; exposureCents?: number }>(active ? '/driver/cash' : null, 30_000);
+  const cashLive = !cash.error ? cash.data : undefined;
+  const cashCapCents = cashLive?.capCents ?? (me?.settings?.driverCashCap ? Math.round(me.settings.driverCashCap * 100) : undefined);
+  const cashUsedCents = cashLive ? (cashLive.exposureCents ?? cashLive.owedCents) : undefined;
+  const cashRemainingCents = cashUsedCents !== undefined && cashCapCents !== undefined ? cashCapCents - cashUsedCents : undefined;
+  const cashCapMeter = cashUsedCents !== undefined && cashCapCents !== undefined ? cashMeter(cashUsedCents, cashCapCents) : null;
   const { permission } = work;
   const once = useOnce(); // a busy state only blocks the next tap after a render: two quick taps both got through
   const [busy, setBusy] = useState<number | null>(null);
@@ -472,7 +478,12 @@ export default function Jobs() {
           </View>}
           {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
           {!here && !assigned && mapGpsFailed && !actionError && <Banner icon="location-outline" text={c.locationOff} tone="attention" action={c.useLocation} onAction={locate} />}
-          <ErrorText>{actionError || ((error || work.error) && err(error || work.error))}</ErrorText>
+          {cashRemainingCents !== undefined && cashRemainingCents <= 0
+            ? <Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapFull} action={c.earnings} onAction={() => router.push('/driver/earnings')} />
+            : cashCapMeter?.warn
+              ? <Banner icon="cash-outline" tone="attention" text={c.cashCapNear} action={c.earnings} onAction={() => router.push('/driver/earnings')} />
+              : null}
+          <ErrorText>{actionError || ((error || work.error || cash.error) && err(error || work.error || cash.error))}</ErrorText>
           {assigned && work.known && (located || locating || (permission?.canAskAgain === false && !permission.granted)) && <View accessibilityLiveRegion="polite">
             {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
             {located && work.backgroundGranted === false && <View style={{ gap: 4 }}>
