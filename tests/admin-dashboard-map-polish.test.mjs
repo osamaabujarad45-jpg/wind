@@ -35,7 +35,7 @@ test('A9: ProfitChart provides 44dp scrollable bars, >=3:1 selected highlight, s
   assert.match(admin, /accessibilityLiveRegion="polite"/);
   assert.match(admin, /<ScrollView ref=\{scrollRef\} horizontal/);
   assert.match(admin, /scrollRef\.current\?\.scrollTo\(\{ x: chartScrollOffset\(rect, view, content\), animated \}\)/);
-  assert.match(admin, /hit:\s*\{[^}]*minWidth:\s*44/);
+  assert.match(admin, /hit:\s*\{[^}]*minWidth:\s*sizes\.touchMin/);
   assert.match(admin, /hitSelected:\s*\{[^}]*backgroundColor:\s*palette\.card[^}]*borderColor:\s*palette\.forest/);
   assert.doesNotMatch(admin, /i === safeSelected && \{ backgroundColor: palette\.muted \}/, 'selected bar never uses palette.muted (<3:1 WCAG 1.4.11 contrast)');
   assert.match(admin, /<ScrollView[\s\S]*?day\(daily\[0\]\.date\)[\s\S]*?day\(daily\[daily\.length - 1\]\.date\)[\s\S]*?<\/ScrollView>/, 'X-axis endpoints stay aligned inside the horizontal ScrollView');

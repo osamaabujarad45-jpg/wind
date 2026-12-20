@@ -643,14 +643,14 @@ const wadiKey = 'osm:n8261457551';
 assert.deepEqual(rawByOsmId.get(wadiKey)?.slice(0, 5), ['وادي دعوق', 'Wadi', 32.39324, 35.22191, 'area'], 'Wadi Du‘ūq keeps its archive identity');
 for (const lang of ['ar', 'en']) {
   const legacyWadi = suggestPlaces('Wadi', lang, null, 64).slice(0, 8);
-  for (const flags of [[], [''], ['0'], ['1', '1']]) {
+  for (const flags of [[], [''], ['0'], ['true'], ['01'], ['1', '0'], ['1', '1']]) {
     assert.deepEqual(await localityHits('Wadi', lang, flags, sameBuild), legacyWadi, 'legacy Wadi order is unchanged: ' + flags.join(','));
   }
   assert.deepEqual([legacyWadi[0]?.name, legacyWadi[0]?.detail], lang === 'ar' ? ['وادي دعوق', 'جنين'] : ['Wadi', 'Jenin'], 'legacy keeps the archive label and served city');
   assert.ok(!legacyWadi.some(h => h.detail === (lang === 'ar' ? 'محافظة جنين' : 'Jenin Governorate')), 'legacy never shows the governorate detail');
   for (const alias of ["Wadi Du'uq", 'Wadi Duuq', "Wadi Du'oq", 'Wadi Duoq'])
     assert.ok(!suggestPlaces(alias, lang, null, 64).some(h => h.placeKey === wadiKey), alias + ' never enters the legacy index');
-  for (const q of ["Wadi Du'uq", "Wadi Du'oq", 'وادي دعوق']) {
+  for (const q of ['Wadi', "Wadi Du'uq", 'Wadi Duuq', "Wadi Du'oq", 'Wadi Duoq', 'وادي دعوق']) {
     const hits = await localityHits(q, lang);
     const hit = hits.find(h => h.placeKey === wadiKey);
     assert.deepEqual([hit?.name, hit?.detail, hit?.kind, hit?.latitude, hit?.longitude],
@@ -663,7 +663,7 @@ for (const lang of ['ar', 'en']) {
     assert.ok(!(await localityHits(other, lang)).some(h => h.placeKey === wadiKey), other + ' does not false-match Wadi Du‘ūq');
 }
 const wadiWithdrawn = localitySuggest([{ targetKey: wadiKey, scope: 'record' }]);
-for (const lang of ['ar', 'en']) for (const q of ["Wadi Du'uq", 'وادي دعوق'])
+for (const lang of ['ar', 'en']) for (const q of ['Wadi', "Wadi Du'uq", 'وادي دعوق'])
   assert.ok(!(await wadiWithdrawn(q, lang)).some(h => h.placeKey === wadiKey), 'a withdrawn Wadi Du‘ūq never returns for ' + q);
 
 const localityOverlay = localitySuggest([], [

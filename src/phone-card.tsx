@@ -15,6 +15,7 @@ import {
 } from './phone/flow';
 import { issueBody, proveBody, type SelfView } from './phone/requests';
 import { useSession } from './session';
+import { useSecondTick } from './use-second-tick';
 import { Button, CodeField, ErrorText, Field, fill, haptic, Row, Txt, useCopy } from './ui';
 import type { CopyKey } from './copy';
 import { useTheme } from './theme-context';
@@ -48,7 +49,6 @@ export function PhoneCard({ layout }: { layout: ContactLayout }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [verifiedNow, setVerifiedNow] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
 
   // Profile keys this card by account, so its code, password and results never outlive the account they were typed for.
   // Leaving the screen or switching account bumps the epoch, and any reply still in flight is dropped.
@@ -73,21 +73,18 @@ export function PhoneCard({ layout }: { layout: ContactLayout }) {
 
   // The pending verification: one this screen just requested, or the newest one the server still holds for this session.
   const resumed = view && !isVerified ? latestChallenge(view.challenges, ['verify']) : null;
+  const candidateTick = !!active || (!!resumed && resumed.deliveryState !== 'failed' && resumed.deliveryState !== 'obsolete' && resumed.deliveryState !== 'suppressed' && resumed.attempts < 5);
+  const tickUntil = active ? Math.max(active.expiresAt, active.resendAt)
+    : resumed ? Math.max(resumed.expiresAt, resumed.resendAt) : undefined;
+  const { now } = useSecondTick(candidateTick, tickUntil);
   const resumable = !!resumed && codeUsable({ deliveryState: resumed.deliveryState, expiresAt: resumed.expiresAt, attempts: resumed.attempts }, now);
   const shown: Active | null = active ?? (resumable && resumed && user ? {
     purpose: 'verify', challengeId: resumed.id, phone: user.phone, expiresAt: resumed.expiresAt, resendAt: resumed.resendAt,
     state: resumed.deliveryState, attempts: resumed.attempts,
   } : null);
-  const hasShown = !!shown;
   const liveState = shown ? view?.challenges.find(x => x.id === shown.challengeId)?.effectiveDeliveryState ?? shown.state : '';
   const left = shown ? secondsUntil(shown.resendAt, now) : 0;
   const expired = shown ? shown.expiresAt <= now : false;
-
-  useEffect(() => {
-    if (!hasShown) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [hasShown]);
 
   // A provider answer arrives later: watch the server's own view until it settles, bounded.
   useEffect(() => {

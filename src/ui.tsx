@@ -180,14 +180,23 @@ const logoTile: ViewStyle = { backgroundColor: palette.forest, overflow: 'hidden
 // Design system v2: a desktop layout (Wind Control beside its side rail) lets pages use more than the phone column.
 export const WideContext = React.createContext(false);
 
-export function Screen({ children, onRefresh, footer, scrollRef }: {
-  children: React.ReactNode; onRefresh?: () => Promise<unknown>; footer?: React.ReactNode;
-  scrollRef?: React.RefObject<ScrollView | null>;
-}) {
+// Shared scroll container styles so Screen (ScrollView) and FlatList screens match padding, scrolling, and web overflow (V1).
+export const screenContentStyle: ViewStyle = { paddingHorizontal: size.gutter, paddingTop: space[2], paddingBottom: space[8] };
+export const screenScrollStyle: ViewStyle = { flex: 1, overflow: Platform.OS === 'web' ? 'scroll' : 'hidden' };
+
+export function usePullRefresh(onRefresh?: () => Promise<unknown>) {
   const { palette } = useTheme();
-  const styles = useStyles();
   const [refreshing, setRefreshing] = useState(false);
   const refresh = onRefresh && (async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } });
+  return refresh ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} /> : undefined;
+}
+
+export function Screen({ children, onRefresh, footer, scrollRef, scroll = true }: {
+  children: React.ReactNode; onRefresh?: () => Promise<unknown>; footer?: React.ReactNode;
+  scrollRef?: React.RefObject<ScrollView | null>; scroll?: boolean;
+}) {
+  const styles = useStyles();
+  const refreshControl = usePullRefresh(scroll ? onRefresh : undefined);
   // Inside tabs the TabBar already clears the system navigation bar; a second bottom inset left a dead band (A53).
   const inTabs = useContext(BottomTabBarHeightContext) !== undefined;
   const wide = useContext(WideContext);
@@ -196,10 +205,12 @@ export function Screen({ children, onRefresh, footer, scrollRef }: {
   return <View style={styles.screenGround}>
     <SafeAreaView edges={inTabs ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} style={[styles.safe, wide && styles.safeWide]}>
       <KeyboardAvoidingView style={{ flex: 1, overflow: Platform.OS === 'web' ? 'visible' : 'hidden' }} behavior={Platform.OS === 'android' ? 'padding' : undefined}>
-        <ScrollView ref={scrollRef} style={{ flex: 1, overflow: Platform.OS === 'web' ? 'scroll' : 'hidden' }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
-          refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}>
-          {children}
-        </ScrollView>
+        {scroll
+          ? <ScrollView ref={scrollRef} style={screenScrollStyle} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+              refreshControl={refreshControl}>
+              {children}
+            </ScrollView>
+          : <View style={{ flex: 1 }}>{children}</View>}
         {footer && <View style={styles.footer}>{footer}</View>}
       </KeyboardAvoidingView>
     </SafeAreaView>

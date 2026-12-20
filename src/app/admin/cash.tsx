@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { FlatList, Platform, View } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
 import { api, apiSessionRevision, useApi } from '../../api';
 import { ambiguousLegacy, cashCommandBody, cashCommandKey, formAfter, legacyCashCommandKey, parseCashSlot, readCashCommand, newCashCommand, recoverCashCommand, sendCashCommand, type CashCommand, type CashEntry, type CashIO, type CashKind, type CashOutcome } from '../../admin-cash-command';
@@ -8,7 +8,7 @@ import { isolate, ltr, minorFromText } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
-import { Button, Card, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Reason, Row, Screen, Txt, useCopy } from '../../ui';
+import { Button, Card, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Reason, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 type Balance = { driverId: number; name: string; phone: string; owedCents: number; pendingCents: number; lastRemittanceAt: number | null };
@@ -35,7 +35,7 @@ type PendingEntry = { id: number; amountCents: number; createdAt: number; userNa
 // one a driver cannot confirm (blocked, gone, dispute deadlock) is resolved here with a recorded reason (T25).
 export default function AdminCash() {
   const columns = useAdminColumns();
-  const { c, money, err, rtl } = useCopy();
+  const { c, language, money, err, rtl } = useCopy();
   const { date } = useFormat();
   const { me } = useSession();
   const actorId = me?.user.id;
@@ -51,7 +51,7 @@ export default function AdminCash() {
   const [detailsId, setDetailsId] = useState<number | null>(null);
   const [message, setMessage] = useState<Notice[]>([]);
   const [failure, setFailure] = useState<Notice[]>([]);
-  const list = useRef<ScrollView>(null);
+  const list = useRef<FlatList<Balance>>(null);
   // One action (a send and its drain, or a recovery) can settle several entries: each notice is its own line, added and never
   // replaced or merged, so no captain's receipt or instruction is lost to the next one (Sol R21-M1, R21-M2, Haiku r19 N19-2,
   // r20 N20-3). The reset rules (Sol R22-L1, Haiku r21 N21-1, N21-3): a new action (submit, resolve, a Mark press, opening a
@@ -64,7 +64,7 @@ export default function AdminCash() {
   // One line per entry across both channels: a verdict replaces that entry's earlier line in the other channel too, so a
   // Retry that records after a failed attempt shows the receipt alone, and a refresh cannot bring the failure back (Sol R25-M1).
   const drop = (notice: Notice) => (shown: Notice[]) => typeof notice === 'string' ? shown : shown.filter(line => typeof line === 'string' || line.requestId !== notice.requestId);
-  const fail = (notice: Notice) => { setMessage(drop(notice)); setFailure(add(notice)); list.current?.scrollTo({ y: 0 }); };
+  const fail = (notice: Notice) => { setMessage(drop(notice)); setFailure(add(notice)); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   const note = (notice: Notice) => { setFailure(drop(notice)); setMessage(add(notice)); };
   // The screen's direction leads and the name is isolated, as on the handover rows (A53 walk; Haiku r20 N20-2).
   const lines = (notices: Notice[]) => notices.map(notice => {
@@ -252,7 +252,8 @@ export default function AdminCash() {
       <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} reason={c.wait_busy} onPress={() => setResolving(null)} />
     </AdminActions>
   </Card>;
-  return <Screen onRefresh={() => { setMessage(drained); reloadPending(); return reload(); }} scrollRef={list}>
+  const refreshControl = usePullRefresh(() => { setMessage(drained); reloadPending(); return reload(); });
+  const header = <View>
     <Header title={c.cashTab} />
     {storageFailed && <ErrorText>{storageReason}</ErrorText>}
     {/* the balance list's own error shows beside any kept instruction, never hidden by it (Opus R24-L2) */}
@@ -307,8 +308,14 @@ export default function AdminCash() {
     </Row>
     {showBreakdown && <Txt variant="caption">{c.cashOwedHint}</Txt>}
     {blocked && !storageFailed && <Txt variant="caption">{blockedReason}</Txt>}
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0 ? <Empty icon="cash-outline" title={c.cashNoDrivers} />
-      : data.map(row => <AdminLine key={row.driverId}>
+  </View>;
+  return <Screen scroll={false}>
+    <FlatList
+      ref={list}
+      data={data ?? []}
+      extraData={{ open, busy, recovering, detailsId, columns, storageFailed, language, blocked }}
+      keyExtractor={row => String(row.driverId)}
+      renderItem={({ item: row }) => <AdminLine>
         <Row style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
           <View style={{ flex: 1, minWidth: 118 }}>
             <Txt variant="title">{isolate(row.name)}</Txt>
@@ -353,6 +360,17 @@ export default function AdminCash() {
             <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} onPress={() => setOpen(null)} />
           </AdminActions>
         </Card>}
-      </AdminLine>)}
+      </AdminLine>}
+      ListHeaderComponent={header}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="cash-outline" title={c.cashNoDrivers} />}
+      refreshControl={refreshControl}
+      style={screenScrollStyle}
+      contentContainerStyle={screenContentStyle}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    />
   </Screen>;
 }

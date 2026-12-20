@@ -2,13 +2,13 @@
 // active drivers and administrators report; administrators choose which checkpoints are listed.
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { AccessibilityInfo, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, FlatList, View } from 'react-native';
 import { api, useApi } from '../api';
 import { cities, city, isServiceCity, isolate, type CityId, type Point, type Road, aloud } from '../model';
 import PinSheet from '../pin-sheet';
 import { canPin } from '../route-map';
 import { useSession } from '../session';
-import { Badge, Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChips, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy } from '../ui';
+import { Badge, Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChips, haptic, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../ui';
 import { radius, sizes, space } from '../theme';
 import { useTheme } from '../theme-context';
 import { SkeletonList } from '../wind-kit';
@@ -23,8 +23,8 @@ export default function Roads() {
   const { data, error, reload, setData } = useApi<Road[]>('/roads', 60_000);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState('');
-  const list = useRef<ScrollView>(null);
-  const fail = (message: string) => { setFailure(message); list.current?.scrollTo({ y: 0 }); };
+  const list = useRef<FlatList<Road>>(null);
+  const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   const [draft, setDraft] = useState<{ name: string; cities: CityId[]; point?: Point }>({ name: '', cities: [] });
   // Pin sheet: an existing checkpoint (its id) or the new one being added ('draft').
   const [pinFor, setPinFor] = useState<{ id: number | 'draft'; start: Point } | null>(null);
@@ -55,64 +55,81 @@ export default function Roads() {
   }
   const ago = (ms: number) => { const m = Math.max(1, Math.round((now - ms) / 60_000)); return m < 60 ? fill(c.agoMinutes, { n: m }) : fill(c.agoHours, { n: Math.floor(m / 60) }); };
 
-  return <Screen onRefresh={reload} scrollRef={list}>
+  const refreshControl = usePullRefresh(reload);
+  const header = <View>
     <Header title={c.roads} back />
     <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.roadsIntro}</Txt>
     <ErrorText>{failure || (error && err(error))}</ErrorText>
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0 ? <Empty icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} />
-      : <>
-        {activeCities.length > 1 && <View style={{ marginBottom: space[3] }}>
-          <FilterChips label={c.roadCities} value={activeCity} onChange={city => setCityChoice({ param: initialCity, city })}
-            items={[{ key: 'all' as const, label: c.all }, ...activeCities.map(id => ({ key: id, label: city(id)[language] }))]} />
-        </View>}
-        {visibleRoads.map(road => <Card key={road.id}>
-          <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: space[2] }}>
-            <View style={{ flex: 1 }}>
-              <Txt variant="title">{isolate(road.name)}</Txt>
-              <Txt variant="caption">{road.cities.map(id => city(id)[language]).join(' · ')}</Txt>
-            </View>
-            <Badge label={road.status ? c[`road_${road.status}`] : c.roadUnknown} tone={road.status ? tones[roadTone[road.status]] : tones.muted} />
-          </Row>
-          {road.reportedAt && <Txt variant="caption" style={{ marginTop: space[2] }}>{`${ago(road.reportedAt)} · ${fill(c.roadAgreeing, { n: road.agreeing })}`}</Txt>}
-          {!!road.note && <Txt style={{ marginTop: space[1] }}>{isolate(road.note)}</Txt>}
-          {canReport && <Row gap={space[2]} style={{ marginTop: space[3], flexWrap: 'wrap' }}>
-            {(['open', 'slow', 'closed'] as const).map(status => <View key={status} style={{ flexGrow: 1, flexBasis: 90 }}>
-              <Button title={fill(c.roadReportAs, { s: c[`road_${status}`] })} label={fill(c.roadReportLabel, { name: road.name, s: c[`road_${status}`] })}
-                variant={status === 'open' ? 'soft' : 'outline'} loading={busy === `${road.id}${status}`} disabled={!!busy} reason={c.wait_busy}
-                onPress={() => send(`${road.id}${status}`, `/roads/${road.id}/report`, { status }, c.roadReported)} />
-            </View>)}
-          </Row>}
-          {isAdmin && <Txt variant="caption" style={{ marginTop: space[2], color: road.point ? palette.olive : palette.warn }}>{road.point ? c.roadPlaced : c.roadUnplaced}</Txt>}
-          {isAdmin && canPin && <Button title={road.point ? c.roadMove : c.roadPlace} icon="location-outline" variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy}
-            loading={busy === `pin${road.id}`} onPress={() => setPinFor({ id: road.id, start: pinRetry[road.id] ?? road.point ?? city(road.cities[0]) })} />}
-          {isAdmin && <Button title={c.roadRemove} variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy}
-            onPress={() => confirm(fill(c.roadRemoveConfirm, { name: isolate(road.name) }), () => send(`rm${road.id}`, `/admin/roads/${road.id}/remove`, {}, c.roadRemoved), c.roadRemove, c.no)} />}
-        </Card>)}
-      </>}
+    {!!data?.length && activeCities.length > 1 && <View style={{ marginBottom: space[3] }}>
+      <FilterChips label={c.roadCities} value={activeCity} onChange={city => setCityChoice({ param: initialCity, city })}
+        items={[{ key: 'all' as const, label: c.all }, ...activeCities.map(id => ({ key: id, label: city(id)[language] }))]} />
+    </View>}
+  </View>;
+  const adminFooter = isAdmin ? <Card tone="muted">
+    <Txt variant="title" style={{ marginBottom: space[2] }}>{c.roadAdd}</Txt>
+    <Field label={c.roadName} value={draft.name} onChangeText={name => setDraft(d => ({ ...d, name }))} maxLength={80} disabled={!!busy} />
+    <Txt variant="label" style={{ marginBottom: space[2] }}>{c.roadCities}</Txt>
+    <View style={{ flexDirection: row, flexWrap: 'wrap', gap: space[2], marginBottom: space[3] }}>
+      {cities.map(item => {
+        const on = draft.cities.includes(item.id);
+        return <Press key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={item[language]}
+          disabled={!!busy || (!on && draft.cities.length >= 3)}
+          onPress={() => setDraft(d => ({ ...d, cities: on ? d.cities.filter(x => x !== item.id) : [...d.cities, item.id] }))}
+          style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.pill, justifyContent: 'center', backgroundColor: on ? palette.forest : palette.card }}>
+          <Txt variant="label" style={{ color: on ? palette.onFill : palette.ink }}>{item[language]}</Txt>
+        </Press>;
+      })}
+    </View>
+    {canPin && <Button title={draft.point ? c.roadMove : c.roadPlace} icon="location-outline" variant="soft" disabled={!!busy || !draft.cities.length} reason={busy ? c.wait_busy : c.road_need_cities}
+      onPress={() => setPinFor({ id: 'draft', start: draft.point ?? city(draft.cities[0]) })} />}
+    {!!draft.point && <Txt variant="caption" style={{ marginBottom: space[2], color: palette.olive }}>{c.roadPlaced}</Txt>}
+    <Button title={c.roadAdd} icon="add-circle-outline" loading={busy === 'add'} disabled={!!busy || draft.name.trim().length < 3 || !draft.cities.length}
+      reason={busy ? c.wait_busy : draft.name.trim().length >= 3 && !draft.cities.length ? c.road_need_cities : c.road_need_name}
+      onPress={() => send('add', '/admin/roads', { name: draft.name.trim(), cities: draft.cities, ...(draft.point && { point: draft.point }) })
+        .then(ok => ok && setDraft({ name: '', cities: [] }))} />
+  </Card> : null;
 
-    {isAdmin && <Card tone="muted">
-      <Txt variant="title" style={{ marginBottom: space[2] }}>{c.roadAdd}</Txt>
-      <Field label={c.roadName} value={draft.name} onChangeText={name => setDraft(d => ({ ...d, name }))} maxLength={80} disabled={!!busy} />
-      <Txt variant="label" style={{ marginBottom: space[2] }}>{c.roadCities}</Txt>
-      <View style={{ flexDirection: row, flexWrap: 'wrap', gap: space[2], marginBottom: space[3] }}>
-        {cities.map(item => {
-          const on = draft.cities.includes(item.id);
-          return <Press key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={item[language]}
-            disabled={!!busy || (!on && draft.cities.length >= 3)}
-            onPress={() => setDraft(d => ({ ...d, cities: on ? d.cities.filter(x => x !== item.id) : [...d.cities, item.id] }))}
-            style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.pill, justifyContent: 'center', backgroundColor: on ? palette.forest : palette.card }}>
-            <Txt variant="label" style={{ color: on ? palette.onFill : palette.ink }}>{item[language]}</Txt>
-          </Press>;
-        })}
-      </View>
-      {canPin && <Button title={draft.point ? c.roadMove : c.roadPlace} icon="location-outline" variant="soft" disabled={!!busy || !draft.cities.length} reason={busy ? c.wait_busy : c.road_need_cities}
-        onPress={() => setPinFor({ id: 'draft', start: draft.point ?? city(draft.cities[0]) })} />}
-      {!!draft.point && <Txt variant="caption" style={{ marginBottom: space[2], color: palette.olive }}>{c.roadPlaced}</Txt>}
-      <Button title={c.roadAdd} icon="add-circle-outline" loading={busy === 'add'} disabled={!!busy || draft.name.trim().length < 3 || !draft.cities.length}
-        reason={busy ? c.wait_busy : draft.name.trim().length >= 3 && !draft.cities.length ? c.road_need_cities : c.road_need_name}
-        onPress={() => send('add', '/admin/roads', { name: draft.name.trim(), cities: draft.cities, ...(draft.point && { point: draft.point }) })
-          .then(ok => ok && setDraft({ name: '', cities: [] }))} />
-    </Card>}
+  return <Screen scroll={false}>
+    <FlatList
+      ref={list}
+      data={data?.length ? visibleRoads : []}
+      extraData={{ busy, now, pinRetry, language, canReport, isAdmin }}
+      keyExtractor={road => String(road.id)}
+      renderItem={({ item: road }) => <Card>
+        <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: space[2] }}>
+          <View style={{ flex: 1 }}>
+            <Txt variant="title">{isolate(road.name)}</Txt>
+            <Txt variant="caption">{road.cities.map(id => city(id)[language]).join(' · ')}</Txt>
+          </View>
+          <Badge label={road.status ? c[`road_${road.status}`] : c.roadUnknown} tone={road.status ? tones[roadTone[road.status]] : tones.muted} />
+        </Row>
+        {road.reportedAt && <Txt variant="caption" style={{ marginTop: space[2] }}>{`${ago(road.reportedAt)} · ${fill(c.roadAgreeing, { n: road.agreeing })}`}</Txt>}
+        {!!road.note && <Txt style={{ marginTop: space[1] }}>{isolate(road.note)}</Txt>}
+        {canReport && <Row gap={space[2]} style={{ marginTop: space[3], flexWrap: 'wrap' }}>
+          {(['open', 'slow', 'closed'] as const).map(status => <View key={status} style={{ flexGrow: 1, flexBasis: 90 }}>
+            <Button title={fill(c.roadReportAs, { s: c[`road_${status}`] })} label={fill(c.roadReportLabel, { name: road.name, s: c[`road_${status}`] })}
+              variant={status === 'open' ? 'soft' : 'outline'} loading={busy === `${road.id}${status}`} disabled={!!busy} reason={c.wait_busy}
+              onPress={() => send(`${road.id}${status}`, `/roads/${road.id}/report`, { status }, c.roadReported)} />
+          </View>)}
+        </Row>}
+        {isAdmin && <Txt variant="caption" style={{ marginTop: space[2], color: road.point ? palette.olive : palette.warn }}>{road.point ? c.roadPlaced : c.roadUnplaced}</Txt>}
+        {isAdmin && canPin && <Button title={road.point ? c.roadMove : c.roadPlace} icon="location-outline" variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy}
+          loading={busy === `pin${road.id}`} onPress={() => setPinFor({ id: road.id, start: pinRetry[road.id] ?? road.point ?? city(road.cities[0]) })} />}
+        {isAdmin && <Button title={c.roadRemove} variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy}
+          onPress={() => confirm(fill(c.roadRemoveConfirm, { name: isolate(road.name) }), () => send(`rm${road.id}`, `/admin/roads/${road.id}/remove`, {}, c.roadRemoved), c.roadRemove, c.no)} />}
+      </Card>}
+      ListHeaderComponent={header}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} />}
+      ListFooterComponent={adminFooter}
+      refreshControl={refreshControl}
+      style={screenScrollStyle}
+      contentContainerStyle={screenContentStyle}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    />
     {pinFor && <PinSheet title={c.roadPinTitle} hint={c.roadPinHint} unavailable={c.roadPinUnavailable} start={pinFor.start} onClose={() => setPinFor(null)} onConfirm={async point => {
       const target = pinFor.id;
       setPinFor(null);

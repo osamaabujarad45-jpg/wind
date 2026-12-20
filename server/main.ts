@@ -34,7 +34,7 @@ import { bookedPickup, pendingPickup, registerPickupRoutes } from './domain/pick
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
-import { pendingShopRequests, registerShop, shopTables, type ShopBatch } from './domain/shop.ts';
+import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
 import { cashOwed } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
@@ -72,7 +72,7 @@ import { bestRoute, checkpointDelaySeconds, expectedMinutes, expectedSeconds } f
 import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, fetchQuote, fetchQuoteForUpdate, consumeQuote, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { accessSync, constants, createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompress } from 'node:zlib';
@@ -140,12 +140,19 @@ const webContentTypes: Record<string, string> = {
 
 // Both map URLs and encodings must serve the exact bytes used for the validator.
 let mapCache: { revision: string; bytes: Buffer; etag: string } | undefined;
-function mapPage(file: string, revision: string) {
-  if (mapCache?.revision !== revision) {
-    const bytes = readFileSync(file);
-    mapCache = { revision, bytes, etag: `W/"${createHash('sha256').update(bytes).digest('hex')}"` };
-  }
-  return mapCache;
+function mapPage(file: string) {
+  // A deployment may rename a new file over this path between stat and read.
+  const fd = openSync(file, 'r');
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return;
+    const revision = `${stat.mtimeMs}:${stat.size}:${stat.ctimeMs}:${stat.dev}:${stat.ino}`;
+    if (mapCache?.revision !== revision) {
+      const bytes = readFileSync(fd);
+      mapCache = { revision, bytes, etag: `W/"${createHash('sha256').update(bytes).digest('hex')}"` };
+    }
+    return { file, stat, map: mapCache };
+  } finally { closeSync(fd); }
 }
 
 // The same HTTPS origin hosts the optional iPhone web app. API paths and legal pages stay authoritative here;
@@ -162,24 +169,23 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   if (outside.startsWith('..') || isAbsolute(outside)) return false;
   const webFile = (file: string) => {
     try {
+      if (file === resolve(webRoot, 'map.html')) return mapPage(file);
       const stat = statSync(file);
-      return stat.isFile() ? { file, stat } : undefined;
+      return stat.isFile() ? { file, stat, map: undefined } : undefined;
     } catch { return undefined; }
   };
   const selected = webFile(candidate) ?? (!extname(requested) ? webFile(resolve(webRoot, 'index.html')) : undefined);
   if (!selected) return false;
-  const { file, stat } = selected;
+  const { file, stat, map } = selected;
   const extension = extname(file).toLowerCase();
   const contentType = webContentTypes[extension] ?? 'application/octet-stream';
   const useBrotli = compressible(contentType) && /(?:^|,)\s*br(?:;|,|$)/.test(String(req.headers['accept-encoding'] ?? ''));
-  const { mtime: modified, mtimeMs, size, ctimeMs, ino } = stat;
+  const { mtime: modified, mtimeMs } = stat;
   // Every page, map.html at both paths included, revalidates on each load: an unchanged map costs a 304, and a release
   // reaches every installed app's map on its next load (it cannot work offline anyway: its tiles need the network).
   // Copies cached under the earlier one-day policy (until December 2026) expire within a day of this change.
   const cacheControl = extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
     ? 'no-cache' : 'public, max-age=604800, immutable';
-  // ctime and inode also catch replacements that preserve both timestamp and size.
-  const map = file === resolve(webRoot, 'map.html') ? mapPage(file, `${mtimeMs}:${size}:${ctimeMs}:${ino}`) : undefined;
   if (map) res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // the web app shows this page in an iframe; a 304 must say so too
   const etag = map?.etag;
   const since = req.headers['if-modified-since'];
@@ -240,6 +246,7 @@ if (webRoot && production) setImmediate(() => { // warm so the first visitor aft
   try {
     for (const name of readdirSync(webRoot, { recursive: true }) as string[]) {
       const file = resolve(webRoot, name);
+      if (file === resolve(webRoot, 'map.html')) continue; // compressed lazily under its content ETag
       if (statSync(file).isFile() && compressible(webContentTypes[extname(file).toLowerCase()] ?? '')) void compressed(file).catch(() => {});
     }
   } catch { /* served lazily instead */ }
@@ -389,7 +396,7 @@ const activeSql = inList(activeStatuses), finishedSql = inList(finishedStatuses)
 /** What a driver's vehicle may carry; no vehicle on file serves nothing (a NULL is never a car). */
 const servesFor = (vehicle: unknown): Service[] => vehicleServices[vehicle as Vehicle] ?? [];
 // What a driver carries now, with what pooling needs (RIDE-13): which rides are shared and how many seats each holds.
-const activeLoad = async (driverId: number) => ((await all(`SELECT service, shared, option FROM orders WHERE driver_id = ? AND status IN (${activeSql})`, driverId)) as Row[])
+const activeLoad = async (driverId: number, reader = persistence) => (await reader.all(`SELECT service, shared, option FROM orders WHERE driver_id = ? AND status IN (${activeSql})`, driverId))
   .map(r => ({ service: r.service as Service, shared: !!Number(r.shared ?? 0), option: r.option == null ? null : String(r.option) }));
 
 const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.phone driver_phone, d.vehicle driver_vehicle, d.plate driver_plate,
@@ -405,38 +412,166 @@ type JobCardData = { customers: Map<number, { rating: number | null; trips: numb
   offers: Map<number, { price: number; createdAt: number }>; codGoods?: Map<number, number>; shop?: ShopBatch };
 
 const privateSqliteCustody = () => persistence.backend === 'sqlite' && privateAdminEnabled();
-async function canStartSupportReturn(order: Row) {
+async function canStartSupportReturn(order: Row, batch?: ShopBatch) {
   if (!privateSqliteCustody() || order.driver_id == null || !(shippingOrder(order) || order.service === 'shop')) return false;
   if (order.status === 'in_transit' || order.status === 'on_hold') return true;
   return order.service === 'shop' && order.status === 'at_pickup' && await shopTables(persistence)
-    && !!(await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", order.id));
+    && (batch ? batch.shopOrders.get(Number(order.id))?.merchant_state === 'handed_over'
+      : !!(await one("SELECT 1 FROM shop_orders WHERE order_id = ? AND merchant_state = 'handed_over'", order.id)));
 }
 
-async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: ShopBatch, destAvailable?: boolean,
-  settlements?: Map<number, OrderPaymentSettlement>): Promise<Order> {
+const placeholders = (ids: number[]) => ids.map(() => '?').join(',');
+const latestBlockSql = "SELECT detail, created_at AS at FROM security_events WHERE order_id = ? AND action = 'COURIER_BLOCKED' ORDER BY created_at DESC, id DESC LIMIT 1";
+
+// Domain summaries own their visibility, assignment, capability and expiry checks.
+// Give them a read-only page instead of copying those rules into a second serializer.
+// Only simple SELECTs with a leading key equality are widened. The rest of the
+// predicate (including the viewer) is part of the cache key. Never cache across pages.
+function pageReader(ids: number[], key: 'order' | 'driver' = 'order', orders?: Map<number, Row>) {
+  const groups = new Map<string, Promise<Map<number, Row[]>>>();
+  const shared = new Map<string, Promise<Row[]>>();
+  const readOnce = (sql: string, params: SQLInputValue[]) => {
+    const cacheKey = JSON.stringify([sql, params]);
+    if (!shared.has(cacheKey)) shared.set(cacheKey, all(sql, ...params));
+    return shared.get(cacheKey)!;
+  };
+  let proposalSince: number | undefined;
+  const read = async (sql: string, ...params: SQLInputValue[]): Promise<Row[]> => {
+    if (!sql.startsWith('SELECT ')) throw new Error('Expected a read-only page query');
+    if (orders && sql === 'SELECT * FROM orders WHERE id=?') {
+      const order = orders.get(Number(params[0]));
+      return order ? [order] : [];
+    }
+    // Dispatch checks the same selected vehicle's active load, excluding the current order.
+    if (sql.includes('AND o.id<>? AND') && sql.includes('FROM orders o')) {
+      const loads = await readOnce(sql.replace('SELECT ', 'SELECT o.id AS page_id, ').replace('AND o.id<>? AND', 'AND'), params.slice(1));
+      return loads.filter(row => row.page_id !== params[0]);
+    }
+    const match = key === 'order' ? /\bWHERE ((?:[a-z]+\.)?order_id|o\.id)\s*=\s*\?/.exec(sql)
+      : /\bWHERE (user_id|customer_id|driver_id)\s*=\s*\?/.exec(sql);
+    // Shared capability probes and the viewer's own document checks.
+    if (!match || sql.indexOf('?') !== match.index + match[0].length - 1) return readOnce(sql, params);
+    if (!ids.length) return [];
+    const column = match[1]!;
+    const id = Number(params[0]);
+    // Pending changes have two additional row-specific binds. Keep a page-scoped expires_at lower bound in SQL
+    // so historical uncleaned expired rows are skipped, then filter exact driver_id & expires_at in JS.
+    const proposal = sql.includes("AND driver_id = ? AND state = 'pending'") && sql.includes('AND expires_at > ?');
+    if (proposal && proposalSince === undefined) proposalSince = Math.max(0, Number(params[2]) - 5_000);
+    const rest = proposal ? [proposalSince!] : params.slice(1);
+    const cacheKey = JSON.stringify([sql, rest]);
+    let grouped = groups.get(cacheKey);
+    if (!grouped) {
+      const limit = / LIMIT (1|50)$/.exec(sql);
+      const query = sql.replace('SELECT ', `SELECT ${column} AS page_id, `)
+        .replace(match[0], `WHERE ${column} IN (${placeholders(ids)})`)
+        .replace(/ LIMIT (1|50)$/, '');
+      let bound = proposal ? query.replace(' AND driver_id = ?', '') : query;
+      // Apply a limit within each order (latest reports, dispatch rounds, last 50 fare events).
+      // Pending proposals instead need the driver and expiry filters before taking the first.
+      const orderBy = / ORDER BY (.+)$/.exec(bound);
+      if (limit && orderBy && !proposal) {
+        const ranked = bound.slice(0, orderBy.index).replace('SELECT ',
+          `SELECT ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${orderBy[1]}) AS page_rank, `);
+        bound = `SELECT * FROM (${ranked}) ranked WHERE page_rank <= ${limit[1]} ORDER BY page_id, page_rank`;
+      }
+      grouped = all(bound, ...ids, ...rest).then(rows => {
+        const byId = new Map<number, Row[]>();
+        for (const { page_id, ...row } of rows) {
+          delete row.page_rank;
+          const list = byId.get(Number(page_id)) ?? [];
+          list.push(row);
+          byId.set(Number(page_id), list);
+        }
+        return byId;
+      });
+      groups.set(cacheKey, grouped);
+    }
+    const result = (await grouped).get(id) ?? [];
+    return proposal ? result.filter(row => row.driver_id === params[1] && row.expires_at > Number(params[2])) : result;
+  };
+  // The domain readers accept Persistence. Expose only its read surface.
+  const reader: Pick<typeof persistence, 'backend' | 'memo' | 'all' | 'one'> = {
+    backend: persistence.backend, memo: persistence.memo.bind(persistence), all: read,
+    one: async (sql, ...params) => (await read(sql, ...params))[0],
+  };
+  return reader as typeof persistence;
+}
+
+type OrderBatch = {
+  reader: typeof persistence; destAvailable: boolean; shopBatch?: ShopBatch; cards?: JobCardData;
+  settlements?: Map<number, OrderPaymentSettlement>; offers: Map<number, Offer[]>;
+  deliveries: Map<number, Row>; blockedDrivers: Map<number, Row>;
+  dispatch?: Dispatch; ride?: RideLifecycle; scope?: ResourceScope; shopView?: typeof shop.view;
+};
+async function preloadOrders(rows: Row[], viewer: User): Promise<OrderBatch> {
+  const orders = new Map(rows.map(row => [Number(row.id), row]));
+  const reader = pageReader([...orders.keys()], 'order', orders);
+  const cards = viewer.role === 'driver' ? await jobCardData(rows, viewer.id) : undefined;
+  const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
+  const shopBatch = cards ? cards.shop : shopIds.length ? await shop.preload(shopIds) : undefined;
+  const destAvailable = await persistence.memo('destinationAvailable', () => destinationAvailable(persistence));
+  const digitalIds = rows.filter(row => row.payment_method != null && row.payment_method !== 'cash').map(row => Number(row.id));
+  const settlements = digitalIds.length ? await orderPaymentSettlementBatch(persistence, digitalIds) : undefined;
+  const holds = rows.filter(row => row.status === 'on_hold' && shippingOrder(row) && exceptionReasons.includes(row.exception_reason)
+    && (viewer.role === 'admin' || row.service === 'parcel' && viewer.id === row.customer_id)).map(row => Number(row.id));
+  const deliveries = new Map<number, Row>();
+  if (holds.length) {
+    for (const row of await all(`SELECT order_id, COUNT(*) AS n, MAX(created_at) AS since FROM security_events
+      WHERE order_id IN (${placeholders(holds)}) AND action = 'DELIVERY_EXCEPTION' GROUP BY order_id`, ...holds))
+      deliveries.set(Number(row.order_id), row);
+  }
+  const searching = rows.filter(row => viewer.id === row.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal')
+    && row.status === 'searching' && row.service !== 'shop' && row.recommended_price != null);
+  const offers = await offersFor(searching);
+  const blockedDrivers = new Map<number, Row>();
+  if (searching.length) {
+    const ids = new Set<number>();
+    for (const row of searching) {
+      const block = await reader.one(latestBlockSql, row.id);
+      if (!block) continue;
+      const detail = auditDetail(block);
+      if (!detail.custody && Number.isSafeInteger(detail.driverId)) ids.add(detail.driverId);
+    }
+    if (ids.size) for (const driver of await all(`SELECT id, name FROM users WHERE id IN (${placeholders([...ids])})`, ...ids))
+      blockedDrivers.set(Number(driver.id), driver);
+  }
+  // Reuse the shop view's role-specific office and handover reads without registering routes.
+  const shopView = shopBatch ? registerShop(() => {}, { ...shopDeps, db: reader,
+    settings: () => persistence.memo('shopViewSettings', settings) }).view : undefined;
+  return { reader, cards, shopBatch, shopView, destAvailable, settlements, offers, deliveries, blockedDrivers,
+    ...(persistence.backend === 'postgres' && { dispatch: new Dispatch(reader, eligibility, fail),
+      ride: new RideLifecycle(reader, fail), scope: new ResourceScope(reader, fail) }) };
+}
+
+async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => Promise<OrderBatch>): Promise<Order> {
+  const batch = await load?.();
+  const reader = batch?.reader ?? persistence;
+  const settlements = batch?.settlements;
+  cards ??= batch?.cards;
   const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
   const owner = viewer.role === 'admin' || personal;
   const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
   const custody = (owner || assigned || r.service === 'shop') && r.status === 'returning' && r.service !== 'ride'
-    ? await returnCustody(persistence, r) : null;
+    ? await returnCustody(reader, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
   const nowMs = Date.now();
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && nowMs - r.loc_at <= 120_000;
   // SHIP-08: expose no event history to the sender; they need only this hold's decision.
   const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
     && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
-    ? await deliveryPolicy(r.id) : undefined;
+    ? batch ? deliveryDecision(batch.deliveries.get(r.id)) : await deliveryPolicy(r.id) : undefined;
   const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || nowMs - contactWindowStart(r) <= DAY);
   const isPg = persistence.backend === 'postgres';
-  const dispatchInfo = isPg ? await dispatch.summary(r.id, viewer.role === 'driver' ? viewer.id : undefined) : null;
-  const rideInfo = isPg ? await rideLifecycle.summary(r.id, viewer, r) : null;
-  const scopeInfo = isPg ? await resourceScope.summary(r.id, viewer, r) : null;
+  const dispatchInfo = isPg ? await (batch?.dispatch ?? dispatch).summary(r.id, viewer.role === 'driver' ? viewer.id : undefined) : null;
+  const rideInfo = isPg ? await (batch?.ride ?? rideLifecycle).summary(r.id, viewer, r) : null;
+  const scopeInfo = isPg ? await (batch?.scope ?? resourceScope).summary(r.id, viewer, r) : null;
   // T33: destination-change visibility and pending card follow the capability, not the dialect.
   // One capability probe per request, not per order in a list.
-  const canChangeDest = (personal || assigned) && (destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
-  const pickupChange = (personal || assigned) && rideInfo?.arrivedAt == null ? await pendingPickup(persistence, r) : null;
+  const canChangeDest = (personal || assigned) && (batch?.destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
+  const pickupChange = (personal || assigned) && rideInfo?.arrivedAt == null ? await pendingPickup(reader, r) : null;
   const destinationChange = canChangeDest && destinationEligible(r)
-    ? await pendingDestination(persistence, r) : null;
+    ? await pendingDestination(reader, r) : null;
   return {
     id: r.id, customerId: owner || assigned ? r.customer_id : null, driverId: r.driver_id ?? null, service: r.service, shared: !!r.shared,
     ...(r.service === 'parcel' && { priority: r.priority ?? 'standard' }),
@@ -482,15 +617,15 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     // the order, and only office intake by support remains (Sol recheck of PR #101, HIGH 1).
     ...(custody && (viewer.role === 'admin' || assigned) && { supportHasGoods: custody.supportHasGoods }),
     ...(viewer.role === 'admin' && custody && (custody.supportHasGoods || custody.custodyBlocked) && { supportReturnRequired: true }),
-    ...(viewer.role === 'admin' && await canStartSupportReturn(r) && { canSupportTakeover: true as const }),
+    ...(viewer.role === 'admin' && await canStartSupportReturn(r, batch?.shopBatch) && { canSupportTakeover: true as const }),
     ...(driverTrackingEnded && { driverTrackingEnded: true }),
     // DRV-17: support sees a courier block's review on the order it ended.
     ...(viewer.role === 'admin' && ['cancelled', 'returning', 'returned'].includes(r.status) && await blockReviewsAvailable()
-      && await (async () => { const b = await one('SELECT * FROM courier_block_reviews WHERE order_id = ?', r.id); return b ? { blockReview: blockReviewView(b) } : {}; })()),
+      && await (async () => { const b = await reader.one('SELECT * FROM courier_block_reviews WHERE order_id = ?', r.id); return b ? { blockReview: blockReviewView(b) } : {}; })()),
     ...(viewer.role === 'admin' && r.status === 'cancelled' && shippingOrder(r)
-      && await (async () => { const review = await pickupReview(r.id); return review && currentPickupReview(r, review) ? { pickupPayReview: review } : {}; })()),
+      && await (async () => { const review = await pickupReview(r.id, false, reader); return review && currentPickupReview(r, review) ? { pickupPayReview: review } : {}; })()),
     safetyReport: r.safety_latest != null && viewer.role !== 'admin' && (owner || assigned)
-      ? (await one('SELECT status, kind, resolution, created_at AS "filedAt" FROM safety_incidents WHERE order_id = ? AND reporter_id = ? ORDER BY id DESC LIMIT 1', r.id, viewer.id)) as Order['safetyReport'] ?? null
+      ? (await reader.one('SELECT status, kind, resolution, created_at AS "filedAt" FROM safety_incidents WHERE order_id = ? AND reporter_id = ? ORDER BY id DESC LIMIT 1', r.id, viewer.id)) as Order['safetyReport'] ?? null
       : null,
     dispute: owner && r.dispute_status ? { status: r.dispute_status, reason: r.dispute_reason, resolution: r.dispute_resolution ?? null,
       credit: r.dispute_credit_code ? { code: r.dispute_credit_code as string, amount: r.dispute_credit_amount as number } : null } : null,
@@ -519,20 +654,22 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     customerRating: assigned || viewer.role === 'admin' ? r.customer_rating ?? null : null,
     ...(viewer.role === 'driver' && (assigned || r.status === 'searching') && { customerStats: cards
       ? cards.customers.get(Number(r.customer_id)) ?? { rating: null, trips: 0 } : await customerStats(r.customer_id) }),
-    ...(personal && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && { offers: (await offersFor(r.id)) }),
+    ...(personal && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && {
+      offers: batch ? batch.offers.get(r.id) ?? [] : (await offersFor([r])).get(r.id) ?? [],
+    }),
     ...((personal || viewer.role === 'driver') && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && r.discount != null && await (async () => {
-      const cap = await promoCapFor(Number(r.id), Number(r.discount));
+      const cap = await promoCapFor(Number(r.id), Number(r.discount), reader);
       return cap != null && cap > Number(r.discount) ? { promoAmount: cap } : {};
     })()),
     ...(personal && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && await (async () => {
-      const rel = await one('SELECT u.name, x.released_at AS at FROM order_releases x JOIN users u ON u.id = x.driver_id WHERE x.order_id = ? ORDER BY x.released_at DESC LIMIT 1', r.id);
-      const blk = await one("SELECT detail, created_at AS at FROM security_events WHERE order_id = ? AND action = 'COURIER_BLOCKED' ORDER BY created_at DESC, id DESC LIMIT 1", r.id);
+      const rel = await reader.one('SELECT u.name, x.released_at AS at FROM order_releases x JOIN users u ON u.id = x.driver_id WHERE x.order_id = ? ORDER BY x.released_at DESC LIMIT 1', r.id);
+      const blk = await reader.one(latestBlockSql, r.id);
       let blkName: string | null = null;
       if (blk && (!rel || Number(blk.at) >= Number(rel.at))) {
         try {
           const d = JSON.parse(String(blk.detail)) as { driverId?: number; custody?: boolean };
           if (!d.custody && typeof d.driverId === 'number' && Number.isInteger(d.driverId)) {
-            const u = await one('SELECT name FROM users WHERE id = ?', d.driverId);
+            const u = batch ? batch.blockedDrivers.get(d.driverId) : await one('SELECT name FROM users WHERE id = ?', d.driverId);
             if (u) blkName = String(u.name);
           }
         } catch { /* ignore malformed audit detail */ }
@@ -543,23 +680,30 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, shopBatch?: Sh
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
-    ...(r.service === 'shop' && { shop: (await shop.view(r, viewer, driverTrackingEnded, shopBatch ?? cards?.shop)) ?? undefined }),
+    ...(r.service === 'shop' && { shop: (await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop)) ?? undefined }),
   };
 }
 
-async function toOrders(rows: Row[], viewer: User): Promise<Order[]> {
-  if (!rows.length) return [];
-  const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
-  const shopBatch = shopIds.length ? await shop.preload(shopIds) : undefined;
-  const destAvailable = await persistence.memo('destinationAvailable', () => destinationAvailable(persistence));
-  // One intent read for the page's digital orders; a cash-only page reads nothing new.
-  const digitalIds = rows.filter(row => row.payment_method != null && row.payment_method !== 'cash').map(row => Number(row.id));
-  const settlements = digitalIds.length ? await orderPaymentSettlementBatch(persistence, digitalIds) : undefined;
+async function toOrders(rows: Row[], viewer: User, journey = false): Promise<Order[]> {
   const orders: Order[] = [];
-  // Bound PostgreSQL pool concurrency; on SQLite rows serialize without external pool contention.
+  // Keep IN lists below SQLite's parameter limit even for unpaged open work.
+  // Independently bound the number of concurrent readers in the PostgreSQL pool.
   const batchSize = persistence.backend === 'postgres' ? 4 : 32;
-  for (let start = 0; start < rows.length; start += batchSize) {
-    orders.push(...await Promise.all(rows.slice(start, start + batchSize).map(row => toOrder(row, viewer, undefined, shopBatch, destAvailable, settlements))));
+  for (let offset = 0; offset < rows.length; offset += 250) {
+    const page = rows.slice(offset, offset + 250);
+    let batch: Promise<OrderBatch> | undefined;
+    const load = () => batch ??= preloadOrders(page, viewer);
+    const ratings = journey ? await driverStatsBatch([...new Set(page.filter(row => row.driver_id).map(row => Number(row.driver_id)))]) : undefined;
+    for (let start = 0; start < page.length; start += batchSize) {
+      orders.push(...await Promise.all(page.slice(start, start + batchSize).map(async row => {
+        const order = await toOrder(row, viewer, undefined, load);
+        if (!journey) return order;
+        const { reader, ride } = await load();
+        if (order.driverId && (viewer.role === 'admin' || row.customer_id === viewer.id || row.driver_id === viewer.id))
+          order.driverRating = ratings?.get(order.driverId)?.rating ?? null;
+        return journeyOrder(reader, ride ?? rideLifecycle, order, viewer);
+      })));
+    }
   }
   return orders;
 }
@@ -590,44 +734,91 @@ async function jobCardData(rows: Row[], driverId: number): Promise<JobCardData> 
   const offers = new Map<number, { price: number; createdAt: number }>();
   if (!rows.length) return { customers, offers };
   const customerIds = [...new Set(rows.map(row => Number(row.customer_id)))];
-  const orderIds = rows.map(row => Number(row.id));
+  const orderIds = rows.filter(row => row.status === 'searching').map(row => Number(row.id));
   const stats = await all(`SELECT customer_id, AVG(customer_rating) rating, COUNT(customer_rating) rated,
     COUNT(*) FILTER (WHERE status IN (${finishedSql})) trips FROM orders
     WHERE customer_id IN (${customerIds.map(() => '?').join(',')}) GROUP BY customer_id`, ...customerIds);
   for (const row of stats) customers.set(Number(row.customer_id), {
     rating: Number(row.rated) >= 3 ? Math.round(Number(row.rating) * 10) / 10 : null, trips: Number(row.trips),
   });
-  const rowsWithOffers = await all(`SELECT order_id, price, created_at FROM order_offers
-    WHERE driver_id = ? AND created_at > ? AND order_id IN (${orderIds.map(() => '?').join(',')})`, driverId, Date.now() - OFFER_TTL, ...orderIds);
+  const rowsWithOffers = orderIds.length ? await all(`SELECT order_id, price, created_at FROM order_offers
+    WHERE driver_id = ? AND created_at > ? AND order_id IN (${placeholders(orderIds)})`, driverId, Date.now() - OFFER_TTL, ...orderIds) : [];
   for (const row of rowsWithOffers) offers.set(Number(row.order_id), { price: Number(row.price), createdAt: Number(row.created_at) });
   const shopIds = rows.filter(row => row.service === 'shop').map(row => Number(row.id));
   const shopBatch = shopIds.length ? await shop.preload(shopIds) : undefined;
   const codGoods = await codGoodsMinorBatch(persistence, orderIds);
   return { customers, offers, codGoods, shop: shopBatch };
 }
-const offersFor = async (orderId: number): Promise<Offer[]> => {
-  const order = await one('SELECT service, shared, option FROM orders WHERE id = ?', orderId);
-  const measured = order?.service === 'ride' && await measuredCapability(persistence);
-  const rideVehicles = order?.service === 'ride' ? rideVehiclesFor(order.option) : [];
-  if (order?.service === 'ride' && !rideVehicles.length) return [];
-  const rows = await all(`SELECT f.driver_id, f.revision, f.price, f.created_at, u.name, u.vehicle FROM order_offers f JOIN users u ON u.id = f.driver_id
+async function driverStatsBatch(ids: number[]) {
+  const stats = new Map<number, DriverStats>();
+  if (!ids.length) return stats;
+  const rows = await all(`SELECT driver_id, AVG(rating) rating, AVG(price_rating) price_rating,
+    COUNT(*) FILTER (WHERE status IN (${finishedSql})) trips FROM orders
+    WHERE driver_id IN (${placeholders(ids)}) GROUP BY driver_id`, ...ids);
+  const tenth = (value: unknown) => value == null ? null : Math.round(Number(value) * 10) / 10;
+  for (const row of rows) stats.set(Number(row.driver_id), {
+    rating: tenth(row.rating), priceRating: tenth(row.price_rating), trips: Number(row.trips),
+  });
+  return stats;
+}
+
+// Eligibility depends on the booked seat count (one to four), so there are
+// at most five query shapes including freight/parcels. Apply the original
+// per-order top twenty *before* the active-load and profile checks.
+async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
+  const offers = new Map<number, Offer[]>();
+  if (!orders.length) return offers;
+  const groups = new Map<number, number[]>();
+  const byId = new Map(orders.map(row => [Number(row.id), row]));
+  for (const row of orders) {
+    const seats = row.service === 'ride' ? rideSeatDemand(row.option) : 0;
+    const ids = groups.get(seats) ?? [];
+    ids.push(Number(row.id));
+    groups.set(seats, ids);
+  }
+  const hasMeasured = orders.some(row => row.service === 'ride') && await measuredCapability(persistence);
+  const now = Date.now(), candidates: Row[] = [];
+  for (const [seats, ids] of groups) {
+    const measured = seats > 0 && hasMeasured;
+    const rideVehicles = seats ? rideVehiclesFor(String(seats)) : [];
+    if (seats && !rideVehicles.length) continue;
+    candidates.push(...await all(`SELECT * FROM (
+      SELECT f.order_id, f.driver_id, f.revision, f.price, f.created_at, u.name, u.vehicle,
+        ROW_NUMBER() OVER (PARTITION BY f.order_id ORDER BY f.price, f.created_at) AS offer_rank
+      FROM order_offers f JOIN users u ON u.id = f.driver_id
     ${measured ? 'LEFT JOIN order_requirements q ON q.order_id=f.order_id' : ''}
-    WHERE f.order_id = ? ${offerOpen} ${rideVehicles.length ? `AND u.vehicle IN (${rideVehicles.map(() => '?').join(',')})` : ''}
+    WHERE f.order_id IN (${placeholders(ids)}) ${offerOpen} ${rideVehicles.length ? `AND u.vehicle IN (${rideVehicles.map(() => '?').join(',')})` : ''}
     ${measured ? `AND (q.order_id IS NULL OR EXISTS (SELECT 1 FROM eligibility_offers e JOIN driver_eligibility d ON d.driver_id=e.driver_id
       JOIN vehicles v ON v.id=d.vehicle_id JOIN vehicle_runs r ON r.vehicle_id=v.id JOIN eligibility_policy p ON p.id=1
       WHERE e.order_id=f.order_id AND e.driver_id=f.driver_id AND e.vehicle_id=v.id
       AND e.driver_revision=d.revision AND e.vehicle_revision=v.revision AND e.policy_revision=p.revision AND e.run_revision=r.revision
       AND e.requirements_revision=q.revision AND v.class=u.vehicle
       AND GREATEST(?,q.seats)<=LEAST(v.seats, COALESCE((?::jsonb ->> v.class)::int,0))))` : ''}
-    ORDER BY f.price, f.created_at LIMIT 20`, orderId, Date.now() - OFFER_TTL, ...rideVehicles,
-    ...(measured ? [rideSeatDemand(order?.option), JSON.stringify(Object.fromEntries(rideVehicles.map(vehicle => [vehicle, seatsFor(vehicle)])))] : []));
-  // A driver already carrying shared riders offers only while the seats still fit (the accept checks the same).
-  const fits = await Promise.all(rows.map(async f => !order || (servesFor(f.vehicle).includes(order.service) && canTake(await activeLoad(Number(f.driver_id)), order.service as Service,
-    { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, (f.vehicle ?? null) as Vehicle | null)
-    && !await profileAssignmentRefusal({ id: orderId, service: order.service }, f.driver_id))));
-  return Promise.all(rows.filter((_, i) => fits[i])
-    .map(async f => ({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at, revision: f.revision as string, ...(await driverStats(f.driver_id)) })));
-};
+    ) ranked WHERE offer_rank <= 20 ORDER BY order_id, offer_rank`, ...ids, now - OFFER_TTL, ...rideVehicles,
+    ...(measured ? [seats, JSON.stringify(Object.fromEntries(rideVehicles.map(vehicle => [vehicle, seatsFor(vehicle)])))] : [])));
+  }
+  const drivers = [...new Set(candidates.map(row => Number(row.driver_id)))];
+  const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; stats: DriverStats }>();
+  for (let start = 0; start < drivers.length; start += 250) {
+    const ids = drivers.slice(start, start + 250);
+    const reader = pageReader(ids, 'driver');
+    const stats = await driverStatsBatch(ids);
+    for (const id of ids) {
+      if (accountModes && !await captainOnline(reader, id, now)) continue;
+      eligible.set(id, { load: await activeLoad(id, reader), stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
+    }
+  }
+  for (const f of candidates) {
+    const order = byId.get(Number(f.order_id))!, driver = eligible.get(Number(f.driver_id));
+    if (!driver || (accountModes && order.customer_id === f.driver_id) || !servesFor(f.vehicle).includes(order.service)
+      || !canTake(driver.load, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle ?? null)) continue;
+    const list = offers.get(order.id) ?? [];
+    list.push({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at,
+      revision: f.revision as string, ...driver.stats });
+    offers.set(order.id, list);
+  }
+  return offers;
+}
 
 async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false, allowLapsedSearching = false): Promise<Order> {
   const r = (await one(`${orderSelect} WHERE o.id = ?`, id)) ?? fail(404, 'not_found');
@@ -674,8 +865,60 @@ async function limit(key: string, maximum: number, windowMs: number, consume = t
   if (row && row.count >= maximum + (consume ? 1 : 0)) fail(429, 'too_many_attempts');
 }
 const identityKey = (kind: string, value: string | number) => `${kind}:${sha(String(value))}`;
+// SQLite runs one API process. Reads need no durable allowance there. PostgreSQL
+// replicas continue sharing windows, and writes and authentication always use limit().
+const MAX_MEMORY_LIMIT_KEYS = 10_000;
+export class ReadRateLimits {
+  private readonly windows = new Map<string, { count: number; until: number; duration: number }>();
+  // Fixed durations (one and ten minutes) give us expiry order independently of LRU order.
+  private readonly expiry = new Map<number, Set<string>>();
+  get size() { return this.windows.size; }
+  reset(key: string) {
+    const entry = this.windows.get(key);
+    if (!entry) return;
+    this.windows.delete(key);
+    const queue = this.expiry.get(entry.duration)!;
+    queue.delete(key);
+    if (!queue.size) this.expiry.delete(entry.duration);
+  }
+  consume(key: string, maximum: number, windowMs: number, now = Date.now()) {
+    for (const queue of this.expiry.values()) {
+      for (const oldest of queue) {
+        if (this.windows.get(oldest)!.until > now) break;
+        this.reset(oldest);
+      }
+    }
+    let entry = this.windows.get(key);
+    if (entry) this.windows.delete(key); // refresh recency without extending the window
+    else {
+      if (this.size >= MAX_MEMORY_LIMIT_KEYS) this.reset(this.windows.keys().next().value!);
+      entry = { count: 0, until: now + windowMs, duration: windowMs };
+      if (!this.expiry.has(windowMs)) this.expiry.set(windowMs, new Set());
+      this.expiry.get(windowMs)!.add(key);
+    }
+    this.windows.set(key, entry);
+    if (++entry.count > maximum) fail(429, 'too_many_attempts');
+  }
+}
+const readWindows = new ReadRateLimits();
+async function readRateLimit(key: string, maximum: number, windowMs: number) {
+  if (persistence.backend !== 'sqlite') return limit(key, maximum, windowMs);
+  readWindows.consume(key, maximum, windowMs);
+}
 // Public share-link routes: per address before the lookup, so made-up tokens cannot flood database reads; generous enough for shared mobile addresses.
-const limitTrackAddress = (kind: string, req: IncomingMessage, maximum: number) => limit(identityKey(kind, clientAddress(req)), maximum, 10 * 60_000);
+async function limitTrackAddress(kind: string, req: IncomingMessage, maximum: number) {
+  const key = identityKey(kind, clientAddress(req)), windowMs = 10 * 60_000;
+  if (persistence.backend === 'sqlite' && kind !== 'track-view') {
+    // Preserve the public live/ETA/realtime address guard: one marker per window
+    // permits an operator to block or reset an address before any token lookup.
+    const marker = await one('SELECT count FROM request_limits WHERE key = ? AND until > ?', key, Date.now());
+    if (!marker) {
+      readWindows.reset(key);
+      await limit(key, maximum, windowMs);
+    } else if (marker.count >= maximum) fail(429, 'too_many_attempts');
+  }
+  await readRateLimit(key, maximum, windowMs);
+}
 
 // Entra External ID exchange: the app completes PKCE in the system browser, then trades the
 // ID token here. The server verifies signature/issuer/audience/expiry itself and only then
@@ -927,7 +1170,10 @@ function auditDetail(event: Row): Row {
 // SHIP-08: the reattempt limit is the order's, whichever captain failed; pay (below) counts the holding captain's attempts.
 async function deliveryPolicy(orderId: number) {
   const event = await one("SELECT COUNT(*) AS n, MAX(created_at) AS since FROM security_events WHERE order_id = ? AND action = 'DELIVERY_EXCEPTION'", orderId);
-  const attempt = Number(event?.n);
+  return deliveryDecision(event);
+}
+function deliveryDecision(event?: Row) {
+  const attempt = Number(event?.n ?? 0);
   return { attempt, allowed: attempt < DELIVERY_ATTEMPT_LIMIT, since: Number(event?.since ?? 0) };
 }
 async function shippingDeliveryAttempts(order: Row) {
@@ -1004,8 +1250,8 @@ async function pickupPay(order: Row, actorId: number, reason: NonNullable<Order[
       driverId: order.driver_id, assignmentEpoch: order.assignment_epoch }), Date.now());
 }
 type PickupReview = NonNullable<Order['pickupPayReview']>;
-async function pickupReview(orderId: number, lock = false): Promise<PickupReview | undefined> {
-  const events = await all(`SELECT id, action, detail FROM security_events WHERE order_id = ?
+async function pickupReview(orderId: number, lock = false, reader = persistence): Promise<PickupReview | undefined> {
+  const events = await reader.all(`SELECT id, action, detail FROM security_events WHERE order_id = ?
     AND action IN ('PICKUP_PAY_REVIEW', 'PICKUP_PAY_DECIDED') ORDER BY id DESC${lock ? ' FOR UPDATE' : ''}`, orderId);
   const review = events.find(event => event.action === 'PICKUP_PAY_REVIEW');
   if (!review) return;
@@ -2725,7 +2971,8 @@ function riderConsent(user: User, service: unknown, contact: string | null, pick
 route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
-  (await limit(identityKey('price', user.id), 120, 10 * 60_000));
+  const quotesReady = await quotesAvailable(persistence);
+  await (quotesReady ? limit : readRateLimit)(identityKey('price', user.id), 120, 10 * 60_000);
   parcelPieceCount(body.service, body.pieceCount);
   apartPins(body.pickupPoint, body.dropoffPoint); // a booking only: a trip under way may head back to its pickup
   // Ticket 11: one classification per in-app parcel price, from the declared cities and the pins, recorded on the quote.
@@ -2742,7 +2989,7 @@ route('POST', '/api/price', async ({ user, body }) => {
   const tariff = await settings();
   const base = await recommend(user, body, tariff);
   checkPriorityCutoff(base.priority ?? 'standard', fail);
-  if (!(await quotesAvailable(persistence))) return base;
+  if (!quotesReady) return base;
   const service = body.service as Service;
   const option = String(body.option);
   const contact = body.contact == null || body.contact === '' ? '' : normalizePhone(String(body.contact)) ?? '';
@@ -3391,20 +3638,22 @@ route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
 
 route('GET', '/api/orders', async ({ user, query, req }) => {
   need(user, 'customer', 'driver', 'admin');
-  if (user.accountMode === 'captain') await captainActivity(persistence, user.id, sha(bearer(req)!));
   const status = query.get('status'), before = query.get('before');
+  const journey = query.get('journeyProtocol') === '1';
+  if (!journey && user.accountMode === 'captain') await captainActivity(persistence, user.id, sha(bearer(req)!));
   const where = user.role === 'admin' ? '1 = 1' : user.role === 'driver' ? 'o.driver_id = ?' : 'o.customer_id = ?';
   const args: SQLInputValue[] = user.role === 'admin' ? [] : [user.id];
-  const filter = status ? (args.push(status), ' AND o.status = ?') : '';
+  const filter = (status ? (args.push(status), ' AND o.status = ?') : '') + (journey && user.role === 'driver'
+    ? " AND NOT (o.status = 'searching' AND EXISTS (SELECT 1 FROM order_releases x WHERE x.order_id = o.id AND x.driver_id = o.driver_id))" : '');
   const open = `o.status IN ('requested','searching',${activeSql})`;
   // Load more: the next page of ended orders below the oldest one the client holds. Open work is never paged.
   if (before !== null) {
     const id = /^[1-9]\d{0,14}$/.test(before) ? Number(before) : fail(400, 'invalid_input');
-    return toOrders(await all(`${orderSelect} WHERE ${where}${filter} AND NOT (${open}) AND o.id < ? ORDER BY o.id DESC LIMIT ${HISTORY_PAGE}`, ...args, id), user);
+    return toOrders(await all(`${orderSelect} WHERE ${where}${filter} AND NOT (${open}) AND o.id < ? ORDER BY o.id DESC LIMIT ${HISTORY_PAGE}`, ...args, id), user, journey);
   }
   // First page: every open order, however much newer history there is, plus the newest page of ended ones.
   const newest = `SELECT o.id FROM orders o WHERE ${where}${filter} AND NOT (${open}) ORDER BY o.id DESC LIMIT 1 OFFSET ${HISTORY_PAGE - 1}`;
-  return toOrders(await all(`${orderSelect} WHERE ${where}${filter} AND (${open} OR o.id >= COALESCE((${newest}), 0)) ORDER BY o.id DESC`, ...args, ...args), user);
+  return toOrders(await all(`${orderSelect} WHERE ${where}${filter} AND (${open} OR o.id >= COALESCE((${newest}), 0)) ORDER BY o.id DESC`, ...args, ...args), user, journey);
 });
 
 async function withMeasuredScopes<T extends {id:number}>(orders:T[]) {
@@ -3433,8 +3682,7 @@ route('GET', '/api/orders/:id/live', async ({ user, params, query, req }) => {
     // Initial check reuses the already-authenticated session; wakeups after a hold re-authenticate so revoked sessions fail immediately.
     const viewer = firstRead ? (firstRead = false, user) : ((await authenticate(req)) ?? fail(401, 'unauthorized'));
     const o = await getOrder(Number(params[0]), viewer, true);
-    // Counted after the lookup: a stranger polling must not write to the database.
-    if (!limited) { (await limit(identityKey('order-live', user.id), 2400, 10 * 60_000)); limited = true; }
+    if (!limited) { await readRateLimit(identityKey('order-live', user.id), 2400, 10 * 60_000); limited = true; }
     return { orderId: o.id, driverId: o.driverId, driverKey: o.driverId == null || o.driverTrackingEnded ? null : String(o.driverId),
       assignmentEpoch: o.assignmentEpoch, fix: o.driverLocation ?? null, stateTag: orderLiveStateTag(o), holdOpen: isLiveWatchableStatus(o.status) };
   }, query, req, true));
@@ -3557,7 +3805,7 @@ route('GET', '/api/track/([a-f0-9]{64})/live', async ({ params, query, req }) =>
   return (await liveFix(async () => {
     const t = (await trackView(params[0]!)); // 404 for a made-up token: it leaves no per-token row behind
     // Counted after the lookup, so an unauthenticated flood cannot create per-token rows in the database.
-    if (!limited) { (await limit(identityKey('track-live', sha(params[0]!)), 3600, 10 * 60_000)); limited = true; }
+    if (!limited) { await readRateLimit(identityKey('track-live', sha(params[0]!)), 3600, 10 * 60_000); limited = true; }
     return { orderId: t.orderId, driverId: t.driverId, driverKey: t.view.driver?.ref ?? null, fix: t.view.driverLocation,
       stateTag: trackLiveStateTag(t.view), holdOpen: isLiveWatchableStatus(t.view.status) };
   }, query, req));
@@ -4131,11 +4379,11 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
   return (await getOrder(Number(params[0]), user));
 });
 
-async function promoCapFor(orderId: number, current: number | null) {
+async function promoCapFor(orderId: number, current: number | null, reader = persistence) {
   if (current == null || current < 0) return null;
-  const redemption = (await one('SELECT p.amount FROM promo_redemptions pr JOIN promo_codes p ON p.id = pr.promo_id WHERE pr.order_id = ?', orderId));
+  const redemption = (await reader.one('SELECT p.amount FROM promo_redemptions pr JOIN promo_codes p ON p.id = pr.promo_id WHERE pr.order_id = ?', orderId));
   if (redemption) return Number(redemption.amount);
-  if ((await one('SELECT referee_id FROM referrals WHERE order_id = ?', orderId))) return REFERRAL_REWARD;
+  if ((await reader.one('SELECT referee_id FROM referrals WHERE order_id = ?', orderId))) return REFERRAL_REWARD;
   return current;
 }
 
@@ -4159,29 +4407,29 @@ registerOrderRecipientRoutes(route, {
   serializeResend: work => persistence.inTransaction ? work() : persistence.transaction(work, { commandId: randomUUID() }),
 });
 // SHIP-02: the sender's own recent parcel recipients, with a durable "remove". The contact window (partyPhones) is unchanged.
-registerRecentRecipientRoutes(route, { db: persistence, need, needActive, limit, identityKey, fail, normalizePhone, all, one, run });
+registerRecentRecipientRoutes(route, { db: persistence, need, needActive, identityKey, fail, normalizePhone, all, one, run,
+  limit: (key, maximum, windowMs) => (key.startsWith('recent-recipients:') ? readRateLimit : limit)(key, maximum, windowMs) });
 // Shop delivery (SRS §7): hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13).
 // Callers must pre-authorize `ids` (e.g. merchant routes filter by `needMerchant` ownership).
 const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]> => {
   if (!ids.length) return [];
   const rows = await all(`${orderSelect} WHERE o.id IN (${ids.map(() => '?').join(',')}) ORDER BY o.id DESC`, ...ids);
   const orders = await toOrders(rows, viewer);
-  const stats = new Map<number, number | null>();
-  for (const order of orders) {
+  const visibleRatings = orders.filter(order => {
     const personal = (!viewer.accountMode || viewer.accountMode === 'personal') && order.customerId === viewer.id;
     const captain = (!viewer.accountMode || viewer.accountMode === 'captain') && order.driverId === viewer.id;
-    if (order.driverId && (viewer.role === 'admin' || personal || captain)) {
-      if (!stats.has(order.driverId)) stats.set(order.driverId, (await driverStats(order.driverId)).rating);
-      order.driverRating = stats.get(order.driverId) ?? null;
-    }
-  }
+    return order.driverId && (viewer.role === 'admin' || personal || captain);
+  });
+  const stats = await driverStatsBatch([...new Set(visibleRatings.map(order => order.driverId!))]);
+  for (const order of visibleRatings) order.driverRating = stats.get(order.driverId!)?.rating ?? null;
   return orders;
 };
-const shop = registerShop(route, { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
+const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
   dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0, flushPush, journal: postShopJournal,
-  driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes });
+  driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes };
+const shop = registerShop(route, shopDeps);
 /** One pass of the shop timers; the server runs it each minute and tests call it with a chosen time. */
 export const shopSweep = (now = Date.now()) => shop.sweep(now);
 
@@ -4896,7 +5144,7 @@ const queryPoint = (value: string | null) => {
   return pointOf({ latitude: lat, longitude: lng })!;
 };
 route('GET', '/api/route', async ({ user, query }) => {
-  (await limit(identityKey('route', user.id), 120, 10 * 60_000));
+  await readRateLimit(identityKey('route', user.id), 120, 10 * 60_000);
   const heading = query.get('heading') == null ? null : Number(query.get('heading'));
   if (heading != null && !(heading >= 0 && heading < 360)) fail(400, 'invalid_heading');
   const { calculatedAt, steps, seconds: _seconds, ...line } = await roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
@@ -4906,17 +5154,17 @@ route('GET', '/api/route', async ({ user, query }) => {
 });
 
 // Map search (real OpenStreetMap places, server/domain/place-search.ts).
-registerPlaceSearchRoutes(route, { fail, limit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined);
-registerNearbyRoutes(route, { fail, need, needActive, limit, limitKey: id => identityKey('nearby', id), enabledServices: () => enabledServices, servesFor,
+registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined);
+registerNearbyRoutes(route, { fail, need, needActive, limit: readRateLimit, limitKey: id => identityKey('nearby', id), enabledServices: () => enabledServices, servesFor,
   available: async (driverId, service, vehicle) => {
     const driver = await one('SELECT role, status FROM users WHERE id = ?', driverId);
     if (!driver || driver.role !== 'driver' || driver.status !== 'active' || (accountModes && !await captainOnline(persistence, driverId))) return false;
     // A car shows while it could take one more rider (idle, or a shared run with a seat free) or one more parcel.
     return canTake(await activeLoad(driverId), service, service === 'ride' ? { shared: true, option: '1' } : undefined, vehicle);
   } });
-registerPlaceIndexRoutes(route, { fail, limit, limitKey: id => identityKey('place-suggest', id), all,
+registerPlaceIndexRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-suggest', id), all,
   withdrawals: () => activePlaceWithdrawals({ all }) });
-registerPlaceLinkRoutes(route, { fail, limit, limitKey: id => identityKey('place-link', id) });
+registerPlaceLinkRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-link', id) });
 registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id),
   contactAllowed: async id => { const row = await one('SELECT * FROM users WHERE id = ?', id); return !!row && Boolean(await contactAllowed(row)); },
   transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
@@ -4929,7 +5177,7 @@ registerPlaceWithdrawalRoutes(route, { all, one, run, fail, need,
 // T07/T08 Google display-route proxy: budgets, validation and the HTTP boundary live in the domain
 // module; fares, feasibility and checkpoint policy keep reading the OSRM route, so it never sets money.
 const googleRoutes = createGoogleRoutes({ apiKey: process.env.GOOGLE_MAPS_SERVER_KEY });
-registerGoogleRouteRoutes(route, googleRoutes, { fail, limit, budgetKey: id => identityKey('google-route', id) });
+registerGoogleRouteRoutes(route, googleRoutes, { fail, limit: readRateLimit, budgetKey: id => identityKey('google-route', id) });
 
 
 
@@ -4938,7 +5186,7 @@ route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query, req }) => 
   (await limitTrackAddress('track-eta-address', req, 1200));
   const token = params[0]!, hash = sha(token);
   const { row: r, view } = await trackView(token); // validate the link and reuse the same snapshot
-  (await limit(identityKey('track-eta', hash), 300, 10 * 60_000)); // after one lookup (a made-up token leaves no per-token row)
+  await readRateLimit(identityKey('track-eta', hash), 300, 10 * 60_000); // after one lookup (a made-up token leaves no per-token row)
   const driverKey = view.driver?.ref ?? null;
   if (query.has('driver') && query.get('driver') !== driverKey) return { minutes: null };
   if (query.has('status') && query.get('status') !== r.status) return { minutes: null };
@@ -5107,7 +5355,7 @@ registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queue
 registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
 // The rails a customer is offered are exactly the rails POST /api/orders accepts (orderPaymentRail).
 registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET, digitalProviderActive: paymentsConfig().testFake });
-registerWalletRoutes(route, { need, needActive, limit, identityKey, all, configuredMarket: process.env.WIND_MARKET });
+registerWalletRoutes(route, { need, needActive, limit: readRateLimit, identityKey, all, configuredMarket: process.env.WIND_MARKET });
 // In-app support inbox (SPEC-support-inbox.md): people write to support; admins with the support scope answer, close and tag.
 const supportScoped = async (user: User) => ['support', 'platform_admin'].includes(staffRoleOf(await staffActor(persistence, user)) ?? '');
 registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),
@@ -6081,6 +6329,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       return result;
       } catch (error) { if (boundary) return persistence.rollbackAfterError(error); throw error; }
     };
+    const journeyHistory = req.method === 'GET' && url.pathname === '/api/orders' && url.searchParams.get('journeyProtocol') === '1';
     const profileWrite = user?.accountMode && ['POST','PATCH','DELETE'].includes(req.method ?? '')
       && /^\/api\/(?:orders|jobs|location|driver|captain|merchant|roads|subscriptions|promos|me\/(?:places|place-suggestions))(?:\/|$)/.test(url.pathname)
       && url.pathname !== '/api/orders' && !/^\/api\/orders\/[^/]+\/payments(?:\/|$)/.test(url.pathname);
@@ -6131,12 +6380,24 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         catch (error) { if (!(error instanceof HttpError)) throw error; failure = error; }
       });
       if (failure) throw failure;
+    } else if (journeyHistory) {
+      // Update captain activity before entering the READ ONLY snapshot transaction so PG never sees a write in READ ONLY.
+      if (user?.accountMode === 'captain') await captainActivity(persistence, user.id, sha(bearer(req)!));
+      // The history WHERE clause authorizes each row in this same snapshot.
+      // Revalidate the session here instead of re-fetching every order by id.
+      payload = await persistence.transaction(async () => {
+        if (persistence.backend === 'postgres') await run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const viewer = await authenticate(req, false) ?? fail(401, 'unauthorized');
+        if (viewer.accountMode !== user?.accountMode || viewer.modeRevision !== user?.modeRevision) fail(409, 'mode_changed');
+        user = viewer;
+        return invoke();
+      }, { commandId: randomUUID() });
     } else payload = await invoke();
     if (user?.accountMode && req.method === 'GET' && /^\/api\/(?:orders|jobs|driver|merchant)(?:\/|$)/.test(url.pathname)) {
       const latest = await authenticate(req, false) ?? fail(401, 'unauthorized');
       if (latest.accountMode !== user.accountMode || latest.modeRevision !== user.modeRevision) fail(409, 'mode_changed');
     }
-    if (url.searchParams.get('journeyProtocol') === '1' && user && /^\/api\/(orders|jobs|admin\/orders)(?:\/|$)/.test(url.pathname)) {
+    if (!journeyHistory && url.searchParams.get('journeyProtocol') === '1' && user && /^\/api\/(orders|jobs|admin\/orders)(?:\/|$)/.test(url.pathname)) {
       const viewer = await authenticate(req, false) ?? fail(401, 'unauthorized');
       const decorate = async (value: unknown) => {
         if (!value || typeof value !== 'object' || !('service' in value) || !('id' in value)) return value;
