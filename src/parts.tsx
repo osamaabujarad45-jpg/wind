@@ -1,6 +1,6 @@
 // Pieces shared by the customer, driver and admin screens.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Linking, Platform, Share, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Platform, Share, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { api, apiSessionRevision, errorCode, privacyUrl, SUPPORT_URL, useApi } from './api';
@@ -194,7 +194,7 @@ export function useOrders(path: string | null, pollMs: number) {
 
 /** "Show older" under an orders list, with its own loading and error state. */
 export function MoreOrders({ more }: { more: ReturnType<typeof useOrders>['more'] }) {
-  const { c, err } = useCopy();
+  const { c, err, openLink } = useCopy();
   if (!more) return null;
   return <View style={{ marginTop: 8, gap: 8 }}>
     <ErrorText>{more.failure && err(more.failure)}</ErrorText>
@@ -467,7 +467,7 @@ export function useEntraReauth(challengePath: string, open: boolean) {
 
 export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
   const { palette } = useTheme();
-  const { c, err } = useCopy();
+  const { c, err, openLink } = useCopy();
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -552,15 +552,15 @@ export function VerifyEmailNudge({ allowAdd = false, inline = false }: { allowAd
 // Support and privacy policy: needed by both app stores and reachable before sign-in.
 export function HelpLinks({ help = true, privacy = true, support = true }: { help?: boolean; privacy?: boolean; support?: boolean }) {
   const styles = useStyles();
-  const { c, language } = useCopy();
+  const { c, language, openLink } = useCopy();
   return <Row gap={16} style={{ justifyContent: 'center', flexWrap: 'wrap', marginTop: 6 }}>
     {help && <Press accessibilityRole="link" accessibilityLabel={c.help} style={styles.helpLinkTarget} onPress={() => router.push('/help')}>
       <Txt variant="caption" style={styles.link}>{c.help}</Txt>
     </Press>}
-    {support && SUPPORT_URL && <Press accessibilityRole="link" accessibilityLabel={c.support} style={styles.helpLinkTarget} onPress={() => Linking.openURL(SUPPORT_URL!)}>
+    {support && SUPPORT_URL && <Press accessibilityRole="link" accessibilityLabel={c.support} style={styles.helpLinkTarget} onPress={() => openLink(SUPPORT_URL!)}>
       <Txt variant="caption" style={styles.link}>{c.support}</Txt>
     </Press>}
-    {privacy && <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={styles.helpLinkTarget} onPress={() => Linking.openURL(privacyUrl(language))}>
+    {privacy && <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={styles.helpLinkTarget} onPress={() => openLink(privacyUrl(language))}>
       <Txt variant="caption" style={styles.link}>{c.privacy}</Txt>
     </Press>}
   </Row>;
@@ -585,7 +585,7 @@ function ThemeRow({ captain }: { captain: boolean }) {
 export function AccountScreen() {
   const { palette } = useTheme();
   const { me, signOut, forget, language, setLanguage } = useSession();
-  const { c, err } = useCopy();
+  const { c, err, openLink } = useCopy();
   const [deleteError, setDeleteError] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [password, setPassword] = useState('');
@@ -667,7 +667,7 @@ export function AccountScreen() {
         <ListRow icon="storefront-outline" label={c.merchantMode} tone="olive" onPress={() => router.push('/merchant')} />}
       <ListRow icon="help-buoy-outline" label={c.help} onPress={() => router.push('/help')} />
       {/* support lives one tap in: Help leads with it, so a second row here only splits the same door */}
-      <ListRow icon="shield-checkmark-outline" label={c.privacy} tone="muted" onPress={() => Linking.openURL(privacyUrl(language))} />
+      <ListRow icon="shield-checkmark-outline" label={c.privacy} tone="muted" onPress={() => openLink(privacyUrl(language))} />
     </ListGroup>
     <ErrorText>{deleteError}</ErrorText>
     <ListGroup bare>

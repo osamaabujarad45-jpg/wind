@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AccessibilityInfo, Platform, View } from 'react-native';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
-import { hhmm, isolate, latinDigits, ltr, minuteFromText, type Merchant } from './model';
+import { aloud, hhmm, isolate, latinDigits, ltr, minuteFromText, type Merchant } from './model';
 import { HOURS_PRESETS } from './merchant-catalogue';
 import { useSession } from './session';
 import { Button, ErrorText, Field, FilterChips, fill, Loading, Row, Section, Stepper, Txt, useCopy } from './ui';
@@ -84,7 +84,7 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
     try {
       await api('/merchant/settings', { hours: empty ? [] : [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, openMinute: open, closeMinute: close })) });
       onSaved(true);
-      if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(c.saved);
+      if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.saved));
     } catch (error) { setError(err(error)); }
     finally { setBusy(false); }
   }
@@ -137,7 +137,7 @@ function PrepEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: b
     try {
       await api('/merchant/settings', { prepMinutes: minutes });
       onSaved(true);
-      if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(c.saved);
+      if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.saved));
     } catch (e) { setError(err(e)); }
     finally { setBusy(false); }
   }

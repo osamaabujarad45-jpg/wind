@@ -56,14 +56,15 @@ import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, Skeleton
 const DONE = ZoomIn.duration(motion.appear.ms);
 
 // Exact pins open turn-by-turn directions; without one, a search for the landmark is the best we can do.
-function openMaps(point: Point | null, place: string, landmark: string, region: string) {
+function openMaps(point: Point | null, place: string, landmark: string, region: string): Promise<boolean> {
+  const attempt = (url: string) => Linking.openURL(url).then(() => true, () => false);
   if (point) {
     const at = `${point.latitude},${point.longitude}`;
-    if (Platform.OS === 'android') return Linking.openURL(`google.navigation:q=${at}`).catch(() => Linking.openURL(`geo:${at}?q=${at}`));
-    return Linking.openURL(Platform.select({ ios: `maps:?daddr=${at}&dirflg=d`, default: `https://www.google.com/maps/dir/?api=1&destination=${at}` }));
+    if (Platform.OS === 'android') return attempt(`google.navigation:q=${at}`).then(ok => ok || attempt(`geo:${at}?q=${at}`));
+    return attempt(Platform.select({ ios: `maps:?daddr=${at}&dirflg=d`, default: `https://www.google.com/maps/dir/?api=1&destination=${at}` }));
   }
   const q = encodeURIComponent(`${landmark}, ${place}, ${region}`);
-  return Linking.openURL(Platform.select({ ios: `maps:0,0?q=${q}`, android: `geo:0,0?q=${q}`, default: `https://www.google.com/maps/search/?api=1&query=${q}` }));
+  return attempt(Platform.select({ ios: `maps:0,0?q=${q}`, android: `geo:0,0?q=${q}`, default: `https://www.google.com/maps/search/?api=1&query=${q}` }));
 }
 
 /** Read inside the accept handler, never during render (React Compiler's purity rule cannot tell the two apart here). */
@@ -102,7 +103,11 @@ function OrderDetail({ me }: { me: Me | null }) {
   const fresh = polled && pushed.value !== undefined ? newerFix(pushed.value, polled.driverLocation) : polled?.driverLocation;
   const assignment = polled && `${polled.id}:${polled.driverId}:${polled.assignmentEpoch ?? polled.assignedAt ?? ''}`; // A→B→A is a new assignment (Sol M5)
   const [kept, setKept] = useState<{ assignment: string; fix?: NonNullable<Order['driverLocation']> }>();
-  if (assignment && (kept?.assignment !== assignment || (fresh && fresh !== kept?.fix))) setKept({ assignment, fix: fresh ?? undefined });
+  useEffect(() => {
+    if (assignment && (kept?.assignment !== assignment || (fresh && fresh !== kept?.fix))) {
+      setKept({ assignment, fix: fresh ?? undefined });
+    }
+  }, [assignment, fresh, kept]);
   const shown = polled?.driverTrackingEnded ? null : fresh ?? (polled && kept?.assignment === assignment && activeStatuses.includes(polled.status) ? kept?.fix : null) ?? null;
   // A reassignment invalidates the snapshot's driver: hide the old car and name
   // even while the refresh that brings the new driver is failing.
@@ -122,7 +127,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   }>('');
   const proofContext = `${id}:${me?.user.id}:${polled?.driverId}:${polled?.assignedAt}:${polled?.recovery?.assignmentEpoch}:${polled?.journey?.boarding?.pinRevision}:${polled?.ride?.boardingLocked}:${polled?.status}:${polled?.safetyHold}:${polled?.proofVersion}`;
   const [proofInput, setProofInput] = useState({ context: proofContext, value: '' });
-  if (proofInput.context !== proofContext) setProofInput({ context: proofContext, value: '' });
+  useEffect(() => {
+    setProofInput(prev => prev.context === proofContext ? prev : { context: proofContext, value: '' });
+  }, [proofContext]);
   const code = proofInput.context === proofContext ? proofInput.value : '';
   const setCode = (value: string) => setProofInput({ context: proofContext, value: codeInput(value, 4) });
   // WP-01: the cash taken at the door, typed by the driver; prefilled with what is due, so an exact payment is one tap.
@@ -558,13 +565,16 @@ function OrderDetail({ me }: { me: Me | null }) {
       if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); void reload(); }
       // WhatsApp first (+970/+972 alike); when it cannot open, the system share sheet takes the same text. The link stays visible to copy.
       await sendToRecipient(phone, shareMessage(c, order.service, url, withCode ? codeToShare : null),
-        { open: link => Linking.openURL(link), share: message => Share.share({ message }).catch(() => undefined) });
+        { open: link => Linking.openURL(link).catch(e => { throw e; }), share: message => Share.share({ message }).catch(() => undefined) });
     } catch (e) { setActionError(err(e)); } finally { acting.current = false; setBusy(null); }
   };
   const toDropoffForMaps = order.status === 'in_transit' || order.status === 'on_hold';
   const mapPoint = toDropoffForMaps ? order.dropoffPoint : order.pickupPoint;
-  const navigate = () => openMaps(mapPoint ?? null, (toDropoffForMaps ? to : from)[language],
-    toDropoffForMaps ? order.dropoffNote : order.pickupNote, c.mapsRegion).catch(() => setActionError(c.mapUnavailable));
+  const navigate = () => {
+    void openMaps(mapPoint ?? null, (toDropoffForMaps ? to : from)[language],
+      toDropoffForMaps ? order.dropoffNote : order.pickupNote, c.mapsRegion)
+      .then(ok => { if (!ok) setActionError(c.mapUnavailable); });
+  };
 
   // A waiting job's one action sits in the sheet's footer: in the body, a closed sheet hid it (and made it inert).
   // A shop's total can change whenever its goods are not ready, also after a pickup problem reopens them.
@@ -729,7 +739,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       </View> : <Row gap={8} style={{ flexWrap: 'wrap', marginTop: order.returnRequestedAt ? 8 : 0 }}>
         <Button title={c.editRecipient} variant="outline" size="sm" icon="person-outline"
           onPress={() => { setRecipientName(order.recipientName ?? ''); setRecipientPhone(order.recipientPhone ?? ''); setRecipientOpen(true); }} />
-        {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <Button title={c.returnRequest} variant="outline" size="sm" icon="arrow-back-outline"
+        {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <Button title={c.returnRequest} variant="outline" size="sm" icon={rtl ? 'arrow-forward-outline' : 'arrow-back-outline'}
           loading={busy === 'return'} disabled={!!busy}
           onPress={() => act('return', `/orders/${order.id}/return-request`, {})} />}
         {!order.resendRequestedAt && order.resendHold?.allowed !== false && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' && <Button title={c.reattempt} variant="outline" size="sm" icon="refresh-outline"
@@ -1182,7 +1192,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
           : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
             : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
-          icon="arrow-forward-circle-outline" variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
+          icon={rtl ? 'arrow-back-circle-outline' : 'arrow-forward-circle-outline'} variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
           reason={advanceReason}
           onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`)
             : parcelFarKm !== null ? confirm(farFill(c.parcelPickupFarConfirm, c.parcelPickupFarCityConfirm), () => act('advance', `/orders/${order.id}/advance`, { code }), c.continue, c.no)
@@ -1514,7 +1524,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
   topPill: { flexShrink: 1, backgroundColor: palette.card, borderRadius: radius.pill, paddingHorizontal: space[4], paddingVertical: space[2] },
   topActions: { alignItems: 'center', gap: space[2] },
-  nav: { alignItems: 'center', gap: 12, backgroundColor: palette.forest, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 },
+  nav: { alignItems: 'center', gap: space[3], backgroundColor: palette.forest, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
   liveHead: { gap: 8, marginBottom: 8 },
   map: { borderRadius: 16, overflow: 'hidden', backgroundColor: palette.card, marginBottom: 12 },
   divider: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },
@@ -1524,7 +1534,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   codeText: { flexGrow: 1, flexShrink: 1, flexBasis: 140, gap: 2 },
   digitText: { fontSize: 24, lineHeight: 42, fontFamily: headingFont.bold, fontVariant: ['tabular-nums'], color: palette.ink, textAlign: 'center' },
   detail: { paddingVertical: 6, alignItems: 'flex-start', justifyContent: 'space-between' },
-  bubble: { maxWidth: '85%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
+  bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },
   unsent: { backgroundColor: palette.olivePale, marginBottom: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.warn },
   unsentAction: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 6 }, // 48 dp targets, as for Send
   bubbleMeta: { color: palette.secondary }, // faint is under 4.5:1 on the tinted bubbles
