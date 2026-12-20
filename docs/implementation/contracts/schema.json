@@ -94,6 +94,18 @@
     },
     {
       "type": "index",
+      "name": "idx_push_outbox_due",
+      "tableName": "push_outbox",
+      "sql": "CREATE INDEX idx_push_outbox_due\n      ON push_outbox(next_attempt_at, lease_until, id)\n      WHERE status IN ('pending','processing')"
+    },
+    {
+      "type": "index",
+      "name": "idx_push_outbox_status",
+      "tableName": "push_outbox",
+      "sql": "CREATE INDEX idx_push_outbox_status\n      ON push_outbox(status, occurred_at)"
+    },
+    {
+      "type": "index",
       "name": "merchant_items_merchant",
       "tableName": "merchant_items",
       "sql": "CREATE INDEX merchant_items_merchant ON merchant_items(merchant_id, section, sort)"
@@ -601,6 +613,12 @@
       "name": "push_keys",
       "tableName": "push_keys",
       "sql": "CREATE TABLE push_keys (id INTEGER PRIMARY KEY CHECK (id = 1), private_jwk TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "push_outbox",
+      "tableName": "push_outbox",
+      "sql": "CREATE TABLE push_outbox (\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\n      dedup_key TEXT NOT NULL UNIQUE,\n      order_id INTEGER NOT NULL DEFAULT 0,\n      assignment_epoch INTEGER NOT NULL DEFAULT 0,\n      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n      transport TEXT NOT NULL CHECK (transport IN ('webpush','native')),\n      destination TEXT NOT NULL,\n      kind TEXT NOT NULL,\n      path TEXT,\n      change_id INTEGER,\n      shop_step TEXT,\n      occurred_at INTEGER NOT NULL,\n      expires_at INTEGER NOT NULL,\n      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),\n      next_attempt_at INTEGER NOT NULL DEFAULT 0,\n      lease_owner TEXT,\n      lease_until INTEGER,\n      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','obsolete','review')),\n      last_error TEXT,\n      delivered_at INTEGER\n    )"
     },
     {
       "type": "table",
@@ -4762,6 +4780,183 @@
         }
       ],
       "foreignKeys": []
+    },
+    {
+      "name": "push_outbox",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "dedup_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "order_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "assignment_epoch",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "user_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "transport",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "destination",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "kind",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "path",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "change_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "shop_step",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "occurred_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "expires_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "attempts",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "next_attempt_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 15,
+          "name": "lease_owner",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 16,
+          "name": "lease_until",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 17,
+          "name": "status",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'pending'",
+          "pk": 0
+        },
+        {
+          "cid": 18,
+          "name": "last_error",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 19,
+          "name": "delivered_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "user_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
     },
     {
       "name": "push_subscriptions",

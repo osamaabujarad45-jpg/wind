@@ -647,6 +647,40 @@ try {
   `);
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
+// P0-G (E27): durable post-commit push outbox on SQLite (additive; user_version stays 3 for rollback).
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS push_outbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      dedup_key TEXT NOT NULL UNIQUE,
+      order_id INTEGER NOT NULL DEFAULT 0,
+      assignment_epoch INTEGER NOT NULL DEFAULT 0,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      transport TEXT NOT NULL CHECK (transport IN ('webpush','native')),
+      destination TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      path TEXT,
+      change_id INTEGER,
+      shop_step TEXT,
+      occurred_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      next_attempt_at INTEGER NOT NULL DEFAULT 0,
+      lease_owner TEXT,
+      lease_until INTEGER,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','delivered','obsolete','review')),
+      last_error TEXT,
+      delivered_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_push_outbox_due
+      ON push_outbox(next_attempt_at, lease_until, id)
+      WHERE status IN ('pending','processing');
+    CREATE INDEX IF NOT EXISTS idx_push_outbox_status
+      ON push_outbox(status, occurred_at);
+  `);
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.
 db.exec('BEGIN IMMEDIATE');

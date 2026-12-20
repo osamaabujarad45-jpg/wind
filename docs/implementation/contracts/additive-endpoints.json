@@ -873,6 +873,15 @@
         { "method": "POST", "path": "/api/admin/driver-docs/:driverId", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/driver-docs/:driverId/revoke", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "p0g-sqlite-push-outbox",
+      "source": "server/domain/sqlite-outbox.ts",
+      "registrar": "registerOutboxAdminRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/outbox/review", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/outbox/:id/dismiss", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

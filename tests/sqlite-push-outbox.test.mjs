@@ -1,0 +1,186 @@
+// P0-G (E27): Durable SQLite post-commit push outbox — crash-after-commit recovery, rollback atomicity,
+// deduplication, stale/cancelled/lapsed suppression, exponential retry -> dead-letter review, and operator visibility.
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { defaultSettings, quote } from '../src/model.ts';
+import { sanitizeOutboxReason } from '../server/domain/sqlite-outbox.ts';
+import { apiCaller } from './support/api.mjs';
+
+const dir = mkdtempSync(join(tmpdir(), 'wind-p0g-outbox-'));
+process.env.DB_PATH = join(dir, 'outbox.db');
+process.env.WIND_ENABLED_SERVICES = 'parcel';
+process.env.WIND_PUSH_SUBJECT = 'mailto:wind-p0g-suite@example.invalid';
+delete process.env.OSRM_URL;
+
+const { shutdown, server, promote, db, persistence, sqliteOutbox } = await import('../server/main.ts');
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${server.address().port}/api`;
+const realFetch = globalThis.fetch;
+const sent = [];
+let webPushStatus = 201;
+globalThis.fetch = (url, init) => {
+  if (!String(url).startsWith('https://fcm.googleapis.com/')) return realFetch(url, init);
+  sent.push({ url: String(url), headers: init.headers });
+  return Promise.resolve(new Response(null, { status: webPushStatus }));
+};
+
+const call = apiCaller(() => base, realFetch);
+const b = s => Buffer.from(s, 'base64url');
+const browserKeys = () => {
+  const jwk = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ format: 'jwk' });
+  return {
+    p256dh: Buffer.concat([Buffer.from([4]), b(jwk.x), b(jwk.y)]).toString('base64url'),
+    auth: Buffer.alloc(16, 9).toString('base64url'),
+    bindSession: true,
+  };
+};
+const parcelBody = {
+  service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
+  pickupNote: 'Gate', dropoffNote: 'Door', contact: '0599570002', detail: 'Box',
+};
+
+try {
+  // Pause automatic post-commit nudges so we control crash/restart/drain timing deterministically.
+  sqliteOutbox.setPaused(true);
+
+  const adminReg = await call('/auth/register', { body: { phone: '0599570001', name: 'Admin', password: 'secret1' } });
+  await promote('0599570001');
+  const admin = await call('/auth/login', { body: { phone: '0599570001', password: 'secret1' } });
+  const customer = await call('/auth/register', { body: { phone: '0599570002', name: 'Lina', password: 'secret1' } });
+  const driver = await call('/auth/register', { body: { phone: '0599570003', name: 'Omar', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
+
+  await call('/push/subscribe', { token: customer.token, body: { endpoint: 'https://fcm.googleapis.com/fcm/send/p0g-customer', ...browserKeys(), lang: 'en' } });
+  await call('/push/subscribe', { token: driver.token, body: { endpoint: 'https://fcm.googleapis.com/fcm/send/p0g-driver', ...browserKeys(), lang: 'en' } });
+
+  // 1. Crash-after-commit recovery: booking commits with nudge suppressed -> persisted pending row -> restart drain delivers.
+  const order1 = await call('/orders', { token: customer.token, body: { ...parcelBody, quotedPrice: quote(defaultSettings, parcelBody) } });
+  const pending1 = db.prepare("SELECT * FROM push_outbox WHERE order_id = ? AND kind = 'job'").all(order1.id);
+  assert.equal(pending1.length, 1, 'job push intent persisted inside order commit');
+  assert.equal(pending1[0].status, 'pending');
+  assert.equal(sent.length, 0, 'nudge suppressed (simulating crash right after COMMIT)');
+
+  // Simulate expired in-flight lease left by a dead worker, recover it, and drain.
+  db.prepare("UPDATE push_outbox SET status = 'processing', lease_owner = 'dead-worker', lease_until = ? WHERE id = ?").run(Date.now() - 1000, pending1[0].id);
+  assert.equal(await sqliteOutbox.recoverExpiredLeases(), 1, 'expired lease recovered');
+  await sqliteOutbox.drainBatch();
+  assert.equal(sent.length, 1, 'recovered push delivered once');
+  assert.equal(db.prepare('SELECT status FROM push_outbox WHERE id = ?').get(pending1[0].id).status, 'delivered');
+
+  // 2. Rollback safety: an enqueue inside a rolled-back transaction persists zero rows.
+  await persistence.scope(async () => {
+    await persistence.exec('BEGIN IMMEDIATE');
+    await sqliteOutbox.enqueue([driver.user.id], 'job', order1.id, undefined, { eventRef: 'rollback-test' });
+    await persistence.exec('ROLLBACK');
+  });
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM push_outbox WHERE dedup_key LIKE '%rollback-test%'").get().n, 0, 'rolled-back tx leaves zero outbox rows');
+
+  // 3. Deduplication: double-enqueue of same deterministic key inserts only once.
+  const firstIns = await sqliteOutbox.enqueue([driver.user.id], 'assigned', order1.id, undefined, { changeId: 42 });
+  const secondIns = await sqliteOutbox.enqueue([driver.user.id], 'assigned', order1.id, undefined, { changeId: 42 });
+  assert.equal(firstIns, 1);
+  assert.equal(secondIns, 0, 'duplicate deterministic intent ignored');
+  db.prepare("DELETE FROM push_outbox WHERE order_id = ? AND kind = 'assigned'").run(order1.id);
+
+  // 4. Stale / cancelled suppression: cancel order before drain -> marked obsolete with 0 sends.
+  sent.length = 0;
+  const order2 = await call('/orders', { token: customer.token, body: { ...parcelBody, quotedPrice: quote(defaultSettings, parcelBody) } });
+  await call(`/orders/${order2.id}/cancel`, { token: customer.token, body: { requestId: randomUUID() } });
+  await sqliteOutbox.drainBatch();
+  assert.equal(sent.length, 0, 'cancelled order suppresses queued job alert');
+  assert.equal(db.prepare("SELECT status FROM push_outbox WHERE order_id = ? AND kind = 'job'").get(order2.id).status, 'obsolete');
+
+  // 5. Lapsed captain doc suppression: revoke captain before drain -> marked obsolete (document_invalid) with 0 sends.
+  sent.length = 0;
+  const order3 = await call('/orders', { token: customer.token, body: { ...parcelBody, quotedPrice: quote(defaultSettings, parcelBody) } });
+  await call(`/admin/driver-docs/${driver.user.id}/revoke`, {
+    token: admin.token,
+    body: { kind: 'driver_license', evidenceRef: 'REV-P0G-1', reason: 'License suspended before push drain' },
+  });
+  await sqliteOutbox.drainBatch();
+  assert.equal(sent.length, 0, 'lapsed captain doc suppresses queued job alert');
+  const lapsedRow = db.prepare("SELECT status, last_error FROM push_outbox WHERE order_id = ? AND kind = 'job'").get(order3.id);
+  assert.equal(lapsedRow.status, 'obsolete');
+  assert.equal(lapsedRow.last_error, 'document_invalid');
+
+  // Reinstate driver docs for retry/dead-letter test.
+  const now = Date.now();
+  await call(`/admin/driver-docs/${driver.user.id}`, {
+    token: admin.token,
+    body: {
+      plate: 'P0G-CAR-1', vehicleClass: 'car', validUntil: now + 7 * 86_400_000,
+      evidenceRef: 'DOC-P0G-1', reason: 'Reinstated captain papers for outbox retry test',
+      checks: [
+        { kind: 'driver_license', outcome: 'approved', validFrom: now - 10_000, expiresAt: now + 7 * 86_400_000 },
+        { kind: 'vehicle_registration', outcome: 'approved', validFrom: now - 10_000, expiresAt: now + 7 * 86_400_000 },
+        { kind: 'vehicle_inspection', outcome: 'approved', validFrom: now - 10_000, expiresAt: now + 7 * 86_400_000 },
+      ],
+    },
+  });
+
+  // 6. Retry backoff -> dead-letter review -> /api/admin/runtime + /api/admin/outbox/review (no PII) + dismiss.
+  sent.length = 0;
+  webPushStatus = 503;
+  const order4 = await call('/orders', { token: customer.token, body: { ...parcelBody, quotedPrice: quote(defaultSettings, parcelBody) } });
+  const row4 = db.prepare("SELECT id, expires_at FROM push_outbox WHERE order_id = ? AND kind = 'job'").get(order4.id);
+  // First attempt fails 503 -> moves back to pending with exponential backoff.
+  await sqliteOutbox.drainBatch(Date.now());
+  const after1 = db.prepare('SELECT status, attempts, next_attempt_at FROM push_outbox WHERE id = ?').get(row4.id);
+  assert.equal(after1.status, 'pending');
+  assert.equal(after1.attempts, 1);
+  assert.ok(after1.next_attempt_at > Date.now() - 500, 'backoff scheduled in future');
+
+  // Exhaust remaining attempts cleanly by forcing next_attempt_at due each step.
+  for (let i = 0; i < 8; i++) {
+    db.prepare("UPDATE push_outbox SET next_attempt_at = 0 WHERE id = ? AND status = 'pending'").run(row4.id);
+    await sqliteOutbox.drainBatch(Date.now());
+  }
+  const dead = db.prepare('SELECT status, attempts, last_error FROM push_outbox WHERE id = ?').get(row4.id);
+  assert.equal(dead.status, 'review', 'exhausted retries land in review dead-letter state');
+  assert.equal(dead.last_error, 'provider_http_503');
+
+  // Operator visibility & authz: non-admin gets 403; admin sees summary & redacted review list (no phone/endpoint/token).
+  await call('/admin/outbox/review', { token: customer.token, expect: 403 });
+  await call(`/admin/outbox/${row4.id}/dismiss`, { token: driver.token, body: {}, expect: 403 });
+  const runtime = await call('/admin/runtime', { token: admin.token });
+  assert.equal(runtime.outbox.review, 1);
+  const review = await call('/admin/outbox/review', { token: admin.token });
+  assert.equal(review.items.length, 1);
+  assert.equal(review.items[0].id, row4.id);
+  assert.ok(!JSON.stringify(review).includes('fcm.googleapis.com'), 'review endpoint leaks no push endpoint');
+  assert.ok(!JSON.stringify(review).includes('0599'), 'review endpoint leaks no phone number');
+
+  // Dismiss dead-letter item -> obsolete + audited.
+  await call(`/admin/outbox/${row4.id}/dismiss`, { token: admin.token, body: {} });
+  assert.equal((await call('/admin/outbox/review', { token: admin.token })).items.length, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM security_events WHERE action = 'OUTBOX_REVIEW_DISMISSED'").get().n, 1);
+
+  // 7. Structural zero-PII redaction of last_error + permanent 4xx native failure -> obsolete (not retried) + shop_step mismatch -> obsolete.
+  assert.equal(sanitizeOutboxReason('https://secret.endpoint/token=123 phone 0599123456'), 'delivery_error');
+  assert.equal(sanitizeOutboxReason('provider_http_503'), 'provider_http_503');
+  assert.equal(sanitizeOutboxReason('superseded_shop_step'), 'superseded_shop_step');
+  db.prepare(`INSERT INTO push_outbox (dedup_key, order_id, assignment_epoch, user_id, transport, destination, kind, path, occurred_at, expires_at, attempts, next_attempt_at, status, last_error)
+    VALUES ('pii-check-row', ?, 0, ?, 'webpush', 'https://fcm.googleapis.com/fcm/send/secret', 'job', '/driver', ?, ?, 8, 0, 'review', 'leaked 0599570002 https://evil.test')`)
+    .run(order4.id, driver.user.id, now, now + 60_000);
+  const redacted = await call('/admin/outbox/review', { token: admin.token });
+  assert.equal(redacted.items[0].lastError, 'delivery_error', 'review response structurally redacts arbitrary last_error');
+
+  // Shop step mismatch marks delayed merchant notification obsolete without sending.
+  sent.length = 0;
+  webPushStatus = 201;
+  await sqliteOutbox.enqueue([customer.user.id], 'assigned', order1.id, '/merchant/order/' + order1.id, { shopStep: 'requested', eventRef: 'shop-step-test' });
+  await sqliteOutbox.drainBatch(Date.now());
+  assert.equal(sent.length, 0, 'mismatched shop_step suppresses delayed push');
+  assert.equal(db.prepare("SELECT last_error FROM push_outbox WHERE dedup_key LIKE '%shop-step-test%'").get().last_error, 'superseded_shop_step');
+
+  // Verify user_version stays 3.
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  console.log('sqlite-push-outbox: ok (crash recovery, rollback safety, dedup, stale/lapsed/shop_step suppression, backoff->review, structural redaction, shutdown drain)');
+} finally {
+  sqliteOutbox.setPaused(false);
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+}

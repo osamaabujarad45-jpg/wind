@@ -61,6 +61,7 @@ import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
+import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1300,7 +1301,9 @@ const opencodeService = createOpencode(persistence, fail);
 registerOpencodeRoutes(route, opencodeService);
 const ops = new Ops(persistence, fail);
 registerOpsRoutes(route, ops);
-registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry });
+registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
+  outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined });
+registerOutboxAdminRoutes(route, { db: persistence, one, all, run, fail, need });
 registerDriverReceiptRoutes(route, { db: persistence, need, needActive, fail });
 registerCommandReceiptRoutes(route, { db: persistence, fail });
 registerCustodyRoutes(route, { db: persistence, fail });
@@ -2406,7 +2409,7 @@ async function pushKeys() {
     publicRaw: Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]) };
   return pushKeyCache;
 }
-// path opens a page that is not an order (order 0: cash, plans, admin queues); flushed only after the commit.
+// path opens a page that is not an order (order 0: cash, plans, admin queues); persisted atomically on both backends.
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
   const ids = userIds.filter((id): id is number => id != null);
@@ -2416,7 +2419,8 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
   const shopStep = accountModes && order && path?.startsWith('/merchant')
     ? (await one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', order))?.merchant_state ?? null
     : undefined;
-  persistence.defer(() => sendPush(ids, kind, order, path, { changeId, shopStep }));
+  const queued = await sqliteOutbox.enqueue(ids, kind, order, path, { changeId, shopStep });
+  if (queued > 0) persistence.defer(() => sqliteOutbox.nudge());
 };
 
 // shopStep: where the shop had got to with the order when the notice was made.
@@ -2695,56 +2699,63 @@ export async function alertMissedBackup(now = Date.now()) {
   if (sent) await flushPush();
   return sent;
 }
-async function sendPush(userIds: number[], kind: PushKind, order: number, path: string | undefined, context: PushContext) {
-  const url = path ?? (kind === 'job' ? '/driver' : `/order/${order}`);
-  const ids = userIds.map(() => '?').join(',');
-  const urgent = isUrgentPushKind(kind), ttl = kind === 'job' ? 300 : kind === 'offer' ? OFFER_TTL / 1000 : 3600;
-  for (const s of (await all(`SELECT * FROM push_subscriptions WHERE user_id IN (${ids})`, ...userIds)))
-    void persistence.detached(() => capped(() => deliverWebPush(s, kind, order, url, urgent ? 'high' : 'normal', ttl, context)));
-  // Ending a session removes its token (foreign key), and blocking an account ends its sessions, so each row here is live.
-  for (const t of (await all(`SELECT * FROM native_push_tokens WHERE user_id IN (${ids})`, ...userIds)))
-    if (!nativeSuppression(t.prefs_json, kind, t.disabled_at))
-      void persistence.detached(() => capped(async () => {
-        const current = await one('SELECT * FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?',
-          t.token_hash, t.user_id, t.auth_session_hash, t.device_hash);
-        if (current && !nativeSuppression(current.prefs_json, kind, current.disabled_at)) {
-          const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, order, url, context);
-          if (target) {
-            const { urgent: targetUrgent, ...payload } = target;
-            await deliverNative(current, JSON.stringify({ ...payload, lang: current.lang }), ttl, targetUrgent);
-          }
-        }
-      }));
-}
-
 let pushInFlight = 0; const pushWaiters: (() => void)[] = [];
-async function capped(delivery: () => Promise<void>) {
+async function capped<T>(delivery: () => Promise<T>): Promise<T> {
   if (pushInFlight >= 8) await new Promise<void>(done => pushWaiters.push(done));
   pushInFlight++;
-  try { await delivery(); } finally { pushInFlight--; pushWaiters.shift()?.(); }
+  try { return await delivery(); } finally { pushInFlight--; pushWaiters.shift()?.(); }
 }
-// ponytail: reads the send ticket only; Expo receipts catch later failures, add them when the pilot shows stale tokens.
-async function deliverNative(t: Row, message: string, ttl: number, urgent: boolean) {
-  try { await sendExpoPush(t, message, ttl, urgent); }
-  catch (error) { if (isDeviceNotRegistered(error)) await run('DELETE FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?', t.token_hash, t.user_id, t.auth_session_hash, t.device_hash); /* otherwise best effort, like web push */ }
+
+async function deliverOutboxNative(row: SqliteOutboxRow, ttl: number): Promise<DeliveryOutcome> {
+  return capped(async () => {
+    const current = await one('SELECT * FROM native_push_tokens WHERE token_hash = ? AND user_id = ?', row.destination, row.user_id);
+    if (!current || nativeSuppression(current.prefs_json, row.kind, current.disabled_at))
+      return { state: 'obsolete', reason: 'token_missing_or_suppressed' };
+    const kind = row.kind as PushKind;
+    const url = row.path ?? (kind === 'job' ? '/driver' : `/order/${row.order_id}`);
+    const context: PushContext = { ...(row.change_id != null && { changeId: row.change_id }), ...(row.shop_step !== null && { shopStep: row.shop_step }) };
+    const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, row.order_id, url, context);
+    if (!target) return { state: 'obsolete', reason: 'target_unauthorized' };
+    const { urgent: targetUrgent, ...payload } = target;
+    try {
+      await sendExpoPush(current, JSON.stringify({ ...payload, lang: current.lang }), ttl, targetUrgent);
+      return { state: 'delivered' };
+    } catch (error) {
+      if (isDeviceNotRegistered(error)) {
+        await run('DELETE FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?',
+          current.token_hash, current.user_id, current.auth_session_hash, current.device_hash);
+        return { state: 'obsolete', reason: 'device_not_registered' };
+      }
+      const status = (error as { providerStatus?: number } | null)?.providerStatus;
+      if (typeof status === 'number' && status >= 400 && status < 500 && status !== 429)
+        return { state: 'obsolete', reason: `provider_http_${status}` };
+      if (typeof status === 'number' && (status === 429 || status >= 500))
+        return { state: 'retry', reason: `provider_http_${status}` };
+      return { state: 'retry', reason: 'expo_error' };
+    }
+  });
 }
-async function deliverWebPush(original: Row, kind: PushKind, order: number, url: string, urgency: string, ttl: number, context: PushContext) {
-  try {
+
+async function deliverOutboxWeb(row: SqliteOutboxRow, ttl: number, urgent: boolean): Promise<DeliveryOutcome> {
+  return capped(async () => {
     const { privateKey, publicRaw } = await pushKeys();
+    const kind = row.kind as PushKind;
+    const url = row.path ?? (kind === 'job' ? '/driver' : `/order/${row.order_id}`);
+    const context: PushContext = { ...(row.change_id != null && { changeId: row.change_id }), ...(row.shop_step !== null && { shopStep: row.shop_step }) };
+    const urgency = urgent ? 'high' : 'normal';
     // SQLite serializes the final authority read with launching the provider request. Await the network outside the lock.
     const attempt = await persistence.transaction(async () => {
-      const sessionHash = original.auth_session_hash ?? null;
-      const s = await one('SELECT * FROM push_subscriptions WHERE endpoint = ? AND user_id = ? AND auth_session_hash IS ?',
-        original.endpoint, original.user_id, sessionHash);
-      if (!s) return;
+      const s = await one('SELECT * FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', row.destination, row.user_id);
+      if (!s) return null;
+      const sessionHash = s.auth_session_hash ?? null;
       let target;
-      if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, order, url, context);
+      if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, row.order_id, url, context);
       else {
         const session = await livePushSession(s.user_id, sessionHash);
         if (session && !suppressAdminPush(session.role))
-          target = sessionHash ? { kind, order, url, urgent: urgency === 'high' } : { kind: 'account_update', order: 0, url: '/', urgent: urgency === 'high' };
+          target = sessionHash ? { kind, order: row.order_id, url, urgent: urgency === 'high' } : { kind: 'account_update' as PushKind, order: 0, url: '/', urgent: urgency === 'high' };
       }
-      if (!target) return;
+      if (!target) return null;
       const { urgent: targetUrgent, ...payload } = target;
       const message = JSON.stringify({ ...payload, kind: webPushKind(payload.kind), lang: s.lang });
       const response = fetch(s.endpoint as string, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
@@ -2752,15 +2763,33 @@ async function deliverWebPush(original: Row, kind: PushKind, order: number, url:
         headers: { TTL: String(ttl), Urgency: targetUrgent ? 'high' : 'normal', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: vapid(s.endpoint as string, publicRaw, privateKey, PUSH_SUBJECT()) } }).catch(() => null);
       return { s, response };
     }, { commandId: randomUUID() });
-    const res = await attempt?.response;
-    if (!res || !attempt) return;
-    await res.body?.cancel();
-    const { s } = attempt;
-    if (res.status === 404 || res.status === 410) await run(`DELETE FROM push_subscriptions
-      WHERE endpoint = ? AND user_id = ? AND auth_session_hash IS ? AND created_at = ?`,
-    s.endpoint, s.user_id, s.auth_session_hash ?? null, s.created_at); // leave a registration that replaced this one in flight
-  } catch { /* best effort: the app still shows everything on next open */ }
+    if (!attempt) return { state: 'obsolete', reason: 'subscription_or_target_missing' };
+    const res = await attempt.response;
+    if (!res) return { state: 'retry', reason: 'network_error' };
+    await res.body?.cancel().catch(() => {});
+    if (res.status >= 200 && res.status < 300) return { state: 'delivered' };
+    if (res.status === 404 || res.status === 410) {
+      const { s } = attempt;
+      await run(`DELETE FROM push_subscriptions
+        WHERE endpoint = ? AND user_id = ? AND auth_session_hash IS ? AND created_at = ?`,
+        s.endpoint, s.user_id, s.auth_session_hash ?? null, s.created_at);
+      return { state: 'obsolete', reason: `provider_http_${res.status}` };
+    }
+    if (res.status >= 500 || res.status === 429) return { state: 'retry', reason: `provider_http_${res.status}` };
+    return { state: 'obsolete', reason: `provider_http_${res.status}` };
+  });
 }
+
+export const sqliteOutbox = new SqlitePushOutbox({
+  db: persistence,
+  one,
+  all,
+  run,
+  offerTtlMs: OFFER_TTL,
+  releaseBeforeMs: RELEASE_BEFORE,
+  deliverWeb: deliverOutboxWeb,
+  deliverNative: (row, ttl) => deliverOutboxNative(row, ttl),
+});
 /** A new job reaches free, approved drivers whose vehicle can take it (at most 100 per order). */
 async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number) {
   if (order.service === 'shop') {
@@ -6468,6 +6497,9 @@ let presenceSweepRunning = false;
 let firebaseSweepTimer: ReturnType<typeof setInterval> | undefined;
 let firebaseSweepJob: Promise<void> = Promise.resolve();
 let firebaseSweepRunning = false;
+let outboxSweepTimer: ReturnType<typeof setInterval> | undefined;
+let outboxSweepJob: Promise<void> = Promise.resolve();
+let outboxSweepRunning = false;
 server.on('listening', () => {
   const minimumBuild = process.env.WIND_MIN_CLIENT_BUILD;
   if (minimumBuild && !(Number.isSafeInteger(Number(minimumBuild)) && Number(minimumBuild) > 0))
@@ -6496,6 +6528,20 @@ server.on('listening', () => {
   sweepFirebase();
   firebaseSweepTimer = setInterval(sweepFirebase, 60_000);
   firebaseSweepTimer.unref();
+  if (persistence.backend === 'sqlite') {
+    const sweepOutbox = () => {
+      if (outboxSweepRunning || draining) return;
+      outboxSweepRunning = true;
+      outboxSweepJob = persistence.detached(async () => {
+        await sqliteOutbox.recoverExpiredLeases();
+        await sqliteOutbox.drainBatch();
+      }).catch(error => { logServerError('outbox_worker_failed', error); })
+        .finally(() => { outboxSweepRunning = false; });
+    };
+    sweepOutbox();
+    outboxSweepTimer = setInterval(sweepOutbox, 2_000);
+    outboxSweepTimer.unref();
+  }
 });
 
 export async function pruneExpired() {
@@ -6504,6 +6550,7 @@ export async function pruneExpired() {
   (await run('DELETE FROM push_subscriptions WHERE user_id NOT IN (SELECT user_id FROM sessions)')); // the last session gone, no browser should keep alerting
   (await run('DELETE FROM request_limits WHERE until < ?', now));
   await run('DELETE FROM checkpoint_reports WHERE created_at < ?', now - 30 * DAY); // only the last two hours are shown
+  if (persistence.backend === 'sqlite') await sqliteOutbox.prune(now);
 }
 
 async function rollbackSqliteProfiles() {
@@ -6560,11 +6607,12 @@ export async function shutdown() {
   draining = true;
   if(presenceSweepTimer)clearInterval(presenceSweepTimer);
   if(firebaseSweepTimer)clearInterval(firebaseSweepTimer);
+  if(outboxSweepTimer)clearInterval(outboxSweepTimer);
   fixWaiters.forEach(set => set.forEach(waiter => waiter.wake())); // live watchers answer now instead of holding the close
   const force = setTimeout(() => server.closeAllConnections(), 10_000);
   force.unref();
   try { await new Promise<void>(resolve => server.close(() => resolve())); }
-  finally { clearTimeout(force); await presenceSweepJob; await firebaseSweepJob; await firebaseEmail.drain(); await phoneIdentity.drain(); await closePasswordHasher(); await persistence.close(); db.close(); }
+  finally { clearTimeout(force); await presenceSweepJob; await firebaseSweepJob; await sqliteOutbox.drainAndStop(); await outboxSweepJob; await firebaseEmail.drain(); await phoneIdentity.drain(); await closePasswordHasher(); await persistence.close(); db.close(); }
 }
 
 // Phones aren't verified by SMS, so admin rights are granted from the server shell, never over the API.

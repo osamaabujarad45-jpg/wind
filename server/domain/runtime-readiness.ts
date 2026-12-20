@@ -5,6 +5,7 @@ import type { Persistence } from '../db/persistence.ts';
 import { boardingEnabled } from './ride-lifecycle.ts';
 import { dispatchEnabled } from './eligibility.ts';
 import { readDiagnostics } from '../../src/client-diagnostics.ts';
+import type { SqliteOutboxSummary } from './sqlite-outbox.ts';
 import type { TelemetrySnapshot } from './telemetry.ts';
 
 /** Every migration the explicit PostgreSQL runner records (server/db/postgres-schema.ts, POSTGRES_SCHEMA_VERSION); 24 was never
@@ -82,7 +83,8 @@ export function cashClientFenced(sent: string | string[] | undefined, production
 /** Additive operator detail; bare legacy /ready remains a storage probe, not a feature activation claim. */
 export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; need: (user: User, role: 'admin') => void;
   needActive: (user: User) => void; fail: (status: number, message: string) => never; limit: (key: string, count: number, window: number) => Promise<unknown>;
-  telemetry?: RuntimeTelemetry; backupStatus?: () => BackupStatus | Promise<BackupStatus>; dispatchTelemetry?: () => DispatchTelemetry | Promise<DispatchTelemetry> }) {
+  telemetry?: RuntimeTelemetry; backupStatus?: () => BackupStatus | Promise<BackupStatus>; dispatchTelemetry?: () => DispatchTelemetry | Promise<DispatchTelemetry>;
+  outboxSummary?: () => SqliteOutboxSummary | Promise<SqliteOutboxSummary> }) {
   const installed = async () => deps.db.backend === 'postgres'
     ? (await deps.db.all('SELECT version FROM schema_migrations')).map(row => Number(row.version)) : [];
   route('GET', '/api/runtime/configuration', async () => clientConfiguration());
@@ -105,9 +107,11 @@ export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; 
   route('GET', '/api/admin/runtime', async ({ user }) => {
     deps.need(user, 'admin');
     const operational = deps.telemetry || deps.backupStatus || deps.dispatchTelemetry;
+    const outbox = deps.outboxSummary ? await deps.outboxSummary() : undefined;
     return { schemaVersion: 1, backend: deps.db.backend, configurationRevision: clientConfiguration().revision,
       diagnostics: { scope: 'process_lifetime', sampleCount: diagnosticSamples, duplicatePossible: true },
       capabilities: capabilityState(await installed(), process.env, deps.db.backend === 'postgres'),
+      ...(outbox ? { outbox } : {}),
       ...(operational ? { telemetry: {
         http: deps.telemetry ? deps.telemetry.snapshot() : null,
         backup: deps.backupStatus ? await deps.backupStatus() : null,
