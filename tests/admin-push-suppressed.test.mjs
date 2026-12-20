@@ -7,7 +7,7 @@ const screen = readFileSync(new URL('../src/app/admin/index.tsx', import.meta.ur
 
 test('the Dashboard offers admin push only once the stats allow it', () => {
   assert.match(screen, /adminPushAvailable\?: false;/);
-  const slot = screen.match(/\{data && <View style=\{\{ marginTop: 16 \}\}>([\s\S]*?)<\/View>\}/);
+  const slot = screen.match(/\{data && <View style=\{\{ marginTop: space\[4\] \}\}>([\s\S]*?)<\/View>\}/);
   assert.ok(slot, 'the push slot waits for the stats, so no stale "On" shows while loading');
   assert.match(slot[1], /^\s*\{data\.adminPushAvailable === false \? <Row/, 'suppression replaces the toggle, it is not shown beside it');
   assert.match(slot[1], /\{c\.adminPushDashboard\}/);
