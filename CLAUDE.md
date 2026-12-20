@@ -1,6 +1,6 @@
 @AGENTS.md
 
-**Start here (26 Nov 2026):** Read `docs/CURRENT-WORK.md`, then `docs/PLAN-2026-11-26-CONTINUE.md`. The plan identifies the single active feature branch, current review evidence, retained worktrees and the next acceptance tasks. Compare historical claims with current code before selecting work.
+**Start here:** Read [`docs/INDEX.md`](docs/INDEX.md) for the canonical routing table, then [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md) for the live 1.1.18 release state, active branch and next tasks. Compare historical claims with current code before selecting work.
 
 **Historical research:** For a Fable feature comparison, use `docs/REA/2026-11-15-PLAN-VS-FABLE-PATH.md` and preserved branch `backup/fable-candidate6-20261115`. Earlier lead/map/phone handoffs remain evidence for their named revisions; the current continuation plan determines the work order and gates.
 
@@ -27,4 +27,4 @@ Default canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `read
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created lazily by `/domain-modeling`. See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` at the repo root (created lazily by `/domain-modeling`). See `docs/agents/domain.md`.

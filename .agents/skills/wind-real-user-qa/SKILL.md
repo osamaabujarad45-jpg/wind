@@ -1,11 +1,11 @@
 ---
 name: wind-real-user-qa
-description: Wind real-user UI, geometry, touch-obstruction, and end-to-end scenario QA methodology. Use whenever testing or auditing Wind screens, maps, sheets, cancel/remake flows, disabled controls, or running real-user acceptance on the physical Samsung Galaxy A53.
+description: Wind real-user UI, geometry, touch-obstruction, and end-to-end scenario QA methodology. Use whenever testing or auditing Wind screens, maps, sheets, cancel/remake flows, disabled controls, or running real-user acceptance on the physical OPPO CPH2127 (Galaxy A53 is historical).
 ---
 
 # Wind Real-User QA
 
-Automated checks that only assert `status === 200` or "button exists in DOM" miss visual overlaps, clipped sheets, crushed maps, obstructed tap targets, stale disabled buttons, and cross-screen transition regressions. This skill defines how to discover and prevent every real-user UI and workflow bug across Wind — in the cloud Docker sandbox (Playwright) and on the physical Samsung Galaxy A53 (`SM-A5360`, adb serial `R5CTB0FJP9Z`).
+Automated checks that only assert `status === 200` or "button exists in DOM" miss visual overlaps, clipped sheets, crushed maps, obstructed tap targets, stale disabled buttons, and cross-screen transition regressions. This skill defines how to discover and prevent every real-user UI and workflow bug across Wind — in the cloud Docker sandbox (Playwright) and on the physical **OPPO `CPH2127`** (verify current device ID each time; Samsung Galaxy A53 `SM-A5360` / `R5CTB0FJP9Z` is historical).
 
 ## 1. Automated Geometry & Interaction Invariants (run on every screen and state)
 
@@ -39,9 +39,9 @@ Every comprehensive QA sweep must cover all roles and exception paths (not only 
 - **Merchant:** `Inbox`, `Order detail` (state reset + in-flight request isolation across order navigation, busy locks), `Catalogue` (per-item toggle lock), `Shop` settings, `Account`.
 - **Admin:** `Dashboard`, `Orders`, `Approvals`, `Cash`, `Merchants` (non-empty commission validation + payout cap error on field), `Places`, `Settings`, `Subscriptions`, `Support` (draft preserved across thread switches + phone HW Back to list), `Users` (role-tab switch never leaks previous tab's rows), `More`.
 
-## 3. Running Real-User Simulation on the Physical Galaxy A53
+## 3. Running Real-User Simulation on the Physical OPPO `CPH2127`
 
-Never use an Android emulator (`AGENTS.md`). All device testing runs on the connected physical Samsung Galaxy A53 (`SM-A5360`, serial `R5CTB0FJP9Z`):
+Never use an Android emulator (`AGENTS.md`). All device testing runs on the connected physical **OPPO `CPH2127`** (verify the current adb device ID each time; Samsung Galaxy A53 `SM-A5360` / `R5CTB0FJP9Z` is historical):
 
 ### A. Android Chrome with the cloud Docker sandbox
 ```bash
@@ -56,7 +56,7 @@ npm run test:phone-real-user
 ```bash
 node scripts/check-phone-real-user.mjs --native-audit
 ```
-- Captures `adb shell uiautomator dump` and `screencap` of the currently visible native Android screen on the Galaxy A53 (e.g. an isolated test build like `ps.wind.app.testcustomer`).
+- Captures `adb shell uiautomator dump` and `screencap` of the currently visible native Android screen on the physical OPPO `CPH2127` (e.g. an isolated test build like `ps.wind.app.testcustomer`).
 - Parses every clickable/enabled/disabled Android View node's `[left,top][right,bottom]` bounds and reports:
   - Overlapping sibling clickable bounds (`> 6px` both axes)
   - Undersized touch targets (`< 44dp` scaled by device density)
