@@ -18,7 +18,7 @@ export default function MerchantOrder() {
   const { id } = useLocalSearchParams<{ id: string }>();
   // The route is reused when the shop opens a different order, so remounting by id resets every local editor cleanly
   // without render-phase setState or a stale frame from the previous order.
-  return <MerchantOrderDetail key={id} id={id} />;
+  return <MerchantOrderDetail key={`merchant-order-${id}`} id={id} />;
 }
 
 function MerchantOrderDetail({ id }: { id: string }) {
