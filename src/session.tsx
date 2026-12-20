@@ -28,13 +28,20 @@ import { activeMarket, resolveSessionMarket, type MarketPack } from './market-pa
 import { resolveMarketPaymentRails, resolveSessionPaymentMethods, type MarketPaymentMethods } from './payment-rails';
 import type { AccountMode, Plan, Service, Settings, Subscription, User } from './model';
 
+const validServices: readonly Service[] = ['ride', 'parcel', 'freight', 'shop'];
+const parseEnabledServices = (raw: unknown): Service[] | null => {
+  if (!Array.isArray(raw)) return null;
+  const list = validServices.filter(s => raw.includes(s));
+  return list.length ? list : null;
+};
+
 export type Language = 'ar' | 'en';
 export type Me = { user: User; plan: Plan | null; subscription: Subscription | null; settings: Settings;
   profilePreview?: import('./model').ProfilePreview;
   accountProfile?: import('./model').ProfilePreview & { captainOnline: boolean; workInHand: boolean; shopOrdersOpen?: number;
     captainOfflineReason?: 'ride_due' | 'idle' | 'launch' | null; updates?: { count: number; ref: string | null } };
   rideOfferSeconds?: 20 | 30 | 40;
-  capabilities?: { enabledServices: Service[]; pooling: boolean; emailVerification?: boolean; emailVerificationLink?: boolean; emailResetLinkProof?: boolean;
+  capabilities?: { enabledServices: Service[]; pooling: boolean; subscriptions?: boolean; emailVerification?: boolean; emailVerificationLink?: boolean; emailResetLinkProof?: boolean;
     offerRecoveryEmail?: boolean; declaredScope?: boolean; driverPresence?: boolean; accountProfiles?: boolean } };
 
 type Session = {
@@ -44,6 +51,7 @@ type Session = {
   locationCleanupRequired: boolean;
   offlineSummary: OfflineSummary | null;
   me: Me | null;
+  publicEnabledServices: Service[] | null;
   market: MarketPack;
   paymentMethods: MarketPaymentMethods;
   onboarded: boolean;
@@ -89,14 +97,29 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const signedInUser = useRef<number | null>(null);
   useEffect(() => { meRef.current = me; if (me) signedInUser.current = me.user.id; }, [me]);
   const [onboarded, setOnboarded] = useState(false);
+  const [publicEnabledServices, setPublicEnabledServices] = useState<Service[] | null>(null);
   const [market, setMarket] = useState<MarketPack>(() => activeMarket());
   const [paymentMethods, setPaymentMethods] = useState<MarketPaymentMethods>(() => resolveMarketPaymentRails(activeMarket()));
   const lastPaymentMethodsJson = useRef<string>(JSON.stringify(resolveMarketPaymentRails(activeMarket())));
   const [language, setLanguageState] = useState<Language>(getLocales()[0]?.languageCode === 'en' ? 'en' : 'ar');
   useEffect(() => {
     let mounted = true;
+    void storage.get('wind.lastEnabledServices').then(raw => {
+      if (!mounted || !raw) return;
+      try {
+        const cached = parseEnabledServices(JSON.parse(raw));
+        if (cached) setPublicEnabledServices(prev => prev ?? cached);
+      } catch { /* ignore corrupt cache */ }
+    }).catch(() => {});
     // Currency discovery must not wait for an optional payment-methods request.
-    const marketRequest = api<unknown>('/markets').then(resolveSessionMarket, () => activeMarket());
+    const marketRequest = api<unknown>('/markets').then(payload => {
+      const advertised = parseEnabledServices((payload as { enabledServices?: unknown } | null)?.enabledServices);
+      if (mounted && advertised) {
+        setPublicEnabledServices(advertised);
+        void storage.set('wind.lastEnabledServices', JSON.stringify(advertised)).catch(() => {});
+      }
+      return resolveSessionMarket(payload);
+    }, () => activeMarket());
     const methodsRequest = api<unknown>('/payments/methods').catch(() => null);
     void marketRequest.then(nextMarket => {
       if (!mounted) return;
@@ -259,6 +282,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (signedInUser.current !== null && signedInUser.current !== data.user.id) clearHomeDestination();
     signedInUser.current = data.user.id;
     setShopCartUser(data.user.id);
+    const advertised = parseEnabledServices(data.capabilities?.enabledServices);
+    if (advertised) {
+      setPublicEnabledServices(advertised);
+      void storage.set('wind.lastEnabledServices', JSON.stringify(advertised)).catch(() => {});
+    }
     const serialized = JSON.stringify(data);
     if (meRef.current === null || lastMe.current?.credential !== credential || lastMe.current.json !== serialized) {
       lastMe.current = { credential, json: serialized };
@@ -584,9 +612,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const isReady = ready && !endingSession;
   const value = useMemo<Session>(() => ({
     // Sign-in requests use the API session revision. Wait until the old credential is detached before exposing Auth.
-    ready: isReady, signingOut: isSigningOut, offline, locationCleanupRequired, offlineSummary, me, market, paymentMethods, language, refresh, refreshAccount, forget: ended, onboarded,
+    ready: isReady, signingOut: isSigningOut, offline, locationCleanupRequired, offlineSummary, me, publicEnabledServices, market, paymentMethods, language, refresh, refreshAccount, forget: ended, onboarded,
     switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut,
-  }), [isReady, isSigningOut, offline, locationCleanupRequired, offlineSummary, me, market, paymentMethods, language, refresh, refreshAccount, ended, onboarded,
+  }), [isReady, isSigningOut, offline, locationCleanupRequired, offlineSummary, me, publicEnabledServices, market, paymentMethods, language, refresh, refreshAccount, ended, onboarded,
     switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

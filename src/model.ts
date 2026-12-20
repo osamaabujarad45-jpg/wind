@@ -209,6 +209,58 @@ export function invalidSetting(values: Record<string, number>): keyof Settings |
   return null;
 }
 
+/** Validate a server-published service allowlist (fails closed to null on missing/malformed payloads). */
+export function parseEnabledServices(raw: unknown): Service[] | null {
+  if (!Array.isArray(raw)) return null;
+  const valid = services.filter(s => raw.includes(s));
+  return valid.length ? valid : null;
+}
+
+/** ONE-13: only show or edit tariffs that belong to active service lines (or core cash/commission controls). */
+export function settingVisible(
+  key: keyof Settings,
+  enabled?: readonly Service[] | null,
+  options?: { payrollAvailable?: boolean; pooling?: boolean; subscriptions?: boolean },
+): boolean {
+  const has = (s: Service) => (enabled ? enabled.includes(s) : s === 'parcel');
+  switch (key) {
+    case 'parcelPrice':
+    case 'parcelLarge':
+      return has('parcel');
+    case 'pickupPayPerKm':
+      return options?.payrollAvailable !== false && (has('parcel') || has('freight') || has('shop'));
+    case 'rideBase':
+    case 'ridePerKm':
+      return has('ride');
+    case 'sharedDiscount':
+      return has('ride') && options?.pooling !== false;
+    case 'freightBase':
+    case 'freightPerKm':
+    case 'freightLarge':
+    case 'loadingHelp':
+      return has('freight');
+    case 'perMinute':
+    case 'nightExtra':
+      return has('ride') || has('freight');
+    case 'shopAgreeLimit':
+    case 'shopAcceptMinutes':
+    case 'shopConsentMinutes':
+    case 'shopNoCaptainMinutes':
+    case 'shopDispatchLeadMinutes':
+    case 'shopHandoverMinutes':
+      return has('shop');
+    case 'plusDiscount':
+    case 'proCommission':
+    case 'plusPrice':
+    case 'proPrice':
+      return options?.subscriptions !== false;
+    case 'commission':
+    case 'driverCashCap':
+    case 'orderCashCeiling':
+      return true;
+  }
+}
+
 export type User = {
   captainApproval?: { applicationId: string; revision: number; state: 'under_review' | 'review' };
   accountMode?: AccountMode;

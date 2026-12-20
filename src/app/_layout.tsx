@@ -131,6 +131,8 @@ function Routes() {
       <Stack.Screen name="place-suggest" />
       <Stack.Screen name="places" />
       <Stack.Screen name="wallet" />
+    </Stack.Protected>
+    <Stack.Protected guard={role === 'customer' && profile?.mode !== 'shop' && !!me?.capabilities?.enabledServices?.includes('shop')}>
       <Stack.Screen name="shop/index" />
       <Stack.Screen name="shop/[id]" />
       <Stack.Screen name="shop/cart" />

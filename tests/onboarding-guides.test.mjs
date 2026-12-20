@@ -51,7 +51,7 @@ function load(file, modules, globals = {}) {
 }
 
 // ---------- the tour ----------
-function tour({ language = 'en', me = null, theme = 'day', dims = { width: 390, height: 844, fontScale: 1 } } = {}) {
+function tour({ language = 'en', me = null, publicEnabledServices = null, theme = 'day', dims = { width: 390, height: 844, fontScale: 1 } } = {}) {
   const h = hooks(), pans = [], switched = [], taps = [];
   const element = (type, props) => ({ type, props });
   const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key]));
@@ -68,7 +68,7 @@ function tour({ language = 'en', me = null, theme = 'day', dims = { width: 390, 
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './install-link': { InstallLink: 'InstallLink' },
     './model': { aloud },
-    './session': { useSession: () => ({ me, language, setLanguage: next => switched.push(next) }) },
+    './session': { useSession: () => ({ me, publicEnabledServices, language, setLanguage: next => switched.push(next) }) },
     './ui': { ...ui, fill, haptic: { tap: () => taps.push(1) }, useCopy: () => ({ c: copy[language], language, rtl: language === 'ar' }) },
     './theme-context': themeContextMock(theme),
   });
@@ -100,7 +100,7 @@ const labelled = (tree, label) => nodes(tree).find(n => n.props.accessibilityLab
 test('the tour shows a slide per enabled line and closes with cash and the live map', () => {
   const t = tour();
   const tourSlides = enabled => [...t.exports.tourSlides(enabled)]; // copied out of the module's realm
-  assert.deepEqual(tourSlides(undefined), ['ride', 'parcel', 'shop', 'cash'], 'signed out, the account lines are unknown: all four');
+  assert.deepEqual(tourSlides(undefined), ['cash'], 'signed out with unknown lines fails closed to cash & live map');
   assert.deepEqual(tourSlides(['parcel']), ['parcel', 'cash']);
   assert.deepEqual(tourSlides(['freight']), ['parcel', 'cash'], 'a large load is Send too');
   assert.deepEqual(tourSlides(['ride', 'shop']), ['ride', 'shop', 'cash']);
@@ -108,7 +108,8 @@ test('the tour shows a slide per enabled line and closes with cash and the live 
 });
 
 test('Next, Back, Skip and the last button walk the four slides in English', () => {
-  const t = tour();
+  const allLines = ['ride', 'parcel', 'shop'];
+  const t = tour({ publicEnabledServices: allLines });
   let tree = t.render();
   assert.ok(texts(tree).includes('West Bank rides'));
   assert.ok(texts(tree).includes('See the price before you confirm'));
@@ -146,12 +147,13 @@ test('Next, Back, Skip and the last button walk the four slides in English', () 
   assert.ok(button(replay, 'Done'), 'the replay ends with Done');
   assert.ok(!nodes(replay).some(n => n.type === 'InstallLink'), 'the replay is only the tour');
 
-  const skipper = tour();
+  const skipper = tour({ publicEnabledServices: allLines });
   labelled(skipper.render(), 'Skip').props.onPress();
   assert.equal(skipper.done, 1, 'Skip finishes at once');
 });
 
 test('swipes turn the page in the reading direction: right advances in Arabic, left in English', () => {
+  const allLines = ['ride', 'parcel', 'shop'];
   const { swipeStep } = tour().exports;
   assert.equal(swipeStep(-80, 0, false), 1);
   assert.equal(swipeStep(80, 0, false), -1);
@@ -161,7 +163,7 @@ test('swipes turn the page in the reading direction: right advances in Arabic, l
   assert.equal(swipeStep(-30, -0.8, false), 1, 'a short fast flick is');
   assert.equal(swipeStep(-30, -0.1, false), 0);
 
-  const ar = tour({ language: 'ar' });
+  const ar = tour({ language: 'ar', publicEnabledServices: allLines });
   let tree = ar.render();
   assert.ok(texts(tree).includes('مشوارك في الضفة'));
   assert.ok(labelled(tree, 'Language: English'), 'the Arabic screen offers English, named in English');
@@ -176,7 +178,7 @@ test('swipes turn the page in the reading direction: right advances in Arabic, l
   pan.onPanResponderRelease({}, { dx: -90, vx: -0.2 });
   assert.ok(texts(ar.render()).includes('مشوارك في الضفة'), 'swiping left goes back in Arabic');
 
-  const en = tour();
+  const en = tour({ publicEnabledServices: allLines });
   en.render();
   en.pans[0].onPanResponderRelease({}, { dx: 90, vx: 0.2 });
   assert.ok(texts(en.render()).includes('West Bank rides'), 'swiping right on the first English slide stays put');
@@ -185,31 +187,33 @@ test('swipes turn the page in the reading direction: right advances in Arabic, l
 });
 
 test('the scene is hidden from screen readers, shrinks under large text or a short window, and the words are announced', () => {
+  const allLines = ['ride', 'parcel', 'shop'];
   const stage = tree => nodes(tree).find(n => n.props.accessibilityElementsHidden === true);
-  const full = stage(tour().render());
+  const full = stage(tour({ publicEnabledServices: allLines }).render());
   assert.equal(full.props.importantForAccessibility, 'no-hide-descendants');
   assert.equal(flat(full.props.style).width, 200);
-  assert.equal(flat(stage(tour({ dims: { width: 320, height: 844, fontScale: 2 } }).render()).props.style).width, 128, '200% text');
-  assert.equal(flat(stage(tour({ dims: { width: 390, height: 600, fontScale: 1 } }).render()).props.style).width, 128, 'short window');
-  const narrow = tour({ dims: { width: 320, height: 844, fontScale: 2 } }).render();
+  assert.equal(flat(stage(tour({ publicEnabledServices: allLines, dims: { width: 320, height: 844, fontScale: 2 } }).render()).props.style).width, 128, '200% text');
+  assert.equal(flat(stage(tour({ publicEnabledServices: allLines, dims: { width: 390, height: 600, fontScale: 1 } }).render()).props.style).width, 128, 'short window');
+  const narrow = tour({ publicEnabledServices: allLines, dims: { width: 320, height: 844, fontScale: 2 } }).render();
   assert.ok(!texts(narrow).includes('Wind'), 'at 320 px and 200% the name yields to the pills');
   assert.equal(nodes(narrow).find(n => n.type === 'Logo').props.decorative, false, 'and the logo is named instead');
-  assert.ok(texts(tour().render()).includes('Wind'));
+  assert.ok(texts(tour({ publicEnabledServices: allLines }).render()).includes('Wind'));
   const { stageSize } = tour().exports;
   assert.equal(stageSize(1.5, 640), 200);
   assert.equal(stageSize(1.51, 900), 128);
-  const tree = tour().render();
+  const tree = tour({ publicEnabledServices: allLines }).render();
   const live = nodes(tree).find(n => n.props.accessibilityLiveRegion === 'polite');
   assert.ok(texts(live).includes('West Bank rides'), 'the live region holds the slide words');
   assert.ok(nodes(tree).some(n => n.props['data-pan']), 'the swipe area carries the pan handlers');
 });
 
 test('every scene draws only theme colours, in Day and in Night, and mirrors its route in Arabic', () => {
+  const allLines = ['ride', 'parcel', 'shop'];
   for (const theme of ['day', 'night']) {
     const kit = themeKit(theme);
     const allowed = new Set([...Object.values(palettes[theme]), ...Object.values(lines[theme]).flatMap(l => [l.color, l.tint])].map(v => v.toUpperCase()));
     for (const language of ['en', 'ar']) {
-      const t = tour({ theme, language });
+      const t = tour({ theme, language, publicEnabledServices: allLines });
       let tree = t.render();
       for (let slide = 0; slide < 4; slide++) {
         const scene = expand(nodes(tree).find(n => n.props.accessibilityElementsHidden === true));
@@ -227,7 +231,7 @@ test('every scene draws only theme colours, in Day and in Night, and mirrors its
     }
   }
   const ring = language => {
-    const scene = expand(nodes(tour({ language }).render()).find(n => n.props.accessibilityElementsHidden === true));
+    const scene = expand(nodes(tour({ language, publicEnabledServices: allLines }).render()).find(n => n.props.accessibilityElementsHidden === true));
     return flat(nodes(scene).find(n => flat(n.props.style).borderWidth >= 3).props.style).left;
   };
   assert.equal(ring('en') + ring('ar') + 18, 200, 'the pickup ring sits at the mirrored start in Arabic');

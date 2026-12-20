@@ -1,4 +1,4 @@
-// Wind 4 first run: one screen, no carousel. The brand at dusk over the hills, one sentence of what Wind does, the three
+// Wind 4 first run: one screen, no carousel. The brand at dusk over the hills, one sentence of what Wind does, the active
 // lines, one button. Permissions are asked later, at the moment each is needed (location when a pickup is set, notifications
 // after the first booking), so nothing here asks for anything.
 import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -19,14 +19,21 @@ export default function Welcome() {
   const { palette } = useTheme();
   const styles = useStyles();
   const { width, height } = useWindowDimensions();
-  const { finishOnboarding, language, setLanguage } = useSession();
+  const { finishOnboarding, language, setLanguage, me, publicEnabledServices } = useSession();
   const { c } = useCopy();
   const column = Math.min(width, 640);
   // Cap the hero by the viewport too, so a landscape or short window keeps the Start button in reach without scrolling.
   const hero = Math.min(Math.round(column * HERO_RATIO), Math.round(height * 0.52));
-  const lines: { icon: IconName; label: string }[] = [
-    { icon: 'car-outline', label: c.personalRide }, { icon: 'cube-outline', label: c.personalSend }, { icon: 'bag-handle-outline', label: c.personalShop },
+  const known = me?.capabilities?.enabledServices ?? publicEnabledServices;
+  const lines: { icon: IconName; label: string }[] = !known ? [] : [
+    ...(known.includes('ride') ? [{ icon: 'car-outline' as const, label: c.personalRide }] : []),
+    ...(known.includes('parcel') || known.includes('freight') ? [{ icon: 'cube-outline' as const, label: c.personalSend }] : []),
+    ...(known.includes('shop') ? [{ icon: 'bag-handle-outline' as const, label: c.personalShop }] : []),
   ];
+  const body = !known?.length ? c.welcomeBodyNeutral
+    : known.every(s => s === 'parcel' || s === 'freight') ? c.welcomeBodyParcel
+    : known.includes('ride') && (known.includes('parcel') || known.includes('freight')) && known.includes('shop') ? c.welcomeBody
+    : c.welcomeBodyNeutral;
 
   return <View style={styles.root}>
     {/* The dusk hero is always dark at the top edge, even in Day theme. */}
@@ -50,13 +57,13 @@ export default function Welcome() {
       </View>
       <SafeAreaView edges={['bottom']} style={[styles.sheet, { width: column }]}>
         <Txt variant="h1" header>{c.welcomeTitle}</Txt>
-        <Txt style={{ color: palette.secondary }}>{c.welcomeBody}</Txt>
-        <Row gap={8} style={{ flexWrap: 'wrap' }}>
+        <Txt style={{ color: palette.secondary }}>{body}</Txt>
+        {lines.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap' }}>
           {lines.map(line => <Row key={line.icon} gap={6} style={styles.line}>
             <Ionicons name={line.icon} size={iconSize.md} color={palette.clayInk} />
             <Txt variant="label">{line.label}</Txt>
           </Row>)}
-        </Row>
+        </Row>}
         <View style={{ gap: 8, marginTop: 4 }}>
           <Button title={c.welcomeStart} onPress={finishOnboarding} />
           <InstallLink />

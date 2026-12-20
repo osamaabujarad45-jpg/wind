@@ -63,7 +63,12 @@ function BookForm() {
   const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
   const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
-  const [service, setService] = useState<Service>(params.service === 'ride' || params.service === 'freight' ? params.service : 'parcel');
+  const [service, setService] = useState<Service>(() => {
+    const allowed = me?.capabilities?.enabledServices ?? ['parcel'];
+    if (params.service === 'ride' && allowed.includes('ride')) return 'ride';
+    if (params.service === 'freight' && allowed.includes('freight')) return 'freight';
+    return allowed.includes('parcel') ? 'parcel' : allowed.find(s => s !== 'shop') ?? 'parcel';
+  });
   const [freight, setFreight] = useState(emptyFreightDraft);
   const [loadingHours, setLoadingHours] = useState(2);
   // a ride meets its passenger and drops them off: its place words differ from a parcel's
