@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, useApi } from '../../api';
@@ -43,8 +43,11 @@ export default function Earnings() {
   const meter = cashMeter(balance?.exposureCents, balance?.capCents);
   const pending = balance?.entries.filter(entry => entry.status === 'pending') ?? [];
   // Bind the footer to one entry, including across polls. A confirmed or removed row must not turn a repeat tap into a different handover.
-  if (selected === null && pending.length === 1) setSelected(pending[0]!.id);
-  const handover = pending.find(entry => entry.id === (busy ?? selected));
+  const autoSelectedId = pending.length === 1 ? pending[0]!.id : null;
+  useEffect(() => {
+    if (selected === null && autoSelectedId !== null) setSelected(autoSelectedId);
+  }, [selected, autoSelectedId]);
+  const handover = pending.find(entry => entry.id === (busy ?? (selected ?? autoSelectedId)));
   const reference = (entry: CashEntry) => entry.reference ? ltr(entry.reference) : undefined;
   const handoverValue = (entry: CashEntry) => [money(entry.amountCents / 100), reference(entry)].filter(Boolean).join(' · ');
 

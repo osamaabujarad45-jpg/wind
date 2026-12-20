@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { KeyboardAvoidingView, Linking, Platform, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { api, ApiError, SUPPORT_URL } from '../api';
 import { isolate, type AccountMode } from '../model';
 import { captainStateLabel, shopStateLabel } from '../profile-switch';
@@ -11,7 +11,7 @@ const home = { personal: '/', captain: '/driver', shop: '/merchant' } as const;
 
 export default function Profiles() {
   const { me, switchMode, refreshAccount } = useSession();
-  const { c, err } = useCopy();
+  const { c, err, openLink } = useCopy();
   const profile = me?.accountProfile;
   const { notice: noticeRef } = useLocalSearchParams<{ notice?: string }>();
   const [done, setDone] = useState<AccountMode | null>(null);
@@ -162,7 +162,7 @@ export default function Profiles() {
           {statusOpen && !profile.captain.available && <ListRow
             label={SUPPORT_URL?.startsWith('https://wa.me/') ? c.whatsappSupport : c.support}
             icon={SUPPORT_URL?.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} disabled={busy}
-            onPress={() => { if (SUPPORT_URL) void Linking.openURL(SUPPORT_URL); else router.push('/support'); }} />}
+            onPress={() => { if (SUPPORT_URL) openLink(SUPPORT_URL); else router.push('/support'); }} />}
         </View>}
         {profile.shop && <ListRow below multiline icon="storefront-outline" label={isolate(profile.shop.name)} value={rowState('shop',
           shopStateLabel(c, profile.shop.state), profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : undefined)}

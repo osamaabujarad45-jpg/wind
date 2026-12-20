@@ -5,7 +5,7 @@ import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, crowKm, isolate, ltr, orderCode, type Order } from './model';
 import { kmLabel } from './map-math';
-import { palettes } from './theme';
+import { palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, Press, Row, Txt, useCopy } from './ui';
 import { MoneyLine, SafetyRow } from './wind-kit';
@@ -268,25 +268,25 @@ export function TripCallModal({ visible, name, phone, onDial, onMessage, onClose
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  sheetCard: { marginBottom: 14, gap: 12 },
+  sheetCard: { marginBottom: space[4], gap: space[3] },
   num: { fontVariant: ['tabular-nums'] },
   list: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
-  menuRow: { alignItems: 'center', gap: 12, paddingVertical: 12, minHeight: 56 },
+  menuRow: { alignItems: 'center', gap: space[3], paddingVertical: space[3], minHeight: sizes.row },
   menuDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
   menuGrow: { flex: 1, minWidth: 0, gap: 2 },
   rowLocked: { opacity: 0.6 },
-  reasonPanel: { paddingVertical: 10, gap: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
-  dot: { width: 8, height: 8, borderRadius: 4 },
+  reasonPanel: { paddingVertical: space[3], gap: space[3], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
+  dot: { width: space[2], height: space[2], borderRadius: space[1] },
   heroClock: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
-  summaryBox: { backgroundColor: palette.muted, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  noteBox: { backgroundColor: palette.muted, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  chipsWrap: { flexWrap: 'wrap', gap: 8 },
-  chip: { minHeight: 44, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
-  dangerTextBtn: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  callBackdrop: { flex: 1, paddingHorizontal: 20, paddingTop: 72, paddingBottom: 36 },
-  callInner: { flex: 1, alignItems: 'center', gap: 12 },
-  callSkyBox: { alignItems: 'flex-start', gap: 10, borderRadius: 12, padding: 14, width: '100%', marginTop: 8 },
-  callPrimaryBtn: { alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 56, paddingHorizontal: 28, borderRadius: 999 },
-  callCloseBtn: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
-  callMsgBtn: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, marginTop: 8 },
+  summaryBox: { backgroundColor: palette.muted, borderRadius: radius.md, paddingHorizontal: space[4], paddingVertical: space[3] },
+  noteBox: { backgroundColor: palette.muted, borderRadius: radius.md, paddingHorizontal: space[4], paddingVertical: space[3] },
+  chipsWrap: { flexWrap: 'wrap', gap: space[2] },
+  chip: { minHeight: sizes.touchMin, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  dangerTextBtn: { minHeight: sizes.control, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[3] },
+  callBackdrop: { flex: 1, paddingHorizontal: space[5], paddingTop: 72, paddingBottom: space[8] },
+  callInner: { flex: 1, alignItems: 'center', gap: space[3] },
+  callSkyBox: { alignItems: 'flex-start', gap: space[3], borderRadius: radius.md, padding: space[4], width: '100%', marginTop: space[2] },
+  callPrimaryBtn: { alignItems: 'center', justifyContent: 'center', gap: space[2], minHeight: sizes.controlLg, paddingHorizontal: space[6], borderRadius: radius.pill },
+  callCloseBtn: { width: sizes.controlLg, height: sizes.controlLg, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  callMsgBtn: { minHeight: sizes.control, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[4], marginTop: space[2] },
 }));

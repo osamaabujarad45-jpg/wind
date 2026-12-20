@@ -4,6 +4,7 @@ import { AdminActions, AdminLine, AdminStatus, useAdminColumns } from '../../adm
 import { api, useApi } from '../../api';
 import { isolate, ltr, type Subscription } from '../../model';
 import { useFormat } from '../../parts';
+import { useOnce } from '../../use-once';
 import { Button, confirm, Empty, ErrorText, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 
 export default function Subscriptions() {
@@ -14,9 +15,10 @@ export default function Subscriptions() {
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
   const list = useRef<ScrollView>(null);
+  const once = useOnce();
   const fail = (message: string) => { setActionError(message); list.current?.scrollTo({ y: 0 }); };
 
-  async function decide(sub: Subscription, action: 'activate' | 'reject') {
+  const decide = (sub: Subscription, action: 'activate' | 'reject') => once(async () => {
     setBusy(`${sub.id}${action}`);
     setActionError('');
     try {
@@ -26,9 +28,10 @@ export default function Subscriptions() {
     } catch (e) {
       fail(err(e));
       await reload(); // another admin may have decided it while the confirmation was open
+    } finally {
+      setBusy(null);
     }
-    setBusy(null);
-  }
+  });
 
   // A-03: a decision names who, which plan and how much before it is sent; activation is the admin confirming payment arrived.
   // A stacked second confirmation (two quick taps) can only send a decision the server's CAS already refuses.

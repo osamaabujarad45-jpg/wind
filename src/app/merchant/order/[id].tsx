@@ -15,8 +15,14 @@ import { useTheme } from '../../../theme-context';
 import { SkeletonCard, SkeletonList } from '../../../wind-kit';
 
 export default function MerchantOrder() {
-  const { palette } = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
+  // The route is reused when the shop opens a different order, so remounting by id resets every local editor cleanly
+  // without render-phase setState or a stale frame from the previous order.
+  return <MerchantOrderDetail key={id} id={id} />;
+}
+
+function MerchantOrderDetail({ id }: { id: string }) {
+  const { palette } = useTheme();
   const { c, language, money, rtl, err } = useCopy();
   const { time } = useFormat();
   const { data: order, error, reload, setData } = useApi<Order>(`/orders/${Number(id)}`, 10_000);
@@ -40,14 +46,6 @@ export default function MerchantOrder() {
   const idRef = useRef(id);
   useEffect(() => { idRef.current = id; }, [id]);
   const inFlightFor = useRef<string | null>(null);
-  // The route is reused when the shop opens a different order, so the local editor state must reset with the id; otherwise a
-  // half-typed weight or a pending substitute from the previous order would leak into this one.
-  const [stateForId, setStateForId] = useState(id);
-  if (stateForId !== id) {
-    setStateForId(id);
-    setPrep(null); setRejectOpen(false); setReject(null); setEditing(null); setGrams(''); setSubstitute('');
-    setPacking([{ sealed: true, lineIds: [] }]); setFailure(null); setBusy('');
-  }
   const acceptDeadline = shopAcceptDeadline(order);
   const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout, order?.shop?.shopAcceptUntil);
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back />{error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
