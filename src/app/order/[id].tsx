@@ -125,6 +125,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   }>('');
   const proofContext = `${id}:${me?.user.id}:${polled?.driverId}:${polled?.assignedAt}:${polled?.recovery?.assignmentEpoch}:${polled?.journey?.boarding?.pinRevision}:${polled?.ride?.boardingLocked}:${polled?.status}:${polled?.safetyHold}:${polled?.proofVersion}`;
   const [proofInput, setProofInput] = useState({ context: proofContext, value: '' });
+  if (proofInput.context !== proofContext) setProofInput({ context: proofContext, value: '' });
   const code = proofInput.context === proofContext ? proofInput.value : '';
   const setCode = (value: string) => setProofInput({ context: proofContext, value: codeInput(value, 4) });
   // WP-01: the cash taken at the door, typed by the driver; prefilled with what is due, so an exact payment is one tap.

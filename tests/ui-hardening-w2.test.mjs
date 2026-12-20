@@ -99,9 +99,9 @@ assert.equal(merchantSettings.match(/announceForAccessibility\(aloud\(c\.saved\)
 assert.match(ui, /window\.alert\(aloud\(failure\)\)[\s\S]*?Alert\.alert\('', aloud\(failure\)\)/, 'ui.tsx wraps launchLink failure alerts in aloud()');
 assert.match(ui, /const aloudLines = \(value: string\) => value\.split\('\\n'\)\.map\(aloud\)\.join\('\\n'\);/, 'ui.tsx preserves multiline boundaries in confirm dialogs');
 
-// 7. Derived proof code & merchant key remount (React 19 set-state-in-effect safe) and no per-render JSON.stringify keys.
+// 7. Proof code resets across A->B->A context transitions & merchant key remount (React 19 set-state-in-effect safe) and no per-render JSON.stringify keys.
 assert.doesNotMatch(read('src/app/merchant/order/[id].tsx'), /setStateForId\(/, 'merchant/order/[id].tsx resets editor state by key remount instead of render-phase setState');
-assert.match(orderScreen, /const code = proofInput\.context === proofContext \? proofInput\.value : '';/, 'order/[id].tsx derives proof code directly from context without effect churn');
+assert.match(orderScreen, /if \(proofInput\.context !== proofContext\) setProofInput\(\{ context: proofContext, value: '' \}\);/, 'order/[id].tsx resets proofInput when context changes so A->B->A never resurfaces stale codes');
 
 assert.doesNotMatch(read('src/app/(customer)/index.tsx'), /JSON\.stringify\(\[/, '(customer)/index.tsx uses scalar placeKey instead of JSON.stringify');
 assert.doesNotMatch(book, /const consentKey = JSON\.stringify/, 'book.tsx uses scalar consentKey');
