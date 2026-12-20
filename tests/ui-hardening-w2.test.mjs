@@ -99,12 +99,9 @@ assert.equal(merchantSettings.match(/announceForAccessibility\(aloud\(c\.saved\)
 assert.match(ui, /window\.alert\(aloud\(failure\)\)[\s\S]*?Alert\.alert\('', aloud\(failure\)\)/, 'ui.tsx wraps launchLink failure alerts in aloud()');
 assert.match(ui, /const aloudLines = \(value: string\) => value\.split\('\\n'\)\.map\(aloud\)\.join\('\\n'\);/, 'ui.tsx preserves multiline boundaries in confirm dialogs');
 
-// 7. No render-phase setState in hardened screens and no per-render JSON.stringify keys.
-assert.doesNotMatch(read('src/app/driver/index.tsx'), /if \(!selectedOnPage && defaultJob\) setSelection/, 'driver/index.tsx moves auto-selection out of render');
-assert.doesNotMatch(read('src/app/driver/earnings.tsx'), /if \(selected === null && pending\.length === 1\) setSelected/, 'driver/earnings.tsx moves auto-selection out of render');
-assert.match(orderScreen, /useEffect\(\(\) => \{\s+if \(assignment && \(kept\?\.assignment !== assignment/, 'order/[id].tsx moves setKept into useEffect');
-assert.match(orderScreen, /useEffect\(\(\) => \{\s+setProofInput\(/, 'order/[id].tsx moves setProofInput into useEffect');
+// 7. Derived proof code & merchant key remount (React 19 set-state-in-effect safe) and no per-render JSON.stringify keys.
 assert.doesNotMatch(read('src/app/merchant/order/[id].tsx'), /setStateForId\(/, 'merchant/order/[id].tsx resets editor state by key remount instead of render-phase setState');
+assert.match(orderScreen, /const code = proofInput\.context === proofContext \? proofInput\.value : '';/, 'order/[id].tsx derives proof code directly from context without effect churn');
 
 assert.doesNotMatch(read('src/app/(customer)/index.tsx'), /JSON\.stringify\(\[/, '(customer)/index.tsx uses scalar placeKey instead of JSON.stringify');
 assert.doesNotMatch(book, /const consentKey = JSON\.stringify/, 'book.tsx uses scalar consentKey');

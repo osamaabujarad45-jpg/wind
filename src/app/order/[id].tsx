@@ -103,11 +103,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   const fresh = polled && pushed.value !== undefined ? newerFix(pushed.value, polled.driverLocation) : polled?.driverLocation;
   const assignment = polled && `${polled.id}:${polled.driverId}:${polled.assignmentEpoch ?? polled.assignedAt ?? ''}`; // A→B→A is a new assignment (Sol M5)
   const [kept, setKept] = useState<{ assignment: string; fix?: NonNullable<Order['driverLocation']> }>();
-  useEffect(() => {
-    if (assignment && (kept?.assignment !== assignment || (fresh && fresh !== kept?.fix))) {
-      setKept({ assignment, fix: fresh ?? undefined });
-    }
-  }, [assignment, fresh, kept]);
+  if (assignment && (kept?.assignment !== assignment || (fresh && fresh !== kept?.fix))) {
+    setKept({ assignment, fix: fresh ?? undefined });
+  }
   const shown = polled?.driverTrackingEnded ? null : fresh ?? (polled && kept?.assignment === assignment && activeStatuses.includes(polled.status) ? kept?.fix : null) ?? null;
   // A reassignment invalidates the snapshot's driver: hide the old car and name
   // even while the refresh that brings the new driver is failing.
@@ -127,9 +125,6 @@ function OrderDetail({ me }: { me: Me | null }) {
   }>('');
   const proofContext = `${id}:${me?.user.id}:${polled?.driverId}:${polled?.assignedAt}:${polled?.recovery?.assignmentEpoch}:${polled?.journey?.boarding?.pinRevision}:${polled?.ride?.boardingLocked}:${polled?.status}:${polled?.safetyHold}:${polled?.proofVersion}`;
   const [proofInput, setProofInput] = useState({ context: proofContext, value: '' });
-  useEffect(() => {
-    setProofInput(prev => prev.context === proofContext ? prev : { context: proofContext, value: '' });
-  }, [proofContext]);
   const code = proofInput.context === proofContext ? proofInput.value : '';
   const setCode = (value: string) => setProofInput({ context: proofContext, value: codeInput(value, 4) });
   // WP-01: the cash taken at the door, typed by the driver; prefilled with what is due, so an exact payment is one tap.
