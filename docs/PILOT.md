@@ -1,5 +1,7 @@
 # Running the Wind pilot
 
+> **Historical guide for the earlier D-11 intention.** This document describes a three-service pilot and is not an invitation authorization for candidate `0ec1ee444cd962769b724c53a12038f5777796b2`. The current controlled-pilot scope is parcel-only SQLite. Ride and shop remain excluded until a new owner decision. Use [`tasks/pilot-gap-register.md`](../tasks/pilot-gap-register.md) and [`tasks/evidence.md`](../tasks/evidence.md) for the current blockers.
+
 For the owner. From 1.1.6 (23 November 2026) the pilot runs three services in one app: **rides** (private car or shared
 seats, in town and between towns), **parcels**, and **orders from shops and restaurants** in Tulkarm. Start with people you know.
 

@@ -216,6 +216,12 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   console.log('PASS Book compact closed footer, Pin overlay clearance, and booking state regressions');
 }
 
+{
+  for (const file of ['src/native-push-row.tsx', 'src/parts.tsx']) {
+    assert.match(read(file), /<ListRow[^>]*label=\{c\.pushRow\}[^>]*multiline/, file + ' wraps the device notification label beside its state');
+  }
+}
+
 // 4. Wave 2 non-map UI & state regressions
 {
   const offersSrc = read('src/offer-pricing-views.tsx');

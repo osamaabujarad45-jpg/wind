@@ -1,11 +1,10 @@
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
-## Wind test resource rule - owner instruction, 1 December 2026
+## Wind test resource rule — owner instruction, 18 December 2026
 
-Prefer the existing cloud Docker runner. Verify cloud access through the Docker CLI or SSH and use a separate remote workspace for each checkout.
-Docker Desktop via CLI is allowed for targeted local verification only. Use WSL only as Docker's backend, not for a parallel or standalone job. Do not run the older uncapped WSL fallback as-is.
-Before a local run, verify the Docker context, check for overlapping jobs, and record baseline WSL RAM. Run one job at a time, enforce CPU and RAM limits on the job and every sidecar, use a timeout, and clean up only that job's transient resources. Check memory after exit and again when idle. Defer if these checks or limits cannot be enforced.
-Do not globally prune, restart WSL or Docker, or change machine settings without the owner's approval. This rule applies to all agents and supersedes older local-runner instructions.
+Run all tests, builds and Docker workloads on an existing remote Docker sandbox over SSH. Keep only editing, SSH/CLI control, file transfers and physical phone access on this PC. Do not start Docker Desktop, WSL or a local build as a fallback. If the worker is unavailable, check the other configured cloud sandboxes and report any remaining blocker. A local run requires a new explicit owner request.
+
+Verify the remote engine and available resources before starting. Use a separate remote workspace for each checkout. Run one job at a time, set a timeout, and cap workers, CPU and memory for the job and its sidecars. Clean up only that job's transient resources. Do not globally prune, restart Docker or WSL, change machine settings or provision resources without the owner's approval. This rule supersedes older local-runner instructions.
 
 ## Standing delivery approval — owner instruction, 26 November 2026
 
@@ -146,33 +145,14 @@ Docs: https://docs.expo.dev/eas/index.md
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 
-## Test device and heavy work (owner rule, 29 Oct 2026)
+## Test device and remote Docker workflow
 
-- **Never use an emulator.** All acceptance and UI testing uses the connected physical Android phone (`SM-A5360`, adb serial `R5CTB0FJP9Z`). If it is not attached, stop and ask instead of starting one.
-- **Tests run in the Docker cloud sandbox** (see "Default test sandbox" below; owner decision, 19 Nov 2026). The local WSL runner below is the emergency fallback, used only with the owner's sign-off. From Git Bash in any checkout:
-  `MSYS_NO_PATHCONV=1 wsl.exe -e sh /mnt/c/<path-to-checkout>/scripts/test-device.sh [--serial] [typecheck lint unit persistence export parity]`
-  It sends one archive, never a mount: a clean checkout from git objects (`git archive <commit>`, the gate evidence), uncommitted work as tracked and unignored regular files without credential-looking names (`.env*` except `.env.example`, `.npmrc`, keys, `credentials*`, `secrets*`; a tracked one stops a clean run) into `sandbox-node24:<hash of the Dockerfile and base image>` (built from `infra/test-device/Dockerfile` alone, on the owner's `sandbox-node:local`: Node 24.12 with a pinned SHA-256, PostgreSQL 16 and 18 clients), reuses `node_modules` per lockfile and image id from the `wind-test-cache` volume (a package file changed in place fails the run and drops the entry), runs typecheck+lint+export and then unit+persistence+parity side by side, the full persistence suite on a PostgreSQL 18 sidecar (`wind-test-pg18`, 55475; unit gets `wind-test-pg18u`, 55476; both removed after the run; 55474 stays free for ad-hoc checks), and `parity` on the owner's PostgreSQL 16 device (`sandbox-pg-host`, 55473). Runs are serialized by a lock; unknown suite names are refused. Logs: `.expo/test-device/<UTC>-<pid>/` (`env.txt` with the revision, `summary.txt`); the exit code is non-zero unless every requested suite ran and passed. Gate evidence comes from a clean worktree (`git worktree add --detach`), where `env.txt` shows `+0 uncommitted`. Local Windows runs are for quick single-file checks only and are never gate evidence.
-- Keep the phone's test backend on `adb reverse` (the QA sandbox binds `127.0.0.1`), and do not clear the phone's Chrome profile.
-
-## Default test sandbox — Docker cloud sandbox (owner decision, 2026-11-19)
-
-**All tests for this repo run in the Docker cloud sandbox `sbx_001m7sknp49sr4g8bytx182r0z2`, not the local WSL2 sandbox.** `C:\Users\osama\.docker-sandbox\test-cloud.ps1` is the entry point (wraps `sbx_sync.sh`, which runs over SSH using the passphrase-free key `C:\Users\osama\.ssh\sbx_cloud` + cert `C:\Users\osama\.docker-sandbox\sbx-cert.pub`):
-
-```powershell
-C:\Users\osama\.docker-sandbox\test-cloud.ps1              # sync + npm test (CI-equivalent)
-C:\Users\osama\.docker-sandbox\test-cloud.ps1 -VerifyOnly  # re-run npm test, no sync
-```
-
-The runner rsyncs the source tree (`.expo`/`.claude`/`.artifacts`/`.git`/`node_modules`/`research_notes` excluded), provisions Node 24.12.0 (matches CI) + pinned Bicep 0.48.1, syncs the prebuilt `node_modules`, repairs the 4 Windows junction links (`decode-uri-component`, `deepmerge`, `node-forge` ×2) with real copies of `vendor/`, starts PostGIS 16 on :55473, and runs `npm test` with `WIND_TEST_DATABASE_URL=postgresql://fastship_test@127.0.0.1:55473/fastship_test`. Verified live 2026-11-19: **Integration gate: 106 suites passed**.
-
-- The WSL fallback runner's own image (`infra/test-device`, Node 24.12 with npm 11.6) does install the lockfile with `npm ci` ("added 874 packages", 19 Nov); the failure below concerns the cloud sandbox's npm.
-- **Never run `npm ci`/`npm install` in the sandbox.** The repo's `"overrides": { "decode-uri-component": "$decode-uri-component", ... }` makes npm's `OverrideSet` call `semver.intersects()` on `file:./vendor/decode-uri-component` → `TypeError: Invalid comparator` (fails on npm 9/10/11 alike). The runner's node_modules sync exists for exactly this reason.
-- The cloud sandbox cannot mount the host workspace; the source is always synced in. Local working-tree changes are what get tested (uncommitted files included).
-- Tests that need live Azure tooling are covered by the pinned standalone Bicep 0.48.1 via `BICEP_COMMAND=/home/agent/bicep/bicep`; no Azure login is used.
-- The SSH cert expires ~every 24h (`CertDeadline` in `connect-cloud.ps1`). When expired, regenerate the connect script on the sandbox page and re-paste its cert into `C:\Users\osama\.docker-sandbox\sbx-cert.pub` (the page issues it over `sbx_cloud`; fingerprint `SHA256:XLUSjvELzLphDllOr345++YdfmHspR7GeCuAqIBxatQ`).
-- Local WSL2 runner (`C:\Users\osama\.docker-sandbox\test.ps1`) remains as an emergency fallback only; cloud is the default per owner decision 2026-11-19. WSL2 was broken earlier that day by a full C: drive and was repaired (Temp/.cache cleaned, ~34 GB freed).
-- A branch or worktree: `sbx_sync.sh` hardcodes the main checkout and the remote workspace `wind`. Run a copy with `REPO_WIN=<worktree path under /mnt/c>`, its own `WS` (for example `wind-<branch>`) and Linux `node_modules` built for that lockfile, so another session's workspace is never overwritten. The sandbox also runs typecheck, lint, the web export, `test:persistence` on a PostgreSQL 18 sidecar and the PG16 parity suites; `postgresql-client-16`/`-18` are installed there (19 Nov).
-- If the cloud sandbox itself expires/disappears, do not silently fall back: the owner re-creates/regenerates it, then the cert is re-pasted as above.
+- Use the connected physical OPPO CPH2127 for Android acceptance. Verify the current device ID each time. If unavailable, report the limitation. Never substitute an emulator or simulator. Use an SSH loopback tunnel and `adb reverse` for the remote QA backend. Preserve the phone's Chrome profile and production apps.
+- In this checkout use `git wind-docker info` and `git wind-docker ps` to check the remote engine and active jobs. The repository-local alias pins the SSH endpoint. In a fresh clone with the same SSH configuration, set it with `git config --local alias.wind-docker '!docker --host ssh://sbx_001m7pgka55ta1nnb9bb9ah8yrr@sbx_cloud'`. Plain `docker` follows the machine context. Leave other projects' contexts unchanged.
+- Use `ssh sbx_001m7pgka55ta1nnb9bb9ah8yrr@sbx_cloud` for the Android worker. The existing test sandbox is `sbx_001m7sknp49sr4g8bytx182r0z2@sbx_cloud`. Check the SSH certificate in `~/.docker-sandbox/sbx-cert.pub` if access fails. Renew it through the sandbox connection page when needed. Never copy private keys into the workspace.
+- Transfer a clean `git archive <commit>` over SSH for candidate checks. Verify its revision remotely and record the SHA, workspace, selected suites, logs and exit status. Label uncommitted checks separately. Exclude secrets, private evidence, generated files and local dependencies. Use remote paths for bind mounts. Avoid the older `test-cloud.ps1` and `sbx_sync.sh` defaults that rely on WSL and a shared workspace.
+- Use Node 24.12.0 and prepared Linux dependencies matching the lockfile. Verify vendor links for `decode-uri-component`, `deepmerge` and both `node-forge` locations. Never run `npm ci` or `npm install` in the sandbox because npm fails on the local vendor overrides. Use standalone Bicep 0.48.1 at `/home/agent/bicep/bicep` for infrastructure checks.
+- Run the selected project commands inside the remote sandbox. Check lint and both typechecks, then applicable suites, export and builds sequentially. Isolate PostgreSQL 18 sidecars for unit and persistence runs and keep PostgreSQL 16 parity separate. Use a dedicated test database. Require a passing exit status for each requested suite.
 
 ## Agent recovery and provider failover (owner rule, 10 Nov 2026)
 
