@@ -71,6 +71,7 @@
       "registrar": "registerRuntimeRoutes",
       "endpoints": [
         { "method": "GET", "path": "/api/runtime/configuration", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/runtime/flags", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/runtime/capabilities", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/runtime/diagnostics", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/admin/runtime", "anonymousStatus": 401 }

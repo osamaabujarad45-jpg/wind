@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { initializeSqlite } from './db/sqlite-schema.ts';
 import { postgresSchemaVersion } from './db/postgres-schema.ts';
-import { runtimePersistence } from './db/runtime.ts';
+import { resolveDbMode, runtimePersistence } from './db/runtime.ts';
 import { databaseUnavailable } from './http/database-errors.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
@@ -266,16 +266,17 @@ const modeRollback = import.meta.main && process.argv[2] === 'rollback-profiles'
 if (modeRollback && (process.argv[3] !== '--confirm' || accountModes || process.env.WIND_DATABASE_URL
   || !process.env.DB_PATH || !isAbsolute(process.env.DB_PATH) || !existsSync(process.env.DB_PATH)))
   throw new Error('Profile rollback requires --confirm, disabled profile switching and an existing SQLite database');
-// Retained sync export is for offline legacy fixture setup; HTTP/domain work uses persistence below.
-export const db = new DatabaseSync(process.env.WIND_DATABASE_URL ? ':memory:' : process.env.DB_PATH ?? 'wind.db');
-if (!modeRollback) initializeSqlite(db);
-export const persistence = runtimePersistence(db);
+// Retained sync export is for offline SQLite fixture setup; PostgreSQL mode never opens :memory: SQLite.
+const dbMode = resolveDbMode(process.env);
+export const db: DatabaseSync | null = dbMode === 'sqlite' ? new DatabaseSync(process.env.DB_PATH ?? 'wind.db') : null;
+if (db && !modeRollback) initializeSqlite(db);
+export const persistence = runtimePersistence(db ?? undefined);
 const telemetry = new OperationalTelemetry();
 if (accountModes && persistence.backend !== 'sqlite') throw new Error('Profile switching requires the SQLite pilot runtime');
 if (accountModes && production && !(Number.isSafeInteger(Number(process.env.WIND_MIN_CLIENT_BUILD)) && Number(process.env.WIND_MIN_CLIENT_BUILD) >= 10107))
   throw new Error('Profile switching requires client build 10107 or later');
-if (accountModes) initializeSqliteModeSwitching(db, enabledServices.includes('shop'));
-else if (persistence.backend === 'sqlite' && !modeRollback && db.prepare('SELECT 1 FROM settings WHERE key = ?').get(modeActivationKey))
+if (accountModes && db) initializeSqliteModeSwitching(db, enabledServices.includes('shop'));
+else if (persistence.backend === 'sqlite' && db && !modeRollback && db.prepare('SELECT 1 FROM settings WHERE key = ?').get(modeActivationKey))
   throw new Error('Account profiles are active on this SQLite database. Keep profile switching enabled or complete the profile rollback.');
 type Row = Record<string, any>;
 const one = (sql: string, ...p: SQLInputValue[]) => persistence.one(sql, ...p);
@@ -1313,7 +1314,15 @@ registerOpsRoutes(route, ops);
 const intake = new IntakeController({ db: persistence, one, run });
 registerIntakeRoutes(route, { db: persistence, intake, fail, need });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
-  outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined });
+  outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
+  runtimeFlags: async () => ({
+    dbBackend: persistence.backend,
+    enabledServices,
+    intakePaused: await intake.isPaused(),
+    profileSwitching: accountModes,
+    sqliteDriverDocsRequired: process.env.WIND_SQLITE_DRIVER_DOCS === 'required',
+    subscriptionsEnabled: process.env.WIND_SUBSCRIPTIONS_ENABLED !== '0',
+  }) });
 registerOutboxAdminRoutes(route, { db: persistence, one, all, run, fail, need });
 registerDriverReceiptRoutes(route, { db: persistence, need, needActive, fail });
 registerCommandReceiptRoutes(route, { db: persistence, fail });
@@ -6713,7 +6722,7 @@ export async function shutdown() {
   const force = setTimeout(() => server.closeAllConnections(), 10_000);
   force.unref();
   try { await new Promise<void>(resolve => server.close(() => resolve())); }
-  finally { clearTimeout(force); await presenceSweepJob; await firebaseSweepJob; await sqliteOutbox.drainAndStop(); await outboxSweepJob; await Promise.allSettled([...maintenanceJobs]); await firebaseEmail.drain(); await phoneIdentity.drain(); await closePasswordHasher(); await persistence.close(); db.close(); }
+  finally { clearTimeout(force); await presenceSweepJob; await firebaseSweepJob; await sqliteOutbox.drainAndStop(); await outboxSweepJob; await Promise.allSettled([...maintenanceJobs]); await firebaseEmail.drain(); await phoneIdentity.drain(); await closePasswordHasher(); await persistence.close(); db?.close(); }
 }
 
 // Phones aren't verified by SMS, so admin rights are granted from the server shell, never over the API.
@@ -6749,7 +6758,7 @@ if (import.meta.main) {
       await persistence.scope(rollbackSqliteProfiles);
       console.log('SQLite profile rollback complete');
     } catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'delete-account') {
     try {
       if (process.argv[4] !== '--phone-verified') throw Object.assign(new Error('Operator attestation required'), { code: 'OPERATOR_REQUEST_PROOF_REQUIRED' });
@@ -6758,7 +6767,7 @@ if (import.meta.main) {
       await persistence.scope(async () => deleteAccount(await toUser(account), null));
       console.log('Verified account deletion completed');
     } catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'verify-phone') {
     try {
       if (process.argv[4] !== '--phone-verified') throw Object.assign(new Error('Operator attestation required'), { code: 'OPERATOR_PHONE_PROOF_REQUIRED' });
@@ -6766,7 +6775,7 @@ if (import.meta.main) {
       if (!(await run('UPDATE users SET phone_verified_at = ? WHERE phone = ? AND status <> ?', Date.now(), phone, 'blocked')).changes) fail(404, 'not_found');
       console.log('Operator phone verification recorded');
     } catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'enroll') {
     try {
       if (process.argv[6] !== '--phone-verified') throw Object.assign(new Error('Operator attestation required'), { code: 'OPERATOR_PHONE_PROOF_REQUIRED' });
@@ -6784,15 +6793,15 @@ if (import.meta.main) {
       }));
       console.log('Verified account enrolled; drivers still require approval');
     } catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'seed-checkpoints') {
     try { console.log(`${(await seedCheckpoints())} pilot checkpoints added`); }
     catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'promote') {
     try { console.log(`${(await promote(process.argv[3] ?? ''))} is now an admin`); }
     catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else {
     (await pruneExpired());
     const maintenance = async () => { (await pruneExpired()); (await alertMissedBackup()); };

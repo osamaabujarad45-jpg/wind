@@ -80,14 +80,66 @@ export function cashClientFenced(sent: string | string[] | undefined, production
   return !(/^\d{1,9}$/.test(first) && Number(first) >= cashProtocolBuild);
 }
 
+export type RuntimeFlagValue = boolean | number | string | readonly string[];
+export type RuntimeFlagsPayload = {
+  schemaVersion: 1;
+  revision: string;
+  issuedAt: number;
+  expiresAt: number;
+  flags: Record<string, RuntimeFlagValue>;
+};
+const FLAG_KEY_RE = /^[a-z][a-zA-Z0-9_]{0,47}$/;
+
+/** Parse and validate optional WIND_RUNTIME_FLAGS JSON overrides (called eagerly at boot to fail fast). */
+export function parseRuntimeFlagOverrides(env: NodeJS.ProcessEnv = process.env): Record<string, RuntimeFlagValue> {
+  const out: Record<string, RuntimeFlagValue> = {};
+  if (!env.WIND_RUNTIME_FLAGS?.trim()) return out;
+  let parsed: unknown;
+  try { parsed = JSON.parse(env.WIND_RUNTIME_FLAGS); } catch { throw new Error('invalid_runtime_flags'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid_runtime_flags');
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length > 32) throw new Error('invalid_runtime_flags');
+  for (const [key, value] of entries) {
+    if (!FLAG_KEY_RE.test(key)) throw new Error('invalid_runtime_flags');
+    if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 64)) {
+      out[key] = value;
+    } else {
+      throw new Error('invalid_runtime_flags');
+    }
+  }
+  return out;
+}
+
+/** Phase 5: additive feature/operational flags payload (keeps /api/runtime/configuration vc77 byte-for-byte frozen). */
+export function runtimeFlagsSnapshot(
+  baseFlags: Record<string, RuntimeFlagValue>,
+  env: NodeJS.ProcessEnv = process.env,
+  now = Date.now(),
+): RuntimeFlagsPayload {
+  const merged: Record<string, RuntimeFlagValue> = {};
+  for (const key of Object.keys(baseFlags).sort()) {
+    if (!FLAG_KEY_RE.test(key)) continue;
+    merged[key] = baseFlags[key]!;
+  }
+  Object.assign(merged, parseRuntimeFlagOverrides(env));
+  const canonical: Record<string, RuntimeFlagValue> = {};
+  for (const key of Object.keys(merged).sort()) canonical[key] = merged[key]!;
+  const revision = createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 24);
+  return { schemaVersion: 1, revision, issuedAt: now, expiresAt: now + 5 * 60_000, flags: canonical };
+}
+
 /** Additive operator detail; bare legacy /ready remains a storage probe, not a feature activation claim. */
 export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; need: (user: User, role: 'admin') => void;
   needActive: (user: User) => void; fail: (status: number, message: string) => never; limit: (key: string, count: number, window: number) => Promise<unknown>;
   telemetry?: RuntimeTelemetry; backupStatus?: () => BackupStatus | Promise<BackupStatus>; dispatchTelemetry?: () => DispatchTelemetry | Promise<DispatchTelemetry>;
-  outboxSummary?: () => SqliteOutboxSummary | Promise<SqliteOutboxSummary> }) {
+  outboxSummary?: () => SqliteOutboxSummary | Promise<SqliteOutboxSummary>;
+  runtimeFlags?: () => Record<string, RuntimeFlagValue> | Promise<Record<string, RuntimeFlagValue>> }) {
+  // Validate static deployment flag overrides eagerly at startup so malformed config fails boot instead of returning 500s.
+  parseRuntimeFlagOverrides(process.env);
   const installed = async () => deps.db.backend === 'postgres'
     ? (await deps.db.all('SELECT version FROM schema_migrations')).map(row => Number(row.version)) : [];
   route('GET', '/api/runtime/configuration', async () => clientConfiguration());
+  route('GET', '/api/runtime/flags', async () => runtimeFlagsSnapshot(deps.runtimeFlags ? await deps.runtimeFlags() : { dbBackend: deps.db.backend }));
   route('GET', '/api/runtime/capabilities', async () => {
     const states = capabilityState(await installed(), process.env, deps.db.backend === 'postgres');
     return { schemaVersion: 1, capabilities: Object.fromEntries(Object.entries(states).map(([name, detail]) =>
