@@ -12,8 +12,8 @@ const words = {
     attention: 'طلب يحتاج قرارك', safety: 'بلاغ أمان: افتح الطلب الآن', plan: 'تم الرد على طلب اشتراكك',
     destination_request: 'تغيير الوجهة؟ افتح الطلب للرد', destination_accepted: 'قُبل تغيير الوجهة', destination_declined: 'رُفض تغيير الوجهة',
     pickup_request: 'تغيير الاستلام؟ افتح الطلب للرد', pickup_accepted: 'قُبل تغيير الاستلام', pickup_declined: 'رُفض تغيير الاستلام',
-    admin_assigned: 'أُسند إليك طلب: افتحه', admin_unassigned: 'نُقل أحد طلباتك لكابتن آخر', dispatch_assigned: 'عُيّن كابتن لطلبك',
-    merchant_order: 'طلب جديد لمحلك: افتحه واقبله', shop_consent: 'تغيير في طلب المحل: افتح للرد', shop_update: 'تحديث على طلب المحل' },
+    admin_assigned: 'أُسند إليك طلب: افتحه', admin_unassigned: 'نُقل أحد طلباتك لكابتن آخر: راجع طلباتك قبل الاستلام', dispatch_assigned: 'عُيّن كابتن لطلبك',
+    merchant_order: 'طلب جديد لمحلك: افتحه واقبله', shop_consent: 'تغيير في طلب المحل: افتح للرد', shop_update: 'تحديث على طلب المحل: افتحه للمتابعة' },
   en: { title: 'Wind', assigned: 'Captain accepted your order', at_pickup: 'Captain at pickup', in_transit: 'Order on the way',
     account_update: 'Wind update.', profile_update: 'Update. Open Wind to choose profile.', captain_profile_update: 'Captain profile update.',
     shop_profile_update: 'Shop update.', captain_offline: 'Offline: upcoming ride.',
@@ -24,10 +24,10 @@ const words = {
     on_hold: 'Delivery issue: support will contact you', returning: 'Returning order: open for return code', decided: 'Support decided on delivery issue',
     approved: 'Approved: you can take jobs', support: 'Support updated your order', support_reply: 'Wind support replied', cash: 'Cash balance changed: open earnings',
     attention: 'Request needs your decision', safety: 'Safety report: open order now', plan: 'Plan request answered',
-    destination_request: 'Change destination? Open to reply', destination_accepted: 'Destination accepted', destination_declined: 'Destination declined',
-    pickup_request: 'Change pickup? Open to reply', pickup_accepted: 'Pickup accepted', pickup_declined: 'Pickup declined',
-    admin_assigned: 'Dispatch assigned you a job', admin_unassigned: 'Job moved to another captain', dispatch_assigned: 'Captain assigned to your order',
-    merchant_order: 'New shop order: open to accept', shop_consent: 'Shop order change: open to reply', shop_update: 'Shop order updated' },
+    destination_request: 'Change destination? Open to reply', destination_accepted: 'Destination change accepted', destination_declined: 'Destination change declined',
+    pickup_request: 'Change pickup? Open to reply', pickup_accepted: 'Pickup change accepted', pickup_declined: 'Pickup change declined',
+    admin_assigned: 'Dispatch assigned you a job', admin_unassigned: 'Job moved to another captain: check jobs before pickup', dispatch_assigned: 'Captain assigned to your order',
+    merchant_order: 'New shop order: open to accept', shop_consent: 'Shop order change: open to reply', shop_update: 'Shop order updated: open to check' },
 };
 const code = id => `W-${String(id).padStart(5, '0')}`;
 const sameOrigin = value => {

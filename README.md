@@ -74,9 +74,11 @@ load from OpenFreeMap. The role suite controls GPS and OSRM responses for repeat
 failure/retry checks. Results and screenshots are under `.expo/scenarios/`.
 
 For an attached, unlocked Android phone with Chrome and USB debugging enabled,
-after `test:scenarios`:
+after running `test:scenarios` on the remote Docker sandbox (which binds remote `127.0.0.1:4188`),
+forward the remote sandbox port to this PC over SSH first, then reverse it to the phone:
 
 ```bash
+ssh -N -L 4188:127.0.0.1:4188 <sandbox-ssh-target>
 adb reverse tcp:4188 tcp:4188
 adb forward tcp:9228 localabstract:chrome_devtools_remote
 npm run test:android-browser

@@ -41,4 +41,15 @@ for (const kind of ['merchant_order', 'shop_consent', 'shop_update', 'account_up
 
 // Both languages define the exact same set of service worker keys.
 assert.deepEqual(Object.keys(words.ar).sort(), Object.keys(words.en).sort(), 'public/sw.js ar and en keys match');
-console.log(`sw push parity: ${serverKinds.length} server kinds + account_update verified in AR and EN`);
+
+// Placeholder parity check across src/copy.ts AR and EN dictionaries.
+import { copy } from '../src/copy.ts';
+const placeholders = value => [...String(value).matchAll(/\{[a-zA-Z0-9_]+\}/g)].map(m => m[0]).sort();
+for (const key of Object.keys(copy.ar)) {
+  const arVal = copy.ar[key];
+  const enVal = copy.en[key];
+  if (typeof arVal === 'string' && typeof enVal === 'string') {
+    assert.deepEqual(placeholders(arVal), placeholders(enVal), `src/copy.ts placeholder parity mismatch for ${key}`);
+  }
+}
+console.log(`sw push & copy placeholder parity: ${serverKinds.length} server kinds + ${Object.keys(copy.ar).length} copy keys verified`);
