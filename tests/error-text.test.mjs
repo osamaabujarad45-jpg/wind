@@ -30,6 +30,7 @@ for (const language of ['ar', 'en']) {
   for (const code of ['search_unavailable', 'maps_unavailable', 'cod_unavailable', 'receipt_unavailable', 'custody_unavailable', 'route_unavailable'])
     assert.ok(c[`err_${code}`] && errorText(language, code) === c[`err_${code}`], `${language} ${code}`);
   assert.equal(errorText(language, 'pickup_change_unavailable'), c.err_order_changed, `${language} pickup_change_unavailable`);
+  assert.equal(errorText(language, 'option_unavailable'), c.err_unavailable_item, `${language} option_unavailable`);
   assert.equal(errorText(language, 'wrong_code'), c.err_wrong_code);
   // One server error covers the pickup, delivery and return codes (C60 phone walk: the pickup step said "wrong delivery code").
   assert.doesNotMatch(c.err_wrong_code, /التسليم|الاستلام|الإرجاع|handover|delivery|pickup|return/i, `${language} wrong_code names no single code`);
