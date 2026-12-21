@@ -67,6 +67,7 @@ import { placeCodeSharesReady, registerPlaceCodeRoutes } from './domain/place-co
 import { registerBatchParcelRoutes } from './domain/batch-parcel.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { registerMerchantKdsRoutes } from './domain/merchant-kds.ts';
+import { pairBlocksTableReady, registerPairBlockRoutes } from './domain/dispatch-chaos.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1338,6 +1339,7 @@ registerTreasuryRoutes(route, {
   need: (user, ...roles) => need(user as User, ...(roles as Role[])),
 });
 registerMerchantKdsRoutes(route, { db: persistence, one, all, run, fail, limit });
+registerPairBlockRoutes(route, { db: persistence, one, all, run, fail, limit });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({
@@ -2124,6 +2126,7 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
     if (await placeCodeSharesReady(persistence)) (await run('DELETE FROM place_code_shares WHERE owner_user_id = ?', user.id));
+    if (await pairBlocksTableReady(persistence)) (await run('DELETE FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', user.id, user.id));
     (await run('DELETE FROM hidden_recipients WHERE user_id = ?', user.id)); // the phones they hid are personal data too
     // Public place submissions are separate from private saved places. Approved rows keep their
     // content for other customers, while the deleted account and every audit actor are detached.

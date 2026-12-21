@@ -118,6 +118,12 @@
     },
     {
       "type": "index",
+      "name": "idx_user_pair_blocks_blocked",
+      "tableName": "user_pair_blocks",
+      "sql": "CREATE INDEX idx_user_pair_blocks_blocked ON user_pair_blocks(blocked_id, blocker_id)"
+    },
+    {
+      "type": "index",
       "name": "merchant_items_merchant",
       "tableName": "merchant_items",
       "sql": "CREATE INDEX merchant_items_merchant ON merchant_items(merchant_id, section, sort)"
@@ -787,6 +793,12 @@
       "name": "support_threads",
       "tableName": "support_threads",
       "sql": "CREATE TABLE support_threads (\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), order_id INTEGER REFERENCES orders(id),\n  status TEXT NOT NULL CHECK (status IN ('open','closed')), tags TEXT NOT NULL DEFAULT '', last_from TEXT NOT NULL CHECK (last_from IN ('user','staff')),\n  closed_by INTEGER REFERENCES users(id), closed_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n  waiting_since INTEGER)"
+    },
+    {
+      "type": "table",
+      "name": "user_pair_blocks",
+      "tableName": "user_pair_blocks",
+      "sql": "CREATE TABLE user_pair_blocks (\n      blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n      blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,\n      created_at INTEGER NOT NULL,\n      PRIMARY KEY (blocker_id, blocked_id),\n      CHECK (blocker_id <> blocked_id)\n    )"
     },
     {
       "type": "table",
@@ -7654,6 +7666,75 @@
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "user_pair_blocks",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "blocker_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "blocked_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "order_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "orders",
+          "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "users",
+          "from": "blocked_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "users",
+          "from": "blocker_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
           "match": "NONE"
         }
       ]
