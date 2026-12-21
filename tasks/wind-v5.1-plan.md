@@ -89,6 +89,8 @@ Numbers follow v5 §8 when an earlier paragraph points to a different phase. The
 | 47–49 | P3 · No activation | Require licensing and commercial insurance before work on moto or rental. Additional markets, partner extensions, family features and return-corridor experiments require separate evidence and approval. |
 | 50 | Public release only | Separate store review, consumer disclosures, staged rollout, crash and support thresholds, rollback and month-six scorecard. A controlled pilot is insufficient evidence for public release. |
 
+21 Dec 2026: removed, no caller: the code sketches behind rows 21–25 (place codes, CSV batch parcels), 41–45 (Valhalla router, motion engine, pooled ETA) and 47–49 (servees pass, return-corridor matcher). The rows stay as proposals.
+
 ### Pricing claims reconciled with source
 
 v5 §4.1 labels 13 issues as fixed but lists nine grouped items. Treat each claim as a testable proposal. There is no demonstrated count of current live losses or completed fixes.

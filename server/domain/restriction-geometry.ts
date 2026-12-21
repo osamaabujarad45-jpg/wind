@@ -169,7 +169,7 @@ export function isPosition(point: unknown): point is Position {
     Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90;
 }
 
-export function isValidLineString(value: unknown): value is { type: 'LineString'; coordinates: LineString } {
+function isValidLineString(value: unknown): value is { type: 'LineString'; coordinates: LineString } {
   if (!value || typeof value !== 'object' || (value as { type?: unknown }).type !== 'LineString') return false;
   const coordinates = (value as { coordinates?: unknown }).coordinates;
   if (!Array.isArray(coordinates) || coordinates.length < 2) return false;

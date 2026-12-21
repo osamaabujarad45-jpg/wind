@@ -895,24 +895,6 @@
       ]
     },
     {
-      "packet": "p23-place-codes",
-      "source": "server/domain/place-codes.ts",
-      "registrar": "registerPlaceCodeRoutes",
-      "endpoints": [
-        { "method": "POST", "path": "/api/place-codes", "anonymousStatus": 401 },
-        { "method": "POST", "path": "/api/place-codes/revoke", "anonymousStatus": 401 },
-        { "method": "GET", "path": "/api/place-codes/([^/]+)", "anonymousStatus": 401 }
-      ]
-    },
-    {
-      "packet": "p24-batch-parcel",
-      "source": "server/domain/batch-parcel.ts",
-      "registrar": "registerBatchParcelRoutes",
-      "endpoints": [
-        { "method": "POST", "path": "/api/orders/batch", "anonymousStatus": 401 }
-      ]
-    },
-    {
       "packet": "p31-treasury-cm1",
       "source": "server/domain/treasury.ts",
       "registrar": "registerTreasuryRoutes",
@@ -946,14 +928,6 @@
       "registrar": "registerCorridorBoardRoutes",
       "endpoints": [
         { "method": "GET", "path": "/api/corridors/reliability", "anonymousStatus": 200 }
-      ]
-    },
-    {
-      "packet": "w6-geo-pipeline-probe",
-      "source": "server/domain/geo-probe.ts",
-      "registrar": "registerGeoPipelineRoutes",
-      "endpoints": [
-        { "method": "GET", "path": "/api/admin/geo/pipeline", "anonymousStatus": 401 }
       ]
     }
   ]

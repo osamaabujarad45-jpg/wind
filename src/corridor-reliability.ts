@@ -1,7 +1,6 @@
-// Phase 43: Manual Corridor Reliability Board & Honest Pooled ETA v2.
-// Pure, deterministic aggregation over West Bank intercity corridors + conformal pooled ETA bands.
+// Phase 43: Manual Corridor Reliability Board.
+// Pure, deterministic aggregation over West Bank intercity corridors.
 import { CLOSED_MINUTES, SLOW_MINUTES, type CityId } from './model.ts';
-import { conformalEtaBand } from './motion-engine.ts';
 
 export type CorridorRoadCheckpoint = {
   id: number;
@@ -12,8 +11,8 @@ export type CorridorRoadCheckpoint = {
   agreeing: number;
 };
 
-export type CorridorState = 'open' | 'slow' | 'delayed' | 'closed';
-export type CorridorConfidence = 'baseline' | 'medium' | 'high';
+type CorridorState = 'open' | 'slow' | 'delayed' | 'closed';
+type CorridorConfidence = 'baseline' | 'medium' | 'high';
 
 export type CorridorReliability = {
   key: string;
@@ -44,8 +43,6 @@ export const WEST_BANK_CORRIDORS: readonly (readonly [CityId, CityId])[] = [
   ['nablus', 'tubas'],
   ['bethlehem', 'hebron'],
 ];
-
-const STOP_DWELL_SECONDS = 240; // 4 min realistic boarding/handover dwell per intermediate pooled stop
 
 /** Build a deterministic corridor reliability summary from live road checkpoint reports. */
 export function buildCorridorBoard(
@@ -99,46 +96,4 @@ export function buildCorridorBoard(
       affectedCheckpoints,
     };
   });
-}
-
-export type PooledEtaInput = {
-  directSeconds: number;
-  extraStopsCount: number;
-  detourSeconds: number;
-  corridorDelayMinutes?: number;
-  calibrationResidualsSeconds?: readonly number[];
-  alpha?: number;
-};
-
-export type PooledEtaResult = {
-  predictedSeconds: number;
-  minSeconds: number;
-  maxSeconds: number;
-  dwellSeconds: number;
-  detourSeconds: number;
-  corridorDelaySeconds: number;
-  calibrated: boolean;
-};
-
-/** Honest Pooled ETA v2: explicitly adds intermediate stop dwell, route detour, and checkpoint delay before conformal calibration. */
-export function honestPooledEtaSeconds(input: PooledEtaInput): PooledEtaResult {
-  const direct = Math.max(60, Math.round(Number.isFinite(input.directSeconds) ? input.directSeconds : 60));
-  const stops = Math.max(0, Math.min(10, Math.trunc(Number.isFinite(input.extraStopsCount) ? input.extraStopsCount : 0)));
-  const detour = Math.max(0, Math.round(Number.isFinite(input.detourSeconds) ? input.detourSeconds : 0));
-  const delayMin = Math.max(0, Math.round(Number.isFinite(input.corridorDelayMinutes) ? Number(input.corridorDelayMinutes) : 0));
-
-  const dwellSeconds = stops * STOP_DWELL_SECONDS;
-  const corridorDelaySeconds = delayMin * 60;
-  const predictedSeconds = direct + dwellSeconds + detour + corridorDelaySeconds;
-  const band = conformalEtaBand(predictedSeconds, input.calibrationResidualsSeconds ?? [], input.alpha ?? 0.1);
-
-  return {
-    predictedSeconds,
-    minSeconds: band.minSeconds,
-    maxSeconds: band.maxSeconds,
-    dwellSeconds,
-    detourSeconds: detour,
-    corridorDelaySeconds,
-    calibrated: band.calibrated,
-  };
 }

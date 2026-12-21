@@ -177,6 +177,11 @@ try {
     VALUES (?, 'بيت لينا', 'Lina House', 'ramallah', 'Secret note', 'ramallah:lina-house', 31.9038, 35.2034, '0599560002', 'https://lina.example', '09:00-17:00', ?, 'v1', 'pending', ?, ?)`)
     .run(customer.user.id, Date.now(), Date.now(), Date.now());
 
+  // Place-code shares have no route any more, but rows from earlier releases are still erased with the account.
+  db.prepare(`INSERT INTO place_code_shares (token_hash, owner_user_id, place_code, city_id, lat, lng, entrance_role, label, expires_at, created_at)
+    VALUES (?, ?, 'WD-RAM-507S-39WK', 'ramallah', 31.9038, 35.2034, 'gate', 'Rear entrance', ?, ?)`)
+    .run('a'.repeat(64), customer.user.id, Date.now() + 86_400_000, Date.now());
+
   // Pre-create ledger with permissive mode 0o644 to verify deleteAccount tightens it to 0o600 on POSIX.
   writeFileSync(ledgerPath, '', { mode: 0o644 });
 
@@ -185,6 +190,8 @@ try {
   if (process.platform !== 'win32') {
     assert.equal(statSync(ledgerPath).mode & 0o777, 0o600, 'tombstone ledger tightened to 0600 even when pre-existing');
   }
+
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM place_code_shares WHERE owner_user_id = ?').get(customer.user.id).n, 0, 'place-code shares erased on deletion');
 
   const scrubbedOrder = db.prepare('SELECT contact, return_code, exception_detail, pickup_note, dropoff_note FROM orders WHERE id = ?').get(order.id);
   assert.equal(scrubbedOrder.contact, '');
