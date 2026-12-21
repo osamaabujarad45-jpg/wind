@@ -288,7 +288,7 @@ test('assignable-drivers checks orderPaused once and avoids double modeRefusal p
     const list = await handlers.get('GET /api/admin/orders/:id/assignable-drivers')({ user: { id: 1, role: 'admin' }, params: ['42'], body: {} });
     assert.equal(list.length, 5);
     assert.equal(pausedCalls, 1, `orderPaused checked once (profileSwitching=${profileSwitching})`);
-    assert.equal(modeCalls, profileSwitching ? 5 : 0, `modeRefusal called ${profileSwitching ? 'once per driver' : 'zero times'} (profileSwitching=${profileSwitching})`);
+    assert.equal(modeCalls, 5, `modeRefusal (which also keeps blocked pairs apart) called once per driver (profileSwitching=${profileSwitching})`);
   }
 });
 

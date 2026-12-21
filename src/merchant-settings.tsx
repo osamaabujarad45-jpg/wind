@@ -163,7 +163,7 @@ export function MerchantBusy({ merchant, reload }: MerchantSettingsProps) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const extra = merchant.busyExtraMinutes ?? 0;
+  const extra = (merchant.busyUntil ?? 0) > serverNow() ? merchant.busyExtraMinutes ?? 0 : 0;
   async function choose(minutes: number) {
     setBusy(true); setError('');
     try { await api('/merchant/settings', { busyExtraMinutes: minutes }); await reload(); setOpen(false); }
@@ -187,7 +187,7 @@ export function MerchantDaysOff({ merchant, reload }: MerchantSettingsProps) {
   const [error, setError] = useState('');
   const days = nextDates(serverNow(), 14);
   const off = (merchant.daysOff ?? []).filter(date => date >= days[0]!); // days already past are dropped with the next change
-  const label = (date: string) => dayLabel(Date.parse(`${date}T12:00:00Z`), language, c);
+  const label = (date: string) => dayLabel(Date.parse(`${date}T12:00:00Z`), language, c, serverNow());
   async function toggle(date: string) {
     setBusy(true); setError('');
     try { await api('/merchant/settings', { daysOff: off.includes(date) ? off.filter(d => d !== date) : [...off, date] }); await reload(); }

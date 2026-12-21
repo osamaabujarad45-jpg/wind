@@ -34,17 +34,20 @@ export const shopDay = async (db: Persistence, id: number): Promise<ShopDay> => 
 
 /** Save what the shop sent and leave the rest. `busy` is minutes added for the next `busyForMinutes`; 0 ends the rush now. */
 export async function saveShopDay(db: Persistence, id: number, body: Row, fail: (status: number, code: string) => never, now = Date.now()): Promise<void> {
-  if (body.busyExtraMinutes === undefined && body.daysOff === undefined) return;
+  if (body.busyExtraMinutes === undefined && body.daysOff === undefined && body.busyForMinutes === undefined) return;
   if (!await tableReady(db)) fail(503, 'service_unavailable');
-  const day = { ...await shopDay(db, id) };
-  if (body.busyExtraMinutes !== undefined) {
+  const day = { ...none }, sent: string[] = []; // only the sent columns are written: two devices saving at once keep both changes
+  if (body.busyExtraMinutes !== undefined || body.busyForMinutes !== undefined) {
     const lasts = body.busyForMinutes ?? 60;
     if (!(BUSY_EXTRA_MINUTES_VALUES as readonly unknown[]).includes(body.busyExtraMinutes) || !Number.isInteger(lasts) || lasts < 15 || lasts > 180) fail(400, 'invalid_input');
     day.busyExtraMinutes = body.busyExtraMinutes;
     day.busyUntil = body.busyExtraMinutes ? now + lasts * 60_000 : 0;
+    sent.push('busy_extra_minutes', 'busy_until');
   }
-  if (body.daysOff !== undefined) day.daysOff = normalizeHolidayDates(body.daysOff) ?? fail(400, 'invalid_input');
+  if (body.daysOff !== undefined) {
+    day.daysOff = normalizeHolidayDates(body.daysOff) ?? fail(400, 'invalid_input');
+    sent.push('holiday_dates');
+  }
   await db.run(`INSERT INTO merchant_kds_state (merchant_id, busy_extra_minutes, busy_until, holiday_dates, updated_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(merchant_id) DO UPDATE SET busy_extra_minutes = excluded.busy_extra_minutes, busy_until = excluded.busy_until,
-      holiday_dates = excluded.holiday_dates, updated_at = excluded.updated_at`, id, day.busyExtraMinutes, day.busyUntil, JSON.stringify(day.daysOff), now);
+    ON CONFLICT(merchant_id) DO UPDATE SET ${[...sent, 'updated_at'].map(column => `${column} = excluded.${column}`).join(', ')}`, id, day.busyExtraMinutes, day.busyUntil, JSON.stringify(day.daysOff), now);
 }

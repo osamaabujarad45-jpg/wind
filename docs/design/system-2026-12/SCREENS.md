@@ -74,6 +74,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-Receipt · Receipt and rating — `src/app/receipt/[id].tsx` + rating
 - Full screen. "Trip completed" with check, amount "₪ 34 paid in cash", time · duration · distance, the route rail with times, "How was Ahmad?" five stars + compliment chips, "Was ₪ 34 fair?" five stars (SPEC-driver-offers §3), rows Receipt and "Report a problem — until 15:52 tomorrow · may end in account credit" (SRS TRK-09), footer Done (primary) and "Send something to this address" (quiet, FLOWS §4.2).
+- **Not again** (21 Dec 2026): on a completed order, under the rating, a quiet button lets either person ask not to be matched with the other. It then says "Won't be matched again" with Undo. The other person is never told.
 
 ### P-ParcelLive · Parcel on the way
 - Badge "On the way", "Small parcel" with the send glyph, hero minutes, "to Sami · Nablus, Rafidia St", delivery code with "Sami gives it to the driver at delivery", `PersonRow` for the captain, footer secondary "Send Sami the code and tracking" (share sheet: view-only link, code sent separately — S4).
