@@ -938,6 +938,14 @@
         { "method": "POST", "path": "/api/me/pair-blocks", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/me/pair-blocks/remove", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "p43-corridor-reliability",
+      "source": "server/domain/corridor-board.ts",
+      "registrar": "registerCorridorBoardRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/corridors/reliability", "anonymousStatus": 200 }
+      ]
     }
   ]
 }

@@ -68,6 +68,7 @@ import { registerBatchParcelRoutes } from './domain/batch-parcel.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { registerMerchantKdsRoutes } from './domain/merchant-kds.ts';
 import { pairBlocksTableReady, registerPairBlockRoutes } from './domain/dispatch-chaos.ts';
+import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1340,6 +1341,7 @@ registerTreasuryRoutes(route, {
 });
 registerMerchantKdsRoutes(route, { db: persistence, one, all, run, fail, limit });
 registerPairBlockRoutes(route, { db: persistence, one, all, run, fail, limit });
+const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), fail, clientIp: clientAddress, limit });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({
@@ -4191,6 +4193,7 @@ route('POST', '/api/roads/:id/report', async ({ user, params, body }) => {
   if ((await one('SELECT id FROM checkpoint_reports WHERE checkpoint_id = ? AND reporter_id = ? AND created_at > ?', id, user.id, Date.now() - 10 * 60_000))) fail(429, 'already_reported');
   (await limit(identityKey('road', user.id), 30, 60 * 60_000)); // across all checkpoints
   (await run('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, note, created_at) VALUES (?, ?, ?, ?, ?)', id, user.id, body.status, note, Date.now()));
+  corridorBoard.invalidate();
   return (await roads());
 });
 route('POST', '/api/admin/roads', async ({ user, body }) => {
@@ -4200,6 +4203,7 @@ route('POST', '/api/admin/roads', async ({ user, body }) => {
   if (name.length < 3 || !list.length || list.length > 3 || !list.every(isCity)) fail(400, 'invalid_input');
   const point = checkpointPoint(body.point, list);
   (await run('INSERT INTO checkpoints (name, cities, lat, lng, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', name, JSON.stringify(list), point?.latitude ?? null, point?.longitude ?? null, user.id, Date.now()));
+  corridorBoard.invalidate();
   return (await roads());
 });
 // A position lets routing steer around the checkpoint while it is reported closed (SPEC-checkpoint-routing.md).
@@ -4240,11 +4244,13 @@ route('POST', '/api/admin/roads/:id/place', async ({ user, params, body }) => {
   const row = (await one('SELECT cities FROM checkpoints WHERE id = ? AND active = 1', Number(params[0]))) ?? fail(404, 'not_found');
   const point = checkpointPoint(body.point, JSON.parse(row.cities)) ?? fail(400, 'invalid_location');
   (await run('UPDATE checkpoints SET lat = ?, lng = ? WHERE id = ?', point.latitude, point.longitude, Number(params[0])));
+  corridorBoard.invalidate();
   return (await roads());
 });
 route('POST', '/api/admin/roads/:id/remove', async ({ user, params }) => {
   need(user, 'admin');
   if (!(await run('UPDATE checkpoints SET active = 0 WHERE id = ? AND active = 1', Number(params[0]))).changes) fail(404, 'not_found');
+  corridorBoard.invalidate();
   return (await roads());
 });
 
