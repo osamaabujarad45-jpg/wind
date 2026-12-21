@@ -173,7 +173,7 @@ export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { 
 /** Customer decision and basket on the order detail. */
 export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
   const { palette } = useTheme();
-  const { c, language, money, err, rtl } = useCopy();
+  const { c, language, money, err } = useCopy();
   const s = order.shop!;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');

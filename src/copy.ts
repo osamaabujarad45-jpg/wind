@@ -3082,7 +3082,7 @@ const en: Copy = {
   shopConsentSub: 'The shop offers {item} for {to} instead of the missing item.',
   shopConsentTotal: 'Goods total after the change',
   shopConsentLeft: 'Time left to answer',
-  shopConsentTimer: 'Answer within {t}, or changed items come off.',
+  shopConsentTimer: 'Answer within {t}, or changed items drop.',
   shopConsentExpired: 'Time is up. Checking the order…',
   shopConsentWithout: 'Leave it out',
   shopConsentCancels: 'Below minimum: cancels the order, no charge',
