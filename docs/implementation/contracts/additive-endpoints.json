@@ -910,6 +910,15 @@
       "endpoints": [
         { "method": "POST", "path": "/api/orders/batch", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "p31-treasury-cm1",
+      "source": "server/domain/treasury.ts",
+      "registrar": "registerTreasuryRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/treasury/summary", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/treasury/export", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

@@ -1,0 +1,110 @@
+// Phases 31-32: Owner Console CM1 Unit-Economics P&L, Treasury Closeout, Formula-Safe CSV Export, and RBAC.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { csvSafeCell, formatMinorIls, formatTreasuryCsv } from '../server/domain/treasury.ts';
+import { apiCaller } from './support/api.mjs';
+
+// 1. Formula-injection neutralization & RFC-4180 quoting.
+assert.equal(csvSafeCell('=SUM(A1:A5)'), "'=SUM(A1:A5)");
+assert.equal(csvSafeCell('+cmd|calc'), "'+cmd|calc");
+assert.equal(csvSafeCell('-10+20'), "'-10+20");
+assert.equal(csvSafeCell('@HYPERLINK("http://x")'), `"'@HYPERLINK(""http://x"")"`);
+assert.equal(csvSafeCell('\t=1'), "'\t=1");
+assert.equal(csvSafeCell('  =1+1'), "'  =1+1");
+assert.equal(csvSafeCell('Ramallah, North'), '"Ramallah, North"');
+assert.equal(csvSafeCell('parcel'), 'parcel');
+
+// 2. Integer-agorot ILS formatting without float drift.
+assert.equal(formatMinorIls(0), '0.00');
+assert.equal(formatMinorIls(2450), '24.50');
+assert.equal(formatMinorIls(-305), '-3.05');
+assert.equal(formatMinorIls(50000), '500.00');
+
+// 3. CSV formatting structure.
+const csvText = formatTreasuryCsv([
+  { dateHebron: '2026-12-20', service: 'parcel', completedOrders: 2, gmvMinor: 4800, commissionMinor: 720, promoBurnMinor: 500, cm1NetMinor: 220 },
+]);
+assert.equal(csvText, 'date_hebron,service,completed_orders,gmv_ils,commission_ils,promo_burn_ils,cm1_net_ils\n2026-12-20,parcel,2,48.00,7.20,5.00,2.20\n');
+
+// 4. Live SQLite API test: RBAC (401/403/200), exact CM1 integer-agorot math, cash entries, window validation, zero PII.
+const dir = mkdtempSync(join(tmpdir(), 'wind-treasury-'));
+process.env.DB_PATH = join(dir, 'treasury.db');
+process.env.WIND_LOCAL_TEST = '1';
+process.env.WIND_IDENTITY_MODE = 'self-service';
+process.env.WIND_ENABLED_SERVICES = 'parcel';
+const { server, db, promote, shutdown } = await import('../server/main.ts');
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+const call = apiCaller(() => `http://127.0.0.1:${port}/api`);
+const raw = async (path, token) => {
+  const res = await fetch(`http://127.0.0.1:${port}/api${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  return { status: res.status, data: await res.json().catch(() => ({})) };
+};
+
+try {
+  // Anonymous refused (401).
+  assert.equal((await raw('/admin/treasury/summary')).status, 401);
+  assert.equal((await raw('/admin/treasury/export')).status, 401);
+
+  const customer = await call('/auth/register', { body: { phone: '0599661101', name: 'Cust One', email: 'tr1@example.test', password: 'Password_123', consent: true } });
+  const driverReg = await call('/auth/register', { body: { phone: '0599661102', name: 'Capt One', email: 'tr2@example.test', password: 'Password_123', consent: true, role: 'driver', vehicle: 'van' } });
+  const adminReg = await call('/auth/register', { body: { phone: '0599661100', name: 'Owner Admin', email: 'tr0@example.test', password: 'Password_123', consent: true } });
+  await promote('0599661100');
+  const admin = await call('/auth/login', { body: { identifier: '0599661100', password: 'Password_123' } });
+
+  // Non-admins refused (403).
+  assert.equal((await raw('/admin/treasury/summary', customer.token)).status, 403);
+  assert.equal((await raw('/admin/treasury/summary', driverReg.token)).status, 403);
+  assert.equal((await raw('/admin/treasury/export', customer.token)).status, 403);
+
+  // Seed deterministic completed/cancelled orders + cash entries in a fixed window.
+  const t0 = Date.UTC(2026, 11, 20, 8, 0, 0);
+  const t1 = t0 + 3_600_000;
+  const insertOrder = db.prepare(`INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,
+    detail,option,loading_help,price,discount,commission,status,handover_code,created_at,updated_at,completed_at,assigned_at)
+    VALUES(?,?,'parcel',0,'ramallah','nablus','Shop A','Gate B','0599661101','Box','small',0,?,?,?,?,'1234',?,?,?,?)`);
+  insertOrder.run(customer.user.id, driverReg.user.id, 25, 5, 3.75, 'completed', t0, t0, t0, t0);
+  insertOrder.run(customer.user.id, driverReg.user.id, 30, 0, 4.5, 'completed', t1, t1, t1, t1);
+  insertOrder.run(customer.user.id, null, 20, 0, 0, 'cancelled', t1, t1, null, null);
+
+  const insertCash = db.prepare(`INSERT INTO cash_entries(driver_id,kind,amount_cents,note,status,recorded_by,created_at,decided_at) VALUES(?,?,?,?,?,?,?,?)`);
+  insertCash.run(driverReg.user.id, 'remittance', 500, 'SAFE-2026-01', 'confirmed', admin.user.id, t1, t1);
+  insertCash.run(driverReg.user.id, 'remittance', 325, 'SAFE-2026-02', 'pending', driverReg.user.id, t1, null);
+  insertCash.run(driverReg.user.id, 'adjustment', -100, 'ADJ-2026-01', 'confirmed', admin.user.id, t1, t1);
+
+  const q = `?from=${t0 - 1000}&to=${t1 + 60_000}`;
+  const summary = await call(`/admin/treasury/summary${q}`, { token: admin.token });
+  assert.equal(summary.currency, 'ILS');
+  assert.equal(summary.completedCount, 2);
+  assert.equal(summary.cancelledCount, 1);
+  assert.equal(summary.returnedCount, 0);
+  assert.equal(summary.gmvMinor, 5500);
+  assert.equal(summary.commissionMinor, 825);
+  assert.equal(summary.promoBurnMinor, 500);
+  assert.equal(summary.cm1NetMinor, 325); // 8.25 - 5.00 = 3.25 ILS
+  assert.equal(summary.cm1MarginBps, Math.round((325 * 10_000) / 5500));
+  assert.equal(summary.confirmedRemittancesMinor, 500);
+  assert.equal(summary.pendingRemittancesMinor, 325);
+  assert.equal(summary.adjustmentsMinor, -100);
+  assert.equal(summary.byService.parcel.completedCount, 2);
+  assert.equal(summary.byService.parcel.cm1NetMinor, 325);
+
+  const exported = await call(`/admin/treasury/export${q}`, { token: admin.token });
+  assert.equal(exported.contentType, 'text/csv; charset=utf-8');
+  assert.equal(exported.rowCount, 1);
+  assert.match(exported.csv, /2026-12-20,parcel,2,55\.00,8\.25,5\.00,3\.25/);
+  assert.ok(!exported.csv.includes('0599661101'), 'CSV export contains zero phone numbers / PII');
+
+  // Invalid windows refused cleanly (400).
+  assert.equal((await raw(`/admin/treasury/summary?from=${t1}&to=${t0}`, admin.token)).status, 400);
+  assert.equal((await raw(`/admin/treasury/summary?from=0&to=${400 * 86_400_000}`, admin.token)).status, 400);
+} finally {
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('treasury-cm1-w3: ok');
