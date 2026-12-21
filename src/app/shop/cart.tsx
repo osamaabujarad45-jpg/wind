@@ -16,7 +16,7 @@ import { recoveryStorage } from '../../recovery-storage';
 import { useSession } from '../../session';
 import { PaymentMethodSelector } from '../../payment-method-selector';
 import { effectivePaymentRail, paymentRailLabel, type PaymentRailId } from '../../payment-rails';
-import { cartGoods, clearCart, refreshCart, setPolicy, setQuantity, storedCart, useCart } from '../../shop-cart';
+import { cartGoods, cartLineKey, clearCart, refreshCart, setLineQuantity, setPolicy, storedCart, useCart } from '../../shop-cart';
 import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
 import { ShopCartLowerNote } from '../../shop-pricing-views';
 import { QtyControl } from '../../shop-ui';
@@ -58,7 +58,7 @@ export default function ShopCart() {
   const [railChoice, setRailChoice] = useState<PaymentRailId | null>(null);
   const selectedRail: PaymentRailId = effectivePaymentRail(paymentMethods, railChoice) ?? 'cash';
   const payCash = selectedRail === 'cash';
-  const [policyItem, setPolicyItem] = useState<number | null>(null);
+  const [policyItem, setPolicyItem] = useState<string | null>(null);
   const [pinSelection, setPinSelection] = useState<AccountDelivery | null>(null);
   const pinAddress = pinSelection?.accountId === accountId ? pinSelection.address : null;
   const retrySelection = selectedError && !['not_found', 'forbidden', 'unauthorized', 'session_changed'].includes(selectedError);
@@ -292,19 +292,22 @@ export default function ShopCart() {
       <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.shopMinimum, { r: money(cart.minOrderAgorot / 100) })}</Txt>
       {!!shortage && <Txt variant="label" style={{ marginBottom: space[2] }}>{shortage}</Txt>}
       {cart.lines.map(l => {
-        const name = language === 'ar' ? l.nameAr : l.nameEn;
-        const expanded = policyItem === l.itemId;
-        return <View key={l.itemId} style={{ paddingTop: space[2], borderTopWidth: 1, borderTopColor: palette.line }}>
+        const baseName = language === 'ar' ? l.nameAr : l.nameEn;
+        const variantLabel = language === 'ar' ? l.variantSummaryAr : l.variantSummaryEn;
+        const name = variantLabel ? `${baseName} · ${variantLabel}` : baseName;
+        const lineKey = cartLineKey(l.itemId, l.selectionKey);
+        const expanded = policyItem === lineKey;
+        return <View key={lineKey} style={{ paddingTop: space[2], borderTopWidth: 1, borderTopColor: palette.line }}>
           <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
             <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}{l.byWeight ? ` · ${c.shopEstimateShort}` : ''}</Txt>
             {/* A placement in flight freezes the basket: no quantity edits until the order lands or fails (F-05). */}
             <View pointerEvents={busy ? 'none' : 'auto'} style={busy ? { opacity: 0.5 } : undefined}>
-              <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} canIncrease={cart.open !== false} onChange={q => { if (!busy) setQuantity(shopInfo, { id: l.itemId, section: '', nameAr: l.nameAr, nameEn: l.nameEn, priceAgorot: l.unitAgorot, byWeight: l.byWeight, available: true }, q); }} />
+              <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} canIncrease={cart.open !== false} onChange={q => { if (!busy) setLineQuantity(shopInfo, l.itemId, l.selectionKey ?? '', q); }} />
             </View>
           </Row>
           <ListRow icon="swap-horizontal-outline" label={c.shopIfMissing} value={c[`shopPolicy_${l.policy}`]} expanded={expanded} disabled={busy}
-            onPress={() => setPolicyItem(expanded ? null : l.itemId)} />
-          {expanded && <Choices label={`${name} · ${c.shopIfMissing}`} value={l.policy} onChange={(p: ShopPolicy) => setPolicy(l.itemId, p)} disabled={busy}
+            onPress={() => setPolicyItem(expanded ? null : lineKey)} />
+          {expanded && <Choices label={`${name} · ${c.shopIfMissing}`} value={l.policy} onChange={(p: ShopPolicy) => setPolicy(l.itemId, p, l.selectionKey ?? '')} disabled={busy}
             items={shopPolicies.map(p => ({ key: p, label: c[`shopPolicy_${p}`] }))} />
           }
         </View>;

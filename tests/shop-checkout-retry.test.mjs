@@ -90,7 +90,7 @@ const modules = {
   '../../payment-method-selector': { PaymentMethodSelector: 'PaymentMethodSelector' },
   '../../shop-cart': { useCart: () => cart, storedCart: async required => { if (cartReadFails && required) throw new Error('basket unavailable'); return cart; }, clearCart: async () => { cartCleared = true; },
     refreshCart: async merchant => { cart = { ...cart, deliveryFeeAgorot: merchant.deliveryFeeAgorot, open: merchant.open }; return true; },
-    cartGoods: () => 2000, setPolicy() {}, setQuantity() {} },
+    cartGoods: () => 2000, cartLineKey: (itemId, selectionKey = '') => `${itemId}::${selectionKey}`, setPolicy() {}, setQuantity() {}, setLineQuantity() {} },
   '../../shop-pricing-views': { ShopCartLowerNote: 'ShopCartLowerNote' },
   '../../shop-ui': { QtyControl: 'QtyControl' },
   '../../ui': ui,

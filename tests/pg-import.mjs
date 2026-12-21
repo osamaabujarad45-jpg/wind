@@ -93,7 +93,8 @@ sqlite.prepare("INSERT INTO place_withdrawal_audit(withdrawal_id,actor_id,action
 sqlite.prepare("INSERT INTO merchants(owner_user_id,name,category,city,lat,lng,phone,status,paused_new,min_order_agorot,delivery_fee_agorot,service_fee_agorot,commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at) VALUES(?,'مخبز تجريبي','bakery','tulkarm',32.312,35.029,'0599000003','active',0,2000,1000,200,1000,20,'TK-1',?,?,?)").run(user,now+86400000,now,now);
 const merchant=sqlite.prepare('SELECT max(id) id FROM merchants').get().id;
 sqlite.prepare('INSERT INTO merchant_hours(merchant_id,weekday,open_min,close_min) VALUES(?,1,420,1320)').run(merchant);
-sqlite.prepare("INSERT INTO merchant_items(merchant_id,section,name_ar,name_en,price_agorot,by_weight,available,sort,updated_at) VALUES(?,'مخبوزات','خبز','Bread',500,0,1,0,?)").run(merchant,now);
+const sampleVariantsJson = JSON.stringify([{ id: 'size', nameAr: 'الحجم', nameEn: 'Size', required: true, minSelect: 1, maxSelect: 1, options: [{ id: 'regular', nameAr: 'عادي', nameEn: 'Regular', deltaAgorot: 0, available: true }] }]);
+sqlite.prepare("INSERT INTO merchant_items(merchant_id,section,name_ar,name_en,price_agorot,by_weight,available,sort,updated_at,variant_groups) VALUES(?,'مخبوزات','خبز','Bread',500,0,1,0,?,?)").run(merchant,now,sampleVariantsJson);
 const item=sqlite.prepare('SELECT max(id) id FROM merchant_items').get().id;
 sqlite.prepare("INSERT INTO shop_orders(order_id,merchant_id,merchant_state,accept_deadline,accept_extended,goods_estimate_agorot,goods_cap_agorot,goods_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code,pickup_failures,paused_ms,packing) VALUES(?,?,'ready',?,0,1500,1650,1500,1000,200,0.1,'4821',0,0,'[{\"no\":1,\"sealed\":true,\"lineIds\":[]}]')").run(order,merchant,now);
 sqlite.prepare("INSERT INTO shop_lines(order_id,item_id,name_ar,name_en,policy,by_weight,qty_milli,unit_agorot,estimate_agorot,removed) VALUES(?,?,'خبز','Bread','ask_first',0,3000,500,1500,0)").run(order,item);
@@ -136,6 +137,9 @@ try {
   delete legacySnapshot.rows.place_code_shares;
   delete legacySnapshot.rows.merchant_kds_state;
   delete legacySnapshot.rows.user_pair_blocks;
+  const legacyItems=legacySnapshot.tables.find(table=>table.name==='merchant_items');
+  legacyItems.columns=legacyItems.columns.filter(column=>column.name!=='variant_groups');
+  for(const row of legacySnapshot.rows.merchant_items) delete row.variant_groups;
   const legacyOrders=legacySnapshot.tables.find(table=>table.name==='orders');
   legacyOrders.columns=legacyOrders.columns.filter(column=>column.name!=='priority');
   for(const row of legacySnapshot.rows.orders) delete row.priority;
@@ -206,6 +210,7 @@ try {
   assert.equal((await database.one('SELECT place_code, entrance_role FROM place_code_shares WHERE owner_user_id=?', user)).place_code, 'WD-RAM-507S-39WK');
   assert.equal((await database.one('SELECT busy_extra_minutes FROM merchant_kds_state WHERE merchant_id=?', merchant)).busy_extra_minutes, 15);
   assert.equal((await database.one('SELECT order_id FROM user_pair_blocks WHERE blocker_id=? AND blocked_id=?', user, driver)).order_id, order);
+  assert.equal((await database.one('SELECT variant_groups FROM merchant_items WHERE id=?', item)).variant_groups, sampleVariantsJson);
   const redemptions=report.reconciliation.tables.find(t=>t.table==='promo_redemptions');
   assert.deepEqual(redemptions.keyColumns,['order_id'],'PK-less table uses its non-null unique natural key');
   assert.equal(redemptions.sourceRows,2);assert.equal(redemptions.targetRows,2);

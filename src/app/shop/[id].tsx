@@ -6,13 +6,32 @@ import { useApi } from '../../api';
 import { isolate, listSep, type Merchant, type MerchantItem } from '../../model';
 import { filterCatalogueItems } from '../../merchant-catalogue';
 import { useSession } from '../../session';
-import { cartGoods, clearCart, otherShop, qtyOf, setQuantity, useCart } from '../../shop-cart';
+import { cartGoods, clearCart, otherShop, qtyOf, setQuantity, setVariantQuantity, useCart } from '../../shop-cart';
+import { priceItemWithVariants, type ItemVariantGroup, type VariantSelection } from '../../shop-variants';
 import { QtyControl, todayHours } from '../../shop-ui';
 import { View } from 'react-native';
 import { Badge, Button, confirm, Empty, ErrorText, Field, FilterChips, fill, Header, IconButton, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { useTheme } from '../../theme-context';
 import { face, space } from '../../theme';
 import { SkeletonCard, SkeletonList } from '../../wind-kit';
+
+function defaultRequiredVariants(groups?: readonly ItemVariantGroup[]): VariantSelection[] | null {
+  if (!groups?.length) return null;
+  const selections: VariantSelection[] = [];
+  for (const g of groups) {
+    if (!g.required) continue;
+    const availableOpts = g.options.filter(o => o.available).slice(0, g.minSelect).map(o => o.id);
+    if (availableOpts.length < g.minSelect) return null;
+    selections.push({ groupId: g.id, optionIds: availableOpts });
+  }
+  return selections.length ? selections : null;
+}
+
+function applyItemQty(shopInfo: Parameters<typeof setQuantity>[0], item: MerchantItem, qty: number) {
+  const reqVariants = defaultRequiredVariants(item.variantGroups);
+  if (reqVariants) setVariantQuantity(shopInfo, item, reqVariants, qty);
+  else if (!item.variantGroups?.some(g => g.required)) setQuantity(shopInfo, item, qty);
+}
 
 type CatalogueItemRowProps = {
   item: MerchantItem;
@@ -92,16 +111,16 @@ export default function ShopStore() {
       if (currentCart) {
         confirm(
           fill(copyNow.shopClearCart, { shop: isolate(currentCart.merchantName) }),
-          () => { clearCart(); setQuantity(shopInfo, item, qty); },
+          () => { clearCart(); applyItemQty(shopInfo, item, qty); },
           copyNow.shopClearYes,
           copyNow.cancel,
         );
       } else {
         clearCart();
-        setQuantity(shopInfo, item, qty);
+        applyItemQty(shopInfo, item, qty);
       }
     } else {
-      setQuantity(shopInfo, item, qty);
+      applyItemQty(shopInfo, item, qty);
     }
   }, []);
   if (!data) return <Screen><Header title={c.shop} back />{error ? <Loading failed onRetry={reload} error={error} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={4} decorative /></View>}</Screen>;
@@ -137,7 +156,11 @@ export default function ShopStore() {
     {groupedSections.map(({ section, items }) => <View key={section} style={{ marginBottom: space[5] }}>
       <Section title={isolate(section)} />
       {items.map(item => {
-        const qty = qtyOf(mine, item.id);
+        const reqVariants = defaultRequiredVariants(item.variantGroups);
+        const defaultKey = reqVariants
+          ? (() => { const priced = priceItemWithVariants(item.priceAgorot, item.variantGroups ?? [], reqVariants); return priced.ok ? priced.selectionKey : ''; })()
+          : '';
+        const qty = qtyOf(mine, item.id, defaultKey);
         const name = language === 'ar' ? item.nameAr : item.nameEn;
         const priceText = item.byWeight ? `${fill(c.shopPerKg, { r: money(item.priceAgorot / 100) })} ${c.shopEstimateShort}` : money(item.priceAgorot / 100);
         return <CatalogueItemRow
