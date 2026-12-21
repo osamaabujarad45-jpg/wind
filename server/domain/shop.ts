@@ -12,7 +12,15 @@ import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import type { PaymentRailId } from '../../src/payment-rails.ts';
 import { isShopGoodsTerms, SHOP_BASKET_TERMS_VERSION } from '../../src/shop-order-contract.ts';
-import { evaluateBatchedChanges, MAX_BATCH_CHANGES, resolveBatchedConsentOutcome } from '../../src/shop-variants.ts';
+import {
+  evaluateBatchedChanges,
+  MAX_BATCH_CHANGES,
+  priceItemWithVariants,
+  resolveBatchedConsentOutcome,
+  validateVariantGroups,
+  type ItemVariantGroup,
+  type VariantSelection,
+} from '../../src/shop-variants.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { officeState, returnCustody } from './office.ts';
 import {
@@ -181,8 +189,58 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...((operator || owner) && { commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at) }),
       ...(operator && { ownerPhone: (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone, updatedAt: Number(m.updated_at) }) };
   }
-  const itemView = (i: Row): MerchantItem => ({ id: Number(i.id), section: i.section, nameAr: i.name_ar, nameEn: i.name_en,
-    priceAgorot: Number(i.price_agorot), byWeight: !!i.by_weight, available: !!i.available });
+  const parseVariantGroupsStrict = (raw: unknown): { ok: true; groups: ItemVariantGroup[] } | { ok: false } => {
+    if (raw == null || (typeof raw === 'string' && !raw.trim())) return { ok: true, groups: [] };
+    if (typeof raw !== 'string') return { ok: false };
+    try {
+      const parsed = JSON.parse(raw);
+      const checked = validateVariantGroups(parsed);
+      return checked.ok ? { ok: true, groups: checked.groups } : { ok: false };
+    } catch {
+      return { ok: false };
+    }
+  };
+  const parseVariantGroups = (raw: unknown): ItemVariantGroup[] => {
+    const parsed = parseVariantGroupsStrict(raw);
+    return parsed.ok ? parsed.groups : [];
+  };
+  const priceSubstitutionItem = (item: Row, rawVariants: unknown): { unitAgorot: number; nameAr: string; nameEn: string } => {
+    const parsed = parseVariantGroupsStrict(item.variant_groups);
+    if (!parsed.ok) return fail(409, 'unavailable_item');
+    const groups = parsed.groups;
+    let unitAgorot = Number(item.price_agorot);
+    let nameAr = String(item.name_ar);
+    let nameEn = String(item.name_en);
+    if (groups.length > 0) {
+      if (rawVariants !== undefined && !Array.isArray(rawVariants)) return fail(400, 'invalid_input');
+      const priced = priceItemWithVariants(unitAgorot, groups, (rawVariants ?? []) as VariantSelection[]);
+      if (!priced.ok) {
+        if (priced.code === 'option_unavailable') return fail(409, 'unavailable_item');
+        return fail(400, 'invalid_input');
+      }
+      unitAgorot = priced.unitAgorot;
+      if (priced.summaryAr) nameAr = `${nameAr} · ${priced.summaryAr}`;
+      if (priced.summaryEn) nameEn = `${nameEn} · ${priced.summaryEn}`;
+    } else if (rawVariants !== undefined && (!Array.isArray(rawVariants) || rawVariants.length > 0)) {
+      return fail(400, 'invalid_input');
+    }
+    return { unitAgorot, nameAr, nameEn };
+  };
+  const variantGroupsInput = (raw: unknown): string | null | undefined => {
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    const checked = validateVariantGroups(raw);
+    if (!checked.ok) return fail(400, 'invalid_input');
+    return checked.groups.length ? JSON.stringify(checked.groups) : null;
+  };
+  const itemView = (i: Row): MerchantItem => {
+    const groups = parseVariantGroups(i.variant_groups);
+    return {
+      id: Number(i.id), section: i.section, nameAr: i.name_ar, nameEn: i.name_en,
+      priceAgorot: Number(i.price_agorot), byWeight: !!i.by_weight, available: !!i.available,
+      ...(groups.length ? { variantGroups: groups } : {}),
+    };
+  };
   const agorot = (v: unknown, max = 10_000_000) => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max ? v as number : fail(400, 'invalid_input');
   const hoursInput = (v: unknown) => {
     if (v === undefined) return undefined;
@@ -241,7 +299,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return { items: (await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? ORDER BY section, sort, id', m.id)).map(itemView) };
   });
   const itemInput = (body: Row) => ({ section: text(body.section, 40), nameAr: text(body.nameAr, 80), nameEn: text(body.nameEn, 80),
-    price: agorot(body.priceAgorot, 1_000_000), byWeight: !!body.byWeight, available: body.available !== false });
+    price: agorot(body.priceAgorot, 1_000_000), byWeight: !!body.byWeight, available: body.available !== false,
+    variantGroupsJson: variantGroupsInput(body.variantGroups) });
   route('POST', '/api/merchant/items', async ({ user, body }) => {
     const m = await needMerchant(user, true);
     const i = itemInput(body);
@@ -252,8 +311,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (item) return itemView(item);
     }
     if (Number((await db.one('SELECT COUNT(*) AS n FROM merchant_items WHERE merchant_id = ?', m.id))!.n) >= 500) fail(409, 'too_many_items');
-    const id = Number((await db.run(`INSERT INTO merchant_items (merchant_id, section, name_ar, name_en, price_agorot, by_weight, available, sort, updated_at${deps.profileModes ? ', client_request_id' : ''})
-      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?${deps.profileModes ? ', ?' : ''})`, m.id, i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.available ? 1 : 0, Date.now(),
+    const id = Number((await db.run(`INSERT INTO merchant_items (merchant_id, section, name_ar, name_en, price_agorot, by_weight, available, sort, updated_at, variant_groups${deps.profileModes ? ', client_request_id' : ''})
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?${deps.profileModes ? ', ?' : ''})`, m.id, i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.available ? 1 : 0, Date.now(), i.variantGroupsJson ?? null,
       ...(deps.profileModes ? [requestId] : []))).lastInsertRowid);
     return itemView((await db.one('SELECT * FROM merchant_items WHERE id = ?', id))!);
   });
@@ -266,9 +325,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
     } else {
       const i = itemInput(body);
       if (i.price < 1) fail(400, 'invalid_input');
-      // Older clients echo their stock snapshot in full edits. Only the dedicated toggle writes stock.
-      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, updated_at = ? WHERE id = ?`,
-        i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, Date.now(), item.id);
+      // Older clients echo their stock snapshot in full edits. Only the dedicated toggle writes stock; omitted variantGroups preserves existing variants.
+      const nextVariantGroups = i.variantGroupsJson === undefined ? (item.variant_groups ?? null) : i.variantGroupsJson;
+      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, updated_at = ? WHERE id = ?`,
+        i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, nextVariantGroups, Date.now(), item.id);
     }
     return itemView((await db.one('SELECT * FROM merchant_items WHERE id = ?', item.id))!);
   });
@@ -476,7 +536,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }
 
   // ---------- place (called by createOrder inside the booking transaction) ----------
-  type LineInput = { itemId: number; qtyMilli: number; policy: ShopPolicy; expectedByWeight?: boolean; expectedUnitAgorot?: number };
+  type LineInput = { itemId: number; qtyMilli: number; policy: ShopPolicy; expectedByWeight?: boolean; expectedUnitAgorot?: number; variants?: VariantSelection[] };
   const lineInputs = (v: unknown, requireTerms = false): LineInput[] => {
     if (!Array.isArray(v) || v.length < 1 || v.length > 50) fail(400, 'invalid_input');
     return (v as Row[]).map(l => {
@@ -484,8 +544,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const quoted = l.expectedByWeight !== undefined || l.expectedUnitAgorot !== undefined;
       if (requireTerms && !quoted) fail(400, 'invalid_input');
       if (quoted && (typeof l.expectedByWeight !== 'boolean' || !Number.isSafeInteger(l.expectedUnitAgorot) || l.expectedUnitAgorot < 0)) fail(400, 'invalid_input');
+      if (l.variants !== undefined && !Array.isArray(l.variants)) fail(400, 'invalid_input');
       return { itemId: l.itemId as number, qtyMilli: l.qtyMilli as number, policy: l.policy as ShopPolicy,
-        ...(quoted && { expectedByWeight: l.expectedByWeight as boolean, expectedUnitAgorot: l.expectedUnitAgorot as number }) };
+        ...(quoted && { expectedByWeight: l.expectedByWeight as boolean, expectedUnitAgorot: l.expectedUnitAgorot as number }),
+        ...(l.variants !== undefined && { variants: l.variants as VariantSelection[] }) };
     });
   };
   // One bounded catalogue read for all lines: do not mix revisions across individually awaited item queries.
@@ -494,16 +556,34 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const rows = ids.length ? await db.all(`SELECT * FROM merchant_items WHERE merchant_id = ? AND id IN (${ids.map(() => '?').join(',')})`, merchantId, ...ids) : [];
     return new Map(rows.map(i => [Number(i.id), i]));
   };
-  /** Prices the basket from the shop's current items. Weighed: 50 g to 50 kg; counted: whole units up to 99. */
+  /** Prices the basket from the shop's current items (including modifier variants). Weighed: 50 g to 50 kg; counted: whole units up to 99. */
   const pricedLines = async (merchantId: number, inputs: LineInput[]) => {
     const out = [], catalogue = await catalogueFor(merchantId, inputs.map(l => l.itemId));
     for (const l of inputs) {
       const item = catalogue.get(l.itemId) ?? fail(409, 'unavailable_item');
       if (!item.available) fail(409, 'unavailable_item');
       const byWeight = !!item.by_weight;
-      if (l.expectedByWeight !== undefined && (l.expectedByWeight !== byWeight || l.expectedUnitAgorot !== Number(item.price_agorot))) fail(409, 'price_changed');
+      const parsedGroups = parseVariantGroupsStrict(item.variant_groups);
+      if (!parsedGroups.ok) return fail(409, 'unavailable_item');
+      const groups = parsedGroups.groups;
+      let unit = Number(item.price_agorot);
+      let nameAr = String(item.name_ar);
+      let nameEn = String(item.name_en);
+      if (groups.length > 0) {
+        const priced = priceItemWithVariants(unit, groups, l.variants ?? []);
+        if (!priced.ok) {
+          if (priced.code === 'option_unavailable') return fail(409, 'unavailable_item');
+          return fail(400, 'invalid_input');
+        }
+        unit = priced.unitAgorot;
+        if (priced.summaryAr) nameAr = `${nameAr} · ${priced.summaryAr}`;
+        if (priced.summaryEn) nameEn = `${nameEn} · ${priced.summaryEn}`;
+      } else if (l.variants && l.variants.length > 0) {
+        return fail(400, 'invalid_input');
+      }
+      if (l.expectedByWeight !== undefined && (l.expectedByWeight !== byWeight || l.expectedUnitAgorot !== unit)) fail(409, 'price_changed');
       if (byWeight ? l.qtyMilli < 50 || l.qtyMilli > 50_000 : l.qtyMilli < 1000 || l.qtyMilli > 99_000 || l.qtyMilli % 1000 !== 0) fail(400, 'invalid_input');
-      out.push({ ...l, item, byWeight, unit: Number(item.price_agorot), estimate: lineAgorot(Number(item.price_agorot), l.qtyMilli) });
+      out.push({ ...l, item, byWeight, unit, nameAr, nameEn, estimate: lineAgorot(unit, l.qtyMilli) });
     }
     return out;
   };
@@ -563,7 +643,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       delivery_fee_agorot, service_fee_agorot, agree_limit, pickup_code, pickup_failures, paused_ms)
       VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0)`, id, m.id, now + acceptMs, estimate, cap, Number(m.delivery_fee_agorot), Number(m.service_fee_agorot), agree, code4());
     for (const l of lines) await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, id, l.itemId, l.item.name_ar, l.item.name_en, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
     await snapshot(id, 'placement');
     await push([Number(m.owner_user_id)], 'merchant_order', id, `/merchant/order/${id}`); // MER-01: its own loud alert
     return id;
@@ -590,7 +670,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (estimate + fees > await ceilingAgorot()) fail(409, 'over_cash_ceiling');
       await db.run('DELETE FROM shop_lines WHERE order_id = ?', r.id);
       for (const l of lines) await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, r.id, l.itemId, l.item.name_ar, l.item.name_en, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, r.id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
       const cap = Math.min(goodsCapFor(estimate, Number(s.agree_limit)), await ceilingAgorot() - fees);
       await db.run('UPDATE shop_orders SET goods_estimate_agorot = ?, goods_cap_agorot = ? WHERE order_id = ?', estimate, cap, r.id);
       await snapshot(r.id, 'edit');
@@ -796,8 +876,18 @@ export function registerShop(route: Register, deps: ShopDeps) {
     for (const l of placed) {
       if (l.itemId == null) continue;
       const item = catalogue.get(l.itemId);
-      // The old quantity has no meaning under a different selling unit. Let the customer add the new form deliberately.
-      if (!item || !item.available || !!item.by_weight !== l.byWeight) { changes.push({ itemId: l.itemId, nameAr: l.nameAr, nameEn: l.nameEn, kind: 'unavailable', fromAgorot: l.unitAgorot, toAgorot: null }); continue; }
+      // The old quantity has no meaning under a different selling unit or variant configuration. Let the customer add the new form deliberately.
+      const parsedGroups = item ? parseVariantGroupsStrict(item.variant_groups) : { ok: true as const, groups: [] };
+      const variantChanged = !parsedGroups.ok || (parsedGroups.groups.length > 0 && (
+        parsedGroups.groups.some(g => g.required)
+        || Number(item!.price_agorot) !== l.unitAgorot
+        || l.nameAr.includes(' · ')
+        || l.nameEn.includes(' · ')
+      ));
+      if (!item || !item.available || !!item.by_weight !== l.byWeight || variantChanged) {
+        changes.push({ itemId: l.itemId, nameAr: l.nameAr, nameEn: l.nameEn, kind: 'unavailable', fromAgorot: l.unitAgorot, toAgorot: null });
+        continue;
+      }
       if (Number(item.price_agorot) !== l.unitAgorot) changes.push({ itemId: l.itemId, nameAr: item.name_ar, nameEn: item.name_en, kind: 'price', fromAgorot: l.unitAgorot, toAgorot: Number(item.price_agorot) });
       lines.push({ itemId: l.itemId, qtyMilli: l.qtyMilli, policy: l.policy, byWeight: l.byWeight });
       items.push(itemView(item));
@@ -922,10 +1012,11 @@ export function registerShop(route: Register, deps: ShopDeps) {
         const byWeight = !!item.by_weight;
         const qty = changeBody.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : changeBody.qtyMilli;
         if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
-        const toAgorot = lineAgorot(Number(item.price_agorot), qty);
+        const sub = priceSubstitutionItem(item, changeBody.variants);
+        const toAgorot = lineAgorot(sub.unitAgorot, qty);
         items.push({
-          lineId, kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: item.name_ar, nameEn: item.name_en,
-          byWeight, qtyMilli: qty, unitAgorot: Number(item.price_agorot), fromAgorot, toAgorot, fromNameAr: line.nameAr, fromNameEn: line.nameEn,
+          lineId, kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: sub.nameAr, nameEn: sub.nameEn,
+          byWeight, qtyMilli: qty, unitAgorot: sub.unitAgorot, fromAgorot, toAgorot, fromNameAr: line.nameAr, fromNameEn: line.nameEn,
         });
         specs.push({ lineId, kind: 'substitution', policy: line.policy, fromAgorot, toAgorot });
       } else {
@@ -1023,8 +1114,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const byWeight = !!item.by_weight;
       const qty = body.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : body.qtyMilli;
       if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
-      p = { kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: item.name_ar, nameEn: item.name_en, byWeight, qtyMilli: qty, unitAgorot: Number(item.price_agorot),
-        fromAgorot: line.finalAgorot ?? line.estimateAgorot, toAgorot: lineAgorot(Number(item.price_agorot), qty), fromNameAr: line.nameAr, fromNameEn: line.nameEn };
+      const sub = priceSubstitutionItem(item, body.variants);
+      p = { kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: sub.nameAr, nameEn: sub.nameEn, byWeight, qtyMilli: qty, unitAgorot: sub.unitAgorot,
+        fromAgorot: line.finalAgorot ?? line.estimateAgorot, toAgorot: lineAgorot(sub.unitAgorot, qty), fromNameAr: line.nameAr, fromNameEn: line.nameEn };
     } else fail(400, 'invalid_input');
     const goodsAfter = goodsOf(lines) - p!.fromAgorot + p!.toAgorot;
     p!.goodsAfter = goodsAfter;

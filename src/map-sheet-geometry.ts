@@ -2,16 +2,17 @@
 // Mirrors docs/design/SYSTEM.md §7.5, MAP.md §1, and COMPONENTS.md §4 (peekMax 45%, side-sheet
 // landscape cutoff, centered >640dp portrait tablet sheet, and floating-chrome exclusion rect).
 // Zero React Native runtime dependency so it runs identically in app, web, and Node contract tests.
+import { sheet, sizes } from './theme.ts';
 
 export type Rect = { left: number; top: number; right: number; bottom: number };
 
-export const SHEET_PEEK_MAX = 0.45;
-export const SHEET_FULL_RATIO = 0.92;
-export const SHEET_GRIP_AREA = 36;
+export const SHEET_PEEK_MAX = sheet.peekMax;
+export const SHEET_FULL_RATIO = sheet.full;
+export const SHEET_GRIP_AREA = sheet.grip.area;
 export const SHEET_NON_EXPANDABLE_GRIP = 16;
 export const SHEET_HEADER_MIN = 144;
-export const SHEET_SIDE_WIDTH = 340;
-export const SHEET_CONTENT_MAX_WIDTH = 640;
+export const SHEET_SIDE_WIDTH = sheet.side;
+export const SHEET_CONTENT_MAX_WIDTH = sizes.contentMax;
 export const SIDE_SHEET_MAX_HEIGHT = 520;
 
 export type MapSheetGeometryInput = {
@@ -29,6 +30,10 @@ export type MapSheetGeometryInput = {
   footerHeight?: number;
   hasFooter?: boolean;
   isWeb?: boolean;
+  /** True when the header sits inside a maxHeight-clamped ScrollView; false keeps measured headerHeight unclamped. */
+  scrollHeader?: boolean;
+  /** Optional explicit side-sheet override (e.g. from window dimensions) so web visual-viewport keyboard shrink never flips side mode out of sync with sheet styles. */
+  side?: boolean;
   /** Matches src/map-sheet.tsx: RTL landscape side sheets attach to the left edge (sideLeft), LTR to the right. */
   rtl?: boolean;
 };
@@ -81,8 +86,11 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
   const hasFooter = input.hasFooter === true;
   const rawFooterHeight = hasFooter ? safeNonNeg(input.footerHeight, 0) : 0;
   const rawHeaderHeight = safeNonNeg(input.headerHeight, 0);
+  const scrollHeader = input.scrollHeader !== false;
 
-  const side = isSideSheetViewport(viewportWidth, viewportHeight);
+  const side = typeof input.side === 'boolean'
+    ? input.side
+    : isSideSheetViewport(viewportWidth, viewportHeight);
   const centeredTablet = !side && viewportWidth > SHEET_CONTENT_MAX_WIDTH;
   const sheetWidth = side
     ? Math.min(SHEET_SIDE_WIDTH, viewportWidth)
@@ -95,8 +103,7 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
   const grip = expandable ? SHEET_GRIP_AREA : SHEET_NON_EXPANDABLE_GRIP;
   const padBottom = safeBottom ? insetBottom : 0;
   const footerMax = Math.max(0, Math.floor(available * SHEET_PEEK_MAX) - grip);
-  const clampedFooter = hasFooter ? Math.min(rawFooterHeight, footerMax) : 0;
-  const footerShare = hasFooter ? clampedFooter : padBottom;
+  const footerShare = hasFooter ? (scrollHeader && !side ? Math.min(rawFooterHeight, footerMax) : rawFooterHeight) : padBottom;
 
   const closedBudget = Math.floor(available * SHEET_PEEK_MAX) - grip - footerShare;
   const openBudget = Math.floor(available * 0.32) - grip;
@@ -110,7 +117,7 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
       ? Math.max(0, Math.min(SHEET_HEADER_MIN, openBudget))
       : Math.max(0, closedBudget);
 
-  const clampedHeaderHeight = Math.min(rawHeaderHeight, headerLimit);
+  const clampedHeaderHeight = scrollHeader ? Math.min(rawHeaderHeight, headerLimit) : rawHeaderHeight;
   const peek = grip + clampedHeaderHeight + footerShare;
   const topBound = Math.max(insetTop, topClearance);
   const maxExpanded = side ? sheetHeight : Math.max(peek, sheetHeight - topBound);

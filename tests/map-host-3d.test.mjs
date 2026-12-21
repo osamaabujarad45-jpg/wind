@@ -594,7 +594,9 @@ function hostHarness() {
   assert.equal(place.match(/openLink\(/g)?.length, 2, 'both links go through openLink, which tells the person when one cannot open');
   assert.doesNotMatch(place, /Linking\.openURL/);
   const sheet = read('../src/map-sheet.tsx');
-  assert.match(sheet, /const expanded = !expandable \? peek :/, 'a peek-only sheet never grows past its summary');
+  const sheetGeometry = read('../src/map-sheet-geometry.ts');
+  assert.match(sheet, /computeMapSheetLayout\(/, 'MapSheet delegates detent math to map-sheet-geometry');
+  assert.match(sheetGeometry, /const expanded = !expandable\s*\?\s*peek\s*:/, 'a peek-only sheet never grows past its summary');
   assert.match(sheet, /\{expandable && <ScrollView ref=\{scrollRef\}/, 'and has no empty body to open into');
 }
 

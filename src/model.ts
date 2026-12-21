@@ -1,6 +1,7 @@
 // Shared by the app and the API server (server/main.ts). Keep it free of React Native imports.
 import { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM, type CityId, type Point } from './service-area.ts';
 import { isSameTownParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-areas.ts';
+import type { ItemVariantGroup } from './shop-variants.ts';
 // The city catalogue and the service-area geometry live in service-area.ts, a leaf module that pricing-areas.ts also
 // imports, so model.ts and pricing-areas.ts never import each other.
 export { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM };
@@ -840,7 +841,7 @@ export type ShopFault = 'merchant' | 'wind' | 'none';
 export const lineAgorot = (unitAgorot: number, qtyMilli: number) => Math.round(unitAgorot * qtyMilli / 1000);
 /** DLV-04: the agreed limit as a goods cap, in agorot, from the estimate and the customer's chosen fraction over it. */
 export const goodsCapFor = (estimateAgorot: number, fraction: number) => Math.round(estimateAgorot * (1 + fraction));
-export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; priceAgorot: number; byWeight: boolean; available: boolean };
+export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; priceAgorot: number; byWeight: boolean; available: boolean; variantGroups?: ItemVariantGroup[] };
 export type Merchant = {
   id: number; name: string; category: ShopCategory; city: CityId; point: Point; phone: string | null;
   status: 'pending' | 'active' | 'paused'; pausedNew: boolean; open: boolean;

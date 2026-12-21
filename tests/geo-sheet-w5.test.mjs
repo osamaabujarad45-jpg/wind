@@ -1,5 +1,10 @@
-// Wave 5 Step 3: Self-hosted PMTiles / Valhalla geo pipeline contracts & MapSheet v2 overlap-free geometry.
+// Wave 5 Step 3 + Wave 6 Step 3: Self-hosted PMTiles / Valhalla geo pipeline contracts, admin probe & MapSheet v2 geometry.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { apiCaller } from './support/api.mjs';
 import {
   buildCheckpointExclusionRing,
   buildValhallaCostingRequest,
@@ -17,6 +22,7 @@ import {
   isSideSheetViewport,
   rectsOverlap,
   SHEET_CONTENT_MAX_WIDTH,
+  SHEET_GRIP_AREA,
   SHEET_PEEK_MAX,
 } from '../src/map-sheet-geometry.ts';
 
@@ -131,6 +137,7 @@ assert.equal(activeSelfHosted.valhallaUrl, 'http://127.0.0.1:8002/');
 assert.deepEqual(activeSelfHosted.fallbackReasons, []);
 
 // ---------- Part 3: MapSheet v2 Geometry & V7 Zero-Overlap Verification ----------
+assert.equal(SHEET_GRIP_AREA, 48, 'grip area token matches src/theme.ts sheet.grip.area (48dp touch target)');
 // 1. Compact 320x568 phone at 200% text (huge headerHeight = 320): closed sheet must respect peekMax (45%).
 const phone320 = computeMapSheetLayout({
   viewportWidth: 320,
@@ -147,6 +154,18 @@ assert.equal(phone320.side, false);
 assert.equal(phone320.centeredTablet, false);
 assert.ok(phone320.peek <= Math.floor(phone320.available * SHEET_PEEK_MAX), 'closed peek never exceeds 45% of available height');
 assert.ok(phone320.mapStripRatio >= 0.55, 'map retains >= 55% of available viewport height on 320dp at 200% text');
+const phone320TallFooter = computeMapSheetLayout({
+  viewportWidth: 320,
+  viewportHeight: 568,
+  insetTop: 24,
+  insetBottom: 16,
+  headerHeight: 120,
+  footerHeight: 200,
+  hasFooter: true,
+  expandable: true,
+  open: false,
+});
+assert.ok(phone320TallFooter.peek <= Math.floor(phone320TallFooter.available * SHEET_PEEK_MAX), 'oversized portrait footer still clamps closed peek within 45%');
 
 // 2. Standard 390x844 phone.
 const phone390 = computeMapSheetLayout({
@@ -218,4 +237,81 @@ assert.ok(safeLandRtl.left >= landRtl.sheetWidth + 8);
 assert.equal(rectsOverlap({ left: Number.NaN, top: 0, right: 10, bottom: 10 }, { left: 0, top: 0, right: 10, bottom: 10 }), false);
 assert.equal(rectsOverlap({ left: 20, top: 0, right: 10, bottom: 10 }, { left: 0, top: 0, right: 30, bottom: 10 }), false);
 
-console.log('Wave 5 Step 3: PMTiles/Valhalla geo pipeline & MapSheet v2 geometry passed');
+// 5. Web keyboard shrink: 800x600 window (side=false) with 500px visual viewport must NOT flip into side-sheet detents.
+const webKeyboardPortrait = computeMapSheetLayout({
+  viewportWidth: 800,
+  viewportHeight: 500,
+  roomHeight: 500,
+  headerHeight: 110,
+  footerHeight: 80,
+  hasFooter: true,
+  isWeb: true,
+  scrollHeader: false,
+  side: isSideSheetViewport(800, 600),
+  rtl: false,
+});
+assert.equal(webKeyboardPortrait.side, false, 'explicit window-dimension side=false overrides shrunk visual viewport');
+assert.equal(webKeyboardPortrait.centeredTablet, true);
+assert.equal(webKeyboardPortrait.expanded, Math.round(500 * 0.92));
+
+// ---------- Part 4: Standalone check-geo-pipeline.mjs & Admin /api/admin/geo/pipeline Probe ----------
+const checkRun = spawnSync(
+  process.execPath,
+  ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', resolve(import.meta.dirname, '../scripts/check-geo-pipeline.mjs')],
+  { encoding: 'utf8', windowsHide: true },
+);
+assert.equal(checkRun.status, 0, checkRun.stderr);
+const checkOut = JSON.parse(checkRun.stdout.trim());
+assert.equal(checkOut.ok, true);
+assert.equal(checkOut.corridorsChecked, 4);
+assert.equal(checkOut.failClosedVerified, true);
+
+const dir = mkdtempSync(join(tmpdir(), 'wind-w6-geo-probe-'));
+process.env.DB_PATH = join(dir, 'test.db');
+delete process.env.WIND_PREFER_PMTILES;
+delete process.env.WIND_PREFER_VALHALLA;
+delete process.env.WIND_PMTILES_MANIFEST_JSON;
+delete process.env.WIND_VALHALLA_URL;
+
+const { server, promote, shutdown } = await import('../server/main.ts');
+await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
+try {
+  const admin = await call('/auth/register', { body: { phone: '0599630001', name: 'Admin Geo', password: 'secret-geo-password' } });
+  await promote('0599630001');
+  admin.token = (await call('/auth/login', { body: { phone: '0599630001', password: 'secret-geo-password' } })).token;
+  const cust = await call('/auth/register', { body: { phone: '0599630002', name: 'Customer Geo', password: 'secret-geo-password' } });
+
+  await call('/admin/geo/pipeline', { expect: 401 });
+  await call('/admin/geo/pipeline', { token: cust.token, expect: 403 });
+
+  const probe1 = await call('/admin/geo/pipeline', { token: admin.token });
+  assert.equal(probe1.tileSource, 'baseline_vector');
+  assert.equal(probe1.routingEngine, 'osrm_mld');
+  assert.deepEqual(probe1.fallbackReasons, []);
+  assert.equal(probe1.maxExcludeCheckpoints, MAX_EXCLUDE_CHECKPOINTS);
+
+  // Create a live closed checkpoint and verify the probe counts it for Valhalla exclusion readiness.
+  const createdRoads = await call('/admin/roads', {
+    token: admin.token,
+    body: {
+      name: 'Qalandia Test Closure',
+      cities: ['ramallah', 'nablus'],
+      point: { latitude: 31.862, longitude: 35.224 },
+    },
+  });
+  const cp = createdRoads.find(r => r.name === 'Qalandia Test Closure');
+  assert.ok(cp, 'created synthetic checkpoint returned by /admin/roads');
+  await call(`/roads/${cp.id}/report`, {
+    token: admin.token,
+    body: { status: 'closed', note: 'Synthetic closure for geo probe' },
+  });
+  const probe2 = await call('/admin/geo/pipeline', { token: admin.token });
+  assert.ok(probe2.activeClosedCheckpoints >= 1);
+  assert.equal(probe2.valhallaReadyExcludedCount, Math.min(probe2.activeClosedCheckpoints, MAX_EXCLUDE_CHECKPOINTS));
+} finally {
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('Wave 5 Step 3 + Wave 6 Step 3: PMTiles/Valhalla geo pipeline, admin probe & MapSheet v2 geometry passed');

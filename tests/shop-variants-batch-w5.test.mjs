@@ -10,6 +10,7 @@ import {
   resolveBatchedConsentOutcome,
   validateVariantGroups,
 } from '../src/shop-variants.ts';
+import { matchesShopCheckout, newShopCheckout, shopCheckoutBody } from '../src/shop-checkout.ts';
 import { apiCaller } from './support/api.mjs';
 
 // ---------- Part 1: Pure Item Variant & Modifier Group Engine ----------
@@ -422,7 +423,308 @@ try {
   assert.equal(approvedAll.shop.goodsAgorot, 1500 + 2400 + 2800);
   assert.ok(approvedAll.shop.goodsCapAgorot >= order4.shop.goodsCapAgorot);
 
-  console.log('Wave 5 Step 2: item variants pricing & batched shop substitutions/partial consent passed');
+  // 7. End-to-end Item Variants CRUD, Catalogue Read, Variant-Priced Placement & Order Again guard.
+  const shawarma = await call('/merchant/items', {
+    token: owner.token,
+    body: {
+      section: 'Grill',
+      nameAr: 'شاورما',
+      nameEn: 'Shawarma',
+      priceAgorot: 2200,
+      byWeight: false,
+      variantGroups: sampleGroups,
+    },
+  });
+  assert.equal(shawarma.variantGroups.length, 2);
+  assert.equal(shawarma.variantGroups[0].id, 'size');
+
+  // Editing base price without sending variantGroups preserves existing variants (backwards-compat with older merchant clients).
+  const editedShawarma = await call(`/merchant/items/${shawarma.id}`, {
+    token: owner.token,
+    body: { section: 'Grill', nameAr: 'شاورما', nameEn: 'Shawarma', priceAgorot: 2300, byWeight: false },
+  });
+  assert.equal(editedShawarma.priceAgorot, 2300);
+  assert.equal(editedShawarma.variantGroups.length, 2);
+
+  // Invalid variantGroups rejected with 400.
+  await call('/merchant/items', {
+    token: owner.token,
+    body: {
+      section: 'Grill',
+      nameAr: 'سندويش',
+      nameEn: 'Sandwich',
+      priceAgorot: 1500,
+      variantGroups: [{ ...sampleGroups[0], required: true, minSelect: 0 }],
+    },
+    expect: 400,
+  });
+
+  // Customer browse exposes variantGroups.
+  const storefront = await call(`/shop/merchants/${merchantId}`, { token: buyer.token });
+  const listedShawarma = storefront.items.find(i => i.id === shawarma.id);
+  assert.equal(listedShawarma.variantGroups.length, 2);
+
+  // Missing required variant -> 400; unavailable variant option -> 409; variants on plain item -> 400.
+  await call('/orders', {
+    token: buyer.token,
+    body: {
+      service: 'shop',
+      merchantId,
+      lines: [{ itemId: shawarma.id, qtyMilli: 2000, policy: 'remove' }],
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: buyer.user.phone,
+      basketTermsVersion: 'shop-basket-v1',
+      acceptTerms: true,
+    },
+    expect: 400,
+  });
+  await call('/orders', {
+    token: buyer.token,
+    body: {
+      service: 'shop',
+      merchantId,
+      lines: [{ itemId: shawarma.id, qtyMilli: 2000, policy: 'remove', variants: [{ groupId: 'size', optionIds: ['family'] }] }],
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: buyer.user.phone,
+      basketTermsVersion: 'shop-basket-v1',
+      acceptTerms: true,
+    },
+    expect: 409,
+  });
+  await call('/orders', {
+    token: buyer.token,
+    body: {
+      service: 'shop',
+      merchantId,
+      lines: [{ itemId: bread.id, qtyMilli: 2000, policy: 'remove', variants: [{ groupId: 'size', optionIds: ['regular'] }] }],
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: buyer.user.phone,
+      basketTermsVersion: 'shop-basket-v1',
+      acceptTerms: true,
+    },
+    expect: 400,
+  });
+
+  // Valid variant-priced order: base 2300 + large 600 + garlic 200 = 3100 agorot/unit * 2 = 6200 agorot.
+  const variantOrder = await call('/orders', {
+    token: buyer.token,
+    body: {
+      service: 'shop',
+      merchantId,
+      lines: [
+        {
+          itemId: shawarma.id,
+          qtyMilli: 2000,
+          policy: 'ask_first',
+          expectedByWeight: false,
+          expectedUnitAgorot: 3100,
+          variants: [
+            { groupId: 'size', optionIds: ['large'] },
+            { groupId: 'addons', optionIds: ['garlic'] },
+          ],
+        },
+      ],
+      expectedGoodsAgorot: { schemaVersion: 1, totalAgorot: 6200 },
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: buyer.user.phone,
+      basketTermsVersion: 'shop-basket-v1',
+      acceptTerms: true,
+    },
+  });
+  assert.equal(variantOrder.shop.goodsAgorot, 6200);
+  assert.equal(variantOrder.shop.lines[0].unitAgorot, 3100);
+  assert.equal(variantOrder.shop.lines[0].nameAr, 'شاورما · كبير · ثوم إضافي');
+  assert.equal(variantOrder.shop.lines[0].nameEn, 'Shawarma · Large · Extra Garlic');
+
+  // Order Again flags items with required variants as unavailable so customer re-selects deliberately.
+  const again = await call(`/orders/${variantOrder.id}/shop/again`, { token: buyer.token, body: {} });
+  assert.equal(again.lines.length, 0);
+  assert.equal(again.changes[0].kind, 'unavailable');
+
+  // 8. Price-changed refusal on variant-adjusted expectedUnitAgorot mismatch (409 price_changed).
+  const staleErr = await call('/orders', {
+    token: buyer.token,
+    body: {
+      service: 'shop',
+      merchantId,
+      lines: [
+        {
+          itemId: shawarma.id,
+          qtyMilli: 2000,
+          policy: 'ask_first',
+          expectedByWeight: false,
+          expectedUnitAgorot: 2300, // stale base-only price instead of 3100
+          variants: [
+            { groupId: 'size', optionIds: ['large'] },
+            { groupId: 'addons', optionIds: ['garlic'] },
+          ],
+        },
+      ],
+      expectedGoodsAgorot: { schemaVersion: 1, totalAgorot: 6200 },
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: buyer.user.phone,
+      basketTermsVersion: 'shop-basket-v1',
+      acceptTerms: true,
+    },
+    expect: 409,
+  });
+  assert.equal(staleErr.error, 'price_changed');
+
+  // 9. Optional-only variant item: Order Again flags unavailable when add-on was chosen (never silently strips add-ons).
+  const optionalOnlyItem = await call('/merchant/items', {
+    token: owner.token,
+    body: {
+      section: 'Grill',
+      nameAr: 'فلافل',
+      nameEn: 'Falafel',
+      priceAgorot: 2000,
+      byWeight: false,
+      variantGroups: [sampleGroups[1]],
+    },
+  });
+  const optOrder = await call('/orders', {
+    token: buyer.token,
+    body: {
+      service: 'shop',
+      merchantId,
+      lines: [
+        { itemId: optionalOnlyItem.id, qtyMilli: 2000, policy: 'remove', variants: [{ groupId: 'addons', optionIds: ['garlic'] }] },
+      ],
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: buyer.user.phone,
+      basketTermsVersion: 'shop-basket-v1',
+      acceptTerms: true,
+    },
+  });
+  assert.equal(optOrder.shop.goodsAgorot, 4400);
+  const optAgain = await call(`/orders/${optOrder.id}/shop/again`, { token: buyer.token, body: {} });
+  assert.equal(optAgain.lines.length, 0);
+  assert.equal(optAgain.changes[0].kind, 'unavailable');
+
+  // Clearing variantGroups via null or [] removes modifier groups cleanly.
+  const clearedNull = await call(`/merchant/items/${optionalOnlyItem.id}`, {
+    token: owner.token,
+    body: { section: 'Grill', nameAr: 'فلافل', nameEn: 'Falafel', priceAgorot: 2000, byWeight: false, variantGroups: null },
+  });
+  assert.equal(clearedNull.variantGroups, undefined);
+  const reAdded = await call(`/merchant/items/${optionalOnlyItem.id}`, {
+    token: owner.token,
+    body: { section: 'Grill', nameAr: 'فلافل', nameEn: 'Falafel', priceAgorot: 2000, byWeight: false, variantGroups: [sampleGroups[1]] },
+  });
+  assert.equal(reAdded.variantGroups.length, 1);
+  const clearedEmpty = await call(`/merchant/items/${optionalOnlyItem.id}`, {
+    token: owner.token,
+    body: { section: 'Grill', nameAr: 'فلافل', nameEn: 'Falafel', priceAgorot: 2000, byWeight: false, variantGroups: [] },
+  });
+  assert.equal(clearedEmpty.variantGroups, undefined);
+
+  // 10. Merchant substitution into required-variant item: rejected without variants (400), priced accurately with valid variants.
+  const buyer2 = await call('/auth/register', { body: { phone: '0599520004', name: 'Buyer2 W5', password: 'secret-w5-password' } });
+  const subOrderRaw = await call('/orders', {
+    token: buyer2.token,
+    body: {
+      service: 'shop',
+      merchantId,
+      lines: [
+        { itemId: bread.id, qtyMilli: 1000, policy: 'similar' },
+        { itemId: milk.id, qtyMilli: 1000, policy: 'similar' },
+      ],
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: buyer2.user.phone,
+      basketTermsVersion: 'shop-basket-v1',
+      acceptTerms: true,
+    },
+  });
+  await call(`/merchant/orders/${subOrderRaw.id}/accept`, { token: owner.token, body: { prepMinutes: 20 } });
+  const subOrder = await call(`/merchant/orders/${subOrderRaw.id}/preparing`, { token: owner.token, body: {} });
+  const subLineBread = subOrder.shop.lines.find(l => l.itemId === bread.id);
+  await call(`/merchant/orders/${subOrder.id}/lines/${subLineBread.id}`, {
+    token: owner.token,
+    body: { substituteItemId: shawarma.id, qtyMilli: 1000 },
+    expect: 400,
+  });
+  await call(`/merchant/orders/${subOrder.id}/changes/batch`, {
+    token: owner.token,
+    body: { changes: [{ lineId: subLineBread.id, substituteItemId: shawarma.id, qtyMilli: 1000 }] },
+    expect: 400,
+  });
+  const subPriced = await call(`/merchant/orders/${subOrder.id}/changes/batch`, {
+    token: owner.token,
+    body: {
+      changes: [
+        {
+          lineId: subLineBread.id,
+          substituteItemId: shawarma.id,
+          qtyMilli: 1000,
+          variants: [{ groupId: 'size', optionIds: ['regular'] }],
+        },
+      ],
+    },
+  });
+  // Base 2300 + regular 0 + milk 2000 = 4300 > cap (3500 * 1.1 = 3850) -> pauses cleanly with exact variant name & total!
+  assert.equal(subPriced.shop.state, 'awaiting_approval');
+  assert.equal(subPriced.shop.change.goodsAfterAgorot, 2300 + 2000);
+  assert.equal(subPriced.shop.change.batchItems[0].nameEn, 'Shawarma · Regular');
+
+  // 11. Checkout identity & wire body preserve variant selections and reject corrupted/legacy variant-blind matches.
+  const variantCart = {
+    merchantId,
+    lines: [
+      {
+        itemId: shawarma.id,
+        qtyMilli: 2000,
+        policy: 'ask_first',
+        unitAgorot: 3100,
+        byWeight: false,
+        variants: [{ groupId: 'size', optionIds: ['large'] }, { groupId: 'addons', optionIds: ['garlic'] }],
+      },
+    ],
+  };
+  const cmd = newShopCheckout(variantCart);
+  assert.equal(matchesShopCheckout(cmd, variantCart), true);
+  assert.equal(
+    matchesShopCheckout({ ...cmd, basket: JSON.stringify([merchantId, [[shawarma.id, 2000, 'ask_first']]]) }, variantCart),
+    false,
+    'variant basket never matches variant-blind legacy 3-tuple identity',
+  );
+  const wireBody = shopCheckoutBody(cmd, {
+    requestId: cmd.requestId,
+    expectedGoodsAgorot: { schemaVersion: 1, totalAgorot: 6200 },
+    agreeLimit: 0.1,
+    dropoffCity: 'ramallah',
+    dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+    dropoffNote: 'Al Manara Square',
+    contact: '0599520003',
+  });
+  assert.deepEqual(wireBody.lines[0].variants, variantCart.lines[0].variants);
+  assert.throws(() => shopCheckoutBody(
+    { ...cmd, basket: JSON.stringify([merchantId, [[shawarma.id, 2000, 'ask_first', 3100, false, [{ groupId: '', optionIds: [] }]]]]) },
+    {
+      requestId: cmd.requestId,
+      expectedGoodsAgorot: { schemaVersion: 1, totalAgorot: 6200 },
+      agreeLimit: 0.1,
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: '0599520003',
+    },
+  ), /invalid_shop_checkout/);
+
+  console.log('Wave 5 Step 2 + Wave 6 Step 2: item variants E2E CRUD/pricing, checkout & batched shop substitutions passed');
 } finally {
   await shutdown();
   rmSync(dir, { recursive: true, force: true });

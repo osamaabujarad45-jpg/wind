@@ -3,8 +3,12 @@
 import { useSyncExternalStore } from 'react';
 import { storage } from './storage';
 import { isCity, lineAgorot, shopPolicies, type CityId, type Merchant, type MerchantItem, type ShopPolicy } from './model';
+import { priceItemWithVariants, type VariantSelection } from './shop-variants.ts';
 
-export type CartLine = { itemId: number; nameAr: string; nameEn: string; unitAgorot: number; byWeight: boolean; qtyMilli: number; policy: ShopPolicy };
+export type CartLine = {
+  itemId: number; nameAr: string; nameEn: string; unitAgorot: number; byWeight: boolean; qtyMilli: number; policy: ShopPolicy;
+  variants?: VariantSelection[]; selectionKey?: string; variantSummaryAr?: string; variantSummaryEn?: string;
+};
 export type Cart = { merchantId: number; merchantName: string; city: CityId; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number;
   open?: boolean; lines: CartLine[] };
 
@@ -73,13 +77,35 @@ const agorot = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
 /** Every field the cart screen reads, or the saved copy is dropped: a missing fee would show as NaN and a missing policy
  *  would place an order the server refuses, and an unknown city id makes city() undefined, so the screen's `[language]` read throws. save() never writes an empty cart.
  *  Adding a field? Backfill it here (`saved.x ?? default`) or move to a new KEY. */
+const validVariants = (v: unknown): boolean => {
+  if (v === undefined) return true;
+  if (!Array.isArray(v) || v.length === 0) return false;
+  const seenGroups = new Set<string>();
+  for (const sel of v) {
+    if (!sel || typeof sel !== 'object') return false;
+    const { groupId, optionIds } = sel as VariantSelection;
+    if (typeof groupId !== 'string' || !groupId.trim() || seenGroups.has(groupId)) return false;
+    seenGroups.add(groupId);
+    if (!Array.isArray(optionIds) || optionIds.length === 0) return false;
+    const seenOpts = new Set<string>();
+    for (const o of optionIds) {
+      if (typeof o !== 'string' || !o.trim() || seenOpts.has(o)) return false;
+      seenOpts.add(o);
+    }
+  }
+  return true;
+};
 export function readCart(raw: unknown): Cart | null {
   const c = raw as Cart;
   return !!c && Number.isSafeInteger(c.merchantId) && text(c.merchantName) && isCity(c.city)
     && (c.open === undefined || typeof c.open === 'boolean')
     && [c.minOrderAgorot, c.deliveryFeeAgorot, c.serviceFeeAgorot].every(agorot) && Array.isArray(c.lines) && c.lines.length > 0
     && c.lines.every(l => !!l && Number.isSafeInteger(l.itemId) && text(l.nameAr) && text(l.nameEn) && agorot(l.unitAgorot)
-      && typeof l.byWeight === 'boolean' && Number.isSafeInteger(l.qtyMilli) && l.qtyMilli > 0 && shopPolicies.includes(l.policy)) ? c : null;
+      && typeof l.byWeight === 'boolean' && Number.isSafeInteger(l.qtyMilli) && l.qtyMilli > 0 && shopPolicies.includes(l.policy)
+      && validVariants(l.variants)
+      && (l.selectionKey === undefined || text(l.selectionKey))
+      && (l.variantSummaryAr === undefined || text(l.variantSummaryAr))
+      && (l.variantSummaryEn === undefined || text(l.variantSummaryEn))) ? c : null;
 }
 /** Deletes the device-wide basket of older builds once per run, behind any queued write. */
 function dropLegacy() {
@@ -154,20 +180,90 @@ export async function storedCart(required = false, userId?: number | null): Prom
   if (version === scopeVersion && JSON.stringify(stored) !== JSON.stringify(cart)) { cart = stored; emit(); }
   return version === scopeVersion ? stored : cart;
 }
+export const cartLineKey = (itemId: number, selectionKey = '') => `${itemId}::${selectionKey}`;
+
 /** Sets an item's quantity (0 removes it). A weighed item steps by 250 g, a counted one by one. */
 export function setQuantity(shop: Omit<Cart, 'lines'>, item: MerchantItem, qtyMilli: number) {
   const base: Cart = cart && cart.merchantId === shop.merchantId ? { ...cart, ...shop } : { ...shop, lines: [] };
-  const lines = base.lines.filter(l => l.itemId !== item.id);
+  const lines = base.lines.filter(l => !(l.itemId === item.id && !l.selectionKey));
   if (qtyMilli > 0) {
-    const old = base.lines.find(l => l.itemId === item.id);
+    const old = base.lines.find(l => l.itemId === item.id && !l.selectionKey);
     lines.push({ itemId: item.id, nameAr: item.nameAr, nameEn: item.nameEn, unitAgorot: item.priceAgorot, byWeight: item.byWeight, qtyMilli,
       policy: old?.policy ?? 'ask_first' });
-    lines.sort((a, b) => a.itemId - b.itemId);
+    lines.sort((a, b) => a.itemId - b.itemId || (a.selectionKey ?? '').localeCompare(b.selectionKey ?? ''));
   }
   save({ ...base, lines });
 }
-export function setPolicy(itemId: number, policy: ShopPolicy) {
-  if (cart) save({ ...cart, lines: cart.lines.map(l => l.itemId === itemId ? { ...l, policy } : l) });
+
+/** Updates quantity (or removes when <= 0) for an existing cart line by itemId + selectionKey, even if its variant option was later disabled. */
+export function setLineQuantity(
+  shop: Omit<Cart, 'lines'>,
+  itemId: number,
+  selectionKey: string,
+  qtyMilli: number,
+) {
+  if (!cart || cart.merchantId !== shop.merchantId) return;
+  const existing = cart.lines.find(l => l.itemId === itemId && (l.selectionKey ?? '') === selectionKey);
+  if (!existing) return;
+  const lines = cart.lines.filter(l => !(l.itemId === itemId && (l.selectionKey ?? '') === selectionKey));
+  if (qtyMilli > 0) {
+    lines.push({ ...existing, qtyMilli });
+    lines.sort((a, b) => a.itemId - b.itemId || (a.selectionKey ?? '').localeCompare(b.selectionKey ?? ''));
+  }
+  save({ ...cart, ...shop, lines });
+}
+
+/** Sets quantity for an item with explicit variant selections, keeping distinct combinations as separate basket lines. */
+export function setVariantQuantity(
+  shop: Omit<Cart, 'lines'>,
+  item: MerchantItem,
+  variants: readonly VariantSelection[],
+  qtyMilli: number,
+): boolean {
+  const groups = item.variantGroups ?? [];
+  const priced = priceItemWithVariants(item.priceAgorot, groups, variants);
+  if (!priced.ok) return false;
+  const key = priced.selectionKey;
+  const canonicalByGroup = new Map<string, string[]>();
+  for (const chosen of priced.selected) {
+    const list = canonicalByGroup.get(chosen.groupId) ?? [];
+    list.push(chosen.optionId);
+    canonicalByGroup.set(chosen.groupId, list);
+  }
+  const canonicalVariants: VariantSelection[] = [...canonicalByGroup.entries()].map(([groupId, optionIds]) => ({ groupId, optionIds }));
+  const base: Cart = cart && cart.merchantId === shop.merchantId ? { ...cart, ...shop } : { ...shop, lines: [] };
+  const lines = base.lines.filter(l => !(l.itemId === item.id && (l.selectionKey ?? '') === key));
+  if (qtyMilli > 0) {
+    const old = base.lines.find(l => l.itemId === item.id && (l.selectionKey ?? '') === key);
+    lines.push({
+      itemId: item.id,
+      nameAr: item.nameAr,
+      nameEn: item.nameEn,
+      unitAgorot: priced.unitAgorot,
+      byWeight: item.byWeight,
+      qtyMilli,
+      policy: old?.policy ?? 'ask_first',
+      ...(canonicalVariants.length ? { variants: canonicalVariants } : {}),
+      ...(key ? { selectionKey: key } : {}),
+      ...(priced.summaryAr ? { variantSummaryAr: priced.summaryAr } : {}),
+      ...(priced.summaryEn ? { variantSummaryEn: priced.summaryEn } : {}),
+    });
+    lines.sort((a, b) => a.itemId - b.itemId || (a.selectionKey ?? '').localeCompare(b.selectionKey ?? ''));
+  }
+  save({ ...base, lines });
+  return true;
+}
+
+export function setPolicy(itemId: number, policy: ShopPolicy, selectionKey?: string) {
+  if (cart) {
+    save({
+      ...cart,
+      lines: cart.lines.map(l =>
+        l.itemId === itemId && (selectionKey === undefined || (l.selectionKey ?? '') === selectionKey)
+          ? { ...l, policy }
+          : l),
+    });
+  }
 }
 export const clearCart = (required = false) => save(null, required);
 /** "Order again" (DLV-18): the server's rebuilt lines replace the cart. */
@@ -177,7 +273,10 @@ export function replaceCart(next: Cart): boolean {
   void save(valid);
   return true;
 }
-export const qtyOf = (c: Cart | null, itemId: number) => c?.lines.find(l => l.itemId === itemId)?.qtyMilli ?? 0;
+export const qtyOf = (c: Cart | null, itemId: number, selectionKey?: string) =>
+  c?.lines
+    .filter(l => l.itemId === itemId && (selectionKey === undefined || (l.selectionKey ?? '') === selectionKey))
+    .reduce((sum, l) => sum + l.qtyMilli, 0) ?? 0;
 
 export async function refreshCart(merchant: Merchant, items: MerchantItem[], current: () => boolean) {
   await load();
@@ -186,7 +285,24 @@ export async function refreshCart(merchant: Merchant, items: MerchantItem[], cur
   const lines = cart.lines.flatMap(line => {
     const item = catalogue.get(line.itemId);
     if (!item || item.byWeight !== line.byWeight) return [];
-    return [{ ...line, nameAr: item.nameAr, nameEn: item.nameEn, unitAgorot: item.priceAgorot }];
+    const groups = item.variantGroups ?? [];
+    if (groups.length > 0 || (line.variants && line.variants.length > 0)) {
+      if (groups.length === 0) return [];
+      const priced = priceItemWithVariants(item.priceAgorot, groups, line.variants ?? []);
+      if (!priced.ok) return [];
+      const { selectionKey: _sk, variantSummaryAr: _sa, variantSummaryEn: _se, ...rest } = line;
+      return [{
+        ...rest,
+        nameAr: item.nameAr,
+        nameEn: item.nameEn,
+        unitAgorot: priced.unitAgorot,
+        ...(priced.selectionKey ? { selectionKey: priced.selectionKey } : {}),
+        ...(priced.summaryAr ? { variantSummaryAr: priced.summaryAr } : {}),
+        ...(priced.summaryEn ? { variantSummaryEn: priced.summaryEn } : {}),
+      }];
+    }
+    const { selectionKey: _sk, variantSummaryAr: _sa, variantSummaryEn: _se, variants: _v, ...plainRest } = line;
+    return [{ ...plainRest, nameAr: item.nameAr, nameEn: item.nameEn, unitAgorot: item.priceAgorot }];
   });
   await save({ ...cart, merchantName: merchant.name, minOrderAgorot: merchant.minOrderAgorot,
     deliveryFeeAgorot: merchant.deliveryFeeAgorot, serviceFeeAgorot: merchant.serviceFeeAgorot, open: merchant.open, lines }, true);

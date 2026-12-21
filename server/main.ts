@@ -69,6 +69,7 @@ import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { registerMerchantKdsRoutes } from './domain/merchant-kds.ts';
 import { pairBlocksTableReady, registerPairBlockRoutes } from './domain/dispatch-chaos.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
+import { registerGeoPipelineRoutes } from './domain/geo-probe.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1342,6 +1343,12 @@ registerTreasuryRoutes(route, {
 registerMerchantKdsRoutes(route, { db: persistence, one, all, run, fail, limit });
 registerPairBlockRoutes(route, { db: persistence, one, all, run, fail, limit });
 const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), fail, clientIp: clientAddress, limit });
+registerGeoPipelineRoutes(route, {
+  readRoads: () => roads(),
+  need: (user, ...roles) => need(user as User, ...(roles as Role[])),
+  limit,
+  osrmUrl: () => osrmUrl,
+});
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({

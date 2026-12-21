@@ -592,6 +592,10 @@ for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
 if (!orderCols.includes('payment_method'))
   db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','card','apple_pay','google_pay','mada'))");
 initializeSqliteAccountProfiles(db);
+// Wave 6 Step 2: additive nullable variant_groups JSON on merchant_items; user_version stays 3 for rollback.
+const merchantItemCols = (db.prepare('PRAGMA table_info(merchant_items)').all() as Row[]).map(r => r.name);
+if (!merchantItemCols.includes('variant_groups'))
+  db.exec('ALTER TABLE merchant_items ADD COLUMN variant_groups TEXT');
 // P63.3 (PR-P0-B): persisted captain document & vehicle eligibility on SQLite (additive; user_version stays 3 for rollback).
 db.exec('BEGIN IMMEDIATE');
 try {

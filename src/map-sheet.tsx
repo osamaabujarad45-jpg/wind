@@ -8,16 +8,16 @@ import { useReducedMotion } from './motion';
 import { useCopy, useViewportHeight } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { layers, motion, sheet, sheetDepth, sizes, space } from './theme';
+import { computeMapSheetLayout, isSideSheetViewport } from './map-sheet-geometry';
 import { aloud } from './model';
 
 const GRIP = sheet.grip.area;
-const HEADER_MIN = 144;
 const nativeDriver = Platform.OS !== 'web';
 /** A sideways phone has no height to spare: the sheet stands beside the map instead of over it. */
 export const SIDE_SHEET = sheet.side;
 export function useSideSheet() {
   const { width, height } = useWindowDimensions();
-  return width > height && height < 520;
+  return isSideSheetViewport(width, height);
 }
 
 // Keep the same interpolation attached through drags, reversals and both spring directions.
@@ -55,7 +55,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const { c, rtl } = useCopy();
   const still = useReducedMotion();
   const focused = useIsFocused();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const screen = useViewportHeight();
   const side = useSideSheet();
   const insets = useSafeAreaInsets();
@@ -63,49 +63,42 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   // The footer carries the bottom inset itself; a sheet without one must still clear the system navigation bar.
   const padBottom = safeBottom ? insets.bottom : 0;
   const sideStyle = side && (rtl ? styles.sideLeft : styles.side);
-  const grip = expandable ? GRIP : 16;
-  const peek = grip + headerHeight + (footer ? footerHeight : padBottom);
   const [room, setRoom] = useState(0); // the height above the keyboard, so an open sheet's top stays below the status bar
-  // The browser viewport can be taller than the navigator content root when a bottom tab bar is present.
-  // A sheet must fit both the visible viewport and its parent, or its expanded detent rises over top chrome.
-  const sheetHeight = Platform.OS === 'web' ? Math.min(screen, room || screen) : room || screen;
-  const available = Math.max(0, sheetHeight - insets.top);
   const footerPadding = compactFooter ? space[1] : space[3];
-  const footerShare = footer ? footerHeight : padBottom;
-  // MAP.md §1 / COMPONENTS.md §4: closed sheet stays within sheet.peekMax (45%) so the map keeps its share;
-  // open, the header yields to the body (at most HEADER_MIN and 32% of available height). Both bounds use Math.min.
-  // The closed header yields to the budget entirely: a readable floor above the budget could only ever push the closed
-  // sheet past peekMax and crush the map strip (15 Dec: 320x568 at 200% text left the strip under 25%; the header
-  // scrolls and the sheet can be expanded, so the map's share wins).
-  const closedBudget = Math.floor(available * sheet.peekMax) - grip - footerShare;
-  // A footer taller than the remaining closed budget cannot keep the sheet inside peekMax: cap its container so its
-  // BoundedFooter scrolls instead. BoundedFooter alone caps at 45% of the window, which does not leave room for the grip.
-  const footerMax = Math.max(0, Math.floor(available * sheet.peekMax) - grip);
-  const openBudget = Math.floor(available * 0.32) - grip;
-  // Side sheet sits beside the map at full window height (no peek strip to protect): keep the header readable
-  // (Book error/recovery cards, Home live strips, PlaceSheet details) while leaving at least 72px for the body.
-  const sideBudget = Math.max(Math.floor(available * 0.45) - grip - footerShare, available - grip - footerShare - 72);
-  const headerLimit = side
-    ? Math.max(0, Math.min(HEADER_MIN, sideBudget))
-    : open
-      ? Math.max(0, Math.min(HEADER_MIN, openBudget))
-      : Math.max(0, closedBudget);
+  // Unified MapSheet v2 detent & viewport solver (MAP.md §1 / COMPONENTS.md §4 / SYSTEM.md §7.5).
+  // Measured headerHeight already reflects scrollHeader's ScrollView clamp, so pass scrollHeader: false for live peek math.
+  const geometry = computeMapSheetLayout({
+    viewportWidth: windowWidth,
+    viewportHeight: screen,
+    roomHeight: room,
+    insetTop: insets.top,
+    insetBottom: insets.bottom,
+    topClearance,
+    safeBottom,
+    expandable,
+    open,
+    expandedRatio,
+    headerHeight,
+    footerHeight,
+    hasFooter: !!footer,
+    isWeb: Platform.OS === 'web',
+    scrollHeader: false,
+    side,
+    rtl,
+  });
+  const { grip, peek, footerMax, headerLimit, expanded, travel } = geometry;
   const peekMeasured = !open && room > 0 && (!footer || footerHeight > 0);
   useEffect(() => {
     if (peekMeasured) onPeekSpace?.(headerLimit);
   }, [peekMeasured, onPeekSpace, headerLimit]);
-  const topBound = Math.max(insets.top, topClearance);
-  const maxExpanded = side ? sheetHeight : Math.max(peek, sheetHeight - topBound);
-  const expanded = !expandable ? peek : Math.min(maxExpanded, side ? sheetHeight : Math.max(peek, Math.round(sheetHeight * expandedRatio)));
-  const travel = Math.max(0, expanded - peek);
   const keyboardUp = Platform.OS === 'web'
     ? screen < windowHeight - 150
     : room > 0 && room < screen - 150; // only footers read this, and no sheet with a footer sits inside tabs
   const [y] = useState(() => new Animated.Value(open ? 0 : travel)); // 0 is fully open
   const canDim = expandable && !side;
   const animateDim = canDim && !still && travel > 0;
-  const latest = useRef({ travel, open, onOpenChange, still, expandable, side, screen, room, topBound, expandedRatio, grip, headerHeight, footerHeight, padBottom, hasFooter: !!footer });
-  useEffect(() => { latest.current = { travel, open, onOpenChange, still, expandable, side, screen, room, topBound, expandedRatio, grip, headerHeight, footerHeight, padBottom, hasFooter: !!footer }; });
+  const latest = useRef({ travel, open, onOpenChange, still, expandable, side, windowWidth, screen, room, insetTop: insets.top, insetBottom: insets.bottom, topClearance, safeBottom, expandedRatio, headerHeight, footerHeight, hasFooter: !!footer, rtl });
+  useEffect(() => { latest.current = { travel, open, onOpenChange, still, expandable, side, windowWidth, screen, room, insetTop: insets.top, insetBottom: insets.bottom, topClearance, safeBottom, expandedRatio, headerHeight, footerHeight, hasFooter: !!footer, rtl }; });
   const at = useRef(0);
   const settle = (next: boolean, animate = !still) => {
     const to = next ? 0 : latest.current.travel;
@@ -116,11 +109,25 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const snapClosedFromLayout = () => {
     const cur = latest.current;
     if (cur.open || !(cur.headerHeight > 0 || (cur.hasFooter && cur.footerHeight > 0))) return;
-    const nextPeek = cur.grip + cur.headerHeight + (cur.hasFooter ? cur.footerHeight : cur.padBottom);
-    const nextSheetHeight = Platform.OS === 'web' ? Math.min(cur.screen, cur.room || cur.screen) : cur.room || cur.screen;
-    const nextMaxExpanded = cur.side ? nextSheetHeight : Math.max(nextPeek, nextSheetHeight - cur.topBound);
-    const nextExpanded = !cur.expandable ? nextPeek : Math.min(nextMaxExpanded, cur.side ? nextSheetHeight : Math.max(nextPeek, Math.round(nextSheetHeight * cur.expandedRatio)));
-    const nextTravel = Math.max(0, nextExpanded - nextPeek);
+    const nextTravel = computeMapSheetLayout({
+      viewportWidth: cur.windowWidth,
+      viewportHeight: cur.screen,
+      roomHeight: cur.room,
+      insetTop: cur.insetTop,
+      insetBottom: cur.insetBottom,
+      topClearance: cur.topClearance,
+      safeBottom: cur.safeBottom,
+      expandable: cur.expandable,
+      open: false,
+      expandedRatio: cur.expandedRatio,
+      headerHeight: cur.headerHeight,
+      footerHeight: cur.footerHeight,
+      hasFooter: cur.hasFooter,
+      isWeb: Platform.OS === 'web',
+      scrollHeader: false,
+      side: cur.side,
+      rtl: cur.rtl,
+    }).travel;
     at.current = nextTravel;
     y.setValue(nextTravel);
   };
