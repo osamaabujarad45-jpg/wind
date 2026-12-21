@@ -122,7 +122,7 @@ export async function readTreasuryReport(
     const byService: Record<string, ServiceUnitEconomics> = {};
     for (const [svc, bucket] of [...aggregate.byService.entries()].sort(([a], [b]) => a.localeCompare(b))) {
       byService[svc] = {
-        completedCount: bucket.finishedOrders,
+        completedCount: bucket.completedOrders,
         gmvMinor: bucket.valueMovedMinor,
         commissionMinor: bucket.incomeMinor,
         promoBurnMinor: bucket.promoBurnMinor,
@@ -132,10 +132,11 @@ export async function readTreasuryReport(
 
     const dailyBuckets = new Map<string, { dateHebron: string; service: string; count: number; gmv: number; comm: number; promo: number }>();
     for (const row of ownerRows) {
+      if (!row.completed && row.valueMovedMinor === 0 && row.incomeMinor === 0 && row.promoBurnMinor === 0) continue;
       const dateHebron = HEBRON_DATE.format(new Date(Number(row.settledAt || window.fromMs)));
       const key = `${dateHebron}|${row.service}`;
       const bucket = dailyBuckets.get(key) ?? { dateHebron, service: row.service, count: 0, gmv: 0, comm: 0, promo: 0 };
-      bucket.count++;
+      if (row.completed) bucket.count++;
       bucket.gmv = sumMinor(bucket.gmv, row.valueMovedMinor);
       bucket.comm = sumMinor(bucket.comm, row.incomeMinor);
       bucket.promo = sumMinor(bucket.promo, row.promoBurnMinor);
@@ -173,7 +174,7 @@ export async function readTreasuryReport(
     return {
       summary: {
         currency: 'ILS', window, generatedAt: now,
-        completedCount: ownerRows.length, finishedCount: ownerRows.length,
+        completedCount: aggregate.completedOrders, finishedCount: aggregate.finishedOrders,
         cancelledCount, returnedCount, gmvMinor, commissionMinor, promoBurnMinor, cm1NetMinor, cm1MarginBps,
         confirmedRemittancesMinor, pendingRemittancesMinor, adjustmentsMinor, byService,
       },

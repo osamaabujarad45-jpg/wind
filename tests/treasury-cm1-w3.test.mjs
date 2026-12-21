@@ -32,11 +32,11 @@ assert.equal(csvText, 'date_hebron,service,completed_orders,gmv_ils,commission_i
 // 3b. The shared contribution definition covers paid returns, no-fare returns, promos and shop reversals.
 const order = (service, status, price, commission, discount = 0) => ({ id: 1, service, status, price, commission, discount, settled_at: 1 });
 assert.deepEqual(ownerMoneyForOrder(order('parcel', 'completed', 25, 3.75, 1)), {
-  orderId: 1, service: 'parcel', settledAt: 1, finished: true, valueMovedMinor: 2500, incomeMinor: 375, promoBurnMinor: 100,
+  orderId: 1, service: 'parcel', settledAt: 1, completed: true, finished: true, valueMovedMinor: 2500, incomeMinor: 375, promoBurnMinor: 100,
 });
 assert.equal(ownerMoneyForOrder(order('parcel', 'returned', 25, 3.75), [], false).incomeMinor, 375, 'paid return keeps booked income');
 assert.deepEqual(ownerMoneyForOrder(order('parcel', 'returned', 25, 3.75, 5), [], true), {
-  orderId: 1, service: 'parcel', settledAt: 1, finished: true, valueMovedMinor: 0, incomeMinor: 0, promoBurnMinor: 0,
+  orderId: 1, service: 'parcel', settledAt: 1, completed: false, finished: true, valueMovedMinor: 0, incomeMinor: 0, promoBurnMinor: 0,
 });
 assert.deepEqual(ownerMoneyForOrder(order('shop', 'completed', 10, 0), [
   { order_id: 1, book: 'merchant', kind: 'goods', amount_agorot: 3000 },
@@ -47,7 +47,7 @@ assert.deepEqual(ownerMoneyForOrder(order('shop', 'completed', 10, 0), [
   { order_id: 1, book: 'merchant', kind: 'refund', amount_agorot: -1000 },
   { order_id: 1, book: 'wind', kind: 'commission', amount_agorot: -50 },
 ]), {
-  orderId: 1, service: 'shop', settledAt: 1, finished: true, valueMovedMinor: 3300, incomeMinor: 0, promoBurnMinor: 0,
+  orderId: 1, service: 'shop', settledAt: 1, completed: true, finished: true, valueMovedMinor: 3300, incomeMinor: 0, promoBurnMinor: 0,
 });
 
 // 4. Live SQLite API test: RBAC (401/403/200), exact CM1 integer-agorot math, cash entries, window validation, zero PII.

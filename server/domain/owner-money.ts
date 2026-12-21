@@ -8,6 +8,7 @@ export type OwnerMoneyContribution = {
   orderId: number;
   service: string;
   settledAt: number;
+  completed: boolean;
   finished: boolean;
   valueMovedMinor: number;
   incomeMinor: number;
@@ -25,8 +26,9 @@ function minor(value: unknown): number {
 
 export function ownerMoneyForOrder(order: OrderRow, ledger: readonly LedgerRow[] = [], noFareReturn = false): OwnerMoneyContribution {
   const settledAt = Number(order.settled_at ?? 0);
+  const completed = order.status === 'completed';
   if (order.status === 'returned' && noFareReturn) {
-    return { orderId: Number(order.id), service: String(order.service ?? 'parcel'), settledAt, finished: true, valueMovedMinor: 0, incomeMinor: 0, promoBurnMinor: 0 };
+    return { orderId: Number(order.id), service: String(order.service ?? 'parcel'), settledAt, completed: false, finished: true, valueMovedMinor: 0, incomeMinor: 0, promoBurnMinor: 0 };
   }
   const service = String(order.service ?? 'parcel');
   let valueMovedMinor = minor(order.price);
@@ -47,7 +49,7 @@ export function ownerMoneyForOrder(order: OrderRow, ledger: readonly LedgerRow[]
     incomeMinor = sumMinor(incomeMinor, windIncome);
   }
   return {
-    orderId: Number(order.id), service, settledAt, finished: true,
+    orderId: Number(order.id), service, settledAt, completed, finished: true,
     valueMovedMinor, incomeMinor,
     promoBurnMinor: minor(order.discount),
   };
@@ -98,20 +100,22 @@ export async function readOwnerMoneyRows(db: Persistence, window?: { fromMs: num
 }
 
 export function aggregateOwnerMoney(rows: readonly OwnerMoneyContribution[]) {
-  const byService = new Map<string, { finishedOrders: number; valueMovedMinor: number; incomeMinor: number; promoBurnMinor: number }>();
-  let valueMovedMinor = 0, incomeMinor = 0, promoBurnMinor = 0;
+  const byService = new Map<string, { completedOrders: number; finishedOrders: number; valueMovedMinor: number; incomeMinor: number; promoBurnMinor: number }>();
+  let completedOrders = 0, valueMovedMinor = 0, incomeMinor = 0, promoBurnMinor = 0;
   for (const row of rows) {
+    if (row.completed) completedOrders++;
     valueMovedMinor = sumMinor(valueMovedMinor, row.valueMovedMinor);
     incomeMinor = sumMinor(incomeMinor, row.incomeMinor);
     promoBurnMinor = sumMinor(promoBurnMinor, row.promoBurnMinor);
-    const bucket = byService.get(row.service) ?? { finishedOrders: 0, valueMovedMinor: 0, incomeMinor: 0, promoBurnMinor: 0 };
+    const bucket = byService.get(row.service) ?? { completedOrders: 0, finishedOrders: 0, valueMovedMinor: 0, incomeMinor: 0, promoBurnMinor: 0 };
+    if (row.completed) bucket.completedOrders++;
     bucket.finishedOrders++;
     bucket.valueMovedMinor = sumMinor(bucket.valueMovedMinor, row.valueMovedMinor);
     bucket.incomeMinor = sumMinor(bucket.incomeMinor, row.incomeMinor);
     bucket.promoBurnMinor = sumMinor(bucket.promoBurnMinor, row.promoBurnMinor);
     byService.set(row.service, bucket);
   }
-  return { finishedOrders: rows.length, valueMovedMinor, incomeMinor, promoBurnMinor, byService };
+  return { completedOrders, finishedOrders: rows.length, valueMovedMinor, incomeMinor, promoBurnMinor, byService };
 }
 
 export function ownerLine(service: string): 'ride' | 'send' | 'shop' {
