@@ -10,7 +10,7 @@ import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChips, haptic, Header, Loading, Reason, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
-import { SkeletonList } from '../../wind-kit';
+import { lineIcon, SkeletonList } from '../../wind-kit';
 import { useTheme } from '../../theme-context';
 
 type Balance = { driverId: number; name: string; phone: string; owedCents: number; pendingCents: number; lastRemittanceAt: number | null };
@@ -409,7 +409,6 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
   if (!data) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><Loading /></AdminLine>;
   const incomeMax = Math.max(1, ...data.lines.map(line => Math.abs(line.incomeMinor)));
   const lineLabel = (line: OwnerMoneyLine['line']) => line === 'ride' ? c.ride : line === 'shop' ? c.shop : c.parcel;
-  const lineIcon = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' } as const;
   return <AdminLine>
     <Row style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
       <Txt variant="h2" header>{c.ownerMoneyTitle}</Txt>
