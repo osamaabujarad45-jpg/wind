@@ -64,7 +64,7 @@ import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
-import { aggregateOwnerMoney, readOwnerMoneyRows } from './domain/owner-money.ts';
+import { readOwnerMoneyRows, readOwnerMoneyTotals, readSnapshot } from './domain/owner-money.ts';
 import { askedToBlock, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
@@ -5695,23 +5695,24 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     services = { ...sqliteOrderStatsCache.services };
     for (let i = 0; i < 14; i++) daily[i].commission = sqliteOrderStatsCache.dailyCommissions[i];
   } else {
-    // Single pass over orders computes status counts and finished per-service counts together.
-    const summaryRows = await all(`SELECT status, service, COUNT(*) n,
-      0 gmv, 0 commission, 0 discounts
-      FROM orders GROUP BY status, service`);
-    orders = { completed: 0, gmv: 0, commission: 0, discounts: 0 };
+    // Snapshot status counts, SQL-aggregated lifetime totals, and the bounded 14-day window together
+    // so PostgreSQL stays O(1) memory on 10s polls and cannot desync across concurrent order completions.
+    const { summaryRows, ownerTotals, recentRows } = await readSnapshot(persistence, async () => {
+      const summaryRows = await all(`SELECT status, service, COUNT(*) n
+        FROM orders GROUP BY status, service`);
+      const ownerTotals = await readOwnerMoneyTotals(persistence);
+      const recentRows = await readOwnerMoneyRows(persistence, { fromMs: boundaries[0], toMs: boundaries[14] });
+      return { summaryRows, ownerTotals, recentRows };
+    });
     statuses = {};
     services = {};
     for (const row of summaryRows) {
       const status = String(row.status), service = String(row.service), count = Number(row.n);
       statuses[status] = (statuses[status] ?? 0) + count;
       if (finishedStatuses.includes(status as Order['status'])) {
-        orders.completed += count;
         services[service] = (services[service] ?? 0) + count;
       }
     }
-    const ownerRows = await readOwnerMoneyRows(persistence);
-    const ownerTotals = aggregateOwnerMoney(ownerRows);
     orders = {
       completed: ownerTotals.finishedOrders,
       gmv: ownerTotals.valueMovedMinor / 100,
@@ -5720,7 +5721,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     };
     // Boundaries are local midnights, so a 23- or 25-hour DST day remains one bucket.
     const dailyIncomeMinor = Array.from({ length: 14 }, () => 0);
-    for (const row of ownerRows) {
+    for (const row of recentRows) {
       const at = Number(row.settledAt);
       if (at < boundaries[0] || at >= boundaries[14]) continue;
       const found = boundaries.slice(1, 14).findIndex(boundary => at < boundary);

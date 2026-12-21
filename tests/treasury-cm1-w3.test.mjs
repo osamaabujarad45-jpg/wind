@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { csvSafeCell, formatMinorIls, formatTreasuryCsv } from '../server/domain/treasury.ts';
-import { ownerMoneyForOrder } from '../server/domain/owner-money.ts';
+import { aggregateOwnerMoney, ownerMoneyForOrder, readOwnerMoneyRows, readOwnerMoneyTotals } from '../server/domain/owner-money.ts';
 import { apiCaller } from './support/api.mjs';
 
 // 1. Formula-injection neutralization & RFC-4180 quoting.
@@ -45,6 +45,8 @@ assert.deepEqual(ownerMoneyForOrder(order('shop', 'completed', 10, 0), [
   { order_id: 1, book: 'wind', kind: 'door_short', amount_agorot: -400 },
   { order_id: 1, book: 'wind', kind: 'refund', amount_agorot: -200 },
   { order_id: 1, book: 'merchant', kind: 'refund', amount_agorot: -1000 },
+  { order_id: 1, book: 'captain', kind: 'refund', amount_agorot: -999 },
+  { order_id: 1, book: 'captain', kind: 'reversal', amount_agorot: -888 },
   { order_id: 1, book: 'wind', kind: 'commission', amount_agorot: -50 },
 ]), {
   orderId: 1, service: 'shop', settledAt: 1, completed: true, finished: true, valueMovedMinor: 3300, incomeMinor: 0, promoBurnMinor: 0,
@@ -56,7 +58,7 @@ process.env.DB_PATH = join(dir, 'treasury.db');
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
 process.env.WIND_ENABLED_SERVICES = 'parcel';
-const { server, db, promote, shutdown } = await import('../server/main.ts');
+const { server, db, persistence, promote, shutdown } = await import('../server/main.ts');
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 const call = apiCaller(() => `http://127.0.0.1:${port}/api`);
@@ -135,12 +137,24 @@ try {
   assert.equal((await raw('/admin/owner-money?days=30', driverReg.token)).status, 403);
   assert.equal((await raw('/admin/owner-money/export?days=30', customer.token)).status, 403);
   assert.equal((await raw('/admin/owner-money?days=14', admin.token)).status, 400);
+  assert.equal((await raw('/admin/owner-money?days=30.0', admin.token)).status, 400);
+  assert.equal((await raw('/admin/owner-money?days=0x1e', admin.token)).status, 400);
   assert.equal((await raw('/admin/owner-money/export?days=14', admin.token)).status, 400);
   const recent = Date.now() - 60_000;
   db.prepare(`INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,
     detail,option,loading_help,price,discount,commission,status,handover_code,created_at,updated_at,completed_at,assigned_at)
     VALUES(?,?,'ride',0,'ramallah','nablus','Center','Square','0599661101','Ride','private',0,40,0,6,'completed','4321',?,?,?,?)`)
     .run(customer.user.id, driverReg.user.id, recent, recent, recent, recent);
+  // SQL-aggregated dashboard totals must match JS row-level aggregation to the exact agora.
+  const rowAgg = aggregateOwnerMoney(await readOwnerMoneyRows(persistence));
+  const sqlTotals = await readOwnerMoneyTotals(persistence);
+  assert.deepEqual(sqlTotals, {
+    completedOrders: rowAgg.completedOrders,
+    finishedOrders: rowAgg.finishedOrders,
+    valueMovedMinor: rowAgg.valueMovedMinor,
+    incomeMinor: rowAgg.incomeMinor,
+    promoBurnMinor: rowAgg.promoBurnMinor,
+  });
   const byLine = await call('/admin/owner-money?days=7', { token: admin.token });
   assert.equal(byLine.currency, 'ILS');
   assert.equal(byLine.days, 7);

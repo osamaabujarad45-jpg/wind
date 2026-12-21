@@ -1,10 +1,9 @@
 // Phases 31-32: Owner Console CM1 Unit-Economics P&L & Daily Treasury Closeout + Formula-Safe CSV Export.
 // Uses integer-agorot BigInt sums (money.ts), single read snapshot, zero PII, and finance/platform_admin RBAC.
-import { randomUUID } from 'node:crypto';
 import type { Persistence } from '../db/persistence.ts';
 import { sumMinor } from './money.ts';
 import { needStaff, staffActor } from './ops.ts';
-import { aggregateOwnerLines, aggregateOwnerMoney, readOwnerMoneyRows } from './owner-money.ts';
+import { aggregateOwnerLines, aggregateOwnerMoney, readOwnerMoneyRows, readSnapshot } from './owner-money.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string };
@@ -81,37 +80,27 @@ function parseWindow(query: URLSearchParams, fail: Fail, now = Date.now()): { fr
   return { fromMs, toMs };
 }
 
-async function readSnapshot<T>(db: Persistence, work: () => Promise<T>): Promise<T> {
-  if (db.inTransaction) return work();
-  return db.transaction(async () => {
-    if (db.backend === 'postgres') await db.run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    return work();
-  }, { commandId: randomUUID() });
-}
-
 export async function readTreasuryReport(
   db: Persistence,
   window: { fromMs: number; toMs: number },
   now = Date.now(),
 ): Promise<{ summary: TreasurySummary; daily: TreasuryDailyRow[] }> {
   return readSnapshot(db, async () => {
-    const [ownerRows, statusCounts, cashRows] = await Promise.all([
-      readOwnerMoneyRows(db, window),
-      db.all(
-        `SELECT status, COUNT(*) AS n
-         FROM orders
-         WHERE status IN ('cancelled', 'returned')
-           AND updated_at >= ? AND updated_at < ?
-         GROUP BY status`,
-        window.fromMs, window.toMs,
-      ),
-      db.all(
-        `SELECT kind, status, amount_cents
-         FROM cash_entries
-         WHERE created_at >= ? AND created_at < ?`,
-        window.fromMs, window.toMs,
-      ),
-    ]);
+    const ownerRows = await readOwnerMoneyRows(db, window);
+    const statusCounts = await db.all(
+      `SELECT status, COUNT(*) AS n
+       FROM orders
+       WHERE status IN ('cancelled', 'returned')
+         AND COALESCE(completed_at, updated_at) >= ? AND COALESCE(completed_at, updated_at) < ?
+       GROUP BY status`,
+      window.fromMs, window.toMs,
+    );
+    const cashRows = await db.all(
+      `SELECT kind, status, amount_cents
+       FROM cash_entries
+       WHERE created_at >= ? AND created_at < ?`,
+      window.fromMs, window.toMs,
+    );
 
     const aggregate = aggregateOwnerMoney(ownerRows);
     const gmvMinor = aggregate.valueMovedMinor;
@@ -244,11 +233,15 @@ export function registerTreasuryRoutes(route: Register, deps: TreasuryRouteDeps)
     };
   });
 
+  const parseOwnerDays = (query: URLSearchParams): 7 | 30 | 90 => {
+    const rawDays = query.get('days') ?? '30';
+    if (!/^(7|30|90)$/.test(rawDays)) return fail(400, 'invalid_window');
+    return Number(rawDays) as 7 | 30 | 90;
+  };
+
   route('GET', '/api/admin/owner-money', async ({ user, query }) => {
     await authorizeFinance(user);
-    const rawDays = query.get('days') ?? '30';
-    const days = Number(rawDays);
-    if (![7, 30, 90].includes(days)) return fail(400, 'invalid_window');
+    const days = parseOwnerDays(query);
     const toMs = Date.now();
     const window = { fromMs: toMs - days * DAY_MS, toMs };
     const rows = await readSnapshot(db, () => readOwnerMoneyRows(db, window));
@@ -262,9 +255,7 @@ export function registerTreasuryRoutes(route: Register, deps: TreasuryRouteDeps)
 
   route('GET', '/api/admin/owner-money/export', async ({ user, query }) => {
     await authorizeFinance(user);
-    const rawDays = query.get('days') ?? '30';
-    const days = Number(rawDays);
-    if (![7, 30, 90].includes(days)) return fail(400, 'invalid_window');
+    const days = parseOwnerDays(query);
     const toMs = Date.now();
     const window = { fromMs: toMs - days * DAY_MS, toMs };
     const rows = await readSnapshot(db, () => readOwnerMoneyRows(db, window));

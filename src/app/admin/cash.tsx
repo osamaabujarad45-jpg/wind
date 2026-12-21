@@ -400,47 +400,69 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement('a');
         anchor.href = url; anchor.download = result.filename; anchor.click();
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1_000);
       } else {
         await Share.share({ message: result.csv, title: result.filename });
       }
     } catch (e) { setExportError(err(e)); }
     finally { setExporting(false); }
   };
-  if (error) return <AdminLine><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></AdminLine>;
+  if (error) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></AdminLine>;
   if (!data || !Array.isArray(data.lines) || !data.total) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><Loading /></AdminLine>;
   const incomeMax = Math.max(1, ...data.lines.map(line => Math.abs(line.incomeMinor)));
-  const lineLabel = (line: OwnerMoneyLine['line']) => line === 'ride' ? c.ride : line === 'shop' ? c.shop : c.parcel;
+  const lineLabel = (line: OwnerMoneyLine['line']) => line === 'ride' ? c.personalRide : line === 'shop' ? c.personalShop : c.personalSend;
+  const periodItems = [
+    { key: '7' as const, label: c.ownerMoney7Days },
+    { key: '30' as const, label: c.ownerMoney30Days },
+    { key: '90' as const, label: c.ownerMoney90Days },
+  ];
   return <AdminLine>
     <Row style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
       <Txt variant="h2" header>{c.ownerMoneyTitle}</Txt>
       <Button title={c.ownerMoneyExport} variant="outline" icon="download-outline" loading={exporting} onPress={() => void exportCsv()} />
     </Row>
     <ErrorText>{exportError}</ErrorText>
-    <FilterChips<'7' | '30' | '90'> label={c.ownerMoneyPeriod}
-      items={['7', '30', '90'].map(value => ({ key: value as '7' | '30' | '90', label: `${value} ${c.days}` }))}
+    <FilterChips<'7' | '30' | '90'> label={c.ownerMoneyPeriod} items={periodItems}
       value={String(days) as '7' | '30' | '90'} onChange={value => onDays(Number(value) as 7 | 30 | 90)} />
     {data.lines.length === 0 ? <Empty icon="stats-chart-outline" title={c.ownerMoneyEmpty} /> : <>
-      {data.lines.map(line => <View key={line.line} accessible style={{ gap: 4, paddingVertical: 10 }} accessibilityLabel={aloud(`${lineLabel(line.line)} · ${c.ownerMoneyFinished}: ${line.finishedOrders} · ${c.ownerMoneyValue}: ${money(line.valueMovedMinor / 100)} · ${c.ownerMoneyIncome}: ${money(line.incomeMinor / 100)}`)}>
-        <Row style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
-          <Row gap={8} style={{ flex: 1, alignItems: 'center' }}><Ionicons name={lineIcon[line.line]} size={20} color={lines[line.line].color} /><Txt variant="title">{lineLabel(line.line)}</Txt></Row>
-          <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{`${c.ownerMoneyFinished} · ${line.finishedOrders}`}</Txt>
+      {data.lines.map(line => {
+        const loss = line.incomeMinor < 0;
+        const barColor = loss ? palette.error : lines[line.line].color;
+        const trackColor = loss ? palette.line : lines[line.line].tint;
+        return <View key={line.line} accessible style={{ gap: 4, paddingVertical: 10 }} accessibilityLabel={aloud(`${lineLabel(line.line)} · ${c.ownerMoneyFinished}: ${line.finishedOrders} · ${c.ownerMoneyValue}: ${money(line.valueMovedMinor / 100)} · ${c.ownerMoneyIncome}: ${money(line.incomeMinor / 100)}`)}>
+          <Row style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+            <Row gap={8} style={{ flex: 1, alignItems: 'center' }}><Ionicons name={lineIcon[line.line]} size={20} color={lines[line.line].color} /><Txt variant="title">{lineLabel(line.line)}</Txt></Row>
+            <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{`${c.ownerMoneyFinished} · ${line.finishedOrders}`}</Txt>
+          </Row>
+          <Row gap={12} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <Row gap={6} style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+              <Txt variant="caption">{c.ownerMoneyValue}</Txt>
+              <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(line.valueMovedMinor / 100)}</Txt>
+            </Row>
+            <Row gap={6} style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+              <Txt variant="caption">{c.ownerMoneyIncome}</Txt>
+              <Txt variant="title" style={{ fontVariant: ['tabular-nums'], color: loss ? palette.error : palette.ink }}>{money(line.incomeMinor / 100)}</Txt>
+            </Row>
+          </Row>
+          <View accessibilityElementsHidden style={{ height: 8, backgroundColor: trackColor, borderRadius: 4, overflow: 'hidden' }}>
+            <View style={{ width: `${Math.max(0, Math.min(100, Math.abs(line.incomeMinor) / incomeMax * 100))}%`, height: '100%', backgroundColor: barColor }} />
+          </View>
+        </View>;
+      })}
+      <View accessible style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, paddingTop: 10, gap: 4 }}
+        accessibilityLabel={aloud(`${c.ownerMoneyTotal} · ${c.ownerMoneyValue}: ${money(data.total.valueMovedMinor / 100)} · ${c.ownerMoneyIncome}: ${money(data.total.incomeMinor / 100)}`)}>
+        <Txt variant="title">{c.ownerMoneyTotal}</Txt>
+        <Row gap={12} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <Row gap={6} style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+            <Txt variant="caption">{c.ownerMoneyValue}</Txt>
+            <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(data.total.valueMovedMinor / 100)}</Txt>
+          </Row>
+          <Row gap={6} style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+            <Txt variant="caption">{c.ownerMoneyIncome}</Txt>
+            <Txt variant="title" style={{ fontVariant: ['tabular-nums'], color: data.total.incomeMinor < 0 ? palette.error : palette.ink }}>{money(data.total.incomeMinor / 100)}</Txt>
+          </Row>
         </Row>
-        <Row gap={12} style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
-          <Txt variant="caption" style={{ flex: 1 }}>{c.ownerMoneyValue}</Txt>
-          <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(line.valueMovedMinor / 100)}</Txt>
-          <Txt variant="caption" style={{ flex: 1 }}>{c.ownerMoneyIncome}</Txt>
-          <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(line.incomeMinor / 100)}</Txt>
-        </Row>
-        <View accessibilityElementsHidden style={{ height: 8, backgroundColor: lines[line.line].tint, borderRadius: 4, overflow: 'hidden' }}>
-          <View style={{ width: `${Math.max(0, Math.min(100, Math.abs(line.incomeMinor) / incomeMax * 100))}%`, height: '100%', backgroundColor: lines[line.line].color }} />
-        </View>
-      </View>)}
-      <Row style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, paddingTop: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
-        <Txt variant="title" style={{ flex: 1 }}>{c.ownerMoneyTotal}</Txt>
-        <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(data.total.valueMovedMinor / 100)}</Txt>
-        <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(data.total.incomeMinor / 100)}</Txt>
-      </Row>
+      </View>
     </>}
   </AdminLine>;
 }
