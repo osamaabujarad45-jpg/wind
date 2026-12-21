@@ -429,7 +429,7 @@ assert.equal((screen.match(/disabled=\{busy \|\| recovering\} reason=\{c\.wait_b
 // Haiku r21 N21-1: a new action keeps every captain's drained line; refresh never clears the failure channel.
 assert.match(screen, /setBusy\(true\); setFailure\(drained\); setMessage\(drained\);/);
 // Sol R26-L3: refresh keeps every keyed receipt and instruction (a disputed receipt's check is not in the refreshed lists).
-assert.match(screen, /usePullRefresh\(\(\) => \{ setMessage\(drained\); reloadPending\(\); return reload\(\); \}\)/);
+assert.match(screen, /usePullRefresh\(\(\) => \{ setMessage\(drained\); reloadPending\(\); reloadOwnerMoney\(\); return reload\(\); \}\)/);
 // Haiku r22 F1-F4: every new-action reset keeps drained lines in both channels: submit and resolve, both Mark presses,
 // and the three form openers; the live list wins over the captured name; the harness keeps an unloaded list unloaded.
 assert.equal((screen.match(/setBusy\(true\); setFailure\(drained\); setMessage\(drained\);/g) ?? []).length, 2);
