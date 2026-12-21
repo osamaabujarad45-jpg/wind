@@ -1,7 +1,7 @@
 // Wave 7: what a customer picks before an item with options enters the cart, and how a shop types those options.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { lowestUnitAgorot, missingGroup, openingSelections, priceItemWithVariants, toggleOption } from '../src/shop-variants.ts';
+import { missingGroup, openingSelections, openSelections, priceItemWithVariants, toggleOption, unitRange } from '../src/shop-variants.ts';
 import { filterMerchants } from '../src/merchant-catalogue.ts';
 import { groupsFromDrafts, optionDrafts, renameDraft } from '../src/merchant-input.ts';
 
@@ -32,9 +32,13 @@ picked = toggleOption(groups, picked, 'extras', 'garlic');
 assert.deepEqual(picked.find(s => s.groupId === 'extras').optionIds, ['cheese']);
 
 // "From" is the cheapest price that can really be ordered, and an item nobody can complete is sold out.
-assert.equal(lowestUnitAgorot(2500, groups), 2500);
-assert.equal(lowestUnitAgorot(2500, [{ ...size, options: [option('small', 300), option('large', 600)] }]), 2800);
-assert.equal(lowestUnitAgorot(2500, [{ ...size, options: [option('small', 0, false)] }]), null);
+assert.deepEqual(unitRange(2500, groups), { low: 2500, high: 3700 });
+assert.deepEqual(unitRange(2500, [{ ...size, options: [option('small', 300), option('large', 600)] }]), { low: 2800, high: 3100 });
+assert.deepEqual(unitRange(2500, [{ ...size, options: [option('small', 0, false), option('large', 600)] }]), { low: 3100, high: 3100 }, 'one price left is not "From"');
+assert.equal(unitRange(2500, [{ ...size, options: [option('small', 0, false)] }, extras]), null);
+// An option that sells out while the sheet is open leaves the choice, and the button asks again.
+const soldOut = [{ ...size, options: [option('small', 0, false), option('large', 600)] }];
+assert.deepEqual(openSelections(soldOut, [{ groupId: 'size', optionIds: ['small'] }]), []);
 
 // The shop's form: a round trip keeps the saved groups, prices are exact agorot, and gaps are named.
 assert.deepEqual(groupsFromDrafts(optionDrafts(groups)), { groups });
@@ -48,12 +52,21 @@ for (const bad of ['-1', 'abc', '1.234']) {
 typed[0].options[1].extra = '';
 typed[0].options[1].nameAr = typed[0].options[1].nameEn = ' ';
 assert.deepEqual(groupsFromDrafts(typed), { missing: 'name' });
+// Flipping "more than one" or "required" off and on again returns to what was saved.
+const two = { ...extras, required: true, minSelect: 2, maxSelect: 2 };
+const flipped = optionDrafts([two]).map(d => ({ ...d, many: false }));
+assert.equal(groupsFromDrafts(flipped).groups[0].maxSelect, 1);
+assert.deepEqual(groupsFromDrafts(flipped.map(d => ({ ...d, many: true }))), { groups: [two] });
+// A name the rules refuse is not reported as an empty one.
+const phone = optionDrafts([size]); phone[0].nameAr = phone[0].nameEn = '0599123456';
+assert.deepEqual(groupsFromDrafts(phone), { missing: 'invalid' });
 
 // One typed name serves both languages until the other gets its own.
 let draft = renameDraft({ nameAr: '', nameEn: '' }, 'كبير', 'ar');
 assert.deepEqual(draft, { nameAr: 'كبير', nameEn: 'كبير' });
 draft = renameDraft(draft, 'Large', 'en');
 assert.deepEqual(renameDraft(draft, 'كبير جداً', 'ar'), { nameAr: 'كبير جداً', nameEn: 'Large' });
+assert.deepEqual(renameDraft({ nameAr: 'XL', nameEn: 'XL' }, 'كبير', 'ar'), { nameAr: 'كبير', nameEn: 'XL' }, 'a Latin name survives the Arabic one');
 
 // Shops that take orders now are listed first.
 const store = (id, open) => ({ id, name: `shop ${id}`, category: 'grocery', open });

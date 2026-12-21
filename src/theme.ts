@@ -11,7 +11,7 @@ import type { OrderStatus, Service } from './model';
 
 export type ThemeName = 'day' | 'night';
 
-const brand = { forest: '#1A1612' /* ink */, lime: '#FF9C6B' /* ember, only ever on ink */, clay: '#E05A2B' } as const;
+export const brand = { forest: '#1A1612' /* ink */, lime: '#FF9C6B' /* ember, only ever on ink */, clay: '#E05A2B' } as const;
 
 export const colors = {
   day: {

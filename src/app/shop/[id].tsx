@@ -7,7 +7,7 @@ import { isolate, listSep, type Merchant, type MerchantItem } from '../../model'
 import { filterCatalogueItems } from '../../merchant-catalogue';
 import { useSession } from '../../session';
 import { cartGoods, clearCart, otherShop, qtyOf, setQuantity, setVariantQuantity, useCart } from '../../shop-cart';
-import { lowestUnitAgorot, priceItemWithVariants, type VariantSelection } from '../../shop-variants';
+import { priceItemWithVariants, unitRange, type VariantSelection } from '../../shop-variants';
 import { ShopItemSheet } from '../../shop-item-sheet';
 import { qtyLabel, QtyControl, todayHours } from '../../shop-ui';
 import { View } from 'react-native';
@@ -46,7 +46,7 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
   // The catalogue API currently omits unavailable rows; keep this defensive guard for cached/in-cart rows
   // so sold-out or closed-shop items cannot be added or increased while still allowing decrease and removal.
   // A required choice with nothing left to pick is sold out too.
-  const available = item.available !== false && lowestUnitAgorot(item.priceAgorot, item.variantGroups ?? []) !== null;
+  const available = item.available !== false && unitRange(item.priceAgorot, item.variantGroups ?? []) !== null;
   return <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: space[2], borderTopWidth: 1, borderTopColor: lineColor }}>
     <View style={{ flexGrow: 1, flexBasis: 120, minWidth: 0 }}>
       <Txt style={{ color: available ? inkColor : secondaryColor, fontFamily: face.medium }}>{isolate(name)}</Txt>
@@ -77,7 +77,8 @@ export default function ShopStore() {
   const { data, error, reload } = useApi<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${Number(id)}`, 60_000);
   const cart = useCart(me?.user.id ?? null);
   // Scope search and section filters to the active store id so navigating between stores always resets cleanly.
-  const [choosing, setChoosing] = useState<MerchantItem | null>(null);
+  // The id, not the item: the open sheet follows a price or stock change from the catalogue poll.
+  const [choosingId, setChoosing] = useState<number | null>(null);
   const [filterState, setFilterState] = useState<{ forId: string | undefined; query: string; section: string }>({ forId: id, query: '', section: '' });
   const query = filterState.forId === id ? filterState.query : '';
   const sectionFilter = filterState.forId === id ? filterState.section : '';
@@ -131,6 +132,7 @@ export default function ShopStore() {
   if (!data) return <Screen><Header title={c.shop} back />{error ? <Loading failed onRetry={reload} error={error} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={4} decorative /></View>}</Screen>;
   const m = data.merchant;
   const mine = cart?.merchantId === m.id ? cart : null;
+  const choosing = data.items.find(i => i.id === choosingId);
   const total = money(cartGoods(mine) / 100);
   const hours = todayHours(m, c, listSep(language));
   const footer = mine ? <Button title={c.shopCart} trailing={total} label={fill(c.shopViewCart, { shop: m.name, total })} icon="basket-outline"
@@ -166,8 +168,9 @@ export default function ShopStore() {
         const qty = choices ? 0 : qtyOf(mine, item.id, '');
         const chosen = choices ? qtyOf(mine, item.id) : 0;
         const name = language === 'ar' ? item.nameAr : item.nameEn;
-        const lowest = choices ? lowestUnitAgorot(item.priceAgorot, item.variantGroups ?? []) ?? item.priceAgorot : item.priceAgorot;
-        const varies = !!item.variantGroups?.some(g => g.options.some(o => o.available && o.deltaAgorot > 0));
+        const range = unitRange(item.priceAgorot, item.variantGroups ?? []);
+        const lowest = range?.low ?? item.priceAgorot;
+        const varies = !!range && range.high > range.low; // "From" only when another price is possible
         const base = item.byWeight ? `${fill(c.shopPerKg, { r: money(lowest / 100) })} ${c.shopEstimateShort}` : money(lowest / 100);
         const priceText = varies ? fill(c.shopFrom, { r: base }) : base;
         return <CatalogueItemRow
@@ -185,11 +188,11 @@ export default function ShopStore() {
           lineColor={palette.line}
           inCart={chosen ? qtyLabel(chosen, item.byWeight, c) : ''}
           onChange={change}
-          onChoose={setChoosing}
+          onChoose={i => setChoosing(i.id)}
         />;
       })}
     </View>)}
     {choosing && <ShopItemSheet key={choosing.id} item={choosing} canAdd={m.open} onClose={() => setChoosing(null)}
-      onAdd={(variants, qty) => { const item = choosing; setChoosing(null); change(item, qty, variants); }} />}
+      onAdd={(variants, qty) => { setChoosing(null); change(choosing, qty, variants); }} />}
   </Screen>;
 }

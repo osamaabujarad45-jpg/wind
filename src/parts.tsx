@@ -694,8 +694,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   link: { color: palette.olive, fontFamily: face.semibold, textDecorationLine: 'underline', paddingVertical: 8 },
   stop: { alignItems: 'stretch', gap: 10, minHeight: 48 },
   rail: { width: 12, alignItems: 'center', paddingTop: 5 },
-  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.forest, backgroundColor: palette.card },
+  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
   square: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },
-  spine: { flex: 1, width: 4, borderRadius: 2, backgroundColor: palette.forest, marginTop: 3, marginBottom: -2 },
+  spine: { flex: 1, width: 4, borderRadius: 2, backgroundColor: palette.ink, marginTop: 3, marginBottom: -2 },
   etaHero: { fontSize: 24, lineHeight: 42, fontFamily: face.semibold, fontVariant: ['tabular-nums'], color: palette.ink },
 }));
