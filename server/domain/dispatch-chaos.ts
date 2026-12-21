@@ -11,7 +11,7 @@ export const STALE_ASSIGNMENT_MS = 5 * 60_000; // 5-minute no-movement threshold
 export const UNPAID_COD_MAX_OPEN = 2; // max concurrent active unpaid-COD orders per customer
 const ACTIVE_COD_STATUSES = "'requested','searching','assigned','at_pickup','in_transit','returning','on_hold'";
 
-/** Stage-gate check: SQLite creates user_pair_blocks additively (user_version = 3 preserved); PostgreSQL stays frozen at v63 until post-cutover v64 ledger installs it. */
+/** Stage-gate check: SQLite creates user_pair_blocks additively (user_version = 3 preserved); PostgreSQL installs it in migration 64 (older schemas answer 503 pair_blocks_unavailable). */
 export async function pairBlocksTableReady(db: Persistence): Promise<boolean> {
   if (db.backend === 'postgres') {
     const row = await db.one("SELECT to_regclass('user_pair_blocks') AS tbl");

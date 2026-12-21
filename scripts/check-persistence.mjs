@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const tests = ['journey.mjs', 'db-persistence.test.mjs', 'persistence-cleanup.test.mjs', 'db-api.test.mjs', 'pg-review-hardening.mjs', 'pg-dialect.mjs', 'pg-memo.mjs',
-  'pg-contracts.mjs', 'pickup-change.test.mjs', 'order-payment-method.test.mjs', 'pg-import.mjs', 'pg-place-withdrawals.mjs', 'account-profiles.test.mjs', 'saved-places-edit.test.mjs', 'parcel-priority.mjs', 'parcel-piece-count.test.mjs', 'recent-recipients.test.mjs', 'ride-for-someone.test.mjs', 'wallet-contract.test.mjs', 'pg-migration-lock.mjs', 'pg-claims.mjs', 'pg-cash.mjs', 'pg-shop.mjs', 'pg-order-recipient.mjs', 'pg-scheduled-unaccepted.mjs', 'driver-multi-recipient.mjs', 'pg-offers.mjs', 'pg-jobs-pagination.mjs',
+  'pg-contracts.mjs', 'pickup-change.test.mjs', 'order-payment-method.test.mjs', 'pg-wave4-v64.test.mjs', 'pg-import.mjs', 'pg-place-withdrawals.mjs', 'account-profiles.test.mjs', 'saved-places-edit.test.mjs', 'parcel-priority.mjs', 'parcel-piece-count.test.mjs', 'recent-recipients.test.mjs', 'ride-for-someone.test.mjs', 'wallet-contract.test.mjs', 'pg-migration-lock.mjs', 'pg-claims.mjs', 'pg-cash.mjs', 'pg-shop.mjs', 'pg-order-recipient.mjs', 'pg-scheduled-unaccepted.mjs', 'driver-multi-recipient.mjs', 'pg-offers.mjs', 'pg-jobs-pagination.mjs',
   'pg-customer-rating.mjs', 'pg-email.mjs', 'firebase-reset.test.mjs', 'pg-staff-roles.mjs', 'pg-support-inbox.mjs', 'pg-support-lost-item.mjs', 'pg-booking-races.mjs', 'database-logging.test.mjs',
   'cross-process-claims.test.mjs', 'runtime-dependencies.test.mjs',
   'commands.mjs', 'commands-sqlite.mjs', 'events.mjs', 'outbox.mjs',

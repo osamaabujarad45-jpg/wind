@@ -850,8 +850,13 @@ export type Merchant = {
 };
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;
   qtyMilli: number; unitAgorot: number; estimateAgorot: number; finalAgorot: number | null; removed: boolean; substituteFor: number | null };
+export type ShopBatchChangeItem = {
+  lineId: number; kind: 'removal' | 'weight' | 'substitution';
+  nameAr: string; nameEn: string; fromAgorot: number; toAgorot: number;
+};
 export type ShopChange = { id: number; lineId: number; kind: 'weight' | 'substitution'; nameAr: string; nameEn: string;
-  fromAgorot: number; toAgorot: number; goodsAfterAgorot: number; expiresAt: number; extended: boolean; extensionMinutes?: number };
+  fromAgorot: number; toAgorot: number; goodsAfterAgorot: number; expiresAt: number; extended: boolean; extensionMinutes?: number;
+  batchItems?: ShopBatchChangeItem[] };
 export type ShopView = {
   merchantId: number; merchantName: string; merchantPoint: Point | null; state: MerchantState | null;
   acceptDeadline: number; acceptExtended: boolean; shopAcceptUntil?: number; acceptExtensionMinutes?: number; prepMinutes: number | null; acceptedAt: number | null; readyAt: number | null; handedOverAt: number | null;

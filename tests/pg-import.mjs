@@ -104,6 +104,13 @@ sqlite.prepare("INSERT INTO shop_handover_checks(order_id,actor_id,result,except
 sqlite.prepare("INSERT INTO shop_seals(order_id,package_no,intact,attempt,actor_id,created_at) VALUES(?,1,1,'deliver',?,?)").run(order,driver,now);
 sqlite.prepare("INSERT INTO shop_faults(order_id,result,actor_id,note,created_at) VALUES(?,'none',?,'تجربة',?)").run(order,admin,now);
 sqlite.prepare("INSERT INTO shop_ledger(book,merchant_id,driver_id,order_id,kind,amount_agorot,note,reference,actor_id,business_ref,created_at) VALUES('merchant',?,NULL,?,'goods',1500,'Goods',NULL,?,'shop-goods-import',?)").run(merchant,order,admin,now);
+// Wave 4 tables (migration 64): place_code_shares, merchant_kds_state, and user_pair_blocks cross SQLite -> PG intact.
+sqlite.prepare(`INSERT INTO place_code_shares(token_hash,owner_user_id,place_code,city_id,lat,lng,entrance_role,label,expires_at,created_at)
+  VALUES(?,?, 'WD-RAM-507S-39WK', 'ramallah', 31.9038, 35.2034, 'gate', 'Main gate', ?, ?)`).run(createHash('sha256').update('synthetic-place-share').digest('hex'), user, now + 86400000, now);
+sqlite.prepare(`INSERT INTO merchant_kds_state(merchant_id,busy_extra_minutes,busy_until,holiday_dates,updated_at)
+  VALUES(?,15,?,'["2027-03-20"]',?)`).run(merchant, now + 1800000, now);
+sqlite.prepare(`INSERT INTO user_pair_blocks(blocker_id,blocked_id,order_id,created_at)
+  VALUES(?,?,?,?)`).run(user, driver, order, now);
 sqlite.prepare('INSERT OR IGNORE INTO referral_codes(user_id,code) VALUES(?,?)').run(user,'WTEST3');
 sqlite.prepare('INSERT OR IGNORE INTO referrals(referee_id,referrer_id,order_id,reward_promo_id,created_at) VALUES(?,?,?,?,?)').run(driver,user,order,promo,now);
 sqlite.prepare("INSERT INTO push_keys(id,private_jwk) VALUES(1,'{\"synthetic\":true}') ON CONFLICT(id) DO NOTHING").run();
@@ -124,8 +131,11 @@ let restored, sqliteApi, pgApi, restoredApi;
 try {
   // A pre-A12 SQLite v3 snapshot has no priority column and no rejection table: it imports, and every order reads as standard.
   const legacySnapshot=structuredClone(snapshot);
-  legacySnapshot.tables=legacySnapshot.tables.filter(table=>table.name!=='order_command_rejections');
+  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks'].includes(table.name));
   delete legacySnapshot.rows.order_command_rejections;
+  delete legacySnapshot.rows.place_code_shares;
+  delete legacySnapshot.rows.merchant_kds_state;
+  delete legacySnapshot.rows.user_pair_blocks;
   const legacyOrders=legacySnapshot.tables.find(table=>table.name==='orders');
   legacyOrders.columns=legacyOrders.columns.filter(column=>column.name!=='priority');
   for(const row of legacySnapshot.rows.orders) delete row.priority;
@@ -193,6 +203,9 @@ try {
   assert.deepEqual((await database.all('SELECT action FROM place_withdrawal_audit WHERE withdrawal_id=? ORDER BY id',placeWithdrawal)).map(r=>r.action),['withdraw']);
   assert.deepEqual(await database.all('SELECT phone,hidden_at FROM hidden_recipients WHERE user_id=?',user), [{ phone: '0599720101', hidden_at: now }],
     "a sender's removed recipient stays removed after the import (SHIP-02)");
+  assert.equal((await database.one('SELECT place_code, entrance_role FROM place_code_shares WHERE owner_user_id=?', user)).place_code, 'WD-RAM-507S-39WK');
+  assert.equal((await database.one('SELECT busy_extra_minutes FROM merchant_kds_state WHERE merchant_id=?', merchant)).busy_extra_minutes, 15);
+  assert.equal((await database.one('SELECT order_id FROM user_pair_blocks WHERE blocker_id=? AND blocked_id=?', user, driver)).order_id, order);
   const redemptions=report.reconciliation.tables.find(t=>t.table==='promo_redemptions');
   assert.deepEqual(redemptions.keyColumns,['order_id'],'PK-less table uses its non-null unique natural key');
   assert.equal(redemptions.sourceRows,2);assert.equal(redemptions.targetRows,2);

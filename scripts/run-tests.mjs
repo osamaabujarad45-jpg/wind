@@ -283,7 +283,9 @@ const suites = [
   "merchant-kds-w4.test.mjs",
   "dispatch-chaos-w4.test.mjs",
   "corridor-reliability-w4.test.mjs",
-  "palestine-moats-w4.test.mjs"
+  "palestine-moats-w4.test.mjs",
+  "shop-variants-batch-w5.test.mjs",
+  "geo-sheet-w5.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.
@@ -291,6 +293,7 @@ const exempt = new Map([
   ['db-persistence.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
   ['db-api.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
   ['pg-review-hardening.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
+  ['pg-wave4-v64.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
 ]);
 // Include standalone checks so they cannot silently fall out of the default run.
 // This is what silently skipped four real suites (REVIEW-2026-10-29, P1 #4).
