@@ -101,10 +101,10 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **New strings:** `placeSuggestWhere` "Where is it?" / "أين يقع؟"; `placeSuggestLocationSet` "Location set" / "تم تحديد الموقع"; `placeSuggestKind` "Kind of place" / "نوع المكان".
 
 ### P-ShopList · Shops — `src/app/shop/index.tsx`
-- "Deliver to Home · Shuweika" row (changes the address), category `FilterChips`, "Order again" row, sections Open now / Closed; each shop a row: initial tile in the shop tint, name, "Bakery · 20–30 min · delivery ₪ 7"; closed shops dimmed with "Opens 07:00".
+- "Deliver to Home · Shuweika" row (changes the address), category `FilterChips`, "Order again" row, sections Open now / Closed; each shop a row led by its `ShopFront` (awning out when open, rolled up when closed; open shops first, 21 Dec 2026), name, "Bakery · 20–30 min · delivery ₪ 7"; closed shops dimmed with "Opens 07:00".
 
 ### P-Store · A shop — `src/app/shop/[id].tsx`
-- Name `h1`, one meta line, category underline tabs, items as rows (name, one description line, price) with an add button or a `Stepper` when in the cart; sold out dimmed. Footer "View cart · 3 items ₪ 17".
+- `Awning` across the top (its state is the shop's state), name `h1`, open state with today's hours, then prep time, delivery and minimum with their icons. Search appears from 12 items. Items as rows (name, price, "From ₪ 6" when choices add to it) with an add button or a `Stepper` when in the cart; sold out dimmed. An item with choices opens `ShopItemSheet` and its row shows how many are in the cart. Footer "View cart · 3 items ₪ 17".
 
 ### P-Cart · Cart and checkout — `src/app/shop/cart.tsx`
 - Items with quantities, Add more, delivery address row (pin set · landmark; when the pin is missing the primary becomes "Set the delivery pin" — DIRECTION 28 Nov), "If an item runs out" Ask me / Remove it, breakdown (Items, Delivery, Service, total "Cash at delivery"), footer `Note` (cash, change, "The shop has 5 min to accept; no charge if it doesn't") + "Place order ₪ 25".
@@ -196,14 +196,14 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ## Shop mode
 
 ### S-Orders · Shop orders — `src/app/merchant/index.tsx`
-- Header: shop tile, name, open state with the live dot, "Pause new" (outline sm). Underline tabs New · Preparing · Ready with counts. New rows: code, items, "Accept within 0:58" (amber under a minute), total. One caption: "An order you don't accept in time is cancelled with no charge to the customer."
+- Header: shop tile, name, open state with the live dot, "Pause new" (outline sm). Underline tabs New · Preparing · Ready with counts. New rows, the clock that ends first on top: code, items, total, "Accept within 0:58" in `title` (amber, red under a minute). One caption: "An order you don't accept in time is cancelled with no charge to the customer."
 - **Inventory:** "New orders awaiting acceptance: 3" banner → the tab count and the Orders tab badge · "Open orders 5" card → tab counts · the pause explanation → the Pause confirm sheet · Items and prices row → Catalogue tab · Opening hours form → Shop tab › Opening hours · Balance owed card → Shop tab › Money.
 
 ### S-NewOrder · A new order — `src/app/merchant/order/[id].tsx`
 - Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). Footer: "Accept · ready 15:24" (primary), "Ask about an item" (outline → consent request), Decline (danger text → reason sheet; SRS DLV-07: the reason reaches the customer).
 
 ### S-Catalogue · Catalogue — `src/app/merchant/catalogue.tsx`
-- "Add item", search, category tabs, item rows with price and an availability toggle (a real switch with its name). Editing an item opens its form (keyed, finding F-H1).
+- "Add item", search, category tabs, item rows with price and an availability toggle (a real switch with its name). Editing an item opens its form (keyed, finding F-H1). "Choices" in the form holds up to the server's limit of groups (size, extras): name, one or several, required, and per choice a name, an extra price and in stock (21 Dec 2026).
 - **States:** a filter miss in a populated catalogue shows "No matching items" / "لا أصناف مطابقة", announced only while the list is focused; a truly empty catalogue keeps "No items yet" / "لا أصناف بعد" and the Add item action. Search and stock controls remain available below four items while a search or stock filter is active.
 
 ### S-Settings · Shop — `src/app/merchant/shop.tsx`
