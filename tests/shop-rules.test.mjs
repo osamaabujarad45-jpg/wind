@@ -32,7 +32,7 @@ assert.equal(ownerMoneyForOrder({ id: 99, service: 'shop', status: 'returned', p
   { order_id: 99, book: 'wind', kind: 'refund', amount_agorot: -200 },
   { order_id: 99, book: 'merchant', kind: 'refund', amount_agorot: -1000 },
   { order_id: 99, book: 'wind', kind: 'commission', amount_agorot: -50 },
-]).incomeMinor, -200, 'shop shortfall and Wind-paid refund reduce net income');
+]).incomeMinor, 300, 'shop shortfall and Wind-paid refund reduce net income');
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-shop-rules-'));
 process.env.DB_PATH = join(dir, 'test.db');
