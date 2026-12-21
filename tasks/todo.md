@@ -16,7 +16,7 @@ A capability counts only when a person can reach it and the server enforces it. 
 - [x] Rejected: the cap of two open cash orders. It counted shops and offices that send several parcels a day as fraud. The limit on searching orders stays. The unused five-minute stall detector went with it.
 - [ ] Several missing items in one question, and one answer per item (server ready since wave 5, no screen).
 - [ ] The owner's figures (`/api/admin/treasury/*`) on the admin cash screen.
-- [ ] Decide on the corridor reliability board and the push review queue: a screen each, or removal.
+- [x] Decided and wired: intercity corridor reliability board (`GET /api/corridors/reliability`) on `src/app/roads.tsx`, and failed-push review queue (`GET/POST /api/admin/outbox/*`) plus runtime intake pause/resume (`GET/POST /api/admin/intake`) on `src/app/admin/index.tsx` (zero extra tabs, zero text-budget growth).
 
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
 - [ ] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs.
