@@ -1,16 +1,17 @@
 import { useSession } from '../../session';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, router } from 'expo-router';
 import { AdminLine, useAdminColumns } from '../../admin-layout';
-import { useApi } from '../../api';
+import { api, useApi } from '../../api';
 import { OfficeShelf } from '../../office-ui';
 import { PushRow } from '../../parts';
 import { NativePushRow } from '../../native-push-row';
 import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '../../model';
-import { Badge, Empty, ErrorText, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { useOnce } from '../../use-once';
+import { Badge, Button, Empty, ErrorText, Field, haptic, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
 import { face, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -28,6 +29,27 @@ type Stats = {
   daily: { date: string; commission: number; subscriptions: number }[];
 };
 
+type IntakeState = {
+  paused: boolean;
+  changedAt: number | null;
+  changedBy: number | null;
+  reason: string | null;
+  openSearching: number;
+  activeCustody: number;
+  openIncidents: number;
+};
+
+type OutboxReviewItem = {
+  id: number;
+  orderId: number;
+  transport: string;
+  kind: string;
+  attempts: number;
+  occurredAt: number;
+  expiresAt: number;
+  lastError: string | null;
+};
+
 // Validated with the dataviz palette checker (CVD-safe on the paper surface);
 // both series hold ≥3:1 against the white Day card and the Night card (#121F1A), so they stay fixed in both themes.
 const SERIES = { commission: '#2F6DB5', subscriptions: '#C77420' };
@@ -38,10 +60,118 @@ export default function Dashboard() {
   const { c, money, err } = useCopy();
   const { palette } = useTheme();
   const { data, error, reload } = useApi<Stats>('/admin/stats', 30_000);
+  const intake = useApi<IntakeState>('/admin/intake', 30_000);
+  const outbox = useApi<{ items: OutboxReviewItem[] }>('/admin/outbox/review', 30_000);
+  const once = useOnce();
+  const [intakeOpen, setIntakeOpen] = useState(false);
+  const [intakeReason, setIntakeReason] = useState('');
+  const [intakeBusy, setIntakeBusy] = useState(false);
+  const [intakeError, setIntakeError] = useState('');
+  const [dismissingId, setDismissingId] = useState<number | null>(null);
+  const [outboxError, setOutboxError] = useState('');
 
-  return <Screen onRefresh={reload}>
+  const reloadAll = useCallback(async () => {
+    await Promise.all([reload(), intake.reload(), outbox.reload()]);
+  }, [reload, intake, outbox]);
+
+  async function toggleIntake() {
+    if (!intake.data || intakeBusy) return;
+    const reason = intakeReason.trim();
+    if (reason.length < 5) { setIntakeError(c.err_reason_required); return; }
+    await once(async () => {
+      setIntakeBusy(true);
+      setIntakeError('');
+      try {
+        const next = await api<IntakeState>('/admin/intake', {
+          action: intake.data!.paused ? 'resume' : 'pause',
+          expectedPaused: intake.data!.paused,
+          reason,
+        });
+        intake.setData(next);
+        setIntakeReason('');
+        setIntakeOpen(false);
+        haptic.success();
+        AccessibilityInfo.announceForAccessibility(aloud(next.paused ? c.intakePausedBanner : c.intakeOpenLabel));
+      } catch (e) {
+        haptic.error();
+        setIntakeError(err(e));
+        void intake.reload();
+      } finally {
+        setIntakeBusy(false);
+      }
+    });
+  }
+
+  async function dismissOutbox(itemId: number) {
+    if (dismissingId !== null) return;
+    await once(async () => {
+      setDismissingId(itemId);
+      setOutboxError('');
+      try {
+        await api(`/admin/outbox/${itemId}/dismiss`, {});
+        outbox.setData(prev => prev ? { items: prev.items.filter(item => item.id !== itemId) } : prev);
+        haptic.success();
+        void outbox.reload();
+      } catch (e) {
+        haptic.error();
+        setOutboxError(err(e));
+      } finally {
+        setDismissingId(null);
+      }
+    });
+  }
+
+  return <Screen onRefresh={reloadAll}>
     <Header title={c.dashboard} />
     <ErrorText>{error && err(error)}</ErrorText>
+    {intake.data && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
+      {intake.data.paused && <Banner icon="pause-circle-outline" tone="problem" role="alert"
+        text={intake.data.reason ? `${c.intakePausedBanner} · ${isolate(intake.data.reason)}` : c.intakePausedBanner} />}
+      <AdminLine>
+        <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
+          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+            <Txt variant="label">{intake.data.paused ? c.intakePausedBanner : c.intakeOpenLabel}</Txt>
+            <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
+          </View>
+          <Button
+            title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
+            variant={intake.data.paused ? 'primary' : 'outline'}
+            size="sm"
+            disabled={intakeBusy}
+            onPress={() => { setIntakeOpen(open => !open); setIntakeError(''); }}
+          />
+        </Row>
+        {intakeOpen && <View style={{ marginTop: space[3], gap: space[2] }}>
+          <Field label={c.intakeReason} value={intakeReason} onChangeText={value => { setIntakeReason(value); setIntakeError(''); }} maxLength={300} disabled={intakeBusy} />
+          <ErrorText>{intakeError}</ErrorText>
+          <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>
+            <Button
+              title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
+              variant={intake.data.paused ? 'primary' : 'danger'}
+              size="sm"
+              loading={intakeBusy}
+              disabled={intakeBusy || intakeReason.trim().length < 5}
+              onPress={() => { void toggleIntake(); }}
+            />
+            <Button title={c.cancel} variant="ghost" size="sm" disabled={intakeBusy} onPress={() => { setIntakeOpen(false); setIntakeReason(''); setIntakeError(''); }} />
+          </Row>
+        </View>}
+      </AdminLine>
+    </View>}
+    {!!outbox.data?.items.length && <View accessibilityLiveRegion="polite"><AdminLine>
+      <Banner icon="notifications-off-outline" tone="attention" text={fill(c.outboxReviewCount, { n: outbox.data.items.length })} />
+      <ErrorText>{outboxError}</ErrorText>
+      {outbox.data.items.map(item => <Row key={item.id} style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', paddingVertical: space[1] }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+          {item.orderId > 0
+            ? <ReviewLink href={`/order/${item.orderId}`} label={`${orderCode(item.orderId)} · ${item.kind}`}>{ltr(orderCode(item.orderId))}{` · ${item.kind}`}</ReviewLink>
+            : <Txt variant="label">{item.kind}</Txt>}
+          {!!item.lastError && <Txt variant="caption">{`${item.transport} · ${item.lastError}`}</Txt>}
+        </View>
+        <Button title={c.outboxDismiss} variant="ghost" size="sm" loading={dismissingId === item.id} disabled={dismissingId !== null}
+          onPress={() => { void dismissOutbox(item.id); }} />
+      </Row>)}
+    </AdminLine></View>}
     {!data ? (error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>) : <>
       {data.backupStale && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
         <Banner icon="cloud-offline-outline" tone="problem" text={`${c.backupStaleTitle} · ${c.backupStaleBody}`} />
