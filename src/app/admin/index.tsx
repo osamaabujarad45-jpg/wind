@@ -38,6 +38,7 @@ type IntakeState = {
   openSearching: number;
   activeCustody: number;
   openIncidents: number;
+  canResume?: boolean;
 };
 
 type OutboxReviewItem = {
@@ -128,6 +129,7 @@ export default function Dashboard() {
   // Dashboard is shared across staff roles; hide scope-restricted 403s but surface network/server errors with Retry.
   const intakeLoadError = intake.error && intake.error !== 'forbidden' ? intake.error : null;
   const outboxLoadError = outbox.error && outbox.error !== 'forbidden' ? outbox.error : null;
+  const canToggleIntake = !!intake.data && (!intake.data.paused || intake.data.canResume === true);
   const intakeStale = !!intakeDraft && !!intake.data && intake.data.paused !== intakeDraft.expectedPaused;
 
   return <Screen onRefresh={reloadAll}>
@@ -147,15 +149,15 @@ export default function Dashboard() {
               {!intake.data.paused && <Txt variant="label">{c.intakeOpenLabel}</Txt>}
               <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
             </View>
-            <Button
+            {canToggleIntake && <Button
               title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
               variant={intake.data.paused ? 'primary' : 'outline'}
               size="sm"
               disabled={intakeBusy}
               onPress={() => { setIntakeDraft(cur => cur ? null : openIntakeDraft(intake.data!.paused)); setIntakeError(''); }}
-            />
+            />}
           </Row>
-          {intakeDraft && <View style={{ marginTop: space[3], gap: space[2] }}>
+          {intakeDraft && (intakeDraft.action === 'pause' || intake.data.canResume === true) && <View style={{ marginTop: space[3], gap: space[2] }}>
             <Field label={c.intakeReason} value={intakeReason} onChangeText={value => { setIntakeReason(value); setIntakeError(''); }}
               error={intakeStale ? c.err_intake_changed : intakeError} maxLength={300} disabled={intakeBusy} />
             <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>

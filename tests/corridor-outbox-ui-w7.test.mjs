@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildIntakeSubmit, openIntakeDraft } from '../src/admin-intake.ts';
+import { IntakeController, registerIntakeRoutes } from '../server/domain/intake.ts';
 import { copy } from '../src/copy.ts';
 import { buildCorridorBoard } from '../src/corridor-reliability.ts';
 import { selectVisibleCorridors } from '../src/roads-utils.ts';
@@ -68,6 +69,7 @@ const adminSrc = readFileSync(new URL('../src/app/admin/index.tsx', import.meta.
 assert.match(adminSrc, /buildIntakeSubmit/, 'admin/index.tsx snapshots intake draft via buildIntakeSubmit');
 assert.match(adminSrc, /intakeLoadError/, 'admin/index.tsx surfaces non-403 intake load error + retry');
 assert.match(adminSrc, /outboxLoadError/, 'admin/index.tsx surfaces non-403 outbox load error + retry');
+assert.match(adminSrc, /canToggleIntake/, 'admin/index.tsx hides Resume toggle when operator lacks platform_admin canResume');
 assert.match(adminSrc, /ltr\(item\.kind\)/, 'admin/index.tsx isolates ASCII outbox kind in ltr()');
 assert.match(adminSrc, /\/admin\/outbox\/\$\{itemId\}\/dismiss/, 'admin/index.tsx dismisses reviewed outbox rows');
 
@@ -112,12 +114,17 @@ try {
   assert.equal((await call('GET', '/api/admin/intake', undefined, customer.token)).status, 403);
   assert.equal((await call('GET', '/api/admin/outbox/review', undefined, customer.token)).status, 403);
 
-  // Admin intake pause -> CAS 409 on stale expectedPaused -> 400 on phone number -> resume.
+  // Admin intake: owner gets canResume:true, pause -> CAS 409 -> 400 phone -> resume; support actor gets canResume:false & 403 on resume.
+  const initialOwnerIntake = await call('GET', '/api/admin/intake', undefined, adminToken);
+  assert.equal(initialOwnerIntake.status, 200);
+  assert.equal(initialOwnerIntake.json.canResume, true);
+
   const pauseBody = buildIntakeSubmit(openIntakeDraft(false), false, 'Storm across Ramallah');
   assert.equal(pauseBody.ok, true);
   const paused = await call('POST', '/api/admin/intake', pauseBody.body, adminToken);
   assert.equal(paused.status, 200);
   assert.equal(paused.json.paused, true);
+  assert.equal(paused.json.canResume, true);
 
   assert.equal((await call('POST', '/api/admin/intake', pauseBody.body, adminToken)).status, 409);
   assert.equal((await call('POST', '/api/admin/intake', { action: 'resume', expectedPaused: true, reason: 'Call 0599123456' }, adminToken)).status, 400);
@@ -127,6 +134,54 @@ try {
   const resumed = await call('POST', '/api/admin/intake', resumeBody.body, adminToken);
   assert.equal(resumed.status, 200);
   assert.equal(resumed.json.paused, false);
+  assert.equal(resumed.json.canResume, true);
+
+  // Scoped support staff (PostgreSQL staff_role='support'): GET and pause return canResume:false; resume rejects 403.
+  {
+    let pausedSetting = 0;
+    const fakeDb = {
+      backend: 'postgres',
+      inTransaction: false,
+      exec: async sql => {
+        if (sql.startsWith('BEGIN')) fakeDb.inTransaction = true;
+        else if (sql === 'COMMIT' || sql === 'ROLLBACK') fakeDb.inTransaction = false;
+      },
+      one: async sql => {
+        if (sql.includes('to_regclass')) return { cases: 'support_cases', migrations: 'schema_migrations' };
+        if (sql.includes('schema_migrations')) return { version: 18 };
+        if (sql.includes('FROM users WHERE id=?')) return { role: 'admin', status: 'active', staff_role: 'support' };
+        if (sql.includes('FROM settings')) return { value: pausedSetting };
+        if (sql.includes('FROM security_events')) return undefined;
+        return { n: 0 };
+      },
+      run: async (sql, ...args) => {
+        if (sql.includes('INTO settings')) pausedSetting = Number(args[1]);
+      },
+    };
+    const ctrl = new IntakeController({ db: fakeDb, one: fakeDb.one, run: fakeDb.run });
+    const handlers = new Map();
+    const fail = (status, code) => { const e = new Error(code); e.status = status; throw e; };
+    registerIntakeRoutes((method, path, handler) => handlers.set(`${method} ${path}`, handler), {
+      db: fakeDb, intake: ctrl, fail, need: () => {},
+    });
+    const supportUser = { id: 99, role: 'admin', status: 'active' };
+    const getSupport = await handlers.get('GET /api/admin/intake')({ user: supportUser, body: {} });
+    assert.equal(getSupport.paused, false);
+    assert.equal(getSupport.canResume, false, 'support GET reports canResume=false so Resume UI stays hidden');
+    const postPause = await handlers.get('POST /api/admin/intake')({
+      user: supportUser,
+      body: { action: 'pause', expectedPaused: false, reason: 'Emergency checkpoint closure' },
+    });
+    assert.equal(postPause.paused, true);
+    assert.equal(postPause.canResume, false, 'support pause response reports canResume=false');
+    await assert.rejects(
+      () => handlers.get('POST /api/admin/intake')({
+        user: supportUser,
+        body: { action: 'resume', expectedPaused: true, reason: 'Support tries resume' },
+      }),
+      err => err.status === 403 && err.message === 'forbidden',
+    );
+  }
 
   // Seed one review row in push_outbox -> visible on GET /api/admin/outbox/review -> dismiss 200 -> repeat dismiss 404.
   const now = Date.now();
