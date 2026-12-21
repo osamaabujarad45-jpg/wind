@@ -278,7 +278,8 @@ const suites = [
   "place-normalize-soak-w3.test.mjs",
   "place-codes-w3.test.mjs",
   "batch-parcel-receipt-w3.test.mjs",
-  "treasury-cm1-w3.test.mjs"
+  "treasury-cm1-w3.test.mjs",
+  "motion-engine-w3.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.
