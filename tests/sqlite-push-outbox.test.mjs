@@ -5,6 +5,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { defaultSettings, quote } from '../src/model.ts';
 import { sanitizeOutboxReason } from '../server/domain/sqlite-outbox.ts';
 import { apiCaller } from './support/api.mjs';
@@ -175,6 +176,18 @@ try {
   await sqliteOutbox.drainBatch(Date.now());
   assert.equal(sent.length, 0, 'mismatched shop_step suppresses delayed push');
   assert.equal(db.prepare("SELECT last_error FROM push_outbox WHERE dedup_key LIKE '%shop-step-test%'").get().last_error, 'superseded_shop_step');
+
+  // 8. Empty/not-yet-due claimBatch takes zero SQLite write locks (must succeed even while an external writer holds BEGIN IMMEDIATE).
+  const holder = new DatabaseSync(process.env.DB_PATH);
+  try {
+    holder.exec('PRAGMA busy_timeout = 2000');
+    holder.exec('BEGIN IMMEDIATE');
+    const idleBatch = await sqliteOutbox.claimBatch(8, Date.now());
+    assert.deepEqual(idleBatch, [], 'idle outbox sweep stays read-only and never blocks on an external writer lock');
+    holder.exec('ROLLBACK');
+  } finally {
+    holder.close();
+  }
 
   // Verify user_version stays 3.
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);

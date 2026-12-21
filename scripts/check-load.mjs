@@ -251,7 +251,12 @@ if (process.argv.includes('--serve')) {
     // The throttle is part of the contract and the phases above deliberately outrun it. These checks measure the live
     // path, so the counters start clean (a throwaway local database).
     const throttle = new DatabaseSync(dbPath);
-    throttle.exec("DELETE FROM request_limits WHERE key LIKE 'location:%' OR key LIKE 'order-live:%' OR key LIKE 'track-live:%'");
+    try {
+      throttle.exec('PRAGMA busy_timeout = 2000');
+      throttle.exec("DELETE FROM request_limits WHERE key LIKE 'location:%' OR key LIKE 'order-live:%' OR key LIKE 'track-live:%'");
+    } finally {
+      throttle.close();
+    }
     const initial = await Promise.all(actors.map(a => request(`/orders/${a.orderId}`, { token: a.customer.token })));
     const waiting = actors.map((a, i) => request(`/orders/${a.orderId}/live?since=${initial[i].data.driverLocation.updatedAt}`, { token: a.customer.token, operation: 'held-live-fix' }));
     await delay(200);
@@ -260,6 +265,7 @@ if (process.argv.includes('--serve')) {
     assert.ok(received.every((r, i) => r.data.driverLocation.updatedAt > initial[i].data.driverLocation.updatedAt));
     checks.push('60 held live requests receive newer accepted fixes after concurrent GPS updates');
     lock = new DatabaseSync(dbPath);
+    lock.exec('PRAGMA busy_timeout = 2000');
     lock.exec('BEGIN IMMEDIATE');
     const recovering = request('/location', { token: actors[0].driver.token, body: { latitude: 31.9038, longitude: 35.2034, age: 0 }, operation: 'writer-lock-150ms' });
     await delay(150); lock.exec('ROLLBACK');
