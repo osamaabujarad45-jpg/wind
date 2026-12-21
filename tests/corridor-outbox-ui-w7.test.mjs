@@ -130,13 +130,13 @@ try {
 
   // Seed one review row in push_outbox -> visible on GET /api/admin/outbox/review -> dismiss 200 -> repeat dismiss 404.
   const now = Date.now();
-  const inserted = db.prepare(`INSERT INTO push_outbox (dedup_key, user_id, order_id, transport, destination, kind, path, payload_json, status, attempts, occurred_at, next_attempt_at, expires_at, last_error)
-    VALUES ('w7-ui-review-1', ?, 0, 'webpush', 'https://push.invalid/1', 'attention', '/admin/orders', '{}', 'review', 5, ?, ?, ?, 'http_503')`)
-    .run(customer.user.id, now, now, now + 60_000);
+  const inserted = db.prepare(`INSERT INTO push_outbox (dedup_key, order_id, assignment_epoch, user_id, transport, destination, kind, path, occurred_at, expires_at, attempts, next_attempt_at, status, last_error)
+    VALUES ('w7-ui-review-1', 0, 0, ?, 'webpush', 'https://push.invalid/1', 'attention', '/admin/orders', ?, ?, 5, ?, 'review', 'provider_http_503')`)
+    .run(customer.user.id, now, now + 60_000, now);
   const reviewId = Number(inserted.lastInsertRowid);
   const listed = await call('GET', '/api/admin/outbox/review', undefined, adminToken);
   assert.equal(listed.status, 200);
-  assert.ok(listed.json.items.some(item => item.id === reviewId && item.lastError === 'http_503'));
+  assert.ok(listed.json.items.some(item => item.id === reviewId && item.lastError === 'provider_http_503'));
 
   assert.equal((await call('POST', `/api/admin/outbox/${reviewId}/dismiss`, {}, adminToken)).status, 200);
   assert.equal((await call('POST', `/api/admin/outbox/${reviewId}/dismiss`, {}, adminToken)).status, 404);
