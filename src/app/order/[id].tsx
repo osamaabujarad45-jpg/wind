@@ -727,7 +727,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
       </Row>
       {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
-      <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
+      <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.status === 'completed' ? (order.completedAt ?? order.updatedAt) : order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
     </Animated.View>}
 
     {!!later && <View style={styles.section}>

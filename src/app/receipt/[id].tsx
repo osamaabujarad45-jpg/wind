@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Platform, Share, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../api';
-import { city, commissionOn, isolate, ltr, orderCode, type Order } from '../../model';
+import { city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order } from '../../model';
 import { statusText, useFormat } from '../../parts';
 import { fareLines, receiptPaymentSummary, receiptTotal } from '../../receipt-payment';
 import { receiptActions } from '../../receipt-actions';
@@ -55,12 +55,14 @@ export default function Receipt() {
   // Money truth: cash keeps its words; a digital rail states the provider's settlement, never cash to the driver.
   const payment = receiptPaymentSummary(c, role, order, money, fill, language);
 
+  const parcelPiecesText = order.service === 'parcel' ? parcelPieceCountText(c.parcelPiecesValue, order.pieceCount) : null;
   const lines: [string, string][] = [
     [c.receiptNo, ltr(orderCode(order.id))],
-    [c.issued, time(order.updatedAt)],
+    [c.issued, time(order.completedAt ?? order.updatedAt)],
     [c.service, `${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`], // same rule as OrderRow: only shared, the exception, is marked
     [c.route, fill(c.routeFromTo, { from, to })], // words, not an arrow: the line is read aloud and shared as text
     [order.service === 'ride' ? c.passengers : c.size, order.service === 'ride' ? order.option : c[order.option as 'small']],
+    ...(parcelPiecesText ? [[c.parcelPieces, parcelPiecesText] as [string, string]] : []),
     ...(order.loadingHelp ? [[c.loadingHelp, c.yes] as [string, string]] : []),
     ...(order.driverName ? [[c.driver, `${rtl ? '\u200f' : '\u200e'}${isolate(order.driverName)}${order.driverVehicle ? ` · ${c[order.driverVehicle]}` : ''}${order.driverPlate ? ` · ${ltr(order.driverPlate)}` : ''}`] as [string, string]] : []),
     // TRK-07 (review M10): a shop receipt itemizes the final basket and fees that make up the cash at the door.

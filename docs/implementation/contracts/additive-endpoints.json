@@ -902,6 +902,14 @@
         { "method": "POST", "path": "/api/place-codes/revoke", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/place-codes/([^/]+)", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "p24-batch-parcel",
+      "source": "server/domain/batch-parcel.ts",
+      "registrar": "registerBatchParcelRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/orders/batch", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

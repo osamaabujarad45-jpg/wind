@@ -64,6 +64,7 @@ import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { placeCodeSharesReady, registerPlaceCodeRoutes } from './domain/place-codes.ts';
+import { registerBatchParcelRoutes } from './domain/batch-parcel.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1317,6 +1318,19 @@ registerOpsRoutes(route, ops);
 const intake = new IntakeController({ db: persistence, one, run });
 registerIntakeRoutes(route, { db: persistence, intake, fail, need });
 registerPlaceCodeRoutes(route, { db: persistence, one, run, fail, limit });
+registerBatchParcelRoutes(route, {
+  db: persistence, one, run, fail,
+  need: (user, ...roles) => need(user as User, ...(roles as Role[])),
+  needActive: user => needActive(user as User),
+  limit, enabledServices,
+  isIntakePaused: () => intake.isPaused(),
+  readSettings: () => settings(),
+  hasPlus: async userId => (await activePlan(userId, 'customer')) === 'plus',
+  readBookingReceipt: (userId, requestId) => readBookingReceipt(one, userId, requestId),
+  getOrder: (id, user) => getOrder(id, user as User),
+  createOrder: (user, input) => createOrder(user as User, input),
+  payloadHash: input => payloadHash(priorityIdentity(input as Row)),
+});
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({
