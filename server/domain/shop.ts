@@ -135,6 +135,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     catch (error) { try { if (db.inTransaction) await db.exec('ROLLBACK'); } catch { /* the owner rolls back */ } throw error; }
   };
   const forUpdate = db.backend === 'postgres' ? ' FOR UPDATE' : '';
+  const forShare = db.backend === 'postgres' ? ' FOR SHARE' : '';
   const audit = (actor: number, order: number | null, action: string, detail: unknown = {}) =>
     db.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)', actor, order, action, JSON.stringify(detail), Date.now());
   const ceilingAgorot = async () => cashCeilingMinor((await settings()).orderCashCeiling);
@@ -769,7 +770,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const activeById = new Map(liveLines.filter(l => !l.removed).map(l => [l.id, l]));
     const liveGoods = goodsOf(liveLines);
 
-    // Verify every proposed line still exists under lock with its recorded fromAgorot so live basket drift can never bypass ceiling or misprice.
+    // Apply the shop's quoted substitution snapshot (bound at proposal time, like shop_lines at checkout);
+    // a shop holding its last unit for this order may mark it unavailable on the storefront while awaiting consent.
     const verifyProposedLines = (entries: { lineId: number; fromAgorot: number; toAgorot: number }[]) => {
       let fromSum = 0;
       let toSum = 0;
@@ -1011,7 +1013,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         specs.push({ lineId, kind: 'weight', policy: line.policy, fromAgorot, toAgorot });
       } else if (changeBody.substituteItemId !== undefined) {
         if (line.policy === 'remove') fail(409, 'substitution_refused');
-        const item = await db.one('SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1', Number(changeBody.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
+        const item = await db.one(`SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1${forShare}`, Number(changeBody.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
         const byWeight = !!item.by_weight;
         const qty = changeBody.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : changeBody.qtyMilli;
         if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
@@ -1114,7 +1116,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       p = { kind: 'weight', nameAr: line.nameAr, nameEn: line.nameEn, qtyMilli: body.weightGrams, fromAgorot: line.finalAgorot ?? line.estimateAgorot, toAgorot: lineAgorot(line.unitAgorot, body.weightGrams) };
     } else if (body.substituteItemId !== undefined) {
       if (line.policy === 'remove') fail(409, 'substitution_refused'); // the customer chose "remove if out of stock"
-      const item = await db.one('SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1', Number(body.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
+      const item = await db.one(`SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1${forShare}`, Number(body.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
       const byWeight = !!item.by_weight;
       const qty = body.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : body.qtyMilli;
       if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
