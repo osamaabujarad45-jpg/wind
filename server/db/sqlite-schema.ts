@@ -681,6 +681,29 @@ try {
   `);
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
+// Phase 23 (L1): Wind Place Codes revocable expiring capability shares (additive; user_version stays 3).
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS place_code_shares (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token_hash TEXT NOT NULL UNIQUE,
+      owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      place_code TEXT NOT NULL,
+      city_id TEXT NOT NULL,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      entrance_role TEXT NOT NULL DEFAULT 'main' CHECK (entrance_role IN ('main','building','gate','shop','loading')),
+      label TEXT NOT NULL DEFAULT '',
+      expires_at INTEGER NOT NULL,
+      revoked_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_place_code_shares_owner ON place_code_shares(owner_user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_place_code_shares_expiry ON place_code_shares(expires_at) WHERE revoked_at IS NULL;
+  `);
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.
 db.exec('BEGIN IMMEDIATE');

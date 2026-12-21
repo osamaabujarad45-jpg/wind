@@ -94,6 +94,18 @@
     },
     {
       "type": "index",
+      "name": "idx_place_code_shares_expiry",
+      "tableName": "place_code_shares",
+      "sql": "CREATE INDEX idx_place_code_shares_expiry ON place_code_shares(expires_at) WHERE revoked_at IS NULL"
+    },
+    {
+      "type": "index",
+      "name": "idx_place_code_shares_owner",
+      "tableName": "place_code_shares",
+      "sql": "CREATE INDEX idx_place_code_shares_owner ON place_code_shares(owner_user_id, created_at DESC)"
+    },
+    {
+      "type": "index",
       "name": "idx_push_outbox_due",
       "tableName": "push_outbox",
       "sql": "CREATE INDEX idx_push_outbox_due\n      ON push_outbox(next_attempt_at, lease_until, id)\n      WHERE status IN ('pending','processing')"
@@ -559,6 +571,12 @@
       "name": "pickup_changes",
       "tableName": "pickup_changes",
       "sql": "CREATE TABLE pickup_changes (\n  id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), customer_id INTEGER NOT NULL REFERENCES users(id),\n  driver_id INTEGER NOT NULL REFERENCES users(id), original TEXT NOT NULL,\n  pickup_lat REAL NOT NULL, pickup_lng REAL NOT NULL, pickup_note TEXT NOT NULL,\n  state TEXT NOT NULL CHECK (state IN ('pending','accepted','declined','superseded')),\n  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, decided_at INTEGER)"
+    },
+    {
+      "type": "table",
+      "name": "place_code_shares",
+      "tableName": "place_code_shares",
+      "sql": "CREATE TABLE place_code_shares (\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\n      token_hash TEXT NOT NULL UNIQUE,\n      owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n      place_code TEXT NOT NULL,\n      city_id TEXT NOT NULL,\n      lat REAL NOT NULL,\n      lng REAL NOT NULL,\n      entrance_role TEXT NOT NULL DEFAULT 'main' CHECK (entrance_role IN ('main','building','gate','shop','loading')),\n      label TEXT NOT NULL DEFAULT '',\n      expires_at INTEGER NOT NULL,\n      revoked_at INTEGER,\n      created_at INTEGER NOT NULL\n    )"
     },
     {
       "type": "table",
@@ -4045,6 +4063,119 @@
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "place_code_shares",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "token_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "owner_user_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "place_code",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "city_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "lat",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "lng",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "entrance_role",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'main'",
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "label",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "expires_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "revoked_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "owner_user_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
           "match": "NONE"
         }
       ]

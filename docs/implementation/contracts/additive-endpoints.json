@@ -892,6 +892,16 @@
         { "method": "GET", "path": "/api/admin/intake", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/intake", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "p23-place-codes",
+      "source": "server/domain/place-codes.ts",
+      "registrar": "registerPlaceCodeRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/place-codes", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/place-codes/revoke", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/place-codes/([^/]+)", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

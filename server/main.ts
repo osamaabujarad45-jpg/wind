@@ -63,6 +63,7 @@ import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
+import { placeCodeSharesReady, registerPlaceCodeRoutes } from './domain/place-codes.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1315,6 +1316,7 @@ const ops = new Ops(persistence, fail);
 registerOpsRoutes(route, ops);
 const intake = new IntakeController({ db: persistence, one, run });
 registerIntakeRoutes(route, { db: persistence, intake, fail, need });
+registerPlaceCodeRoutes(route, { db: persistence, one, run, fail, limit });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({
@@ -2100,6 +2102,7 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
+    if (await placeCodeSharesReady(persistence)) (await run('DELETE FROM place_code_shares WHERE owner_user_id = ?', user.id));
     (await run('DELETE FROM hidden_recipients WHERE user_id = ?', user.id)); // the phones they hid are personal data too
     // Public place submissions are separate from private saved places. Approved rows keep their
     // content for other customers, while the deleted account and every audit actor are detached.
