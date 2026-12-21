@@ -146,9 +146,12 @@ try {
   await button(driverPage, c.roadReportLabel.replace('{name}', 'Readiness checkpoint').replace('{s}', c.road_slow)).click();
   await until(() => call('/roads', { token: customer.token }), roads => roads.some(r => r.name === 'Readiness checkpoint' && r.status === 'slow'), 'Driver report missing');
   await customerPage.goto(base + '/roads');
-  await customerPage.getByText(c.road_slow, { exact: true }).waitFor();
+  await customerPage.getByText(c.roadCorridors, { exact: true }).waitFor();
+  await customerPage.getByLabel(new RegExp(`Ramallah.*${c.road_slow}`)).first().waitFor();
+  await customerPage.getByText(visibleText('Readiness checkpoint')).waitFor();
+  assert.ok(await customerPage.getByText(c.road_slow, { exact: true }).count() >= 2, 'slow status shown on both corridor board and checkpoint');
   assert.equal(await button(customerPage, new RegExp(c.roadReportAs.split('{s}')[0])).count(), 0);
-  pass('admin adds checkpoint, driver reports slow traffic, customer reads without report permission');
+  pass('admin adds checkpoint, driver reports slow traffic, customer reads corridors and checkpoint without report permission');
 
   if (readinessServices.includes('freight')) {
     stage = 'freight offer and destination filter';

@@ -260,6 +260,9 @@ db.prepare("UPDATE shop_orders SET merchant_state = 'handed_over' WHERE order_id
   await call(`/admin/support/${first.thread.id}/reply`, boss.token, { body: 'السائق عالق عند حاجز، الوصول خلال 15 دقيقة تقريباً. نتابع معه.', requestId: randomUUID() });
   await call(`/admin/support/${first.thread.id}/tags`, boss.token, { tags: ['checkpoints', 'eta'] });
   await call('/support/messages', layla.token, { body: 'تمام، شكراً كتير', requestId: randomUUID() });
+  const seededRoads = await call('/roads', ahmad.token);
+  const hebronCheckpoint = seededRoads.find(r => Array.isArray(r.cities) && r.cities.includes('hebron'));
+  if (hebronCheckpoint) await call(`/roads/${hebronCheckpoint.id}/report`, ahmad.token, { status: 'delayed' });
 }
 
 // ---------- 2. web build + static server ----------
@@ -322,6 +325,7 @@ const screens = [
   { id: 'profile-phone-change', group: 'Customer', name: 'Edit profile · change number form (new number and current password, synthetic capability)', route: '/profile', file: 'src/phone-card.tsx', role: 'customer', state: 'phone-change' },
   { id: 'place-suggest', group: 'Customer', name: 'Suggest a missing public place: its pin (Send waits for it), names, optional details, publication consent and earlier suggestions',
     route: `/place-suggest?city=tulkarm&name=${encodeURIComponent('صيدلية النور')}`, shown: '/place-suggest?city=tulkarm&name={typed}', file: 'src/place-suggestion.tsx', role: 'customer' },
+  { id: 'roads', group: 'Customer', name: 'Roads · intercity corridor reliability board and checkpoints', route: '/roads', file: 'src/app/roads.tsx', role: 'customer' },
 
   { id: 'shop-list', group: 'Customer', name: 'Shop delivery · shops in the pilot town', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer' },
   { id: 'shop-store', group: 'Customer', name: 'Shop · catalogue (weighed items say estimate)', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer' },
