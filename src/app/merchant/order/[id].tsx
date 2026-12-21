@@ -57,13 +57,6 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const idRef = useRef(id);
   useEffect(() => { idRef.current = id; }, [id]);
   const inFlightFor = useRef<string | null>(null);
-  useEffect(() => {
-    const valid = new Set((order?.shop?.lines ?? []).filter(l => !l.removed).map(l => l.id));
-    setBatchDraft(prev => {
-      const next = Object.fromEntries(Object.entries(prev).filter(([lineId]) => valid.has(Number(lineId))));
-      return Object.keys(next).length === Object.keys(prev).length ? prev : next;
-    });
-  }, [order?.shop?.lines]);
   const acceptDeadline = shopAcceptDeadline(order);
   const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout, order?.shop?.shopAcceptUntil);
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back />{error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
@@ -100,7 +93,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const missingWeight = live.filter(l => l.byWeight && l.finalAgorot == null);
   const askFirstLive = live.filter(l => l.policy === 'ask_first');
   const batchMode = askFirstLive.length > 1;
-  const draftItems = Object.values(batchDraft);
+  const draftItems = Object.values(batchDraft).filter(d => live.some(l => l.id === d.lineId)); // a line removed meanwhile leaves the question
   const selectedReplacement = (catalogue.data?.items ?? []).find(i => i.id === Number(substitute));
   const selectedPriced = selectedReplacement
     ? priceItemWithVariants(selectedReplacement.priceAgorot, selectedReplacement.variantGroups ?? [], substituteVariants)

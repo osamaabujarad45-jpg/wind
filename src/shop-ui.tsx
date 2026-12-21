@@ -15,7 +15,7 @@ import { ShopDriverLoweredCard } from './shop-pricing-views';
 import { newRequestId } from './booking';
 import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
-import { previewBatchedConsent } from './shop-variants';
+import { resolveBatchedConsentOutcome } from './shop-variants';
 import { announce } from './announcements';
 import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, maxScale, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
@@ -191,13 +191,14 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
     : !s.state ? c.shop_requested : order.status === 'completed' ? c.completed : c[`shop_${s.state}`];
   const change = s.change;
   const batchItems = change?.batchItems && change.batchItems.length >= 2 ? change.batchItems : null;
-  const [lineDecisions, setLineDecisions] = useState<Record<string, 'approve' | 'decline' | ''>>({});
-  useEffect(() => { setLineDecisions({}); }, [change?.id]);
+  // The answers belong to one question: a newer question starts empty.
+  const [answers, setAnswers] = useState<{ changeId?: number; lines: Record<string, 'approve' | 'decline'> }>({ lines: {} });
+  const lineDecisions = answers.changeId === change?.id ? answers.lines : {};
   const decisionsReady = !!batchItems && batchItems.every(item => !!lineDecisions[String(item.lineId)]);
   const batchPreview = batchItems && change && change.minimumAgorot != null
-    ? previewBatchedConsent({ currentGoodsAgorot: s.goodsAgorot, minimumAgorot: change.minimumAgorot, items: batchItems, decisions: lineDecisions })
+    ? resolveBatchedConsentOutcome({ currentGoodsAgorot: s.goodsAgorot, feesAgorot: 0, ceilingAgorot: Number.MAX_SAFE_INTEGER, minimumAgorot: change.minimumAgorot, items: batchItems, decisions: lineDecisions })
     : null;
-  const batchGoods = batchPreview?.goodsAfterAgorot ?? null;
+  const batchGoods = batchPreview?.ok ? batchPreview.goodsAfterAgorot : null;
   const batchDecision = batchItems && decisionsReady
     ? (batchItems.every(item => lineDecisions[String(item.lineId)] === 'approve') ? 'approve'
       : batchItems.every(item => lineDecisions[String(item.lineId)] === 'decline') ? 'decline' : 'partial') as 'approve' | 'decline' | 'partial'
@@ -213,7 +214,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
         const difference = item.toAgorot - item.fromAgorot;
         return <View key={item.lineId} style={{ gap: 4 }}>
           <Txt>{`${isolate(fromName)}${fromName === replacement ? '' : ` ${rtl ? '←' : '→'} ${isolate(replacement)}`} · ${ltr(`${difference >= 0 ? '+' : '−'}${money(Math.abs(difference) / 100)}`)}`}</Txt>
-          <Choices label={fromName} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setLineDecisions(prev => ({ ...prev, [item.lineId]: decision as 'approve' | 'decline' }))}
+          <Choices label={fromName} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setAnswers({ changeId: change?.id, lines: { ...lineDecisions, [item.lineId]: decision as 'approve' | 'decline' } })}
             disabled={consent.left === 0 || !!busy} items={[{ key: 'approve', label: c.shopApprove }, { key: 'decline', label: c.shopConsentWithout }]} />
         </View>;
       }) : <Txt>{change.kind === 'weight'
@@ -223,7 +224,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
         <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
         <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((batchGoods ?? (batchItems ? s.goodsAgorot : change.goodsAfterAgorot)) / 100)}</Txt>
       </Row>
-      {batchPreview?.belowMinimum && <Txt variant="caption">{c.shopCancel_below_minimum}</Txt>}
+      {batchPreview?.ok && batchPreview.belowMinimum && <Txt variant="label">{c.shopConsentCancels}</Txt>}
       <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
       {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
       <Money label={c.shopCashAtDoor} value={money(((batchGoods ?? (batchItems ? s.goodsAgorot : change.goodsAfterAgorot)) + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
