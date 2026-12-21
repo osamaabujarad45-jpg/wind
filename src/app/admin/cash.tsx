@@ -415,7 +415,9 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
       <Txt variant="h2" header>{c.ownerMoneyTitle}</Txt>
       <Button title={c.ownerMoneyExport} variant="outline" icon="download-outline" loading={exporting} onPress={() => void exportCsv()} />
     </Row>
-    <FilterChips<7 | 30 | 90> label={c.ownerMoneyPeriod} items={[7, 30, 90].map(value => ({ key: value as 7 | 30 | 90, label: `${value} ${c.days}` }))} value={days} onChange={onDays} />
+    <FilterChips<'7' | '30' | '90'> label={c.ownerMoneyPeriod}
+      items={['7', '30', '90'].map(value => ({ key: value as '7' | '30' | '90', label: `${value} ${c.days}` }))}
+      value={String(days) as '7' | '30' | '90'} onChange={value => onDays(Number(value) as 7 | 30 | 90)} />
     {data.lines.length === 0 ? <Empty icon="stats-chart-outline" title={c.ownerMoneyEmpty} /> : <>
       {data.lines.map(line => <View key={line.line} style={{ gap: 4, paddingVertical: 10 }} accessibilityLabel={aloud(`${lineLabel(line.line)} · ${c.ownerMoneyFinished}: ${line.finishedOrders} · ${c.ownerMoneyValue}: ${money(line.valueMovedMinor / 100)} · ${c.ownerMoneyIncome}: ${money(line.incomeMinor / 100)}`)}>
         <Row style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>

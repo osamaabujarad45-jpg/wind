@@ -39,7 +39,9 @@ export function ownerMoneyForOrder(order: OrderRow, ledger: readonly LedgerRow[]
       if (row.kind === 'goods' && row.book === 'merchant') goods = sumMinor(goods, amount);
       else if (row.kind === 'service_fee' && row.book === 'wind') serviceFee = sumMinor(serviceFee, amount);
       else if (row.kind === 'refund' || row.kind === 'reversal') refunds = sumMinor(refunds, amount);
-      if (row.book === 'wind' && (row.kind === 'commission' || row.kind === 'service_fee' || row.kind === 'refund' || row.kind === 'reversal')) windIncome = sumMinor(windIncome, amount);
+      // Wind-book loss rows are signed negative agorot. Keeping their sign in the
+      // contribution makes a door short or Wind-paid refund reduce net income.
+      if (row.book === 'wind' && (row.kind === 'commission' || row.kind === 'service_fee' || row.kind === 'door_short' || row.kind === 'refund' || row.kind === 'reversal')) windIncome = sumMinor(windIncome, amount);
     }
     valueMovedMinor = sumMinor(valueMovedMinor, goods, serviceFee, refunds);
     incomeMinor = sumMinor(incomeMinor, windIncome);

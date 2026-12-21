@@ -42,10 +42,12 @@ assert.deepEqual(ownerMoneyForOrder(order('shop', 'completed', 10, 0), [
   { order_id: 1, book: 'merchant', kind: 'goods', amount_agorot: 3000 },
   { order_id: 1, book: 'wind', kind: 'service_fee', amount_agorot: 500 },
   { order_id: 1, book: 'wind', kind: 'commission', amount_agorot: 150 },
+  { order_id: 1, book: 'wind', kind: 'door_short', amount_agorot: -400 },
+  { order_id: 1, book: 'wind', kind: 'refund', amount_agorot: -200 },
   { order_id: 1, book: 'merchant', kind: 'refund', amount_agorot: -1000 },
   { order_id: 1, book: 'wind', kind: 'commission', amount_agorot: -50 },
 ]), {
-  orderId: 1, service: 'shop', settledAt: 1, finished: true, valueMovedMinor: 3500, incomeMinor: 600, promoBurnMinor: 0,
+  orderId: 1, service: 'shop', settledAt: 1, finished: true, valueMovedMinor: 3300, incomeMinor: 0, promoBurnMinor: 0,
 });
 
 // 4. Live SQLite API test: RBAC (401/403/200), exact CM1 integer-agorot math, cash entries, window validation, zero PII.
