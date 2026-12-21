@@ -2,7 +2,7 @@
 // Reuses existing settings ('intakePaused') and security_events ('INTAKE_PAUSED' / 'INTAKE_RESUMED') — zero schema migration.
 import type { Persistence, Row } from '../db/persistence.ts';
 import { holdsPhoneNumber } from './phone-identity.ts';
-import { needStaff, staffActor } from './ops.ts';
+import { needStaff, staffActor, staffRoleOf } from './ops.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string };
@@ -19,6 +19,7 @@ export type IntakeState = {
   openSearching: number;
   activeCustody: number;
   openIncidents: number;
+  canResume?: boolean;
 };
 
 type ControllerDeps = {
@@ -97,12 +98,14 @@ export class IntakeController {
   ): Promise<IntakeState> {
     const nextPaused = action === 'pause';
     const now = Date.now();
+    let canResume = false;
     await this.db.exec('BEGIN IMMEDIATE');
     try {
       if (this.db.backend === 'postgres') await this.one("SELECT pg_advisory_xact_lock(hashtextextended('wind:intake',0))");
       const currentActor = await staffActor(this.db, actor, true);
       if (action === 'pause') needStaff(currentActor, fail, 'support', 'safety');
       else needStaff(currentActor, fail); // Resume requires platform_admin (owner) only.
+      canResume = staffRoleOf(currentActor) === 'platform_admin';
 
       const row = await this.one('SELECT value FROM settings WHERE key = ?', INTAKE_SETTING_KEY);
       const currentPaused = Number(row?.value ?? 0) === 1;
@@ -126,7 +129,7 @@ export class IntakeController {
       throw error;
     }
     this.invalidate();
-    return this.state();
+    return { ...(await this.state()), canResume };
   }
 }
 
@@ -138,8 +141,9 @@ export function registerIntakeRoutes(
 
   route('GET', '/api/admin/intake', async ({ user }) => {
     need(user, 'admin');
-    needStaff(await staffActor(db, user), fail, 'support', 'safety');
-    return intake.state();
+    const actor = await staffActor(db, user);
+    needStaff(actor, fail, 'support', 'safety');
+    return { ...(await intake.state()), canResume: staffRoleOf(actor) === 'platform_admin' };
   });
 
   route('POST', '/api/admin/intake', async ({ user, body }) => {

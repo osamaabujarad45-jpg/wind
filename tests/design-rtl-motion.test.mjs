@@ -438,7 +438,7 @@ assert.ok(
   'admin-assign.tsx adopts OptionRow, SkeletonList, and space tokens while preserving error retry and blocked reasons',
 );
 assert.doesNotMatch(adminAssignSource, /minHeight:\s*44\b|marginBottom:\s*12\b/, 'admin-assign.tsx removes hardcoded 44/12 spacing literals');
-assert.equal((adminIndexSource.match(/<Banner\b/g)?.length ?? 0), 5, 'admin/index.tsx adopts Banner across all 5 ops alert surfaces');
+assert.equal((adminIndexSource.match(/<Banner\b/g)?.length ?? 0), 7, 'admin/index.tsx adopts Banner across all 7 ops alert surfaces');
 assert.doesNotMatch(adminIndexSource, /paddingVertical:\s*10\b|marginTop:\s*10\b|gap:\s*14\b/, 'admin/index.tsx removes off-scale 10/14 spacing literals');
 assert.ok(
   adminSupportSource.includes('<FilterChips<\'all\' | Tag> label={c.supportTopics}') &&

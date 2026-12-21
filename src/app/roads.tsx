@@ -2,9 +2,10 @@
 // active drivers and administrators report; administrators choose which checkpoints are listed.
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { AccessibilityInfo, FlatList, View } from 'react-native';
+import { AccessibilityInfo, FlatList, StyleSheet, View } from 'react-native';
 import { api, useApi } from '../api';
-import { cities, city, isServiceCity, isolate, type CityId, type Point, type Road, aloud } from '../model';
+import type { CorridorReliability } from '../corridor-reliability';
+import { cities, city, isServiceCity, isolate, ltr, type CityId, type Point, type Road, aloud } from '../model';
 import PinSheet from '../pin-sheet';
 import { canPin } from '../route-map';
 import { useSession } from '../session';
@@ -12,15 +13,18 @@ import { Badge, Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChip
 import { radius, sizes, space } from '../theme';
 import { useTheme } from '../theme-context';
 import { SkeletonList } from '../wind-kit';
-import { filterRoadsByCity, roadCityIds, sortRoadsByUrgency } from '../roads-utils';
+import { filterRoadsByCity, roadCityIds, selectVisibleCorridors, sortRoadsByUrgency } from '../roads-utils';
 
-const roadTone = { open: 'olive', slow: 'warn', closed: 'error' } as const;
+const roadTone = { open: 'olive', slow: 'warn', delayed: 'warn', closed: 'error' } as const;
 
 export default function Roads() {
   const { palette, tones } = useTheme();
   const { me } = useSession();
   const { c, err, language, row } = useCopy();
   const { data, error, reload, setData } = useApi<Road[]>('/roads', 60_000);
+  const corridors = useApi<{ generatedAt: number; freshWindowMinutes: number; corridors: CorridorReliability[] }>('/corridors/reliability', 60_000);
+  const reloadCorridors = corridors.reload;
+  const [corridorsExpanded, setCorridorsExpanded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState('');
   const list = useRef<FlatList<Road>>(null);
@@ -44,18 +48,25 @@ export default function Roads() {
   const activeCities = roadCityIds(data ?? []);
   const activeCity: CityId | 'all' = cityFilter !== 'all' && !activeCities.includes(cityFilter) ? 'all' : cityFilter;
   const visibleRoads = sortRoadsByUrgency(filterRoadsByCity(data ?? [], activeCity));
+  const { visible: visibleCorridors, hasMore: moreCorridors } = selectVisibleCorridors(corridors.data?.corridors ?? [], activeCity, corridorsExpanded);
+
+  const reloadAll = useCallback(async () => {
+    await Promise.all([reload(), reloadCorridors()]);
+  }, [reload, reloadCorridors]);
 
   async function send(key: string, path: string, body: object, done?: string) {
     setBusy(key); setFailure('');
     try {
-      setData(await api<Road[]>(path, body)); haptic.success();
+      setData(await api<Road[]>(path, body));
+      void reloadCorridors();
+      haptic.success();
       if (done) AccessibilityInfo.announceForAccessibility(aloud(done));
       return true;
     } catch (e) { haptic.error(); fail(err(e)); return false; } finally { setBusy(null); }
   }
   const ago = (ms: number) => { const m = Math.max(1, Math.round((now - ms) / 60_000)); return m < 60 ? fill(c.agoMinutes, { n: m }) : fill(c.agoHours, { n: Math.floor(m / 60) }); };
 
-  const refreshControl = usePullRefresh(reload);
+  const refreshControl = usePullRefresh(reloadAll);
   const header = <View>
     <Header title={c.roads} back />
     <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.roadsIntro}</Txt>
@@ -63,6 +74,29 @@ export default function Roads() {
     {!!data?.length && activeCities.length > 1 && <View style={{ marginBottom: space[3] }}>
       <FilterChips label={c.roadCities} value={activeCity} onChange={city => setCityChoice({ param: initialCity, city })}
         items={[{ key: 'all' as const, label: c.all }, ...activeCities.map(id => ({ key: id, label: city(id)[language] }))]} />
+    </View>}
+    {(visibleCorridors.length > 0 || !!corridors.error) && <View style={{ marginBottom: space[4], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, paddingTop: space[3] }}>
+      <Txt variant="label" header style={{ marginBottom: space[2] }}>{c.roadCorridors}</Txt>
+      {!!corridors.error && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: space[2] }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(corridors.error)}</ErrorText></View>
+        <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadCorridors(); }} />
+      </Row>}
+      {visibleCorridors.map(item => {
+        const routeLabel = fill(c.routeFromTo, { from: city(item.from)[language], to: city(item.to)[language] });
+        const stateLabel = c[`road_${item.state}`];
+        const delayLabel = item.delayMinutes > 0 ? fill(c.corridorDelay, { m: ltr(`+${item.delayMinutes}`) }) : '';
+        return <View key={item.key} accessible accessibilityLabel={aloud([routeLabel, stateLabel, delayLabel].filter(Boolean).join(' · '))}
+          style={{ paddingVertical: space[2], borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line }}>
+          <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
+            <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{routeLabel}</Txt>
+            <Row gap={space[2]} style={{ alignItems: 'center' }}>
+              {!!delayLabel && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'], color: tones[roadTone[item.state]].fg }}>{delayLabel}</Txt>}
+              <Badge label={stateLabel} tone={tones[roadTone[item.state]]} />
+            </Row>
+          </Row>
+        </View>;
+      })}
+      {moreCorridors && <Button title={c.showMore} variant="ghost" size="sm" onPress={() => setCorridorsExpanded(true)} />}
     </View>}
   </View>;
   const adminFooter = isAdmin ? <Card tone="muted">

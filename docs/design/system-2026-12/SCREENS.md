@@ -140,7 +140,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Modal sheet: one row per profile with live state (Personal · 1 order on the way ✓; Captain · Offline; Shop · Open · 3 new orders with count). Add a profile rows only for profiles you don't have. Caption: "Switching keeps your drafts. You can't switch during a job." (FLOWS §2.3 rules).
 
 ### P-Roads · Roads — `src/app/roads.tsx`
-- Map with checkpoints (closed red with bar, slow amber with clock, open grey) and labels · sheet: "Checkpoints and roads" + Updated time, Near me / On my route chips, rows: name, state word, who confirmed and when.
+- Intercity corridors summary (`GET /api/corridors/reliability`, synced to the active city chip, disrupted corridors first with delay minutes) above crowd-reported checkpoints (closed red, slow amber, open green), with Near me / city chips and operator placement.
 
 ### P-Help · Help — `src/app/help.tsx`, `support.tsx`
 - Context first: the current order row, then Emergency (danger, SOS), then the topics for that order, then "Anything else" topics. Footer "Message support" with the hours caption.
@@ -219,7 +219,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ## Wind Control
 
 ### A-Dashboard · Dashboard — `src/app/admin/index.tsx`
-- Desktop: start rail 248 (collapses to 72 under 1280), top bar with global search (Ctrl K). KPIs row (4), live map panel with order markers by state, "Needs you" queue panel (support, captain applications, place suggestions, plans) with counts, "Orders now" state line.
+- Desktop: start rail 248 (collapses to 72 under 1280), top bar with global search (Ctrl K). Runtime booking intake pause/resume control (`GET/POST /api/admin/intake`), failed-push outbox review queue with dismiss (`GET /api/admin/outbox/review`, `POST /api/admin/outbox/:id/dismiss`, shown only when non-empty), KPIs row (4), "Needs you" queue panel (support, captain applications, place suggestions, plans) with counts, "Orders now" state line.
 - **Inventory:** notification permission card → top bar bell · three amber queue cards → the Needs you panel · six KPI cards → four (the two promo/subscription figures move to Cash) · the 14-day chart → Cash page · Users role chips → Users page.
 
 ### A-Orders · Orders and a decision — `src/app/admin/orders.tsx`
