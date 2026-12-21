@@ -51,6 +51,12 @@ try {
   assert.equal((await block(cust, done, true)).data.pairBlocked, true, 'a second tap changes nothing');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_offers WHERE order_id = ?').get(open).n, 0);
 
+  // One that reaches the table anyway stays invisible to the customer and cannot be accepted.
+  db.prepare('INSERT INTO order_offers(order_id,driver_id,price,created_at,revision) VALUES(?,?,?,?,?)').run(open, cap.user.id, 22, Date.now(), 'r2');
+  assert.deepEqual((await call(`/orders/${open}`, { token: cust.token })).offers ?? [], []);
+  assert.equal((await raw('POST', `/orders/${open}/offers/${cap.user.id}/accept`, { token: cust.token, body: {} })).status, 409);
+  db.prepare('DELETE FROM order_offers').run();
+
   // The captain no longer sees, opens, prices or takes this customer's work, and is not told why.
   assert.deepEqual(await jobs(cap), [theirs]);
   assert.deepEqual(await jobs(cap2), [open, theirs], 'other captains are unaffected');
@@ -70,6 +76,10 @@ try {
   await block(cap, done, false);
   assert.deepEqual(await jobs(cap), [open, theirs]);
   assert.equal((await raw('POST', `/jobs/${open}/accept`, { token: cap.token, body: {} })).status, 200);
+  assert.equal((await block(cust, open, true)).status, 409, 'an order under way is not a reason to walk away');
+  await block(cust, done, true);
+  assert.equal((await raw('GET', `/orders/${open}`, { token: cap.token })).status, 200, 'the order under way stays workable');
+  assert.equal((await raw('GET', `/orders/${open}`, { token: cust.token })).status, 200);
 
   // Deleting the account erases its blocks.
   await block(cust, done, true);

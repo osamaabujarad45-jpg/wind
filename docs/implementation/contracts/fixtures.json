@@ -2015,7 +2015,8 @@
           "rating": null,
           "trips": 1
         },
-        "driverRating": null
+        "driverRating": null,
+        "pairBlocked": false
       }
     },
     {
@@ -2088,7 +2089,8 @@
           "rating": null,
           "trips": 1
         },
-        "driverRating": null
+        "driverRating": null,
+        "pairBlocked": false
       }
     },
     {
@@ -2157,7 +2159,8 @@
         "sharedRun": false,
         "myOffer": null,
         "customerRating": null,
-        "driverRating": 4
+        "driverRating": 4,
+        "pairBlocked": false
       }
     },
     {
@@ -2226,7 +2229,8 @@
         "sharedRun": false,
         "myOffer": null,
         "customerRating": null,
-        "driverRating": 4
+        "driverRating": 4,
+        "pairBlocked": false
       }
     },
     {
@@ -2297,7 +2301,8 @@
           "rating": null,
           "trips": 1
         },
-        "driverRating": 4
+        "driverRating": 4,
+        "pairBlocked": false
       }
     },
     {
@@ -2368,7 +2373,8 @@
           "rating": null,
           "trips": 1
         },
-        "driverRating": 4
+        "driverRating": 4,
+        "pairBlocked": false
       }
     },
     {
@@ -2433,7 +2439,8 @@
         "sharedRun": false,
         "myOffer": null,
         "customerRating": null,
-        "driverRating": 4
+        "driverRating": 4,
+        "pairBlocked": false
       }
     },
     {

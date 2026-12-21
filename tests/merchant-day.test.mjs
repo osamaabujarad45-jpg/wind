@@ -51,6 +51,7 @@ try {
   await err('/merchant/settings', { token: owner.token, body: { busyExtraMinutes: 17 } }, 400, 'invalid_input');
   await err('/merchant/settings', { token: owner.token, body: { busyExtraMinutes: 15, busyForMinutes: 600 } }, 400, 'invalid_input');
   await err('/merchant/settings', { token: owner.token, body: { daysOff: ['2026-02-30'] } }, 400, 'invalid_input');
+  await err('/merchant/settings', { token: owner.token, body: { busyForMinutes: 30 } }, 400, 'invalid_input');
 
   // A rush: customers and new orders get the longer time; the shop's usual time is kept.
   const rushed = (await save({ busyExtraMinutes: 15 })).merchant;
@@ -78,6 +79,8 @@ try {
   await call(`/merchant/orders/${waiting.id}/accept`, { token: owner.token, body: {} }); // an order already placed is still the shop's to take
   await save({ prepMinutes: 25 });
   assert.equal((await seen()).open, false, 'saving something else keeps the day off');
+  assert.deepEqual((await save({ busyExtraMinutes: 10 })).merchant.daysOff, [today], 'a rush keeps the day off too');
+  await save({ busyExtraMinutes: 0 });
   await save({ daysOff: [] });
   assert.equal((await seen()).open, true);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);

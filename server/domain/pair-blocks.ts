@@ -45,17 +45,19 @@ export function registerPairBlockRoutes<U extends User>(route: Register<U>, deps
     await limit(`pair-block:${user.id}`, 20, 10 * 60_000);
     if (typeof body.blocked !== 'boolean') fail(400, 'invalid_input');
     await getOrder(Number(params[0]), user); // the order's own access and account-mode rules
-    const order = await db.one('SELECT id, customer_id, driver_id FROM orders WHERE id = ?', Number(params[0])) ?? fail(404, 'not_found');
+    const order = await db.one('SELECT id, status, customer_id, driver_id FROM orders WHERE id = ?', Number(params[0])) ?? fail(404, 'not_found');
     const customer = Number(order.customer_id), driver = Number(order.driver_id ?? 0);
     if (!driver || driver === customer || (user.id !== customer && user.id !== driver)) fail(404, 'not_found');
+    if (order.status !== 'completed') fail(409, 'order_changed'); // an order under way is finished, held or reported, not walked away from
     if (!await pairBlocksTableReady(db)) fail(503, 'service_unavailable');
     const other = user.id === customer ? driver : customer;
     if (!body.blocked) await db.run('DELETE FROM user_pair_blocks WHERE blocker_id = ? AND blocked_id = ?', user.id, other);
     else {
       await db.run(`INSERT INTO user_pair_blocks (blocker_id, blocked_id, order_id, created_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(blocker_id, blocked_id) DO NOTHING`, user.id, other, order.id, Date.now());
-      // An offer this captain already made on another open order of this customer goes too.
-      await db.run(`DELETE FROM order_offers WHERE driver_id = ? AND order_id IN (SELECT id FROM orders WHERE customer_id = ? AND status = 'searching')`, driver, customer);
+      // Offers already standing between the two go too, either way round: one account can be a captain today and a customer tomorrow.
+      for (const [offered, asked] of [[driver, customer], [customer, driver]])
+        await db.run(`DELETE FROM order_offers WHERE driver_id = ? AND order_id IN (SELECT id FROM orders WHERE customer_id = ? AND status = 'searching')`, offered, asked);
     }
     return getOrder(Number(order.id), user);
   });

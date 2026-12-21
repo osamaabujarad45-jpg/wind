@@ -62,11 +62,11 @@ try {
   const order = await call('/orders', { token: customer.token, body: { ...orderInput, quoteId: priced.quoteId, requestId: randomUUID() } });
   await call(`/jobs/${order.id}/accept`, { token: driver.token, body: {} });
 
+  await persistence.run("UPDATE orders SET status = 'completed', completed_at = ? WHERE id = ?", Date.now(), order.id);
   await call(`/orders/${order.id}/pair-block`, { token: customer.token, body: { blocked: true } });
   assert.equal(await orderPairBlocked(persistence, order.id, driver.user.id), true);
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM user_pair_blocks WHERE blocker_id = ?', customer.user.id)).n), 1);
 
-  await call(`/orders/${order.id}/cancel`, { token: customer.token, body: {} });
   await call('/me/delete', { token: customer.token, body: { password: 'synthetic-v64-password' } });
 
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM place_code_shares WHERE owner_user_id = ?', customer.user.id)).n), 0);

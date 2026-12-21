@@ -805,7 +805,7 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
         ROW_NUMBER() OVER (PARTITION BY f.order_id ORDER BY f.price, f.created_at) AS offer_rank
       FROM order_offers f JOIN users u ON u.id = f.driver_id
     ${measured ? 'LEFT JOIN order_requirements q ON q.order_id=f.order_id' : ''}
-    WHERE f.order_id IN (${placeholders(ids)}) ${offerOpen} ${rideVehicles.length ? `AND u.vehicle IN (${rideVehicles.map(() => '?').join(',')})` : ''}
+    WHERE f.order_id IN (${placeholders(ids)}) ${offerOpen} ${await pairOpenSql(persistence, 'f.driver_id', '(SELECT customer_id FROM orders WHERE id = f.order_id)')} ${rideVehicles.length ? `AND u.vehicle IN (${rideVehicles.map(() => '?').join(',')})` : ''}
     ${measured ? `AND (q.order_id IS NULL OR EXISTS (SELECT 1 FROM eligibility_offers e JOIN driver_eligibility d ON d.driver_id=e.driver_id
       JOIN vehicles v ON v.id=d.vehicle_id JOIN vehicle_runs r ON r.vehicle_id=v.id JOIN eligibility_policy p ON p.id=1
       WHERE e.order_id=f.order_id AND e.driver_id=f.driver_id AND e.vehicle_id=v.id
@@ -4357,10 +4357,11 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       const offeredRate = await driverRate(user.id);
       const { effectivePrice: offeredPrice, loweredAgorot: offeredLowered } = resolveShopAcceptFee(offered, body.deliveryFee);
       await guardCashCap(user.id, offeredPrice, offeredRate, undefined, offered.id);
+      const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
       const changedOffer = (await run(
         offeredLowered !== null
-          ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
-          : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
+          ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`
+          : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`,
         ...(offeredLowered !== null ? [offeredPrice] : []),
         user.id, commissionOn(offeredPrice, offeredRate), Date.now(), Date.now(), offered.id, offered.id, user.id,
       )).changes;
@@ -4396,12 +4397,13 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   await guardRideAssignment(order.id);
   const now = Date.now();
   if (shippingOrder(order)) await recordAssignedFrom(order.id, user.id, user.id, body.position);
+  const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
   const changed = (await run(
     loweredAgorot !== null
       ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
-        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
+        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`
       : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
-        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
+        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`,
     ...(loweredAgorot !== null ? [effectivePrice] : []),
     user.id, commissionOn(effectivePrice, rate), now, now, order.id, order.id, user.id,
   )).changes;
@@ -4483,8 +4485,10 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
     // A promo or credit never discounts more than the fare minus ₪1; restoring on a higher offer brings back full promo room.
     const nextDiscount = order.discount == null ? null : await restoredDiscount(order.id, Number(f.price), Number(order.discount));
     const cappedDiscount = nextDiscount == null ? null : Math.min(nextDiscount, Math.max(0, Number(f.price) - 1));
-    (await run(`UPDATE orders SET driver_id = ?, price = ?, discount = ?,
-      commission = ?, accepted_offer_revision = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), f.revision, now, now, order.id));
+    const assigned = await run(`UPDATE orders SET driver_id = ?, price = ?, discount = ?,
+      commission = ?, accepted_offer_revision = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'
+      ${await pairOpenSql(persistence, String(Number(f.id)), 'orders.customer_id')}`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), f.revision, now, now, order.id);
+    if (!assigned.changes) fail(409, 'offer_expired');
     await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, order.id); // T33: both backends bind the rate snapshot
     await rideLifecycle.ensureAssignment(order.id, Number(f.id), 'legacy');
     const pooled = poolable({ service: order.service as Service, shared: !!Number(order.shared ?? 0) });
@@ -5494,6 +5498,7 @@ registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, 
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: hasOpenDispatch, guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
   permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
+  pairOpen: driverId => pairOpenSql(persistence, String(Number(driverId)), 'orders.customer_id'),
   modeRefusal: profileAssignmentRefusal, documentRefusal: id => eligibility.documentRefusal(id), orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
   profileSwitching: accountModes, eligibility, measured: () => measuredCapability(persistence) });
 registerDriverDocsRoutes(route, { db: persistence, one, all, run, fail, need });

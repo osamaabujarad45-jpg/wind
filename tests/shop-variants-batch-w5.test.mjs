@@ -313,11 +313,24 @@ try {
   });
 
   // 3. Consolidated batched pause (2 ask_first substitutions in ONE consent prompt) + partial customer decision.
+  // The shop sends the price it reviewed: a price edited meanwhile is refused on both single-line and batch routes.
+  const singleStale = await call(`/merchant/orders/${order1.id}/lines/${lineMilk1.id}`, {
+    token: owner.token,
+    body: { substituteItemId: milkAlt.id, qtyMilli: 1000, expectedAgorot: 2399 },
+    expect: 409,
+  });
+  assert.equal(singleStale.error, 'substitute_price_changed');
+  const stale = await call(`/merchant/orders/${order1.id}/changes/batch`, {
+    token: owner.token,
+    body: { changes: [{ lineId: lineMilk1.id, substituteItemId: milkAlt.id, qtyMilli: 1000, expectedAgorot: 2399 }] },
+    expect: 409,
+  });
+  assert.equal(stale.error, 'substitute_price_changed');
   const paused = await call(`/merchant/orders/${order1.id}/changes/batch`, {
     token: owner.token,
     body: {
       changes: [
-        { lineId: lineMilk1.id, substituteItemId: milkAlt.id, qtyMilli: 1000 },
+        { lineId: lineMilk1.id, substituteItemId: milkAlt.id, qtyMilli: 1000, expectedAgorot: 2400 },
         { lineId: lineOil1.id, substituteItemId: oilAlt.id, qtyMilli: 1000 },
       ],
     },
@@ -325,6 +338,8 @@ try {
   assert.equal(paused.shop.state, 'awaiting_approval');
   assert.equal(paused.shop.change.batchItems.length, 2);
   assert.equal(paused.shop.change.goodsAfterAgorot, 1500 + 2400 + 2800);
+  assert.ok(paused.shop.change.batchItems.every(item => item.fromNameAr && item.fromNameEn), 'each line keeps the name of the missing item');
+  assert.equal(paused.shop.change.minimumAgorot, 3000);
 
   // Customer approves Milk substitute and declines Oil substitute -> Oil removed, Milk substituted, back to preparing.
   const afterPartial = await call(`/orders/${order1.id}/shop/consent`, {
