@@ -12,6 +12,7 @@ import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import type { PaymentRailId } from '../../src/payment-rails.ts';
 import { isShopGoodsTerms, SHOP_BASKET_TERMS_VERSION } from '../../src/shop-order-contract.ts';
+import { evaluateBatchedChanges, MAX_BATCH_CHANGES, resolveBatchedConsentOutcome } from '../../src/shop-variants.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { officeState, returnCustody } from './office.ts';
 import {
@@ -409,8 +410,19 @@ export function registerShop(route: Register, deps: ShopDeps) {
     let change: ShopChange | null = null;
     if (c) {
       const p = JSON.parse(c.payload);
+      const batchItems = p.batch && Array.isArray(p.items)
+        ? (p.items as Row[]).map(item => ({
+            lineId: Number(item.lineId),
+            kind: item.kind as 'removal' | 'weight' | 'substitution',
+            nameAr: String(item.nameAr),
+            nameEn: String(item.nameEn),
+            fromAgorot: Number(item.fromAgorot),
+            toAgorot: Number(item.toAgorot),
+          }))
+        : undefined;
       change = { id: Number(c.id), lineId: Number(c.line_id), kind: c.kind, nameAr: p.nameAr, nameEn: p.nameEn, fromAgorot: p.fromAgorot, toAgorot: p.toAgorot,
         goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended,
+        ...(batchItems && { batchItems }),
         ...(role === 'customer' && !c.extended && { extensionMinutes: (await settings()).shopConsentMinutes }) };
     }
     const goods = goodsOf(lines);
@@ -630,11 +642,18 @@ export function registerShop(route: Register, deps: ShopDeps) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`, orderId, p.itemId, p.nameAr, p.nameEn, p.policy, p.byWeight ? 1 : 0, p.qtyMilli, p.unitAgorot, p.toAgorot, p.byWeight ? p.toAgorot : null, lineId);
     } else await db.run('UPDATE shop_lines SET removed = 1 WHERE id = ? AND order_id = ?', lineId, orderId);
   }
-  /** Decline or timeout: the line comes off, then steps 1, 3 and 4 run again (DLV-06). Removal only lowers the total. */
+  /** Decline or timeout: the line(s) come off, then steps 1, 3 and 4 run again (DLV-06). Removal only lowers the total. */
   async function declineChange(r: Row, s: Row, c: Row, status: 'declined' | 'expired', actor: number) {
     const now = Date.now();
     if (!(await db.run("UPDATE shop_changes SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending'", status, now, c.id)).changes) fail(409, 'consent_closed');
-    await db.run('UPDATE shop_lines SET removed = 1 WHERE id = ? AND order_id = ?', c.line_id, r.id);
+    const p = JSON.parse(c.payload);
+    if (p.batch && Array.isArray(p.items)) {
+      for (const item of p.items as Row[]) {
+        await db.run('UPDATE shop_lines SET removed = 1 WHERE id = ? AND order_id = ?', Number(item.lineId), r.id);
+      }
+    } else {
+      await db.run('UPDATE shop_lines SET removed = 1 WHERE id = ? AND order_id = ?', c.line_id, r.id);
+    }
     const goods = goodsOf(await linesOf(r.id));
     const m = (await db.one('SELECT min_order_agorot FROM merchants WHERE id = ?', s.merchant_id))!;
     const paused = Math.max(0, now - Number(s.paused_at ?? now));
@@ -661,23 +680,108 @@ export function registerShop(route: Register, deps: ShopDeps) {
       return getOrder(r.id, user);
     }
     if (body.decision === 'decline') { await declineChange(r, s, c, 'declined', user.id); return getOrder(r.id, user); }
-    if (body.decision !== 'approve') fail(400, 'invalid_input');
     const p = JSON.parse(c.payload);
     const fees = Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot);
     const ceiling = await ceilingAgorot();
-    if (p.goodsAfter + fees > ceiling) fail(409, 'over_cash_ceiling'); // the ceiling may have been lowered while it waited
+    const liveLines = await linesOf(r.id);
+    const activeById = new Map(liveLines.filter(l => !l.removed).map(l => [l.id, l]));
+    const liveGoods = goodsOf(liveLines);
+
+    // Verify every proposed line still exists under lock with its recorded fromAgorot so live basket drift can never bypass ceiling or misprice.
+    const verifyProposedLines = (entries: { lineId: number; fromAgorot: number; toAgorot: number }[]) => {
+      let fromSum = 0;
+      let toSum = 0;
+      for (const entry of entries) {
+        const currentLine = activeById.get(entry.lineId);
+        if (!currentLine) return fail(409, 'consent_closed');
+        const currentAgorot = currentLine.finalAgorot ?? currentLine.estimateAgorot;
+        if (currentAgorot !== entry.fromAgorot) return fail(409, 'consent_closed');
+        fromSum += entry.fromAgorot;
+        toSum += entry.toAgorot;
+      }
+      return liveGoods - fromSum + toSum;
+    };
+
+    if (body.decision === 'partial') {
+      if (!p.batch || !Array.isArray(p.items)) fail(400, 'invalid_input');
+      const m = (await db.one('SELECT min_order_agorot, owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!;
+      const proposedItems = (p.items as Row[]).map(item => ({
+        lineId: Number(item.lineId),
+        fromAgorot: Number(item.fromAgorot),
+        toAgorot: Number(item.toAgorot),
+      }));
+      verifyProposedLines(proposedItems);
+      const resolved = resolveBatchedConsentOutcome({
+        currentGoodsAgorot: liveGoods,
+        feesAgorot: fees,
+        ceilingAgorot: ceiling,
+        minimumAgorot: Number(m.min_order_agorot),
+        items: proposedItems,
+        decisions: body.lineDecisions as Record<string, unknown>,
+      });
+      if (!resolved.ok) return fail(400, 'invalid_input');
+      if (resolved.overCeiling) fail(409, 'over_cash_ceiling');
+      const now = Date.now();
+      const nextStatus = resolved.approvedIds.length > 0 ? 'approved' : 'declined';
+      if (!(await db.run("UPDATE shop_changes SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending'", nextStatus, now, c.id)).changes) fail(409, 'consent_closed');
+      const approvedSet = new Set(resolved.approvedIds);
+      for (const item of p.items as Row[]) {
+        const lid = Number(item.lineId);
+        if (approvedSet.has(lid)) await applyChange(r.id, lid, item);
+        else await db.run('UPDATE shop_lines SET removed = 1 WHERE id = ? AND order_id = ?', lid, r.id);
+      }
+      const goods = goodsOf(await linesOf(r.id));
+      if (goods + fees > ceiling) fail(409, 'over_cash_ceiling');
+      const paused = Math.max(0, now - Number(s.paused_at ?? now));
+      if (goods < Number(m.min_order_agorot) || goods === 0) {
+        await snapshot(r.id, 'consent');
+        await cancelWith(r, s, 'below_minimum', user.id);
+        return getOrder(r.id, user);
+      }
+      // Approval raises the cap to the approved total, never lowers it, and never raises it past the ceiling less the fees.
+      const cap = Math.max(Number(s.goods_cap_agorot), Math.min(goods, ceiling - fees));
+      await db.run(`UPDATE shop_orders SET merchant_state = 'preparing', goods_cap_agorot = ?, paused_at = NULL, paused_ms = paused_ms + ?,
+        dispatch_at = CASE WHEN dispatch_at IS NULL THEN NULL ELSE dispatch_at + ? END WHERE order_id = ?`, cap, paused, paused, r.id);
+      await snapshot(r.id, 'consent');
+      await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
+      await audit(user.id, r.id, 'SHOP_CHANGE_PARTIAL', { changeId: c.id, approvedIds: resolved.approvedIds, declinedIds: resolved.declinedIds, goods });
+      await push([m.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
+      return getOrder(r.id, user);
+    }
+    if (body.decision !== 'approve') fail(400, 'invalid_input');
+    const expectedGoods = p.batch && Array.isArray(p.items)
+      ? verifyProposedLines((p.items as Row[]).map(item => ({
+          lineId: Number(item.lineId),
+          fromAgorot: Number(item.fromAgorot),
+          toAgorot: Number(item.toAgorot),
+        })))
+      : verifyProposedLines([{ lineId: Number(c.line_id), fromAgorot: Number(p.fromAgorot), toAgorot: Number(p.toAgorot) }]);
+    if (expectedGoods !== Number(p.goodsAfter)) fail(409, 'consent_closed');
+    if (expectedGoods + fees > ceiling) fail(409, 'over_cash_ceiling'); // the ceiling may have been lowered while it waited
     const now = Date.now();
     if (!(await db.run("UPDATE shop_changes SET status = 'approved', decided_at = ? WHERE id = ? AND status = 'pending'", now, c.id)).changes) fail(409, 'consent_closed');
-    await applyChange(r.id, Number(c.line_id), p);
+    if (p.batch && Array.isArray(p.items)) {
+      for (const item of p.items as Row[]) await applyChange(r.id, Number(item.lineId), item);
+    } else {
+      await applyChange(r.id, Number(c.line_id), p);
+    }
+    const goods = goodsOf(await linesOf(r.id));
+    if (goods + fees > ceiling) fail(409, 'over_cash_ceiling');
+    const m = (await db.one('SELECT min_order_agorot, owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!;
     const paused = Math.max(0, now - Number(s.paused_at ?? now));
-    // Approval raises the cap to the approved total, never lowers it, and never past the ceiling less the fees.
-    const cap = Math.min(Math.max(Number(s.goods_cap_agorot), p.goodsAfter), ceiling - fees);
+    if (goods < Number(m.min_order_agorot) || goods === 0) {
+      await snapshot(r.id, 'consent');
+      await cancelWith(r, s, 'below_minimum', user.id);
+      return getOrder(r.id, user);
+    }
+    // Approval raises the cap to the approved total, never lowers it, and never raises it past the ceiling less the fees.
+    const cap = Math.max(Number(s.goods_cap_agorot), Math.min(goods, ceiling - fees));
     await db.run(`UPDATE shop_orders SET merchant_state = 'preparing', goods_cap_agorot = ?, paused_at = NULL, paused_ms = paused_ms + ?,
       dispatch_at = CASE WHEN dispatch_at IS NULL THEN NULL ELSE dispatch_at + ? END WHERE order_id = ?`, cap, paused, paused, r.id);
     await snapshot(r.id, 'consent');
     await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
-    await audit(user.id, r.id, 'SHOP_CHANGE_APPROVED', { changeId: c.id, goods: p.goodsAfter });
-    await push([(await db.one('SELECT owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
+    await audit(user.id, r.id, 'SHOP_CHANGE_APPROVED', { changeId: c.id, goods });
+    await push([m.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
     return getOrder(r.id, user);
   }));
   // DLV-18: order again rebuilds the cart from today's prices and stock and says what changed; it never places by itself.
@@ -779,6 +883,107 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('POST', '/api/merchant/orders/:id/lines/:line', async ({ user, params, body }) => inTx(async () => {
     const { m, r, s } = await merchantOrder(user, Number(params[0]));
     return changeLine(user, m, r, s, Number(params[1]), body);
+  }));
+  // Wave 5 Step 2: Batched multi-line substitutions, removals, and weight adjustments in one atomic consent/apply step.
+  route('POST', '/api/merchant/orders/:id/changes/batch', async ({ user, params, body }) => inTx(async () => {
+    const { m, r, s } = await merchantOrder(user, Number(params[0]));
+    if (s.merchant_state !== 'preparing' || !['requested', 'searching', 'assigned', 'at_pickup'].includes(r.status)) fail(409, 'shop_state');
+    if (await db.one("SELECT 1 FROM shop_changes WHERE order_id = ? AND status = 'pending'", r.id)) fail(409, 'change_pending');
+    const rawChanges = body.changes;
+    if (!Array.isArray(rawChanges) || rawChanges.length < 1 || rawChanges.length > MAX_BATCH_CHANGES) fail(400, 'invalid_input');
+
+    const lines = await linesOf(r.id);
+    const activeLines = new Map(lines.filter(l => !l.removed).map(l => [l.id, l]));
+    const seenLineIds = new Set<number>();
+    const items: Row[] = [];
+    const specs: { lineId: number; kind: 'removal' | 'weight' | 'substitution'; policy: ShopPolicy; fromAgorot: number; toAgorot: number }[] = [];
+
+    for (const entry of rawChanges) {
+      if (!entry || typeof entry !== 'object') fail(400, 'invalid_input');
+      const changeBody = entry as Row;
+      if (typeof changeBody.lineId !== 'number' || !Number.isSafeInteger(changeBody.lineId) || changeBody.lineId <= 0) fail(400, 'invalid_input');
+      const lineId = changeBody.lineId;
+      if (seenLineIds.has(lineId)) fail(400, 'invalid_input');
+      seenLineIds.add(lineId);
+      const line = activeLines.get(lineId) ?? fail(404, 'not_found');
+      const fromAgorot = line.finalAgorot ?? line.estimateAgorot;
+
+      if (changeBody.remove === true) {
+        items.push({ lineId, kind: 'removal', nameAr: line.nameAr, nameEn: line.nameEn, fromAgorot, toAgorot: 0 });
+        specs.push({ lineId, kind: 'removal', policy: line.policy, fromAgorot, toAgorot: 0 });
+      } else if (changeBody.weightGrams !== undefined) {
+        if (!line.byWeight || !Number.isSafeInteger(changeBody.weightGrams) || changeBody.weightGrams < 1 || changeBody.weightGrams > 50_000) fail(400, 'invalid_input');
+        const toAgorot = lineAgorot(line.unitAgorot, changeBody.weightGrams);
+        items.push({ lineId, kind: 'weight', nameAr: line.nameAr, nameEn: line.nameEn, qtyMilli: changeBody.weightGrams, fromAgorot, toAgorot });
+        specs.push({ lineId, kind: 'weight', policy: line.policy, fromAgorot, toAgorot });
+      } else if (changeBody.substituteItemId !== undefined) {
+        if (line.policy === 'remove') fail(409, 'substitution_refused');
+        const item = await db.one('SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1', Number(changeBody.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
+        const byWeight = !!item.by_weight;
+        const qty = changeBody.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : changeBody.qtyMilli;
+        if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
+        const toAgorot = lineAgorot(Number(item.price_agorot), qty);
+        items.push({
+          lineId, kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: item.name_ar, nameEn: item.name_en,
+          byWeight, qtyMilli: qty, unitAgorot: Number(item.price_agorot), fromAgorot, toAgorot, fromNameAr: line.nameAr, fromNameEn: line.nameEn,
+        });
+        specs.push({ lineId, kind: 'substitution', policy: line.policy, fromAgorot, toAgorot });
+      } else {
+        fail(400, 'invalid_input');
+      }
+    }
+
+    const fees = Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot);
+    const evaluation = evaluateBatchedChanges({
+      currentGoodsAgorot: goodsOf(lines),
+      feesAgorot: fees,
+      ceilingAgorot: await ceilingAgorot(),
+      minimumAgorot: Number(m.min_order_agorot),
+      capAgorot: Number(s.goods_cap_agorot),
+      items: specs,
+    });
+    if (!evaluation.ok) {
+      if (evaluation.code === 'substitution_refused') return fail(409, 'substitution_refused');
+      return fail(400, 'invalid_input');
+    }
+
+    const now = Date.now();
+    if (evaluation.outcome === 'refuse_ceiling') fail(409, 'over_cash_ceiling');
+    if (evaluation.outcome === 'pause') {
+      const consentMs = (await settings()).shopConsentMinutes * MINUTE;
+      const summaryAr = [...items.map(i => String(i.nameAr)).join(' · ')].slice(0, 160).join('');
+      const summaryEn = [...items.map(i => String(i.nameEn)).join(' · ')].slice(0, 160).join('');
+      const batchKind = items.some(i => i.kind !== 'weight') ? 'substitution' : 'weight';
+      const payload = {
+        batch: true,
+        items,
+        nameAr: summaryAr,
+        nameEn: summaryEn,
+        fromAgorot: evaluation.fromTotalAgorot,
+        toAgorot: evaluation.toTotalAgorot,
+        goodsAfter: evaluation.goodsAfterAgorot,
+      };
+      const change = await db.run(
+        `INSERT INTO shop_changes (order_id, line_id, kind, payload, status, expires_at, extended, created_at) VALUES (?, ?, ?, ?, 'pending', ?, 0, ?)`,
+        r.id, Number(items[0].lineId), batchKind, JSON.stringify(payload), now + consentMs, now,
+      );
+      await db.run("UPDATE shop_orders SET merchant_state = 'awaiting_approval', paused_at = ? WHERE order_id = ?", now, r.id);
+      await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
+      await push([r.customer_id], 'shop_consent', r.id, undefined, Number(change.lastInsertRowid));
+      return getOrder(r.id, user);
+    }
+
+    for (const item of items) await applyChange(r.id, Number(item.lineId), item);
+    if (evaluation.outcome === 'below_minimum') {
+      await snapshot(r.id, 'merchant_change');
+      await cancelWith(r, s, 'below_minimum', user.id);
+      return getOrder(r.id, user);
+    }
+    await snapshot(r.id, 'merchant_change');
+    await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
+    await audit(user.id, r.id, 'SHOP_LINES_BATCH_CHANGED', { count: items.length, goods: evaluation.goodsAfterAgorot });
+    wakeOrderLive?.(r.id);
+    return getOrder(r.id, user);
   }));
   // DLV-13: a handover exception left unresolved past the owner-set minutes: the operator removes the line, and DLV-06
   // evaluates the removal like any merchant change (a drop below the minimum cancels with below_minimum).

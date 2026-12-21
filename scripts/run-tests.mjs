@@ -283,7 +283,8 @@ const suites = [
   "merchant-kds-w4.test.mjs",
   "dispatch-chaos-w4.test.mjs",
   "corridor-reliability-w4.test.mjs",
-  "palestine-moats-w4.test.mjs"
+  "palestine-moats-w4.test.mjs",
+  "shop-variants-batch-w5.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

@@ -716,6 +716,7 @@
         { "method": "POST", "path": "/api/merchant/orders/:id/reject", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/preparing", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/lines/:line", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/merchant/orders/:id/changes/batch", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/lines/:line/remove", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/ready", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/merchant/statement", "anonymousStatus": 401 },
