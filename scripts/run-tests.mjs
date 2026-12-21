@@ -214,6 +214,7 @@ const suites = [
   "cross-process-claims.test.mjs",
   "dependency-security.test.mjs",
   "audit-gate.test.mjs",
+  "plist-override.test.mjs",
   "runtime-dependencies.test.mjs",
   "phone-provider.mjs",
   "native-push-sqlite.mjs",
