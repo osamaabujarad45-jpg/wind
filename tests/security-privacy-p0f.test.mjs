@@ -83,8 +83,9 @@ assert.equal(allowRe.test('/driver/index'), false);
 assert.equal(allowRe.test('/track/not-hex'), false);
 
 const scopeSrc = read('../server/domain/resource-scope.ts');
-assert.match(scopeSrc, /if \(kind === 'collected' && !assignedDriver\) this\.fail\(403, 'forbidden'\)/);
-assert.match(scopeSrc, /if \(\(kind === 'handed' \|\| kind === 'returned'\) && !assignedDriver && !isAdmin\) this\.fail\(403, 'forbidden'\)/);
+assert.match(scopeSrc, /if \(kind === 'collected' && !assignedDriver && !isAdmin\) this\.fail\(403, 'forbidden'\)/);
+assert.match(scopeSrc, /kind === 'collected' \? \['assigned', 'at_pickup', 'in_transit'\]/);
+assert.match(scopeSrc, /\['on_hold', 'returning', 'returned'\]/);
 
 const opsSrc = read('../server/domain/ops.ts');
 assert.match(opsSrc, /ORDER BY id DESC LIMIT 200/);

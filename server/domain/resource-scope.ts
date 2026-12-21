@@ -400,11 +400,10 @@ export class ResourceScope {
     this.participant(order, actor);
     const assignedDriver = actor.role === 'driver' && Number(order.driver_id) === actor.id;
     const isAdmin = actor.role === 'admin';
-    if (kind === 'collected' && !assignedDriver) this.fail(403, 'forbidden');
-    if ((kind === 'handed' || kind === 'returned') && !assignedDriver && !isAdmin) this.fail(403, 'forbidden');
-    const allowedStatuses = kind === 'collected' ? ['at_pickup', 'in_transit']
-      : kind === 'handed' ? ['in_transit', 'completed']
-      : ['returning', 'returned'];
+    if (kind === 'collected' && !assignedDriver && !isAdmin) this.fail(403, 'forbidden');
+    const allowedStatuses = kind === 'collected' ? ['assigned', 'at_pickup', 'in_transit']
+      : kind === 'handed' ? ['assigned', 'at_pickup', 'in_transit', 'completed']
+      : ['on_hold', 'returning', 'returned'];
     if (order.driver_id === null || !allowedStatuses.includes(order.status as string))
       this.fail(409, 'custody_unavailable');
     await this.db.run('INSERT INTO custody_records(order_id,kind,actor_id,actor_role,created_at) VALUES(?,?,?,?,?)',

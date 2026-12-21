@@ -6356,11 +6356,13 @@ async function authenticate(req: IncomingMessage, touch = true, lockSession = fa
 
 let draining = false;
 // Per client address, per 10 minutes, before any password or email work.
+// /api/auth/phone/recovery/challenges enforces per-phone, per-device, provider-budget, and IP-review
+// controls inside PhoneIdentity without hard-denying shared carrier NAT addresses.
 const publicAuthLimits: Record<string, number> = {
   '/api/auth/login': 50, '/api/auth/register': 20, '/api/auth/entra': 30,
   '/api/auth/reset/code': 10, '/api/auth/reset': 20,
   '/api/auth/reset/link/code': 10, '/api/auth/reset/link': 20,
-  '/api/auth/phone/recovery/challenges': 20, '/api/auth/phone/recovery/verify': 20,
+  '/api/auth/phone/recovery/verify': 20,
 };
 export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) => {
   const requestStartedAt = performance.now();
