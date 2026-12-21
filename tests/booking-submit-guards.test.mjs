@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { bookingQuoteHoldCases } from './support/booking-quote-hold-cases.mjs';
 import { newBooking, orderRequest, pendingKey, readBooking } from '../src/booking.ts';
 import { aloud, isValidPhone } from '../src/model.ts';
 
@@ -261,6 +262,8 @@ await check('applyPromo checks the typed code against the current price', async 
   assert.deepEqual(h.calls.setPromo, [{ code: 'SAVE5', discount: 5, price: 48 }]);
   assert.deepEqual(h.calls.setChecking, [true, false]);
 });
+
+await bookingQuoteHoldCases({ source, harness, check, pendingCommand });
 
 if (failures.length) {
   console.error(`\n${failures.length} guard check(s) FAIL on this checkout:`);

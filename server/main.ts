@@ -66,6 +66,7 @@ import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
+import { readDriverCashStatement } from './domain/cash-statement.ts';
 import { cashClientFenced, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld } from './domain/runtime-readiness.ts';
 import { registerDriverReceiptRoutes } from './domain/driver-receipts.ts';
 import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
@@ -86,6 +87,7 @@ import {
   type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type OrderPaymentSettlement, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
+import { SHOP_BASKET_TERMS_VERSION } from '../src/shop-order-contract.ts';
 import { classifyParcelForPricing, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
 import { isLiveWatchableStatus, orderLiveStateTag, trackLiveStateTag } from '../src/order-live-state.ts';
@@ -5357,15 +5359,15 @@ async function cashBalances(where: string, ...params: SQLInputValue[]) {
 // finish, so the cap errs early). A customer's destination change on a job in hand can raise it past the cap: the cap
 // governs taking new work, never stranding a parcel already collected.
 // The cash cap (settings.driverCashCap) is checked against this at accept, as Wolt, Careem and Cedar GO cap courier cash.
+// A shop job in hand holds the most cash its door can collect: the goods cap and the service fee.
+const inHandCashColumns = (shopReady: boolean) =>
+  `COALESCE((SELECT SUM(${cashMinor('commission')}) FROM orders WHERE driver_id = u.id AND status IN (${activeSql})), 0) active,
+    ${shopReady ? `COALESCE((SELECT SUM(s.goods_cap_agorot + s.service_fee_agorot) FROM shop_orders s JOIN orders o ON o.id = s.order_id
+      WHERE o.driver_id = u.id AND o.status IN (${activeSql})), 0)` : '0'} shop_hold`;
 async function cashExposureCents(driverId: number) {
   // One statement, so PostgreSQL reads owed and in-hand from one snapshot: a job finishing between two reads cannot vanish from both.
   const shopReady = await shopTables(persistence);
-  // A shop job in hand also holds the most cash its door can collect for Wind and the shop: the goods cap and the service fee.
-  const r = (await one(`SELECT ${owedColumns(shopReady)},
-    COALESCE((SELECT SUM(${cashMinor('commission')}) FROM orders WHERE driver_id = u.id AND status IN (${activeSql})), 0) active,
-    ${shopReady ? `COALESCE((SELECT SUM(s.goods_cap_agorot + s.service_fee_agorot) FROM shop_orders s JOIN orders o ON o.id = s.order_id
-      WHERE o.driver_id = u.id AND o.status IN (${activeSql})), 0)` : '0'} shop_hold
-    FROM users u WHERE u.id = ?`, driverId));
+  const r = (await one(`SELECT ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)} FROM users u WHERE u.id = ?`, driverId));
   return r ? sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due), Number(r.active), Number(r.shop_hold)) : 0;
 }
 const driverRate = async (driverId: number) => (await activePlan(driverId, 'driver')) === 'pro' ? (await settings()).proCommission : (await settings()).commission;
@@ -5472,14 +5474,15 @@ registerDriverDocsRoutes(route, { db: persistence, one, all, run, fail, need });
 
 route('GET', '/api/driver/cash', async ({ user, query }) => {
   need(user, 'driver');
-  const { owedCents, pendingCents, commissionCents, discountsCents, remittedCents, adjustmentsCents, shopCents } = (await cashBalances('u.id = ?', user.id))[0]!;
-  const protocol = query.get('protocol') === '1' ? { durableCommands: persistence.backend === 'postgres', currency: 'ILS',
-    entries: persistence.backend === 'postgres' ? await all('SELECT id,version,amount_cents AS amountCents FROM cash_entries WHERE driver_id=? AND status=\'pending\' ORDER BY id LIMIT 100',user.id) : [] } : undefined;
-  return { owedCents, pendingCents, commissionCents, discountsCents, remittedCents, adjustmentsCents, ...(shopCents ? { shopCents } : {}), ...(protocol ? { protocol } : {}),
-    capCents: Math.round((await settings()).driverCashCap * 100), exposureCents: await cashExposureCents(user.id),
-    // The latest 50, plus every handover still waiting on the courier, so an older one is never lost behind newer history.
-    entries: (await all(`SELECT * FROM cash_entries WHERE driver_id = ? AND (status = 'pending' OR id >= COALESCE(
-      (SELECT id FROM cash_entries WHERE driver_id = ? ORDER BY id DESC LIMIT 1 OFFSET 49), 0)) ORDER BY id DESC`, user.id, user.id)).map(cashEntry) };
+  const shopReady = await shopTables(persistence);
+  const withProtocol = query.get('protocol') === '1', durableCommands = persistence.backend === 'postgres';
+  const columns = `${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)}, ${cashSum("kind = 'remittance' AND status = 'pending'")} pending`;
+  // A confirmation can land while this screen reloads. The totals, exposure and retained (latest 50 plus all pending)
+  // receipts must describe the same state. Settings are separate from the financial snapshot.
+  const statement = await readDriverCashStatement(persistence, user.id, columns, withProtocol && durableCommands, cashEntry) ?? fail(404, 'not_found');
+  const { totals, entries, exposureCents, pendingVersions } = statement;
+  return { ...totals, ...(withProtocol && { protocol: { durableCommands, currency: 'ILS', entries: pendingVersions } }),
+    capCents: Math.round((await settings()).driverCashCap * 100), exposureCents, entries };
 });
 
 route('POST', '/api/driver/cash/:id/confirm', async ({ user, params, body }) => cashSettlement(async () => {
@@ -6225,7 +6228,8 @@ const protocolCapabilities = async () => {
   const available = await durableProtocolAvailable(persistence);
   return { version: 1, durableCommands: available, durableEvents: available,
     pushDelivery: available ? 'at_least_once' : 'legacy_best_effort', snapshotAuthority: true,
-    measuredEligibility: await measuredCapability(persistence), legacyCapacityMeasured: false };
+    measuredEligibility: await measuredCapability(persistence), legacyCapacityMeasured: false,
+    ...(enabledServices.includes('shop') && { shopBasketTerms: SHOP_BASKET_TERMS_VERSION }) };
 };
 async function orderProtocol(user: User, id: number, query: URLSearchParams) {
   if (!(await durableProtocolAvailable(persistence))) fail(409, 'durable_protocol_unavailable');

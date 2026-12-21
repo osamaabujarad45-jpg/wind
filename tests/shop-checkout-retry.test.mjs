@@ -7,6 +7,7 @@ import { copy, fill } from '../src/copy.ts';
 import * as model from '../src/model.ts';
 import * as personal from '../src/personal-services.ts';
 import * as checkout from '../src/shop-checkout.ts';
+import * as shopProtocol from '../src/shop-order-contract.ts';
 import { activeMarket } from '../src/market-pack.ts';
 import * as rails from '../src/payment-rails.ts';
 import { themeModules } from './theme-mock.mjs';
@@ -14,11 +15,13 @@ import { themeModules } from './theme-mock.mjs';
 const c = copy.en;
 const seededCart = { merchantId: 1, merchantName: 'Market', city: 'ramallah', minOrderAgorot: 0,
   deliveryFeeAgorot: 800, serviceFeeAgorot: 0,
-  lines: [{ itemId: 10, qtyMilli: 1000, policy: 'remove', unitAgorot: 2000, nameEn: 'Bread' }] };
+  lines: [{ itemId: 10, qtyMilli: 1000, policy: 'remove', unitAgorot: 2000, byWeight: false, nameEn: 'Bread' }] };
 let cart = seededCart, latestMerchant, quoteRefusal;
 const shopSelection = { id: 23, customerId: 17, service: 'shop', status: 'completed',
   dropoffCity: 'ramallah', dropoffPoint: { latitude: 31.904, longitude: 35.204 }, dropoffNote: 'Saved directions' };
-const state = [], references = [], posts = [], navigation = [];
+const state = [], references = [], posts = [], navigation = [], traffic = [];
+const supported = { ok: true, protocol: { shopBasketTerms: shopProtocol.SHOP_BASKET_TERMS_VERSION } };
+let health = supported, afterHealth;
 const store = new Map();
 const protectedStore = new Map();
 let cursor, refCursor, focus, failFirst, firstStatus, rejectRetry, cartCleared, receiptNow, receiptOrderId, protectedWriteFails, protectedReadFails, cartReadFails;
@@ -52,6 +55,8 @@ const modules = {
       return { data: selectedOrder, error: selectedError, reload: () => { selectionReloads.push(path); } };
     },
     api: async (path, body) => {
+      traffic.push(path);
+      if (path === shopProtocol.shopBasketTermsPath) { afterHealth?.(); return health; }
       if (path.startsWith('/orders/commands/')) return { orderId: receiptOrderId ?? null };
       if (path === '/shop/merchants/1') return { merchant: latestMerchant, items: [] };
       assert.equal(path, '/orders');
@@ -67,6 +72,7 @@ const modules = {
   '../../api-client': { apiSessionRevision: () => 1, serverOffset: () => receiptNow === undefined ? 0 : receiptNow - Date.now() },
   '../../booking': { ...booking, pendingOutcome: (receipt, command) => booking.pendingOutcome(receipt, command, receiptNow) },
   '../../shop-checkout': checkout,
+  '../../shop-order-contract': shopProtocol,
   '../../recovery-storage': { recoveryStorage: { read: async key => {
     if (protectedReadFails) throw new Error('temporary storage failure');
     return protectedStore.get(key) ?? null;
@@ -147,7 +153,7 @@ for (rejectRetry of [false, true]) {
   } finally { unfocus(); }
 }
 
-for (const receiptState of ['unknown', 'absent', 'present']) {
+for (const receiptState of ['unknown', 'absent', 'present', 'present-new-price', 'present-new-unit', 'present-legacy', 'present-corrupt']) {
   state.length = references.length = posts.length = navigation.length = 0;
   rejectRetry = false;
   failFirst = true;
@@ -164,7 +170,14 @@ for (const receiptState of ['unknown', 'absent', 'present']) {
   destinationOrder = '23';
   selectedOrder = shopSelection;
   if (receiptState === 'absent') receiptNow = posts[0].commandExpiresAt + 60_000;
-  if (receiptState === 'present') receiptOrderId = 13;
+  if (receiptState.startsWith('present')) receiptOrderId = 13;
+  cartCleared = false;
+  if (receiptState === 'present-new-price' || receiptState === 'present-new-unit')
+    cart = { ...seededCart, lines: seededCart.lines.map(l => receiptState === 'present-new-price' ? { ...l, unitAgorot: 2200 } : { ...l, byWeight: true }) };
+  if (receiptState === 'present-legacy' || receiptState === 'present-corrupt') {
+    const [key, saved] = [...store][0];
+    store.set(key, JSON.stringify({ ...JSON.parse(saved), basket: receiptState === 'present-legacy' ? checkout.basketIdentity(seededCart) : 'damaged' }));
+  }
   cartReadFails = receiptState === 'absent';
   render();
   const dismiss = focus();
@@ -179,9 +192,10 @@ for (const receiptState of ['unknown', 'absent', 'present']) {
       await flush();
       assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, 'Blue door', 'an absent restarted checkout restores the draft');
       assert.equal(posts.length, 1);
-    } else if (receiptState === 'present') {
+    } else if (receiptState.startsWith('present')) {
       assert.deepEqual(navigation, ['/order/13'], 'the receipt takes precedence over the draft');
       assert.equal(posts.length, 1, 'a committed command is not sent again');
+      assert.equal(cartCleared, (receiptState === 'present' || receiptState === 'present-legacy'), 'a committed old receipt must not clear a newly priced or re-unitized basket');
     } else {
       find(render(), 'Button', props => props.title === c.retry).onPress();
       await flush();
@@ -190,7 +204,7 @@ for (const receiptState of ['unknown', 'absent', 'present']) {
     assert.equal(store.size, 0);
     assert.equal(protectedStore.size, 0);
   } finally {
-    dismiss();
+    dismiss(); cart = seededCart;
     destinationOrder = selectedOrder = undefined;
   }
 }
@@ -369,3 +383,84 @@ for (const minOrderAgorot of [0, 3000]) {
 }
 
 console.log('Shop checkout keeps the exact command across restart, restores the draft on absence, and releases a first-send refusal');
+
+for (const capability of [{ ok: true }, { ok: true, protocol: { shopBasketTerms: '1' } }, { ok: true, protocol: { shopBasketTerms: 2 } }]) {
+  state.length = references.length = posts.length = navigation.length = traffic.length = 0;
+  receiptNow = receiptOrderId = undefined;
+  health = capability;
+  render();
+  const unfocus = focus();
+  try {
+    await flush(); enterDelivery();
+    await find(render(), 'Button', p => p.title === c.shopPlace).onPress();
+    assert.deepEqual(traffic, ['/health?protocol=1'], 'no booking POST to an unconfirmed version');
+    assert.deepEqual([posts.length, store.size, protectedStore.size], [0, 0, 0]);
+    assert.equal(find(render(), 'ErrorText').children, c.err_service_unavailable);
+    assert.equal(find(render(), 'Field', p => p.label === c.shopLandmark).value, 'Blue door');
+    health = supported;
+    await find(render(), 'Button', p => p.title === c.shopPlace).onPress();
+    assert.deepEqual(traffic, ['/health?protocol=1', '/health?protocol=1', '/orders'], 'a new confirmation must probe again');
+    assert.deepEqual(posts[0].expectedGoodsAgorot, { schemaVersion: 1, totalAgorot: 2000 });
+  } finally { health = supported; unfocus(); }
+}
+
+for (const scenario of ['missing-capability', 'deadline-crossed-during-probe', 'legacy', 'committed-after-rollback']) {
+  state.length = references.length = posts.length = navigation.length = traffic.length = 0;
+  receiptNow = receiptOrderId = firstStatus = undefined; failFirst = true; rejectRetry = false;
+  render();
+  const oldFocus = focus();
+  await flush(); enterDelivery();
+  await find(render(), 'Button', p => p.title === c.shopPlace).onPress();
+  oldFocus();
+  const [[key, saved]] = [...store], request = JSON.parse(saved);
+  const marker = '/orders/commands/' + request.requestId;
+  const first = posts[0];
+  let exactLegacy;
+  if (scenario === 'legacy') {
+    // A genuine installed-client three-field basket is resumed exactly as submitted.
+    const legacy = { ...request, basket: checkout.basketIdentity(seededCart) };
+    store.set(key, JSON.stringify(legacy));
+    const [[protectedKey, draft]] = [...protectedStore];
+    const legacyDelivery = { ...draft, expectedGoodsAgorot: draft.expectedGoodsAgorot.totalAgorot };
+    protectedStore.set(protectedKey, legacyDelivery);
+    exactLegacy = checkout.shopCheckoutBody(legacy, legacyDelivery);
+  }
+  if (scenario === 'committed-after-rollback') receiptOrderId = 31;
+  if (scenario === 'deadline-crossed-during-probe') afterHealth = () => { receiptNow = request.commandExpiresAt + 1; };
+  health = scenario === 'deadline-crossed-during-probe' ? supported : { ok: true };
+  state.length = references.length = traffic.length = 0;
+  render();
+  const newFocus = focus();
+  try {
+    await flush();
+    assert.deepEqual(traffic, [marker], 'auto recovery is receipt-only, before any capability negotiation');
+    if (scenario === 'committed-after-rollback') {
+      assert.deepEqual(navigation, ['/order/31']); assert.equal(posts.length, 1); assert.equal(store.size, 0);
+      continue;
+    }
+    find(render(), 'Button', p => p.title === c.retry).onPress();
+    await flush();
+    if (scenario === 'legacy') {
+      assert.deepEqual(traffic, [marker, marker, '/orders']);
+      assert.deepEqual(posts, [first, exactLegacy]);
+      assert.equal(typeof posts[1].expectedGoodsAgorot, 'number');
+      assert.equal(store.size, 0);
+    } else {
+      assert.deepEqual(traffic, [marker, marker, '/health?protocol=1']);
+      assert.deepEqual(posts, [first], 'no downgrade or send during an unsupported or expired retry');
+      assert.equal(store.get(key), saved); assert.equal(protectedStore.size, 1);
+      if (scenario === 'missing-capability') {
+        assert.equal(find(render(), 'ErrorText').children, c.err_service_unavailable);
+        health = supported; traffic.length = 0;
+        find(render(), 'Button', p => p.title === c.retry).onPress();
+        await flush();
+        assert.deepEqual(traffic, [marker, '/health?protocol=1', '/orders']);
+        assert.deepEqual(posts, [first, first], 'after service recovers, replay the exact original structured quote');
+        assert.equal(store.size, 0);
+      }
+    }
+  } finally {
+    newFocus(); health = supported; afterHealth = undefined; store.clear(); protectedStore.clear();
+  }
+}
+console.log('Fresh guards, exact legacy/restarted retries and receipt-first recovery passed across capability loss and rollout');

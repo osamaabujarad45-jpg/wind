@@ -1,28 +1,41 @@
 // Real UI journeys against a throwaway database. GPS and OSRM are controlled fixtures;
 // MapLibre, its worker, fonts, styles and map tiles load normally from their real URLs.
 // npm run test:scenarios [-- --no-build]
+// npm run test:scenarios -- --parcel-lifecycle  # focused EN/AR Gate A lifecycle matrix
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
 import { acceptJobLabel, cancelFree, pinLabel, priceLabel, visibleText } from './browser-labels.mjs';
+import { parcelLifecycleTrace } from './lib/parcel-lifecycle-evidence.mjs';
+import { orderRequest, pendingKey } from '../src/booking.ts';
 import { copy } from '../src/copy.ts';
-import { orderCode } from '../src/model.ts';
+import { aloud, orderCode } from '../src/model.ts';
 import { apiCaller } from '../tests/support/api.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const base = 'http://localhost:4188';
-const output = join(root, '.expo/scenarios');
+const parcelOnly = process.argv.includes('--parcel-lifecycle');
+const output = join(root, parcelOnly ? '.expo/scenarios-parcel' : '.expo/scenarios');
 mkdirSync(output, { recursive: true });
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-scenarios-')), 'stories.db');
 process.env.WEB_ROOT = join(root, '.expo/location-review-web');
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
-process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight';
+process.env.WIND_ENABLED_SERVICES = parcelOnly ? 'parcel' : 'parcel,ride,freight';
+// Same isolation contract as the other web gates: a caller's Postgres configuration
+// must not override the throwaway SQLite database, even in --no-build mode.
+for (const name of ['WIND_DATABASE_URL', 'WIND_POSTGRES_STAGING', 'WIND_POSTGRES_TEST_ONLY', 'WIND_POSTGRES_TEST_SCHEMA', 'DATABASE_URL', 'NODE_ENV']) delete process.env[name];
+if (parcelOnly) {
+  delete process.env.WIND_CONTACT_VERIFICATION_REQUIRED;
+  delete process.env.WIND_PROFILE_SWITCHING;
+  delete process.env.GOOGLE_MAPS_SERVER_KEY;
+  delete process.env.EXPO_PUBLIC_GOOGLE_MAPS_BROWSER_KEY;
+}
 delete process.env.WIND_DRIVER_PRESENCE; // Check the offline card after approval before testing direct acceptance.
 if (!process.argv.includes('--no-build')) {
   // --clear: Metro's cache does not key on EXPO_PUBLIC_* values, so another build's API URL could be baked in.
@@ -32,6 +45,7 @@ if (!process.argv.includes('--no-build')) {
   writeFileSync(join(output, 'build.log'), build.stdout + build.stderr);
   assert.equal(build.status, 0, `Web export failed: ${output}/build.log`);
 }
+assert.ok(existsSync(join(process.env.WEB_ROOT, 'index.html')), 'No local Expo web export; omit --no-build for the first gate run');
 const osrm = createServer((req, res) => {
   const points = decodeURIComponent(new URL(req.url, base).pathname.split('/').pop()).split(';').map(p => p.split(',').map(Number));
   res.setHeader('Content-Type', 'application/json');
@@ -44,7 +58,7 @@ await new Promise(r => server.listen(4188, '127.0.0.1', r));
 const call = apiCaller(() => base + '/api');
 const browser = await chromium.launch({ headless: true });
 const c = copy.en, password = 'Scenario_Local_2026';
-const pages = [], errors = [], checks = [], requests = [];
+const pages = [], errors = [], checks = [], requests = [], parcelLifecycle = [];
 let stage = 'setup';
 const apiRoutes = new Map();
 const apiRoute = pathname => {
@@ -79,9 +93,18 @@ async function openPickupPin(page) {
   await button(page, c.setOnMap).click();
 }
 function pass(message) { checks.push(message); console.log(`PASS ${message}`); }
-async function newPage(language = 'en', viewport = { width: 390, height: 844 }) {
+async function newPage(language = 'en', viewport = { width: 390, height: 844 }, { observed = false } = {}) {
   const context = await browser.newContext({ viewport, reducedMotion: 'reduce', permissions: ['geolocation'],
+    ...(observed && { serviceWorkers: 'block' }), // a fetch handled in a worker would be invisible to the request counter
     geolocation: { latitude: 31.9038, longitude: 35.2034, accuracy: 15 } });
+  if (observed) {
+    // Also protect login and inter-case navigation, before each per-case recorder is attached.
+    await context.route(url => url.origin !== base, route => {
+      const req = route.request(), url = new URL(req.url());
+      if (/^\/api(?:\/|$)/.test(url.pathname) || !['GET', 'HEAD', 'OPTIONS'].includes(req.method())) return route.abort('blockedbyclient');
+      return route.continue();
+    });
+  }
   await context.addInitScript(language => {
     if (!localStorage.getItem('language')) localStorage.setItem('language', language);
     localStorage.setItem('onboarded', '1');
@@ -95,6 +118,9 @@ async function newPage(language = 'en', viewport = { width: 390, height: 844 }) 
     };
     geo.clearWatch = id => { window.scenarioWatches.delete(id); clear(id); };
   }, language);
+  return scenarioPage(context);
+}
+async function scenarioPage(context) {
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
   page.on('pageerror', e => errors.push({ stage, message: e.message }));
@@ -104,11 +130,11 @@ async function newPage(language = 'en', viewport = { width: 390, height: 844 }) 
   pages.push(page);
   return page;
 }
-async function login(page, identifier) {
+async function login(page, identifier, words = c) {
   await page.goto(base + '/auth');
-  await field(page, c.identifier).fill(identifier);
-  await field(page, c.password).fill(password);
-  await button(page, c.signIn).click();
+  await field(page, words.identifier).fill(identifier);
+  await field(page, words.password).fill(password);
+  await button(page, words.signIn).click();
   await page.waitForURL(url => !url.pathname.startsWith('/auth'));
 }
 // The full-screen map fallback on an open order. The sheet's grip is its top edge; Playwright's own scrolling is never
@@ -173,52 +199,44 @@ async function signup(page, phone, name, driver = false) {
 }
 const state = id => db.prepare('SELECT * FROM orders WHERE id=?').get(id);
 async function atStatus(id, status) { return until(() => state(id), o => o?.status === status, `Order ${id} did not reach ${status}`); }
-async function booking(page, { service = 'parcel', lostResponse = false, scheduled = false } = {}) {
+function parcelRequest(page, words, scheduled = false) {
+  return page.getByTestId('booking-action').getByRole('button', { name: new RegExp(`^${escapeRegExp(scheduled ? words.scheduleRequest : words.request)}`) });
+}
+async function fillBooking(page, { service = 'parcel', scheduled = false, words = c, detail } = {}) {
   await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
-  await button(page, c.sheetExpand).click();
-  await bookingField(page, service === 'ride' ? c.pickupNote_ride : c.pickupNote).fill('QA pickup: shop entrance');
-  if (service !== 'ride') await bookingField(page, c.dropoffNote).fill('QA dropoff: office reception');
-  await bookingField(page, c[`${service}Detail`]).fill(service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance');
+  await button(page, words.sheetExpand).click();
+  await bookingField(page, service === 'ride' ? words.pickupNote_ride : words.pickupNote).fill('QA pickup: shop entrance');
+  if (service !== 'ride') await bookingField(page, words.dropoffNote).fill('QA dropoff: office reception');
+  await bookingField(page, words[`${service}Detail`]).fill(detail ?? (service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance'));
   if (service !== 'ride') {
-    await bookingField(page, c.recipientPhone).fill('0599000707');
-    await bookingField(page, c.recipientName).fill('QA Recipient');
+    await bookingField(page, words.recipientPhone).fill('0599000707');
+    await bookingField(page, words.recipientName).fill('QA Recipient');
   }
   if (scheduled) {
     // The compact booking row is named after its service. Keep the time-title fallback
     // for older exports so this scenario remains useful across candidate snapshots.
-    const bookingWhen = new RegExp(`^(?:${escapeRegExp(c[service])}|${escapeRegExp(c.whenTitle)})(?:\\s|:)`);
+    const bookingWhen = new RegExp(`^(?:${escapeRegExp(words[service])}|${escapeRegExp(words.whenTitle)})(?:\\s|:)`);
     await button(page, bookingWhen).click();
-    await page.getByRole('radio', { name: c.later, exact: true }).click();
-  }
-  if (lostResponse) {
-    const loseResponse = async route => {
-      if (route.request().method() !== 'POST') return route.continue();
-      await page.unroute(apiRoute('/api/orders'), loseResponse);
-      await route.fetch(); // the server commits; only its response is lost
-      await route.abort('connectionreset');
-    };
-    await page.route(apiRoute('/api/orders'), loseResponse);
-    // Keep the first automatic reconciliation unknown so reload cannot race its successful navigation.
-    await page.route(apiRoute('/api/orders/commands/*'), route => route.fulfill({ status: 503, json: { error: 'temporarily_unavailable' } }), { times: 1 });
+    await page.getByRole('radio', { name: words.later, exact: true }).click();
   }
   if (service !== 'ride') {
-    const prohibited = page.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true });
+    const prohibited = page.getByRole('checkbox', { name: words.prohibitedConfirm, exact: true });
     if (!(await prohibited.isChecked())) await prohibited.click();
   }
-  const requestAction = button(page, new RegExp(`^${scheduled ? c.scheduleRequest : c.request}`));
+  const requestAction = parcelRequest(page, words, scheduled);
   if (service === 'ride') {
     let posts = 0;
     const countOrder = request => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders') posts++;
     };
     page.on('request', countOrder);
-    await bookingField(page, c.dropoffNote_ride).fill('QA dropoff: office reception');
-    const review = button(page, c.bookingReviewFare);
+    await bookingField(page, words.dropoffNote_ride).fill('QA dropoff: office reception');
+    const review = button(page, words.bookingReviewFare);
     await review.waitFor();
     assert.equal(await requestAction.count(), 0, 'the final text edit must not expose Request before review');
     await review.click();
     await requestAction.waitFor();
-    const cash = page.getByTestId('booking-summary').getByText(c.bookingCashTerms, { exact: true });
+    const cash = page.getByTestId('booking-summary').getByText(words.bookingCashTerms, { exact: true });
     await cash.waitFor();
     assert.ok(await cash.evaluate(el => {
       const rect = el.getBoundingClientRect();
@@ -227,43 +245,181 @@ async function booking(page, { service = 'parcel', lostResponse = false, schedul
     page.off('request', countOrder);
     assert.equal(posts, 0, 'the tap that ends editing cannot create an order');
   }
-  if (lostResponse) {
-    await requestAction.waitFor();
-    await page.getByTestId('booking-summary').getByText(c.noChangeBook, { exact: true }).waitFor();
-    const offset = await page.getByTestId('booking-summary').evaluate(summary => {
-      for (let p = summary.parentElement; p; p = p.parentElement) {
-        if (!/auto|scroll/.test(getComputedStyle(p).overflowY)) continue;
-        const initial = p.scrollTop;
-        p.scrollTop = p.scrollHeight;
-        return { initial, end: p.scrollTop };
-      }
-    });
-    assert.ok(offset && offset.initial < 2 && offset.end > 100, 'completed booking brings the fare back into view before the user scrolls to the last field');
-  }
-  await requestAction.click();
-  if (lostResponse) {
-    await page.getByText(c.bookingPending, { exact: true }).waitFor();
-    await page.waitForFunction(() => {
-      const summary = document.querySelector('[data-testid="booking-summary"]');
-      if (!summary) return false;
-      const rect = summary.getBoundingClientRect();
-      return rect.y > 0 && summary.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + 20));
-    }, null, { timeout: 4000 });
-    await page.reload();
-    // T19 recovery: the read-only reconciliation finds the committed order on its own and navigates to it —
-    // no second booking is created and no manual retry is needed for a confirmed-present command.
-  }
-  await page.waitForURL(/\/order\/\d+$/).catch(async error => {
-    const diagnostic = await page.evaluate(() => {
-      const stored = {};
-      for (const [key, value] of Object.entries(localStorage)) if (key.startsWith('booking.')) stored[key] = value;
-      return { url: location.href, text: document.body.innerText, storage: stored };
-    });
-    console.error('Booking recovery diagnostic', diagnostic);
-    console.error('Booking recovery rows', db.prepare('SELECT o.id, o.status, c.request_id FROM orders o LEFT JOIN order_commands c ON c.order_id = o.id ORDER BY o.id').all());
-    throw error;
-  });
+  return { requestAction };
+}
+async function bookedOrder(page, expected) {
+  await page.waitForURL(url => url.origin === base && (expected === undefined ? /^\/order\/\d+$/.test(url.pathname) : url.pathname === `/order/${expected}`));
   return Number(new URL(page.url()).pathname.split('/').pop());
+}
+async function booking(page, options) {
+  const { requestAction } = await fillBooking(page, options);
+  await requestAction.click();
+  return bookedOrder(page);
+}
+const savedParcel = (page, customerId) => page.evaluate(key => JSON.parse(localStorage.getItem(key)), pendingKey(customerId));
+const orderIds = customerId => db.prepare('SELECT id FROM orders WHERE customer_id = ? ORDER BY id').all(customerId).map(row => row.id);
+const commandOrders = (customerId, requestId) => db.prepare('SELECT order_id FROM order_commands WHERE user_id = ? AND request_id = ?').all(customerId, requestId).map(row => row.order_id);
+async function requirePending(page, words) {
+  const summary = page.getByTestId('booking-summary');
+  await summary.getByText(words.bookingPending, { exact: true }).waitFor();
+  await summary.getByText(words.bookingRecoveryWait, { exact: true }).waitFor();
+  assert.equal(await button(summary, words.bookingEdit).isDisabled(), true, 'An unresolved booking must not become editable');
+  assert.equal(await button(summary, words.bookingDiscard).isDisabled(), true, 'An unresolved booking must not become discardable');
+}
+async function observedReceipt(trace, phase, disposition, orderId) {
+  await until(trace.report, ({ traffic }) => traffic.some(row => row.phase === phase && row.kind === 'receipt'
+    && row.disposition === disposition && row.orderId === orderId), `${phase}: missing expected command receipt response`);
+}
+async function coldParcelPage(old, trace, nextPhase) {
+  const context = old.context(), url = old.url();
+  await old.close(); // actual new document/client execution, but the same isolated storage profile
+  trace.begin(nextPhase);
+  const page = await scenarioPage(context);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  return page;
+}
+async function committedParcel(page, customerId, words, { verifyFare = false } = {}) {
+  const context = page.context(), trace = parcelLifecycleTrace(base);
+  const before = orderIds(customerId);
+  await context.route(trace.match, trace.handle);
+  try {
+    trace.begin('committed-submit');
+    const { requestAction } = await fillBooking(page, { words });
+    if (verifyFare) {
+      await requestAction.waitFor();
+      await page.getByTestId('booking-summary').getByText(words.noChangeBook, { exact: true }).waitFor();
+      const offset = await page.getByTestId('booking-summary').evaluate(summary => {
+        for (let p = summary.parentElement; p; p = p.parentElement) {
+          if (!/auto|scroll/.test(getComputedStyle(p).overflowY)) continue;
+          const initial = p.scrollTop;
+          p.scrollTop = p.scrollHeight;
+          return { initial, end: p.scrollTop };
+        }
+      });
+      assert.ok(offset && offset.initial < 2 && offset.end > 100, 'completed booking brings the fare back into view before the user scrolls to the last field');
+    }
+    await requestAction.click();
+    await observedReceipt(trace, 'committed-submit', 'receipt-held');
+    await requirePending(page, words);
+    await page.getByText(words.bookingOfflineSaved, { exact: true }).waitFor();
+    if (verifyFare) {
+      await page.waitForFunction(() => {
+        const summary = document.querySelector('[data-testid="booking-summary"]');
+        if (!summary) return false;
+        const rect = summary.getBoundingClientRect();
+        return rect.y > 0 && summary.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + 20));
+      }, null, { timeout: 4000 });
+    }
+    const saved = await savedParcel(page, customerId);
+    assert.ok(saved?.requestId, 'Committed command was not durable before the document closed');
+    const [committed] = commandOrders(customerId, saved.requestId);
+    assert.ok(committed, 'The response disappeared without a durable server command');
+    assert.deepEqual(orderIds(customerId), [...before, committed], 'Expected one committed parcel before restart');
+    page = await coldParcelPage(page, trace, 'committed-reopen');
+    const id = await bookedOrder(page, committed);
+    assert.equal(trace.verifyCommitted(id, orderRequest(saved)), saved.requestId, 'Recovery did not use the persisted identity');
+    assert.deepEqual(orderIds(customerId), [...before, id], 'Read-only recovery changed the order set');
+    assert.equal(await savedParcel(page, customerId), null, 'Successful reconciliation did not clear the saved command');
+    pass('committed reply lost: fresh document reads the exact receipt, creates no repeat POST, clears pending');
+    return { page, id };
+  } finally {
+    parcelLifecycle.push({ stage, scenario: 'committed', ...trace.report() });
+    await context.unroute(trace.match, trace.handle);
+  }
+}
+async function uncommittedParcel(page, customerId, words) {
+  const context = page.context(), trace = parcelLifecycleTrace(base);
+  const before = orderIds(customerId), detail = 'QA parcel lifecycle retry';
+  await context.route(trace.match, trace.handle);
+  try {
+    trace.begin('uncommitted-submit');
+    const { requestAction } = await fillBooking(page, { words, detail });
+    // Non-default fields distinguish a real replay from a new default parcel.
+    await button(page, `${words.stepperIncrease} ${words.parcelPieces}`).click();
+    const payer = aloud(words.parcelPayerRecipientNamed.replace('{name}', 'QA Recipient'));
+    await page.getByRole('radio', { name: payer, exact: true }).click();
+    await requestAction.click();
+    await observedReceipt(trace, 'uncommitted-submit', 'forwarded', null);
+    await requirePending(page, words);
+    await page.getByText(words.bookingOfflineSaved, { exact: true }).waitFor();
+    const saved = await savedParcel(page, customerId);
+    assert.ok(saved?.requestId, 'Lost request must remain saved before closing the document');
+    assert.equal(saved.payload.pieceCount, 2);
+    assert.equal(saved.payload.cashPayer, 'recipient');
+    assert.deepEqual(commandOrders(customerId, saved.requestId), [], 'A request dropped before the server produced a receipt');
+    assert.deepEqual(orderIds(customerId), before, 'A request dropped before the server made an order');
+    page = await coldParcelPage(page, trace, 'uncommitted-reopen');
+    await observedReceipt(trace, 'uncommitted-reopen', 'forwarded', null);
+    await requirePending(page, words);
+    assert.deepEqual(await savedParcel(page, customerId), saved, 'Fresh document did not preserve the original draft');
+    assert.deepEqual(orderIds(customerId), before, 'Opening the saved command must not submit it');
+    trace.begin('uncommitted-retry');
+    await button(page.getByTestId('booking-action'), words.retry).click();
+    const oldOrder = await bookedOrder(page);
+    assert.equal(trace.verifyUncommitted(oldOrder, orderRequest(saved)), saved.requestId, 'Retry did not use the persisted identity');
+    assert.deepEqual(commandOrders(customerId, saved.requestId), [oldOrder], 'Retry did not produce exactly one durable receipt');
+    assert.equal(Number(state(oldOrder).piece_count), 2, 'The accepted replay lost the parcel piece count');
+    assert.equal(state(oldOrder).cash_payer, 'recipient', 'The accepted replay changed the cash payer');
+    assert.deepEqual(orderIds(customerId), [...before, oldOrder]);
+    assert.equal(await savedParcel(page, customerId), null, 'Successful retry did not clear the saved command');
+    pass('request lost before commit: cold reopen remains pending; one explicit retry keeps the full wire identity');
+    trace.begin('cancel');
+    await cancelFree(page, words);
+    await atStatus(oldOrder, 'cancelled');
+    assert.equal(new URL(page.url()).pathname, `/order/${oldOrder}`, 'Cancellation must stay on the source parcel');
+    trace.begin('order-again-draft');
+    const again = button(page, words.orderAgain);
+    await again.waitFor();
+    await again.click();
+    await page.waitForURL(url => url.origin === base && url.pathname === '/book'
+      && url.searchParams.get('again') === String(oldOrder) && url.searchParams.get('service') === 'parcel');
+    const summary = page.getByTestId('booking-summary');
+    await summary.waitFor();
+    // Opening a copied draft is not consent to reorder. Editing the goods confirmation is a fresh action.
+    await button(page, words.sheetExpand).click();
+    const copied = words.orderAgainFrom.replace('{code}', orderCode(oldOrder));
+    await summary.getByText(visibleText(copied)).waitFor();
+    const copiedDetail = bookingField(page, words.parcelDetail);
+    await until(() => copiedDetail.inputValue(), value => value === detail, 'The cancelled parcel details were not copied');
+    const goods = page.getByRole('checkbox', { name: words.prohibitedConfirm, exact: true });
+    assert.equal(await goods.isChecked(), false, 'A new order must not inherit the old confirmation');
+    await goods.click();
+    const confirm = parcelRequest(page, words);
+    await until(() => confirm.isEnabled(), Boolean, 'Fresh fare not requestable after goods confirmation');
+    assert.equal(await savedParcel(page, customerId), null, 'Opening Order Again wrote a pending command');
+    assert.deepEqual(orderIds(customerId), [...before, oldOrder], 'Opening Order Again made an order');
+    trace.begin('order-again-submit');
+    await confirm.click();
+    const newOrder = await bookedOrder(page);
+    const freshCommand = trace.verifyReorder(oldOrder, newOrder);
+    assert.deepEqual(commandOrders(customerId, freshCommand), [newOrder]);
+    assert.deepEqual(orderIds(customerId), [...before, oldOrder, newOrder]);
+    const old = state(oldOrder), fresh = state(newOrder);
+    assert.equal(old.status, 'cancelled', 'Fresh order changed the cancelled parcel');
+    assert.equal(fresh.service, 'parcel');
+    assert.equal(Number(fresh.piece_count ?? 1), 1, 'Order Again must start with a fresh piece count, not replay the old parcel');
+    for (const field of ['pickup_city', 'dropoff_city', 'pickup_note', 'dropoff_note', 'detail', 'cash_payer'])
+      assert.equal(fresh[field], old[field], `Fresh booking changed the copied ${field}`);
+    assert.equal(await savedParcel(page, customerId), null);
+    pass('cancel and Order Again: original stays cancelled; opening only quotes, explicit confirmation creates a new command and order');
+    return { page, id: newOrder };
+  } finally {
+    parcelLifecycle.push({ stage, scenario: 'uncommitted and reorder', ...trace.report() });
+    await context.unroute(trace.match, trace.handle);
+  }
+}
+async function parcelMatrix() {
+  for (const [i, [locale, viewport]] of [['en', { width: 390, height: 844 }], ['ar', { width: 320, height: 568 }]].entries()) {
+    stage = `parcel lifecycle ${locale} ${viewport.width}x${viewport.height}`;
+    const phone = `059900071${i}`, words = copy[locale];
+    const account = await call('/auth/register', { body: { name: 'Parcel QA', phone, password, consent: true } });
+    const page = await newPage(locale, viewport, { observed: true });
+    await login(page, phone, words);
+    const recovered = await committedParcel(page, account.user.id, words);
+    const retried = await uncommittedParcel(recovered.page, account.user.id, words);
+    await retried.page.context().close();
+  }
+  assert.deepEqual(errors, [], 'Unhandled browser errors');
 }
 async function advance(page, id, current, next, code) {
   if (code) await field(page, current === 'at_pickup' ? c.pickupCodeLabel : current === 'returning' ? c.codeFromSender : c.codeFromRecipient).fill(code); // booked parcels name a recipient
@@ -272,7 +428,7 @@ async function advance(page, id, current, next, code) {
   await (current === 'at_pickup' || current === 'in_transit' ? advance.or(button(page, priceLabel(c.collectGotCash))) : advance).click();
   await atStatus(id, next);
 }
-try {
+async function fullScenario() {
   stage = 'recovery messaging when phone codes are unavailable';
   for (const language of ['en', 'ar']) for (const emailReset of [false, true]) {
     const page = await newPage(language), text = copy[language];
@@ -322,7 +478,8 @@ try {
   stage = 'signup and approval';
   await call('/auth/register', { body: { name: 'QA Administrator', email: 'admin@example.test', phone: '0599000709', password, consent: true } });
   await promote('0599000709');
-  const customerPage = await newPage(), driverPage = await newPage(), adminPage = await newPage();
+  let customerPage = await newPage('en', undefined, { observed: true });
+  const driverPage = await newPage(), adminPage = await newPage();
   const customerToken = await signup(customerPage, '0599000701', 'QA Customer');
   await signup(driverPage, '0599000702', 'QA Driver', true);
   await driverPage.getByText(c.pendingTitle, { exact: true }).waitFor();
@@ -445,11 +602,10 @@ try {
   }
 
   stage = 'booking retry';
-  const countBefore = db.prepare('SELECT COUNT(*) n FROM orders').get().n;
-  const id = await booking(customerPage, { lostResponse: true });
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n, countBefore + 1);
-  assert.equal(await customerPage.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('booking.')).length), 0);
-  pass('lost booking response and page reload recover exactly one order');
+  const { user: { id: customerId } } = await call('/me', { token: customerToken });
+  const recovered = await committedParcel(customerPage, customerId, c, { verifyFare: true });
+  const { id } = recovered;
+  customerPage = recovered.page;
 
   stage = 'driver acceptance and live map';
   // Deliver a fresh GPS fix while an upload is still in flight: it must be uploaded next, not discarded.
@@ -1388,11 +1544,17 @@ try {
   pass('price refusals and missed scheduled pickups show the right guidance');
   assert.deepEqual(errors, [], 'Unhandled browser errors');
   pass('driver earnings, admin mobile/tablet/desktop, Arabic order, zero unhandled browser errors');
+}
+
+try {
+  if (parcelOnly) await parcelMatrix();
+  else await fullScenario();
 } catch (error) {
   console.error('Location diagnostics', db.prepare('SELECT driver_id, updated_at FROM driver_locations').all(),
     db.prepare('SELECT id, driver_id, assigned_at, status FROM orders').all(), Date.now());
   console.error('Location requests', requests.filter(r => r.path === '/api/location'));
   for (const [i, page] of pages.entries()) {
+    if (page.isClosed()) continue;
     await page.screenshot({ path: join(output, `failure-${i}.png`), fullPage: true }).catch(() => {});
     writeFileSync(join(output, `failure-${i}.txt`), await page.locator('body').ariaSnapshot().catch(() => 'Page unavailable'));
     console.error('Page', i, await page.evaluate(async () => ({ path: location.pathname, visibility: document.visibilityState,
@@ -1402,7 +1564,7 @@ try {
   console.error(`FAILED at ${stage}`);
   throw error;
 } finally {
-  writeFileSync(join(output, 'results.json'), JSON.stringify({ checks, errors, stage, requests }, null, 2));
+  writeFileSync(join(output, 'results.json'), JSON.stringify({ checks, errors, stage, requests, parcelLifecycle }, null, 2));
   await browser.close();
   await shutdown();
   await new Promise(r => osrm.close(r));

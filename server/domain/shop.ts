@@ -11,6 +11,7 @@
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import type { PaymentRailId } from '../../src/payment-rails.ts';
+import { isShopGoodsTerms, SHOP_BASKET_TERMS_VERSION } from '../../src/shop-order-contract.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { officeState, returnCustody } from './office.ts';
 import {
@@ -463,24 +464,34 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }
 
   // ---------- place (called by createOrder inside the booking transaction) ----------
-  type LineInput = { itemId: number; qtyMilli: number; policy: ShopPolicy };
-  const lineInputs = (v: unknown): LineInput[] => {
+  type LineInput = { itemId: number; qtyMilli: number; policy: ShopPolicy; expectedByWeight?: boolean; expectedUnitAgorot?: number };
+  const lineInputs = (v: unknown, requireTerms = false): LineInput[] => {
     if (!Array.isArray(v) || v.length < 1 || v.length > 50) fail(400, 'invalid_input');
     return (v as Row[]).map(l => {
       if (!Number.isSafeInteger(l.itemId) || !Number.isSafeInteger(l.qtyMilli) || !shopPolicies.includes(l.policy)) fail(400, 'invalid_input');
-      return { itemId: l.itemId as number, qtyMilli: l.qtyMilli as number, policy: l.policy as ShopPolicy };
+      const quoted = l.expectedByWeight !== undefined || l.expectedUnitAgorot !== undefined;
+      if (requireTerms && !quoted) fail(400, 'invalid_input');
+      if (quoted && (typeof l.expectedByWeight !== 'boolean' || !Number.isSafeInteger(l.expectedUnitAgorot) || l.expectedUnitAgorot < 0)) fail(400, 'invalid_input');
+      return { itemId: l.itemId as number, qtyMilli: l.qtyMilli as number, policy: l.policy as ShopPolicy,
+        ...(quoted && { expectedByWeight: l.expectedByWeight as boolean, expectedUnitAgorot: l.expectedUnitAgorot as number }) };
     });
+  };
+  // One bounded catalogue read for all lines: do not mix revisions across individually awaited item queries.
+  const catalogueFor = async (merchantId: number, itemIds: number[]) => {
+    const ids = [...new Set(itemIds)];
+    const rows = ids.length ? await db.all(`SELECT * FROM merchant_items WHERE merchant_id = ? AND id IN (${ids.map(() => '?').join(',')})`, merchantId, ...ids) : [];
+    return new Map(rows.map(i => [Number(i.id), i]));
   };
   /** Prices the basket from the shop's current items. Weighed: 50 g to 50 kg; counted: whole units up to 99. */
   const pricedLines = async (merchantId: number, inputs: LineInput[]) => {
-    const out = [];
+    const out = [], catalogue = await catalogueFor(merchantId, inputs.map(l => l.itemId));
     for (const l of inputs) {
-      const item = await db.one('SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ?', l.itemId, merchantId);
-      if (!item) fail(409, 'unavailable_item');
-      if (!item!.available) fail(409, 'unavailable_item');
-      const byWeight = !!item!.by_weight;
+      const item = catalogue.get(l.itemId) ?? fail(409, 'unavailable_item');
+      if (!item.available) fail(409, 'unavailable_item');
+      const byWeight = !!item.by_weight;
+      if (l.expectedByWeight !== undefined && (l.expectedByWeight !== byWeight || l.expectedUnitAgorot !== Number(item.price_agorot))) fail(409, 'price_changed');
       if (byWeight ? l.qtyMilli < 50 || l.qtyMilli > 50_000 : l.qtyMilli < 1000 || l.qtyMilli > 99_000 || l.qtyMilli % 1000 !== 0) fail(400, 'invalid_input');
-      out.push({ ...l, item: item!, byWeight, unit: Number(item!.price_agorot), estimate: lineAgorot(Number(item!.price_agorot), l.qtyMilli) });
+      out.push({ ...l, item, byWeight, unit: Number(item.price_agorot), estimate: lineAgorot(Number(item.price_agorot), l.qtyMilli) });
     }
     return out;
   };
@@ -514,9 +525,12 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (Math.abs(dropoff.latitude - m.lat) < 0.0004 && Math.abs(dropoff.longitude - m.lng) < 0.0004) fail(400, 'same_place');
     const contact = normalizePhone(String(body.contact ?? '')) ?? fail(400, 'invalid_phone');
     if (await cashPaused(user.id, now)) fail(409, 'shop_cash_paused');
-    const lines = await pricedLines(m.id, lineInputs(body.lines));
+    const expected = body.expectedGoodsAgorot;
+    const guarded = isShopGoodsTerms(expected);
+    if (expected !== null && typeof expected === 'object' && !guarded) fail(400, 'invalid_input');
+    const lines = await pricedLines(m.id, lineInputs(body.lines, guarded));
     const estimate = lines.reduce((sum, l) => sum + l.estimate, 0);
-    if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed'); // prices moved since the cart
+    if (expected != null && (guarded ? expected.totalAgorot : expected) !== estimate) fail(409, 'price_changed');
     if ((body.expectedDeliveryFeeAgorot !== undefined && body.expectedDeliveryFeeAgorot !== Number(m.delivery_fee_agorot))
       || (body.expectedServiceFeeAgorot !== undefined && body.expectedServiceFeeAgorot !== Number(m.service_fee_agorot))) fail(409, 'price_changed');
     if (estimate < Number(m.min_order_agorot)) fail(409, 'below_minimum');
@@ -670,18 +684,21 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('POST', '/api/orders/:id/shop/again', async ({ user, params }) => {
     const { r, s } = await customerOrder(user, Number(params[0]));
     const m = await db.one('SELECT * FROM merchants WHERE id = ?', s.merchant_id);
-    if (!m || (m.status !== 'active' && m.status !== 'paused')) fail(404, 'not_found');
+    if (!m || (m.status !== 'active' && m.status !== 'paused') || (deps.profileModes && m.published_at == null)) fail(404, 'not_found');
     if (!isServiceCity(m!.city)) fail(409, 'shop_town_closed');
     const placed = JSON.parse((await db.one("SELECT body FROM shop_snapshots WHERE order_id = ? AND reason = 'placement' ORDER BY id LIMIT 1", r.id))!.body).lines as ShopLine[];
-    const lines: LineInput[] = [], changes: { itemId: number; nameAr: string; nameEn: string; kind: 'price' | 'unavailable'; fromAgorot: number; toAgorot: number | null }[] = [];
+    const catalogue = await catalogueFor(Number(m!.id), placed.flatMap(l => l.itemId == null ? [] : [l.itemId]));
+    const items: MerchantItem[] = [], lines: (LineInput & { byWeight: boolean })[] = [], changes: { itemId: number; nameAr: string; nameEn: string; kind: 'price' | 'unavailable'; fromAgorot: number; toAgorot: number | null }[] = [];
     for (const l of placed) {
       if (l.itemId == null) continue;
-      const item = await db.one('SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ?', l.itemId, m!.id);
-      if (!item || !item.available) { changes.push({ itemId: l.itemId, nameAr: l.nameAr, nameEn: l.nameEn, kind: 'unavailable', fromAgorot: l.unitAgorot, toAgorot: null }); continue; }
+      const item = catalogue.get(l.itemId);
+      // The old quantity has no meaning under a different selling unit. Let the customer add the new form deliberately.
+      if (!item || !item.available || !!item.by_weight !== l.byWeight) { changes.push({ itemId: l.itemId, nameAr: l.nameAr, nameEn: l.nameEn, kind: 'unavailable', fromAgorot: l.unitAgorot, toAgorot: null }); continue; }
       if (Number(item.price_agorot) !== l.unitAgorot) changes.push({ itemId: l.itemId, nameAr: item.name_ar, nameEn: item.name_en, kind: 'price', fromAgorot: l.unitAgorot, toAgorot: Number(item.price_agorot) });
-      lines.push({ itemId: l.itemId, qtyMilli: l.qtyMilli, policy: l.policy });
+      lines.push({ itemId: l.itemId, qtyMilli: l.qtyMilli, policy: l.policy, byWeight: l.byWeight });
+      items.push(itemView(item));
     }
-    return { merchant: await merchantView(m!), lines, changes, dropoffCity: r.dropoff_city,
+    return { merchant: await merchantView(m!), basketTermsVersion: SHOP_BASKET_TERMS_VERSION, lines, items, changes, dropoffCity: r.dropoff_city,
       dropoffPoint: r.dropoff_lat == null ? null : { latitude: r.dropoff_lat, longitude: r.dropoff_lng }, dropoffNote: r.dropoff_note };
   });
   // CON-08: the customer rates the shop and the shop rates the customer, separately from the captain, once each.
