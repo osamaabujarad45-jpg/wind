@@ -14,9 +14,9 @@ A capability counts only when a person can reach it and the server enforces it. 
 - [x] Storefront: item choices, the shop's own front, the trip drawn as a road (#322).
 - [x] Enforced: "don't match us again" on every path that shows or assigns work; the shop's rush and days off in the storefront, checkout and accept time; support's fault record only by support, on an ended or held order; shop goods and commission in the owner's figures.
 - [x] Rejected: the cap of two open cash orders. It counted shops and offices that send several parcels a day as fraud. The limit on searching orders stays. The unused five-minute stall detector went with it.
-- [ ] Several missing items in one question, and one answer per item (server ready since wave 5, no screen).
-- [ ] The owner's figures (`/api/admin/treasury/*`) on the admin cash screen.
-- [x] Decided and wired: intercity corridor reliability board (`GET /api/corridors/reliability`) on `src/app/roads.tsx`, and failed-push review queue (`GET/POST /api/admin/outbox/*`) plus runtime intake pause/resume (`GET/POST /api/admin/intake`) on `src/app/admin/index.tsx` (zero extra tabs, zero text-budget growth).
+- [x] Several missing items in one question, and one answer per item (#325).
+- [ ] The owner's figures (`/api/admin/treasury/*`) on the admin cash screen (open in #327: 4/4 CI green, Reviewer #1 approved, awaiting Reviewer #2 non-writer money review).
+- [x] Decided and wired: intercity corridor reliability board (`GET /api/corridors/reliability`) on `src/app/roads.tsx`, and failed-push review queue (`GET/POST /api/admin/outbox/*`) plus runtime intake pause/resume (`GET/POST /api/admin/intake`) on `src/app/admin/index.tsx` (zero extra tabs, zero text-budget growth, #326).
 
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
 - [ ] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs.
