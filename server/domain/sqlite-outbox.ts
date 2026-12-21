@@ -211,8 +211,18 @@ export class SqlitePushOutbox {
 
   /** Claim up to `limit` due rows under a short BEGIN IMMEDIATE lock (zero network I/O inside lock). */
   async claimBatch(limit = 8, now = Date.now()): Promise<SqliteOutboxRow[]> {
-    const { db, all, run } = this.deps;
+    const { db, one, all, run } = this.deps;
     return db.scope(async () => {
+      // Avoid acquiring a SQLite write lock on every 2s background sweep when nothing is due, expired, or exhausted.
+      const due = await one(
+        `SELECT 1 FROM push_outbox
+         WHERE status IN ('pending','processing')
+           AND (lease_until IS NULL OR lease_until <= ?)
+           AND (attempts >= ? OR expires_at <= ? OR next_attempt_at <= ?)
+         LIMIT 1`,
+        now, this.maxAttempts, now, now,
+      );
+      if (!due) return [];
       await db.exec('BEGIN IMMEDIATE');
       try {
         await run(
