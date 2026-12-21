@@ -1,5 +1,7 @@
 # Self-Hosted Geo Pipeline Evaluation: PMTiles + Valhalla
 
+**21 Dec 2026: removed, no caller.** `src/geo-pipeline.ts`, its check script and the admin probe are gone from the code; the evaluation below is kept as history.
+
 Status: **Evaluation & fail-closed foundation (`src/geo-pipeline.ts`)** — not yet activated in production. Production remains on OSRM MLD (`wind-osrm`) + baseline MapLibre tiles until every gate below passes and the owner authorizes cutover.
 
 ## 1. Why evaluate PMTiles + Valhalla for Wind (Palestine / West Bank)

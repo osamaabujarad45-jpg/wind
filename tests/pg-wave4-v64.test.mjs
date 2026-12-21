@@ -31,29 +31,13 @@ try {
   const driver = await call('/auth/register', { body: { phone: '0599640003', name: 'Driver V64', password: 'synthetic-v64-password', role: 'driver', vehicle: 'car' } });
   await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
 
-  // 1. Place Codes live on PostgreSQL 18: create, resolve, revoke, and deleteAccount erasure.
-  const share1 = await call('/place-codes', {
-    token: customer.token,
-    body: { latitude: 31.9038, longitude: 35.2034, entranceRole: 'gate', label: 'North Gate', ttlHours: 24 },
-  });
-  assert.match(share1.code, /^WD-RAM-/);
-  assert.match(share1.shareToken, /^[a-f0-9]{48}$/);
-
-  const resolved = await call(`/place-codes/${share1.shareToken}`, { token: driver.token });
-  assert.equal(resolved.shared, true);
-  assert.equal(resolved.code, share1.code);
-  assert.equal(resolved.entranceRole, 'gate');
-  assert.equal(resolved.label, 'North Gate');
-
-  const revoked = await call('/place-codes/revoke', { token: customer.token, body: { shareToken: share1.shareToken } });
-  assert.equal(revoked.revoked, true);
-  await call(`/place-codes/${share1.shareToken}`, { token: driver.token, expect: 404 });
-
-  // Keep a live share to verify deleteAccount wipes it cleanly on PG.
-  const share2 = await call('/place-codes', {
-    token: customer.token,
-    body: { latitude: 31.9041, longitude: 35.2039, entranceRole: 'main', label: 'Door', ttlHours: 24 },
-  });
+  // 1. A stored place-code share (no route writes them any more) must still be erased by deleteAccount on PG.
+  await persistence.run(
+    `INSERT INTO place_code_shares(token_hash,owner_user_id,place_code,city_id,lat,lng,entrance_role,label,expires_at,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?)`,
+    'a'.repeat(64), customer.user.id, 'WD-RAM-507S-39WK', 'ramallah', 31.9041, 35.2039, 'main', 'Door', Date.now() + 86_400_000, Date.now(),
+  );
+  assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM place_code_shares WHERE owner_user_id = ?', customer.user.id)).n), 1);
 
   // 2. Merchant KDS live on PostgreSQL 18: busy throttle (+20 min) & holiday dates.
   const now = Date.now();
@@ -94,9 +78,8 @@ try {
 
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM place_code_shares WHERE owner_user_id = ?', customer.user.id)).n), 0);
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', customer.user.id, customer.user.id)).n), 0);
-  await call(`/place-codes/${share2.shareToken}`, { token: driver.token, expect: 404 });
 
-  console.log('PG v64 migration: place_code_shares, merchant_kds_state, user_pair_blocks CRUD and account erasure passed');
+  console.log('PG v64 migration: merchant_kds_state and user_pair_blocks CRUD, place_code_shares and account erasure passed');
 } finally {
   await shutdown();
 }

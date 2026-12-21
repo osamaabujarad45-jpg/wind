@@ -1,11 +1,10 @@
-// Wave 4 Step 3 (Phase 43): Corridor Reliability Board & Honest Pooled ETA v2.
+// Wave 4 Step 3 (Phase 43): Corridor Reliability Board.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildCorridorBoard,
-  honestPooledEtaSeconds,
   WEST_BANK_CORRIDORS,
 } from '../src/corridor-reliability.ts';
 import { apiCaller } from './support/api.mjs';
@@ -33,23 +32,7 @@ const ramJer = board.find(c => c.key === 'ramallah:jericho');
 assert.equal(ramJer.state, 'slow'); // Zaatra lists ramallah
 assert.equal(ramJer.delayMinutes, 15);
 
-// 2. Honest Pooled ETA v2: explicitly accounts for stop dwell, detour, checkpoint delay, and conformal interval.
-const directOnly = honestPooledEtaSeconds({ directSeconds: 1800, extraStopsCount: 0, detourSeconds: 0, corridorDelayMinutes: 0 });
-const pooledDelayed = honestPooledEtaSeconds({
-  directSeconds: 1800,
-  extraStopsCount: 2,
-  detourSeconds: 300,
-  corridorDelayMinutes: 15,
-  calibrationResidualsSeconds: [60, 90, 120, 150, 180, 210, 240, 270, 300, 360],
-});
-assert.equal(pooledDelayed.dwellSeconds, 480);
-assert.equal(pooledDelayed.corridorDelaySeconds, 900);
-assert.equal(pooledDelayed.predictedSeconds, 1800 + 480 + 300 + 900);
-assert.equal(pooledDelayed.calibrated, true);
-assert.ok(pooledDelayed.predictedSeconds > directOnly.predictedSeconds);
-assert.equal(pooledDelayed.maxSeconds - pooledDelayed.predictedSeconds, pooledDelayed.predictedSeconds - pooledDelayed.minSeconds);
-
-// 3. Live SQLite API test: public 200, filter by from/to, invalid city 400, live admin checkpoint + driver report reflected.
+// 2. Live SQLite API test: public 200, filter by from/to, invalid city 400, live admin checkpoint + driver report reflected.
 const dir = mkdtempSync(join(tmpdir(), 'wind-corridor-'));
 process.env.DB_PATH = join(dir, 'corridor.db');
 process.env.WIND_LOCAL_TEST = '1';

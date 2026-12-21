@@ -4,6 +4,8 @@
 
 Use the [execution plan](wind-v5.1-plan.md) for dependencies and [E01–E58 findings](wind-v5.1-audit.md) for source, owner and pass conditions. Previous checkmarks remain tied to their recorded revisions. All delivery and acceptance below is pending on the selected candidate.
 
+21 Dec 2026: removed, no caller: servees pass, deadhead matcher, motion engine and pooled ETA, PMTiles/Valhalla geo pipeline and admin probe, place codes API, CSV batch parcel API and `src/app-flavor.ts`; also `googlePreviewPath` (T13 below).
+
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
 - [ ] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs.
 - [ ] **P0 C** — Capture installed-client fixtures and verify restart, uncertain writes, actor changes and one durable outcome for every supported action.

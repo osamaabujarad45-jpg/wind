@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { defaultSettings, quote } from '../src/model.ts';
 import { deadlineSeconds, noteResponseClock } from '../src/api-clock.ts';
 import { arrivingNow, backtracks, bearing, ease, etaBucket, etaRange, fitBounds, fromLngLat, kmLabel, fromDriver, glideMs, glider, labelField, metersPerPixelAtCoordinate, nearLine, onRoad, overviewFrame, roadPath, routeFramePoints, shownApproach, toLngLat, turn, validPrivateApproach } from '../src/map-math.ts';
-import { SIGNIFICANT_MOVEMENT_METRES, approachKey, canShowOnRenderer, googleApproachPath, googlePreviewPath, resolveMapProvider, routeProvider, selectRenderer } from '../src/map-provider.ts';
+import { SIGNIFICANT_MOVEMENT_METRES, approachKey, canShowOnRenderer, googleApproachPath, resolveMapProvider, routeProvider, selectRenderer } from '../src/map-provider.ts';
 import { apiCaller } from './support/api.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-map-'));
@@ -331,12 +331,6 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.notEqual(key({ id: 7, driverId: 3 }), approachKey({ id: 7, driverId: 3 }, { latitude: 32, longitude: 35.001 }, 'osrm'), 'a stop change drops the kept ETA');
   assert.notEqual(key({ id: 7, driverId: 3 }), approachKey({ id: 7, driverId: 3 }, target, 'google'), 'a provider change drops the kept ETA');
   assert.equal(approachKey({ id: 7, driverId: null }, target, 'osrm'), approachKey({ id: 7 }, target, 'osrm'), 'no driver means no driver, however it is spelled');
-  // T13: the booking screen's only Google call, billed as a first shown preview or a changed pin pair — never
-  // a rerender, refocus or poll; the server 400s anything else (T08's policy table).
-  assert.equal(googlePreviewPath({ latitude: 31.90411, longitude: 35.20421 }, { latitude: 32.2215, longitude: 35.2601 }, false),
-    '/route/google?from=31.90411,35.20421&to=32.22150,35.26010&trigger=preview&shown=1');
-  assert.equal(googlePreviewPath({ latitude: 31.90411, longitude: 35.20421 }, { latitude: 32.2215, longitude: 35.2601 }, true),
-    '/route/google?from=31.90411,35.20421&to=32.22150,35.26010&trigger=destination&changed=1');
   // T14: tracking's approach bills as a first shown preview, then only for a significant foreground movement;
   // the client threshold mirrors the server's policy constant (kept in step by this source read).
   assert.equal(googleApproachPath({ latitude: 31.9, longitude: 35.2 }, { latitude: 32.2, longitude: 35.26 }, 0),
@@ -347,7 +341,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.match(serverRouting, /SIGNIFICANT_MOVEMENT_METRES = 250;/);
   assert.match(readFileSync(new URL('../src/map-provider.ts', import.meta.url), 'utf8'), /SIGNIFICANT_MOVEMENT_METRES = 250;/);
   const bookSource = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
-  assert.ok(!bookSource.includes('googlePreviewPath'), 'the booking map is the baseline renderer: it never bills a Google preview');
+  assert.ok(!bookSource.includes('/route/google'), 'the booking map is the baseline renderer: it never bills a Google preview');
   assert.ok(bookSource.includes('canShowOnRenderer'), 'the booking preview is provenance-guarded like every other line');
   // T14/T15: the road hook gates billable approach calls on foreground and movement, and the anonymous
   // tracking page forces the free baseline regardless of a Google-capable build.

@@ -1,5 +1,5 @@
 // Horizon 1: Global Market Pack Engine, multi-currency formatting, international E.164 phone normalization,
-// timezone-aware same-day cutoffs, geo-resolution, and live GET /api/markets discovery.
+// and live GET /api/markets discovery.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,14 +9,11 @@ import {
   DEFAULT_MARKET_ID,
   fromMinorUnits,
   isMarketId,
-  isValidMarketPhone,
   marketById,
   marketPacks,
   normalizeMarketPhone,
   publicMarketSummary,
-  resolveMarketForPoint,
   resolveSessionMarket,
-  sameDayOpenForMarket,
   toMinorUnits,
 } from '../src/market-pack.ts';
 import { formatMoney } from '../src/format-money.ts';
@@ -91,10 +88,9 @@ assert.equal(normalizeMarketPhone('0791234567', 'jo'), '+962791234567');
 assert.equal(normalizeMarketPhone('+962 79 123 4567', 'jo'), '+962791234567');
 assert.equal(normalizeMarketPhone('0501234567', 'ae'), '+971501234567');
 assert.equal(normalizeMarketPhone('+966551234567', 'sa'), '+966551234567');
-assert.equal(isValidMarketPhone('0599123456', 'ps'), true);
-assert.equal(isValidMarketPhone('0791234567', 'ps'), false);
-assert.equal(isValidMarketPhone('0599123456', 'jo'), false);
-assert.equal(isValidMarketPhone('12345', 'ae'), false);
+assert.equal(normalizeMarketPhone('0791234567', 'ps'), null);
+assert.equal(normalizeMarketPhone('0599123456', 'jo'), null);
+assert.equal(normalizeMarketPhone('12345', 'ae'), null);
 // Reject malformed grammar (garbage letters, duplicate/mid-string '+', invalid '00' prefix, unbalanced parens).
 for (const bad of [
   'foo0599123456',
@@ -113,24 +109,7 @@ for (const bad of [
   assert.equal(normalizeMarketPhone(bad, 'ps'), null, `must reject malformed phone: ${bad}`);
 }
 
-// 4. Timezone-aware same-day cutoff check.
-// 2026-06-15T10:30:00Z -> 13:30 Asia/Hebron (UTC+3, closed >=12), 13:30 Asia/Amman (UTC+3, open <14), 14:30 Asia/Dubai (UTC+4, open <16).
-const summerMiddayUtc = Date.UTC(2026, 5, 15, 10, 30, 0);
-assert.equal(sameDayOpenForMarket(summerMiddayUtc, ps), false);
-assert.equal(sameDayOpenForMarket(summerMiddayUtc, jo), true);
-assert.equal(sameDayOpenForMarket(summerMiddayUtc, ae), true);
-assert.equal(sameDayOpenForMarket(summerMiddayUtc, sa), true);
-assert.equal(sameDayOpenForMarket(Number.NaN, ps), false);
-
-// 5. Geo-resolution across Palestine, Amman, Dubai, Riyadh, and out-of-area.
-assert.equal(resolveMarketForPoint({ latitude: 31.9038, longitude: 35.2034 })?.market.id, 'ps');
-assert.equal(resolveMarketForPoint({ latitude: 31.9539, longitude: 35.9106 })?.market.id, 'jo');
-assert.equal(resolveMarketForPoint({ latitude: 31.9539, longitude: 35.9106 }, { activeOnly: true }), null);
-assert.equal(resolveMarketForPoint({ latitude: 25.2048, longitude: 55.2708 })?.market.id, 'ae');
-assert.equal(resolveMarketForPoint({ latitude: 24.7136, longitude: 46.6753 })?.market.id, 'sa');
-assert.equal(resolveMarketForPoint({ latitude: 51.5074, longitude: -0.1278 }), null);
-
-// 6. Live HTTP test for additive GET /api/markets & GET /api/markets/:id.
+// 4. Live HTTP test for additive GET /api/markets & GET /api/markets/:id.
 const dir = mkdtempSync(join(tmpdir(), 'wind-markets-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
@@ -153,4 +132,4 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
-console.log('market-pack: ok (4 markets, 0/2/3-decimal money, E.164 phones, timezone cutoffs, geo-resolution, GET /api/markets)');
+console.log('market-pack: ok (4 markets, 0/2/3-decimal money, E.164 phones, GET /api/markets)');

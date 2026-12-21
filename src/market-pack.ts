@@ -1,14 +1,14 @@
 // Horizon 1 — Global Market Pack Engine (Palestine First -> MENA -> Worldwide).
 // Shared by the app and API server; imports only the leaf service-area geometry so there are no cycles.
-import { cities, crowKm, serviceCities, SERVICE_KM, type Point } from './service-area.ts';
+import { cities, serviceCities, SERVICE_KM } from './service-area.ts';
 
 export type MarketId = 'ps' | 'jo' | 'ae' | 'sa';
 export type CurrencyCode = 'ILS' | 'JOD' | 'AED' | 'SAR';
 export type CurrencyExponent = 0 | 2 | 3;
 export type PaymentMethod = 'cash' | 'card' | 'apple_pay' | 'google_pay' | 'mada';
-export type MarketStatus = 'active' | 'planned';
+type MarketStatus = 'active' | 'planned';
 
-export type MarketZone = {
+type MarketZone = {
   readonly id: string;
   readonly ar: string;
   readonly en: string;
@@ -225,22 +225,6 @@ export function toMinorUnits(major: number, market: Pick<MarketPack, 'currency'>
   return rounded === 0 ? 0 : sign * rounded;
 }
 
-const hourFormatters = new Map<string, Intl.DateTimeFormat>();
-function hourInTimeZone(at: number, timeZone: string): number {
-  let fmt = hourFormatters.get(timeZone);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' });
-    hourFormatters.set(timeZone, fmt);
-  }
-  return Number(fmt.format(at));
-}
-
-/** Timezone-aware same-day cutoff check for any configured market. */
-export function sameDayOpenForMarket(at: number, market: Pick<MarketPack, 'timeZone' | 'sameDayCutoffHour'>): boolean {
-  if (!Number.isFinite(at) || Math.abs(at) > 8.64e15) return false;
-  return hourInTimeZone(at, market.timeZone) < market.sameDayCutoffHour;
-}
-
 function toAsciiDigits(raw: string): string {
   return raw
     .replace(/[\u0660-\u0669]/g, ch => String(ch.charCodeAt(0) - 0x0660))
@@ -317,30 +301,6 @@ export function normalizeMarketPhone(raw: string, marketId: MarketId = DEFAULT_M
   }
 
   return null;
-}
-
-export function isValidMarketPhone(raw: string, marketId: MarketId = DEFAULT_MARKET_ID): boolean {
-  return normalizeMarketPhone(raw, marketId) !== null;
-}
-
-/** Finds the nearest served market and zone for a GPS coordinate. */
-export function resolveMarketForPoint(
-  point: Point,
-  options: { activeOnly?: boolean } = {},
-): { market: MarketPack; zone: MarketZone; distanceKm: number } | null {
-  if (!Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) return null;
-  let best: { market: MarketPack; zone: MarketZone; distanceKm: number } | null = null;
-  for (const pack of marketPacks) {
-    if (options.activeOnly && pack.status !== 'active') continue;
-    for (const zone of pack.zones) {
-      if (!zone.active) continue;
-      const distanceKm = crowKm(point, zone);
-      if (distanceKm <= pack.serviceKm && (!best || distanceKm < best.distanceKm)) {
-        best = { market: pack, zone, distanceKm };
-      }
-    }
-  }
-  return best;
 }
 
 /** Safe public projection returned by GET /api/markets and GET /api/markets/:id. */

@@ -63,13 +63,10 @@ import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
-import { placeCodeSharesReady, registerPlaceCodeRoutes } from './domain/place-codes.ts';
-import { registerBatchParcelRoutes } from './domain/batch-parcel.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { registerMerchantKdsRoutes } from './domain/merchant-kds.ts';
 import { pairBlocksTableReady, registerPairBlockRoutes } from './domain/dispatch-chaos.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
-import { registerGeoPipelineRoutes } from './domain/geo-probe.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1322,20 +1319,6 @@ const ops = new Ops(persistence, fail);
 registerOpsRoutes(route, ops);
 const intake = new IntakeController({ db: persistence, one, run });
 registerIntakeRoutes(route, { db: persistence, intake, fail, need });
-registerPlaceCodeRoutes(route, { db: persistence, one, run, fail, limit });
-registerBatchParcelRoutes(route, {
-  db: persistence, one, run, fail,
-  need: (user, ...roles) => need(user as User, ...(roles as Role[])),
-  needActive: user => needActive(user as User),
-  limit, enabledServices,
-  isIntakePaused: () => intake.isPaused(),
-  readSettings: () => settings(),
-  hasPlus: async userId => (await activePlan(userId, 'customer')) === 'plus',
-  readBookingReceipt: (userId, requestId) => readBookingReceipt(one, userId, requestId),
-  getOrder: (id, user) => getOrder(id, user as User),
-  createOrder: (user, input) => createOrder(user as User, input),
-  payloadHash: input => payloadHash(priorityIdentity(input as Row)),
-});
 registerTreasuryRoutes(route, {
   db: persistence, fail,
   need: (user, ...roles) => need(user as User, ...(roles as Role[])),
@@ -1343,12 +1326,6 @@ registerTreasuryRoutes(route, {
 registerMerchantKdsRoutes(route, { db: persistence, one, all, run, fail, limit });
 registerPairBlockRoutes(route, { db: persistence, one, all, run, fail, limit });
 const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), fail, clientIp: clientAddress, limit });
-registerGeoPipelineRoutes(route, {
-  readRoads: () => roads(),
-  need: (user, ...roles) => need(user as User, ...(roles as Role[])),
-  limit,
-  osrmUrl: () => osrmUrl,
-});
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({
@@ -2103,6 +2080,9 @@ export async function purgeExpiredQuotes(now = Date.now()) {
   return (await run('WITH due AS (SELECT id FROM quotes WHERE consumed_at IS NULL AND expires_at < ? LIMIT 500 FOR UPDATE SKIP LOCKED) DELETE FROM quotes q USING due WHERE q.id = due.id', now - DAY)).changes;
 }
 
+const placeCodeSharesExist = async () => persistence.backend === 'postgres'
+  ? !!(await one("SELECT to_regclass('place_code_shares') AS t"))?.t
+  : !!(await one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'place_code_shares'"));
 async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
@@ -2134,7 +2114,8 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
-    if (await placeCodeSharesReady(persistence)) (await run('DELETE FROM place_code_shares WHERE owner_user_id = ?', user.id));
+    // No route writes place_code_shares any more; rows from earlier releases are still personal data.
+    if (await placeCodeSharesExist()) (await run('DELETE FROM place_code_shares WHERE owner_user_id = ?', user.id));
     if (await pairBlocksTableReady(persistence)) (await run('DELETE FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', user.id, user.id));
     (await run('DELETE FROM hidden_recipients WHERE user_id = ?', user.id)); // the phones they hid are personal data too
     // Public place submissions are separate from private saved places. Approved rows keep their

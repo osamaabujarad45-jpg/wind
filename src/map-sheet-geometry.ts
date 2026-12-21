@@ -4,18 +4,18 @@
 // Zero React Native runtime dependency so it runs identically in app, web, and Node contract tests.
 import { sheet, sizes } from './theme.ts';
 
-export type Rect = { left: number; top: number; right: number; bottom: number };
+type Rect = { left: number; top: number; right: number; bottom: number };
 
 export const SHEET_PEEK_MAX = sheet.peekMax;
-export const SHEET_FULL_RATIO = sheet.full;
+const SHEET_FULL_RATIO = sheet.full;
 export const SHEET_GRIP_AREA = sheet.grip.area;
-export const SHEET_NON_EXPANDABLE_GRIP = 16;
-export const SHEET_HEADER_MIN = 144;
-export const SHEET_SIDE_WIDTH = sheet.side;
+const SHEET_NON_EXPANDABLE_GRIP = 16;
+const SHEET_HEADER_MIN = 144;
+const SHEET_SIDE_WIDTH = sheet.side;
 export const SHEET_CONTENT_MAX_WIDTH = sizes.contentMax;
-export const SIDE_SHEET_MAX_HEIGHT = 520;
+const SIDE_SHEET_MAX_HEIGHT = 520;
 
-export type MapSheetGeometryInput = {
+type MapSheetGeometryInput = {
   viewportWidth: number;
   viewportHeight: number;
   roomHeight?: number;
@@ -38,7 +38,7 @@ export type MapSheetGeometryInput = {
   rtl?: boolean;
 };
 
-export type MapSheetGeometry = {
+type MapSheetGeometry = {
   side: boolean;
   centeredTablet: boolean;
   sheetWidth: number;
@@ -165,61 +165,4 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
     mapStripRatio,
     sheetRectClosed,
   };
-}
-
-/**
- * Compute the safe map-chrome viewport rect that stays strictly clear of top chrome, system insets,
- * and the closed MapSheet (portrait, centered 711dp tablet, or RTL/LTR landscape side sheet).
- * Prevents V7 overlaps between floating chips/captions and the sheet header.
- */
-export function computeFloatingChromeSafeRect(input: {
-  viewportWidth: number;
-  viewportHeight: number;
-  layout: MapSheetGeometry;
-  rtl: boolean;
-  topChromeHeight?: number;
-  margin?: number;
-}): Rect {
-  const { viewportWidth, viewportHeight, layout, rtl } = input;
-  const topChromeHeight = safeNonNeg(input.topChromeHeight, 0);
-  const margin = safeNonNeg(input.margin, 8);
-
-  if (layout.side) {
-    const left = rtl ? layout.sheetWidth + margin : margin;
-    const right = rtl ? viewportWidth - margin : viewportWidth - layout.sheetWidth - margin;
-    return {
-      left: Math.min(left, right),
-      top: topChromeHeight + margin,
-      right: Math.max(left, right),
-      bottom: Math.max(topChromeHeight + margin, viewportHeight - margin),
-    };
-  }
-
-  const bottom = Math.max(topChromeHeight + margin, layout.sheetRectClosed.top - margin);
-  return {
-    left: margin,
-    top: topChromeHeight + margin,
-    right: Math.max(margin, viewportWidth - margin),
-    bottom,
-  };
-}
-
-const isValidRect = (r: Rect): boolean =>
-  Number.isFinite(r.left) &&
-  Number.isFinite(r.top) &&
-  Number.isFinite(r.right) &&
-  Number.isFinite(r.bottom) &&
-  r.left <= r.right &&
-  r.top <= r.bottom;
-
-/** True when two valid axis-aligned rectangles overlap (optionally inflated by a minimum touch-separation gap). */
-export function rectsOverlap(a: Rect, b: Rect, gapPx = 0): boolean {
-  if (!isValidRect(a) || !isValidRect(b)) return false;
-  const gap = safeNonNeg(gapPx, 0);
-  return (
-    a.left < b.right + gap &&
-    a.right + gap > b.left &&
-    a.top < b.bottom + gap &&
-    a.bottom + gap > b.top
-  );
 }

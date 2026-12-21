@@ -11,8 +11,6 @@ import { resolveMarketPaymentRails } from '../src/payment-rails.ts';
 import {
   buildCustomerWalletSummary,
   classifyWalletCredit,
-  maxApplicableWalletMinor,
-  validateWalletApplication,
 } from '../src/wallet-contract.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -55,27 +53,6 @@ assert.equal(joWallet.currency.code, 'JOD');
 assert.equal(joWallet.currency.exponent, 3);
 assert.equal(joWallet.availableMinor, 2500);
 assert.equal(joWallet.availableMajor, 2.5);
-
-// 2. Max applicable & fail-closed wallet application validation.
-assert.equal(maxApplicableWalletMinor(2000, 1500), 1500);
-assert.equal(maxApplicableWalletMinor(2000, 3500), 2000);
-assert.equal(maxApplicableWalletMinor(2000, 3500, 500), 1500);
-assert.equal(maxApplicableWalletMinor(0, 1000), 0);
-assert.equal(maxApplicableWalletMinor(2000, -100), 0);
-
-assert.deepEqual(validateWalletApplication(2000, 1000, 2500, ps, 'ILS'),
-  { ok: true, appliedMinor: 1000, remainingDueMinor: 1000, currency: 'ILS' });
-assert.deepEqual(validateWalletApplication(2000, 2000, 2500, ps, 'ILS'),
-  { ok: true, appliedMinor: 2000, remainingDueMinor: 0, currency: 'ILS' });
-assert.deepEqual(validateWalletApplication(2000, 1000, 2500, ps, 'JOD'),
-  { ok: false, reason: 'currency_mismatch' });
-assert.deepEqual(validateWalletApplication(2000, 3000, 2500, ps, 'ILS'),
-  { ok: false, reason: 'insufficient_balance' });
-assert.deepEqual(validateWalletApplication(2000, 2500, 3000, ps, 'ILS'),
-  { ok: false, reason: 'exceeds_order' });
-for (const bad of [0, -1, 10.5, Number.NaN, '100', null]) {
-  assert.deepEqual(validateWalletApplication(2000, bad, 3000, ps, 'ILS'), { ok: false, reason: 'invalid_amount' });
-}
 
 // 3. PaymentMethodSelector component behavior: hidden when cash-only (PS), renders Choices when multi-rail (SA).
 {
