@@ -21,12 +21,11 @@ const NATIVE_PUSH_COLUMNS = ['token_hash','user_id','auth_session_hash','device_
 NON_LEGACY_TABLES.add('opencode_jobs');
 NON_LEGACY_TABLES.add('firebase_email_attempts'); // drain the provider journal before any database cutover
 NON_LEGACY_TABLES.add('firebase_resets'); // a reset in progress lasts an hour; a cutover simply asks the user to request it again
-// SQLite-only additive Gate A / Waves 1-4 tables (user_version stays 3 while PostgreSQL remains frozen at v63):
+// SQLite-only additive Gate A tables (user_version stays 3):
 // - driver_doc_vehicles, driver_doc_eligibility, driver_doc_checks: SQLite counterparts to PG's existing driver_eligibility/vehicles tables.
 // - push_outbox: SQLite post-commit push outbox (drain before cutover; PG uses its durable outbox table).
-// - place_code_shares, merchant_kds_state, user_pair_blocks: stage-gated on PG until the post-cutover v64 ledger.
-for (const table of ['driver_doc_vehicles', 'driver_doc_eligibility', 'driver_doc_checks', 'push_outbox',
-  'place_code_shares', 'merchant_kds_state', 'user_pair_blocks']) NON_LEGACY_TABLES.add(table);
+// Note: place_code_shares, merchant_kds_state, and user_pair_blocks are first-class PostgreSQL tables from migration 64.
+for (const table of ['driver_doc_vehicles', 'driver_doc_eligibility', 'driver_doc_checks', 'push_outbox']) NON_LEGACY_TABLES.add(table);
 // SQLite-only columns carried by the live schema but absent from the Postgres
 // snapshot. They stay in the source; the import does not invent a target column.
 // T33: PostgreSQL orders carry the commission-rate snapshot, so the import populates it instead of skipping it.
@@ -225,11 +224,15 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
       // Shop delivery tables (migration 33) are absent from a snapshot taken before the shop line; present rows import normally.
       const optionalLegacy = new Set(['order_command_rejections', 'merchants', 'merchant_hours', 'merchant_items', 'shop_orders', 'shop_lines', 'shop_snapshots',
         'shop_changes', 'shop_handover_checks', 'shop_seals', 'shop_faults', 'shop_ledger', 'courier_block_reviews', 'support_threads', 'support_messages', 'recovery_email_proofs',
-        'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit', 'hidden_recipients']);
+        'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit', 'hidden_recipients',
+        'place_code_shares', 'merchant_kds_state', 'user_pair_blocks']);
       for (const name of new Set(legacyTables)) if (!optionalLegacy.has(name) && !snapshot.tables.some(t => t.name === name)) errors.push({ table: name, reason: 'required legacy table missing from snapshot' });
       if (errors.length) throw new Error('Snapshot preflight failed');
-      // Users satisfy assignment guards, and reviews reference the already imported orders.
-      const importRank = (name: string) => name === 'users' ? -1 : (name === 'place_suggestions' || name === 'place_withdrawals') ? 1 : (name === 'place_suggestion_audit' || name === 'place_withdrawal_audit') ? 2 : name === 'courier_block_reviews' ? 3 : 0;
+      // Users satisfy assignment guards, and reviews/kds/pair-blocks reference the already imported parent tables.
+      const importRank = (name: string) => name === 'users' ? -1
+        : (name === 'place_suggestions' || name === 'place_withdrawals' || name === 'place_code_shares' || name === 'merchant_kds_state') ? 1
+        : (name === 'place_suggestion_audit' || name === 'place_withdrawal_audit' || name === 'user_pair_blocks') ? 2
+        : name === 'courier_block_reviews' ? 3 : 0;
       for (const table of [...snapshot.tables].sort((a,b) => importRank(a.name) - importRank(b.name))) for (const row of snapshot.rows[table.name]) {
         if (NON_LEGACY_TABLES.has(table.name)) continue; // policy seed installed by migration 11; quotes/restrictions are PG-only (see preflight)
         const key = keyOf(table, row);

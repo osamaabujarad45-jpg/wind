@@ -291,6 +291,7 @@ const exempt = new Map([
   ['db-persistence.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
   ['db-api.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
   ['pg-review-hardening.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
+  ['pg-wave4-v64.test.mjs', 'needs live PostgreSQL (WIND_TEST_DATABASE_URL); npm run test:persistence'],
 ]);
 // Include standalone checks so they cannot silently fall out of the default run.
 // This is what silently skipped four real suites (REVIEW-2026-10-29, P1 #4).

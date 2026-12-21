@@ -146,8 +146,8 @@ try {
     assert.equal(column.data_type, 'text');
     assert.equal(column.is_nullable, 'NO');
     assert.match(column.column_default, /'cash'/);
-    assert.equal(Number((await persistence.atomic({ purpose: 'test' }, () => persistence.one('SELECT MAX(version) AS v FROM schema_migrations'))).v), 63);
-    assert.equal((await call('/ready')).schema, 63);
+    assert.ok(Number((await persistence.atomic({ purpose: 'test' }, () => persistence.one('SELECT MAX(version) AS v FROM schema_migrations'))).v) >= 63);
+    assert.ok((await call('/ready')).schema >= 63);
   }
 
   const customer = await call('/auth/register', { body: { phone: '0599761001', name: 'Customer', password: 'secret1' } });

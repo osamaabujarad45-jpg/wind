@@ -17,7 +17,7 @@ const ALLOWED_BUSY = new Set<number>(BUSY_EXTRA_MINUTES_VALUES);
 const MIN_BUSY_DURATION_MIN = 15;
 const MAX_BUSY_DURATION_MIN = 180;
 
-/** Stage-gate check: SQLite creates merchant_kds_state additively (user_version = 3 preserved); PostgreSQL stays frozen at v63 until the post-cutover v64 ledger installs it (answering 503 merchant_kds_unavailable stage gate). */
+/** Stage-gate check: SQLite creates merchant_kds_state additively (user_version = 3 preserved); PostgreSQL installs it in migration 64 (older schemas answer 503 merchant_kds_unavailable). */
 export async function merchantKdsTableReady(db: Persistence): Promise<boolean> {
   if (db.backend === 'postgres') {
     const row = await db.one("SELECT to_regclass('merchant_kds_state') AS tbl");
