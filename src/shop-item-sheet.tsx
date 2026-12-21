@@ -5,7 +5,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } f
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, isolate, lineAgorot, ltr, type MerchantItem } from './model';
-import { missingGroup, openingSelections, openSelections, priceItemWithVariants, toggleOption, type ItemVariantGroup, type VariantSelection } from './shop-variants';
+import { missingGroup, openingSelections, openSelections, priceItemWithVariants, toggleOption, unitRange, type ItemVariantGroup, type VariantSelection } from './shop-variants';
 import { QtyControl } from './shop-ui';
 import { useReducedMotion } from './motion';
 import { radius, sizes, space } from './theme';
@@ -34,7 +34,7 @@ export function ShopItemSheet({ item, canAdd, onAdd, onClose }: {
   const name = nameOf(item);
   const base = item.byWeight ? `${fill(c.shopPerKg, { r: money(item.priceAgorot / 100) })} ${c.shopEstimateShort}` : money(item.priceAgorot / 100);
   // A shop that closes, or a choice that sells out, while the sheet is open: the button says so instead of naming a price.
-  const stop = !canAdd ? c.shopClosed : missing ? fill(c.shopChoose, { group: isolate(nameOf(missing)) }) : priced.ok ? '' : c.shopNowUnavailable;
+  const stop = !canAdd ? c.shopClosed : !unitRange(item.priceAgorot, groups) ? c.shopNowUnavailable : missing ? fill(c.shopChoose, { group: isolate(nameOf(missing)) }) : priced.ok ? '' : c.shopNowUnavailable;
   const head = <Row style={styles.head}>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="h1" header>{isolate(name)}</Txt>
