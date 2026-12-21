@@ -66,6 +66,7 @@ import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type
 import { placeCodeSharesReady, registerPlaceCodeRoutes } from './domain/place-codes.ts';
 import { registerBatchParcelRoutes } from './domain/batch-parcel.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
+import { registerMerchantKdsRoutes } from './domain/merchant-kds.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1336,6 +1337,7 @@ registerTreasuryRoutes(route, {
   db: persistence, fail,
   need: (user, ...roles) => need(user as User, ...(roles as Role[])),
 });
+registerMerchantKdsRoutes(route, { db: persistence, one, all, run, fail, limit });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({

@@ -919,6 +919,15 @@
         { "method": "GET", "path": "/api/admin/treasury/summary", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/admin/treasury/export", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "p36-merchant-kds",
+      "source": "server/domain/merchant-kds.ts",
+      "registrar": "registerMerchantKdsRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/merchant/kds", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/merchant/busy", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

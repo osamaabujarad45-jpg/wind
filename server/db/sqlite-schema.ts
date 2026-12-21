@@ -704,6 +704,20 @@ try {
   `);
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
+// Phase 36: Merchant KDS rush-hour busy throttle & holiday closure dates (additive; user_version stays 3).
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS merchant_kds_state (
+      merchant_id INTEGER PRIMARY KEY REFERENCES merchants(id) ON DELETE CASCADE,
+      busy_extra_minutes INTEGER NOT NULL DEFAULT 0 CHECK (busy_extra_minutes IN (0, 10, 15, 20, 30, 45)),
+      busy_until INTEGER NOT NULL DEFAULT 0,
+      holiday_dates TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL
+    );
+  `);
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.
 db.exec('BEGIN IMMEDIATE');

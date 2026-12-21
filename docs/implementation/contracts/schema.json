@@ -502,6 +502,12 @@
     },
     {
       "type": "table",
+      "name": "merchant_kds_state",
+      "tableName": "merchant_kds_state",
+      "sql": "CREATE TABLE merchant_kds_state (\n      merchant_id INTEGER PRIMARY KEY REFERENCES merchants(id) ON DELETE CASCADE,\n      busy_extra_minutes INTEGER NOT NULL DEFAULT 0 CHECK (busy_extra_minutes IN (0, 10, 15, 20, 30, 45)),\n      busy_until INTEGER NOT NULL DEFAULT 0,\n      holiday_dates TEXT NOT NULL DEFAULT '[]',\n      updated_at INTEGER NOT NULL\n    )"
+    },
+    {
+      "type": "table",
       "name": "merchants",
       "tableName": "merchants",
       "sql": "CREATE TABLE merchants (\n  id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), name TEXT NOT NULL,\n  category TEXT NOT NULL CHECK (category IN ('grocery','bakery','goods','restaurant')), city TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','paused')), paused_new INTEGER NOT NULL DEFAULT 0 CHECK (paused_new IN (0,1)),\n  min_order_agorot INTEGER NOT NULL CHECK (min_order_agorot >= 0), delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0),\n  service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0), commission_bps INTEGER NOT NULL CHECK (commission_bps BETWEEN 0 AND 5000),\n  prep_minutes INTEGER NOT NULL CHECK (prep_minutes BETWEEN 1 AND 180), licence_no TEXT NOT NULL, licence_expires_at INTEGER NOT NULL,\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
@@ -2507,6 +2513,63 @@
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "merchant_kds_state",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "merchant_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "busy_extra_minutes",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "busy_until",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "holiday_dates",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'[]'",
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "updated_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "merchants",
+          "from": "merchant_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
           "match": "NONE"
         }
       ]
