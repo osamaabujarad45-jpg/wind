@@ -265,7 +265,7 @@ export default function Home() {
     || (!!service && service !== 'shop' && (quickPlaces.length > 0 || !!here));
   const sheetOpen = hasHomeBody && open;
   if (!hasHomeBody && open) setOpen(false);
-  return <View onLayout={mapHostActive() ? e => { const h = e.nativeEvent.layout.height; setSceneHeight(prev => prev === h ? prev : h); } : undefined}
+  return <View onLayout={mapHostActive() ? e => setSceneHeight(prev => prev === e.nativeEvent.layout.height ? prev : e.nativeEvent.layout.height) : undefined}
     pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     {focused && <SceneMap fill shared sceneHeight={sceneHeight} tilt tiltHidden={sheetOpen && !side} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}

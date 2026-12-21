@@ -48,8 +48,8 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const [screenReader, setScreenReader] = useState(false);
   useEffect(() => {
     let live = true;
-    void AccessibilityInfo.isScreenReaderEnabled?.().then(on => { if (live) setScreenReader(on); }).catch(() => {});
-    const sub = AccessibilityInfo.addEventListener?.('screenReaderChanged', on => setScreenReader(on));
+    void AccessibilityInfo?.isScreenReaderEnabled?.().then(on => { if (live) setScreenReader(on); }).catch(() => {});
+    const sub = AccessibilityInfo?.addEventListener?.('screenReaderChanged', on => setScreenReader(on));
     return () => { live = false; sub?.remove?.(); };
   }, []);
   const nudgePin = (dLat: number, dLng: number) => {

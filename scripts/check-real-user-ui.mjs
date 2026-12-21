@@ -14,6 +14,7 @@ import { chromium } from 'playwright';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
 import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
+import { actionFullyReachable, followParcelOrderAgain } from './lib/parcel-acceptance.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const apiPort = Number(process.env.QA_API_PORT ?? 4291);
@@ -186,7 +187,9 @@ await modeCall(`/jobs/${orderInTransit.id}/accept`, { who: driver1, body: {} });
 const atPickupParcel = await modeCall(`/orders/${orderInTransit.id}/advance`, { who: driver1, body: { expectedStatus: 'assigned', requestId: randomUUID() } });
 await modeCall(`/orders/${orderInTransit.id}/advance`, { who: driver1, body: { expectedStatus: 'at_pickup', code: orderInTransit.pickupCode ?? atPickupParcel.pickupCode, requestId: randomUUID() } });
 
-const orderCompleted = await makeOrder(customer, { service: 'parcel', detail: 'طرد مكتمل' });
+const orderCompleted = await makeOrder(customer, { service: 'parcel', detail: 'طرد مكتمل',
+  pickupNote: 'بوابة اختبار الإيصال', dropoffNote: 'باب اختبار الإيصال',
+});
 db.prepare("UPDATE orders SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?").run(Date.now() - 60_000, Date.now() - 60_000, orderCompleted.id);
 
 const orderShop = await modeCall('/orders', { who: customer, body: {
@@ -198,6 +201,10 @@ const browser = await chromium.launch({ headless: true });
 const allReports = [];
 const runtimeErrors = [];
 const behavioralFailures = [];
+const parcelAgain = (page, c, order, source, stage, sourceLandmark) => followParcelOrderAgain(page, {
+  base: webBase, source, stage, sourceLandmark, againLabel: c.orderAgain,
+  parcel: { id: order.id, pickupLabel: `${c.pickup}: ${order.pickupNote}`, dropoffLabel: `${c.dropoff}: ${order.dropoffNote}` },
+});
 
 async function withSession(lang, token, { viewport = { width: 390, height: 844 }, theme = 'day', freshGuide = false, onboarded = true } = {}, fn) {
   const ctx = await browser.newContext({
@@ -473,11 +480,7 @@ try {
           if (width === 320 || width === 568) await applyFontScale200(page);
           const stage = `03e-remake-${width}-${open ? 'expanded' : 'peek'}`;
           allReports.push(await auditPage(page, stage, lang, { outDir, alwaysShot: true, expectMapOpen: open }));
-          const visible = await request.evaluate(button => {
-            const { left, right, top, bottom, height } = button.getBoundingClientRect();
-            return top >= 0 && bottom <= innerHeight + 0.5 && left >= 0 && right <= innerWidth + 0.5 && height >= 44 &&
-              [top + 4, (top + bottom) / 2, bottom - 4].every(y => button.contains(document.elementFromPoint((left + right) / 2, y)));
-          });
+          const visible = await request.evaluate(actionFullyReachable);
           assert.ok(visible, `[${lang}] ${stage} must expose the full action without scrolling`);
           if (open) {
             if (width < height) assert.ok(await page.evaluate(() => {
@@ -512,7 +515,9 @@ try {
 
     // FLOW 3B: Searching Parcel (NO offers) -> Cancel -> Confirm -> Order Again
     await withSession(lang, customer.token, {}, async (page) => {
-      const freshParcel = await makeOrder(customer, { service: 'parcel', detail: 'طرد لإلغاء' });
+      const freshParcel = await makeOrder(customer, { service: 'parcel', detail: 'طرد لإلغاء',
+        pickupNote: 'بوابة اختبار الإلغاء', dropoffNote: 'باب اختبار الإلغاء',
+      });
       await page.goto(`${webBase}/order/${freshParcel.id}`, { waitUntil: 'domcontentloaded' });
       await page.getByText(c.findingTitle, { exact: true }).waitFor();
       allReports.push(await auditPage(page, '04a-order-searching-parcel-peek', lang, { outDir, minMapPct: 50, saveShot: true }));
@@ -523,10 +528,9 @@ try {
       }
       allReports.push(await auditPage(page, '04b-order-cancel-card-open-parcel', lang, { outDir, expectMapOpen: true, alwaysShot: lang === 'ar', saveShot: true }));
       await page.getByRole('button', { name: c.cancelOrderFree, exact: true }).click();
-      await page.waitForTimeout(900);
-      await page.getByRole('button', { name: c.orderAgain, exact: true }).first().click();
-      await page.waitForTimeout(1200);
-      allReports.push(await auditPage(page, '04d-book-after-cancelled-parcel-order-again', lang, { outDir, minMapPct: 34, alwaysShot: lang === 'ar', saveShot: true }));
+      const stage = '04d-book-after-cancelled-parcel-order-again';
+      await parcelAgain(page, c, freshParcel, `/order/${freshParcel.id}`, `[${lang}] ${stage}`);
+      allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct: 34, alwaysShot: lang === 'ar', saveShot: true }));
     });
 
     // FLOW 3C: Assigned Parcel -> Expand -> Cancel -> Confirm
@@ -617,17 +621,21 @@ try {
         await page.waitForTimeout(700);
         assert.equal(new URL(page.url()).pathname, new URL(path, webBase).pathname, `${lang} ${id} redirected`);
         allReports.push(await auditPage(page, id, lang, { outDir, saveShot: true }));
-        // Verify Receipt -> Order Again opens /book with a non-crushed full-screen map
+        // Verify the completed parcel receipt, a real click and the copied booking, not just map geometry.
         if (id === '19-receipt') {
-          const againBtn = page.getByRole('button', { name: c.orderAgain, exact: true }).first();
-          if (await againBtn.count()) {
-            await againBtn.click();
-            await page.waitForTimeout(1100);
-            allReports.push(await auditPage(page, '19b-receipt-order-again-map', lang, { outDir, minMapPct: 34, saveShot: true }));
-          }
+          const stage = '19b-receipt-order-again-map';
+          await parcelAgain(page, c, orderCompleted, path, `[${lang}] ${stage}`, page.getByText(c.receipt, { exact: true }));
+          allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct: 34, saveShot: true }));
         }
       });
     }
+    await withSession(lang, customer.token, { viewport: { width: 320, height: 568 } }, async page => {
+      const path = `/receipt/${orderCompleted.id}`;
+      const stage = '19c-receipt-order-again-map-320';
+      await page.goto(webBase + path, { waitUntil: 'domcontentloaded' });
+      await parcelAgain(page, c, orderCompleted, path, `[${lang}] ${stage}`, page.getByText(c.receipt, { exact: true }));
+      allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct: 24, saveShot: true }));
+    });
   }
 
   const summary = {

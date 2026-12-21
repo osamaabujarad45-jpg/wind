@@ -60,7 +60,7 @@ export type SqliteOutboxDeps = {
   leaseMs?: number;
 };
 
-const REPEATABLE_KINDS = new Set<string>(['message', 'chat', 'support', 'support_reply', 'cash', 'plan', 'attention', 'admin_unassigned']);
+const REPEATABLE_KINDS = new Set<string>(['message', 'chat', 'support', 'support_reply', 'cash', 'plan', 'attention', 'admin_unassigned', 'office']);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const SAFE_REASON = new Set<string>([
   'attempts_exhausted', 'expired_ttl', 'invalid_kind', 'user_ineligible', 'role_revoked',
@@ -126,8 +126,8 @@ export class SqlitePushOutbox {
     const loadTargets = async () => {
       const ids = uniqueIds.map(() => '?').join(',');
       const [webSubs, nativeTokens] = await Promise.all([
-        all(`SELECT * FROM push_subscriptions WHERE user_id IN (${ids})`, ...uniqueIds),
-        all(`SELECT * FROM native_push_tokens WHERE user_id IN (${ids}) AND disabled_at IS NULL`, ...uniqueIds),
+        all(`SELECT user_id, endpoint FROM push_subscriptions WHERE user_id IN (${ids})`, ...uniqueIds),
+        all(`SELECT user_id, token_hash, prefs_json, disabled_at FROM native_push_tokens WHERE user_id IN (${ids}) AND disabled_at IS NULL`, ...uniqueIds),
       ]);
       const targets: { userId: number; transport: 'webpush' | 'native'; destination: string }[] = [];
       for (const s of webSubs) {
@@ -167,9 +167,9 @@ export class SqlitePushOutbox {
       return inserted;
     };
     if (db.inTransaction) return writeTargets(await loadTargets());
+    const targets = await loadTargets();
+    if (!targets.length) return 0;
     return db.scope(async () => {
-      const targets = await loadTargets();
-      if (!targets.length) return 0;
       await db.exec('BEGIN IMMEDIATE');
       try {
         const n = await writeTargets(targets);
@@ -303,16 +303,24 @@ export class SqlitePushOutbox {
         if (order.status !== 'searching') return 'superseded_state';
       } else if (row.kind === 'offer_accepted') {
         if (order.status !== 'assigned' || Number(order.driver_id) !== row.user_id) return 'superseded_state';
-      } else if (order.status === 'cancelled' && row.kind !== 'cancelled') {
-        return 'order_cancelled';
-      } else if (user.role !== 'admin' && row.user_id !== Number(order.customer_id) && row.user_id !== Number(order.driver_id)) {
-        const merchantOwner = order.service === 'shop' && user.role === 'customer'
-          && await one('SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = ? AND m.owner_user_id = ?', order.id, row.user_id);
-        if (!merchantOwner) return 'party_revoked';
+      } else {
+        if (order.status === 'cancelled' && row.kind !== 'cancelled' && !(order.service === 'shop' && row.kind === 'shop_update')) {
+          return 'order_cancelled';
+        }
+        if (user.role !== 'admin' && row.user_id !== Number(order.customer_id) && row.user_id !== Number(order.driver_id)) {
+          // Dual-role accounts (driver + merchant owner) own shops while users.role is 'driver': authorize by ownership.
+          const merchantOwner = order.service === 'shop'
+            && await one('SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = ? AND m.owner_user_id = ?', order.id, row.user_id);
+          if (!merchantOwner) return 'party_revoked';
+        }
       }
       if (row.shop_step !== null) {
         const shopOrder = await one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', order.id);
-        if (!shopOrder || String(shopOrder.merchant_state ?? '') !== row.shop_step) return 'superseded_shop_step';
+        const liveState = shopOrder ? String(shopOrder.merchant_state ?? '') : '';
+        // Suppress delayed notices whose shop step moved on (except merchant_order edits reaching a just-accepted order unless terminal).
+        if (!shopOrder || (liveState !== row.shop_step && (row.kind !== 'merchant_order' || ['rejected', 'expired', 'handed_over'].includes(liveState)))) {
+          return 'superseded_shop_step';
+        }
       }
     }
     return null;
@@ -371,9 +379,14 @@ export class SqlitePushOutbox {
         const urgent = isUrgentPushKind(row.kind);
         let outcome: DeliveryOutcome;
         try {
-          outcome = row.transport === 'webpush'
-            ? await this.deps.deliverWeb(row, remainingSeconds, urgent)
-            : await this.deps.deliverNative(row, remainingSeconds, urgent);
+          if (row.transport === 'webpush') {
+            const subs = await this.deps.all('SELECT * FROM push_subscriptions WHERE user_id IN (?)', row.user_id);
+            outcome = subs.some(s => String(s.endpoint) === row.destination)
+              ? await this.deps.deliverWeb(row, remainingSeconds, urgent)
+              : { state: 'obsolete', reason: 'subscription_or_target_missing' };
+          } else {
+            outcome = await this.deps.deliverNative(row, remainingSeconds, urgent);
+          }
         } catch {
           outcome = { state: 'retry', reason: 'delivery_error' };
         }

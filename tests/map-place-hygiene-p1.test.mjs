@@ -32,8 +32,8 @@ import { pinLabel, suggestPlaces } from '../server/domain/place-index.ts';
 // 2. Privacy-preserving local proximity rerank (Hebron GPS user gets Hebron Manara #1 even when near=null on wire).
 {
   const tripSrc = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8');
-  assert.match(tripSrc, /rerankLocalHits\(rawShownHits, distanceOrigin\)/, 'TripSearch applies rerankLocalHits to shownHits');
-  assert.match(tripSrc, /rerankLocalHits\(rawWideHits, distanceOrigin\)/, 'TripSearch applies rerankLocalHits to wideHits');
+  assert.match(tripSrc, /rerankLocalHits\(shownHits, distanceOrigin\)/, 'TripSearch applies rerankLocalHits to shownHits');
+  assert.match(tripSrc, /rerankLocalHits\(wideHits, distanceOrigin\)/, 'TripSearch applies rerankLocalHits to wideHits');
   assert.match(tripSrc, /widerAbort\.current = asking/, 'searchWider attaches AbortController');
   assert.match(tripSrc, /\/places\/search\?q=\$\{encodeURIComponent\(term\)\}&lang=\$\{language\}\$\{nearText\}`, undefined, 'GET', asking\.signal/);
 
@@ -99,7 +99,7 @@ for (const [rel, pattern] of [
   ['src/pin-sheet.tsx', /setTopHeight\(prev => prev === h \? prev : h\)/],
   ['src/route-preview.tsx', /setBox\(prev => prev\.w === nw && prev\.h === nh \? prev : \{ w: nw, h: nh \}\)/],
   ['src/map-host.tsx', /setHostHeight\(prev => prev === h \? prev : h\)/],
-  ['src/app/(customer)/index.tsx', /setSceneHeight\(prev => prev === h \? prev : h\)/],
+  ['src/app/(customer)/index.tsx', /setSceneHeight\(prev => prev === e\.nativeEvent\.layout\.height \? prev : e\.nativeEvent\.layout\.height\)/],
   ['src/app/driver/index.tsx', /setTopBar\(prev => prev === h \? prev : h\)/],
   ['src/app/order/[id].tsx', /setTopBar\(prev => prev === h \? prev : h\)/],
 ]) {

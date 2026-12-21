@@ -172,12 +172,10 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const wideKey = shown?.seq;
   const wide = wider?.key === wideKey ? wider : null;
   // Drop server POI hits that duplicate a matching saved place (same name within 0.3 km).
-  const rawShownHits = shown?.hits.filter(hit => !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
-  const shownHits = rawShownHits && !near && distanceOrigin ? rerankLocalHits(rawShownHits, distanceOrigin) : rawShownHits;
+  const shownHits = shown?.hits.filter(hit => !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   // The wider search repeats places already listed; only those copies are dropped, never a namesake elsewhere or a neighbour.
-  const rawWideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit))
+  const wideHits = wide?.hits?.filter(hit => !shown?.hits.some(known => samePlace(known, hit))
     && !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
-  const wideHits = rawWideHits && !near && distanceOrigin ? rerankLocalHits(rawWideHits, distanceOrigin) : rawWideHits;
   const searchWider = () => {
     if (wideKey === undefined || !isCurrent()) return;
     abortWider();
@@ -248,13 +246,13 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
           {!savedStops.length && !recentStops.length && serviceCities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
         </>}
         {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
-        {shownHits?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
+        {(shownHits && !near && distanceOrigin ? rerankLocalHits(shownHits, distanceOrigin) : shownHits)?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
           detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => { if (isCurrent()) pick({ city: p.city, point: null, note: '' }); }} />)}
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
-        {wideHits?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
+        {(wideHits && !near && distanceOrigin ? rerankLocalHits(wideHits, distanceOrigin) : wideHits)?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
           detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&

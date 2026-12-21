@@ -23,7 +23,7 @@ assert.match(legacyBackup, /if \(-not \$AllowLegacyDockerHost\)/, 'backup-azure.
 
 // 4. TalkBack/VoiceOver non-drag N/S/E/W pin nudge in src/pin-sheet.tsx & bilingual copy.
 const pinSheet = read('src/pin-sheet.tsx');
-assert.match(pinSheet, /AccessibilityInfo\.isScreenReaderEnabled/, 'pin-sheet detects screen reader');
+assert.match(pinSheet, /AccessibilityInfo\??\.isScreenReaderEnabled/, 'pin-sheet detects screen reader');
 assert.match(pinSheet, /const nudgePin = \(dLat: number, dLng: number\)/, 'pin-sheet implements directional nudge');
 assert.match(pinSheet, /cameraTarget\.current = Math\.abs\(shown\.current\.latitude - next\.latitude\)/, 'nudgePin registers cameraTarget to fence stale GPS onChange callbacks');
 for (const key of ['pinNudgeNorth', 'pinNudgeSouth', 'pinNudgeEast', 'pinNudgeWest']) {

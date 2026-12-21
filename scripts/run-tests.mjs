@@ -12,6 +12,7 @@ const suites = [
   "large-text.test.mjs",
   "design-budget.test.mjs",
   "confirmation-layout.test.mjs",
+  "parcel-acceptance.test.mjs",
   "type-face.test.mjs",
   "design-theme.test.mjs",
   "design-rtl-motion.test.mjs",

@@ -814,10 +814,10 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
   for (let start = 0; start < drivers.length; start += 250) {
     const ids = drivers.slice(start, start + 250);
     const reader = pageReader(ids, 'driver');
-    const stats = await driverStatsBatch(ids);
+    const [stats, lapsed] = await Promise.all([driverStatsBatch(ids), eligibility.expiredDriverIds(ids, now)]);
     for (const id of ids) {
       if (accountModes && !await captainOnline(reader, id, now)) continue;
-      if (await eligibility.documentExpired(id, now)) continue;
+      if (lapsed.has(id)) continue;
       eligible.set(id, { load: await activeLoad(id, reader), stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
     }
   }

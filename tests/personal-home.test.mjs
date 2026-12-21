@@ -368,7 +368,7 @@ test('Welcome (Wind 4) is one screen: the line, one sentence, the three lines, a
   language.props.onPress();
   assert.deepEqual(h.languages, ['ar']);
   assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children === 'The road between us'));
-  assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children.startsWith('Rides, parcels and shops')));
+  assert.ok(nodes(tree).some(n => typeof n.props.children === 'string' && n.props.children.startsWith('Intercity parcels')));
   assert.ok(nodes(tree).some(n => n.type === 'InstallLink'), 'the install link stays on the first launch');
   nodes(tree).find(n => n.type === 'Button' && n.props.title === "Let's go").props.onPress();
   assert.equal(h.continued, 1);
