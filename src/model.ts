@@ -861,6 +861,7 @@ export type ShopBatchChangeItem = {
 };
 export type ShopChange = { id: number; lineId: number; kind: 'weight' | 'substitution'; nameAr: string; nameEn: string;
   fromAgorot: number; toAgorot: number; goodsAfterAgorot: number; expiresAt: number; extended: boolean; extensionMinutes?: number;
+  /** the missing item a single substitution replaces */ fromNameAr?: string; fromNameEn?: string;
   minimumAgorot?: number; batchItems?: ShopBatchChangeItem[] };
 export type ShopView = {
   merchantId: number; merchantName: string; merchantPoint: Point | null; state: MerchantState | null;

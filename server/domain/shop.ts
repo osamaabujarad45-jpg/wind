@@ -482,6 +482,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         : undefined;
       change = { id: Number(c.id), lineId: Number(c.line_id), kind: c.kind, nameAr: p.nameAr, nameEn: p.nameEn, fromAgorot: p.fromAgorot, toAgorot: p.toAgorot,
         minimumAgorot: Number(m.min_order_agorot),
+        ...(p.fromNameAr != null && { fromNameAr: String(p.fromNameAr), fromNameEn: String(p.fromNameEn) }),
         goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended,
         ...(batchItems && { batchItems }),
         ...(role === 'customer' && !c.extended && { extensionMinutes: (await settings()).shopConsentMinutes }) };

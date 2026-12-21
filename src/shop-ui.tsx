@@ -230,7 +230,9 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
           <Choices label={fromName} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setAnswers({ changeId: change?.id, lines: { ...lineDecisions, [item.lineId]: decision as 'approve' | 'decline' } })}
             disabled={consent.left === 0 || !!busy} items={[{ key: 'approve', label: c.shopApprove }, { key: 'decline', label: c.shopConsentWithout }]} />
         </View>;
-      }) : <Txt>{change.kind === 'weight'
+      }) : change.kind === 'substitution' && change.fromNameAr && change.fromNameEn
+        ? <ShopSwap from={language === 'ar' ? change.fromNameAr : change.fromNameEn} to={lineName(change, language)} fromAgorot={change.fromAgorot} toAgorot={change.toAgorot} />
+        : <Txt>{change.kind === 'weight'
           ? fill(c.shopConsentWeight, { item: isolate(lineName(change, language)), from: money(change.fromAgorot / 100), to: money(change.toAgorot / 100) })
           : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>}
       <View accessibilityLiveRegion="polite" style={{ gap: 12 }}>
