@@ -23,6 +23,8 @@ import {
 } from '../../src/shop-variants.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { officeState, returnCustody } from './office.ts';
+import { saveShopDay, shopDay, shopDays, type ShopDay } from './merchant-day.ts';
+import { hebronClock, openNow, prepNow } from '../../src/merchant-schedule.ts';
 import {
   adminShopCancels, cashCeilingMinor, goodsCapFor, handoverExceptions, isServiceCity, lineAgorot, merchantRejects, serviceCities, shopCategories, shopExceptionReasons, shopPolicies,
   varianceAllowed, doorCashMaxCents, latinDigits, IN_CITY_DELIVERY_FARE, servedCity,
@@ -81,22 +83,9 @@ const MINUTE = 60_000, DAY = 86_400_000;
 const lockedTries = 5; // SHIP-05: the same five misses as the delivery code
 const code4 = () => String(randomInt(1000, 10000));
 const town = () => process.env.WIND_SHOP_TOWN?.trim() || null;
-/** Minutes past midnight and weekday in Palestine time, where every shop is: Intl follows daylight saving. */
-const shopClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Hebron', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-export function localClock(at: number) {
-  const parts = Object.fromEntries(shopClock.formatToParts(at).map(p => [p.type, p.value]));
-  return { weekday: weekdays.indexOf(parts.weekday), minute: Number(parts.hour) * 60 + Number(parts.minute) };
-}
-/** Open now: no hours recorded means open whenever the shop is active; a closing minute before the opening one runs past midnight. */
-export function openAt(hours: { weekday: number; open_min: number; close_min: number }[], at: number) {
-  if (!hours.length) return true;
-  const { weekday, minute } = localClock(at);
-  return hours.some(h => {
-    if (h.open_min <= h.close_min) return h.weekday === weekday && minute >= h.open_min && minute < h.close_min;
-    return (h.weekday === weekday && minute >= h.open_min) || (h.weekday === (weekday + 6) % 7 && minute < h.close_min);
-  });
-}
+/** Inside the shop's weekly hours (src/merchant-schedule.ts), and not on a day off. */
+export const openAt = (hours: { weekday: number; open_min: number; close_min: number }[], at: number, daysOff: readonly string[] = []) =>
+  openNow(hours.map(h => ({ weekday: Number(h.weekday), openMin: Number(h.open_min), closeMin: Number(h.close_min) })), daysOff, at);
 
 /** DLV-06, in the SRS order. `askFirst` is an "ask me first" substitution; `T` the goods after the change; fees in agorot. */
 export function evaluateChange(o: { goodsAfter: number; fees: number; ceiling: number; askFirst: boolean; minimum: number; cap: number }):
@@ -176,15 +165,21 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const hoursOf = (merchantId: number) => db.all('SELECT weekday, open_min, close_min FROM merchant_hours WHERE merchant_id = ? ORDER BY weekday, open_min', merchantId);
   const licenceValid = (m: Row, now = Date.now()) => Number(m.licence_expires_at) > now;
   const merchantPoint = (m: Row): Point => ({ latitude: Number(m.lat), longitude: Number(m.lng) });
-  async function merchantView(m: Row, operator = false, owner = false, preloaded?: { hours: Row[]; stocked: boolean }): Promise<Merchant> {
+  async function merchantView(m: Row, operator = false, owner = false, preloaded?: { hours: Row[]; stocked: boolean; day?: ShopDay }): Promise<Merchant> {
+    const now = Date.now();
+    const day = preloaded ? preloaded.day : await shopDay(db, Number(m.id));
+    const busyExtra = day && day.busyUntil > now ? day.busyExtraMinutes : 0;
     const hours = preloaded ? preloaded.hours : await hoursOf(m.id);
     const stocked = preloaded ? preloaded.stocked : !deps.profileModes || !!await db.one('SELECT 1 FROM merchant_items WHERE merchant_id = ? AND available = 1 LIMIT 1', m.id);
     const point = merchantPoint(m);
     return { id: Number(m.id), name: m.name, category: m.category, city: m.city, point, phone: m.phone ?? null,
       status: m.status, pausedNew: !!m.paused_new,
-      open: stocked && m.status === 'active' && !m.paused_new && servedCity(point) === m.city && licenceValid(m) && openAt(hours as never, Date.now()),
+      open: stocked && m.status === 'active' && !m.paused_new && servedCity(point) === m.city && licenceValid(m) && openAt(hours as never, now, day?.daysOff),
       minOrderAgorot: Number(m.min_order_agorot), deliveryFeeAgorot: Number(m.delivery_fee_agorot), serviceFeeAgorot: Number(m.service_fee_agorot),
-      prepMinutes: Number(m.prep_minutes),
+      // Customers see what an order takes now; the shop and support see the usual time and the rush beside it.
+      prepMinutes: operator || owner ? Number(m.prep_minutes) : prepNow(Number(m.prep_minutes), busyExtra, day?.busyUntil ?? 0, now),
+      ...(day?.daysOff.includes(hebronClock(now).date) && { dayOff: true }),
+      ...((operator || owner) && { busyExtraMinutes: busyExtra, busyUntil: busyExtra ? day!.busyUntil : null, daysOff: day?.daysOff ?? [] }),
       hours: hours.map(h => ({ weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min) })),
       ...((operator || owner) && { commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at) }),
       ...(operator && { ownerPhone: (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone, updatedAt: Number(m.updated_at) }) };
@@ -340,6 +335,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         await db.run('UPDATE merchants SET prep_minutes = ?, updated_at = ? WHERE id = ?', body.prepMinutes, Date.now(), m.id);
       }
       const hours = hoursInput(body.hours);
+      await saveShopDay(db, Number(m.id), body, fail);
       if (deps.profileModes && hours?.length === 0) fail(409, 'shop_hours_required');
       if (hours) await saveHours(Number(m.id), hours);
       if (body.paused !== undefined) {
@@ -383,7 +379,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
           stockedMerchants.add(Number(s.merchant_id));
       }
     }
+    const days = await shopDays(db, merchantIds);
     const merchants = await Promise.all(rows.map(m => merchantView(m, false, false, {
+      day: days.get(Number(m.id)),
       hours: hoursByMerchant.get(Number(m.id)) ?? [],
       stocked: !deps.profileModes || stockedMerchants.has(Number(m.id)),
     })));
@@ -609,7 +607,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!isServiceCity(m.city) || town() && m.city !== town()) fail(409, 'shop_town_closed'); // ONE-14 for the pilot: one town (D-2)
     if (m.status === 'paused' || m.paused_new || !licenceValid(m, now)) fail(409, 'shop_paused');
     if (deps.profileModes && m.published_at == null) fail(409, 'shop_paused');
-    if (!openAt(await hoursOf(m.id) as never, now)) fail(409, 'shop_closed');
+    if (!openAt(await hoursOf(m.id) as never, now, (await shopDay(db, Number(m.id))).daysOff)) fail(409, 'shop_closed');
     // One town per order: the captain drives inside it, which also keeps bicycles in their town (§2.3).
     if (body.dropoffCity !== m.city) fail(409, 'shop_town_closed');
     const dropoff = bookedPoint(body.dropoffPoint, m.city) ?? fail(400, 'invalid_input');
@@ -933,7 +931,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (r.status !== 'requested' || s.merchant_state) fail(409, 'shop_state');
     if (deps.profileModes && (m.status !== 'active' || m.paused_new || !licenceValid(m, now))) fail(409, 'shop_paused');
     if (Number(s.accept_deadline) <= now) fail(409, 'accept_expired');
-    const prep = body.prepMinutes == null ? Number(m.prep_minutes) : body.prepMinutes;
+    const rush = await shopDay(db, Number(m.id));
+    const prep = body.prepMinutes == null ? prepNow(Number(m.prep_minutes), rush.busyExtraMinutes, rush.busyUntil, now) : body.prepMinutes;
     if (!Number.isInteger(prep) || prep < 1 || prep > 180) fail(400, 'invalid_input');
     const lead = (await settings()).shopDispatchLeadMinutes;
     // DLV-12: captains are sought so that arrival meets ready, not at placement.
@@ -1553,6 +1552,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // DLV-22: support records who answers for a failed or disputed order once; credits and PAY-09 wait for it.
   route('POST', '/api/admin/orders/:id/shop/fault', async ({ user, params, body }) => inTx(async () => {
     const { r } = await adminOrder(user, Number(params[0]));
+    needStaff(await staffActor(db, user as never), fail, 'support');
+    // The result is final, so it waits until the order has ended or is held: the states support's own screen offers it in.
+    if (!['returned', 'cancelled', 'completed', 'on_hold'].includes(r.status)) fail(409, 'shop_state');
     const result = ['merchant', 'wind', 'none'].includes(body.result) ? body.result as ShopFault : fail(400, 'invalid_input');
     const note = text(body.note, 500);
     if (note.length < 5) fail(400, 'invalid_input');

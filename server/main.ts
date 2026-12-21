@@ -64,8 +64,7 @@ import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
-import { registerMerchantKdsRoutes } from './domain/merchant-kds.ts';
-import { pairBlocksTableReady, registerPairBlockRoutes } from './domain/dispatch-chaos.ts';
+import { askedToBlock, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
@@ -858,6 +857,8 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   // The rating Uber shows beside the car, computed for one order only: on a list this would be a stats query per row.
   if (order.driverId && (viewer.role === 'admin' || personal || captain))
     order.driverRating = (await driverStats(order.driverId)).rating;
+  if ((personal || captain) && r.driver_id != null && r.status === 'completed')
+    order.pairBlocked = await askedToBlock(persistence, viewer.id, Number(personal ? r.driver_id : r.customer_id));
   return order;
 }
 
@@ -1323,8 +1324,7 @@ registerTreasuryRoutes(route, {
   db: persistence, fail,
   need: (user, ...roles) => need(user as User, ...(roles as Role[])),
 });
-registerMerchantKdsRoutes(route, { db: persistence, one, all, run, fail, limit });
-registerPairBlockRoutes(route, { db: persistence, one, all, run, fail, limit });
+registerPairBlockRoutes<User>(route, { db: persistence, fail, limit, getOrder });
 const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), fail, clientIp: clientAddress, limit });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
@@ -2599,6 +2599,7 @@ async function profileNoticeCurrent(notice: ProfileNotice) {
       && enabledServices.includes(order.service) && servesFor(account.vehicle).includes(order.service)
       && (order.scheduled_for == null || order.scheduled_for <= Date.now() + RELEASE_BEFORE)
       && !await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', order.id, notice.userId)
+      && !await orderPairBlocked(persistence, order.id, notice.userId)
       && (order.service !== 'shop' || !await shop.driverExcluded(order.id, notice.userId))
       && !await eligibility.documentExpired(notice.userId);
   }
@@ -2850,6 +2851,7 @@ export const sqliteOutbox = new SqlitePushOutbox({
 });
 /** A new job reaches free, approved drivers whose vehicle can take it (at most 100 per order). */
 async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number) {
+  if (await orderPairBlocked(persistence, order.id, driverId)) return 'pair_blocked';
   if (order.service === 'shop') {
     if (accountModes ? await shop.driverExcluded(order.id, driverId) : await shop.jobPaused(order.id))
       return 'shop_job_unavailable';
@@ -2875,6 +2877,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
   const candidates = (await all(`SELECT u.id, u.vehicle FROM users u WHERE u.role = 'driver' AND u.status = 'active' ${production && selfService ? 'AND u.approved_at IS NOT NULL' : ''}
     AND u.vehicle IN (${fits.map(() => '?').join(',')}) AND ${reachable}
     AND u.id <> ? AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id = ? AND r.driver_id = u.id)
+    ${await pairOpenSql(persistence, 'u.id', '(SELECT customer_id FROM orders WHERE id = ' + Number(orderId) + ')')}
     AND (u.heading_city IS NULL OR u.heading_until <= ? OR u.heading_city = (SELECT dropoff_city FROM orders WHERE id = ?))
     AND ${pooled // a parcel or shared ride reaches drivers whose whole load can share; the rest need an empty vehicle
     ? `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}) AND NOT ${poolableSql('o')})`
@@ -4292,6 +4295,7 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
     ${oversized.length ? `AND (o.service <> 'ride' OR COALESCE(o.option, '1') NOT IN (${oversized.map(() => '?').join(',')}))` : ''}
     AND (o.scheduled_for IS NULL OR o.scheduled_for <= ?) ${headingSql}
     AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id = o.id AND r.driver_id = ?)
+    ${await pairOpenSql(persistence, String(Number(user.id)), 'o.customer_id')}
     ${accountModes ? 'AND o.customer_id <> ?' : ''}
     ${hasShop ? `AND NOT EXISTS (SELECT 1 FROM shop_orders s ${accountModes ? 'JOIN merchants m ON m.id = s.merchant_id' : ''}
       WHERE s.order_id = o.id AND (${accountModes ? 'm.owner_user_id = ? OR ' : ''}s.paused_at IS NOT NULL OR s.merchant_state = 'awaiting_approval'))` : ''}

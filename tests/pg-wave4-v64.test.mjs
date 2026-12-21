@@ -13,6 +13,7 @@ selectRuntime(target.schema);
 process.env.WIND_ENABLED_SERVICES = 'parcel,shop';
 process.env.WIND_SHOP_TOWN = 'ramallah';
 const { server, persistence, promote, shutdown } = await import('../server/main.ts');
+const { orderPairBlocked } = await import('../server/domain/pair-blocks.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
 
@@ -46,15 +47,11 @@ try {
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     customer.user.id, 'PG KDS Bakery', 'bakery', 'ramallah', 31.9038, 35.2034, '0599640002', 'active', 0, 2000, 1000, 200, 1000, 20, 'RAM-64', now + 86_400_000, now, now,
   );
-  const kdsInit = await call('/merchant/kds', { token: customer.token });
-  assert.equal(kdsInit.busyExtraMinutes, 0);
-  const kdsBusy = await call('/merchant/busy', {
-    token: customer.token,
-    body: { busyExtraMinutes: 20, durationMinutes: 45, holidayDates: ['2027-06-06'] },
-  });
-  assert.equal(kdsBusy.busyExtraMinutes, 20);
-  assert.deepEqual(kdsBusy.holidayDates, ['2027-06-06']);
-  assert.equal(kdsBusy.schedule.effectivePrepMinutes, 40);
+  assert.equal((await call('/merchant', { token: customer.token })).merchant.busyExtraMinutes, 0);
+  const day = (await call('/merchant/settings', { token: customer.token, body: { busyExtraMinutes: 20, busyForMinutes: 45, daysOff: ['2027-06-06'] } })).merchant;
+  assert.equal(day.busyExtraMinutes, 20);
+  assert.deepEqual(day.daysOff, ['2027-06-06']);
+  assert.equal(day.prepMinutes, 20, 'the usual time is unchanged');
 
   // 3. Mutual user pair blocks live on PostgreSQL 18: block, duplicate idempotency, list, remove, and deleteAccount erasure.
   const orderInput = {
@@ -65,13 +62,9 @@ try {
   const order = await call('/orders', { token: customer.token, body: { ...orderInput, quoteId: priced.quoteId, requestId: randomUUID() } });
   await call(`/jobs/${order.id}/accept`, { token: driver.token, body: {} });
 
-  const blocked = await call('/me/pair-blocks', { token: customer.token, body: { orderId: order.id } });
-  assert.equal(blocked.blocked, true);
-  assert.equal(blocked.orderId, order.id);
-
-  const list = await call('/me/pair-blocks', { token: customer.token });
-  assert.equal(list.blocks.length, 1);
-  assert.equal(list.blocks[0].orderId, order.id);
+  await call(`/orders/${order.id}/pair-block`, { token: customer.token, body: { blocked: true } });
+  assert.equal(await orderPairBlocked(persistence, order.id, driver.user.id), true);
+  assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM user_pair_blocks WHERE blocker_id = ?', customer.user.id)).n), 1);
 
   await call(`/orders/${order.id}/cancel`, { token: customer.token, body: {} });
   await call('/me/delete', { token: customer.token, body: { password: 'synthetic-v64-password' } });

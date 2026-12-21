@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../../api';
+import { serverNow } from '../../../api-clock';
+import { prepNow } from '../../../merchant-schedule';
 import { assessWeight } from '../../../merchant-input';
 import { useOnce } from '../../../use-once';
 import { isolate, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
@@ -29,7 +31,9 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const catalogue = useApi<{ items: MerchantItem[] }>('/merchant/catalogue');
   const mine = useApi<{ merchant: Merchant | null }>('/merchant');
   const [prepChoice, setPrep] = useState<number | null>(null);
-  const savedPrep = mine.data?.merchant?.prepMinutes;
+  // The usual time plus a running rush: what the server would use too.
+  const shop = mine.data?.merchant;
+  const savedPrep = shop ? prepNow(shop.prepMinutes, shop.busyExtraMinutes ?? 0, shop.busyUntil ?? 0, serverNow()) : undefined;
   const prep = prepChoice ?? savedPrep ?? 20;
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reject, setReject] = useState<(typeof merchantRejects)[number] | null>(null); // never pre-selected: the reason decides DLV-23 money
@@ -129,7 +133,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
           basket totals sit here, above it, instead of after the items. */}
       <ShopLines order={order} totalsOnly />
       {requestOpen && acceptable && <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
-        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, prepChoice !== null ? { prepMinutes: prepChoice } : savedPrep !== undefined ? { prepMinutes: savedPrep } : {})} />}
+        onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, shop || prepChoice !== null ? { prepMinutes: prep } : {})} />}
       {/* Outside the open request: a refusal that lands as the clock runs out stays readable. */}
       {requestFailure?.action === 'accept' && <ErrorText>{requestFailure.message}</ErrorText>}
       {(requestOpen || requestFailure?.action === 'reject') && <View style={{ borderTopWidth: 1, borderTopColor: palette.line }}>

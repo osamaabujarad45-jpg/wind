@@ -278,8 +278,8 @@ const suites = [
   "place-normalize-soak-w3.test.mjs",
   "receipt-w3.test.mjs",
   "treasury-cm1-w3.test.mjs",
-  "merchant-kds-w4.test.mjs",
-  "dispatch-chaos-w4.test.mjs",
+  "merchant-day.test.mjs",
+  "pair-blocks.test.mjs",
   "corridor-reliability-w4.test.mjs",
   "shop-variants-batch-w5.test.mjs",
   "geo-sheet-w5.test.mjs"

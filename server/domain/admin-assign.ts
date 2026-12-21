@@ -49,7 +49,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
     const drivers = await all(`SELECT id, name, phone, vehicle, plate, role, status, approved_at FROM users
       WHERE role = 'driver' AND status = 'active' AND id <> ? ORDER BY name, id ${deps.profileSwitching ? '' : 'LIMIT 100'}`, order.driver_id ?? 0);
     const rows = [];
-    const driverDeps = { ...deps, modeRefusal: undefined };
+    const driverDeps = deps.profileSwitching ? { ...deps, modeRefusal: undefined } : deps; // already applied below
     for (const driver of drivers) {
       if (deps.profileSwitching && deps.modeRefusal && await deps.modeRefusal(refusalOrder(order), Number(driver.id))) continue;
       // Advisory: the driver checks, a lapsed document included (read-only). The measured guard writes reservations, so it runs on

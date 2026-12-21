@@ -1,3 +1,4 @@
+import { orderPairBlocked, pairOpenSql } from './pair-blocks.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { optionsFor, poolable, rideSeatDemand, rideVehiclesFor, seatsFor, type Point, type Service } from '../../src/model.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
@@ -216,6 +217,7 @@ export class Dispatch {
           LEFT JOIN capacity_reservations r ON r.order_id=o.id AND r.vehicle_id=v.id AND r.driver_id=o.driver_id
           WHERE o.driver_id=u.id AND o.id<>? AND o.status IN ${activeStatuses}),0)+? <= LEAST(v.seats,CASE u.vehicle WHEN 'car' THEN 4 WHEN 'motorcycle' THEN 1 ELSE 0 END)
         AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id=? AND r.driver_id=u.id)
+        ${await pairOpenSql(this.db, 'u.id', String(Number(order.customer_id)))}
         AND NOT EXISTS(SELECT 1 FROM dispatch_offers prior WHERE prior.round_id=?::uuid AND prior.driver_id=u.id)
         AND NOT EXISTS(SELECT 1 FROM dispatch_offers other_open WHERE other_open.driver_id=u.id AND other_open.state='open')
       ORDER BY l.position <-> ST_SetSRID(ST_MakePoint(?,?),4326), u.id
@@ -449,7 +451,8 @@ export class Dispatch {
       || Number(presence.policy_revision) !== Number(policy.revision)) this.fail(409, 'eligibility_changed');
     if (!rideFits(driver.vehicle, v.class, v.seats, order.option, req.seats)) this.fail(409, 'wrong_vehicle');
     await this.verifyVehiclePooling(v, input.driverId, order, req);
-    if (await this.db.one('SELECT 1 FROM order_releases WHERE order_id=? AND driver_id=?', input.orderId, input.driverId)) this.fail(404, 'not_found');
+    if (await this.db.one('SELECT 1 FROM order_releases WHERE order_id=? AND driver_id=?', input.orderId, input.driverId)
+      || await orderPairBlocked(this.db, input.orderId, input.driverId)) this.fail(404, 'not_found');
     await guardRider(input.orderId);
     await this.eligibility.guard(input.driverId, input.orderId, 'accept', input.capacityProtocol, undefined, input.expectedRequirementsRevision);
     const deadline = Math.min(Number(offer!.expires_at), Number(round!.deadline_at));

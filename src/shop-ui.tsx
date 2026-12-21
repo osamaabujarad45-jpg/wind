@@ -24,7 +24,8 @@ const WEIGHT_STEP = 250; // grams
 
 /** Today's opening hours in words, or null when the shop keeps none (the list and the closed shop's page). */
 // ponytail: the device's weekday; the pilot town and its customers share one time zone.
-export function todayHours(m: Pick<Merchant, 'hours' | 'open'>, c: Record<string, string>, sep = ', ') {
+export function todayHours(m: Pick<Merchant, 'hours' | 'open' | 'dayOff'>, c: Record<string, string>, sep = ', ') {
+  if (m.dayOff) return c.shopClosedToday;
   if (!m.hours.length) return null;
   const today = m.hours.filter(h => h.weekday === new Date().getDay());
   if (today.some(h => h.openMinute === 0 && h.closeMinute >= 1440)) return c.shopOpenAllDay; // "Today 00:00–24:00" read like a typo
