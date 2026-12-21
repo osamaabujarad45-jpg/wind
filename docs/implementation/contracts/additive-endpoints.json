@@ -904,22 +904,11 @@
       ]
     },
     {
-      "packet": "p36-merchant-kds",
-      "source": "server/domain/merchant-kds.ts",
-      "registrar": "registerMerchantKdsRoutes",
-      "endpoints": [
-        { "method": "GET", "path": "/api/merchant/kds", "anonymousStatus": 401 },
-        { "method": "POST", "path": "/api/merchant/busy", "anonymousStatus": 401 }
-      ]
-    },
-    {
       "packet": "p37-dispatch-pair-blocks",
-      "source": "server/domain/dispatch-chaos.ts",
+      "source": "server/domain/pair-blocks.ts",
       "registrar": "registerPairBlockRoutes",
       "endpoints": [
-        { "method": "GET", "path": "/api/me/pair-blocks", "anonymousStatus": 401 },
-        { "method": "POST", "path": "/api/me/pair-blocks", "anonymousStatus": 401 },
-        { "method": "POST", "path": "/api/me/pair-blocks/remove", "anonymousStatus": 401 }
+        { "method": "POST", "path": "/api/orders/:id/pair-block", "anonymousStatus": 401 }
       ]
     },
     {

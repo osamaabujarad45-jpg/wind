@@ -6,7 +6,7 @@ import { serverNow } from '../../api-clock';
 import { cacheMerchantOrders, savedMerchantOrders } from '../../merchant-offline';
 import { licenceExpiryError, licenceExpiryText } from '../../merchant-input';
 import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
-import { MerchantControls, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
+import { MerchantBusy, MerchantControls, MerchantDaysOff, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, shopCategories, type CityId, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
 import { localAlert, useNewIds } from '../../local-alert';
@@ -101,6 +101,7 @@ export default function MerchantHome() {
       <Txt variant="caption" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
     </Row>
     {!!mine.error && <ErrorText>{err(mine.error)}</ErrorText>}
+    {merchant.status === 'active' && <MerchantBusy merchant={merchant} reload={mine.reload} />}
     {!shopProfile && <Row style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{open.length}</Txt>
     </Row>}
@@ -116,6 +117,7 @@ export default function MerchantHome() {
         <MerchantControls merchant={merchant} reload={mine.reload} />
       </View>
       <MerchantHours merchant={merchant} reload={mine.reload} />
+      <MerchantDaysOff merchant={merchant} reload={mine.reload} />
       <MerchantPrep merchant={merchant} reload={mine.reload} />
       <MerchantStatement {...statement} />
     </>}

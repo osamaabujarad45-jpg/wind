@@ -330,6 +330,7 @@ export type Order = {
   assignedAt?: number | null; pickedUpAt?: number | null; completedAt?: number | null; // status timeline
   customerName?: string; driverName?: string; driverPhone?: string; driverVehicle?: Vehicle | null;
   driverPlate?: string | null; driverRating?: number | null;
+  pairBlocked?: boolean; // the viewer asked not to be matched with the other person again (completed orders, the viewer's own choice only)
   sharedRun?: boolean; // the driver carries other orders right now: no straight-to-you ETA (SPEC-courier-run-eta.md)
   driverLocation?: (Point & { updatedAt: number; ageSeconds: number; heading?: number | null; accuracy?: number | null }) | null;
   // Driver offers (SPEC-driver-offers.md): null for fixed-price orders (Souq, apps before 1.0.8).
@@ -847,6 +848,8 @@ export type Merchant = {
   status: 'pending' | 'active' | 'paused'; pausedNew: boolean; open: boolean;
   minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number; prepMinutes: number;
   hours: { weekday: number; openMinute: number; closeMinute: number }[];
+  dayOff?: true; // closed all of today, whatever the hours say
+  busyExtraMinutes?: number; busyUntil?: number | null; daysOff?: string[]; // operator and owner only: a running rush, and whole days closed
   commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; ownerPhone?: string; // operator and owner only
 };
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;

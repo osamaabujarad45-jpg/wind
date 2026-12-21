@@ -64,8 +64,7 @@ import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
-import { registerMerchantKdsRoutes } from './domain/merchant-kds.ts';
-import { pairBlocksTableReady, registerPairBlockRoutes } from './domain/dispatch-chaos.ts';
+import { askedToBlock, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
@@ -805,7 +804,7 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
         ROW_NUMBER() OVER (PARTITION BY f.order_id ORDER BY f.price, f.created_at) AS offer_rank
       FROM order_offers f JOIN users u ON u.id = f.driver_id
     ${measured ? 'LEFT JOIN order_requirements q ON q.order_id=f.order_id' : ''}
-    WHERE f.order_id IN (${placeholders(ids)}) ${offerOpen} ${rideVehicles.length ? `AND u.vehicle IN (${rideVehicles.map(() => '?').join(',')})` : ''}
+    WHERE f.order_id IN (${placeholders(ids)}) ${offerOpen} ${await pairOpenSql(persistence, 'f.driver_id', '(SELECT customer_id FROM orders WHERE id = f.order_id)')} ${rideVehicles.length ? `AND u.vehicle IN (${rideVehicles.map(() => '?').join(',')})` : ''}
     ${measured ? `AND (q.order_id IS NULL OR EXISTS (SELECT 1 FROM eligibility_offers e JOIN driver_eligibility d ON d.driver_id=e.driver_id
       JOIN vehicles v ON v.id=d.vehicle_id JOIN vehicle_runs r ON r.vehicle_id=v.id JOIN eligibility_policy p ON p.id=1
       WHERE e.order_id=f.order_id AND e.driver_id=f.driver_id AND e.vehicle_id=v.id
@@ -858,6 +857,8 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   // The rating Uber shows beside the car, computed for one order only: on a list this would be a stats query per row.
   if (order.driverId && (viewer.role === 'admin' || personal || captain))
     order.driverRating = (await driverStats(order.driverId)).rating;
+  if ((personal || captain) && r.driver_id != null && r.status === 'completed')
+    order.pairBlocked = await askedToBlock(persistence, viewer.id, Number(personal ? r.driver_id : r.customer_id));
   return order;
 }
 
@@ -1323,8 +1324,7 @@ registerTreasuryRoutes(route, {
   db: persistence, fail,
   need: (user, ...roles) => need(user as User, ...(roles as Role[])),
 });
-registerMerchantKdsRoutes(route, { db: persistence, one, all, run, fail, limit });
-registerPairBlockRoutes(route, { db: persistence, one, all, run, fail, limit });
+registerPairBlockRoutes<User>(route, { db: persistence, fail, limit, getOrder });
 const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), fail, clientIp: clientAddress, limit });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
@@ -2599,6 +2599,7 @@ async function profileNoticeCurrent(notice: ProfileNotice) {
       && enabledServices.includes(order.service) && servesFor(account.vehicle).includes(order.service)
       && (order.scheduled_for == null || order.scheduled_for <= Date.now() + RELEASE_BEFORE)
       && !await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', order.id, notice.userId)
+      && !await orderPairBlocked(persistence, order.id, notice.userId)
       && (order.service !== 'shop' || !await shop.driverExcluded(order.id, notice.userId))
       && !await eligibility.documentExpired(notice.userId);
   }
@@ -2850,6 +2851,7 @@ export const sqliteOutbox = new SqlitePushOutbox({
 });
 /** A new job reaches free, approved drivers whose vehicle can take it (at most 100 per order). */
 async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number) {
+  if (await orderPairBlocked(persistence, order.id, driverId)) return 'pair_blocked';
   if (order.service === 'shop') {
     if (accountModes ? await shop.driverExcluded(order.id, driverId) : await shop.jobPaused(order.id))
       return 'shop_job_unavailable';
@@ -2875,6 +2877,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
   const candidates = (await all(`SELECT u.id, u.vehicle FROM users u WHERE u.role = 'driver' AND u.status = 'active' ${production && selfService ? 'AND u.approved_at IS NOT NULL' : ''}
     AND u.vehicle IN (${fits.map(() => '?').join(',')}) AND ${reachable}
     AND u.id <> ? AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id = ? AND r.driver_id = u.id)
+    ${await pairOpenSql(persistence, 'u.id', '(SELECT customer_id FROM orders WHERE id = ' + Number(orderId) + ')')}
     AND (u.heading_city IS NULL OR u.heading_until <= ? OR u.heading_city = (SELECT dropoff_city FROM orders WHERE id = ?))
     AND ${pooled // a parcel or shared ride reaches drivers whose whole load can share; the rest need an empty vehicle
     ? `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}) AND NOT ${poolableSql('o')})`
@@ -4292,6 +4295,7 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
     ${oversized.length ? `AND (o.service <> 'ride' OR COALESCE(o.option, '1') NOT IN (${oversized.map(() => '?').join(',')}))` : ''}
     AND (o.scheduled_for IS NULL OR o.scheduled_for <= ?) ${headingSql}
     AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id = o.id AND r.driver_id = ?)
+    ${await pairOpenSql(persistence, String(Number(user.id)), 'o.customer_id')}
     ${accountModes ? 'AND o.customer_id <> ?' : ''}
     ${hasShop ? `AND NOT EXISTS (SELECT 1 FROM shop_orders s ${accountModes ? 'JOIN merchants m ON m.id = s.merchant_id' : ''}
       WHERE s.order_id = o.id AND (${accountModes ? 'm.owner_user_id = ? OR ' : ''}s.paused_at IS NOT NULL OR s.merchant_state = 'awaiting_approval'))` : ''}
@@ -4352,10 +4356,11 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       const offeredRate = await driverRate(user.id);
       const { effectivePrice: offeredPrice, loweredAgorot: offeredLowered } = resolveShopAcceptFee(offered, body.deliveryFee);
       await guardCashCap(user.id, offeredPrice, offeredRate, undefined, offered.id);
+      const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
       const changedOffer = (await run(
         offeredLowered !== null
-          ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
-          : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
+          ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`
+          : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`,
         ...(offeredLowered !== null ? [offeredPrice] : []),
         user.id, commissionOn(offeredPrice, offeredRate), Date.now(), Date.now(), offered.id, offered.id, user.id,
       )).changes;
@@ -4391,12 +4396,13 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   await guardRideAssignment(order.id);
   const now = Date.now();
   if (shippingOrder(order)) await recordAssignedFrom(order.id, user.id, user.id, body.position);
+  const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
   const changed = (await run(
     loweredAgorot !== null
       ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
-        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
+        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`
       : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
-        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
+        WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`,
     ...(loweredAgorot !== null ? [effectivePrice] : []),
     user.id, commissionOn(effectivePrice, rate), now, now, order.id, order.id, user.id,
   )).changes;
@@ -4478,8 +4484,10 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
     // A promo or credit never discounts more than the fare minus ₪1; restoring on a higher offer brings back full promo room.
     const nextDiscount = order.discount == null ? null : await restoredDiscount(order.id, Number(f.price), Number(order.discount));
     const cappedDiscount = nextDiscount == null ? null : Math.min(nextDiscount, Math.max(0, Number(f.price) - 1));
-    (await run(`UPDATE orders SET driver_id = ?, price = ?, discount = ?,
-      commission = ?, accepted_offer_revision = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), f.revision, now, now, order.id));
+    const assigned = await run(`UPDATE orders SET driver_id = ?, price = ?, discount = ?,
+      commission = ?, accepted_offer_revision = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'
+      ${await pairOpenSql(persistence, String(Number(f.id)), 'orders.customer_id')}`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), f.revision, now, now, order.id);
+    if (!assigned.changes) fail(409, 'offer_expired');
     await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, order.id); // T33: both backends bind the rate snapshot
     await rideLifecycle.ensureAssignment(order.id, Number(f.id), 'legacy');
     const pooled = poolable({ service: order.service as Service, shared: !!Number(order.shared ?? 0) });
@@ -5489,6 +5497,7 @@ registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, 
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: hasOpenDispatch, guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
   permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
+  pairOpen: driverId => pairOpenSql(persistence, String(Number(driverId)), 'orders.customer_id'),
   modeRefusal: profileAssignmentRefusal, documentRefusal: id => eligibility.documentRefusal(id), orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
   profileSwitching: accountModes, eligibility, measured: () => measuredCapability(persistence) });
 registerDriverDocsRoutes(route, { db: persistence, one, all, run, fail, need });

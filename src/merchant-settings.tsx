@@ -4,8 +4,11 @@ import { api, useApi } from './api';
 import type { Copy } from './copy';
 import { aloud, hhmm, isolate, latinDigits, ltr, minuteFromText, type Merchant } from './model';
 import { HOURS_PRESETS } from './merchant-catalogue';
+import { BUSY_EXTRA_MINUTES_VALUES, nextDates } from './merchant-schedule';
+import { serverNow } from './api-clock';
+import { dayLabel, useFormat } from './parts';
 import { useSession } from './session';
-import { Button, ErrorText, Field, FilterChips, fill, Loading, Row, Section, Stepper, Txt, useCopy } from './ui';
+import { Button, Check, ErrorText, Field, FilterChips, fill, ListRow, Loading, Row, Section, Stepper, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
 
 type Statement = {
@@ -19,7 +22,7 @@ export function merchantStatus(merchant: Merchant, c: Copy) {
   if (merchant.status === 'pending') return c.merchantPending;
   if (merchant.status === 'paused') return c.merchantLicencePaused;
   if (merchant.pausedNew) return c.merchantPausedNew;
-  return merchant.open ? c.shopOpen : c.shopClosed;
+  return merchant.open ? c.shopOpen : merchant.dayOff ? c.shopClosedToday : c.shopClosed;
 }
 
 export function MerchantControls({ merchant, reload, pinned = false }: MerchantSettingsProps & { pinned?: boolean }) {
@@ -149,6 +152,55 @@ function PrepEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: b
       <Button title={c.save} size="sm" variant="outline" loading={busy} disabled={!dirty || busy} onPress={save} />
     </Row>
     {saved && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 6 }}>{c.saved}</Txt></View>}
+    <ErrorText>{error}</ErrorText>
+  </View>;
+}
+
+/** A rush: minutes added to every new order for the next hour. It lives beside the orders, because that is when a shop needs it. */
+export function MerchantBusy({ merchant, reload }: MerchantSettingsProps) {
+  const { c, err } = useCopy();
+  const { clock } = useFormat();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const extra = (merchant.busyUntil ?? 0) > serverNow() ? merchant.busyExtraMinutes ?? 0 : 0;
+  async function choose(minutes: number) {
+    setBusy(true); setError('');
+    try { await api('/merchant/settings', { busyExtraMinutes: minutes }); await reload(); setOpen(false); }
+    catch (e) { setError(err(e)); }
+    finally { setBusy(false); }
+  }
+  return <View>
+    <ListRow icon="hourglass-outline" label={c.merchantBusy} value={extra && merchant.busyUntil ? fill(c.merchantBusyUntil, { n: ltr(`+${extra}`), t: ltr(clock(merchant.busyUntil)) }) : undefined}
+      below expanded={open} disabled={busy} onPress={() => setOpen(!open)} />
+    {open && <FilterChips label={c.merchantBusyAdd} value={String(extra)} onChange={key => { if (!busy) void choose(Number(key)); }}
+      items={BUSY_EXTRA_MINUTES_VALUES.map(n => ({ key: String(n), label: n ? fill(c.merchantBusyMinutes, { n: ltr(`+${n}`) }) : c.merchantBusyNone }))} />}
+    <ErrorText>{error}</ErrorText>
+  </View>;
+}
+
+/** Whole days closed in the next two weeks (a holiday, a wedding). The weekly hours stay as they are. */
+export function MerchantDaysOff({ merchant, reload }: MerchantSettingsProps) {
+  const { c, err, language } = useCopy();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const days = nextDates(serverNow(), 14);
+  const off = (merchant.daysOff ?? []).filter(date => date >= days[0]!); // days already past are dropped with the next change
+  const label = (date: string) => dayLabel(Date.parse(`${date}T12:00:00Z`), language, c, serverNow());
+  async function toggle(date: string) {
+    setBusy(true); setError('');
+    try { await api('/merchant/settings', { daysOff: off.includes(date) ? off.filter(d => d !== date) : [...off, date] }); await reload(); }
+    catch (e) { setError(err(e)); }
+    finally { setBusy(false); }
+  }
+  return <View style={{ marginBottom: 24 }}>
+    <ListRow icon="calendar-outline" label={c.merchantDaysOff} value={off.length ? off.map(label).join(' · ') : undefined} below expanded={open} onPress={() => setOpen(!open)} />
+    {open && <Row style={{ flexWrap: 'wrap', columnGap: 16, rowGap: 0 }}>
+      {days.map(date => <View key={date} style={{ flexGrow: 1, flexBasis: 138 }}>
+        <Check checked={off.includes(date)} label={label(date)} disabled={busy} onChange={() => { void toggle(date); }} />
+      </View>)}
+    </Row>}
     <ErrorText>{error}</ErrorText>
   </View>;
 }

@@ -1030,6 +1030,8 @@ function OrderDetail({ me }: { me: Me | null }) {
 
       {isCustomer && order.status === 'completed' && <RateDriver order={order} busy={!!busy} onRate={body => act('rate', `/orders/${order.id}/rate`, body)} />}
       {isDriver && mine && order.status === 'completed' && <RateCustomer order={order} busy={!!busy} onRate={n => act('rate', `/orders/${order.id}/rate`, { customerRating: n })} />}
+      {order.pairBlocked !== undefined && (isCustomer || mine) && <PairBlock blocked={order.pairBlocked} captain={isCustomer} busy={busy === 'pair'} disabled={!!busy}
+        onChange={blocked => act('pair', `/orders/${order.id}/pair-block`, { blocked })} />}
 
       {order.status === 'completed' && (isCustomer || mine || isAdmin) &&
         <ListRow label={c.viewReceipt} icon="receipt-outline" onPress={() => router.push(`/receipt/${order.id}`)} />}
@@ -1514,6 +1516,16 @@ function RateCustomer({ order, busy, onRate }: { order: Order; busy: boolean; on
     <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
       {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateCustomer} on={n <= (order.customerRating ?? 0)} disabled={!!order.customerRating || busy} onPress={() => onRate(n)} />)}
     </Row>
+  </View>;
+}
+
+/** Keep these two apart from now on. The other person is never told, and it can be undone here. */
+function PairBlock({ blocked, captain, busy, disabled, onChange }: { blocked: boolean; captain: boolean; busy: boolean; disabled: boolean; onChange: (blocked: boolean) => void }) {
+  const { c } = useCopy();
+  return <View style={{ alignItems: 'center' }}>
+    <View accessibilityLiveRegion="polite">{blocked && <Txt variant="label" center>{c.pairBlocked}</Txt>}</View>
+    <Button title={blocked ? c.pairUnblock : captain ? c.pairBlockCaptain : c.pairBlockCustomer} variant="ghost" size="sm"
+      icon={blocked ? 'arrow-undo-outline' : 'person-remove-outline'} loading={busy} disabled={disabled} onPress={() => onChange(!blocked)} />
   </View>;
 }
 

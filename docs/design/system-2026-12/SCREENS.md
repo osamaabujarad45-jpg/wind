@@ -74,6 +74,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-Receipt · Receipt and rating — `src/app/receipt/[id].tsx` + rating
 - Full screen. "Trip completed" with check, amount "₪ 34 paid in cash", time · duration · distance, the route rail with times, "How was Ahmad?" five stars + compliment chips, "Was ₪ 34 fair?" five stars (SPEC-driver-offers §3), rows Receipt and "Report a problem — until 15:52 tomorrow · may end in account credit" (SRS TRK-09), footer Done (primary) and "Send something to this address" (quiet, FLOWS §4.2).
+- **Not again** (21 Dec 2026): on a completed order, under the rating, a quiet button lets either person ask not to be matched with the other. It then says "Won't be matched again" with Undo. The other person is never told.
 
 ### P-ParcelLive · Parcel on the way
 - Badge "On the way", "Small parcel" with the send glyph, hero minutes, "to Sami · Nablus, Rafidia St", delivery code with "Sami gives it to the driver at delivery", `PersonRow` for the captain, footer secondary "Send Sami the code and tracking" (share sheet: view-only link, code sent separately — S4).
@@ -197,6 +198,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### S-Orders · Shop orders — `src/app/merchant/index.tsx`
 - Header: shop tile, name, open state with the live dot, "Pause new" (outline sm). Underline tabs New · Preparing · Ready with counts. New rows, the clock that ends first on top: code, items, total, "Accept within 0:58" in `title` (amber, red under a minute). One caption: "An order you don't accept in time is cancelled with no charge to the customer."
+- **Busy now** (21 Dec 2026): one row under the shop's name. It opens the extra minutes (10 to 45) that every new order gets for the next hour, and then says how long the rush lasts. The customer's preparation time and the accept form already include it.
 - **Inventory:** "New orders awaiting acceptance: 3" banner → the tab count and the Orders tab badge · "Open orders 5" card → tab counts · the pause explanation → the Pause confirm sheet · Items and prices row → Catalogue tab · Opening hours form → Shop tab › Opening hours · Balance owed card → Shop tab › Money.
 
 ### S-NewOrder · A new order — `src/app/merchant/order/[id].tsx`
@@ -207,7 +209,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **States:** a filter miss in a populated catalogue shows "No matching items" / "لا أصناف مطابقة", announced only while the list is focused; a truly empty catalogue keeps "No items yet" / "لا أصناف بعد" and the Add item action. Search and stock controls remain available below four items while a search or stock filter is active.
 
 ### S-Settings · Shop — `src/app/merchant/shop.tsx`
-- Taking new orders toggle, Opening hours, Licence (expiry), Pickup point and phone; Money: Owed to you, Next payout, Statement; More: "Send a parcel from the shop" (switches to Personal with this pickup, FLOWS §4.2).
+- Taking new orders toggle, Opening hours, Days off (the next 14 days as checkboxes; the weekly hours stay as they are, and customers read "Closed today"), Licence (expiry), Pickup point and phone; Money: Owed to you, Next payout, Statement; More: "Send a parcel from the shop" (switches to Personal with this pickup, FLOWS §4.2).
 
 ### S-Open · Open a shop (S7)
 - `JourneyRail` + step; names, kind chips, pickup point (full-screen pin), phone; primary names what is missing; caption on what comes next.

@@ -53,14 +53,15 @@ export function useFormat() {
     return {
       date: (ms: number) => f.date.format(ms),
       time,
+      clock: (ms: number) => f.shortTime.format(ms),
       // chat bubbles: today's messages carry the time alone, older ones the date too
       stamp: (ms: number) => dayKey(ms) === dayKey(Date.now()) ? f.shortTime.format(ms) : time(ms),
     };
   }, [language]);
 }
 
-function dayLabel(ms: number, language: 'ar' | 'en', c: { today: string; tomorrow: string }) {
-  const key = dayKey(ms), today = dayKey(Date.now());
+export function dayLabel(ms: number, language: 'ar' | 'en', c: { today: string; tomorrow: string }, now = Date.now()) {
+  const key = dayKey(ms), today = dayKey(now);
   // Advance the Hebron calendar date, not the instant: a local day can be 23 or 25 hours.
   const tomorrow = new Date(Date.parse(today + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10);
   return key === today ? c.today : key === tomorrow ? c.tomorrow

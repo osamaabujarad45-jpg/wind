@@ -1,3 +1,4 @@
+import { orderPairBlocked } from './pair-blocks.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
@@ -219,6 +220,7 @@ export async function openToDriver(db: Persistence, driver: { id: number; role: 
   if (!(vehicleServices[driver.vehicle as Vehicle] ?? []).includes(order.service)) return false;
   if (order.scheduled_for != null && Number(order.scheduled_for) > now + eligibilityDefaults.scheduleReleaseMinutes * 60_000) return false;
   if (await driverDocumentRefusal(db, driver.id, now)) return false;
+  if (await orderPairBlocked(db, Number(order.id), driver.id)) return false;
   return !(await db.one('SELECT 1 FROM order_releases WHERE order_id=? AND driver_id=?', order.id, driver.id));
 }
 

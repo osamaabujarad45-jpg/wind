@@ -15,6 +15,8 @@ type Deps = RefusalDeps & {
   fail: Fail;
   need: (user: any, ...roles: any[]) => void;
   text: (value: unknown, max: number, required?: boolean) => string;
+  /** SQL that keeps the order from a captain its customer is kept apart from, checked by the assigning UPDATE itself. */
+  pairOpen?: (driverId: number) => Promise<string>;
   driverRate: (driverId: number) => Promise<number>;
   commissionOn: (price: number, rate: number) => number;
   safetyFree: (orderId: number) => Promise<void>;
@@ -49,7 +51,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
     const drivers = await all(`SELECT id, name, phone, vehicle, plate, role, status, approved_at FROM users
       WHERE role = 'driver' AND status = 'active' AND id <> ? ORDER BY name, id ${deps.profileSwitching ? '' : 'LIMIT 100'}`, order.driver_id ?? 0);
     const rows = [];
-    const driverDeps = { ...deps, modeRefusal: undefined };
+    const driverDeps = deps.profileSwitching ? { ...deps, modeRefusal: undefined } : deps; // already applied below
     for (const driver of drivers) {
       if (deps.profileSwitching && deps.modeRefusal && await deps.modeRefusal(refusalOrder(order), Number(driver.id))) continue;
       // Advisory: the driver checks, a lapsed document included (read-only). The measured guard writes reservations, so it runs on
@@ -116,7 +118,8 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
         const now = Math.max(Date.now(), Number(order.assigned_at ?? 0) + 1);
         if (order.service === 'parcel' || order.service === 'freight') await deps.assignedFrom(orderId, driverId, user.id);
         const changed = (await run(`UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
-          WHERE id = ? AND status = ? AND COALESCE(driver_id, 0) = ? AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`,
+          WHERE id = ? AND status = ? AND COALESCE(driver_id, 0) = ? AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)
+          ${await deps.pairOpen?.(driverId) ?? ''}`,
         driverId, deps.commissionOn(Number(order.price), rate), now, now, orderId, order.status, order.driver_id ?? 0, orderId, driverId)).changes;
         if (!changed) fail(409, 'order_changed');
         await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, orderId); // both backends bind the rate snapshot

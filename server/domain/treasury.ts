@@ -103,7 +103,7 @@ export async function readTreasuryReport(
   return readSnapshot(db, async () => {
     const [completedOrders, statusCounts, cashRows] = await Promise.all([
       db.all(
-        `SELECT service, price, commission, discount, COALESCE(completed_at, updated_at) AS settled_at
+        `SELECT id, service, price, commission, discount, COALESCE(completed_at, updated_at) AS settled_at
          FROM orders
          WHERE status = 'completed'
            AND COALESCE(completed_at, updated_at) >= ?
@@ -127,6 +127,16 @@ export async function readTreasuryReport(
       ),
     ]);
 
+    // A shop order's price is only its delivery fee: the goods, the service fee and the shop's commission are ledger rows.
+    const shopRows = completedOrders.some(row => row.service === 'shop') ? await db.all(
+      `SELECT l.order_id,
+         SUM(CASE WHEN (l.book = 'merchant' AND l.kind = 'goods') OR (l.book = 'wind' AND l.kind = 'service_fee') THEN l.amount_agorot ELSE 0 END) AS gmv,
+         SUM(CASE WHEN l.book = 'wind' AND l.kind IN ('commission', 'service_fee') THEN l.amount_agorot ELSE 0 END) AS income
+       FROM shop_ledger l JOIN orders o ON o.id = l.order_id
+       WHERE o.status = 'completed' AND COALESCE(o.completed_at, o.updated_at) >= ? AND COALESCE(o.completed_at, o.updated_at) < ?
+       GROUP BY l.order_id`, window.fromMs, window.toMs) : [];
+    const shopMoney = new Map(shopRows.map(row => [Number(row.order_id), { gmv: Number(row.gmv), income: Number(row.income) }]));
+
     let gmvMinor = 0;
     let commissionMinor = 0;
     let promoBurnMinor = 0;
@@ -135,8 +145,9 @@ export async function readTreasuryReport(
 
     for (const row of completedOrders) {
       const svc = String(row.service ?? 'parcel');
-      const gmv = toAgorot(row.price);
-      const comm = toAgorot(row.commission);
+      const shop = shopMoney.get(Number(row.id));
+      const gmv = sumMinor(toAgorot(row.price), shop?.gmv ?? 0);
+      const comm = sumMinor(toAgorot(row.commission), shop?.income ?? 0);
       const promo = toAgorot(row.discount);
       gmvMinor = sumMinor(gmvMinor, gmv);
       commissionMinor = sumMinor(commissionMinor, comm);
