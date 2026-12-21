@@ -580,8 +580,8 @@ export default function Jobs() {
           </View>}
           {open && offerClock(selected)}
           {waiting && !(waiting === c.dispatchExpired && selected.dispatch?.myOffer && clock.current) && <Reason>{waiting}</Reason>}
+          {/* One decision at a time: while a price is being written, Accept at the fare waits behind Cancel. */}
           {priceForm ? <>
-            {acceptButton}
             <View style={styles.section}>
               <Txt variant="caption">{fill(c.recommendedIs, { p: money(priceForm.recommended) })}</Txt>
               {counterBlocked ? <Reason>{c.err_over_cash_ceiling}</Reason> : <>
@@ -592,7 +592,7 @@ export default function Jobs() {
                   onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, ''), blurred: false })}
                   onBlur={() => setOffering(cur => cur ? { ...cur, blurred: true } : cur)}
                   error={priceForm.text && !priceOK && (priceForm.blurred || priceForm.text.length >= String(hi).length) ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined} />
-                <CaptainOfferBreakdown order={priceForm.order} proposed={proposed} priceOK={priceOK} lo={lo} hi={hi}
+                <CaptainOfferBreakdown order={priceForm.order} proposed={proposed} priceOK={priceOK}
                   commissionRate={rate} busy={busy !== null}
                   onWithdraw={priceForm.order.myOffer ? () => withdrawOffer(priceForm.order) : undefined} />
                 {sendOfferButton}

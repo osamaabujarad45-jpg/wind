@@ -156,13 +156,15 @@ function MerchantOrderDetail({ id }: { id: string }) {
           : '';
         return <View key={l.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 8 }}>
         <Row style={{ justifyContent: 'space-between' }}>
-          <Txt style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(name(l))} ${qtyLabel(l.qtyMilli, l.byWeight, c)} · ${c[`shopPolicy_${l.policy}`]}`}</Txt>
+          <Txt style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(name(l))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`}</Txt>
           <Txt style={{ writingDirection: 'ltr' }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
         </Row>
         {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: 'flex-start' }}>
           <Button title={c.merchantEditLine} variant="ghost" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} disabled={!!busy} onPress={() => { setEditing(l.id); setGrams(''); setSubstitute(''); setFailure(null); }} />
         </View>}
         {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
+          {/* The customer's own rule for a missing item. Beside the item it read as an order to the shop. */}
+          <Txt variant="label">{`${c.shopIfMissing}: ${c[`shopPolicy_${l.policy}`]}`}</Txt>
           {weight && <>
             <Field label={fill(c.merchantActualWeight, { item: name(l) })} value={grams}
               onChangeText={setGrams}

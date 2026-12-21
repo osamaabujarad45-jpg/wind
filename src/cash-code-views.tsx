@@ -64,7 +64,6 @@ export function CaptainTripCodePanel({ riderName, dueCents, maxAttempts = 5, onS
       : `${railStatusLine(c, paying, language, fill)} · ${c.railNoCash}`}</Txt>
     <View style={styles.heading}>
       <Txt variant="h1" header>{fill(c.tripCodeAskTitle, { name })}</Txt>
-      <Txt variant="body">{c.tripCodeAskDesc}</Txt>
     </View>
     <Txt variant="caption">{fill(c.tripCodeOfflineNote, { n: maxAttempts, name })}</Txt>
     <Press onPress={onSupport} accessibilityLabel={fill(c.tripCodeCantFind, { name })} style={styles.supportRow}>

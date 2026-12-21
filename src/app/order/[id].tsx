@@ -1186,7 +1186,8 @@ function OrderDetail({ me }: { me: Me | null }) {
         </>}
       </View>}
       footer={focusedPanel ? undefined : accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: 8 }}>
-        <Txt variant="caption">{orderCode(order.id)}</Txt>
+        {/* Directions replace the pill that names the order; a captain with several parcels still sees which one this is. */}
+        {!!maneuver && <Txt variant="caption">{orderCode(order.id)}</Txt>}
         {order.shop && order.status === 'in_transit' && !order.safetyHold && <SealToggles order={order} value={seals} onChange={setSeals} />}
         {doorStep && doorEditOpen && <>
           <Field label={fill(c.doorCollected, { p: money(dueCents / 100) })} icon="cash-outline" value={doorText} keyboardType="decimal-pad" maxLength={10}

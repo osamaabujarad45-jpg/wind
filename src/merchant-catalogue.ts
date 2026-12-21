@@ -87,5 +87,5 @@ export function filterMerchants(
     if (category !== 'all' && m.category !== category) return false;
     if (!q) return true;
     return normalizeSearch(m.name).includes(q);
-  });
+  }).sort((a, b) => Number(b.open) - Number(a.open)); // a shop that can take the order comes first; the rest keep the server's order
 }

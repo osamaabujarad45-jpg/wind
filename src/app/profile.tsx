@@ -19,7 +19,9 @@ export default function Profile() {
   const { me, refresh } = useSession();
   const { c, err } = useCopy();
   const { date } = useFormat();
-  const [name, setName] = useState(me?.user.name ?? '');
+  const [typedName, setTypedName] = useState<{ id?: number; name: string } | null>(null); // typed for one account only
+  const name = typedName && typedName.id === me?.user.id ? typedName.name : me?.user.name ?? '';
+  const setName = (next: string) => setTypedName({ id: me?.user.id, name: next });
   const [busy, setBusy] = useState(false);
   const [savingOffer, setSavingOffer] = useState(false);
   const [error, setError] = useState('');

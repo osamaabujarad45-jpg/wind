@@ -200,7 +200,8 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
 {
   assert.doesNotMatch(book, /setPinPanel|onLayout=\{e => setPinPanel|setPinFloat|onLayout=\{e => setPinFloat/, 'the bottom clearance is never measured');
   assert.match(book, /const pinFloat = Math\.round\(PIN_FLOAT \+ PIN_FLOAT_GROWTH \* \(pinScale - 1\)\) \+ safe\.bottom;/, 'one fixed bottom clearance from text scale and safe area');
-  assert.match(book, /\? \{ top: pinTopHeight, bottom: pinFloat, left: safe\.left, right: safe\.right \}/, 'the pin step map inset uses the fixed floating clearance plus horizontal safe areas');
+  assert.match(book, /const pinClear = pinFloat \+ \(service === 'parcel' && !shortLandscape \? PIN_ASK : 0\);/, 'a parcel adds one fixed row for its Ask Wind pill, never a measured one');
+  assert.match(book, /\? \{ top: pinTopHeight, bottom: pinClear, left: safe\.left, right: safe\.right \}/, 'the pin step map inset uses the fixed floating clearance plus horizontal safe areas');
   const pinSection = book.slice(book.indexOf("{step === 'pin' && <>"), book.indexOf("{step === 'trip' && <MapSheet"));
   const topPill = pinSection.slice(pinSection.indexOf('styles.pinTopCard'), pinSection.indexOf('</SafeAreaView>', pinSection.indexOf('styles.pinTopCard')));
   const locateStack = pinSection.slice(pinSection.indexOf('styles.locate'), pinSection.indexOf('{!!locationError'));

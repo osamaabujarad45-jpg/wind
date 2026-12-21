@@ -258,7 +258,7 @@ export default function Home() {
       {strips.map(order => <LiveOrderStrip key={order.id} order={order} compact={compact} />)}
     </View>}
     {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
-      <Txt variant="label" style={{ color: palette.olive }}>{moreLabel}</Txt>
+      <Txt variant="label" style={{ textDecorationLine: 'underline' }}>{moreLabel}</Txt>
     </Press>}
   </>;
   const hasHomeBody = active.length > 0 || needsVerifyEmailNudge(me) || !!error || !data || !!cars

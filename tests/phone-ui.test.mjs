@@ -14,6 +14,7 @@ import { issueBody, phoneRequests, proveBody, recoveryIssueBody, recoveryProveBo
 import { copy, fill } from '../src/copy.ts';
 import * as model from '../src/model.ts';
 import * as merchantCatalogue from '../src/merchant-catalogue.ts';
+import * as merchantInput from '../src/merchant-input.ts';
 import { ApiError, errorCode } from '../src/api-client.ts';
 import { webGet, webSet } from '../src/web-storage.ts';
 import { makeOnce } from '../src/use-once.ts';
@@ -354,7 +355,7 @@ for (const [input, expected] of [
       '../../announcements': { useAnnouncement: announce },
       '../../api': { ApiError, useApi: path => ({ data: path === '/merchant' ? { merchant: { category: 'grocery' } } : { items: items() }, reload: async () => {} }),
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
-      '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../session': modules['../session'],
+      '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../merchant-input': merchantInput, '../../merchant-options': { OptionGroupsEditor: 'OptionGroupsEditor' }, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
       '../../wind-kit': { SkeletonList: 'SkeletonList' },
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language, money: String, err: String }) },
