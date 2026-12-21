@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { sheet } from '../src/theme.ts';
 import { themeModules } from './theme-mock.mjs';
 import { aloud } from '../src/model.ts';
+import * as mapSheetGeometry from '../src/map-sheet-geometry.ts';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -40,6 +41,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
     'expo-router': { useIsFocused: () => true },
     './motion': { useReducedMotion: () => true },
     ...themeModules('./'),
+    './map-sheet-geometry': mapSheetGeometry,
     './ui': { useCopy: () => ({ c: copy, rtl: false, language: 'en' }), useViewportHeight: () => dims.height },
     './model': { aloud },
   };

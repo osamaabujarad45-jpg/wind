@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { themeModules } from './theme-mock.mjs';
 import { aloud } from '../src/model.ts';
+import * as mapSheetGeometry from '../src/map-sheet-geometry.ts';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -56,7 +57,8 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }, options
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     './motion': { useReducedMotion: () => true },
     ...themeModules('./'),
-    './ui': { useCopy: () => ({ c: copy, rtl: state.rtl, language: state.language }), useViewportHeight: () => dims.height },
+    './map-sheet-geometry': mapSheetGeometry,
+    './ui': { useCopy: () => ({ c: copy, rtl: state.rtl, language: state.language }), useViewportHeight: () => options.viewportHeight ?? dims.height },
     './map-page': { MAP_GROUND: 'ground', MapPage: 'MapPage' },
     './map-host-state': { currentMapHost: () => null }, // no persistent host: the screen boots its own page
     'expo-router': { useIsFocused: () => state.focused },
@@ -347,6 +349,36 @@ check('Android hardware Back collapses an open MapSheet only while its route is 
   view.render(view.exports.MapSheet, props);
   assert.equal(view.backCount(), 0, 'unfocused route releases Back handler so pushed routes pop normally');
   assert.equal(view.pressBack(), false, 'background sheet never steals Back from foreground routes');
+});
+
+check('web visual-viewport shrink keeps window-dimension bottom-sheet classification in sync with detents', () => {
+  // 800x600 window is NOT side-sheet (height >= 520), even when the visual viewport shrinks to 500 under a keyboard.
+  const peeks = [];
+  const view = renderer('map-sheet.tsx', false, { width: 800, height: 600 }, { os: 'web', viewportHeight: 500 });
+  const props = { header: 'summary', footer: 'action', children: 'form', open: true, onOpenChange() {}, onPeek: p => peeks.push(p) };
+  let tree = view.render(view.exports.MapSheet, props);
+  const sheet = flatten(find(tree, node => node.type === 'Animated.View').props.style);
+  assert.equal(sheet.height, Math.round(500 * 0.92), 'uses bottom-sheet expanded ratio (0.92) instead of side-sheet full height');
+  assert.ok(find(tree, node => node.props?.testID === 'map-sheet-dim'), 'keeps bottom-sheet dim scrim when window is not side-sheet');
+
+  // Closed layout updates under the same shrunk viewport snap y to bottom-sheet travel (not 0) and report non-zero peek.
+  const closedView = renderer('map-sheet.tsx', false, { width: 800, height: 600 }, { os: 'web', viewportHeight: 500 });
+  const closedPeeks = [];
+  const closedProps = { header: 'summary', footer: 'action', children: 'form', open: false, onOpenChange() {}, onPeek: p => closedPeeks.push(p) };
+  tree = closedView.render(closedView.exports.MapSheet, closedProps);
+  const room = find(tree, node => node.type === 'View' && flatten(node.props?.style).justifyContent === 'flex-end');
+  const anim = find(tree, node => node.type === 'Animated.View');
+  const headerWrap = children(children(anim)[0])[1];
+  const footerWrap = children(room)[1];
+  room.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 100 } } });
+  footerWrap.props.onLayout({ nativeEvent: { layout: { height: 80 } } });
+  tree = closedView.render(closedView.exports.MapSheet, closedProps);
+  const expectedPeek = 48 + 100 + 80;
+  const closedAnim = find(tree, node => node.type === 'Animated.View');
+  const translateY = flatten(closedAnim.props.style).transform[0].translateY.value;
+  assert.equal(translateY, Math.round(500 * 0.92) - expectedPeek, 'closed snap uses bottom-sheet travel, not side-sheet 0');
+  assert.equal(closedPeeks.at(-1), expectedPeek, 'closed peek reports bottom-sheet footprint, not side-sheet 0');
 });
 
 if (failures.length) throw new Error(`${failures.length} booking map-sheet regression(s): ${failures.join(', ')}`);

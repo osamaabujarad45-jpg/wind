@@ -17,6 +17,7 @@ import {
   isSideSheetViewport,
   rectsOverlap,
   SHEET_CONTENT_MAX_WIDTH,
+  SHEET_GRIP_AREA,
   SHEET_PEEK_MAX,
 } from '../src/map-sheet-geometry.ts';
 
@@ -131,6 +132,7 @@ assert.equal(activeSelfHosted.valhallaUrl, 'http://127.0.0.1:8002/');
 assert.deepEqual(activeSelfHosted.fallbackReasons, []);
 
 // ---------- Part 3: MapSheet v2 Geometry & V7 Zero-Overlap Verification ----------
+assert.equal(SHEET_GRIP_AREA, 48, 'grip area token matches src/theme.ts sheet.grip.area (48dp touch target)');
 // 1. Compact 320x568 phone at 200% text (huge headerHeight = 320): closed sheet must respect peekMax (45%).
 const phone320 = computeMapSheetLayout({
   viewportWidth: 320,
@@ -147,6 +149,18 @@ assert.equal(phone320.side, false);
 assert.equal(phone320.centeredTablet, false);
 assert.ok(phone320.peek <= Math.floor(phone320.available * SHEET_PEEK_MAX), 'closed peek never exceeds 45% of available height');
 assert.ok(phone320.mapStripRatio >= 0.55, 'map retains >= 55% of available viewport height on 320dp at 200% text');
+const phone320TallFooter = computeMapSheetLayout({
+  viewportWidth: 320,
+  viewportHeight: 568,
+  insetTop: 24,
+  insetBottom: 16,
+  headerHeight: 120,
+  footerHeight: 200,
+  hasFooter: true,
+  expandable: true,
+  open: false,
+});
+assert.ok(phone320TallFooter.peek <= Math.floor(phone320TallFooter.available * SHEET_PEEK_MAX), 'oversized portrait footer still clamps closed peek within 45%');
 
 // 2. Standard 390x844 phone.
 const phone390 = computeMapSheetLayout({
@@ -217,5 +231,22 @@ assert.ok(safeLandRtl.left >= landRtl.sheetWidth + 8);
 // Malformed or NaN rects return false safely.
 assert.equal(rectsOverlap({ left: Number.NaN, top: 0, right: 10, bottom: 10 }, { left: 0, top: 0, right: 10, bottom: 10 }), false);
 assert.equal(rectsOverlap({ left: 20, top: 0, right: 10, bottom: 10 }, { left: 0, top: 0, right: 30, bottom: 10 }), false);
+
+// 5. Web keyboard shrink: 800x600 window (side=false) with 500px visual viewport must NOT flip into side-sheet detents.
+const webKeyboardPortrait = computeMapSheetLayout({
+  viewportWidth: 800,
+  viewportHeight: 500,
+  roomHeight: 500,
+  headerHeight: 110,
+  footerHeight: 80,
+  hasFooter: true,
+  isWeb: true,
+  scrollHeader: false,
+  side: isSideSheetViewport(800, 600),
+  rtl: false,
+});
+assert.equal(webKeyboardPortrait.side, false, 'explicit window-dimension side=false overrides shrunk visual viewport');
+assert.equal(webKeyboardPortrait.centeredTablet, true);
+assert.equal(webKeyboardPortrait.expanded, Math.round(500 * 0.92));
 
 console.log('Wave 5 Step 3: PMTiles/Valhalla geo pipeline & MapSheet v2 geometry passed');
