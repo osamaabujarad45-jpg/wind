@@ -125,9 +125,9 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(merchantIndex, /merchant\.status === 'pending'[\s\S]*?router\.push\('\/merchant\/catalogue'\)/);
 
   const merchantOrder = read('src/app/merchant/order\/\[id\]\.tsx');
-  assert.match(merchantOrder, /const savedPrep = mine\.data\?\.merchant\?\.prepMinutes;/);
+  assert.match(merchantOrder, /const savedPrep = shop \? prepNow\(shop\.prepMinutes, shop\.busyExtraMinutes \?\? 0/, 'the offered minutes include the extra time the shop set');
   assert.match(merchantOrder, /min=\{1\} max=\{180\} step=\{5\}/, 'order accept stepper preserves full server range 1..180');
-  assert.match(merchantOrder, /prepChoice !== null \? \{ prepMinutes: prepChoice \} : savedPrep !== undefined \? \{ prepMinutes: savedPrep \} : \{\}/,
+  assert.match(merchantOrder, /shop \|\| prepChoice !== null \? \{ prepMinutes: prep \} : \{\}/,
     'accept omits prepMinutes while /merchant is still loading so the server uses saved prep_minutes');
 
   const shopIndex = read('src/app/shop/index.tsx');

@@ -295,6 +295,7 @@ export class Dispatch {
         try { await this.verifyVehiclePooling(v, candidate.driverId, order, req); }
         catch (error) { if (this.isConflict(error)) continue; throw error; }
         if (await this.db.one("SELECT 1 FROM dispatch_offers WHERE driver_id=? AND state='open'", candidate.driverId)) continue;
+        if (await orderPairBlocked(this.db, Number(order.id), candidate.driverId)) continue; // asked for while the route was being measured
         const leg = await this.db.one('SELECT * FROM order_approaches WHERE order_id=? AND vehicle_id=? ORDER BY id DESC LIMIT 1', order.id, v.id);
         if (!leg || leg.vehicle_revision !== v.revision || leg.requirements_revision !== req.revision || leg.run_revision !== run.revision
            || Number(leg.to_lng) !== Number(order.pickup_lng) || Number(leg.to_lat) !== Number(order.pickup_lat)) continue;

@@ -160,6 +160,7 @@ test('history stays bounded as mixed work grows and matches each authorized deta
       if (order.driverId && viewer !== merchant) {
         assert.ok(Object.hasOwn(detail, 'driverRating') && !Object.hasOwn(order, 'driverRating'));
         delete detail.driverRating; // only detail and the negotiated journey response carry this field
+        delete detail.pairBlocked; // the viewer's own choice, read for one completed order
       }
       assert.deepEqual(order, detail, `${viewer.role} order ${order.id}`);
     }
@@ -173,6 +174,7 @@ test('history stays bounded as mixed work grows and matches each authorized deta
     assert.equal(negotiated.orders.length, orders.length);
     for (const [index, order] of negotiated.orders.entries()) {
       const { journey, driverRating, ...rest } = order;
+      delete rest.pairBlocked;
       assert.ok(journey.serverTime >= now);
       assert.equal(journey.lastFareChange?.after.dueMinor, order.status === 'completed' ? 1900 : undefined);
       if (order.driverId) assert.equal(driverRating, null);
