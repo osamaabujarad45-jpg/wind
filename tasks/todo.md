@@ -6,6 +6,18 @@ Use the [execution plan](wind-v5.1-plan.md) for dependencies and [E01–E58 find
 
 21 Dec 2026: removed, no caller: servees pass, deadhead matcher, motion engine and pooled ETA, PMTiles/Valhalla geo pipeline and admin probe, place codes API, CSV batch parcel API and `src/app-flavor.ts`; also `googlePreviewPath` (T13 below).
 
+### Wave 7 · review of waves 1–6 and the work it changed (21 December 2026)
+
+A capability counts only when a person can reach it and the server enforces it. The review found several that did neither.
+
+- [x] Removed modules without a caller (#321).
+- [x] Storefront: item choices, the shop's own front, the trip drawn as a road (#322).
+- [x] Enforced: "don't match us again" on every path that shows or assigns work; the shop's rush and days off in the storefront, checkout and accept time; support's fault record only by support, on an ended or held order; shop goods and commission in the owner's figures.
+- [x] Rejected: the cap of two open cash orders. It counted shops and offices that send several parcels a day as fraud. The limit on searching orders stays. The unused five-minute stall detector went with it.
+- [ ] Several missing items in one question, and one answer per item (server ready since wave 5, no screen).
+- [ ] The owner's figures (`/api/admin/treasury/*`) on the admin cash screen.
+- [ ] Decide on the corridor reliability board and the push review queue: a screen each, or removal.
+
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
 - [ ] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs.
 - [ ] **P0 C** — Capture installed-client fixtures and verify restart, uncertain writes, actor changes and one durable outcome for every supported action.

@@ -1,5 +1,7 @@
 # CURRENT WORK — read me first
 
+**21 Dec 2026 · Wave 7:** reviewing waves 1–6 and finishing or removing what no one could reach. List and decisions in [`tasks/todo.md`](../tasks/todo.md) (Wave 7). Subagents for this work, by owner instruction: Codex Hub `gpt-6.3-astra`, Claude Opus 5.6 at low effort, and Antigravity `gemini-helium` only. Nothing from it is deployed: live is still `33801bf9`, and a deploy waits for acceptance on the physical phone.
+
 **21 Dec 2026: removed, no caller:** servees pass, deadhead matcher, motion engine and pooled ETA, PMTiles/Valhalla geo pipeline and admin probe, place codes API, CSV batch parcel API and `src/app-flavor.ts`. The `place_code_shares` table and its erasure on account deletion stay.
 
 **20 December 2026 · `1.1.18` live (PR #316 web/API `33801bf9` + published signed APK `1.1.18` `vc77` on OPPO `CPH2127`).**
