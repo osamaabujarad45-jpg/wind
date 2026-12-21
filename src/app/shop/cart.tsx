@@ -63,7 +63,10 @@ export default function ShopCart() {
   const pinAddress = pinSelection?.accountId === accountId ? pinSelection.address : null;
   const retrySelection = selectedError && !['not_found', 'forbidden', 'unauthorized', 'session_changed'].includes(selectedError);
   const defaultContact = me?.user.phone ?? '';
-  const [contact, setContact] = useState(defaultContact);
+  // Typed for one account only: after a switch the field shows the new account's own phone.
+  const [typedContact, setTypedContact] = useState<{ accountId: number | null; phone: string } | null>(null);
+  const contact = typedContact?.accountId === accountId ? typedContact.phone : defaultContact;
+  const setContact = useCallback((phone: string) => setTypedContact({ accountId, phone }), [accountId]);
   const [busy, setBusy] = useState(false);
   const [reloadingSelected, setReloadingSelected] = useState(false);
   const [error, setError] = useState('');
@@ -182,7 +185,7 @@ export default function ShopCart() {
         await send(command, delivery, current, true);
       }
     }, key); } catch { if (current()) setError(c.bookingStorageError); }
-  }, [key, clearCheckout, finish, send, defaultContact, setDeliveryAddress, c.bookingStorageError, c.shopRecoveryReenter, err]);
+  }, [key, clearCheckout, finish, send, defaultContact, setContact, setDeliveryAddress, c.bookingStorageError, c.shopRecoveryReenter, err]);
   useFocusEffect(useCallback(() => {
     let focused = true;
     visible.current = true;

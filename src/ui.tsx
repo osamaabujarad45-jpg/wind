@@ -451,7 +451,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   // TalkBack users can turn hints off, and it has no live region, so it is heard again only by swiping on to it.
   const press = <Press accessibilityLabel={label ?? (trailing ? `${title} ${trailing}` : title)} accessibilityHint={off ? reason || hint : undefined} onPress={onPress} disabled={disabled || loading} dim={false}
     accessibilityState={{ busy: !!loading }} style={[styles.button, small && styles.buttonSmall, large && styles.buttonLarge, { backgroundColor: look.bg, flexDirection: stackTrailing ? 'column' : row }, stackTrailing && { paddingVertical: 8, gap: 2 }, off ? styles.buttonOff : variant === 'outline' || variant === 'soft' ? styles.outline : variant === 'danger' && styles.dangerEdge,
-      trailing && !stackTrailing ? { justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 2, columnGap: 10, paddingVertical: 8 } : null]}>
+      trailing && !stackTrailing ? { justifyContent: 'space-between', flexWrap: 'wrap', alignContent: 'center', rowGap: 2, columnGap: 10, paddingVertical: 8 } : null]}>
     <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1, maxWidth: '100%' }}>
       {loading ? <ActivityIndicator size="small" color={look.fg} /> : icon && <Ionicons name={icon} size={small ? 16 : 18} color={look.fg}
         style={row === 'row-reverse' && /^(arrow-(forward|back)|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined} /* point the way Arabic reads */ />}
@@ -507,7 +507,7 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
         onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
         style={[webNoOutline, wraps ? { flexGrow: 1, flexBasis: '30%' } : { flex: 1 }]}>
         <Animated.View style={[!still && !underline && choiceMotion.transition,
-          underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
+          underline ? [styles.underlineChoice, on && { borderBottomColor: palette.forest }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
           : [choiceMotion.choice, on && choiceMotion.choiceOn], focusedKey === item.key && focusRing(colors.focus)]}>
           <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{ownText(tailRoom(item.label, inkFit))}</Text>

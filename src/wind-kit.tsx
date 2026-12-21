@@ -4,10 +4,10 @@
 import { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { OrderStatus, Service } from './model';
-import { journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
+import type { OrderStatus, Service, ShopCategory } from './model';
+import { brand, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import { useReducedMotion } from './motion';
+import Moving, { css, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
 import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
@@ -152,14 +152,56 @@ export function PersonRow({ title, name, initial, detail, plate, approved, appro
   </View>;
 }
 
-/** Five beats shared by Ride, Send and Shop: booked, matched, on the way, arrived, done. */
+const shopIcon: Record<ShopCategory, IconName> = { restaurant: 'restaurant-outline', grocery: 'basket-outline', bakery: 'cafe-outline', goods: 'bag-handle-outline' };
+
+/** The awning over a shop: out in the Shop line's stripes while it takes orders, rolled up to a bar when it is closed.
+ *  A picture of the state only; the word (Badge) always stands beside it. */
+export function Awning({ open, stripes, drop }: { open: boolean; stripes: number; drop: number }) {
+  const { palette, lines } = useTheme();
+  const { row } = useCopy();
+  const { shop } = lines;
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: open ? drop + 4 : 8 }}>
+    <View style={{ height: open ? 4 : 8, backgroundColor: open ? shop.color : palette.dash }} />
+    {open && <View style={{ flexDirection: row, height: drop }}>
+      {Array.from({ length: stripes }, (_, i) => <View key={i} style={{ flex: 1, height: drop, borderBottomLeftRadius: drop, borderBottomRightRadius: drop,
+        backgroundColor: i % 2 ? shop.tint : shop.color }} />)}
+    </View>}
+  </View>;
+}
+
+/** A shop's own small front, for lists: awning, then the category's glyph in the doorway. */
+export function ShopFront({ category, open }: { category: ShopCategory; open: boolean }) {
+  const { palette, lines } = useTheme();
+  const styles = useStyles();
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.front, { backgroundColor: open ? palette.card : palette.muted }]}>
+    <Awning open={open} stripes={5} drop={14} />
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+      <Ionicons name={shopIcon[category] ?? 'bag-handle-outline'} size={iconSize.xl} color={open ? lines.shop.color : palette.faint} />
+    </View>
+  </View>;
+}
+
+const { roadEase } = css.create({ roadEase: { transitionProperty: 'flexGrow', transitionDuration: `${motion.cameraFit}ms`, transitionTimingFunction: 'ease-out' } });
+
+/** The trip as a road, shared by Ride, Send and Shop (booked, matched, on the way, arrived, done): solid ink behind,
+ *  lane dashes ahead, a disc where the order is now, the clay square where it is going. */
 export function JourneyRail({ step, label, live = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean }) {
   const { palette } = useTheme();
+  const styles = useStyles();
   const { row } = useCopy();
-  return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={{ flexDirection: row, gap: 4 }}>
-    {[0, 1, 2, 3, 4].map(i => <View key={i} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: i <= step ? palette.forest : palette.muted, overflow: 'hidden' }}>
-      {i === step && live && <Pulse color={palette.lime} size={6} />}
-    </View>)}
+  const still = useReducedMotion();
+  const done = step === 4;
+  return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={[styles.road, { flexDirection: row }]}>
+    {step > 0 && <View style={styles.roadStart} />}
+    <Moving.View style={[styles.roadDone, !still && roadEase, { flexGrow: step }]} />
+    <View style={[styles.roadHere, done && { backgroundColor: palette.clay }]}>
+      {done ? <Ionicons name="checkmark" size={iconSize.sm} color={brand.forest} />
+        : live ? <Pulse color={palette.clay} size={10} /> : <View style={styles.roadEye} />}
+    </View>
+    {!done && <Moving.View style={[styles.roadAhead, { flexDirection: row }, !still && roadEase, { flexGrow: 4 - step }]}>
+      {Array.from({ length: (4 - step) * 3 }, (_, i) => <View key={i} style={styles.roadDash} />)}
+    </Moving.View>}
+    {!done && <View style={styles.roadEnd} />}
   </View>;
 }
 
@@ -335,6 +377,15 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  front: { width: sizes.rowTall, height: sizes.rowTall, borderRadius: radius.md, overflow: 'hidden' },
+  road: { height: 24, alignItems: 'center' },
+  roadStart: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
+  roadDone: { flexBasis: 0, height: 4, backgroundColor: palette.ink },
+  roadHere: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.ink },
+  roadEye: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.clay },
+  roadAhead: { flexBasis: 0, alignItems: 'center', gap: 6, paddingHorizontal: 6 },
+  roadDash: { flex: 1, height: 4, borderRadius: 2, backgroundColor: palette.field },
+  roadEnd: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },
   person: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },
   dot: { position: 'absolute', top: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
   plate: { minHeight: 28, borderRadius: radius.sm, borderWidth: 1.5, borderColor: palette.ink, backgroundColor: palette.card, paddingHorizontal: space[2], justifyContent: 'center' },

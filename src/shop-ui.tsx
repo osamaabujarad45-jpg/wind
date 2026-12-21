@@ -38,7 +38,7 @@ export function qtyLabel(qtyMilli: number, byWeight: boolean, c: Record<string, 
   return byWeight ? fill(c.shopKg, { n: String(qtyMilli / 1000) }) : fill(c.shopTimes, { n: qtyMilli / 1000 });
 }
 
-export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true }: { item: Pick<MerchantItem, 'byWeight'>; qtyMilli: number; name: string; onChange: (q: number) => void; canIncrease?: boolean }) {
+export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true, removable = true }: { item: Pick<MerchantItem, 'byWeight'>; qtyMilli: number; name: string; onChange: (q: number) => void; canIncrease?: boolean; /** false before the item is in the cart: the count stops at its minimum */ removable?: boolean }) {
   const { palette } = useTheme();
   const { c, row } = useCopy();
   const step = item.byWeight ? WEIGHT_STEP : 1000, max = item.byWeight ? 50_000 : 99_000, min = item.byWeight ? 250 : 1000;
@@ -51,7 +51,7 @@ export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true 
       <Ionicons name={icon} size={18} color={disabled ? palette.faint : palette.ink} />
     </Pressable>;
   return <View style={{ flexDirection: row, alignItems: 'center', gap: 6 }}>
-    {key(-step, qtyMilli - step < min ? 'trash-outline' : 'remove', qtyMilli - step < min ? c.shopRemove : c.stepperDecrease)}
+    {key(-step, removable && qtyMilli - step < min ? 'trash-outline' : 'remove', removable && qtyMilli - step < min ? c.shopRemove : c.stepperDecrease, !removable && qtyMilli - step < min)}
     <Text maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(`${name} ${shown}`)} style={{ minWidth: 64, textAlign: 'center', fontFamily: face.medium, color: palette.ink, writingDirection: 'ltr' }}>{shown}</Text>
     {key(step, 'add', c.stepperIncrease, !canIncrease || qtyMilli + step > max)}
   </View>;

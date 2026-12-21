@@ -111,7 +111,7 @@ export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, comp
         {!compact && <Txt variant="label">{label}</Txt>}
         <Row gap={6}>
           <Txt variant={compact ? 'label' : 'title'} numberOfLines={1} clamp={compact ? 1 : undefined} style={{ flexShrink: 1 }}>{isolate(place)}</Txt>
-          {onPress && <Ionicons name="chevron-down" size={iconSize.sm} color={palette.olive} />}
+          {onPress && <Ionicons name="chevron-down" size={iconSize.sm} color={palette.forest} />}
         </Row>
         {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
       </View>
@@ -143,7 +143,7 @@ export function EtaLine({ eta, toPickup, slow, km, now, hero = false }: { eta: [
   const detail = here ? '' : [km != null && fill(c.kmAway, { km: kmLabel(km) }), !slow && fill(c.arriveBy, { t: stamp(Math.ceil((now + hi * 60_000) / 60_000) * 60_000) })].filter(Boolean).join(', ');
   // polite: a screen reader hears a new estimate when it changes, without interrupting
   return <View accessibilityLiveRegion="polite" testID="eta-line"><Row gap={10}>
-    <Ionicons name={here ? 'flag' : 'time'} size={hero ? 24 : 22} color={palette.olive} />
+    <Ionicons name={here ? 'flag' : 'time'} size={hero ? 24 : 22} color={palette.forest} />
     <View style={{ flex: 1 }}>
       <Txt variant={hero ? 'h1' : 'h2'} style={hero && styles.etaHero}>{head}</Txt>
       {!!detail && <Txt variant="caption">{detail}</Txt>}
@@ -693,8 +693,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   link: { color: palette.olive, fontFamily: face.semibold, textDecorationLine: 'underline', paddingVertical: 8 },
   stop: { alignItems: 'stretch', gap: 10, minHeight: 48 },
   rail: { width: 12, alignItems: 'center', paddingTop: 5 },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.olive },
-  square: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
-  spine: { flex: 1, width: 2, borderRadius: 1, backgroundColor: palette.line, marginTop: 4 },
+  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
+  square: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },
+  spine: { flex: 1, width: 4, borderRadius: 2, backgroundColor: palette.ink, marginTop: 3, marginBottom: -2 },
   etaHero: { fontSize: 24, lineHeight: 42, fontFamily: face.semibold, fontVariant: ['tabular-nums'], color: palette.ink },
 }));

@@ -203,10 +203,14 @@ const baker = await register('0599000010', 'مخبز الريحان');
 const bakery = (await call('/merchant/apply', baker.token, { name: 'مخبز الريحان', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
   phone: '0599000010', licenceNo: 'TK-2291', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${bakery.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
-const shopItem = (section, nameAr, nameEn, priceAgorot, byWeight = false) => call('/merchant/items', baker.token, { section, nameAr, nameEn, priceAgorot, byWeight });
+const shopItem = (section, nameAr, nameEn, priceAgorot, byWeight = false, variantGroups) => call('/merchant/items', baker.token, { section, nameAr, nameEn, priceAgorot, byWeight, ...variantGroups && { variantGroups } });
 const kaak = await shopItem('مخبوزات', 'كعك بالسمسم', 'Sesame kaak', 300);
 const bread = await shopItem('مخبوزات', 'خبز طابون', 'Taboon bread', 500);
-await shopItem('مخبوزات', 'مناقيش زعتر', 'Zaatar manakish', 600);
+const choice = (id, nameAr, nameEn, deltaAgorot = 0, available = true) => ({ id, nameAr, nameEn, deltaAgorot, available });
+const manakish = await shopItem('مخبوزات', 'مناقيش زعتر', 'Zaatar manakish', 600, false, [
+  { id: 'size', nameAr: 'الحجم', nameEn: 'Size', required: true, minSelect: 1, maxSelect: 1, options: [choice('regular', 'عادي', 'Regular'), choice('large', 'كبير', 'Large', 400)] },
+  { id: 'extras', nameAr: 'إضافات', nameEn: 'Extras', required: false, minSelect: 0, maxSelect: 2,
+    options: [choice('cheese', 'جبنة', 'Cheese', 300), choice('vegetables', 'خضار', 'Vegetables', 200), choice('labneh', 'لبنة', 'Labneh', 250, false)] }]);
 const cheese = await shopItem('ألبان', 'جبنة نابلسية', 'Nabulsi cheese', 4500, true);
 const exampleCart = { merchantId: bakery.id, merchantName: bakery.name, city: 'tulkarm', minOrderAgorot: 2000,
   deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, lines: [{ itemId: cheese.id, nameAr: cheese.nameAr, nameEn: cheese.nameEn,
@@ -321,6 +325,7 @@ const screens = [
 
   { id: 'shop-list', group: 'Customer', name: 'Shop delivery · shops in the pilot town', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer' },
   { id: 'shop-store', group: 'Customer', name: 'Shop · catalogue (weighed items say estimate)', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer' },
+  { id: 'shop-item', group: 'Customer', name: 'Shop · an item with choices (size, extras) and the exact price it adds', route: `/shop/${bakery.id}`, file: 'src/shop-item-sheet.tsx', role: 'customer' },
   { id: 'shop-cart', group: 'Customer', name: 'Shop · checkout and delivery details', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer' },
   { id: 'shop-on-hold', group: 'Customer', name: 'Shop order · on hold after a failed delivery (the order header names the hold)', route: `/order/${shopHold.id}`, file: 'src/app/order/[id].tsx, src/shop-ui.tsx (ShopCustomerPanel)', role: 'customer' },
   { id: 'shop-consent', group: 'Customer', name: 'Shop order · the shop asks before a substitution (approve, decline, add time)', route: `/order/${shopConsent.id}`, file: 'src/shop-ui.tsx (ShopCustomerPanel)', role: 'customer' },
@@ -508,6 +513,16 @@ for (const language of ['ar', 'en']) {
     }
     if (screen.motion) await page.waitForTimeout(900); // mid-ripple
     const words = copy[language];
+    if (screen.id === 'shop-item') {
+      const name = item => language === 'ar' ? item.nameAr : item.nameEn;
+      await page.getByRole('button', { name: words.shopAddItem.replace('{item}', name(manakish)), exact: true }).click();
+      const [size, extras] = manakish.variantGroups;
+      assert.equal(await page.getByRole('button', { name: words.shopChoose.replace('{group}', name(size)), exact: true }).isDisabled(), true, 'the button names what is missing');
+      await page.getByRole('radio', { name: new RegExp(`^${name(size.options[1])}`) }).click();
+      await page.getByRole('checkbox', { name: new RegExp(`^${name(extras.options[0])}`) }).click();
+      await page.getByRole('button', { name: new RegExp(`^${words.shopAddItem.replace('{item}', name(manakish))}.*13`) }).waitFor(); // 6 + 4 + 3
+      await page.waitForTimeout(300);
+    }
     if (screen.id === 'shop-consent') {
       assert.equal(await page.getByRole('button', { name: words.shopApprove, exact: true }).isEnabled(), true);
       assert.equal(await page.getByRole('button', { name: words.shopDecline, exact: true }).isEnabled(), true);

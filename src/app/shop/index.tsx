@@ -12,7 +12,7 @@ import { todayHours } from '../../shop-ui';
 import { Badge, Button, Choices, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
-import { SkeletonList } from '../../wind-kit';
+import { ShopFront, SkeletonList } from '../../wind-kit';
 
 export default function ShopList() {
   const { palette } = useTheme();
@@ -48,22 +48,22 @@ export default function ShopList() {
       extraData={`${language}:${destinationOrder ?? ''}`}
       keyExtractor={m => String(m.id)}
       renderItem={({ item: m }) => <Press onPress={() => router.push({ pathname: '/shop/[id]', params: { id: String(m.id), destinationOrder } })}
-        style={{ paddingVertical: space[4], borderTopWidth: 1, borderTopColor: palette.line, gap: space[2] }}
+        style={{ paddingVertical: space[4], borderTopWidth: 1, borderTopColor: palette.line }}
         accessibilityLabel={[m.name, c[`shopCat_${m.category}`], m.open ? c.shopOpen : c.shopClosed, isCity(m.city) && city(m.city)[language], today(m),
           fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) }), fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) }),
           fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join(listSep(language))}>
-          <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <Txt variant="h2" style={{ flexShrink: 1 }}>{isolate(m.name)}</Txt>
-            <Badge label={m.open ? c.shopOpen : c.shopClosed} status={m.open ? 'completed' : 'requested'} icon={m.open ? 'checkmark-circle-outline' : 'time-outline'} />
-          </Row>
-          <Txt variant="caption">{[c[`shopCat_${m.category}`], isCity(m.city) && city(m.city)[language]].filter(Boolean).join(' · ')}</Txt>
-          <View style={{ gap: 2 }}>
-            <Row style={{ flexWrap: 'wrap', columnGap: space[4], rowGap: 2 }}>
-              <Txt variant="label">{fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) })}</Txt>
-              <Txt variant="label">{fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) })}</Txt>
+        <Row gap={space[4]} style={{ alignItems: 'flex-start' }}>
+          <ShopFront category={m.category} open={m.open} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <Txt variant="h2" style={{ flexShrink: 1 }}>{isolate(m.name)}</Txt>
+              <Badge label={m.open ? c.shopOpen : c.shopClosed} status={m.open ? 'completed' : 'requested'} icon={m.open ? 'checkmark-circle-outline' : 'time-outline'} />
             </Row>
+            <Txt variant="caption">{[c[`shopCat_${m.category}`], isCity(m.city) && city(m.city)[language]].filter(Boolean).join(' · ')}</Txt>
+            <Txt variant="label" style={{ marginTop: space[1], fontVariant: ['tabular-nums'] }}>{[fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) }), fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) })].join(' · ')}</Txt>
             <Txt variant="caption">{[fill(c.shopPrepTime, { n: m.prepMinutes }), today(m)].filter(Boolean).join(' · ')}</Txt>
           </View>
+        </Row>
       </Press>}
       ListHeaderComponent={header}
       ListEmptyComponent={<Empty icon="storefront-outline" title={c.shopNone} body={category === 'all' && !query.trim() ? c.shopNoneBody : undefined} />}

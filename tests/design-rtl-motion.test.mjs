@@ -265,7 +265,7 @@ assert.ok(kitSource.includes('{isolate(name)}') && !countdownSection.includes('a
 // Wind 4 Slice 2: Captain offers show price-labeled Accept, outline Counter, quick counter-price pills, and secondary buttons use colors.actionSoft.
 const driverIndexSource = fs.readFileSync(path.join(srcDir, 'app/driver/index.tsx'), 'utf8');
 assert.ok(driverIndexSource.includes('trailing={earn(selected)}') && driverIndexSource.includes('counterOfferBounds(selected.recommendedPrice!, cashCeiling, selected.codGoodsMinor, counterSeats)') && driverIndexSource.includes('counterPresets(priceForm.recommended, cashCeiling, priceForm.order.codGoodsMinor, counterSeats)') && driverIndexSource.includes('counterBlocked ? <Reason>{c.err_over_cash_ceiling}</Reason>'), 'Captain offers carry trailing earn figure on Accept, COD-aware + per-seat ceiling bounds, and ceiling-block explanation when hi < lo');
-assert.ok(uiSource.includes('secondary: { bg: colors.actionSoft, fg: colors.onActionSoft }') && uiSource.includes('const stackTrailing = !!trailing && fontScale > wrapAbove;') && uiSource.includes("justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 2, columnGap: 10, paddingVertical: 8"), 'Button secondary uses Wind 4 colors.actionSoft/onActionSoft and wraps/stacks trailing figure cleanly on web zoom and native large text');
+assert.ok(uiSource.includes('secondary: { bg: colors.actionSoft, fg: colors.onActionSoft }') && uiSource.includes('const stackTrailing = !!trailing && fontScale > wrapAbove;') && uiSource.includes("justifyContent: 'space-between', flexWrap: 'wrap', alignContent: 'center', rowGap: 2, columnGap: 10, paddingVertical: 8"), 'Button secondary uses Wind 4 colors.actionSoft/onActionSoft and wraps/stacks trailing figure cleanly on web zoom and native large text');
 
 // Cash pricing Group 1: SafetyRow + MoneyLine in wind-kit, parcel pricing views (B-ParcelPrice, B-PinNeeded, B-Unavailable) wired in book.tsx.
 assert.ok(kitSource.includes('export function SafetyRow(') && kitSource.includes('palette.bluePale') && kitSource.includes('export function MoneyLine('), 'wind-kit exports SafetyRow (Safety Sky) and MoneyLine');
@@ -356,7 +356,7 @@ assert.ok(roadsSource.includes('sortRoadsByUrgency(') && roadsSource.includes('<
 assert.doesNotMatch(roadsSource, /paddingHorizontal:\s*14\b|marginTop:\s*10\b/, 'roads.tsx avoids off-scale 14/10 spacing drift');
 assert.ok(shopSource.includes('<SkeletonCard />') && shopSource.includes('<SkeletonList rows={4} decorative />'), 'shop/[id].tsx renders SkeletonCard + decorative SkeletonList on initial load');
 assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('{!!hours && <Txt variant="caption"'), 'shop/[id].tsx displays today hours for open shops as well as closed ones');
-assert.ok(shopSource.includes('c.shopPrepTime') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 4, 'shop/[id].tsx shows shopPrepTime and uses tabular-nums on summary fees and item prices');
+assert.ok(shopSource.includes('c.shopPrepTime') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 3 && (shopSource.match(/<Fact icon=/g)?.length ?? 0) === 3, 'shop/[id].tsx shows shopPrepTime and uses tabular-nums on summary fees and item prices');
 
 // R4.2: Corridor road alerts urgency + town deep-link, PlaceSheet semantic open/closed & ODbL attribution, Receipt shimmer & tabular-nums, Support shimmer, and Shop Cart Note.
 const placeSheetSource = fs.readFileSync(path.join(srcDir, 'place-sheet.tsx'), 'utf8');

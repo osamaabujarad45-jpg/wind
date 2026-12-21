@@ -69,7 +69,7 @@ export default function MerchantHome() {
     localAlert(arrived.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: arrived.length }), merchant?.name ?? '', '/merchant'));
 
   if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} /> : <SkeletonList rows={4} />}</Screen>;
-  if (!merchant) return <Apply onDone={mine.reload} />;
+  if (!merchant) return <Apply key={me?.user.id} onDone={mine.reload} />;
   if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
     <Header title={isolate(merchant.name)} back={!shopProfile} />
     <Empty icon="hourglass-outline" title={c.merchantPending} body={shopProfile ? c.merchantDraftCatalogue : c.merchantPendingBody} />
@@ -80,7 +80,8 @@ export default function MerchantHome() {
   </Screen>;
 
   const open = (orders ?? []).filter(isOpen);
-  const fresh = open.filter(order => shopAcceptable(order, now));
+  // The clock that runs out first is answered first.
+  const fresh = open.filter(order => shopAcceptable(order, now)).sort((a, b) => (shopAcceptDeadline(a) ?? Infinity) - (shopAcceptDeadline(b) ?? Infinity));
   const ordered = [...fresh, ...open.filter(order => !fresh.includes(order)), ...(orders ?? []).filter(order => !isOpen(order))];
   const counts = bucketCounts(ordered);
   const shown = filterOrders(ordered, filter);
@@ -159,7 +160,7 @@ function InboxRow({ order }: { order: Order }) {
       {requested ? <Txt variant="label" style={{ color: palette.warn }}>{step}</Txt> : <Badge label={step} status={order.status} />}
     </Row>
     <Txt variant="caption">{lines}</Txt>
-    {!!deadline && <Txt variant="caption">{deadline}</Txt>}
+    {!!deadline && <Txt variant="title" style={{ color: clock.left < 60 ? palette.error : palette.warn, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>}
   </Press>;
 }
 

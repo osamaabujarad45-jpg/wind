@@ -8,6 +8,8 @@ import { api, ApiError, useApi } from '../../api';
 import { isolate, minorFromText, type Merchant, type MerchantItem, type ShopCategory, aloud } from '../../model';
 import { newRequestId } from '../../command-id';
 import { filterCatalogueItems, resolveItemNames, sectionSuggestions, type StockFilter } from '../../merchant-catalogue';
+import { groupsFromDrafts, optionDrafts } from '../../merchant-input';
+import { OptionGroupsEditor } from '../../merchant-options';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
 import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, Loading, Row, Screen, Section, Txt, useCopy } from '../../ui';
@@ -106,6 +108,7 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
   const [nameEn, setNameEn] = useState(item?.nameEn ?? '');
   const [price, setPrice] = useState(item ? String(item.priceAgorot / 100) : '');
   const [byWeight, setByWeight] = useState(item?.byWeight ?? false);
+  const [options, setOptions] = useState(() => optionDrafts(item?.variantGroups));
   const [busy, setBusy] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState('');
@@ -114,21 +117,25 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
   const suggestions = useMemo(() => sectionSuggestions(existingSections, category, language), [existingSections, category, language]);
   const names = resolveItemNames(nameAr, nameEn);
   const priceAgorot = minorFromText(price);
+  const built = groupsFromDrafts(options);
   const reason = !section.trim() ? c.merchantSectionNeeded : !names ? c.merchantNamesNeeded
-    : !(Number.isSafeInteger(priceAgorot) && priceAgorot >= 1) ? c.merchantPriceNeeded : '';
+    : !(Number.isSafeInteger(priceAgorot) && priceAgorot >= 1) ? c.merchantPriceNeeded
+    : 'missing' in built ? (built.missing === 'price' ? c.merchantPriceNeeded : built.missing === 'name' ? c.merchantOptionNamesNeeded : c.err_invalid_input) : '';
   function submit(keepOpen: boolean) {
     return once(async () => {
-      if (!names) return;
+      if (!names || 'missing' in built) return;
       setBusy(true); setError(''); setSavedToast(false);
       try {
         if (item && available === undefined) throw new ApiError('not_found');
         if (!item) requestId.current ??= newRequestId();
         await api(item ? `/merchant/items/${item.id}` : '/merchant/items', { section: section.trim(), nameAr: names.nameAr, nameEn: names.nameEn,
           // Older servers write stock on edits, so echo the current catalogue value for rollback compatibility.
-          priceAgorot, byWeight, available: item ? available : true, ...(!item && { requestId: requestId.current }) });
+          priceAgorot, byWeight, available: item ? available : true,
+          // Only a shop that uses options sends them: an edit without the field leaves the saved ones as they are.
+          ...((built.groups.length > 0 || !!item?.variantGroups?.length) && { variantGroups: built.groups }), ...(!item && { requestId: requestId.current }) });
         if (keepOpen && !item) {
           requestId.current = null;
-          setNameAr(''); setNameEn(''); setPrice(''); setSavedToast(true);
+          setNameAr(''); setNameEn(''); setPrice(''); setOptions([]); setSavedToast(true);
           void onAdded();
         } else {
           await onDone();
@@ -148,6 +155,7 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
     <Field label={c.merchantNameEn} value={nameEn} onChangeText={v => { setNameEn(v); setSavedToast(false); }} maxLength={80} disabled={busy} />
     <Choices label={c.merchantSoldBy} value={byWeight ? 'kg' : 'each'} onChange={k => setByWeight(k === 'kg')} disabled={busy} items={[{ key: 'each', label: c.merchantSoldEach }, { key: 'kg', label: c.merchantSoldKg }]} />
     <Field label={byWeight ? c.merchantPricePerKg : c.merchantPrice} value={price} onChangeText={v => { setPrice(v); setSavedToast(false); }} keyboardType="decimal-pad" disabled={busy} />
+    <OptionGroupsEditor value={options} onChange={v => { setOptions(v); setSavedToast(false); }} disabled={busy} />
     {savedToast && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 6 }}>{c.saved}</Txt></View>}
     <ErrorText>{error}</ErrorText>
     <View style={{ gap: 8 }}>

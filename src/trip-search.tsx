@@ -275,13 +275,13 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   bar: { alignItems: 'center', gap: 8 },
   rail: { gap: 4 },
   fieldRow: { alignItems: 'center', gap: 12 },
-  // the route's own ends, as on the route line and the map: an olive pickup ring and a clay drop-off square
-  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.olive, backgroundColor: palette.card },
-  square: { width: 12, height: 12, borderRadius: 2, backgroundColor: palette.clay },
+  // the route's own ends, as on the route line and the map: an ink pickup ring and a clay drop-off square
+  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
+  square: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },
   service: { alignItems: 'center', gap: 8, flexShrink: 1 },
   // Let the input scroll its own text, never the whole page, on a narrow phone.
   inputWrap: { flex: 1, minWidth: 0, alignItems: 'center', borderBottomWidth: 1, borderColor: palette.hair },
-  inputWrapOn: { borderBottomWidth: 2, borderColor: palette.olive },
+  inputWrapOn: { borderBottomWidth: 2, borderColor: palette.forest },
   input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 8, fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
   inputOn: { minHeight: 54, fontSize: 22, lineHeight: 38, fontFamily: face.semibold },
   distance: { fontVariant: ['tabular-nums'], flexShrink: 0 },

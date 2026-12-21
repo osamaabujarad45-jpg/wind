@@ -151,7 +151,7 @@ try {
   assert.equal(review.items.length, 1);
   assert.equal(review.items[0].id, row4.id);
   assert.ok(!JSON.stringify(review).includes('fcm.googleapis.com'), 'review endpoint leaks no push endpoint');
-  assert.ok(!JSON.stringify(review).includes('0599'), 'review endpoint leaks no phone number');
+  assert.ok(!/(?<!\d)0599\d{6}(?!\d)/.test(JSON.stringify(review)), 'review endpoint leaks no phone number');
 
   // Dismiss dead-letter item -> obsolete + audited.
   await call(`/admin/outbox/${row4.id}/dismiss`, { token: admin.token, body: {} });

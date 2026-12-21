@@ -12,6 +12,7 @@ import { storage } from '../../storage';
 import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
+const SEARCH_FROM = 8;
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
 
 export default function Orders() {
@@ -54,7 +55,9 @@ export default function Orders() {
     void storage.set(presetsKey, JSON.stringify(next)).catch(() => {});
   };
   const labels = { ride: c.personalRide, send: c.personalSend, shop: c.personalShop };
-  const periodOrders = useMemo(() => data?.filter(order => isOpen(order) === (period === 'current')), [data, period]);
+  // An order that waits on the customer's answer leads its list; the rest keep the server's order.
+  const periodOrders = useMemo(() => data?.filter(order => isOpen(order) === (period === 'current'))
+    .sort((a, b) => Number(b.shop?.state === 'awaiting_approval') - Number(a.shop?.state === 'awaiting_approval')), [data, period]);
   const enabled = me?.capabilities?.enabledServices ?? ['parcel'];
   const existingLines = useMemo(() => new Set(periodOrders?.map(order => orderLine(order.service))), [periodOrders]);
   const lines = personalServices.filter(line => bookingService(line, enabled) || existingLines.has(line));
@@ -64,12 +67,10 @@ export default function Orders() {
   const visible = useMemo(() => (!needle ? byService : byService?.filter(order => foldPlace([order.recipientName, order.recipientPhone, orderCode(order.id), String(order.id),
     city(order.pickupCity).ar, city(order.pickupCity).en, city(order.dropoffCity).ar, city(order.dropoffCity).en]
     .filter(Boolean).join(' ')).includes(needle))), [byService, needle]);
-  // Past may still have older pages. Neither a tally nor an empty claim describes unseen orders.
+  // Past may still have older pages, so an empty claim never describes unseen orders.
   const partialHistory = period === 'past' && !!more;
-  const parcels = partialHistory ? [] : (visible ?? []).filter(order => order.service === 'parcel');
-  const movingCount = parcels.filter(order => order.status === 'in_transit').length;
-  const returnedCount = parcels.filter(order => order.status === 'returned').length;
-  const openCount = parcels.filter(isOpen).length;
+  // A short list is read, not searched. A search already typed keeps its field, so it can be cleared.
+  const searchable = (data?.length ?? 0) >= SEARCH_FROM || !!more || !!query;
   // Empty *only* because a filter hid existing orders: clearing it would show some. With no orders at all, the filter is not the
   // reason, so the empty state names the real one and the footer offers Home (current) instead of a "See all" that shows nothing.
   const filterActive = !!needle || service !== 'all';
@@ -90,15 +91,14 @@ export default function Orders() {
       value={period} onChange={setPeriod} />
     {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
       value={service} onChange={setService} />}
-    <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} inputRef={searchInput} />
+    {searchable && <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} inputRef={searchInput} />}
     {(presetsKey && presetState.key === presetsKey && query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
-    {presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
+    {searchable && presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: space[1] }}>
         <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space[2] }}><Txt variant="label">{isolate(p)}</Txt></Press>
         <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>
       </Row>)}
     </Row>}
-    {(openCount > 0 || movingCount > 0 || returnedCount > 0) && <Txt variant="caption">{[c.parcel, openCount > 0 && `${c.personalCurrent}: ${openCount}`, movingCount > 0 && `${c.in_transit}: ${movingCount}`, returnedCount > 0 && `${c.returned}: ${returnedCount}`].filter(Boolean).join(' · ')}</Txt>}
     <ErrorText>{error && err(error)}</ErrorText>
     <View accessibilityLiveRegion="polite" aria-live="polite">
       {empty && !partialHistory && <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>

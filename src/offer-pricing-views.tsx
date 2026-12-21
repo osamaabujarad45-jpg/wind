@@ -121,25 +121,26 @@ export function ReassignedHigherOfferCard({ order, offer, now, busy, onAccept, o
 }
 
 /** D-OfferRange: live captain offer earnings breakdown (Your price / Wind's 15% / You earn), promo note, and withdraw action. */
-export function CaptainOfferBreakdown({ order, proposed, priceOK, lo, hi, commissionRate, busy, onWithdraw }: {
-  order: Order; proposed: number; priceOK: boolean; lo: number; hi: number; commissionRate: number;
+export function CaptainOfferBreakdown({ order, proposed, priceOK, commissionRate, busy, onWithdraw }: {
+  order: Order; proposed: number; priceOK: boolean; commissionRate: number;
   busy: boolean; onWithdraw?: () => void;
 }) {
   const styles = useStyles();
   const { c, money } = useCopy();
-  const shownPrice = priceOK ? proposed : (order.recommendedPrice ?? order.price);
+  // No figures for a price that cannot be sent: earnings of another price beside a typed one would mislead the captain.
+  const shownPrice = priceOK ? proposed : 0;
+  const amount = (value: number) => priceOK ? money(value) : '—';
   const { fee, earn } = captainEarningsBreakdown(shownPrice, commissionRate);
   const pct = Math.round(commissionRate * 100);
   const promoCap = order.promoAmount ?? order.discount;
   const customerCash = offerCustomerCash(shownPrice, promoCap);
   const promo = shownPrice - customerCash;
   return <View style={styles.stack}>
-    <Txt variant="caption">{fill(c.offerRangeRoute, { lo: money(lo), hi: money(hi) })}</Txt>
-    <Card style={styles.breakdownCard}>
-      <MoneyLine label={c.offerBreakdownPrice} value={money(shownPrice)} />
-      <MoneyLine label={fill(c.offerBreakdownWindFee, { pct })} value={money(-fee)} />
-      <MoneyLine label={c.offerBreakdownEarn} value={money(earn)} strong divider tone="olive" />
-    </Card>
+    <View style={styles.breakdown}>
+      <MoneyLine label={c.offerBreakdownPrice} value={amount(shownPrice)} />
+      <MoneyLine label={fill(c.offerBreakdownWindFee, { pct })} value={amount(-fee)} />
+      <MoneyLine label={c.offerBreakdownEarn} value={amount(earn)} strong divider tone="olive" />
+    </View>
     <Txt variant="caption">
       {promo > 0 ? `${fill(c.offerPromoNote, { cash: money(customerCash), promo: money(promo) })} ${c.offerOpenNote}` : c.offerOpenNote}
     </Txt>
@@ -155,6 +156,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   amountCol: { alignItems: 'flex-end' },
   tabular: { fontVariant: ['tabular-nums'] },
   subLine: { justifyContent: 'space-between', flexWrap: 'wrap' },
+  breakdown: { gap: 2 },
   breakdownCard: { gap: 2, borderWidth: 1, borderColor: palette.hair },
   actions: { gap: space[2], marginTop: space[1] },
 }));

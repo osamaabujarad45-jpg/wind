@@ -251,6 +251,55 @@ export function priceItemWithVariants(
   };
 }
 
+// ---------- Choosing options (the item sheet) ----------
+
+/** What the item sheet opens with: only a required group with no real choice left (exactly as many available options as it
+ *  needs) is filled in. Anything the customer could pick differently waits for them, so nothing is chosen in silence. */
+export function openingSelections(groups: readonly ItemVariantGroup[]): VariantSelection[] {
+  return groups.flatMap(g => {
+    const open = g.options.filter(o => o.available);
+    return g.required && open.length === g.minSelect ? [{ groupId: g.id, optionIds: open.map(o => o.id) }] : [];
+  });
+}
+
+/** Tap an option: a one-of group swaps (and an optional one clears on a second tap); a several-of group adds up to its limit. */
+export function toggleOption(groups: readonly ItemVariantGroup[], current: readonly VariantSelection[], groupId: string, optionId: string): VariantSelection[] {
+  const group = groups.find(g => g.id === groupId);
+  if (!group?.options.some(o => o.id === optionId && o.available)) return [...current];
+  const picked = current.find(s => s.groupId === groupId)?.optionIds ?? [];
+  const has = picked.includes(optionId);
+  const next = group.maxSelect === 1
+    ? (has ? (group.required ? picked : []) : [optionId])
+    : has ? picked.filter(id => id !== optionId) : picked.length < group.maxSelect ? [...picked, optionId] : picked;
+  return [...current.filter(s => s.groupId !== groupId), ...(next.length ? [{ groupId, optionIds: [...next] }] : [])];
+}
+
+/** The first group still short of its minimum: the sheet's button names it. */
+export function missingGroup(groups: readonly ItemVariantGroup[], current: readonly VariantSelection[]): ItemVariantGroup | null {
+  return groups.find(g => (current.find(s => s.groupId === g.id)?.optionIds.length ?? 0) < g.minSelect) ?? null;
+}
+
+/** The least and the most this item can cost with today's choices, or null when a required group cannot be met today. */
+export function unitRange(basePriceAgorot: number, groups: readonly ItemVariantGroup[]): { low: number; high: number } | null {
+  let low = basePriceAgorot, high = basePriceAgorot;
+  for (const g of groups) {
+    const extras = g.options.filter(o => o.available).map(o => o.deltaAgorot).sort((a, b) => a - b);
+    if (extras.length < g.minSelect) return null;
+    low += extras.slice(0, g.minSelect).reduce((sum, d) => sum + d, 0);
+    high += extras.slice(-g.maxSelect).reduce((sum, d) => sum + d, 0);
+  }
+  return { low, high };
+}
+
+/** The choices that can still be ordered: an option sold out while the sheet is open is taken back out. */
+export function openSelections(groups: readonly ItemVariantGroup[], current: readonly VariantSelection[]): VariantSelection[] {
+  return current.flatMap(s => {
+    const open = groups.find(g => g.id === s.groupId)?.options.filter(o => o.available).map(o => o.id) ?? [];
+    const optionIds = s.optionIds.filter(id => open.includes(id));
+    return optionIds.length ? [{ groupId: s.groupId, optionIds }] : [];
+  });
+}
+
 // ---------- Batched Substitutions (SRS DLV-06 multi-line parity) ----------
 
 export type BatchChangeKind = 'removal' | 'weight' | 'substitution';

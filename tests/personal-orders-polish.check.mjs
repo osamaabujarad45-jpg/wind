@@ -94,18 +94,16 @@ for (const lang of ['en', 'ar']) {
   const { c, calls, context, more, saved, searchInput, render } = ordersScreen(lang);
   let view = render();
   assert.deepEqual(rowsOf(view), [1, 2, 3, 4, 5, 6], 'mixed Current still shows six orders');
-  assert.equal(countsOf(view), [c.parcel, c.personalCurrent + ': 2', c.in_transit + ': 1'].join(' · '));
+  assert.equal(countsOf(view), undefined, 'the list speaks for itself: no parcel tally above it');
   assert.equal(view.props.footer, undefined);
   assert.equal(liveRegions(view).length, 1, 'the empty-state live region is already mounted before an empty result');
   filters(view).onChange('shop');
   view = render();
   assert.deepEqual(rowsOf(view), [2, 3, 4]);
-  assert.equal(countsOf(view), undefined, 'Shop never gets parcel counts from another tab');
   filters(view).onChange('all');
   field(view).onChangeText(model.orderCode(6));
   view = render();
   assert.deepEqual(rowsOf(view), [6]);
-  assert.equal(countsOf(view), [c.parcel, c.personalCurrent + ': 1', c.in_transit + ': 1'].join(' · '));
 
   field(view).onChangeText('xxxxx');
   view = render();
@@ -127,7 +125,6 @@ for (const lang of ['en', 'ar']) {
   tabs(view).onChange('past');
   view = render();
   assert.deepEqual(rowsOf(view), [7, 8]);
-  assert.equal(countsOf(view), undefined, 'partial Past never totals returned parcels from just the loaded pages');
   filters(view).onChange('shop');
   view = render();
   assert.equal(copyOf(view, 'h2'), undefined, 'no local matches are not a claim about older pages');
@@ -142,7 +139,6 @@ for (const lang of ['en', 'ar']) {
   view = render();
   assert.equal(tabs(view).value, 'past', 'reset keeps the selected period');
   assert.deepEqual(rowsOf(view), [7, 8]);
-  assert.equal(countsOf(view), [c.parcel, c.returned + ': 1'].join(' · '));
 
   context.data = [];
   view = render();
