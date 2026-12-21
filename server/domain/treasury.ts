@@ -234,7 +234,7 @@ export function registerTreasuryRoutes(route: Register, deps: TreasuryRouteDeps)
     if (![7, 30, 90].includes(days)) return fail(400, 'invalid_window');
     const toMs = Date.now();
     const window = { fromMs: toMs - days * DAY_MS, toMs };
-    const rows = await readOwnerMoneyRows(db, window);
+    const rows = await readSnapshot(db, () => readOwnerMoneyRows(db, window));
     const aggregate = aggregateOwnerMoney(rows);
     return {
       currency: 'ILS', days, window,
@@ -250,7 +250,7 @@ export function registerTreasuryRoutes(route: Register, deps: TreasuryRouteDeps)
     if (![7, 30, 90].includes(days)) return fail(400, 'invalid_window');
     const toMs = Date.now();
     const window = { fromMs: toMs - days * DAY_MS, toMs };
-    const rows = await readOwnerMoneyRows(db, window);
+    const rows = await readSnapshot(db, () => readOwnerMoneyRows(db, window));
     const fromLabel = HEBRON_DATE.format(new Date(window.fromMs));
     const toLabel = HEBRON_DATE.format(new Date(window.toMs));
     return { filename: `wind-owner-money-${fromLabel}-to-${toLabel}.csv`, contentType: 'text/csv; charset=utf-8', csv: formatOwnerMoneyCsv(aggregateOwnerLines(rows)) };

@@ -128,6 +128,22 @@ try {
   // Invalid windows refused cleanly (400).
   assert.equal((await raw(`/admin/treasury/summary?from=${t1}&to=${t0}`, admin.token)).status, 400);
   assert.equal((await raw(`/admin/treasury/summary?from=0&to=${400 * 86_400_000}`, admin.token)).status, 400);
+
+  // Owner money by line endpoint + formula-safe CSV export: authz (401/403), days validation (400), exact totals.
+  assert.equal((await raw('/admin/owner-money?days=30')).status, 401);
+  assert.equal((await raw('/admin/owner-money?days=30', driver.token)).status, 403);
+  assert.equal((await raw('/admin/owner-money?days=14', admin.token)).status, 400);
+  assert.equal((await raw('/admin/owner-money/export?days=14', admin.token)).status, 400);
+  const byLine = await call('/admin/owner-money?days=30', { token: admin.token });
+  assert.equal(byLine.currency, 'ILS');
+  assert.equal(byLine.days, 30);
+  assert.ok(Array.isArray(byLine.lines));
+  assert.equal(byLine.total.finishedOrders, byLine.lines.reduce((sum, l) => sum + l.finishedOrders, 0));
+  const lineExport = await call('/admin/owner-money/export?days=30', { token: admin.token });
+  assert.equal(lineExport.contentType, 'text/csv; charset=utf-8');
+  assert.match(lineExport.filename, /^wind-owner-money-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert.match(lineExport.csv, /^line,finished_orders,value_moved_ils,wind_income_ils,promo_burn_ils\n/);
+  assert.ok(!lineExport.csv.includes('0599661101'), 'owner-money CSV export contains zero phone numbers / PII');
 } finally {
   await shutdown();
   rmSync(dir, { recursive: true, force: true });

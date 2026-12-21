@@ -60,6 +60,17 @@ async function shopLedgerExists(db: Persistence): Promise<boolean> {
   return !!row && !!(row.name ?? row.table_name);
 }
 
+const ID_CHUNK_SIZE = 500;
+
+async function queryByIds<T>(ids: readonly number[], runChunk: (chunk: number[], marks: string) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += ID_CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + ID_CHUNK_SIZE);
+    out.push(...await runChunk(chunk, chunk.map(() => '?').join(',')));
+  }
+  return out;
+}
+
 export async function readOwnerMoneyRows(db: Persistence, window?: { fromMs: number; toMs: number }): Promise<OwnerMoneyContribution[]> {
   const bounds = window ? ' AND COALESCE(completed_at, updated_at) >= ? AND COALESCE(completed_at, updated_at) < ?' : '';
   const params = window ? [window.fromMs, window.toMs] : [];
@@ -68,12 +79,13 @@ export async function readOwnerMoneyRows(db: Persistence, window?: { fromMs: num
      FROM orders WHERE status IN ('completed', 'returned')${bounds} ORDER BY settled_at ASC, id ASC`, ...params);
   if (!orders.length) return [];
   const ids = orders.map(row => Number(row.id));
-  const marks = ids.map(() => '?').join(',');
-  const noFareRows = await db.all(`SELECT order_id FROM security_events WHERE action = '${RETURN_NO_FARE}' AND order_id IN (${marks})`, ...ids);
+  const noFareRows = await queryByIds(ids, (chunk, marks) =>
+    db.all(`SELECT order_id FROM security_events WHERE action = '${RETURN_NO_FARE}' AND order_id IN (${marks})`, ...chunk));
   const noFare = new Set(noFareRows.map(row => Number(row.order_id)));
   const shopIds = orders.filter(row => row.service === 'shop').map(row => Number(row.id));
   const ledgerRows: LedgerRow[] = shopIds.length && await shopLedgerExists(db)
-    ? await db.all(`SELECT order_id, book, kind, amount_agorot FROM shop_ledger WHERE order_id IN (${shopIds.map(() => '?').join(',')})`, ...shopIds)
+    ? await queryByIds(shopIds, (chunk, marks) =>
+      db.all(`SELECT order_id, book, kind, amount_agorot FROM shop_ledger WHERE order_id IN (${marks})`, ...chunk))
     : [];
   const byOrder = new Map<number, LedgerRow[]>();
   for (const row of ledgerRows) {

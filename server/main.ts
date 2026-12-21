@@ -5719,13 +5719,15 @@ route('GET', '/api/admin/stats', async ({ user }) => {
       discounts: ownerTotals.promoBurnMinor / 100,
     };
     // Boundaries are local midnights, so a 23- or 25-hour DST day remains one bucket.
+    const dailyIncomeMinor = Array.from({ length: 14 }, () => 0);
     for (const row of ownerRows) {
       const at = Number(row.settledAt);
       if (at < boundaries[0] || at >= boundaries[14]) continue;
       const found = boundaries.slice(1, 14).findIndex(boundary => at < boundary);
       const bucket = found < 0 ? 13 : found;
-      daily[bucket].commission += row.incomeMinor / 100;
+      dailyIncomeMinor[bucket] = sumMinor(dailyIncomeMinor[bucket], row.incomeMinor);
     }
+    for (let i = 0; i < 14; i++) daily[i].commission = dailyIncomeMinor[i] / 100;
     if (sqliteEpochKey) {
       sqliteOrderStatsCache = {
         key: sqliteEpochKey,

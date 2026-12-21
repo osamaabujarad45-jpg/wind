@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FlatList, Platform, Share, View } from 'react-native';
+import { FlatList, Platform, Share, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
 import { api, apiSessionRevision, useApi } from '../../api';
@@ -387,10 +387,12 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
   data?: OwnerMoneyData; error?: string; days: 7 | 30 | 90; onDays: (days: 7 | 30 | 90) => void; reload: () => Promise<unknown>;
 }) {
   const { c, err, money } = useCopy();
-  const { lines } = useTheme();
+  const { lines, palette } = useTheme();
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const exportCsv = async () => {
     setExporting(true);
+    setExportError('');
     try {
       const result = await api<{ filename: string; csv: string }>(`/admin/owner-money/export?days=${days}`);
       if (Platform.OS === 'web') {
@@ -402,7 +404,7 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
       } else {
         await Share.share({ message: result.csv, title: result.filename });
       }
-    } catch { /* the existing screen error channel handles polling failures */ }
+    } catch (e) { setExportError(err(e)); }
     finally { setExporting(false); }
   };
   if (error) return <AdminLine><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></AdminLine>;
@@ -414,11 +416,12 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
       <Txt variant="h2" header>{c.ownerMoneyTitle}</Txt>
       <Button title={c.ownerMoneyExport} variant="outline" icon="download-outline" loading={exporting} onPress={() => void exportCsv()} />
     </Row>
+    <ErrorText>{exportError}</ErrorText>
     <FilterChips<'7' | '30' | '90'> label={c.ownerMoneyPeriod}
       items={['7', '30', '90'].map(value => ({ key: value as '7' | '30' | '90', label: `${value} ${c.days}` }))}
       value={String(days) as '7' | '30' | '90'} onChange={value => onDays(Number(value) as 7 | 30 | 90)} />
     {data.lines.length === 0 ? <Empty icon="stats-chart-outline" title={c.ownerMoneyEmpty} /> : <>
-      {data.lines.map(line => <View key={line.line} style={{ gap: 4, paddingVertical: 10 }} accessibilityLabel={aloud(`${lineLabel(line.line)} · ${c.ownerMoneyFinished}: ${line.finishedOrders} · ${c.ownerMoneyValue}: ${money(line.valueMovedMinor / 100)} · ${c.ownerMoneyIncome}: ${money(line.incomeMinor / 100)}`)}>
+      {data.lines.map(line => <View key={line.line} accessible style={{ gap: 4, paddingVertical: 10 }} accessibilityLabel={aloud(`${lineLabel(line.line)} · ${c.ownerMoneyFinished}: ${line.finishedOrders} · ${c.ownerMoneyValue}: ${money(line.valueMovedMinor / 100)} · ${c.ownerMoneyIncome}: ${money(line.incomeMinor / 100)}`)}>
         <Row style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
           <Row gap={8} style={{ flex: 1, alignItems: 'center' }}><Ionicons name={lineIcon[line.line]} size={20} color={lines[line.line].color} /><Txt variant="title">{lineLabel(line.line)}</Txt></Row>
           <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{`${c.ownerMoneyFinished} · ${line.finishedOrders}`}</Txt>
@@ -433,7 +436,7 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
           <View style={{ width: `${Math.max(0, Math.min(100, Math.abs(line.incomeMinor) / incomeMax * 100))}%`, height: '100%', backgroundColor: lines[line.line].color }} />
         </View>
       </View>)}
-      <Row style={{ borderTopWidth: 1, borderTopColor: lines.send.tint, paddingTop: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+      <Row style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, paddingTop: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
         <Txt variant="title" style={{ flex: 1 }}>{c.ownerMoneyTotal}</Txt>
         <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(data.total.valueMovedMinor / 100)}</Txt>
         <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(data.total.incomeMinor / 100)}</Txt>
