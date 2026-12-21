@@ -59,6 +59,19 @@ export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true,
   </View>;
 }
 
+/** One swap in a question about missing items: what it was, what it becomes, the new price and how much it moves.
+ *  No `toAgorot`: the replacement has no price right now. */
+export function ShopSwap({ from, to, fromAgorot, toAgorot }: { from: string; to?: string; fromAgorot: number; toAgorot?: number }) {
+  const { money, rtl } = useCopy();
+  const moved = toAgorot === undefined ? 0 : toAgorot - fromAgorot;
+  return <View style={{ flexShrink: 1, flexGrow: 1, flexBasis: 180 }}>
+    {/* the mark leads: every name is isolated, so nothing else would give the arrow its direction */}
+    <Txt>{`${rtl ? '\u200f' : '\u200e'}${isolate(from)}${to ? ` ${rtl ? '←' : '→'} ${isolate(to)}` : ''}`}</Txt>
+    {toAgorot !== undefined && <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>
+      {`${rtl ? '\u200f' : '\u200e'}${money(toAgorot / 100)}${moved ? ` · ${ltr(`${moved > 0 ? '+' : '−'}${money(Math.abs(moved) / 100)}`)}` : ''}`}</Txt>}
+  </View>;
+}
+
 /** Remaining minutes and seconds, announced once a minute and at 60 s and 15 s (A11Y-08). */
 export function useCountdown(until: number | null, label: string, expired?: string, warning?: string, refreshAt?: number) {
   const [revision] = useState(apiSessionRevision);
@@ -190,15 +203,16 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
     : order.status === 'on_hold' || order.status === 'returning' || order.status === 'returned' ? statusText(c, order)
     : !s.state ? c.shop_requested : order.status === 'completed' ? c.completed : c[`shop_${s.state}`];
   const change = s.change;
-  const batchItems = change?.batchItems && change.batchItems.length >= 2 ? change.batchItems : null;
+  const batchItems = change?.batchItems && change.batchItems.length ? change.batchItems : null;
   // The answers belong to one question: a newer question starts empty.
   const [answers, setAnswers] = useState<{ changeId?: number; lines: Record<string, 'approve' | 'decline'> }>({ lines: {} });
   const lineDecisions = answers.changeId === change?.id ? answers.lines : {};
   const decisionsReady = !!batchItems && batchItems.every(item => !!lineDecisions[String(item.lineId)]);
-  const batchPreview = batchItems && change && change.minimumAgorot != null
-    ? resolveBatchedConsentOutcome({ currentGoodsAgorot: s.goodsAgorot, feesAgorot: 0, ceilingAgorot: Number.MAX_SAFE_INTEGER, minimumAgorot: change.minimumAgorot, items: batchItems, decisions: lineDecisions })
+  const batchPreview = batchItems && change
+    ? resolveBatchedConsentOutcome({ currentGoodsAgorot: s.goodsAgorot, feesAgorot: 0, ceilingAgorot: Number.MAX_SAFE_INTEGER, minimumAgorot: change.minimumAgorot ?? 0, items: batchItems, decisions: lineDecisions })
     : null;
-  const batchGoods = batchPreview?.ok ? batchPreview.goodsAfterAgorot : null;
+  // Until every item is answered there is no total to promise.
+  const goodsAfter = !change ? null : !batchItems ? change.goodsAfterAgorot : batchPreview?.ok ? batchPreview.goodsAfterAgorot : null;
   const batchDecision = batchItems && decisionsReady
     ? (batchItems.every(item => lineDecisions[String(item.lineId)] === 'approve') ? 'approve'
       : batchItems.every(item => lineDecisions[String(item.lineId)] === 'decline') ? 'decline' : 'partial') as 'approve' | 'decline' | 'partial'
@@ -211,23 +225,27 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
       {batchItems ? batchItems.map(item => {
         const fromName = language === 'ar' ? item.fromNameAr ?? item.nameAr : item.fromNameEn ?? item.nameEn;
         const replacement = language === 'ar' ? item.nameAr : item.nameEn;
-        const difference = item.toAgorot - item.fromAgorot;
         return <View key={item.lineId} style={{ gap: 4 }}>
-          <Txt>{`${isolate(fromName)}${fromName === replacement ? '' : ` ${rtl ? '←' : '→'} ${isolate(replacement)}`} · ${ltr(`${difference >= 0 ? '+' : '−'}${money(Math.abs(difference) / 100)}`)}`}</Txt>
+          <ShopSwap from={fromName} to={item.kind === 'substitution' ? replacement : undefined} fromAgorot={item.fromAgorot} toAgorot={item.toAgorot} />
           <Choices label={fromName} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setAnswers({ changeId: change?.id, lines: { ...lineDecisions, [item.lineId]: decision as 'approve' | 'decline' } })}
             disabled={consent.left === 0 || !!busy} items={[{ key: 'approve', label: c.shopApprove }, { key: 'decline', label: c.shopConsentWithout }]} />
         </View>;
       }) : <Txt>{change.kind === 'weight'
           ? fill(c.shopConsentWeight, { item: isolate(lineName(change, language)), from: money(change.fromAgorot / 100), to: money(change.toAgorot / 100) })
           : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>}
-      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
-        <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((batchGoods ?? (batchItems ? s.goodsAgorot : change.goodsAfterAgorot)) / 100)}</Txt>
-      </Row>
-      {batchPreview?.ok && batchPreview.belowMinimum && <Txt variant="label">{c.shopConsentCancels}</Txt>}
-      <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
-      {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
-      <Money label={c.shopCashAtDoor} value={money(((batchGoods ?? (batchItems ? s.goodsAgorot : change.goodsAfterAgorot)) + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
+      <View accessibilityLiveRegion="polite" style={{ gap: 12 }}>
+        {goodsAfter !== null && <>
+          <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
+            <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(goodsAfter / 100)}</Txt>
+          </Row>
+          {batchPreview?.ok && batchPreview.belowMinimum ? <Txt variant="label">{c.shopConsentCancels}</Txt> : <>
+            <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
+            {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
+            <Money label={c.shopCashAtDoor} value={money((goodsAfter + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
+          </>}
+        </>}
+      </View>
       <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
         <Txt variant="caption">{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
         <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>

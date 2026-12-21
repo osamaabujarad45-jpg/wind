@@ -11,7 +11,7 @@ import { assessWeight } from '../../../merchant-input';
 import { useOnce } from '../../../use-once';
 import { isolate, lineAgorot, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
-import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, useCountdown } from '../../../shop-ui';
+import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, ShopSwap, useCountdown } from '../../../shop-ui';
 import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
 import { useTheme } from '../../../theme-context';
 import { SkeletonCard, SkeletonList } from '../../../wind-kit';
@@ -51,8 +51,8 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const [substituteVariants, setSubstituteVariants] = useState<VariantSelection[]>([]);
   const [substituteQty, setSubstituteQty] = useState(1000);
   const [substituteSheet, setSubstituteSheet] = useState<MerchantItem | null>(null);
-  type BatchDraft = { lineId: number; itemId: number; qtyMilli: number; variants: VariantSelection[]; nameAr: string; nameEn: string; toAgorot: number };
-  const [batchDraft, setBatchDraft] = useState<Record<number, BatchDraft>>({});
+  // Only the choice is kept: names and prices are read from the catalogue each time, so the shop never reviews an old price.
+  const [batchDraft, setBatchDraft] = useState<Record<number, { itemId: number; qtyMilli: number; variants: VariantSelection[] }>>({});
   const [packing, setPacking] = useState<{ sealed: boolean; lineIds: number[] }[]>([{ sealed: true, lineIds: [] }]);
   const idRef = useRef(id);
   useEffect(() => { idRef.current = id; }, [id]);
@@ -82,7 +82,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
       setEditing(null); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteSheet(null);
       if (key === 'batch') setBatchDraft({});
     }
-    catch (e) { if (idRef.current === sentId) setFailure({ action: key, message: err(e) }); }
+    catch (e) { if (idRef.current === sentId) { setFailure({ action: key, message: err(e) }); if (key === 'batch' || key.startsWith('s')) void catalogue.reload(); } }
     finally {
       if (inFlightFor.current === sentId) inFlightFor.current = null;
       if (idRef.current === sentId) setBusy('');
@@ -93,7 +93,16 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const missingWeight = live.filter(l => l.byWeight && l.finalAgorot == null);
   const askFirstLive = live.filter(l => l.policy === 'ask_first');
   const batchMode = askFirstLive.length > 1;
-  const draftItems = Object.values(batchDraft).filter(d => live.some(l => l.id === d.lineId)); // a line removed meanwhile leaves the question
+  // A line removed meanwhile leaves the question; a replacement that sold out stays, marked, and stops the send.
+  const draftItems = live.flatMap(line => {
+    const choice = batchDraft[line.id];
+    if (!choice) return [];
+    const item = (catalogue.data?.items ?? []).find(i => i.id === choice.itemId);
+    const priced = item?.available ? priceItemWithVariants(item.priceAgorot, item.variantGroups ?? [], choice.variants) : null;
+    const ready = item && priced?.ok ? { itemId: item.id, qtyMilli: choice.qtyMilli, variants: choice.variants, toAgorot: lineAgorot(priced.unitAgorot, choice.qtyMilli),
+      label: [name(item), language === 'ar' ? priced.summaryAr : priced.summaryEn, qtyLabel(choice.qtyMilli, item.byWeight, c)].filter(Boolean).join(' · ') } : null;
+    return [{ line, ready }];
+  });
   const selectedReplacement = (catalogue.data?.items ?? []).find(i => i.id === Number(substitute));
   const selectedPriced = selectedReplacement
     ? priceItemWithVariants(selectedReplacement.priceAgorot, selectedReplacement.variantGroups ?? [], substituteVariants)
@@ -101,12 +110,8 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const quantityFor = (line: ShopLine, item: MerchantItem) => item.byWeight
     ? Math.min(50_000, Math.max(50, line.qtyMilli))
     : Math.min(99_000, Math.max(1000, Math.round(line.qtyMilli / 1000) * 1000));
-  const draftFor = (line: ShopLine, item: MerchantItem, variants: VariantSelection[], qtyMilli: number): BatchDraft | null => {
-    const priced = priceItemWithVariants(item.priceAgorot, item.variantGroups ?? [], variants);
-    if (!priced.ok) return null;
-    return { lineId: line.id, itemId: item.id, qtyMilli, variants, nameAr: item.nameAr, nameEn: item.nameEn, toAgorot: lineAgorot(priced.unitAgorot, qtyMilli) };
-  };
-  const batchBody = draftItems.map(d => ({ lineId: d.lineId, substituteItemId: d.itemId, qtyMilli: d.qtyMilli, ...(d.variants.length ? { variants: d.variants } : {}) }));
+  const batchBody = draftItems.flatMap(({ line, ready }) => ready
+    ? [{ lineId: line.id, substituteItemId: ready.itemId, qtyMilli: ready.qtyMilli, expectedAgorot: ready.toAgorot, ...(ready.variants.length ? { variants: ready.variants } : {}) }] : []);
   const packingOk = cleanPacking.length > 0 && (cleanPacking.some(p => p.sealed) || live.every(l => cleanPacking.some(p => !p.sealed && p.lineIds.includes(l.id))));
   const readyReason = s.change ? c.err_change_pending : missingWeight.length ? fill(c.merchantWeighFirst, { items: missingWeight.map(name).join(language === 'ar' ? '، ' : ', ') }) : !packingOk ? c.err_packing_required : '';
   const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
@@ -178,18 +183,12 @@ function MerchantOrderDetail({ id }: { id: string }) {
       <Section title={c.shopItems} />
       {s.state === 'preparing' && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
         <Txt variant="label">{c.merchantQuestion}</Txt>
-        {draftItems.map(d => {
-          const source = live.find(l => l.id === d.lineId);
-          const replacement = language === 'ar' ? d.nameAr : d.nameEn;
-          const sourceName = source ? name(source) : '';
-          const from = source?.finalAgorot ?? source?.estimateAgorot ?? 0;
-          const difference = d.toAgorot - from;
-          return <Row key={d.lineId} style={{ alignItems: 'center', gap: 8 }}>
-            <Txt style={{ flex: 1 }}>{`${isolate(sourceName)} ${rtl ? '←' : '→'} ${isolate(replacement)} · ${ltr(`${difference >= 0 ? '+' : '−'}${money(Math.abs(difference) / 100)}`)}`}</Txt>
-            <Button title={c.merchantRemoveQuestion} size="sm" variant="ghost" disabled={!!busy} onPress={() => setBatchDraft(prev => { const next = { ...prev }; delete next[d.lineId]; return next; })} />
-          </Row>;
-        })}
-        <Button title={c.merchantSendQuestion} size="sm" icon="send-outline" loading={busy === 'batch'} disabled={!!busy}
+        {draftItems.map(({ line, ready }) => <Row key={line.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
+          <ShopSwap from={name(line)} to={ready?.label ?? c.shopNowUnavailable} fromAgorot={line.finalAgorot ?? line.estimateAgorot} toAgorot={ready?.toAgorot} />
+          <Button title={c.merchantRemoveQuestion} label={`${c.merchantRemoveQuestion}: ${name(line)}`} size="sm" variant="ghost" disabled={!!busy}
+            onPress={() => setBatchDraft(prev => { const next = { ...prev }; delete next[line.id]; return next; })} />
+        </Row>)}
+        <Button title={c.merchantSendQuestion} size="sm" icon="send-outline" loading={busy === 'batch'} disabled={!!busy || batchBody.length !== draftItems.length}
           onPress={() => act('batch', `/merchant/orders/${order.id}/changes/batch`, { changes: batchBody })} />
         <ErrorText>{lineFailure('batch')}</ErrorText>
       </Card>}
@@ -239,22 +238,20 @@ function MerchantOrderDetail({ id }: { id: string }) {
               }
             }} disabled={!!busy}
               items={(catalogue.data?.items ?? []).filter(i => i.available && i.id !== l.itemId && unitRange(i.priceAgorot, i.variantGroups ?? []) !== null).map(i => ({ key: String(i.id), label: `${isolate(name(i))} ${money(i.priceAgorot / 100)}` }))} />
-            {!!selectedReplacement && selectedReplacement.variantGroups?.length && selectedPriced?.ok && <Txt variant="caption">{fill(c.merchantChosenPrice, { p: money(lineAgorot(selectedPriced.unitAgorot, substituteQty) / 100) })}</Txt>}
+            {!!selectedReplacement?.variantGroups?.length && selectedPriced?.ok && <Txt variant="caption">{fill(c.merchantChosenPrice, { p: money(lineAgorot(selectedPriced.unitAgorot, substituteQty) / 100) })}</Txt>}
             {!!catalogue.error && <><ErrorText>{err(catalogue.error)}</ErrorText><Button title={c.retry} variant="ghost" disabled={!!busy} onPress={catalogue.reload} /></>}
             <Button title={l.policy === 'ask_first' && batchMode ? c.merchantAddQuestion : l.policy === 'ask_first' ? c.merchantAskCustomer : c.merchantSubstituteSave} size="sm" variant="outline"
               disabled={!substitute || !selectedPriced?.ok || !!busy || (batchMode && l.policy === 'ask_first' && draftItems.length >= MAX_BATCH_CHANGES && !batchDraft[l.id])} loading={busy === `s${l.id}`}
               onPress={() => {
                 const chosen = (catalogue.data?.items ?? []).find(i => i.id === Number(substitute));
-                if (!chosen) return;
+                if (!chosen || !selectedPriced?.ok) return;
                 const qtyMilli = substituteQty;
                 if (l.policy === 'ask_first' && batchMode) {
-                  const draft = draftFor(l, chosen, substituteVariants, qtyMilli);
-                  if (!draft) return;
-                  setBatchDraft(prev => ({ ...prev, [l.id]: draft }));
+                  setBatchDraft(prev => ({ ...prev, [l.id]: { itemId: chosen.id, qtyMilli, variants: substituteVariants } }));
                   setEditing(null); setSubstitute(''); setSubstituteVariants([]); setFailure(null);
                   return;
                 }
-                act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute), qtyMilli, ...(substituteVariants.length ? { variants: substituteVariants } : {}) });
+                act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute), qtyMilli, expectedAgorot: lineAgorot(selectedPriced.unitAgorot, qtyMilli), ...(substituteVariants.length ? { variants: substituteVariants } : {}) });
               }} />
             <ErrorText>{lineFailure(`s${l.id}`)}</ErrorText>
           </>}

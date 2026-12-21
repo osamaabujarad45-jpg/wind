@@ -1016,6 +1016,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
         const sub = priceSubstitutionItem(item, changeBody.variants);
         const toAgorot = lineAgorot(sub.unitAgorot, qty);
+        if (changeBody.expectedAgorot !== undefined && changeBody.expectedAgorot !== toAgorot) fail(409, 'substitute_price_changed'); // the shop reviewed another price
         items.push({
           lineId, kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: sub.nameAr, nameEn: sub.nameEn,
           byWeight, qtyMilli: qty, unitAgorot: sub.unitAgorot, fromAgorot, toAgorot, fromNameAr: line.nameAr, fromNameEn: line.nameEn,
@@ -1117,6 +1118,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const qty = body.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : body.qtyMilli;
       if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
       const sub = priceSubstitutionItem(item, body.variants);
+      if (body.expectedAgorot !== undefined && body.expectedAgorot !== lineAgorot(sub.unitAgorot, qty)) fail(409, 'substitute_price_changed'); // the shop reviewed another price
       p = { kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: sub.nameAr, nameEn: sub.nameEn, byWeight, qtyMilli: qty, unitAgorot: sub.unitAgorot,
         fromAgorot: line.finalAgorot ?? line.estimateAgorot, toAgorot: lineAgorot(sub.unitAgorot, qty), fromNameAr: line.nameAr, fromNameEn: line.nameEn };
     } else fail(400, 'invalid_input');
