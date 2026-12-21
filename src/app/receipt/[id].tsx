@@ -104,6 +104,13 @@ export default function Receipt() {
   async function share() {
     const text = [`${c.brand} · ${c.receipt}`, ...lines.map(([k, v]) => `${k}: ${v}`), `${c.total}: ${money(cash)}`].join('\n')
       .replace(/[\u200e\u200f\u2066-\u2069]/g, ''); // direction marks are for the screen, not the shared text
+    if (Platform.OS === 'web') {
+      const nav = typeof navigator !== 'undefined' ? navigator as Navigator & { share?: (d: { title?: string; text: string }) => Promise<void> } : undefined;
+      try { if (nav?.share) { await nav.share({ title: `${c.brand} · ${c.receipt}`, text }); return; } } catch { /* dismissed or unsupported */ }
+      try { if (nav?.clipboard?.writeText) { await nav.clipboard.writeText(text); haptic.success(); return; } } catch { /* fallback to print */ }
+      try { if (typeof window !== 'undefined' && typeof window.print === 'function') window.print(); } catch { /* unsupported */ }
+      return;
+    }
     try { await Share.share({ message: text }); } catch { /* dismissed or unsupported */ }
   }
 
@@ -143,11 +150,11 @@ export default function Receipt() {
       <ReceiptTipNote />
       {role === 'customer' && <ReceiptRatingCard key={order.id} driverName={order.driverName} rating={order.rating} busy={ratingBusy} error={ratingError} onSubmit={stars => void submitRating(stars)} />}
     </Appear>
-    {/* Web has no reliable share sheet; the page itself can be printed or screenshotted. */}
+    {/* Web falls back from navigator.share to clipboard copy or window.print inside share(). */}
     {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" loading={busy} disabled={busy}
       onPress={() => next.again?.kind === 'shop' ? void orderShopAgain() : next.again && router.push(next.again.href)} />}
     <ErrorText>{actionError}</ErrorText>
-    {Platform.OS !== 'web' && <Button title={c.shareReceipt} icon="share-outline" variant="soft" onPress={share} />}
+    <Button title={c.shareReceipt} icon="share-outline" variant="soft" onPress={share} />
     {next.lostItem && <Button title={c.lostItem} icon="search-outline" variant="ghost" onPress={() => router.push(next.lostItem!)} />}
     {next.report && <Button title={c.reportIssue} icon="flag-outline" variant="ghost" onPress={() => router.push(next.report!)} />}
   </Screen>;

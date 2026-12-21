@@ -3,6 +3,7 @@
 // the accepted place and its pin change on explicit confirmation, never on a search tap.
 import { city, crowKm, foldPlace, isolate, isServiceStop, servedCity, serviceCities, type CityId, type Point, type SavedPlace } from './model.ts';
 import { placeDetail, type EnrichedMapHit } from './place-detail.ts';
+import { normalizePlaceText, placeMatchesQuery } from './place-normalize.ts';
 
 /** Privacy-preserving on-device proximity tie-break when `near` is intentionally omitted for GPS privacy. */
 export function rerankLocalHits<T extends { latitude: number; longitude: number }>(hits: readonly T[], origin: Point | null | undefined): T[] {
@@ -36,11 +37,9 @@ export type PlaceProposal = PlaceCandidate & { keptPin: boolean };
 export type PlaceFeedback = 'empty' | 'no_match' | 'offline';
 export type PlaceSearchResult = { choices: PlaceChoice[]; feedback: PlaceFeedback | null; offline: boolean };
 
-// Arabic keyboards produce hamza/alef and ta-marbuta variants and often omit diacritics; fold them so
-// أريحا and اريحا are the same place. English is case-insensitive.
-const fold = (text: string) => text.trim().toLowerCase()
-  .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
-  .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+// Arabic keyboards produce hamza/alef and ta-marbuta variants and often omit diacritics; Levantine Arabizi
+// aliases (khalil, ariha, tulkarem, 3ein) fold via place-normalize.ts so offline town & saved search still finds them.
+const fold = normalizePlaceText;
 
 /** Towns and saved places that match a query. Saved places lead, as in the booking city list. */
 export function searchPlaces(query: string, saved: readonly SavedPlace[] = [], online = true): PlaceSearchResult {
@@ -50,11 +49,11 @@ export function searchPlaces(query: string, saved: readonly SavedPlace[] = [], o
   for (const place of saved) {
     if (!isServiceStop(place.city, place.point)) continue;
     const placeCity = city(place.city);
-    if (fold(`${place.note} ${placeCity.ar} ${placeCity.en}`).includes(term))
+    if (placeMatchesQuery(`${place.note} ${placeCity.ar} ${placeCity.en}`, query))
       choices.push({ key: `saved:${place.id}`, city: place.city, note: place.note, point: null, saved: place });
   }
   for (const item of serviceCities) {
-    if (fold(item.ar).includes(term) || fold(item.en).includes(term))
+    if (placeMatchesQuery(`${item.ar} ${item.en} ${item.id}`, query))
       choices.push({ key: `city:${item.id}`, city: item.id, note: '', point: null, saved: null });
   }
   return { choices, feedback: choices.length ? null : online ? 'no_match' : 'offline', offline: !online };
