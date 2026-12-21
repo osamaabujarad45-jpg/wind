@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { againForm, newBooking, orderRequest, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, readBooking } from '../src/booking.ts';
 import { noteServerDate } from '../src/api-clock.ts';
+import { copy, fill } from '../src/copy.ts';
+import { offlineSummary, readOfflineSummary } from '../src/offline-summary.ts';
+import { receiptActions } from '../src/receipt-actions.ts';
+import { doorCashStep, receiptPaymentSummary, receiptTotal } from '../src/receipt-payment.ts';
 import { clampParcelPieceCount, isServiceStop, isValidPhone, sameDayBookingOpen } from '../src/model.ts';
 
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -46,14 +51,16 @@ class ApiError extends Error { constructor(status, code) { super(code); this.sta
 
 function screen(saved = null, params = { again: '42' }, homeDestination = null) {
   const state = { ready: false, copyFailed: false, error: '', refreshingAvailability: false, attempts: 0, copies: 0, checks: 0, quotes: 0,
-    applied: [], navigated: [], posted: [], outcome: null, pending: null };
+    applied: [], navigated: [], posted: [], outcome: null, pending: null, cashPayer: 'sender' };
   let effect, held, heldStorage, failCopy = true, failRefresh = false;
-  let receipt = { orderId: null };
+  let receipt = async () => ({ orderId: null });
   let old = { id: 42, ...pending.payload, pickupPoint: null, dropoffPoint: null };
   let post = async () => ({ id: 42 });
   let cachedPlaces = null;
   const context = {
-    readBooking, pendingOutcome, orderRequest, clampParcelPieceCount, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
+    readBooking, newBooking, pendingOutcome, orderRequest, clampParcelPieceCount, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
+    scopeIncomplete: false, routeChosen: true, scheduledFor: null, sameDayOpen: true, sameDayAllowed: true,
+    sharedSeats: false, price: 22, declaredScope: null, askCaptainOffline: false, applied: null, smart: null,
     readHomeDestination: () => null, loadHomePlacesCache: async () => cachedPlaces, accountId: 1, savedKey: 'booking.1', params, homeDestination,
     copied: { current: null }, latest: { current: null }, pickupTouched: { current: false },
     placesRequest: { current: Promise.resolve({ saved: [{ id: 3, city: 'nablus', note: 'Saved gate' }] }) },
@@ -62,8 +69,8 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     useCallback: fn => fn, apiSessionRevision: () => 0, reading: { current: false }, settled: { current: false },
     storage: { get: async () => { if (heldStorage) await heldStorage; return saved; }, set: async (_key, value) => { saved = value; } },
     api: async (path, body) => {
-      if (path === '/orders') { state.posted.push(body); return post(); }
-      if (path.startsWith('/orders/commands/')) { state.checks++; return receipt; }
+      if (path === '/orders') { state.posted.push(body); return post(body); }
+      if (path.startsWith('/orders/commands/')) { state.checks++; return receipt(decodeURIComponent(path.slice('/orders/commands/'.length))); }
       state.copies++;
       if (failCopy) throw new Error('network');
       return old;
@@ -81,13 +88,13 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     get refreshingAvailability() { return state.refreshingAvailability; },
     refresh: async report => { assert.equal(report, true); if (held) await held; if (failRefresh) throw new Error('offline'); },
     requote: () => { state.quotes++; },
-    setReady: value => { state.ready = value; }, setCopyFailed: value => { state.copyFailed = value; }, setError: value => { state.error = value; }, setPriority: () => {}, setCashPayer: () => {}, setShared: () => {},
+    setReady: value => { state.ready = value; }, setCopyFailed: value => { state.copyFailed = value; }, setError: value => { state.error = value; }, get cashPayer() { return state.cashPayer; }, setCashPayer: value => { state.cashPayer = value; }, setShared: () => {},
     payCash: true, selectedRail: 'cash', setRailChoice: value => { state.railChoice = value; }, // Horizon 2 Pillar 4: Palestine books cash
     setRefreshingAvailability: value => { state.refreshingAvailability = value; }, setStorageAttempt: fn => { state.attempts = fn(state.attempts); },
   };
   for (const name of ['Pending', 'Service', 'PickupCity', 'DropoffCity', 'PickupChosen', 'DropoffChosen', 'Step', 'PickupPoint', 'DropoffPoint',
     'PickupNote', 'DropoffNote', 'Contact', 'Detail', 'Option', 'PieceCount', 'LoadingHelp', 'Freight', 'LoadingHours', 'RecipientName', 'RecipientPhone',
-    'ForOther', 'RiderPhone', 'RiderOk', 'GoodsOk', 'OfflineAskedFor', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
+    'ForOther', 'RiderPhone', 'RiderOk', 'GoodsOk', 'Priority', 'OfflineAskedFor', 'When', 'Slot', 'SameFrom', 'CopiedFrom', 'Field']) {
     const key = name[0].toLowerCase() + name.slice(1);
     if (name !== 'Pending') Object.defineProperty(context, key, { get: () => state[key] });
     context[`set${name}`] = value => { state[key] = value; };
@@ -96,7 +103,7 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
     Object.assign(globalThis, { retry: retryStorage, availability: retryAvailability, submit, release, checkPending });\n${restore}`), context);
   return { state, context, mount: () => effect(), allowCopy: (record = old) => { failCopy = false; old = record; },
     failRefresh: () => { failRefresh = true; }, hold: promise => { held = promise; }, holdStorage: promise => { heldStorage = promise; },
-    discardStorage: () => { saved = null; }, saved: () => saved, receipt: value => { receipt = value; }, post: handler => { post = handler; },
+    discardStorage: () => { saved = null; }, saved: () => saved, receipt: value => { receipt = async () => value; }, readReceipt: handler => { receipt = handler; }, post: handler => { post = handler; },
     setCachedPlaces: value => { cachedPlaces = value; } };
 }
 
@@ -239,3 +246,128 @@ assert.match(source, /onRetry=\{[^\n]*copyFailed[^\n]*retryStorage/);
 assert.match(source, /copyFailed && !pending/);
 assert.match(source, /onPress=\{retryAvailability\}/);
 console.log('Booking recovery, copy and availability checks passed');
+
+
+// Exercise the real Book actions from a new submit, not only a hand-built pending fixture. A new VM per
+// relaunch gets only the persisted bytes; the synthetic authority sees the actual wire commands.
+for (const { firstCommitted, cashPayer } of [{ firstCommitted: true, cashPayer: 'recipient' }, { firstCommitted: false, cashPayer: 'sender' }]) {
+  test(`parcel Gate A: ${firstCommitted ? 'committed reply lost; reopen and recover without POST' : 'transport lost before commit; replay the same wire command'}`, async () => {
+    const first = screen(null, {});
+    const unmount = first.mount();
+    await settle();
+    assert.equal(first.state.ready, true);
+    const parcel = {
+      service: 'parcel', option: 'small', pickupCity: 'ramallah', dropoffCity: 'nablus',
+      pickupPoint: { latitude: 31.9038, longitude: 35.2034 },
+      dropoffPoint: { latitude: 32.2211, longitude: 35.2544 },
+      pickupNote: 'Fixture Gate', dropoffNote: 'Fixture Door', detail: 'Fixture Box', contact: '0599000001',
+      recipientName: 'Fixture Recipient', recipientPhone: '0599000002',
+      pieceCount: 2, cashPayer, loadingHelp: false,
+    };
+    Object.assign(first.state, parcel, { priority: 'standard', goodsOk: true, pickupChosen: true, dropoffChosen: true });
+    let online = false;
+    let firstWire;
+    const orders = new Map();
+    const committed = wire => {
+      if (!orders.has(wire.requestId)) orders.set(wire.requestId, { ...wire, id: 81, customerId: 1, price: 22, discount: 0, status: 'searching' });
+      return orders.get(wire.requestId);
+    };
+    const readReceipt = async id => {
+      assert.equal(id, firstWire.requestId, 'receipt lookup is keyed to this exact command');
+      if (!online) throw new ApiError(undefined, 'network');
+      return { orderId: orders.get(id)?.id ?? null };
+    };
+    first.readReceipt(readReceipt);
+    first.post(async wire => {
+      firstWire = wire;
+      assert.deepEqual(orderRequest(readBooking(first.saved())), wire, 'save the fully formed command before it can go out');
+      assert.equal(wire.cashPayer, cashPayer);
+      assert.equal(wire.pieceCount, 2);
+      assert.equal(wire.quotedPrice, 22);
+      assert.equal(wire.paymentMethod, undefined, 'cash never needs a digital rail in this flow');
+      if (firstCommitted) committed(wire);
+      throw new ApiError(undefined, 'network');
+    });
+    await first.context.submit();
+    await settle();
+    assert.equal(first.state.error, 'saved offline');
+    assert.equal(first.state.outcome.state, 'unknown');
+    assert.deepEqual(first.state.navigated, []);
+    const durableBytes = first.saved();
+    assert.ok(durableBytes);
+    unmount();
+    first.context.alive.current = false;
+
+    const reopened = screen(durableBytes, {});
+    let connectedRetry = 0;
+    reopened.readReceipt(readReceipt);
+    reopened.post(async wire => {
+      assert.equal(online, true, 'mount/reconciliation must not make a POST');
+      assert.deepEqual(wire, firstWire, 'a retry keeps the same id, expiry, stops, cash payer and amount');
+      assert.deepEqual(orderRequest(readBooking(reopened.saved())), wire, 'retry is persisted before sending too');
+      connectedRetry++;
+      return committed(wire);
+    });
+    reopened.mount();
+    await settle();
+    assert.equal(reopened.state.outcome.state, 'unknown');
+    assert.equal(reopened.state.checks, 1);
+    assert.deepEqual(reopened.state.posted, []);
+    assert.deepEqual(reopened.state.navigated, []);
+    for (const [key, value] of Object.entries(parcel)) assert.deepEqual(reopened.state[key], value, `offline relaunch restores ${key}`);
+    assert.equal(reopened.saved(), durableBytes);
+    await reopened.context.release(true);
+    await reopened.context.release(false);
+    assert.equal(reopened.saved(), durableBytes, 'unreachable receipt is not permission to Edit or Discard');
+
+    online = true;
+    await reopened.context.checkPending(reopened.state.pending);
+    if (!firstCommitted) {
+      assert.equal(reopened.state.outcome.state, 'unknown', 'an empty receipt before the deadline still cannot release the draft');
+      assert.equal(orders.size, 0);
+      assert.deepEqual(reopened.state.navigated, []);
+      await reopened.context.submit();
+    }
+    assert.equal(connectedRetry, firstCommitted ? 0 : 1);
+    assert.equal(orders.size, 1);
+    assert.deepEqual(reopened.state.navigated, ['/order/81'], 'open only the original authoritative order');
+    assert.equal(reopened.saved(), null);
+    await reopened.context.checkPending(readBooking(durableBytes));
+    assert.deepEqual(reopened.state.navigated, ['/order/81'], 'a late/repeated receipt cannot navigate again');
+
+    const order = orders.get(firstWire.requestId);
+    const now = 1_800_000_000_000;
+    const bytes = JSON.stringify(offlineSummary(1, 'customer', [order], now));
+    const onlySummary = [{ id: 81, service: 'parcel', status: 'searching', pickupCity: 'ramallah', dropoffCity: 'nablus', scheduledFor: null }];
+    assert.deepEqual(JSON.parse(bytes).orders, onlySummary);
+    assert.deepEqual(readOfflineSummary(JSON.parse(bytes), now + 1, 60_000).orders, onlySummary,
+      'the confirmed offline reopen is an order/city/status summary, not the precise draft or a payable receipt');
+    assert.equal(readOfflineSummary(JSON.parse(bytes), now + 60_000, 60_000), null);
+
+    const ended = { ...order, status: 'completed' };
+    assert.equal(receiptTotal(ended), 22);
+    assert.equal(doorCashStep({ ...order, status: 'at_pickup' }, true), cashPayer === 'sender');
+    assert.equal(doorCashStep({ ...order, status: 'in_transit' }, true), cashPayer === 'recipient');
+    for (const language of ['en', 'ar']) {
+      const c = copy[language], money = value => `₪${value}`;
+      assert.equal(receiptPaymentSummary(c, 'customer', ended, money, fill, language).line, c.paymentUnconfirmed,
+        'an order and a cash total do not themselves prove cash collection');
+      const collected = { ...ended, collected: { cents: 2200, reason: null } };
+      assert.equal(receiptPaymentSummary(c, 'customer', collected, money, fill, language).line, fill(c.cashRecordedByDriver, { a: money(22) }));
+    }
+    const again = receiptActions(ended, 'customer').again;
+    assert.deepEqual(again, { kind: 'book', href: { pathname: '/book', params: { again: '81', service: 'parcel' } } });
+    const newDraft = screen(null, again.href.params);
+    newDraft.allowCopy(ended);
+    newDraft.mount();
+    await settle();
+    assert.equal(newDraft.state.ready, true);
+    assert.equal(newDraft.state.copiedFrom, order.id);
+    assert.equal(newDraft.state.pickupNote, parcel.pickupNote);
+    assert.equal(newDraft.state.dropoffNote, parcel.dropoffNote);
+    assert.equal(newDraft.state.pieceCount, 1, 'Order Again starts a fresh order, unlike Retry');
+    assert.equal(newDraft.state.pending, null);
+    assert.equal(newDraft.saved(), null);
+    assert.deepEqual(newDraft.state.posted, [], 'merely opening Order Again does not issue a new order or collect money');
+  });
+}

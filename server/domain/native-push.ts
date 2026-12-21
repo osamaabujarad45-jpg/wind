@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
+import { SESSION_DAYS, SESSION_IDLE_DAYS } from './session-policy.ts';
 import { isSupportedPushChannelSet } from '../../src/push-channels.ts';
 import { expoPushDelivering } from '../push.ts';
 
@@ -89,7 +90,9 @@ export class NativePush {
     const pg = this.db.backend === 'postgres';
     const user = await this.db.one(`SELECT id, role, status FROM users WHERE id=?${pg ? ' FOR UPDATE' : ''}`, ctx.user.id);
     if (!user || user.status === 'blocked') this.fail(401, 'unauthorized');
-    if (!await this.db.one(`SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND created_at>?${pg ? ' FOR KEY SHARE' : ''}`, hash, user.id, Date.now() - 90 * 86_400_000))
+    const now = Date.now();
+    if (!await this.db.one(`SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND created_at>? AND COALESCE(last_seen_at, created_at)>?${pg ? ' FOR KEY SHARE' : ''}`,
+      hash, user.id, now - SESSION_DAYS * 86_400_000, now - SESSION_IDLE_DAYS * 86_400_000))
       this.fail(401, 'unauthorized');
     return { user: user!, sessionHash: hash };
   }

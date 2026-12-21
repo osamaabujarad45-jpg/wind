@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { initializeSqlite } from './db/sqlite-schema.ts';
 import { postgresSchemaVersion } from './db/postgres-schema.ts';
-import { runtimePersistence } from './db/runtime.ts';
+import { resolveDbMode, runtimePersistence } from './db/runtime.ts';
 import { databaseUnavailable } from './http/database-errors.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
@@ -35,7 +35,7 @@ import { destinationAvailable, destinationEligible, pendingDestination, register
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
-import { cashOwed } from './domain/money.ts';
+import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
 import { SESSION_DAYS, SESSION_IDLE_DAYS } from './domain/session-policy.ts';
@@ -60,9 +60,19 @@ import { registerWalletRoutes } from './domain/wallet.ts';
 import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
+import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
+import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
+import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
+import { placeCodeSharesReady, registerPlaceCodeRoutes } from './domain/place-codes.ts';
+import { registerBatchParcelRoutes } from './domain/batch-parcel.ts';
+import { registerTreasuryRoutes } from './domain/treasury.ts';
+import { registerMerchantKdsRoutes } from './domain/merchant-kds.ts';
+import { pairBlocksTableReady, registerPairBlockRoutes } from './domain/dispatch-chaos.ts';
+import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
+import { readDriverCashStatement } from './domain/cash-statement.ts';
 import { cashClientFenced, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld } from './domain/runtime-readiness.ts';
 import { registerDriverReceiptRoutes } from './domain/driver-receipts.ts';
 import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
@@ -72,17 +82,18 @@ import { bestRoute, checkpointDelaySeconds, expectedMinutes, expectedSeconds } f
 import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, fetchQuote, fetchQuoteForUpdate, consumeQuote, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, createReadStream, existsSync, fchmodSync, fstatSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompress } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, SHOP_DELIVERY_MIN_FARE, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, settingVisible, SHOP_DELIVERY_MIN_FARE, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
   type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type OrderPaymentSettlement, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { BOOKING_COMMAND_TTL_MS, isBookingRejection } from '../src/booking.ts';
+import { SHOP_BASKET_TERMS_VERSION } from '../src/shop-order-contract.ts';
 import { classifyParcelForPricing, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
 import { isLiveWatchableStatus, orderLiveStateTag, trackLiveStateTag } from '../src/order-live-state.ts';
@@ -120,6 +131,7 @@ if (production) {
   if (process.platform !== 'win32') process.umask(0o077);
 }
 const enabledServices = services.filter(service => (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(s => s.trim()).includes(service));
+const subscriptionsEnabled = process.env.WIND_SUBSCRIPTIONS_ENABLED !== '0';
 const supportContact = (process.env.SUPPORT_CONTACT ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const recoveryPage = readFileSync(new URL('./recovery-email.html', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
 const recoveryPageScript = /<script>([\s\S]*?)<\/script>/.exec(recoveryPage)?.[1] ?? '';
@@ -197,10 +209,15 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
     res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: 'Accept-Encoding', ...(etag && { ETag: etag }) }).end();
     return true;
   }
+  const mapMetaCsp = map
+    ? /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(map.bytes.toString('utf8'))?.[1]
+    : undefined;
+  const mapCsp = mapMetaCsp ? `${mapMetaCsp}; frame-ancestors 'self'` : undefined;
   res.writeHead(200, {
     'Content-Type': contentType,
-    // map.html (the Android WebView map) runs an inline module, so it keeps the frame/sniff headers only.
-    ...(extension === '.html' && file !== resolve(webRoot, 'map.html') && { 'Content-Security-Policy': webCsp }),
+    // map.html (the Android WebView / web iframe map) gets its exact inline-module CSP + frame-ancestors 'self' + no geolocation.
+    ...(mapCsp ? { 'Content-Security-Policy': mapCsp, 'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' }
+      : extension === '.html' && file !== resolve(webRoot, 'map.html') ? { 'Content-Security-Policy': webCsp } : {}),
     'Cache-Control': cacheControl,
     ...(etag && { ETag: etag }),
     'Last-Modified': modified.toUTCString(),
@@ -257,16 +274,17 @@ const modeRollback = import.meta.main && process.argv[2] === 'rollback-profiles'
 if (modeRollback && (process.argv[3] !== '--confirm' || accountModes || process.env.WIND_DATABASE_URL
   || !process.env.DB_PATH || !isAbsolute(process.env.DB_PATH) || !existsSync(process.env.DB_PATH)))
   throw new Error('Profile rollback requires --confirm, disabled profile switching and an existing SQLite database');
-// Retained sync export is for offline legacy fixture setup; HTTP/domain work uses persistence below.
-export const db = new DatabaseSync(process.env.WIND_DATABASE_URL ? ':memory:' : process.env.DB_PATH ?? 'wind.db');
-if (!modeRollback) initializeSqlite(db);
-export const persistence = runtimePersistence(db);
+// Retained sync export is for offline SQLite fixture setup; PostgreSQL mode never opens :memory: SQLite.
+const dbMode = resolveDbMode(process.env);
+export const db: DatabaseSync | null = dbMode === 'sqlite' ? new DatabaseSync(process.env.DB_PATH ?? 'wind.db') : null;
+if (db && !modeRollback) initializeSqlite(db);
+export const persistence = runtimePersistence(db ?? undefined);
 const telemetry = new OperationalTelemetry();
 if (accountModes && persistence.backend !== 'sqlite') throw new Error('Profile switching requires the SQLite pilot runtime');
 if (accountModes && production && !(Number.isSafeInteger(Number(process.env.WIND_MIN_CLIENT_BUILD)) && Number(process.env.WIND_MIN_CLIENT_BUILD) >= 10107))
   throw new Error('Profile switching requires client build 10107 or later');
-if (accountModes) initializeSqliteModeSwitching(db, enabledServices.includes('shop'));
-else if (persistence.backend === 'sqlite' && !modeRollback && db.prepare('SELECT 1 FROM settings WHERE key = ?').get(modeActivationKey))
+if (accountModes && db) initializeSqliteModeSwitching(db, enabledServices.includes('shop'));
+else if (persistence.backend === 'sqlite' && db && !modeRollback && db.prepare('SELECT 1 FROM settings WHERE key = ?').get(modeActivationKey))
   throw new Error('Account profiles are active on this SQLite database. Keep profile switching enabled or complete the profile rollback.');
 type Row = Record<string, any>;
 const one = (sql: string, ...p: SQLInputValue[]) => persistence.one(sql, ...p);
@@ -404,6 +422,7 @@ const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.pho
   (SELECT p.code FROM promo_codes p WHERE p.id = od.credit_promo_id) dispute_credit_code, (SELECT p.amount FROM promo_codes p WHERE p.id = od.credit_promo_id) dispute_credit_amount,
   (SELECT MAX(si.id) FROM safety_incidents si WHERE si.order_id = o.id) safety_latest,
   (SELECT COUNT(*) FROM safety_incidents si WHERE si.order_id = o.id AND si.status = 'open') safety_open,
+  (SELECT failures FROM proof_attempts pa WHERE pa.order_id = o.id) proof_failures,
   EXISTS(SELECT 1 FROM orders x WHERE x.driver_id = o.driver_id AND x.id <> o.id AND x.status IN (${activeSql})) shared_run
   FROM orders o JOIN users c ON c.id = o.customer_id LEFT JOIN users d ON d.id = o.driver_id
   LEFT JOIN driver_locations l ON l.driver_id = o.driver_id AND l.updated_at >= COALESCE(o.assigned_at, 0) LEFT JOIN order_disputes od ON od.order_id = o.id`;
@@ -592,6 +611,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     // SHIP-04: parcel pickup code is shown only to the sender; the assigned captain learns only that pickup requires one.
     ...(personal && r.service === 'parcel' && r.pickup_code ? { pickupCode: r.pickup_code as string } : {}),
     ...(assigned && r.service === 'parcel' && r.pickup_code ? { pickupCodeRequired: true as const } : {}),
+    ...(Number(r.proof_failures ?? 0) >= 5 && (owner || assigned || viewer.role === 'admin') && activeStatuses.includes(r.status) ? { proofLocked: true as const } : {}),
     rating: r.rating ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
     // Stage times for the status timeline: known only where the state was reached.
     assignedAt: r.assigned_at ?? null, pickedUpAt: r.picked_up_at ?? null, completedAt: r.completed_at ?? null,
@@ -802,9 +822,10 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
   for (let start = 0; start < drivers.length; start += 250) {
     const ids = drivers.slice(start, start + 250);
     const reader = pageReader(ids, 'driver');
-    const stats = await driverStatsBatch(ids);
+    const [stats, lapsed] = await Promise.all([driverStatsBatch(ids), eligibility.expiredDriverIds(ids, now)]);
     for (const id of ids) {
       if (accountModes && !await captainOnline(reader, id, now)) continue;
+      if (lapsed.has(id)) continue;
       eligible.set(id, { load: await activeLoad(id, reader), stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
     }
   }
@@ -927,7 +948,8 @@ type EntraClaims = Awaited<ReturnType<typeof verifyEntraIdToken>>;
 const entraExchange = async ({ body, req }: { body: Row; req: IncomingMessage }) => {
   if (!entra) fail(503, 'entra_unavailable');
   const idToken = typeof body.idToken === 'string' ? body.idToken : '';
-  (await limit(identityKey('entra-attempt', idToken.slice(-24) || 'empty'), 10, 10 * 60_000, false));
+  const entraAttemptKey = identityKey('entra-attempt', idToken ? sha(idToken) : 'empty');
+  (await limit(entraAttemptKey, 10, 10 * 60_000, false));
   const nonce = typeof body.nonce === 'string' ? body.nonce : '';
   if (!nonce) fail(401, 'invalid_token'); // the client always mints one; a token without it is not ours
   let claims;
@@ -935,7 +957,7 @@ const entraExchange = async ({ body, req }: { body: Row; req: IncomingMessage })
     claims = await verifyEntraIdToken(idToken, entra!, { nonce });
   } catch (error) {
     if (error instanceof EntraUnavailableError) fail(503, 'entra_unavailable');
-    (await limit(identityKey('entra-attempt', idToken.slice(-24) || 'empty'), 10, 10 * 60_000));
+    (await limit(entraAttemptKey, 10, 10 * 60_000));
     fail(401, 'invalid_token');
   }
   // One exchange per ID token: a captured token must not mint fresh sessions.
@@ -1297,7 +1319,40 @@ const opencodeService = createOpencode(persistence, fail);
 registerOpencodeRoutes(route, opencodeService);
 const ops = new Ops(persistence, fail);
 registerOpsRoutes(route, ops);
-registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry });
+const intake = new IntakeController({ db: persistence, one, run });
+registerIntakeRoutes(route, { db: persistence, intake, fail, need });
+registerPlaceCodeRoutes(route, { db: persistence, one, run, fail, limit });
+registerBatchParcelRoutes(route, {
+  db: persistence, one, run, fail,
+  need: (user, ...roles) => need(user as User, ...(roles as Role[])),
+  needActive: user => needActive(user as User),
+  limit, enabledServices,
+  isIntakePaused: () => intake.isPaused(),
+  readSettings: () => settings(),
+  hasPlus: async userId => (await activePlan(userId, 'customer')) === 'plus',
+  readBookingReceipt: (userId, requestId) => readBookingReceipt(one, userId, requestId),
+  getOrder: (id, user) => getOrder(id, user as User),
+  createOrder: (user, input) => createOrder(user as User, input),
+  payloadHash: input => payloadHash(priorityIdentity(input as Row)),
+});
+registerTreasuryRoutes(route, {
+  db: persistence, fail,
+  need: (user, ...roles) => need(user as User, ...(roles as Role[])),
+});
+registerMerchantKdsRoutes(route, { db: persistence, one, all, run, fail, limit });
+registerPairBlockRoutes(route, { db: persistence, one, all, run, fail, limit });
+const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), fail, clientIp: clientAddress, limit });
+registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
+  outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
+  runtimeFlags: async () => ({
+    dbBackend: persistence.backend,
+    enabledServices,
+    intakePaused: await intake.isPaused(),
+    profileSwitching: accountModes,
+    sqliteDriverDocsRequired: process.env.WIND_SQLITE_DRIVER_DOCS === 'required',
+    subscriptionsEnabled: process.env.WIND_SUBSCRIPTIONS_ENABLED !== '0',
+  }) });
+registerOutboxAdminRoutes(route, { db: persistence, one, all, run, fail, need });
 registerDriverReceiptRoutes(route, { db: persistence, need, needActive, fail });
 registerCommandReceiptRoutes(route, { db: persistence, fail });
 registerCustodyRoutes(route, { db: persistence, fail });
@@ -1471,6 +1526,8 @@ async function me(user: User, payroll = false, sessionHash?: string, confirmSess
     ...(profiles && shadow && { profilePreview: profiles }), ...(accountProfile && { accountProfile }),
     capabilities: { enabledServices, pooling: enabledServices.includes('ride'), ...(await presenceOffered() ? {} : { driverPresence: false }),
       ...(accountModes && { accountProfiles: true }),
+      ...(!subscriptionsEnabled ? { subscriptions: false } : {}),
+      ...(await intake.isPaused() ? { intakePaused: true } : {}),
       emailVerification: emailReady,
       ...(firebaseEmail.verificationEnabled ? { emailVerificationLink: true } : {}),
       ...(firebaseEmail.resetEnabled ? { emailResetLinkProof: true } : {}),
@@ -1515,7 +1572,7 @@ async function sendEmail(to: string, subject: string, lines: string[]) {
   let sent = false;
   try {
     const res = await fetch(`${cloudflareApi}/accounts/${cloudflareAccount}/email/sending/send`, {
-      method: 'POST', signal: AbortSignal.timeout(10_000),
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { Authorization: `Bearer ${cloudflareToken}`, 'Content-Type': 'application/json' },
       // Every line is fixed text plus digits: nothing user-supplied reaches the HTML.
       body: JSON.stringify({ to, from: emailFrom, subject, text: lines.join('\n'),
@@ -2058,23 +2115,26 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
       fail(409, 'active_orders');
     if (proof?.oid) await spendEntraProof(proof as EntraProof);
     (await run(`UPDATE users SET name = '—', phone = ?, email = NULL, phone_verified_at = NULL, email_verified_at = NULL, entra_oid = NULL,
-      approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL WHERE id = ?`, `deleted-${user.id}`, user.id));
+      approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL,
+      heading_city = NULL, heading_until = NULL WHERE id = ?`, `deleted-${user.id}`, user.id));
     await run('DELETE FROM captain_profiles WHERE user_id = ?', user.id);
     await run('UPDATE users SET captain_state = NULL WHERE id = ?', user.id);
     await phoneIdentity.forget(user.id, current?.phone, actorId);
-    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
+    (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, return_code = NULL, exception_detail = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
       WHERE customer_id = ?`, user.id));
     await run('DELETE FROM pickup_changes WHERE customer_id = ?', user.id);
     // T33: the privacy scrub follows the capability on both backends (destination_changes hosts proposals).
     if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", user.id);
     (await run('DELETE FROM driver_locations WHERE driver_id = ?', user.id));
     (await run('DELETE FROM saved_places WHERE user_id = ?', user.id));
+    if (await placeCodeSharesReady(persistence)) (await run('DELETE FROM place_code_shares WHERE owner_user_id = ?', user.id));
+    if (await pairBlocksTableReady(persistence)) (await run('DELETE FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', user.id, user.id));
     (await run('DELETE FROM hidden_recipients WHERE user_id = ?', user.id)); // the phones they hid are personal data too
     // Public place submissions are separate from private saved places. Approved rows keep their
     // content for other customers, while the deleted account and every audit actor are detached.
-    // A deleted customer's unreviewed proposals leave the queue; places already published stay, without their author.
+    // A deleted customer's unreviewed proposals leave the queue with submitted PII scrubbed; published places stay without their author.
     (await run("INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) SELECT id, NULL, 'hide', 'account_deleted', ? FROM place_suggestions WHERE author_id = ? AND status = 'pending'", Date.now(), user.id));
-    (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), user.id));
+    (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', name_ar = '—', name_en = '', phone = '', website = '', hours = '', note = '', lat = 0, lng = 0, reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), user.id));
     (await run("UPDATE place_suggestions SET author_id = NULL WHERE author_id = ?", user.id));
     (await run("UPDATE place_suggestion_audit SET actor_id = NULL WHERE actor_id = ?", user.id));
     (await run("UPDATE place_withdrawals SET created_by = NULL WHERE created_by = ?", user.id));
@@ -2117,6 +2177,23 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await run('DELETE FROM sessions WHERE user_id = ?', user.id));
     if (actorId !== null && actorId !== user.id) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
       actorId, JSON.stringify({ targetId: user.id }), Date.now()));
+    // S-03: durably append and fsync zero-PII deletion tombstone BEFORE commit (rolling back if the ledger write fails)
+    // and enforce 0600 permissions even when the ledger file already exists.
+    const ledgerPath = process.env.WIND_DELETION_LEDGER_PATH?.trim();
+    if (ledgerPath) {
+      const entry = JSON.stringify({
+        schemaVersion: 1,
+        userId: user.id,
+        deletedAt: Date.now(),
+        reason: actorId !== null && actorId !== user.id ? 'admin' : 'self',
+      });
+      const fd = openSync(ledgerPath, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND, 0o600);
+      try {
+        if (process.platform !== 'win32') fchmodSync(fd, 0o600);
+        writeSync(fd, `${entry}\n`, undefined, 'utf8');
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+    }
     (await persistence.exec('COMMIT'));
   } catch (error) {
     (await persistence.exec('ROLLBACK'));
@@ -2402,7 +2479,7 @@ async function pushKeys() {
     publicRaw: Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]) };
   return pushKeyCache;
 }
-// path opens a page that is not an order (order 0: cash, plans, admin queues); flushed only after the commit.
+// path opens a page that is not an order (order 0: cash, plans, admin queues); persisted atomically on both backends.
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
   const ids = userIds.filter((id): id is number => id != null);
@@ -2412,7 +2489,8 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
   const shopStep = accountModes && order && path?.startsWith('/merchant')
     ? (await one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', order))?.merchant_state ?? null
     : undefined;
-  persistence.defer(() => sendPush(ids, kind, order, path, { changeId, shopStep }));
+  const queued = await sqliteOutbox.enqueue(ids, kind, order, path, { changeId, shopStep });
+  if (queued > 0) persistence.defer(() => sqliteOutbox.nudge());
 };
 
 // shopStep: where the shop had got to with the order when the notice was made.
@@ -2691,56 +2769,63 @@ export async function alertMissedBackup(now = Date.now()) {
   if (sent) await flushPush();
   return sent;
 }
-async function sendPush(userIds: number[], kind: PushKind, order: number, path: string | undefined, context: PushContext) {
-  const url = path ?? (kind === 'job' ? '/driver' : `/order/${order}`);
-  const ids = userIds.map(() => '?').join(',');
-  const urgent = isUrgentPushKind(kind), ttl = kind === 'job' ? 300 : kind === 'offer' ? OFFER_TTL / 1000 : 3600;
-  for (const s of (await all(`SELECT * FROM push_subscriptions WHERE user_id IN (${ids})`, ...userIds)))
-    void persistence.detached(() => capped(() => deliverWebPush(s, kind, order, url, urgent ? 'high' : 'normal', ttl, context)));
-  // Ending a session removes its token (foreign key), and blocking an account ends its sessions, so each row here is live.
-  for (const t of (await all(`SELECT * FROM native_push_tokens WHERE user_id IN (${ids})`, ...userIds)))
-    if (!nativeSuppression(t.prefs_json, kind, t.disabled_at))
-      void persistence.detached(() => capped(async () => {
-        const current = await one('SELECT * FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?',
-          t.token_hash, t.user_id, t.auth_session_hash, t.device_hash);
-        if (current && !nativeSuppression(current.prefs_json, kind, current.disabled_at)) {
-          const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, order, url, context);
-          if (target) {
-            const { urgent: targetUrgent, ...payload } = target;
-            await deliverNative(current, JSON.stringify({ ...payload, lang: current.lang }), ttl, targetUrgent);
-          }
-        }
-      }));
-}
-
 let pushInFlight = 0; const pushWaiters: (() => void)[] = [];
-async function capped(delivery: () => Promise<void>) {
+async function capped<T>(delivery: () => Promise<T>): Promise<T> {
   if (pushInFlight >= 8) await new Promise<void>(done => pushWaiters.push(done));
   pushInFlight++;
-  try { await delivery(); } finally { pushInFlight--; pushWaiters.shift()?.(); }
+  try { return await delivery(); } finally { pushInFlight--; pushWaiters.shift()?.(); }
 }
-// ponytail: reads the send ticket only; Expo receipts catch later failures, add them when the pilot shows stale tokens.
-async function deliverNative(t: Row, message: string, ttl: number, urgent: boolean) {
-  try { await sendExpoPush(t, message, ttl, urgent); }
-  catch (error) { if (isDeviceNotRegistered(error)) await run('DELETE FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?', t.token_hash, t.user_id, t.auth_session_hash, t.device_hash); /* otherwise best effort, like web push */ }
+
+async function deliverOutboxNative(row: SqliteOutboxRow, ttl: number): Promise<DeliveryOutcome> {
+  return capped(async () => {
+    const current = await one('SELECT * FROM native_push_tokens WHERE token_hash = ? AND user_id = ?', row.destination, row.user_id);
+    if (!current || nativeSuppression(current.prefs_json, row.kind, current.disabled_at))
+      return { state: 'obsolete', reason: 'token_missing_or_suppressed' };
+    const kind = row.kind as PushKind;
+    const url = row.path ?? (kind === 'job' ? '/driver' : `/order/${row.order_id}`);
+    const context: PushContext = { ...(row.change_id != null && { changeId: row.change_id }), ...(row.shop_step !== null && { shopStep: row.shop_step }) };
+    const target = await profilePushTarget(current.user_id, current.auth_session_hash, kind, row.order_id, url, context);
+    if (!target) return { state: 'obsolete', reason: 'target_unauthorized' };
+    const { urgent: targetUrgent, ...payload } = target;
+    try {
+      await sendExpoPush(current, JSON.stringify({ ...payload, lang: current.lang }), ttl, targetUrgent);
+      return { state: 'delivered' };
+    } catch (error) {
+      if (isDeviceNotRegistered(error)) {
+        await run('DELETE FROM native_push_tokens WHERE token_hash=? AND user_id=? AND auth_session_hash=? AND device_hash=?',
+          current.token_hash, current.user_id, current.auth_session_hash, current.device_hash);
+        return { state: 'obsolete', reason: 'device_not_registered' };
+      }
+      const status = (error as { providerStatus?: number } | null)?.providerStatus;
+      if (typeof status === 'number' && status >= 400 && status < 500 && status !== 429)
+        return { state: 'obsolete', reason: `provider_http_${status}` };
+      if (typeof status === 'number' && (status === 429 || status >= 500))
+        return { state: 'retry', reason: `provider_http_${status}` };
+      return { state: 'retry', reason: 'expo_error' };
+    }
+  });
 }
-async function deliverWebPush(original: Row, kind: PushKind, order: number, url: string, urgency: string, ttl: number, context: PushContext) {
-  try {
+
+async function deliverOutboxWeb(row: SqliteOutboxRow, ttl: number, urgent: boolean): Promise<DeliveryOutcome> {
+  return capped(async () => {
     const { privateKey, publicRaw } = await pushKeys();
+    const kind = row.kind as PushKind;
+    const url = row.path ?? (kind === 'job' ? '/driver' : `/order/${row.order_id}`);
+    const context: PushContext = { ...(row.change_id != null && { changeId: row.change_id }), ...(row.shop_step !== null && { shopStep: row.shop_step }) };
+    const urgency = urgent ? 'high' : 'normal';
     // SQLite serializes the final authority read with launching the provider request. Await the network outside the lock.
     const attempt = await persistence.transaction(async () => {
-      const sessionHash = original.auth_session_hash ?? null;
-      const s = await one('SELECT * FROM push_subscriptions WHERE endpoint = ? AND user_id = ? AND auth_session_hash IS ?',
-        original.endpoint, original.user_id, sessionHash);
-      if (!s) return;
+      const s = await one('SELECT * FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', row.destination, row.user_id);
+      if (!s) return null;
+      const sessionHash = s.auth_session_hash ?? null;
       let target;
-      if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, order, url, context);
+      if (accountModes) target = await profilePushTarget(s.user_id, sessionHash, kind, row.order_id, url, context);
       else {
         const session = await livePushSession(s.user_id, sessionHash);
         if (session && !suppressAdminPush(session.role))
-          target = sessionHash ? { kind, order, url, urgent: urgency === 'high' } : { kind: 'account_update', order: 0, url: '/', urgent: urgency === 'high' };
+          target = sessionHash ? { kind, order: row.order_id, url, urgent: urgency === 'high' } : { kind: 'account_update' as PushKind, order: 0, url: '/', urgent: urgency === 'high' };
       }
-      if (!target) return;
+      if (!target) return null;
       const { urgent: targetUrgent, ...payload } = target;
       const message = JSON.stringify({ ...payload, kind: webPushKind(payload.kind), lang: s.lang });
       const response = fetch(s.endpoint as string, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
@@ -2748,15 +2833,33 @@ async function deliverWebPush(original: Row, kind: PushKind, order: number, url:
         headers: { TTL: String(ttl), Urgency: targetUrgent ? 'high' : 'normal', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: vapid(s.endpoint as string, publicRaw, privateKey, PUSH_SUBJECT()) } }).catch(() => null);
       return { s, response };
     }, { commandId: randomUUID() });
-    const res = await attempt?.response;
-    if (!res || !attempt) return;
-    await res.body?.cancel();
-    const { s } = attempt;
-    if (res.status === 404 || res.status === 410) await run(`DELETE FROM push_subscriptions
-      WHERE endpoint = ? AND user_id = ? AND auth_session_hash IS ? AND created_at = ?`,
-    s.endpoint, s.user_id, s.auth_session_hash ?? null, s.created_at); // leave a registration that replaced this one in flight
-  } catch { /* best effort: the app still shows everything on next open */ }
+    if (!attempt) return { state: 'obsolete', reason: 'subscription_or_target_missing' };
+    const res = await attempt.response;
+    if (!res) return { state: 'retry', reason: 'network_error' };
+    await res.body?.cancel().catch(() => {});
+    if (res.status >= 200 && res.status < 300) return { state: 'delivered' };
+    if (res.status === 404 || res.status === 410) {
+      const { s } = attempt;
+      await run(`DELETE FROM push_subscriptions
+        WHERE endpoint = ? AND user_id = ? AND auth_session_hash IS ? AND created_at = ?`,
+        s.endpoint, s.user_id, s.auth_session_hash ?? null, s.created_at);
+      return { state: 'obsolete', reason: `provider_http_${res.status}` };
+    }
+    if (res.status >= 500 || res.status === 429) return { state: 'retry', reason: `provider_http_${res.status}` };
+    return { state: 'obsolete', reason: `provider_http_${res.status}` };
+  });
 }
+
+export const sqliteOutbox = new SqlitePushOutbox({
+  db: persistence,
+  one,
+  all,
+  run,
+  offerTtlMs: OFFER_TTL,
+  releaseBeforeMs: RELEASE_BEFORE,
+  deliverWeb: deliverOutboxWeb,
+  deliverNative: (row, ttl) => deliverOutboxNative(row, ttl),
+});
 /** A new job reaches free, approved drivers whose vehicle can take it (at most 100 per order). */
 async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number) {
   if (order.service === 'shop') {
@@ -2971,6 +3074,7 @@ function riderConsent(user: User, service: unknown, contact: string | null, pick
 route('POST', '/api/price', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
+  if (await intake.isPaused()) fail(503, 'intake_paused');
   const quotesReady = await quotesAvailable(persistence);
   await (quotesReady ? limit : readRateLimit)(identityKey('price', user.id), 120, 10 * 60_000);
   parcelPieceCount(body.service, body.pieceCount);
@@ -3425,11 +3529,15 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     return current;
   };
   if (requestId == null) {
+    if (await intake.isPaused()) fail(503, 'intake_paused');
     await validateQuote();
     const recommended = input.quoteId ? undefined : await smart();
     user = (await authorize());
     (await persistence.exec('BEGIN IMMEDIATE'));
-    try { const order = (await createOrder(user, input, recommended, () => authorize(true))); (await persistence.exec('COMMIT')); return order; } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
+    try {
+      if (await intake.isPaused()) fail(503, 'intake_paused');
+      const order = (await createOrder(user, input, recommended, () => authorize(true))); (await persistence.exec('COMMIT')); return order;
+    } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   }
   if (typeof requestId !== 'string' || !uuid.test(requestId)) fail(400, 'invalid_request_id');
   // A command can commit only until its own deadline, so a missing receipt after it is a real absence.
@@ -3467,9 +3575,10 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     if (winner) return winner;
     throw error;
   };
-  const done = (await replay()); // a retried command returns its order even if today's price moved
+  const done = (await replay()); // a retried command returns its order even if today's price moved or intake paused
   if (done) return done;
   if (expired()) fail(409, 'booking_command_expired');
+  if (await intake.isPaused()) fail(503, 'intake_paused');
   let recommended: Awaited<ReturnType<typeof smart>>;
   try {
     // A saved command still names its cities even when its old locked quote is expired or purged.
@@ -3488,6 +3597,7 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     const raced = (await replay()); // the same command may have committed while routing was awaited
     if (raced) { (await persistence.exec('ROLLBACK')); return raced; }
     if (expired()) fail(409, 'booking_command_expired');
+    if (await intake.isPaused()) fail(503, 'intake_paused');
     order = (await createOrder(user, input, recommended, () => authorize(true)));
     (await run('INSERT INTO order_commands (user_id, request_id, payload_hash, order_id) VALUES (?, ?, ?, ?)', user.id, requestId, hash, order.id));
   } catch (error) {
@@ -3533,6 +3643,7 @@ route('GET', '/api/partner/config', ({ req }) => {
 
 route('POST', '/api/partner/quotes', async ({ req, body }) => {
   partner(req);
+  if (await intake.isPaused()) fail(503, 'intake_paused');
   if (!enabledServices.includes('parcel')) fail(409, 'service_unavailable');
   parcelPieceCount('parcel', body.pieceCount);
   if (body.shared !== false && body.shared != null) fail(409, 'pooling_unavailable');
@@ -3562,6 +3673,7 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
     }
     return (await getOrder(existing.order_id, (await partnerUser())));
   }
+  if (await intake.isPaused()) fail(503, 'intake_paused');
   const user = await partnerUser(); // its one-time placeholder KDF must precede the transaction
   // Same short atomic boundary the HTTP envelope used, including the partner_api audit purpose.
   let bookingFailed = false;
@@ -3572,6 +3684,13 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
       await persistence.exec('BEGIN IMMEDIATE'); // SQLite also needs the order and its reference to commit together.
       let order: Order;
       try {
+        const raced = await one('SELECT * FROM partner_orders WHERE external_ref = ?', ref);
+        if (raced) {
+          if (raced.payload_hash !== hash) fail(409, 'idempotency_conflict');
+          await persistence.exec('ROLLBACK');
+          return (await getOrder(raced.order_id, user));
+        }
+        if (await intake.isPaused()) fail(503, 'intake_paused');
         order = (await createOrder(user, { ...input, service: 'parcel' }, undefined, undefined, true));
         (await run('INSERT INTO partner_orders (external_ref, payload_hash, order_id) VALUES (?, ?, ?)', ref, hash, order.id));
       } catch (error) { bookingFailed = true; await persistence.exec('ROLLBACK'); throw error; }
@@ -4074,6 +4193,7 @@ route('POST', '/api/roads/:id/report', async ({ user, params, body }) => {
   if ((await one('SELECT id FROM checkpoint_reports WHERE checkpoint_id = ? AND reporter_id = ? AND created_at > ?', id, user.id, Date.now() - 10 * 60_000))) fail(429, 'already_reported');
   (await limit(identityKey('road', user.id), 30, 60 * 60_000)); // across all checkpoints
   (await run('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, note, created_at) VALUES (?, ?, ?, ?, ?)', id, user.id, body.status, note, Date.now()));
+  corridorBoard.invalidate();
   return (await roads());
 });
 route('POST', '/api/admin/roads', async ({ user, body }) => {
@@ -4083,6 +4203,7 @@ route('POST', '/api/admin/roads', async ({ user, body }) => {
   if (name.length < 3 || !list.length || list.length > 3 || !list.every(isCity)) fail(400, 'invalid_input');
   const point = checkpointPoint(body.point, list);
   (await run('INSERT INTO checkpoints (name, cities, lat, lng, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', name, JSON.stringify(list), point?.latitude ?? null, point?.longitude ?? null, user.id, Date.now()));
+  corridorBoard.invalidate();
   return (await roads());
 });
 // A position lets routing steer around the checkpoint while it is reported closed (SPEC-checkpoint-routing.md).
@@ -4123,11 +4244,13 @@ route('POST', '/api/admin/roads/:id/place', async ({ user, params, body }) => {
   const row = (await one('SELECT cities FROM checkpoints WHERE id = ? AND active = 1', Number(params[0]))) ?? fail(404, 'not_found');
   const point = checkpointPoint(body.point, JSON.parse(row.cities)) ?? fail(400, 'invalid_location');
   (await run('UPDATE checkpoints SET lat = ?, lng = ? WHERE id = ?', point.latitude, point.longitude, Number(params[0])));
+  corridorBoard.invalidate();
   return (await roads());
 });
 route('POST', '/api/admin/roads/:id/remove', async ({ user, params }) => {
   need(user, 'admin');
   if (!(await run('UPDATE checkpoints SET active = 0 WHERE id = ? AND active = 1', Number(params[0]))).changes) fail(404, 'not_found');
+  corridorBoard.invalidate();
   return (await roads());
 });
 
@@ -4240,7 +4363,7 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       if (!canTake(carryingOffer, offered.service, offered, user.vehicle)) fail(409, 'vehicle_busy');
       const offeredRate = await driverRate(user.id);
       const { effectivePrice: offeredPrice, loweredAgorot: offeredLowered } = resolveShopAcceptFee(offered, body.deliveryFee);
-      await guardCashCap(user.id, offeredPrice, offeredRate);
+      await guardCashCap(user.id, offeredPrice, offeredRate, undefined, offered.id);
       const changedOffer = (await run(
         offeredLowered !== null
           ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)`
@@ -4319,7 +4442,7 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   const [min, max] = offerRange(recommended, seats);
   if (!Number.isInteger(body.price) || body.price < min || body.price > max) fail(400, 'invalid_offer');
   await guardCashCeiling(body.price, order.id); // a driver's own price may not take the order past the ceiling either
-  await guardCashCap(user.id, body.price, await driverRate(user.id));
+  await guardCashCap(user.id, body.price, await driverRate(user.id), undefined, order.id);
   // A driver changing their own live offer does not ring the customer again (SPEC-offer-alerts.md); exact-amount expectedPrice still guards acceptance.
   if (!(await one('SELECT 1 FROM order_offers WHERE order_id = ? AND driver_id = ? AND created_at > ?', order.id, user.id, Date.now() - OFFER_TTL)))
     await queuePush([(await one('SELECT customer_id FROM orders WHERE id = ?', order.id))!.customer_id as number], 'offer', order.id);
@@ -4353,14 +4476,15 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
       order.id, Number(params[1]), Date.now() - OFFER_TTL)) ?? fail(409, 'offer_expired');
     if (body?.expectedPrice !== undefined && Number(f.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
     if (staleOfferRevision(f.revision, body?.expectedRevision)) fail(409, 'offer_changed');
-    if (!servesFor(f.vehicle).includes(order.service) || await profileAssignmentRefusal({ id: order.id, service: order.service }, Number(f.id))) fail(409, 'offer_expired');
+    if (!servesFor(f.vehicle).includes(order.service) || await profileAssignmentRefusal({ id: order.id, service: order.service }, Number(f.id))
+      || await eligibility.documentRefusal(Number(f.id))) fail(409, 'offer_expired');
     // Offers outlive a driver's next job while they can still pool (RIDE-13): one that no longer fits the vehicle has lapsed.
     const offerCarrying = await activeLoad(Number(f.id));
     if (!canTake(offerCarrying, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle as Vehicle | null)) fail(409, 'offer_expired');
     await guardRideAssignment(order.id);
     await guardCashCeiling(Number(f.price), order.id); // lowered since the driver offered, or a goods COD added since
     const rate = await driverRate(f.id);
-    await guardCashCap(Number(f.id), Number(f.price), rate, 'offer_expired'); // the driver went over the cash cap since offering
+    await guardCashCap(Number(f.id), Number(f.price), rate, 'offer_expired', order.id); // the driver went over the cash cap since offering
     const now = Date.now();
     if (shippingOrder(order)) await recordAssignedFrom(order.id, Number(f.id), user.id);
     // A promo or credit never discounts more than the fare minus ₪1; restoring on a higher offer brings back full promo room.
@@ -4510,7 +4634,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     if (expected && latinDigits(String(body.code ?? '').trim()) !== expected) {
       (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
       (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
-      if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders'); // the fifth miss locks it
+      if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`); // the fifth miss locks it
       fail(400, 'wrong_code');
     }
     const rate = await driverRate(user.id);
@@ -4542,7 +4666,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
       if (latinDigits(String(body.code ?? '').trim()) !== r.pickup_code) {
         (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
         (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
-        if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders');
+        if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`);
         fail(400, 'wrong_code');
       }
     }
@@ -5026,7 +5150,7 @@ class OutsideGraph extends Error {}
 async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.timeout(routingTimeout)): Promise<OsrmRoute[]> {
   try {
     const res = await fetch(`${osrmUrl}/route/v1/driving/${points.map(p => `${p.longitude},${p.latitude}`).join(';')}?overview=full&geometries=geojson&steps=true${extra}`,
-      { signal });
+      { redirect: 'error', signal });
     if (!res.ok) fail(503, 'route_unavailable');
     const j: any = await res.json();
     if (j?.code === 'NoRoute') {
@@ -5262,22 +5386,22 @@ async function cashBalances(where: string, ...params: SQLInputValue[]) {
     .map(r => ({ driverId: r.id as number, name: r.name as string, phone: r.phone as string,
       commissionCents: r.commission as number, discountsCents: r.discounts as number, adjustmentsCents: r.adjustments as number, remittedCents: r.remitted as number,
       // Promo discounts are Wind's cost: the driver collected that much less cash, so it comes off what they owe.
-      pendingCents: r.pending as number, shopCents: Number(r.shop_due), owedCents: cashOwed(r.commission, r.discounts, r.adjustments, r.remitted) + Number(r.shop_due), lastRemittanceAt: (r.last_remittance as number) ?? null }));
+      pendingCents: r.pending as number, shopCents: Number(r.shop_due), owedCents: sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due)), lastRemittanceAt: (r.last_remittance as number) ?? null }));
 }
 // The settled balance plus the full commission on active jobs (promo discounts on jobs in hand are not subtracted until they
 // finish, so the cap errs early). A customer's destination change on a job in hand can raise it past the cap: the cap
 // governs taking new work, never stranding a parcel already collected.
 // The cash cap (settings.driverCashCap) is checked against this at accept, as Wolt, Careem and Cedar GO cap courier cash.
+// A shop job in hand holds the most cash its door can collect: the goods cap and the service fee.
+const inHandCashColumns = (shopReady: boolean) =>
+  `COALESCE((SELECT SUM(${cashMinor('commission')}) FROM orders WHERE driver_id = u.id AND status IN (${activeSql})), 0) active,
+    ${shopReady ? `COALESCE((SELECT SUM(s.goods_cap_agorot + s.service_fee_agorot) FROM shop_orders s JOIN orders o ON o.id = s.order_id
+      WHERE o.driver_id = u.id AND o.status IN (${activeSql})), 0)` : '0'} shop_hold`;
 async function cashExposureCents(driverId: number) {
   // One statement, so PostgreSQL reads owed and in-hand from one snapshot: a job finishing between two reads cannot vanish from both.
   const shopReady = await shopTables(persistence);
-  // A shop job in hand also holds the most cash its door can collect for Wind and the shop: the goods cap and the service fee.
-  const r = (await one(`SELECT ${owedColumns(shopReady)},
-    COALESCE((SELECT SUM(${cashMinor('commission')}) FROM orders WHERE driver_id = u.id AND status IN (${activeSql})), 0) active,
-    ${shopReady ? `COALESCE((SELECT SUM(s.goods_cap_agorot + s.service_fee_agorot) FROM shop_orders s JOIN orders o ON o.id = s.order_id
-      WHERE o.driver_id = u.id AND o.status IN (${activeSql})), 0)` : '0'} shop_hold
-    FROM users u WHERE u.id = ?`, driverId));
-  return r ? cashOwed(r.commission, r.discounts, r.adjustments, r.remitted) + Number(r.shop_due) + Number(r.active) + Number(r.shop_hold) : 0;
+  const r = (await one(`SELECT ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)} FROM users u WHERE u.id = ?`, driverId));
+  return r ? sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due), Number(r.active), Number(r.shop_hold)) : 0;
 }
 const driverRate = async (driverId: number) => (await activePlan(driverId, 'driver')) === 'pro' ? (await settings()).proCommission : (await settings()).commission;
 /** Refuses work that would take a driver past settings.driverCashCap; `code` is what the caller is told. */
@@ -5354,7 +5478,7 @@ const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction
 registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, settle: cashSettlement });
 registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
 // The rails a customer is offered are exactly the rails POST /api/orders accepts (orderPaymentRail).
-registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET, digitalProviderActive: paymentsConfig().testFake });
+registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET, digitalProviderActive: paymentsConfig().testFake, enabledServices });
 registerWalletRoutes(route, { need, needActive, limit: readRateLimit, identityKey, all, configuredMarket: process.env.WIND_MARKET });
 // In-app support inbox (SPEC-support-inbox.md): people write to support; admins with the support scope answer, close and tag.
 const supportScoped = async (user: User) => ['support', 'platform_admin'].includes(staffRoleOf(await staffActor(persistence, user)) ?? '');
@@ -5379,17 +5503,19 @@ registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, t
   permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
   modeRefusal: profileAssignmentRefusal, documentRefusal: id => eligibility.documentRefusal(id), orderPaused: order => order.service === 'shop' ? shop.jobPaused(order.id) : Promise.resolve(false),
   profileSwitching: accountModes, eligibility, measured: () => measuredCapability(persistence) });
+registerDriverDocsRoutes(route, { db: persistence, one, all, run, fail, need });
 
 route('GET', '/api/driver/cash', async ({ user, query }) => {
   need(user, 'driver');
-  const { owedCents, pendingCents, commissionCents, discountsCents, remittedCents, adjustmentsCents, shopCents } = (await cashBalances('u.id = ?', user.id))[0]!;
-  const protocol = query.get('protocol') === '1' ? { durableCommands: persistence.backend === 'postgres', currency: 'ILS',
-    entries: persistence.backend === 'postgres' ? await all('SELECT id,version,amount_cents AS amountCents FROM cash_entries WHERE driver_id=? AND status=\'pending\' ORDER BY id LIMIT 100',user.id) : [] } : undefined;
-  return { owedCents, pendingCents, commissionCents, discountsCents, remittedCents, adjustmentsCents, ...(shopCents ? { shopCents } : {}), ...(protocol ? { protocol } : {}),
-    capCents: Math.round((await settings()).driverCashCap * 100), exposureCents: await cashExposureCents(user.id),
-    // The latest 50, plus every handover still waiting on the courier, so an older one is never lost behind newer history.
-    entries: (await all(`SELECT * FROM cash_entries WHERE driver_id = ? AND (status = 'pending' OR id >= COALESCE(
-      (SELECT id FROM cash_entries WHERE driver_id = ? ORDER BY id DESC LIMIT 1 OFFSET 49), 0)) ORDER BY id DESC`, user.id, user.id)).map(cashEntry) };
+  const shopReady = await shopTables(persistence);
+  const withProtocol = query.get('protocol') === '1', durableCommands = persistence.backend === 'postgres';
+  const columns = `${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)}, ${cashSum("kind = 'remittance' AND status = 'pending'")} pending`;
+  // A confirmation can land while this screen reloads. The totals, exposure and retained (latest 50 plus all pending)
+  // receipts must describe the same state. Settings are separate from the financial snapshot.
+  const statement = await readDriverCashStatement(persistence, user.id, columns, withProtocol && durableCommands, cashEntry) ?? fail(404, 'not_found');
+  const { totals, entries, exposureCents, pendingVersions } = statement;
+  return { ...totals, ...(withProtocol && { protocol: { durableCommands, currency: 'ILS', entries: pendingVersions } }),
+    capCents: Math.round((await settings()).driverCashCap * 100), exposureCents, entries };
 });
 
 route('POST', '/api/driver/cash/:id/confirm', async ({ user, params, body }) => cashSettlement(async () => {
@@ -5505,6 +5631,7 @@ route('POST', '/api/admin/cash/adjustment', async ({ user, body, req }) => (awai
 // Subscriptions: requested in-app, paid in cash, activated after the administrator confirms receipt.
 route('POST', '/api/subscriptions', async ({ user, req }) => {
   need(user, 'customer', 'driver');
+  if (!subscriptionsEnabled) fail(409, 'service_unavailable');
   const plan = planForRole[user.role] ?? fail(403, 'forbidden');
   if ((await latestSubscription(user.id, user.role))) fail(409, 'already_subscribed');
   const s = (await settings());
@@ -5648,8 +5775,9 @@ route('GET', '/api/admin/stats', async ({ user }) => {
 
 route('GET', '/api/admin/users', async ({ user, query }) => {
   need(user, 'admin');
-  const role = query.get('role'), q = `%${query.get('q') ?? ''}%`;
-  const search = ['name','phone','email'].map(column => `${column} ${persistence.backend === 'postgres' ? "ILIKE ? ESCAPE ''" : 'LIKE ?'}`).join(' OR ');
+  const escaped = (query.get('q') ?? '').replace(/[\\%_]/g, '\\$&');
+  const role = query.get('role'), q = `%${escaped}%`;
+  const search = ['name','phone','email'].map(column => `${column} ${persistence.backend === 'postgres' ? "ILIKE ? ESCAPE '\\'" : "LIKE ? ESCAPE '\\'"}`).join(' OR ');
   if (accountModes) {
     const rows = await all(`SELECT u.*, p.vehicle AS application_vehicle, p.plate AS application_plate,
       p.state AS profile_state, p.revision AS profile_revision, p.application_id
@@ -6111,6 +6239,11 @@ route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...
     for (const [key, value] of Object.entries(expected ?? {})) if (previous[key as keyof Settings] !== Number(value)) fail(409, 'settings_changed');
     const changes = Object.fromEntries(Object.entries(body).filter(([key, value]) => previous[key as keyof Settings] !== Number(value))
       .map(([key, value]) => [key, { old: previous[key as keyof Settings], new: Number(value) }]));
+    // ONE-13: reject edits to excluded-service tariffs while allowing unchanged legacy keys from vc77.
+    for (const key of Object.keys(changes) as (keyof Settings)[]) {
+      if (!settingVisible(key, enabledServices, { payrollAvailable: true, pooling: enabledServices.includes('ride'), subscriptions: subscriptionsEnabled }))
+        fail(409, 'service_unavailable');
+    }
     const next = { ...previous, ...Object.fromEntries(Object.entries(body).map(([k, v]) => [k, Number(v)])) } as Settings;
     // Only a save that touches either value is refused, so other settings stay editable while an old pair is fixed.
     if (enabledServices.includes('shop') && ('orderCashCeiling' in body || 'driverCashCap' in body) && next.orderCashCeiling > next.driverCashCap) fail(409, 'ceiling_above_cap');
@@ -6128,7 +6261,8 @@ const protocolCapabilities = async () => {
   const available = await durableProtocolAvailable(persistence);
   return { version: 1, durableCommands: available, durableEvents: available,
     pushDelivery: available ? 'at_least_once' : 'legacy_best_effort', snapshotAuthority: true,
-    measuredEligibility: await measuredCapability(persistence), legacyCapacityMeasured: false };
+    measuredEligibility: await measuredCapability(persistence), legacyCapacityMeasured: false,
+    ...(enabledServices.includes('shop') && { shopBasketTerms: SHOP_BASKET_TERMS_VERSION }) };
 };
 async function orderProtocol(user: User, id: number, query: URLSearchParams) {
   if (!(await durableProtocolAvailable(persistence))) fail(409, 'durable_protocol_unavailable');
@@ -6151,6 +6285,31 @@ async function orderProtocol(user: User, id: number, query: URLSearchParams) {
 
 // ---------- http ----------
 
+// S-07: iterative JSON depth & node-count guard (prevents stack overflow in recursive canonicalizers on 20 KB nested payloads).
+const MAX_JSON_DEPTH = 16, MAX_JSON_NODES = 2_000;
+function boundedJsonObject(value: unknown): value is Row {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const stack: { node: unknown; depth: number }[] = [{ node: value, depth: 0 }];
+  let seen = 0;
+  while (stack.length) {
+    const { node, depth } = stack.pop()!;
+    if (depth > MAX_JSON_DEPTH || ++seen > MAX_JSON_NODES) return false;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const item = node[i];
+        if (item && typeof item === 'object') stack.push({ node: item, depth: depth + 1 });
+      }
+    } else if (node && typeof node === 'object') {
+      const values = Object.values(node as Record<string, unknown>);
+      for (let i = 0; i < values.length; i++) {
+        const item = values[i];
+        if (item && typeof item === 'object') stack.push({ node: item, depth: depth + 1 });
+      }
+    }
+  }
+  return true;
+}
+
 async function readBody(req: IncomingMessage): Promise<Row> {
   const chunks: Buffer[] = [];
   let bytes = 0;
@@ -6162,8 +6321,10 @@ async function readBody(req: IncomingMessage): Promise<Row> {
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   if (!raw) return {};
-  try { const parsed = JSON.parse(raw); return parsed && typeof parsed === 'object' ? parsed : fail(400, 'invalid_json'); }
-  catch { return fail(400, 'invalid_json'); }
+  try {
+    const parsed = JSON.parse(raw);
+    return boundedJsonObject(parsed) ? parsed : fail(400, 'invalid_json');
+  } catch { return fail(400, 'invalid_json'); }
 }
 
 const bearer = (req: IncomingMessage) => /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1];
@@ -6195,7 +6356,14 @@ async function authenticate(req: IncomingMessage, touch = true, lockSession = fa
 
 let draining = false;
 // Per client address, per 10 minutes, before any password or email work.
-const publicAuthLimits: Record<string, number> = { '/api/auth/login': 50, '/api/auth/register': 20, '/api/auth/entra': 30, '/api/auth/reset/code': 10, '/api/auth/reset': 20, '/api/auth/reset/link/code': 10, '/api/auth/reset/link': 20 };
+// /api/auth/phone/recovery/challenges enforces per-phone, per-device, provider-budget, and IP-review
+// controls inside PhoneIdentity without hard-denying shared carrier NAT addresses.
+const publicAuthLimits: Record<string, number> = {
+  '/api/auth/login': 50, '/api/auth/register': 20, '/api/auth/entra': 30,
+  '/api/auth/reset/code': 10, '/api/auth/reset': 20,
+  '/api/auth/reset/link/code': 10, '/api/auth/reset/link': 20,
+  '/api/auth/phone/recovery/verify': 20,
+};
 export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) => {
   const requestStartedAt = performance.now();
   const requestPath = (() => {
@@ -6219,6 +6387,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  // Web SPA pickup & driver presence use same-origin navigator.geolocation; static legal/recovery/map pages override to geolocation=().
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), payment=(), usb=()');
   res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
   let url: URL;
@@ -6232,11 +6402,17 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     if (url.pathname.startsWith('/api/') && clientUpdateRequired(req.headers['x-wind-client'])) fail(426, 'client_update_required');
     if (req.method === 'GET' && url.pathname === '/recovery-email') {
       res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'sha256-${recoveryPageScriptHash}'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`);
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(recoveryPage);
       return;
     }
     const page = req.method === 'GET' ? publicPages.get(url.pathname) : undefined;
-    if (page) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page); return; }
+    if (page) {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page);
+      return;
+    }
     if (req.method === 'GET' && serveWeb(url.pathname, req, res)) return;
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');
@@ -6300,7 +6476,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
           need(current, 'driver'); needActive(current);
           user = current;
           if (work.service === 'ride' && !work.shared && !canTake([], 'ride', work, current.vehicle)) fail(409, 'wrong_vehicle');
-          if (driverWork[2] === 'accept') await guardCashCap(current.id, work.price, await driverRate(current.id));
+          if (driverWork[2] === 'accept') await guardCashCap(current.id, work.price, await driverRate(current.id), undefined, work.id);
         }
         if (legacyWork) await eligibility.guard(user!.id, Number(driverWork[1]), driverWork[2] as 'accept'|'offer', body.capacityProtocol, body.price, body.expectedRequirementsRevision);
       } else if (req.method === 'POST' && customerOffer) {
@@ -6316,7 +6492,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
           const offer = await one('SELECT price, revision FROM order_offers WHERE order_id=? AND driver_id=?', Number(customerOffer[1]), Number(customerOffer[2]));
           if (offer && body?.expectedPrice !== undefined && Number(offer.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
           if (offer && staleOfferRevision(offer.revision, body?.expectedRevision)) fail(409, 'offer_changed');
-          if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2])), 'offer_expired');
+          if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2])), 'offer_expired', order.id);
           if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR UPDATE', Number(customerOffer[2])); // captain before policy (Sol R2-H1)
           await eligibility.guard(Number(customerOffer[2]), Number(customerOffer[1]), 'offer_accept', body.capacityProtocol, undefined, body.expectedRequirementsRevision);
         }
@@ -6434,14 +6610,14 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     const verb = /^\/api\/jobs\/\d+\/accept$/.test(url.pathname) ? 'accept'
       : /^\/api\/offers\/[a-f0-9-]+\/decline$/i.test(url.pathname) ? 'decline' : undefined;
     if (verb && url.searchParams.get('journeyProtocol') === '1') payload = { error: code, offerFailure: offerFailure(verb, code, status) };
-    if (status >= 500 && !(error instanceof HttpError && ['route_unavailable', 'email_unavailable'].includes(error.message))) {
+    if (status >= 500 && !(error instanceof HttpError && ['route_unavailable', 'email_unavailable', 'intake_paused'].includes(error.message))) {
       logServerError('http_request_failed', error, { correlationId, httpStatus: status });
       // An unexpected failure tells the person its log id, so a report to support finds this line.
       // Deliberate refusals (unavailable, draining) keep their plain body.
       if (!(error instanceof HttpError)) payload = { ...(payload as object), reference: correlationId };
     }
   }
-  if (status === 429 || status === 503) res.setHeader('Retry-After', '60');
+  if (status === 429 || status === 503) res.setHeader('Retry-After', (payload as Row)?.error === 'intake_paused' ? '300' : '60');
   if (draining) res.setHeader('Connection', 'close');
   res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(payload));
 });
@@ -6456,6 +6632,22 @@ let presenceSweepRunning = false;
 let firebaseSweepTimer: ReturnType<typeof setInterval> | undefined;
 let firebaseSweepJob: Promise<void> = Promise.resolve();
 let firebaseSweepRunning = false;
+let outboxSweepTimer: ReturnType<typeof setInterval> | undefined;
+let outboxSweepJob: Promise<void> = Promise.resolve();
+let outboxSweepRunning = false;
+const maintenanceTimers: Array<() => void> = [];
+const maintenanceJobs = new Set<Promise<void>>();
+function scheduleMaintenance(work: () => Promise<void>, ms: number, once = false) {
+  const runJob = () => {
+    if (draining) return;
+    const job = persistence.detached(work).catch(error => { logServerError('maintenance_failed', error); })
+      .finally(() => { maintenanceJobs.delete(job); });
+    maintenanceJobs.add(job);
+  };
+  const timer = once ? setTimeout(runJob, ms) : setInterval(runJob, ms);
+  timer.unref();
+  maintenanceTimers.push(() => (once ? clearTimeout(timer) : clearInterval(timer)));
+}
 server.on('listening', () => {
   const minimumBuild = process.env.WIND_MIN_CLIENT_BUILD;
   if (minimumBuild && !(Number.isSafeInteger(Number(minimumBuild)) && Number(minimumBuild) > 0))
@@ -6484,6 +6676,20 @@ server.on('listening', () => {
   sweepFirebase();
   firebaseSweepTimer = setInterval(sweepFirebase, 60_000);
   firebaseSweepTimer.unref();
+  if (persistence.backend === 'sqlite') {
+    const sweepOutbox = () => {
+      if (outboxSweepRunning || draining) return;
+      outboxSweepRunning = true;
+      outboxSweepJob = persistence.detached(async () => {
+        await sqliteOutbox.recoverExpiredLeases();
+        await sqliteOutbox.drainBatch();
+      }).catch(error => { logServerError('outbox_worker_failed', error); })
+        .finally(() => { outboxSweepRunning = false; });
+    };
+    sweepOutbox();
+    outboxSweepTimer = setInterval(sweepOutbox, 2_000);
+    outboxSweepTimer.unref();
+  }
 });
 
 export async function pruneExpired() {
@@ -6492,6 +6698,7 @@ export async function pruneExpired() {
   (await run('DELETE FROM push_subscriptions WHERE user_id NOT IN (SELECT user_id FROM sessions)')); // the last session gone, no browser should keep alerting
   (await run('DELETE FROM request_limits WHERE until < ?', now));
   await run('DELETE FROM checkpoint_reports WHERE created_at < ?', now - 30 * DAY); // only the last two hours are shown
+  if (persistence.backend === 'sqlite') await sqliteOutbox.prune(now);
 }
 
 async function rollbackSqliteProfiles() {
@@ -6548,11 +6755,13 @@ export async function shutdown() {
   draining = true;
   if(presenceSweepTimer)clearInterval(presenceSweepTimer);
   if(firebaseSweepTimer)clearInterval(firebaseSweepTimer);
+  if(outboxSweepTimer)clearInterval(outboxSweepTimer);
+  for (const stop of maintenanceTimers.splice(0)) stop();
   fixWaiters.forEach(set => set.forEach(waiter => waiter.wake())); // live watchers answer now instead of holding the close
   const force = setTimeout(() => server.closeAllConnections(), 10_000);
   force.unref();
   try { await new Promise<void>(resolve => server.close(() => resolve())); }
-  finally { clearTimeout(force); await presenceSweepJob; await firebaseSweepJob; await firebaseEmail.drain(); await phoneIdentity.drain(); await closePasswordHasher(); await persistence.close(); db.close(); }
+  finally { clearTimeout(force); await presenceSweepJob; await firebaseSweepJob; await sqliteOutbox.drainAndStop(); await outboxSweepJob; await Promise.allSettled([...maintenanceJobs]); await firebaseEmail.drain(); await phoneIdentity.drain(); await closePasswordHasher(); await persistence.close(); db?.close(); }
 }
 
 // Phones aren't verified by SMS, so admin rights are granted from the server shell, never over the API.
@@ -6588,7 +6797,7 @@ if (import.meta.main) {
       await persistence.scope(rollbackSqliteProfiles);
       console.log('SQLite profile rollback complete');
     } catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'delete-account') {
     try {
       if (process.argv[4] !== '--phone-verified') throw Object.assign(new Error('Operator attestation required'), { code: 'OPERATOR_REQUEST_PROOF_REQUIRED' });
@@ -6597,7 +6806,7 @@ if (import.meta.main) {
       await persistence.scope(async () => deleteAccount(await toUser(account), null));
       console.log('Verified account deletion completed');
     } catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'verify-phone') {
     try {
       if (process.argv[4] !== '--phone-verified') throw Object.assign(new Error('Operator attestation required'), { code: 'OPERATOR_PHONE_PROOF_REQUIRED' });
@@ -6605,7 +6814,7 @@ if (import.meta.main) {
       if (!(await run('UPDATE users SET phone_verified_at = ? WHERE phone = ? AND status <> ?', Date.now(), phone, 'blocked')).changes) fail(404, 'not_found');
       console.log('Operator phone verification recorded');
     } catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'enroll') {
     try {
       if (process.argv[6] !== '--phone-verified') throw Object.assign(new Error('Operator attestation required'), { code: 'OPERATOR_PHONE_PROOF_REQUIRED' });
@@ -6623,38 +6832,35 @@ if (import.meta.main) {
       }));
       console.log('Verified account enrolled; drivers still require approval');
     } catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'seed-checkpoints') {
     try { console.log(`${(await seedCheckpoints())} pilot checkpoints added`); }
     catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else if (process.argv[2] === 'promote') {
     try { console.log(`${(await promote(process.argv[3] ?? ''))} is now an admin`); }
     catch (error) { logAccountCommandFailure(error); process.exitCode = 1; }
-    finally { db.close(); }
+    finally { db?.close(); }
   } else {
     (await pruneExpired());
-    const maintenance = async () => { try { (await pruneExpired()); (await alertMissedBackup()); } catch (error) { logServerError('maintenance_failed', error); } };
+    const maintenance = async () => { (await pruneExpired()); (await alertMissedBackup()); };
     // Five minutes after start too, so a restart does not wait an hour to notice a stale backup (and a stale alert allowance is
     // cleared before the next outage; Haiku PR #103 recheck 5). An install's dry run is stopped within about four minutes (60 tries
     // of a 3 s probe and 1 s pause), so it never gets here; even if it did, its database copy has every push target removed.
-    setTimeout(maintenance, 5 * 60_000).unref();
-    setInterval(maintenance, 60 * 60_000).unref(); // expired throttles never pile up
+    scheduleMaintenance(maintenance, 5 * 60_000, true);
+    scheduleMaintenance(maintenance, 60 * 60_000); // expired throttles never pile up
     const port = Number(process.env.PORT ?? 4000);
     server.listen(port, process.env.HOST ?? (production ? '127.0.0.1' : '0.0.0.0'), () => console.log(`Wind API on :${port}`));
-    setInterval(async () => { try { (await alertReleasedJobs()); } catch (error) { logServerError('maintenance_failed', error); } }, 60_000).unref(); // scheduled-job release alerts
-    setInterval(async () => { try { (await shopSweep()); } catch (error) { logServerError('maintenance_failed', error); } }, 60_000).unref(); // shop accept, consent, dispatch and licence timers
-    setInterval(async () => { try { (await remindOfficeJobs()); } catch (error) { logServerError('maintenance_failed', error); } }, 60 * 60_000).unref(); // SHIP-19 daily office reminders
-    setInterval(async () => { try { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); } catch (error) { logServerError('maintenance_failed', error); } }, 60_000).unref(); // T21 stale searching demand leaves the board, at most 50 a minute
+    scheduleMaintenance(async () => { (await alertReleasedJobs()); }, 60_000); // scheduled-job release alerts
+    scheduleMaintenance(async () => { (await shopSweep()); }, 60_000); // shop accept, consent, dispatch and licence timers
+    scheduleMaintenance(async () => { (await remindOfficeJobs()); }, 60 * 60_000); // SHIP-19 daily office reminders
+    scheduleMaintenance(async () => { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); }, 60_000); // T21 stale searching demand leaves the board, at most 50 a minute
     // A quote an in-flight booking held when its customer was deleted is scrubbed once the lock is gone.
-    if (persistence.backend === 'postgres' || persistence.backend === 'sqlite') setInterval(async () => {
-      if (draining) return;
-      try {
-        // SQLite: run while any quote row exists, so turning WIND_SQLITE_QUOTES off later still scrubs and purges old quotes.
-        const due = persistence.backend === 'sqlite' ? !!(await one('SELECT 1 AS x FROM quotes LIMIT 1')) : await quotesAvailable(persistence);
-        if (due) { await scrubDeletedQuotes(); await purgeExpiredQuotes(); }
-      } catch (error) { logServerError('maintenance_failed', error); }
-    }, 60_000).unref();
+    if (persistence.backend === 'postgres' || persistence.backend === 'sqlite') scheduleMaintenance(async () => {
+      // SQLite: run while any quote row exists, so turning WIND_SQLITE_QUOTES off later still scrubs and purges old quotes.
+      const due = persistence.backend === 'sqlite' ? !!(await one('SELECT 1 AS x FROM quotes LIMIT 1')) : await quotesAvailable(persistence);
+      if (due) { await scrubDeletedQuotes(); await purgeExpiredQuotes(); }
+    }, 60_000);
     process.once('SIGTERM', async () => { shutdown().catch(error => { logServerError('shutdown_failed', error); process.exitCode = 1; }); });
     process.once('SIGINT', async () => { shutdown().catch(error => { logServerError('shutdown_failed', error); process.exitCode = 1; }); });
   }

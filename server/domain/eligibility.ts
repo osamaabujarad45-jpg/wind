@@ -56,12 +56,46 @@ export async function measuredScopes(db: Persistence, orderIds: number[]) {
 
 export type DocumentRefusal = 'driver_document_invalid' | 'vehicle_document_invalid';
 
-/** P63.3: the first lapsed document of an enrolled captain, or null. The rules are base()'s: the latest record of each kind must be
- *  approved, already valid and not yet expired, and vehicle papers must match the linked vehicle's current revision. A captain outside
- *  the measured cohort, SQLite and a schema without the eligibility tables keep the legacy flow. Read-only: base() re-checks under its
- *  locks, so this only refuses earlier (browsing, offers, admin lists), never approves. */
+/** P63.3: the first lapsed document of an enrolled captain, or null. Enforced on BOTH PostgreSQL and SQLite:
+ *  the latest record of each required kind (driver_license, vehicle_registration, vehicle_inspection) must be approved,
+ *  already valid and not yet expired, and vehicle papers must match the linked vehicle's current revision and class.
+ *  On SQLite, WIND_SQLITE_DRIVER_DOCS=required fails closed for captains without an eligibility row; otherwise any
+ *  captain with a persisted eligibility or license check row is strictly enforced. Read-only: callers re-check under
+ *  locks before mutating custody. */
 export async function driverDocumentRefusal(db: Persistence, driverId: number, now = Date.now()): Promise<DocumentRefusal | null> {
-  if (db.backend !== 'postgres') return null;
+  if (db.backend !== 'postgres') {
+    const tables = await db.memo('sqliteDocTables', async () => {
+      const rows = await db.all("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('driver_doc_eligibility','driver_doc_vehicles','driver_doc_checks')");
+      return rows.length === 3;
+    });
+    if (!tables) return null;
+    const required = process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
+    const cohort = await db.one('SELECT vehicle_id,enrolled,state,valid_until FROM driver_doc_eligibility WHERE driver_id=?', driverId);
+    const latestDriver = (kind: string) =>
+      db.one('SELECT outcome,valid_from,expires_at FROM driver_doc_checks WHERE driver_id=? AND kind=? ORDER BY id DESC LIMIT 1', driverId, kind);
+    const valid = (c: Row | undefined, vehicleRevision?: unknown) => !!c && c.outcome === 'approved' && Number(c.valid_from) <= now
+      && Number(c.expires_at) > now && (vehicleRevision === undefined || Number(c.vehicle_revision) === Number(vehicleRevision));
+    if (!cohort) {
+      if (required) return 'driver_document_invalid';
+      const check = await latestDriver('driver_license');
+      return check && !valid(check) ? 'driver_document_invalid' : null;
+    }
+    if (!Number(cohort.enrolled)) return required ? 'driver_document_invalid' : null;
+    if (cohort.state !== 'approved' || Number(cohort.valid_until) <= now) return 'driver_document_invalid';
+    if (!valid(await latestDriver('driver_license'))) return 'driver_document_invalid';
+    const [vehicle, user] = await Promise.all([
+      db.one('SELECT id,class,revision,state,valid_until FROM driver_doc_vehicles WHERE id=?', cohort.vehicle_id),
+      db.one('SELECT vehicle FROM users WHERE id=?', driverId),
+    ]);
+    if (!vehicle || vehicle.state !== 'approved' || Number(vehicle.valid_until) <= now || user?.vehicle !== vehicle.class)
+      return 'vehicle_document_invalid';
+    for (const kind of ['vehicle_registration', 'vehicle_inspection']) {
+      const check = await db.one('SELECT outcome,valid_from,expires_at,vehicle_revision FROM driver_doc_checks WHERE vehicle_id=? AND kind=? ORDER BY id DESC LIMIT 1',
+        Number(vehicle.id), kind);
+      if (!valid(check, vehicle.revision)) return 'vehicle_document_invalid';
+    }
+    return null;
+  }
   const tables = await db.memo('documentTables', () => db.one("SELECT to_regclass('driver_eligibility') d,to_regclass('verification_checks') c"));
   if (!tables?.d || !tables.c) return null;
   const cohort = await db.one('SELECT vehicle_id,enrolled FROM driver_eligibility WHERE driver_id=?', driverId);
@@ -75,6 +109,103 @@ export async function driverDocumentRefusal(db: Persistence, driverId: number, n
   for (const kind of ['vehicle_registration', 'vehicle_inspection'])
     if (!vehicle || !valid(await latest('vehicle_id', Number(vehicle.id), kind), vehicle.revision)) return 'vehicle_document_invalid';
   return null;
+}
+
+/** O(1) batched P63.3 document-expiry check for offer list filtering (eliminates N+1 queries in offersFor). */
+export async function expiredDriverIds(db: Persistence, driverIds: readonly number[], now = Date.now()): Promise<Set<number>> {
+  const expired = new Set<number>();
+  const unique = [...new Set(driverIds.filter(id => Number.isSafeInteger(id) && id > 0))];
+  if (!unique.length) return expired;
+  const placeholders = unique.map(() => '?').join(',');
+  const valid = (c: Row | undefined, vehicleRevision?: unknown) => !!c && c.outcome === 'approved' && Number(c.valid_from) <= now
+    && Number(c.expires_at) > now && (vehicleRevision === undefined || Number(c.vehicle_revision) === Number(vehicleRevision));
+  if (db.backend !== 'postgres') {
+    const tables = await db.memo('sqliteDocTables', async () => {
+      const rows = await db.all("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('driver_doc_eligibility','driver_doc_vehicles','driver_doc_checks')");
+      return rows.length === 3;
+    });
+    if (!tables) return expired;
+    const required = process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
+    const [cohorts, licenseRows] = await Promise.all([
+      db.all(`SELECT driver_id,vehicle_id,enrolled,state,valid_until FROM driver_doc_eligibility WHERE driver_id IN (${placeholders})`, ...unique),
+      db.all(`SELECT driver_id,outcome,valid_from,expires_at FROM driver_doc_checks WHERE driver_id IN (${placeholders}) AND kind='driver_license' ORDER BY id DESC`, ...unique),
+    ]);
+    const cohortByDriver = new Map<number, Row>();
+    for (const row of cohorts) cohortByDriver.set(Number(row.driver_id), row);
+    const latestLicense = new Map<number, Row>();
+    for (const row of licenseRows) {
+      const id = Number(row.driver_id);
+      if (!latestLicense.has(id)) latestLicense.set(id, row);
+    }
+    const needVehicle: { driverId: number; vehicleId: number }[] = [];
+    for (const driverId of unique) {
+      const cohort = cohortByDriver.get(driverId);
+      if (!cohort) {
+        if (required) { expired.add(driverId); continue; }
+        const check = latestLicense.get(driverId);
+        if (check && !valid(check)) expired.add(driverId);
+        continue;
+      }
+      if (!Number(cohort.enrolled)) { if (required) expired.add(driverId); continue; }
+      if (cohort.state !== 'approved' || Number(cohort.valid_until) <= now || !valid(latestLicense.get(driverId))) {
+        expired.add(driverId); continue;
+      }
+      needVehicle.push({ driverId, vehicleId: Number(cohort.vehicle_id) });
+    }
+    if (!needVehicle.length) return expired;
+    const vIds = [...new Set(needVehicle.map(x => x.vehicleId))];
+    const dIds = [...new Set(needVehicle.map(x => x.driverId))];
+    const vPh = vIds.map(() => '?').join(','), dPh = dIds.map(() => '?').join(',');
+    const [vehicles, users, vChecks] = await Promise.all([
+      db.all(`SELECT id,class,revision,state,valid_until FROM driver_doc_vehicles WHERE id IN (${vPh})`, ...vIds),
+      db.all(`SELECT id,vehicle FROM users WHERE id IN (${dPh})`, ...dIds),
+      db.all(`SELECT vehicle_id,kind,outcome,valid_from,expires_at,vehicle_revision FROM driver_doc_checks WHERE vehicle_id IN (${vPh}) AND kind IN ('vehicle_registration','vehicle_inspection') ORDER BY id DESC`, ...vIds),
+    ]);
+    const vehicleById = new Map<number, Row>(vehicles.map(v => [Number(v.id), v]));
+    const userVehicle = new Map<number, unknown>(users.map(u => [Number(u.id), u.vehicle]));
+    const latestVehicleCheck = new Map<string, Row>();
+    for (const row of vChecks) {
+      const k = `${Number(row.vehicle_id)}:${String(row.kind)}`;
+      if (!latestVehicleCheck.has(k)) latestVehicleCheck.set(k, row);
+    }
+    for (const { driverId, vehicleId } of needVehicle) {
+      const vehicle = vehicleById.get(vehicleId);
+      if (!vehicle || vehicle.state !== 'approved' || Number(vehicle.valid_until) <= now || userVehicle.get(driverId) !== vehicle.class) {
+        expired.add(driverId); continue;
+      }
+      if (!valid(latestVehicleCheck.get(`${vehicleId}:vehicle_registration`), vehicle.revision)
+        || !valid(latestVehicleCheck.get(`${vehicleId}:vehicle_inspection`), vehicle.revision)) {
+        expired.add(driverId);
+      }
+    }
+    return expired;
+  }
+  const tables = await db.memo('documentTables', () => db.one("SELECT to_regclass('driver_eligibility') d,to_regclass('verification_checks') c"));
+  if (!tables?.d || !tables.c) return expired;
+  const cohorts = await db.all(`SELECT driver_id,vehicle_id,enrolled FROM driver_eligibility WHERE driver_id IN (${placeholders}) AND enrolled <> 0`, ...unique);
+  if (!cohorts.length) return expired;
+  const enrolledIds = cohorts.map(c => Number(c.driver_id));
+  const vIds = [...new Set(cohorts.map(c => Number(c.vehicle_id)))];
+  const ePh = enrolledIds.map(() => '?').join(','), vPh = vIds.map(() => '?').join(',');
+  const [licenseRows, vehicles, vChecks] = await Promise.all([
+    db.all(`SELECT driver_id,outcome,valid_from,expires_at FROM verification_checks WHERE driver_id IN (${ePh}) AND kind='driver_license' AND permit_key='' ORDER BY id DESC`, ...enrolledIds),
+    db.all(`SELECT id,revision FROM vehicles WHERE id IN (${vPh})`, ...vIds),
+    db.all(`SELECT vehicle_id,kind,outcome,valid_from,expires_at,vehicle_revision FROM verification_checks WHERE vehicle_id IN (${vPh}) AND kind IN ('vehicle_registration','vehicle_inspection') AND permit_key='' ORDER BY id DESC`, ...vIds),
+  ]);
+  const latestLicense = new Map<number, Row>();
+  for (const row of licenseRows) { const id = Number(row.driver_id); if (!latestLicense.has(id)) latestLicense.set(id, row); }
+  const vehicleById = new Map<number, Row>(vehicles.map(v => [Number(v.id), v]));
+  const latestVehicleCheck = new Map<string, Row>();
+  for (const row of vChecks) { const k = `${Number(row.vehicle_id)}:${String(row.kind)}`; if (!latestVehicleCheck.has(k)) latestVehicleCheck.set(k, row); }
+  for (const c of cohorts) {
+    const driverId = Number(c.driver_id), vehicleId = Number(c.vehicle_id), vehicle = vehicleById.get(vehicleId);
+    if (!valid(latestLicense.get(driverId)) || !vehicle
+      || !valid(latestVehicleCheck.get(`${vehicleId}:vehicle_registration`), vehicle.revision)
+      || !valid(latestVehicleCheck.get(`${vehicleId}:vehicle_inspection`), vehicle.revision)) {
+      expired.add(driverId);
+    }
+  }
+  return expired;
 }
 
 /** The open pool is browsable only by an active driver whose own vehicle may carry the
@@ -116,6 +247,7 @@ export class Eligibility {
   /** P63.3 seam for every new-work path (guard, the job board, driverRefusal); advanceOrder never asks, so carried work finishes. */
   documentRefusal(driverId: number, now = Date.now()) { return driverDocumentRefusal(this.db,driverId,now); }
   async documentExpired(driverId: number, now = Date.now()) { return (await this.documentRefusal(driverId,now))!==null; }
+  expiredDriverIds(driverIds: readonly number[], now = Date.now()) { return expiredDriverIds(this.db, driverIds, now); }
   /** Timed dispatch locks captain, vehicle and run before the policy row; the measured guard takes the vehicle and its run first too, so
    * two captains sharing a vehicle cannot hold them in opposite orders (Sol R2-H1). base() re-reads them under the same locks. */
   async lockResources(vehicleId: number) {
@@ -285,9 +417,9 @@ export class Eligibility {
     if (requested!==undefined && requested!==1) this.fail(400,'invalid_capacity_protocol');
     if (expectedRequirementsRevision!==undefined) this.int(expectedRequirementsRevision,1,Number.MAX_SAFE_INTEGER);
     // P63.3: a lapsed document refuses accept, offer, offer acceptance, dispatch and admin assign before any capability branch,
-    // so a partially upgraded schema cannot skip it.
+    // so a partially upgraded schema cannot skip it. Customer offer_accept returns privacy-safe offer_expired.
     const lapsed=await this.documentRefusal(driverId);
-    if (lapsed) this.fail(409,lapsed);
+    if (lapsed) this.fail(409, kind === 'offer_accept' ? 'offer_expired' : lapsed);
     if (!(await measuredCapability(this.db))) {
       if (requested!==undefined) this.fail(409,'measured_protocol_unavailable');
       // A partially upgraded PostgreSQL schema may already contain enrolled drivers or

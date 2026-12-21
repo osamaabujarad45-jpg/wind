@@ -461,7 +461,7 @@ assert.ok(
   'Banner accepts optional role="alert" while keeping polite live region',
 );
 assert.ok(
-  earningsSource.includes('<Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} />') &&
+  earningsSource.includes('<Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} action={c.help} onAction={() => router.push(\'/help\')} />') &&
   earningsSource.includes('cash.error ? <><ErrorText>{err(cash.error)}</ErrorText><Loading failed onRetry={cash.reload} /></> : <SkeletonList rows={3} />'),
   'driver/earnings.tsx: Banner alert at the cash limit; SkeletonList only while loading, error + Retry on failure',
 );

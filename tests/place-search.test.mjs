@@ -90,7 +90,7 @@ assert.equal(samePlace(nour, { ...nour, latitude: 31.9038, longitude: 35.2034 })
 assert.equal(samePlace(nour, { name: 'مخبز الأمل', latitude: 32.3105, longitude: 35.0287 }), false, 'a different place next door stays');
 const sheet = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8');
 const filterSource = sheet.slice(sheet.indexOf('  const shownHits ='), sheet.indexOf('  const searchWider ='));
-assert.ok(filterSource && sheet.includes('{wideHits?.map('), 'the search sheet renders filtered wider hits');
+assert.ok(filterSource && /wideHits\)\?\.map\(|\{wideHits\?\.map\(/.test(sheet), 'the search sheet renders filtered wider hits');
 const nearby = { name: 'مخبز الأمل', latitude: 32.3105, longitude: 35.0287 };
 const namesake = { ...nour, latitude: 31.9038, longitude: 35.2034 };
 const savedPoint = { latitude: 32.313, longitude: 35.032 };

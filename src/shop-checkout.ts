@@ -2,11 +2,14 @@ import { BOOKING_COMMAND_TTL_MS, newRequestId } from './booking.ts';
 import { serverOffset } from './api-clock.ts';
 import { isCity, normalizePhone, type CityId, type Point } from './model.ts';
 import { isPaymentRailId, type PaymentRailId } from './payment-rails.ts';
+import { isShopGoodsTerms, type ShopGoodsTerms } from './shop-order-contract.ts';
 
 type Basket = { merchantId: number; lines: { itemId: number; qtyMilli: number; policy: string }[] };
+type QuotedBasket = { merchantId: number; lines: (Basket['lines'][number] & { unitAgorot: number; byWeight: boolean })[] };
+type Entry = [number, number, string] | [number, number, string, number, boolean];
 export type ShopCheckout = { basket: string; requestId: string; commandExpiresAt: number };
 export const shopCheckoutLimits = [0, 0.1, 0.2] as const;
-export type ShopDelivery = { requestId: string; expectedGoodsAgorot: number; agreeLimit: (typeof shopCheckoutLimits)[number];
+export type ShopDelivery = { requestId: string; expectedGoodsAgorot: number | ShopGoodsTerms; agreeLimit: (typeof shopCheckoutLimits)[number];
   expectedDeliveryFeeAgorot?: number; expectedServiceFeeAgorot?: number;
   dropoffCity: CityId; dropoffPoint: Point; dropoffNote: string; contact: string;
   paymentMethod?: PaymentRailId }; // Horizon 2 Pillar 4: the chosen non-cash rail; absent is cash
@@ -14,8 +17,14 @@ export const shopCheckoutKey = (userId: number) => 'shop.checkout.' + userId;
 // Identity and basket contents only. The checkout address and phone never enter this record.
 export const basketIdentity = (cart: Basket) => JSON.stringify([cart.merchantId, cart.lines.map(l => [l.itemId, l.qtyMilli, l.policy])]);
 
-export function newShopCheckout(cart: Basket, now = Date.now() + serverOffset()): ShopCheckout {
-  return { basket: basketIdentity(cart), requestId: newRequestId(), commandExpiresAt: now + BOOKING_COMMAND_TTL_MS };
+// The original three-field identity is retained for commands already sent by installed clients. New commands freeze
+// exactly the displayed selling price and unit too: a reboot/retry must never acquire a fresh quote for the same request.
+const quotedBasketIdentity = (cart: QuotedBasket) => JSON.stringify([cart.merchantId, cart.lines.map(l => [l.itemId, l.qtyMilli, l.policy, l.unitAgorot, l.byWeight])]);
+export const matchesShopCheckout = (command: ShopCheckout, cart: QuotedBasket) =>
+  command.basket === quotedBasketIdentity(cart) || command.basket === basketIdentity(cart);
+
+export function newShopCheckout(cart: QuotedBasket, now = Date.now() + serverOffset()): ShopCheckout {
+  return { basket: quotedBasketIdentity(cart), requestId: newRequestId(), commandExpiresAt: now + BOOKING_COMMAND_TTL_MS };
 }
 
 export function readShopCheckout(raw: string | null): ShopCheckout | null {
@@ -31,7 +40,7 @@ export function readShopDelivery(raw: unknown, requestId: string): ShopDelivery 
   if (!raw || typeof raw !== 'object') return null;
   const delivery = raw as Partial<ShopDelivery>;
   const point = delivery.dropoffPoint;
-  if (delivery.requestId !== requestId || !Number.isSafeInteger(delivery.expectedGoodsAgorot)
+  if (delivery.requestId !== requestId || (!Number.isSafeInteger(delivery.expectedGoodsAgorot) && !isShopGoodsTerms(delivery.expectedGoodsAgorot))
     || [delivery.expectedDeliveryFeeAgorot, delivery.expectedServiceFeeAgorot].some(fee => fee !== undefined && (!Number.isSafeInteger(fee) || fee < 0))
     || delivery.agreeLimit === undefined || !shopCheckoutLimits.includes(delivery.agreeLimit)
     || !isCity(delivery.dropoffCity) || !point || !Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)
@@ -42,9 +51,22 @@ export function readShopDelivery(raw: unknown, requestId: string): ShopDelivery 
 }
 
 export function shopCheckoutBody(command: ShopCheckout, delivery: ShopDelivery) {
-  const [merchantId, entries] = JSON.parse(command.basket) as [number, [number, number, string][]];
+  // The receipt must remain readable even if local basket storage is damaged. Validate before replay, not before receipt lookup.
+  const basket = JSON.parse(command.basket);
+  const length = Array.isArray(basket?.[1]) ? basket[1][0]?.length : undefined;
+  if (!Array.isArray(basket) || !Number.isSafeInteger(basket[0]) || !Array.isArray(basket[1]) || !basket[1].length
+    || !basket[1].every((e: unknown) => Array.isArray(e) && e.length === length && Number.isSafeInteger(e[0])
+      && Number.isSafeInteger(e[1]) && typeof e[2] === 'string'
+      && (e.length === 3 || (e.length === 5 && Number.isSafeInteger(e[3]) && e[3] >= 0 && typeof e[4] === 'boolean'))))
+    throw new Error('invalid_shop_checkout');
+  const [merchantId, entries] = basket as [number, Entry[]];
+  // The saved delivery retains the exact terms version used at confirmation. Don't allow a versioned basket
+  // to acquire a legacy total on recovery (or assign new terms to a valid pre-upgrade command).
+  if (length === 5 ? !isShopGoodsTerms(delivery.expectedGoodsAgorot) : !Number.isSafeInteger(delivery.expectedGoodsAgorot))
+    throw new Error('invalid_shop_checkout');
   return {
     ...delivery, service: 'shop', merchantId, commandExpiresAt: command.commandExpiresAt,
-    lines: entries.map(([itemId, qtyMilli, policy]) => ({ itemId, qtyMilli, policy })),
+    lines: entries.map(([itemId, qtyMilli, policy, expectedUnitAgorot, expectedByWeight]) => ({ itemId, qtyMilli, policy,
+      ...(expectedUnitAgorot !== undefined && { expectedUnitAgorot, expectedByWeight }) })),
   };
 }

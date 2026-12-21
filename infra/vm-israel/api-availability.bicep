@@ -27,7 +27,7 @@ resource readiness 'Microsoft.Insights/webtests@2022-06-15' = {
     SyntheticMonitorId: 'wind-prod-api-readiness'
     Kind: 'standard'
     Enabled: true
-    Frequency: 900
+    Frequency: 300
     Timeout: 15
     RetryEnabled: true
     Locations: [
@@ -58,7 +58,7 @@ resource outage 'Microsoft.Insights/metricAlerts@2018-03-01' = {
     enabled: true
     scopes: [readiness.id, insights.id]
     evaluationFrequency: 'PT5M'
-    windowSize: 'PT30M'
+    windowSize: 'PT10M'
     autoMitigate: true
     criteria: {
       'odata.type': 'Microsoft.Azure.Monitor.WebtestLocationAvailabilityCriteria'

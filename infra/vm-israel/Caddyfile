@@ -3,6 +3,8 @@ __WIND_PUBLIC_SITES__ {
 	request_header -X-Wind-Control
 	handle /download/* {
 		root * /srv/wind-public
+		header Strict-Transport-Security "max-age=31536000"
+		header Referrer-Policy "no-referrer"
 		header Cache-Control "no-cache"
 		header X-Content-Type-Options nosniff
 		@apk path *.apk

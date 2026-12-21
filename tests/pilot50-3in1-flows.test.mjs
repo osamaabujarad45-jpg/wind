@@ -11,7 +11,7 @@ import { receiptActions } from '../src/receipt-actions.ts';
 import { sendToRecipient, shareMessage, shareableCode, whatsappLink } from '../src/share-message.ts';
 import { canEditShopLines, canEditShopNote, draftQty, setDraftQty, shopEditBody } from '../src/shop-edit.ts';
 import { selectedShopPlace, shopPlaceChoices } from '../src/shop-places.ts';
-import { fetchReorder, reorderCart, reorderChanges } from '../src/shop-reorder.ts';
+import { fetchReorder, reorderChanges } from '../src/shop-reorder.ts';
 import { publicShopState, shopStepOpen, trackShopKey, trackShopStates } from '../src/track-shop.ts';
 
 const source = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -141,14 +141,20 @@ const shopAgain = { merchant: { id: 7, name: 'Bakery', city: 'tulkarm', minOrder
   lines: [{ itemId: 10, qtyMilli: 2000, policy: 'remove' }, { itemId: 99, qtyMilli: 1000, policy: 'ask' }],
   changes: [{ itemId: 10, nameAr: 'خبز', nameEn: 'Bread', kind: 'price', toAgorot: 650 }, { itemId: 99, nameAr: 'حليب', nameEn: 'Milk', kind: 'unavailable', toAgorot: null }] };
 const items = [{ id: 10, nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 650, byWeight: false, available: true, section: '' }];
-assert.deepEqual(reorderCart(shopAgain, items), { merchantId: 7, merchantName: 'Bakery', city: 'tulkarm', minOrderAgorot: 1000, deliveryFeeAgorot: 800, serviceFeeAgorot: 200,
-  lines: [{ itemId: 10, nameAr: 'خبز', nameEn: 'Bread', unitAgorot: 650, byWeight: false, qtyMilli: 2000, policy: 'remove' }] }, 'an item the shop no longer lists is left out');
 assert.equal(reorderChanges(shopAgain, 'en', 'Not available now', n => `₪${n}`), 'Bread: ₪6.5\nMilk: Not available now');
 assert.equal(reorderChanges({ changes: [] }, 'en', 'x', String), null);
 const calls = [];
-const result = await fetchReorder(41, async (path, bodyArg) => { calls.push([path, bodyArg]); return path.endsWith('/shop/again') ? shopAgain : { items }; });
-assert.deepEqual(calls, [['/orders/41/shop/again', {}], ['/shop/merchants/7', undefined]]);
-assert.equal(result.cart.lines.length, 1);
+const result = await fetchReorder(41, async (path, bodyArg) => { calls.push([path, bodyArg]); return shopAgain; });
+assert.deepEqual(calls, [['/orders/41/shop/again', {}]]);
+assert.deepEqual(result, { kind: 'choose_fresh', merchantId: 7 }, 'a legacy response cannot attest to the original unit');
+const attested = { ...shopAgain, basketTermsVersion: 1, lines: [{ ...shopAgain.lines[0], byWeight: false }], items };
+const selectedAgain = await fetchReorder(41, async () => attested);
+assert.equal(selectedAgain.kind, 'cart');
+assert.deepEqual(selectedAgain.cart, { merchantId: 7, merchantName: 'Bakery', city: 'tulkarm', minOrderAgorot: 1000, deliveryFeeAgorot: 800, serviceFeeAgorot: 200,
+  lines: [{ itemId: 10, nameAr: 'خبز', nameEn: 'Bread', unitAgorot: 650, byWeight: false, qtyMilli: 2000, policy: 'remove' }] });
+for (const uncertain of [{ ...attested, basketTermsVersion: 2 }, { ...attested, lines: [shopAgain.lines[0]] },
+  { ...attested, items: [{ ...items[0], byWeight: true }] }, { ...attested, items: undefined }])
+  assert.deepEqual(await fetchReorder(41, async () => uncertain), { kind: 'choose_fresh', merchantId: 7 });
 
 // ---- shop inbox: filters and the offline copy ----
 const shopOrder = (id, status, state, extra = {}) => ({ id, status, service: 'shop', shop: { state, lines: [line(1, 10, 1000), line(2, 11, 1000, { removed: true })], goodsAgorot: 1500, pickupCode: '4321', ...extra } });

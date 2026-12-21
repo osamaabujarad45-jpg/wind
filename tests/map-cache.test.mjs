@@ -19,7 +19,7 @@ try {
   const cold = await get();
   assert.equal(cold.status, 200); assert.equal(await cold.text(), page);
   assert.equal(cold.headers.get('cache-control'), 'no-cache', 'every load asks the server, so a release reaches installed apps at once');
-  assert.equal(cold.headers.get('content-security-policy'), null);
+  assert.match(cold.headers.get('content-security-policy') ?? '', /frame-ancestors 'self'/);
   assert.equal(cold.headers.get('x-frame-options'), 'SAMEORIGIN');
   const etag = cold.headers.get('etag'), modified = cold.headers.get('last-modified');
   assert.match(etag, /^W\/"[a-f0-9]{64}"$/);

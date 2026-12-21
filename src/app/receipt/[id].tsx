@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Platform, Share, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../api';
-import { city, commissionOn, isolate, ltr, orderCode, type Order } from '../../model';
+import { city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order } from '../../model';
 import { statusText, useFormat } from '../../parts';
 import { fareLines, receiptPaymentSummary, receiptTotal } from '../../receipt-payment';
 import { receiptActions } from '../../receipt-actions';
@@ -35,8 +35,10 @@ export default function Receipt() {
   // Signed out, or the session was revoked (a 401): a Retry only loops. Offer Sign in instead.
   if (!order || !me) {
     const signedOut = !me || error === 'unauthorized' || error === 'session_changed';
+    const terminal = error === 'not_found' || error === 'forbidden';
     return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText>
       {signedOut ? <Button title={c.signIn} icon="log-in-outline" onPress={() => router.replace('/auth')} />
+        : terminal ? <Button title={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         : error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}
     </Screen>;
   }
@@ -53,12 +55,14 @@ export default function Receipt() {
   // Money truth: cash keeps its words; a digital rail states the provider's settlement, never cash to the driver.
   const payment = receiptPaymentSummary(c, role, order, money, fill, language);
 
+  const parcelPiecesText = order.service === 'parcel' ? parcelPieceCountText(c.parcelPiecesValue, order.pieceCount) : null;
   const lines: [string, string][] = [
     [c.receiptNo, ltr(orderCode(order.id))],
-    [c.issued, time(order.updatedAt)],
+    [c.issued, time(order.completedAt ?? order.updatedAt)],
     [c.service, `${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`], // same rule as OrderRow: only shared, the exception, is marked
     [c.route, fill(c.routeFromTo, { from, to })], // words, not an arrow: the line is read aloud and shared as text
     [order.service === 'ride' ? c.passengers : c.size, order.service === 'ride' ? order.option : c[order.option as 'small']],
+    ...(parcelPiecesText ? [[c.parcelPieces, parcelPiecesText] as [string, string]] : []),
     ...(order.loadingHelp ? [[c.loadingHelp, c.yes] as [string, string]] : []),
     ...(order.driverName ? [[c.driver, `${rtl ? '\u200f' : '\u200e'}${isolate(order.driverName)}${order.driverVehicle ? ` · ${c[order.driverVehicle]}` : ''}${order.driverPlate ? ` · ${ltr(order.driverPlate)}` : ''}`] as [string, string]] : []),
     // TRK-07 (review M10): a shop receipt itemizes the final basket and fees that make up the cash at the door.
@@ -102,6 +106,13 @@ export default function Receipt() {
   async function share() {
     const text = [`${c.brand} · ${c.receipt}`, ...lines.map(([k, v]) => `${k}: ${v}`), `${c.total}: ${money(cash)}`].join('\n')
       .replace(/[\u200e\u200f\u2066-\u2069]/g, ''); // direction marks are for the screen, not the shared text
+    if (Platform.OS === 'web') {
+      const nav = typeof navigator !== 'undefined' ? navigator as Navigator & { share?: (d: { title?: string; text: string }) => Promise<void> } : undefined;
+      try { if (nav?.share) { await nav.share({ title: `${c.brand} · ${c.receipt}`, text }); return; } } catch { /* dismissed or unsupported */ }
+      try { if (nav?.clipboard?.writeText) { await nav.clipboard.writeText(text); haptic.success(); return; } } catch { /* fallback to print */ }
+      try { if (typeof window !== 'undefined' && typeof window.print === 'function') window.print(); } catch { /* unsupported */ }
+      return;
+    }
     try { await Share.share({ message: text }); } catch { /* dismissed or unsupported */ }
   }
 
@@ -141,11 +152,11 @@ export default function Receipt() {
       <ReceiptTipNote />
       {role === 'customer' && <ReceiptRatingCard key={order.id} driverName={order.driverName} rating={order.rating} busy={ratingBusy} error={ratingError} onSubmit={stars => void submitRating(stars)} />}
     </Appear>
-    {/* Web has no reliable share sheet; the page itself can be printed or screenshotted. */}
+    {/* Web falls back from navigator.share to clipboard copy or window.print inside share(). */}
     {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" loading={busy} disabled={busy}
       onPress={() => next.again?.kind === 'shop' ? void orderShopAgain() : next.again && router.push(next.again.href)} />}
     <ErrorText>{actionError}</ErrorText>
-    {Platform.OS !== 'web' && <Button title={c.shareReceipt} icon="share-outline" variant="soft" onPress={share} />}
+    <Button title={c.shareReceipt} icon="share-outline" variant="soft" onPress={share} />
     {next.lostItem && <Button title={c.lostItem} icon="search-outline" variant="ghost" onPress={() => router.push(next.lostItem!)} />}
     {next.report && <Button title={c.reportIssue} icon="flag-outline" variant="ghost" onPress={() => router.push(next.report!)} />}
   </Screen>;

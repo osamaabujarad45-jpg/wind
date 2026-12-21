@@ -131,6 +131,7 @@ ExecStartPre=:/bin/sh -c 'if [ -e /etc/wind-ingress-hold ] && { [ "${WIND_FIREBA
 ExecStart=/opt/node/bin/node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning server/main.ts
 Restart=always
 RestartSec=3
+TimeoutStopSec=25
 # A graph build beside it (osmium, up to 2 GiB) is killed before the API under memory pressure (Haiku PR #104 L3).
 OOMScoreAdjust=-500
 NoNewPrivileges=true

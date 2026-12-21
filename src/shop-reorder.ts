@@ -1,25 +1,15 @@
-// "Order again" for a shop order (DLV-18): the server rebuilds the lines from today's prices and stock; the cart is rebuilt here
-// with today's items and what changed is named. It never places by itself. Pure, so the order screen and the receipt share it.
+// "Order again" for a shop order (DLV-18): only the server's single rebuild can attest to the historical selling basis.
 import type { Cart } from './shop-cart.ts';
 import type { MerchantItem, ShopPolicy } from './model.ts';
+import { SHOP_BASKET_TERMS_VERSION } from './shop-order-contract.ts';
 
-export type ShopAgain = {
-  merchant: { id: number; name: string; city: Cart['city']; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number };
-  lines: { itemId: number; qtyMilli: number; policy: ShopPolicy }[];
+type ShopAgain = {
+  merchant: { id: number; name: string; city: Cart['city']; open?: boolean; minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number };
+  basketTermsVersion?: number;
+  lines: { itemId: number; qtyMilli: number; policy: ShopPolicy; byWeight?: boolean }[];
+  items?: MerchantItem[];
   changes: { itemId: number; nameAr: string; nameEn: string; kind: string; toAgorot: number | null }[];
 };
-
-/** The cart for the rebuilt lines. A line whose item is no longer listed is left out. */
-export function reorderCart(again: ShopAgain, items: readonly MerchantItem[]): Cart {
-  const { merchant } = again;
-  return { merchantId: merchant.id, merchantName: merchant.name, city: merchant.city, minOrderAgorot: merchant.minOrderAgorot,
-    deliveryFeeAgorot: merchant.deliveryFeeAgorot, serviceFeeAgorot: merchant.serviceFeeAgorot,
-    lines: again.lines.flatMap(line => {
-      const item = items.find(candidate => candidate.id === line.itemId);
-      return item ? [{ itemId: item.id, nameAr: item.nameAr, nameEn: item.nameEn, unitAgorot: item.priceAgorot, byWeight: item.byWeight,
-        qtyMilli: line.qtyMilli, policy: line.policy }] : [];
-    }) };
-}
 
 /** One line per changed item for the cart's "what changed" note, or null when nothing changed. */
 export function reorderChanges(again: Pick<ShopAgain, 'changes'>, language: string, unavailable: string, money: (shekels: number) => string) {
@@ -28,9 +18,23 @@ export function reorderChanges(again: Pick<ShopAgain, 'changes'>, language: stri
     : null;
 }
 
-/** Asks for the rebuild and the shop's current items. */
+/** A legacy response cannot attest to the original selling unit. Offer the real shop screen, never a guessed cart. */
 export async function fetchReorder(orderId: number, post: <T>(path: string, body?: object) => Promise<T>) {
   const again = await post<ShopAgain>(`/orders/${orderId}/shop/again`, {});
-  const { items } = await post<{ items: MerchantItem[] }>(`/shop/merchants/${again.merchant.id}`);
-  return { again, cart: reorderCart(again, items) };
+  const { merchant } = again;
+  if (!merchant || !Number.isSafeInteger(merchant.id) || merchant.id < 1) throw new Error('invalid_response');
+  const chooseFresh = { kind: 'choose_fresh' as const, merchantId: merchant.id };
+  if (again.basketTermsVersion !== SHOP_BASKET_TERMS_VERSION || !Array.isArray(again.items) || !Array.isArray(again.lines)) return chooseFresh;
+  const items = new Map(again.items.map(item => [item.id, item]));
+  const lines: Cart['lines'] = [];
+  for (const line of again.lines) {
+    const item = items.get(line.itemId);
+    if (!item?.available || typeof line.byWeight !== 'boolean' || item.byWeight !== line.byWeight) return chooseFresh;
+    lines.push({ itemId: item.id, nameAr: item.nameAr, nameEn: item.nameEn, unitAgorot: item.priceAgorot,
+      byWeight: item.byWeight, qtyMilli: line.qtyMilli, policy: line.policy });
+  }
+  const cart: Cart = { merchantId: merchant.id, merchantName: merchant.name, city: merchant.city, minOrderAgorot: merchant.minOrderAgorot,
+    deliveryFeeAgorot: merchant.deliveryFeeAgorot, serviceFeeAgorot: merchant.serviceFeeAgorot,
+    ...(typeof merchant.open === 'boolean' && { open: merchant.open }), lines };
+  return { kind: 'cart' as const, again, cart };
 }

@@ -1,5 +1,7 @@
 # Tasks: Wind quality initiative from REA patterns
 
+Apply the [v5.1 priority order](wind-v5.1-plan.md) and [audit evidence boundaries](wind-v5.1-audit.md) to these Q01–Q19 tasks. Run tests in the remote Docker sandbox. Parcel readiness uses synthetic providers and leaves live delivery and restoration open.
+
 Each task is a bounded slice. Do not mark a task complete from source presence
 alone. Record the exact command, revision, host, result and limitation in the
 task evidence or linked document.
@@ -83,7 +85,7 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 - Acceptance: Lost acknowledgements resolve by authoritative read, duplicate
   commands have one effect, unrelated updates are ignored and terminal orders
   stop updates.
-- Verify: `npm run typecheck`, focused recovery/push tests, `npm run test:scenarios` then `npm run test:readiness`.
+- Verify: `npm run typecheck`, focused recovery/push tests, `npm run test:scenarios` then `WIND_READINESS_SERVICES=parcel npm run test:readiness`.
 - Dependencies: Q04.
 - Files likely touched: `server/main.ts`, `server/push.ts`, `src/offline-recovery.ts`,
   `src/push.ts`, `tests/push.test.mjs`.
@@ -149,7 +151,7 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 - Acceptance: Every map failure renders pins plus an honest text or diagram
   fallback and the booking map remains usable.
 - Verify: `npm run test:location`, `npm run test:scenarios`, map/CSP suites and
-  physical SM-A5360 map check.
+  physical OPPO CPH2127 map check.
 - Dependencies: Q08.
 - Files likely touched: `public/map.html`, `src/map-failures.ts`,
   `src/map-host.tsx`, `tests/booking-map-feedback.test.mjs`,
@@ -210,7 +212,7 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
   map state and 300 ms local booking p95. Measure tracking freshness and
   battery use through Checkpoint C before setting numeric performance budgets.
   Enforce the Q10 safety thresholds throughout.
-- Verify: `npm run test:load`, scenario timing, physical SM-A5360 timings.
+- Verify: `npm run test:load`, scenario timing, physical OPPO CPH2127 timings.
 - Dependencies: Q06, Q07, Q08, Q10, Q11.
 - Files likely touched: `scripts/check-load.mjs`, `scripts/check-scenarios.mjs`,
   `server/`, new `docs/quality/performance.md`.
@@ -255,7 +257,7 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
   configuration checks and retired-host refusal reflect the exact candidate.
 - Acceptance: Readiness fails closed with actionable evidence and an alert path
   is proven for the configured target.
-- Verify: `npm run test:scenarios` then `npm run test:readiness`, `npm run check:deployment -- --origin https://20.217.202.98.sslip.io`, audit tests.
+- Verify: `npm run test:scenarios` then `WIND_READINESS_SERVICES=parcel npm run test:readiness`, `npm run check:deployment -- --origin https://20.217.202.98.sslip.io`, audit tests.
 - Dependencies: Q06, Q13, Q15.
 - Files likely touched: `server/domain/runtime-readiness.ts`,
   `scripts/check-readiness.mjs`, `scripts/check-deployment.mjs`,
@@ -264,14 +266,14 @@ Q01–Q03 evidence for the `214ac766` baseline is in the [register](../docs/qual
 
 ### Q17: Execute the physical Android acceptance matrix
 
-- [ ] Description: Validate the exact candidate on SM-A5360 for install/update,
+- [ ] Description: Validate the exact candidate on OPPO CPH2127 for install/update,
   roles, Arabic/English, maps, tracking, permissions, notifications, cash,
   offline recovery and terminal shutdown.
 - Acceptance: Every required Android case has artifact identity, result,
   limitation and evidence. No emulator is used.
 - Verify: project phone scripts with the connected device and `npm run phone:check`.
 - Dependencies: Q09, Q11, Q12, Q16.
-- Files likely touched: new `docs/quality/device-matrix.md`,
+- Files likely touched: [device and geometry matrix](systematic-quality-audit.md),
   `scripts/phone-test-server.mjs`, focused test evidence.
 - Estimated scope: Medium.
 

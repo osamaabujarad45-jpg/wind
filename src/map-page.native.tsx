@@ -8,6 +8,14 @@ import { mapReadyMs } from './runtime-config';
 import { palettes } from './theme';
 
 const PAGE = `${API_URL}/map/v1/map.html`;
+const MAP_ORIGIN = (() => { try { return new URL(PAGE).origin; } catch { return API_URL; } })();
+const ATTRIBUTION_HOSTS = new Set(['openstreetmap.org', 'www.openstreetmap.org', 'openfreemap.org', 'www.openfreemap.org', 'maplibre.org', 'www.maplibre.org']);
+const isAttributionUrl = (raw: string) => {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && ATTRIBUTION_HOSTS.has(u.hostname.toLowerCase());
+  } catch { return false; }
+};
 // The brand colours map.html draws its Day markers with; it draws Night from config.theme itself.
 const day = palettes.day, colors = { forest: day.forest, olive: day.olive, clay: day.clay, blue: day.blue };
 export const MAP_GROUND = '#F1EADD'; // equal to map.html's Day land (tests/map-ground-parity.test.mjs)
@@ -24,12 +32,15 @@ export function MapPage({ config, height, fill, update, onCenter, onZoom, onGest
   // Not an accessible group: that would hide the page's own Recenter button. The page labels its map itself.
   // The map owns the gesture stream. WebView nested scrolling competes with the sheet and slows pans/pinches.
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
-    <WebView ref={view} source={{ uri }} style={{ flex: 1, backgroundColor: config.theme === 'night' ? MAP_GROUND_NIGHT : MAP_GROUND }} originWhitelist={['*']} textZoom={100}
+    <WebView ref={view} source={{ uri }} style={{ flex: 1, backgroundColor: config.theme === 'night' ? MAP_GROUND_NIGHT : MAP_GROUND }}
+      originWhitelist={[MAP_ORIGIN]} textZoom={100}
+      allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
+      mixedContentMode="never" geolocationEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
       scrollEnabled={false} bounces={false} nestedScrollEnabled={false} setSupportMultipleWindows={false} overScrollMode="never" androidLayerType="hardware"
-      // Only our map page loads here; map credits and any other link open in the browser.
+      // Only our map page loads here; verified map attribution links open in the browser.
       onShouldStartLoadWithRequest={r => {
         if (r.url.split('#')[0] === PAGE) return true;
-        if (/^https:\/\//.test(r.url)) void Linking.openURL(r.url);
+        if (isAttributionUrl(r.url)) void Linking.openURL(r.url);
         return false;
       }}
       // Android kills a background WebView's renderer to free memory; the view then stays blank.

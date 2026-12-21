@@ -5,10 +5,11 @@ import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, View, StyleSheet } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { announce } from '../announcements';
-import { api, useApi } from '../api';
+import { api, apiSessionRevision, useApi } from '../api';
 import { newRequestId } from '../command-id';
 import { isolate, ltr, orderCode } from '../model';
 import { useFormat } from '../parts';
+import { useSession } from '../session';
 import { radius, space } from '../theme';
 import { Button, Card, Check, ErrorText, Field, fill, haptic, Header, Loading, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
@@ -19,6 +20,11 @@ type Thread = { thread: { id: number; status: 'open' | 'closed'; orderId: number
 const code = (id: number) => ltr(orderCode(id));
 
 export default function SupportScreen() {
+  const { me } = useSession();
+  return <SupportThread key={me?.user.id ?? 'anon'} />;
+}
+
+function SupportThread() {
   const { palette } = useTheme();
   const { c, err, rtl } = useCopy();
   const { stamp } = useFormat();
@@ -63,33 +69,38 @@ export default function SupportScreen() {
 
   async function loadEarlier() {
     if (!thread || !shown.length) return;
+    const rev = apiSessionRevision();
     try {
       const page = await api<Thread>(`/support/thread?before=${shown[0]!.id}`);
+      if (rev !== apiSessionRevision()) return;
       setOlder({ thread: thread.id, messages: [...page.messages, ...(earlier?.messages ?? [])], more: page.more });
-    } catch (e) { setFailure(err(e)); }
+    } catch (e) { if (rev === apiSessionRevision()) setFailure(err(e)); }
   }
 
   async function send() {
     const sent = draft;
     const body = sent.trim();
     if (!body || busy) return;
+    const rev = apiSessionRevision();
     setBusy(true); setFailure('');
     requestId.current ??= newRequestId();
     const withOrder = offerOrder && attach;
     try {
       const reply = await api<Thread>('/support/messages', { body, requestId: requestId.current,
         ...(lostItem ? { orderId, topic: 'lost_item' } : withOrder ? { orderId } : {}) });
+      if (rev !== apiSessionRevision()) return;
       setData(reply);
       setDraft(current => current === sent ? '' : current); // keep anything typed while it was sending
       requestId.current = null;
       haptic.success();
     } catch (e) {
+      if (rev !== apiSessionRevision()) return;
       haptic.error();
       // The order could not be linked (not one of theirs any more): untick it so Send goes through without it.
       // The request id stays: if the first send was saved after all, the resend replays it instead of posting twice.
       if (withOrder && (e as { status?: number })?.status === 404) { setAttach(false); setFailure(c.supportOrderDropped); }
       else setFailure(err(e)); // the draft and its request id stay: Send again replays safely
-    } finally { setBusy(false); }
+    } finally { if (rev === apiSessionRevision()) setBusy(false); }
   }
 
   const composer = <View style={{ gap: space[2] }}>

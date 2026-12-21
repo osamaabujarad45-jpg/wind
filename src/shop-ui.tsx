@@ -137,9 +137,14 @@ export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { 
   fail: (message: string) => void) {
   const { c } = t;
   try {
-    const { again, cart } = await fetchReorder(order.id, api);
+    const result = await fetchReorder(order.id, api);
+    if (result.kind === 'choose_fresh') {
+      confirm(c.shopReorderChooseFresh, () => router.push({ pathname: '/shop/[id]', params: { id: String(result.merchantId) } }), c.shopBrowse, c.cancel);
+      return;
+    }
+    const { again, cart } = result;
     const changes = reorderChanges(again, t.language, c.shopNowUnavailable, t.money);
-    if (!cart.lines.length) { fail(c.shopNoItems); return; }
+    if (!cart.lines.length) { fail(changes ? c.shopNoItems + '\n' + changes : c.shopNoItems); return; }
     const openCart = () => {
       if (!replaceCart(cart)) { fail(t.err(new ApiError('invalid_response', 502))); return; }
       router.push({ pathname: '/shop/cart', params: changes ? { changes } : {} });

@@ -32,11 +32,13 @@ export function MapPage({ config, height, fill, update, onCenter, onZoom, onGest
   const handle = useRef(receive);
   useEffect(() => { handle.current = receive; });
   useEffect(() => {
-    const listener = (event: MessageEvent) => { if (event.source === frame.current?.contentWindow) handle.current(event.data); };
+    const listener = (event: MessageEvent) => {
+      if (event.origin === window.location.origin && event.source === frame.current?.contentWindow) handle.current(event.data);
+    };
     window.addEventListener('message', listener);
     return () => window.removeEventListener('message', listener);
   }, []);
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
-    <iframe ref={frame} data-wind-map="" src={src} title={String(config.accessibleTitle ?? 'map')} onError={fail} style={{ border: 0, width: '100%', height: '100%', display: 'block', background: config.theme === 'night' ? MAP_GROUND_NIGHT : MAP_GROUND }} />
+    <iframe ref={frame} data-wind-map="" src={src} sandbox="allow-scripts allow-same-origin" title={String(config.accessibleTitle ?? 'map')} onError={fail} style={{ border: 0, width: '100%', height: '100%', display: 'block', background: config.theme === 'night' ? MAP_GROUND_NIGHT : MAP_GROUND }} />
   </View>;
 }

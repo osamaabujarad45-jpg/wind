@@ -32,8 +32,19 @@ export function normalizeRouteGroup(pathname: string): string {
     if (segments.length === 4 && TRACK_TOKEN.test(segments[2]!) && segments[3] === 'eta') return '/api/track/:token/eta';
     return '/api/track/:token';
   }
-  if (root === 'places' && segments[2] === 'suggest') return '/api/places/suggest';
-  const staticRoutes = new Set(['health', 'ready', 'route', 'price', 'runtime', 'auth', 'me', 'config', 'settings', 'stats']);
+  if (root === 'places') {
+    const sub = segments[2];
+    if (sub === 'suggest' || sub === 'search' || sub === 'pin' || sub === 'nearby' || sub === 'resolve-link') {
+      return `/api/places/${sub}`;
+    }
+    return '/api/places/*';
+  }
+  const staticRoutes = new Set([
+    'health', 'ready', 'route', 'price', 'runtime', 'auth', 'me', 'config', 'settings', 'stats',
+    // Phase 5: explicit bounded domain buckets split out of /api/other (zero PII, fixed allowlist).
+    'location', 'presence', 'push', 'driver', 'drivers', 'markets', 'promos', 'support',
+    'subscriptions', 'shop', 'merchant', 'partner', 'roads', 'earnings', 'cash', 'payments', 'account', 'objects',
+  ]);
   if (staticRoutes.has(root)) return `/api/${root}`;
   return '/api/other';
 }

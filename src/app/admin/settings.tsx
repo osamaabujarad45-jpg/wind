@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ScrollView, View } from 'react-native';
 import { AdminActions, AdminFields, AdminLine, AdminStatus } from '../../admin-layout';
 import { api, useApi } from '../../api';
-import { fractionSettings, invalidSetting, tariffNumber, type Settings, defaultSettings } from '../../model';
+import { fractionSettings, invalidSetting, settingVisible, tariffNumber, type Settings, defaultSettings } from '../../model';
 import { PasswordCard, useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
@@ -156,12 +156,18 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     confirm(fill(c.settingsReview, { changes: changes.join('\n') }), () => void commit(patch, expected), c.save, c.cancel, false);
   });
 
+  const visibleKeys = (keys: (keyof Settings)[]) => keys.filter(key => settingVisible(key, me?.capabilities?.enabledServices, {
+    payrollAvailable,
+    pooling: !!me?.capabilities?.pooling,
+    subscriptions: me?.capabilities?.subscriptions !== false,
+  }));
+
   return <Screen scrollRef={scroll}>
     <Header title={c.settings} right={<IconButton icon="trail-sign-outline" label={c.roads} tone="muted" onPress={() => router.push('/roads')} />} />
-    {groups.filter(group => group.title !== 'shopTimers' || me?.capabilities?.enabledServices?.includes('shop')).map(group => <AdminLine key={group.title}>
+    {groups.map(group => ({ ...group, visible: visibleKeys(group.keys) })).filter(group => group.visible.length > 0).map(group => <AdminLine key={group.title}>
       <Txt variant="h2" header>{c[group.title]}</Txt>
       {group.title === 'discounts' && <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.percentNote}</Txt>}
-      <AdminFields>{group.keys.filter(key => (key !== 'pickupPayPerKm' || payrollAvailable) && (key !== 'sharedDiscount' || !!me?.capabilities?.pooling)).map(key => <Field key={key} keyboardType="decimal-pad" disabled={busy}
+      <AdminFields>{group.visible.map(key => <Field key={key} keyboardType="decimal-pad" disabled={busy}
         label={`${c[`set_${key}`]}${fractionSettings.includes(key) ? ` (${Math.round(tariffNumber(values[key]) * 100) || 0}%)` : unitless(key) ? '' : ' ₪'}`}
         error={bad === key ? fill(c.set_invalid, { field: c[`set_${key}`] }) : undefined}
         value={values[key]} onChangeText={text => { setValues(v => ({ ...v, [key]: text })); touchedRef.current = { ...touchedRef.current, [key]: true }; setTouched(touchedRef.current); setMessage(''); if (bad === key) setBad(''); }} />)}</AdminFields>

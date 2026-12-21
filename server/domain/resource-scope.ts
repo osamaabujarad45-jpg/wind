@@ -394,13 +394,20 @@ export class ResourceScope {
   async appendCustody(actor: Actor, orderId: number, body: Row) {
     await this.requireAvailable();
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => k !== 'kind')) this.fail(400, 'invalid_input');
-    if (!['collected', 'handed', 'returned'].includes(body.kind as string)) this.fail(400, 'invalid_input');
+    const kind = body.kind;
+    if (kind !== 'collected' && kind !== 'handed' && kind !== 'returned') this.fail(400, 'invalid_input');
     const order = await this.orderFor(orderId);
     this.participant(order, actor);
-    if (order.driver_id === null || !['assigned', 'at_pickup', 'in_transit', 'on_hold', 'returning', 'completed', 'returned'].includes(order.status as string))
+    const assignedDriver = actor.role === 'driver' && Number(order.driver_id) === actor.id;
+    const isAdmin = actor.role === 'admin';
+    if (kind === 'collected' && !assignedDriver && !isAdmin) this.fail(403, 'forbidden');
+    const allowedStatuses = kind === 'collected' ? ['assigned', 'at_pickup', 'in_transit']
+      : kind === 'handed' ? ['assigned', 'at_pickup', 'in_transit', 'completed']
+      : ['on_hold', 'returning', 'returned'];
+    if (order.driver_id === null || !allowedStatuses.includes(order.status as string))
       this.fail(409, 'custody_unavailable');
     await this.db.run('INSERT INTO custody_records(order_id,kind,actor_id,actor_role,created_at) VALUES(?,?,?,?,?)',
-      orderId, body.kind, actor.id, actor.role, Date.now());
+      orderId, kind, actor.id, actor.role, Date.now());
     return { custody: await custodyFor(this.db, orderId) };
   }
 

@@ -6,6 +6,7 @@
 // sends enough links to notice the latency.
 import type { Point } from '../../src/model.ts';
 import { isPlainMapUrl, parseSharedLocation } from '../../src/shared-location.ts';
+import { assertPublicHost, pinnedHttpsRequest, type HostLookup } from './ssrf-guard.ts';
 
 type Register = (method: string, path: string, handler: (ctx: { user: { id: number }; query: URLSearchParams }) => Promise<unknown>) => unknown;
 type Guards = {
@@ -39,8 +40,10 @@ function hop(text: string, base: URL | null): URL {
 }
 
 /** The point a shared map link names, following at most `maxRedirects` allowlisted redirects within `timeoutMs`. */
-export async function resolveSharedLink(input: string, options: { send?: LinkSend; timeoutMs?: number; maxRedirects?: number } = {}): Promise<Point> {
-  const send: LinkSend = options.send ?? ((url, init) => fetch(url, init));
+export async function resolveSharedLink(input: string, options: { send?: LinkSend; lookup?: HostLookup; timeoutMs?: number; maxRedirects?: number } = {}): Promise<Point> {
+  // Default path pins the validated DNS IP into the TLS socket (zero DNS-rebinding TOCTOU).
+  const send: LinkSend = options.send ?? ((url, init) => pinnedHttpsRequest(url, init, options.lookup));
+  const checkDnsForCustomSend = !!options.send && !!options.lookup;
   const { timeoutMs = 3000, maxRedirects = 3 } = options;
   let current = hop(input, null);
   const signal = AbortSignal.timeout(timeoutMs);
@@ -51,6 +54,7 @@ export async function resolveSharedLink(input: string, options: { send?: LinkSen
     // A URL that names a point outside the served area is refused; one with no point at all is followed.
     if (read && 'error' in read && read.error !== 'bad_link') refuse('link_not_resolved');
     if (!FETCH_HOSTS.has(current.hostname)) refuse('link_not_resolved');
+    if (checkDnsForCustomSend) await assertPublicHost(current.hostname, options.lookup).catch(() => refuse('link_not_resolved'));
     const res = await send(current.href, { redirect: 'manual', signal, headers: { 'User-Agent': 'Wind/1.0 (delivery app; small pilot)' } })
       .catch(() => refuse('link_not_resolved'));
     try { await res.body?.cancel(); } catch { /* nothing left to drain */ }

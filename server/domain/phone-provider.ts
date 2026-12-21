@@ -88,7 +88,7 @@ export class OoredooCommunication {
         try { response=await this.transport(this.config.baseUrl+'/tmf-api/communicationManagement/v4/communicationMessage',{
           method:'POST',redirect:'error',signal:AbortSignal.timeout(this.config.sendTimeoutMs),
           headers:{Authorization:`Bearer ${token}`,countryCode:this.config.countryCode,transactionId,'Content-Type':'application/json;charset=utf-8'},
-          body:JSON.stringify({content:`Fastship code: ${code}. Valid for 5 minutes. Do not share this code.`,messageType:'sms',receiver:[{phoneNumber:phone}],sender:{name:this.config.sender}})}); }
+          body:JSON.stringify({content:`Wind code: ${code}. Valid for 5 minutes. Do not share this code.`,messageType:'sms',receiver:[{phoneNumber:phone}],sender:{name:this.config.sender}})}); }
         catch {return {state:'unknown',attempted:true};}
         if (response.status===401 && authAttempt===0) {
           await response.body?.cancel();
@@ -129,7 +129,7 @@ export class AcsCommunication {
     void transactionId; // ACS has no idempotency key on send; the WP06 budget lease is the guard.
     if (!await authorize()) return { state: 'obsolete', attempted: false };
     const body = JSON.stringify({ from: this.config.acsSender, to: [phone],
-      message: `Fastship code: ${code}. Valid for 5 minutes. Do not share this code.` });
+      message: `Wind code: ${code}. Valid for 5 minutes. Do not share this code.` });
     const date = new Date(this.now()).toUTCString();
     const host = new URL(this.config.acsEndpoint).host;
     const contentHash = createHash('sha256').update(body, 'utf8').digest('base64');

@@ -1,6 +1,6 @@
 # Start here: finish Wind safely
 
-For current work, read `AGENTS.md`, `docs/CURRENT-WORK.md`, then `docs/PLAN-2026-11-26-CONTINUE.md`. That plan reconciles the older task designs and identifies the active branch and acceptance gaps. Routine delivery uses the standing review-gated approval in `AGENTS.md`; the historical permission wording below does not override it.
+For current work, read `AGENTS.md`, [release status](../docs/CURRENT-WORK.md), the [v5.1 execution plan](wind-v5.1-plan.md) and [active queue](todo.md). Use the [audit](wind-v5.1-audit.md) for the source and verification record. The November continuation plan is historical. Routine delivery follows the standing review gates in `AGENTS.md`.
 
 ## Historical handoff — 29 October 2026
 

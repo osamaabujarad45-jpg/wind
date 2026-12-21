@@ -335,19 +335,27 @@ try {
   assert.deepEqual(activeStatuses, lifecycle.activeStatuses);
   assert.deepEqual(finishedStatuses, lifecycle.finishedStatuses);
   for (const item of lifecycle.transitions) assert.ok(transitions.has(item.fixture), `Missing transition fixture ${item.fixture}`);
-  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
-  const schema = { formatVersion: 1, sqliteUserVersion: db.prepare('PRAGMA user_version').get().user_version,
-    objects: db.prepare("SELECT type, name, tbl_name AS tableName, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map(row => ({ ...row })),
-    tables: db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(({ name }) => ({ name,
-      columns: db.prepare(`PRAGMA table_info(${name})`).all().map(row => ({ ...row })),
-      foreignKeys: db.prepare(`PRAGMA foreign_key_list(${name})`).all().map(row => ({ ...row })),
-    })) };
+  if (persistence.backend === 'sqlite') {
+    assert.ok(db, 'SQLite mode exposes its database handle');
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    const schema = { formatVersion: 1, sqliteUserVersion: db.prepare('PRAGMA user_version').get().user_version,
+      objects: db.prepare("SELECT type, name, tbl_name AS tableName, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map(row => ({ ...row })),
+      tables: db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(({ name }) => ({ name,
+        columns: db.prepare(`PRAGMA table_info(${name})`).all().map(row => ({ ...row })),
+        foreignKeys: db.prepare(`PRAGMA foreign_key_list(${name})`).all().map(row => ({ ...row })),
+      })) };
+    if (recording) {
+      writeFileSync(new URL('schema.json', directory), `${JSON.stringify(schema, null, 2)}\n`);
+    } else {
+      assert.deepEqual(schema, read('schema.json'), 'SQLite schema drift requires explicit import/compatibility review');
+    }
+  } else {
+    assert.equal(db, null, 'PostgreSQL mode must not open SQLite');
+  }
   if (recording) {
-    writeFileSync(new URL('schema.json', directory), `${JSON.stringify(schema, null, 2)}\n`);
     writeFileSync(new URL('fixtures.json', directory), `${JSON.stringify(observed, null, 2)}\n`);
   } else {
-    assert.deepEqual(schema, read('schema.json'), 'SQLite schema drift requires explicit import/compatibility review');
     // WP08: price now returns quote metadata (quoteId, expires, minor units, versions, ETA band) on Postgres;
     // the frozen SQLite fixture does not have those, so strip them for the Postgres comparison.
     const cleanObserved = JSON.parse(JSON.stringify(observed));

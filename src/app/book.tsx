@@ -63,7 +63,12 @@ function BookForm() {
   const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
   const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
-  const [service, setService] = useState<Service>(params.service === 'ride' || params.service === 'freight' ? params.service : 'parcel');
+  const [service, setService] = useState<Service>(() => {
+    const allowed = me?.capabilities?.enabledServices ?? ['parcel'];
+    if (params.service === 'ride' && allowed.includes('ride')) return 'ride';
+    if (params.service === 'freight' && allowed.includes('freight')) return 'freight';
+    return allowed.includes('parcel') ? 'parcel' : allowed.find(s => s !== 'shop') ?? 'parcel';
+  });
   const [freight, setFreight] = useState(emptyFreightDraft);
   const [loadingHours, setLoadingHours] = useState(2);
   // a ride meets its passenger and drops them off: its place words differ from a parcel's
@@ -773,8 +778,29 @@ function BookForm() {
     return () => { live = false; clearTimeout(timer); };
   }, [isCustomer, pending, routeChosen, parcelNeedsPin, priceKey, service, option, loadingHelp, sharedSeats, pickupCity, dropoffCity, pickupPoint, dropoffPoint, scheduledFor, scopeIncomplete, declaredScope, quotePriority, plus, settingsKey]);
   const quoting = isCustomer && !pending && routeChosen && !scopeIncomplete && !parcelNeedsPin && quoted?.key !== priceKey; // the Request button waits for it
-  const quoteFailed = isCustomer && !pending && routeChosen && !parcelNeedsPin && quoted?.key === priceKey && quoted.quote === null;
-  const smart = !parcelNeedsPin && quoted?.key === priceKey ? quoted.quote : null;
+  const currentQuote = !parcelNeedsPin && quoted?.key === priceKey ? quoted.quote : null;
+  // A bound fare and a journey ETA have separate lifetimes. An unbound legacy tariff has no fare deadline.
+  const quoteExpired = !pending && !!currentQuote?.quoteId && currentQuote.quoteExpiresAt !== undefined
+    && deadlineMilliseconds(currentQuote.quoteExpiresAt, currentQuote.eta) === 0;
+  const quoteFailed = isCustomer && !pending && routeChosen && !parcelNeedsPin && quoted?.key === priceKey && (quoted.quote === null || quoteExpired);
+  const smart = quoteExpired ? null : currentQuote;
+  const [, recheckQuoteClock] = useState(0);
+  useEffect(() => {
+    if (pending || !currentQuote?.quoteId || currentQuote.quoteExpiresAt === undefined) return;
+    const deadline = currentQuote.quoteExpiresAt;
+    const wake = () => recheckQuoteClock(n => n + 1);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      const remaining = deadlineMilliseconds(deadline, currentQuote.eta);
+      // Re-arm if the timer fired early or the device clock was corrected. Never fetch from an idle form.
+      if (remaining > 0) timer = setTimeout(check, Math.ceil(remaining));
+      else wake();
+    };
+    check();
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') check(); });
+    return () => { if (timer !== undefined) clearTimeout(timer); sub.remove(); };
+  }, [currentQuote, pending]);
   const [, expireQuoteEta] = useState(0);
   useEffect(() => {
     const eta = smart?.eta;
@@ -868,6 +894,11 @@ function BookForm() {
       return;
     }
     if (!pending && service === 'parcel' && priority === 'same_day' && !sameDayOpen) { setPriority('standard'); haptic.error(); setError(c.err_priority_cutoff); setSheetOpen(true); return; } // the next Request sends standard
+    // A queued tap may still hold the last rendered callback after a device resumes.
+    // Never use the fresh-fare fence for an already-sent command: recovery keeps its original identity.
+    const freshHoldExpired = () => !pending && !!smart?.quoteId && smart.quoteExpiresAt !== undefined
+      && deadlineMilliseconds(smart.quoteExpiresAt, smart.eta) === 0;
+    if (freshHoldExpired()) { recheckQuoteClock(n => n + 1); return; }
     setInvalid({});
     sending.current = true;
     setBusy(true);
@@ -891,6 +922,15 @@ function BookForm() {
       await storage.set(savedKey, JSON.stringify(command), true);
       saved = true;
       if (!current()) return; // the saved command remains with its original account, never POSTed as the next one
+      if (freshHoldExpired()) {
+        // The secure save was slow. No POST has started; discard this unsent draft command, not the form.
+        try { await storage.set(savedKey, null, true); }
+        catch { // Preserve the exact identity if storage did not confirm the clear.
+          if (current()) { latest.current = command; setPending(command); setError(c.bookingStorageError); }
+        }
+        if (current()) recheckQuoteClock(n => n + 1);
+        return;
+      }
       latest.current = command;
       setPending(command);
       const order = await api<Order>('/orders', orderRequest(command));
@@ -970,7 +1010,7 @@ function BookForm() {
   // error code. Keep the recovery action consistent with the message we show.
   const quoteRefusal = quoted?.error instanceof ApiError && quoted.error.status !== undefined && quoted.error.status >= 400 && quoted.error.status < 500 && ![401, 408, 429].includes(quoted.error.status)
     ? quoted.error : undefined;
-  const quoteFailure = quoteRefusal ? err(quoteRefusal) : c.quote_failed;
+  const quoteFailure = quoteExpired ? c.destinationExpired : quoteRefusal ? err(quoteRefusal) : c.quote_failed;
   const requestReason = !ready ? c.form_loading : locating ? c.locating : !available && !pending ? c.serviceUnavailable
     : !routeChosen ? c.quote_pick_route : freightPinsMissing ? c.err_freight_pins_required : parcelNeedsPin ? c.err_parcel_pin_required : scopeInvalid ? c.freightScopeInvalid
     : quoting ? c.quote_calculating : quoteFailed ? quoteFailure : checking ? c.promo_checking : null;
@@ -1105,6 +1145,7 @@ function BookForm() {
         <Txt variant="label">{scheduledFor === null ? c.now : fill(c.scheduledFor, { t: time(scheduledFor) })}</Txt>
       </Row>
       <Row gap={8} style={{ marginTop: 10, flexWrap: 'wrap' }}>
+        <Button title={c.bookingCheckStatus} size="sm" variant="ghost" disabled={busy || resolving} onPress={() => { void checkPending(pending); }} />
         <Button title={c.bookingEdit} size="sm" variant="ghost" disabled={!releasable || busy || resolving} onPress={() => { void release(true); }} />
         <Button title={c.bookingDiscard} size="sm" variant="ghost" disabled={!releasable || busy || resolving} onPress={() => { void release(false); }} />
       </Row>
@@ -1272,7 +1313,7 @@ function BookForm() {
           : !available ? <Button title={c.retry} onPress={retryAvailability} loading={refreshingAvailability} />
           : routeUnavailableMode === 'closed' ? <Button title={c.routePickLaterTime} icon="calendar-outline" onPress={() => { setWhen('later'); reveal('schedule'); }} />
           : routeUnavailableMode ? <Button title={outsidePickup ? c.routeChangePickup : c.routeChangeDestination} icon="search-outline" onPress={() => edit_(outsidePickup ? 'pickup' : 'dropoff')} />
-          : quoteFailed ? <Button title={c.retry} onPress={requote} />
+          : quoteFailed ? <Button title={quoteExpired ? c.destinationQuote : c.retry} onPress={requote} />
           : missingStop && !locked ? <Button title={parcelNeedsPin ? fill(c.pinNeededUse, { p: money(parcelTiers.local) }) : freightPinsMissing ? word(missingStop === 'pickup' ? 'pickupOnMap' : 'dropoffOnMap') : missingStop === 'pickup' ? c.whereFrom : c.whereTo}
             onPress={() => (freightPinsMissing || parcelNeedsPin) ? openPin(missingStop) : edit_(missingStop)} />
           : missingField && !submitBlocked && !busy ? <Button title={missingField.label} onPress={() => reveal(missingField.section)} />

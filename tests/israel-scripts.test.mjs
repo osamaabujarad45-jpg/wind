@@ -148,6 +148,7 @@ const configSwap = ['API_ENV=/etc/wind-api.env', `API_ENV=${configPath}`];
 const processSwap = ['"/proc/$pid/environ"', `"${processEnvPath}"`];
 const install = script('install-release.sh', [nodeSwap,
   ['RELEASES=/opt/wind-releases; LIVE=/opt/windapi; DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold', `RELEASES=${releases}; LIVE=${live}; DATA=${data}; DB=${db}; HOLD=${hold}`],
+  ['SWAP=/etc/wind-db-swap', `SWAP=${swapMarker}`],
   configSwap, processSwap, ["prune /opt 'windapi-old-*'", `prune ${opt} 'windapi-old-*'`]]);
 const backup = script('backup.sh', [nodeSwap, ['DIR=/data/backups; DB=/data/wind.db', `DIR=${data}/backups; DB=${db}`], ['exec 8</data', `exec 8<${data}`]]);
 const restore = script('restore.sh', [nodeSwap, configSwap, processSwap, ['DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold; SWAP=/etc/wind-db-swap', `DATA=${data}; DB=${db}; HOLD=${hold}; SWAP=${swapMarker}`]]);
@@ -194,7 +195,7 @@ const recoverSnapshot = (main, wal) => {
 const freshDb = file => {
   rmSync(file, { force: true });
   const d = new DatabaseSync(file);
-  d.exec(`PRAGMA journal_mode = WAL;
+  d.exec(`PRAGMA journal_mode = WAL; PRAGMA user_version = 3;
     CREATE TABLE users (id INTEGER PRIMARY KEY, phone TEXT); CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT);
     CREATE TABLE cash_entries (id INTEGER PRIMARY KEY); CREATE TABLE security_events (id INTEGER PRIMARY KEY);
     CREATE TABLE sessions (id INTEGER PRIMARY KEY); CREATE TABLE push_subscriptions (id INTEGER PRIMARY KEY);

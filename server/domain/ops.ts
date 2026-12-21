@@ -49,9 +49,9 @@ export class Ops {
   }
   async listCases(actor: Actor) {
     await this.gate(); actor = await staffActor(this.db, actor); const role = staffRoleOf(actor);
-    if (actor.role !== 'admin') return this.db.all('SELECT * FROM support_cases WHERE reporter_id=? ORDER BY id DESC', actor.id);
-    if (role === 'platform_admin' || role === 'support') return this.db.all('SELECT * FROM support_cases ORDER BY id DESC');
-    if (role === 'safety') return this.db.all("SELECT * FROM support_cases WHERE severity='safety' ORDER BY id DESC");
+    if (actor.role !== 'admin') return this.db.all('SELECT * FROM support_cases WHERE reporter_id=? ORDER BY id DESC LIMIT 200', actor.id);
+    if (role === 'platform_admin' || role === 'support') return this.db.all('SELECT * FROM support_cases ORDER BY id DESC LIMIT 200');
+    if (role === 'safety') return this.db.all("SELECT * FROM support_cases WHERE severity='safety' ORDER BY id DESC LIMIT 200");
     return this.fail(403, 'forbidden');
   }
   private async mutate(actor: Actor, caseId: number, body: Row, action: 'assign' | 'escalate' | 'resolve') {
@@ -96,7 +96,7 @@ export class Ops {
     if (!['approved','rejected'].includes(body.decision)) this.fail(400, 'invalid_input');
     return this.tx(async () => { const row = await this.db.one('SELECT * FROM financial_approvals WHERE id=? FOR UPDATE', id) ?? this.fail(404, 'not_found'); if (row.requested_by === actor.id) this.fail(409, 'second_approver_required'); if (row.status !== 'pending') this.fail(409, 'approval_decided'); const updated = (await this.db.one('UPDATE financial_approvals SET status=?,decided_by=?,decided_at=? WHERE id=? RETURNING *', body.decision, actor.id, Date.now(), id))!; await this.audit(actor, 'decide_approval', 'financial_approval', id, purpose); return updated; });
   }
-  async listStaffActions(actor: Actor) { await this.gate(); actor = await staffActor(this.db, actor); needStaff(actor, this.fail); return this.db.all('SELECT * FROM staff_actions ORDER BY id DESC'); }
+  async listStaffActions(actor: Actor) { await this.gate(); actor = await staffActor(this.db, actor); needStaff(actor, this.fail); return this.db.all('SELECT * FROM staff_actions ORDER BY id DESC LIMIT 200'); }
 }
 export function registerOpsRoutes(route: Register, service: Ops) {
   route('POST', '/api/support/cases', ctx => service.createCase(ctx.user, ctx.body));

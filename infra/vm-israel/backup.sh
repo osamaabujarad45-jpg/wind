@@ -28,10 +28,12 @@ HDR=""
 trap 'rm -f -- "$TMP" ${HDR:+"$HDR"}' EXIT
 DB_PATH="$DB" TARGET="$TMP" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
 const { DatabaseSync } = require('node:sqlite');
-const src = new DatabaseSync(process.env.DB_PATH, { readOnly: true }); // never creates a file
-src.exec(\"VACUUM INTO '\" + process.env.TARGET + \"'\"); src.close();
-const copy = new DatabaseSync(process.env.TARGET, { readOnly: true });
-if (Object.values(copy.prepare('PRAGMA quick_check').get())[0] !== 'ok') throw Error('snapshot failed quick_check');
+const src = new DatabaseSync(process.env.DB_PATH, { readOnly: true, timeout: 5000 }); // never creates a file; tolerates active WAL writers
+const escaped = process.env.TARGET.replace(/'/g, \"''\");
+src.exec(\"VACUUM INTO '\" + escaped + \"'\"); src.close();
+const copy = new DatabaseSync(process.env.TARGET, { readOnly: true, timeout: 5000 });
+if (Object.values(copy.prepare('PRAGMA integrity_check').get())[0] !== 'ok') throw Error('snapshot failed integrity_check');
+if (copy.prepare('PRAGMA foreign_key_check').all().length) throw Error('snapshot failed foreign_key_check');
 const n = t => copy.prepare('SELECT COUNT(*) AS n FROM ' + t).get().n; // a file without the Wind tables throws here
 console.log(JSON.stringify({ users: n('users'), orders: n('orders'), cash: n('cash_entries'), events: n('security_events') }));
 copy.close();"

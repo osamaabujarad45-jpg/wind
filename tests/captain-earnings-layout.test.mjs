@@ -33,6 +33,7 @@ const modules = {
     },
   },
   'react-native': { StyleSheet: { create: value => value, hairlineWidth: 1 }, View: 'View' },
+  'expo-router': { router: { push() {} } },
   '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
   '../../api': {
     useApi: path => path === '/driver/cash' ? { data, reload: async () => {} } : {},

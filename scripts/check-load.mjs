@@ -152,7 +152,47 @@ if (process.argv.includes('--serve')) {
       }
     }
     const selectedPhase = process.argv.find(value => value.startsWith('--phase='))?.slice('--phase='.length);
+    const ordersArg = process.argv.find(value => value.startsWith('--orders='))?.slice('--orders='.length);
+    const soakOrders = ordersArg ? Number(ordersArg) : 0;
+    if (ordersArg && (!Number.isInteger(soakOrders) || soakOrders < 10 || soakOrders > 5000)) {
+      throw new Error('Invalid --orders value (must be an integer from 10 to 5000)');
+    }
     if (selectedPhase && !/^(?:(?:read|mixed)-(?:1|10|30|60)|auth-8)$/.test(selectedPhase)) throw new Error('Unknown load phase');
+    if (soakOrders > 0) {
+      // Phase 20 Tier 2 automated soak: e.g. --orders=2500 (50 synthetic users x 50 parcel orders) proving 0 duplicates,
+      // 0 lock timeouts, 0 FK errors, and 0 unexplained agorot under isolated SQLite concurrency.
+      const phase = `soak-${soakOrders}`, phaseStart = performance.now();
+      const workers = Math.min(20, soakOrders);
+      let nextOrder = 0;
+      await Promise.all(Array.from({ length: workers }, async () => {
+        while (true) {
+          const idx = nextOrder++;
+          if (idx >= soakOrders) break;
+          const a = actors[idx % 50];
+          const requestId = randomUUID();
+          expectedCommands.add(requestId);
+          const body = { requestId, service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', pickupNote: 'Soak pickup', dropoffNote: 'Soak dropoff',
+            contact: a.customer.phone, detail: 'Soak parcel box', option: 'small', loadingHelp: false, shared: false, quotedPrice: 20 };
+          // Every 5th order fires a concurrent duplicate retry to prove idempotency across the full soak.
+          if (idx % 5 === 0) {
+            const both = await Promise.all([0, 1].map(() => request('/orders', { token: a.customer.token, body, phase, operation: 'book-idempotent' })));
+            if (both[0].data.id !== both[1].data.id) duplicateIds.push(requestId);
+            await request(`/orders/${both[0].data.id}/cancel`, { token: a.customer.token, body: {}, phase, operation: 'cancel-load-booking' });
+          } else {
+            const created = await request('/orders', { token: a.customer.token, body, phase, operation: 'book-idempotent' });
+            await request(`/orders/${created.data.id}/cancel`, { token: a.customer.token, body: {}, phase, operation: 'cancel-load-booking' });
+          }
+        }
+      }));
+      const elapsedSeconds = (performance.now() - phaseStart) / 1000;
+      const result = { phase, concurrency: workers, kind: 'soak', targetOrders: soakOrders, elapsedSeconds: Math.round(elapsedSeconds * 100) / 100,
+        ...summarize(records.filter(r => r.phase === phase)) };
+      result.requestsPerSecond = Math.round(result.requests / elapsedSeconds * 100) / 100;
+      phases.push(result);
+      console.log(JSON.stringify(result));
+      assert.equal(result.errors, 0, 'Tier 2 soak must have zero unexpected errors');
+      assert.equal(result.timeouts, 0, 'Tier 2 soak must have zero timeouts');
+    } else {
     for (const concurrency of [1, 10, 30, 60]) for (const kind of ['read', 'mixed']) {
       if (selectedPhase && selectedPhase !== `${kind}-${concurrency}`) continue;
       const phase = `${kind}-${concurrency}`, phaseStart = performance.now(), until = phaseStart + 8_000;
@@ -203,6 +243,7 @@ if (process.argv.includes('--serve')) {
       performanceGates.push({ gate: 'auth-8: order read p95 < 500ms while password KDFs run', actualMs: orderP95, passed: orderP95 !== null && orderP95 < 500 });
       const logins = records.filter(record => record.phase === phase && record.operation === 'login-kdf');
       checks.push(`${logins.length} password logins stayed inside the bounded KDF pool without refusal; health p95 ${healthP95}ms, order read p95 ${orderP95}ms`);
+    }
     }
     await Promise.all(actors.map((a, i) => request(`/orders/${a.orderId}`, { token: actors[(i + 1) % actors.length].customer.token, expected: 404, operation: 'foreign-order-denied' })));
     await Promise.all(actors.map(a => request(`/orders/${a.orderId}`, { expected: 401, operation: 'anonymous-order-denied' })));
@@ -258,7 +299,7 @@ if (process.argv.includes('--serve')) {
     // process, so latency there is queueing; that phase stays under the 500ms API and 1000ms command gates above. A run
     // that includes one of these phases must have measured bookings; none at all fails instead of passing silently.
     const bookingPhases = ['mixed-1', 'mixed-10', 'mixed-30'];
-    if (!selectedPhase || bookingPhases.includes(selectedPhase)) {
+    if (!soakOrders && (!selectedPhase || bookingPhases.includes(selectedPhase))) {
       const bookings = records.filter(record => record.operation === 'book-idempotent' && bookingPhases.includes(record.phase));
       const p95 = percentile(bookings.map(record => record.ms), .95);
       performanceGates.push({ gate: `local booking p95 < 300ms up to 30-way (${bookings.length} book-idempotent requests)`, actualMs: p95, passed: p95 !== null && p95 < 300 });

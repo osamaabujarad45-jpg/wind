@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
+import { SESSION_DAYS, SESSION_IDLE_DAYS } from './session-policy.ts';
 import { Eligibility, dispatchEnabled } from './eligibility.ts';
 import { LIVE_FIX_FRESH_MS } from '../../src/location-state.ts';
 
@@ -38,7 +39,7 @@ export class Presence {
         LEFT JOIN users u ON u.id=s.driver_id LEFT JOIN sessions auth ON auth.token_hash=s.auth_session_hash AND auth.user_id=s.driver_id
         LEFT JOIN driver_eligibility d ON d.driver_id=s.driver_id LEFT JOIN vehicles v ON v.id=s.vehicle_id
         LEFT JOIN eligibility_policy p ON p.id=1
-        WHERE s.state='online' AND (s.lease_until<=? OR auth.created_at<=? OR u.role IS DISTINCT FROM 'driver' OR u.status IS DISTINCT FROM 'active' OR (?=1 AND u.approved_at IS NULL)
+        WHERE s.state='online' AND (s.lease_until<=? OR auth.created_at<=? OR COALESCE(auth.last_seen_at, auth.created_at)<=? OR u.role IS DISTINCT FROM 'driver' OR u.status IS DISTINCT FROM 'active' OR (?=1 AND u.approved_at IS NULL)
           OR p.activated IS DISTINCT FROM 1 OR p.revision IS DISTINCT FROM s.policy_revision
           OR d.enrolled IS DISTINCT FROM 1 OR d.state IS DISTINCT FROM 'approved' OR d.valid_until<=? OR d.revision IS DISTINCT FROM s.driver_revision OR d.vehicle_id IS DISTINCT FROM s.vehicle_id
           OR v.state IS DISTINCT FROM 'approved' OR v.valid_until<=? OR v.inspection_required IS DISTINCT FROM 0 OR v.revision IS DISTINCT FROM s.vehicle_revision OR u.vehicle IS DISTINCT FROM v.class
@@ -48,7 +49,7 @@ export class Presence {
           OR EXISTS(SELECT 1 FROM orders o JOIN driver_vehicles dv ON dv.driver_id=o.driver_id JOIN driver_eligibility selected ON selected.driver_id=dv.driver_id AND selected.vehicle_id=dv.vehicle_id
             LEFT JOIN capacity_reservations r ON r.order_id=o.id AND r.vehicle_id=dv.vehicle_id AND r.driver_id=o.driver_id
             WHERE dv.vehicle_id=v.id AND o.status IN ('assigned','at_pickup','in_transit','on_hold','returning') AND r.order_id IS NULL))`;
-      const args=[now,now-90*86400000,this.requirePermanentApproval?1:0,now,now,now,now,now,now,now,now];
+      const args=[now,now-SESSION_DAYS*86400000,now-SESSION_IDLE_DAYS*86400000,this.requirePermanentApproval?1:0,now,now,now,now,now,now,now,now];
       const rows=await this.db.all(`${candidates} ORDER BY s.lease_until,s.driver_id LIMIT 100`,...args);
       let removed=0;
       for(const s of rows) {
@@ -73,7 +74,8 @@ export class Presence {
     const token=this.token(ctx.req),user=await this.db.one('SELECT id,role,status,approved_at FROM users WHERE id=? FOR UPDATE',ctx.user.id);
     if(!user||user.role!=='driver'||user.status!=='active')this.fail(403,'driver_ineligible');
     if(this.requirePermanentApproval&&!allowUnapproved&&user!.approved_at==null)this.fail(403,'pending_approval');
-    if(!await this.db.one('SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND created_at>? FOR KEY SHARE',token,user.id,Date.now()-90*86400000))this.fail(401,'unauthorized');
+    const now=Date.now();
+    if(!await this.db.one('SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND created_at>? AND COALESCE(last_seen_at, created_at)>? FOR KEY SHARE',token,user.id,now-SESSION_DAYS*86400000,now-SESSION_IDLE_DAYS*86400000))this.fail(401,'unauthorized');
     return token;
   }
   private async valid(ctx:Context,sessionId:string,deviceId:string) {

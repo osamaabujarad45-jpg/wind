@@ -1,0 +1,216 @@
+// PR-P0-F (Lock 2 Security & Privacy Hardening):
+// Covers S-02 (complete deleteAccount scrub), S-03 (zero-PII deletion tombstone ledger), S-06 (custody role/status authz),
+// S-07 (JSON depth/array DoS guard), S-08 (SSRF IP/DNS guard + redirect:error), S-09 (WebView/iframe/map+legal HTTP CSP),
+// S-10 (Caddyfile header hygiene), S-11b (session idle check in native-push/presence), S-13 (LIKE escape, Entra hash,
+// phone recovery limits, ops LIMIT), and S-14 (deep-link allowlist).
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { defaultSettings, quote } from '../src/model.ts';
+import { isPublicIp, assertPublicHost } from '../server/domain/ssrf-guard.ts';
+import { resolveSharedLink, LinkError } from '../server/domain/place-link.ts';
+import { apiCaller } from './support/api.mjs';
+
+const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
+
+// 1. S-08: SSRF IPv4/IPv6/IMDS/v4-mapped IP filter + DNS lookup refusal before any socket opens.
+for (const blocked of [
+  '127.0.0.1', '127.255.255.254', '0.0.0.0', '10.0.0.1', '172.16.0.1', '172.31.255.255',
+  '192.168.1.1', '169.254.169.254', '100.64.0.1', '224.0.0.1', '255.255.255.255',
+  '::1', '::', 'fc00::1', 'fd12:3456::1', 'fe80::1', 'ff02::1',
+  '::ffff:127.0.0.1', '::ffff:169.254.169.254', '::ffff:10.0.0.5', '::ffff:a9fe:a9fe',
+]) {
+  assert.equal(isPublicIp(blocked), false, `must block non-public IP ${blocked}`);
+}
+for (const ok of ['8.8.8.8', '1.1.1.1', '142.250.185.78', '2606:4700:4700::1111']) {
+  assert.equal(isPublicIp(ok), true, `must allow global unicast IP ${ok}`);
+}
+let sentCalls = 0;
+for (const badIp of ['127.0.0.1', '169.254.169.254', '10.0.0.5', '::1', '::ffff:169.254.169.254', 'fd00::1']) {
+  await assert.rejects(
+    () => resolveSharedLink('https://maps.app.goo.gl/abc123', {
+      lookup: async () => [{ address: badIp }],
+      send: async () => { sentCalls++; return new Response(null, { status: 302, headers: { location: 'https://www.google.com/maps/@31.9038,35.2034,17z' } }); },
+    }),
+    err => err instanceof LinkError && err.code === 'link_not_resolved',
+    `DNS returning ${badIp} must be refused before send()`,
+  );
+}
+assert.equal(sentCalls, 0, 'blocked SSRF DNS must never invoke outbound fetch');
+await assertPublicHost('maps.app.goo.gl', async () => [{ address: '142.250.185.78' }]);
+
+// Verify redirect: 'error' on outbound server fetches.
+assert.match(read('../server/domain/place-search.ts'), /redirect:\s*'error'/);
+const mainSrc = read('../server/main.ts');
+assert.match(mainSrc, /email\/sending\/send[\s\S]{0,120}redirect:\s*'error'/);
+assert.match(mainSrc, /\/route\/v1\/driving\/[\s\S]{0,160}redirect:\s*'error'/);
+
+// 2. S-09, S-10, S-14, S-06, S-11b, S-13 static invariants.
+const nativeMap = read('../src/map-page.native.tsx');
+assert.doesNotMatch(nativeMap, /originWhitelist=\{\['\*'\]\}/, 'WebView must not wildcard originWhitelist');
+for (const prop of ['allowFileAccess={false}', 'allowFileAccessFromFileURLs={false}', 'allowUniversalAccessFromFileURLs={false}',
+  'mixedContentMode="never"', 'geolocationEnabled={false}', 'javaScriptCanOpenWindowsAutomatically={false}']) {
+  assert.ok(nativeMap.includes(prop), `WebView missing ${prop}`);
+}
+assert.ok(nativeMap.includes('isAttributionUrl(r.url)'), 'WebView restricts Linking.openURL to verified attribution hosts');
+
+const webMap = read('../src/map-page.tsx');
+assert.ok(webMap.includes('event.origin === window.location.origin'), 'web iframe verifies postMessage origin');
+assert.ok(webMap.includes('sandbox="allow-scripts allow-same-origin"'), 'web iframe sets sandbox');
+
+const caddyLegacy = read('../infra/vm/Caddyfile');
+const caddyIsrael = read('../infra/vm-israel/Caddyfile');
+assert.ok(caddyLegacy.includes('request_header -X-Wind-Control'), 'legacy Caddyfile strips X-Wind-Control');
+assert.ok(caddyIsrael.includes('request_header -X-Wind-Control'), 'Israel Caddyfile strips X-Wind-Control');
+assert.ok(caddyIsrael.includes('Strict-Transport-Security "max-age=31536000"'), 'Israel Caddyfile /download/* sets HSTS');
+assert.ok(caddyIsrael.includes('Referrer-Policy "no-referrer"'), 'Israel Caddyfile /download/* sets Referrer-Policy');
+
+const intentSrc = read('../src/app/+native-intent.ts');
+assert.ok(intentSrc.includes('ALLOWED_DEEP_LINK') && intentSrc.includes('sanitizeIncomingPath'));
+// Validate the exact regex from +native-intent.ts against safe & unsafe deep links.
+const deepRegex = /const ALLOWED_DEEP_LINK = (\/[^;]+\/i);/.exec(intentSrc);
+assert.ok(deepRegex, 'ALLOWED_DEEP_LINK regex found');
+const allowRe = new RegExp(deepRegex[1].slice(1, -2), 'i');
+assert.equal(allowRe.test('/'), true);
+assert.equal(allowRe.test('/book?from=ramallah'), true);
+assert.equal(allowRe.test(`/track/${'a'.repeat(64)}`), true);
+assert.equal(allowRe.test('/order/123'), true);
+assert.equal(allowRe.test('/admin/users'), false);
+assert.equal(allowRe.test('/merchant/index'), false);
+assert.equal(allowRe.test('/driver/index'), false);
+assert.equal(allowRe.test('/track/not-hex'), false);
+
+const scopeSrc = read('../server/domain/resource-scope.ts');
+assert.match(scopeSrc, /if \(kind === 'collected' && !assignedDriver && !isAdmin\) this\.fail\(403, 'forbidden'\)/);
+assert.match(scopeSrc, /kind === 'collected' \? \['assigned', 'at_pickup', 'in_transit'\]/);
+assert.match(scopeSrc, /\['on_hold', 'returning', 'returned'\]/);
+
+const opsSrc = read('../server/domain/ops.ts');
+assert.match(opsSrc, /ORDER BY id DESC LIMIT 200/);
+const presenceSrc = read('../server/domain/presence.ts');
+assert.match(presenceSrc, /SESSION_IDLE_DAYS/);
+assert.match(mainSrc, /sha\(idToken\)/, 'entra-attempt hashes full idToken');
+assert.doesNotMatch(mainSrc, /idToken\.slice\(-24\)/, 'no trailing-24-char entra throttle bypass');
+assert.match(mainSrc, /'\/api\/auth\/phone\/recovery\/verify':\s*20/, 'phone recovery verify endpoint is IP rate-limited');
+assert.match(read('../server/domain/place-link.ts'), /pinnedHttpsRequest/, 'default resolveSharedLink pins validated DNS IP at connect time');
+
+// 3. Live SQLite server integration tests (S-02, S-03, S-07, S-09 HTTP CSP, S-11b idle native-push, S-13e LIKE escape).
+const dir = mkdtempSync(join(tmpdir(), 'wind-p0f-sec-'));
+const ledgerPath = join(dir, 'deletion-ledger.jsonl');
+process.env.DB_PATH = join(dir, 'sec.db');
+process.env.WIND_ENABLED_SERVICES = 'parcel';
+process.env.WIND_PUSH_SUBJECT = 'mailto:wind-p0f-suite@example.invalid';
+process.env.WIND_DELETION_LEDGER_PATH = ledgerPath;
+process.env.WIND_EXPO_PUSH_ENABLED = '1';
+delete process.env.OSRM_URL;
+
+const { shutdown, server, promote, db } = await import('../server/main.ts');
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const call = apiCaller(() => `${origin}/api`);
+
+try {
+  // S-09: HTTP CSP & Permissions-Policy on legal pages and /map.html.
+  const mapHtml = read('../public/map.html');
+  const script = mapHtml.match(/<script type="module">([\s\S]*?)<\/script>/)[1].replace(/\r\n?/g, '\n');
+  const expectedHash = createHash('sha256').update(script).digest('base64');
+  for (const path of ['/privacy', '/terms', '/account-deletion']) {
+    const res = await fetch(`${origin}${path}`);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/, `${path} CSP`);
+    assert.match(res.headers.get('permissions-policy') ?? '', /geolocation=\(\)/, `${path} disables geolocation`);
+  }
+  const apiRes = await fetch(`${origin}/api/markets`);
+  assert.match(apiRes.headers.get('permissions-policy') ?? '', /geolocation=\(self\)/, 'app origin preserves geolocation=(self) for web pickup/driver');
+  const mapRes = await fetch(`${origin}/map.html`);
+  assert.equal(mapRes.status, 200);
+  const mapCsp = mapRes.headers.get('content-security-policy') ?? '';
+  assert.ok(mapCsp.includes(`'sha256-${expectedHash}'`), '/map.html HTTP CSP matches inline module SHA-256');
+  assert.ok(mapCsp.includes("frame-ancestors 'self'"), '/map.html HTTP CSP enforces frame-ancestors self');
+  assert.match(mapRes.headers.get('permissions-policy') ?? '', /geolocation=\(\)/, '/map.html disables geolocation');
+
+  // S-07: top-level JSON array and deeply nested JSON object rejected 400 invalid_json (never 500 RangeError).
+  const arrayRes = await fetch(`${origin}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '[{"a":1}]',
+  });
+  assert.equal(arrayRes.status, 400);
+  assert.equal((await arrayRes.json()).error, 'invalid_json');
+  const deepJson = `${'{"a":'.repeat(60)}1${'}'.repeat(60)}`;
+  const deepRes = await fetch(`${origin}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: deepJson,
+  });
+  assert.equal(deepRes.status, 400);
+  assert.equal((await deepRes.json()).error, 'invalid_json');
+
+  // Setup admin + customer + driver.
+  await call('/auth/register', { body: { phone: '0599560001', name: 'Sec Admin', password: 'secret1' } });
+  await promote('0599560001');
+  const admin = await call('/auth/login', { body: { phone: '0599560001', password: 'secret1' } });
+  const customer = await call('/auth/register', { body: { phone: '0599560002', name: 'Victim_Name', password: 'secret1' } });
+  const other = await call('/auth/register', { body: { phone: '0599560003', name: 'OtherUser', password: 'secret1' } });
+
+  // S-13e: LIKE wildcard escaping in GET /api/admin/users.
+  const pctUsers = await call('/admin/users?q=%25%25', { token: admin.token });
+  assert.equal(pctUsers.length, 0, 'literal %% must not match every user');
+  const underscoreUsers = await call('/admin/users?q=Victim_Name', { token: admin.token });
+  assert.equal(underscoreUsers.length, 1);
+  assert.equal(underscoreUsers[0].id, customer.user.id);
+
+  // S-11b: native-push rejects idle-expired session (created 10d ago, last_seen 31d ago).
+  const otherHash = createHash('sha256').update(other.token).digest('hex');
+  db.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?').run(Date.now() - 31 * 86_400_000, otherHash);
+  await call('/push/native/register', {
+    token: other.token,
+    body: { expoPushToken: `ExponentPushToken[idle-${randomUUID().slice(0, 8)}]`, deviceId: randomUUID(), platform: 'android' },
+    expect: 401,
+  });
+
+  // S-02 + S-03: complete account deletion scrubs orders.return_code, orders.exception_detail, pending place_suggestions PII, and writes zero-PII tombstone ledger.
+  const parcel = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
+    pickupNote: 'Private Gate', dropoffNote: 'Private Door', contact: '0599560002', detail: 'Private Box' };
+  const order = await call('/orders', { token: customer.token, body: { ...parcel, quotedPrice: quote(defaultSettings, parcel) } });
+  await call(`/orders/${order.id}/cancel`, { token: customer.token, body: { requestId: randomUUID() } });
+  db.prepare("UPDATE orders SET return_code = '4829', exception_detail = 'Call 0599560002 at back door' WHERE id = ?").run(order.id);
+  db.prepare(`INSERT INTO place_suggestions (author_id, name_ar, name_en, city, note, dedupe_key, lat, lng, phone, website, hours, consent_at, consent_version, status, created_at, updated_at)
+    VALUES (?, 'بيت لينا', 'Lina House', 'ramallah', 'Secret note', 'ramallah:lina-house', 31.9038, 35.2034, '0599560002', 'https://lina.example', '09:00-17:00', ?, 'v1', 'pending', ?, ?)`)
+    .run(customer.user.id, Date.now(), Date.now(), Date.now());
+
+  // Pre-create ledger with permissive mode 0o644 to verify deleteAccount tightens it to 0o600 on POSIX.
+  writeFileSync(ledgerPath, '', { mode: 0o644 });
+
+  await call('/me/delete', { token: customer.token, body: { password: 'secret1' } });
+
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(ledgerPath).mode & 0o777, 0o600, 'tombstone ledger tightened to 0600 even when pre-existing');
+  }
+
+  const scrubbedOrder = db.prepare('SELECT contact, return_code, exception_detail, pickup_note, dropoff_note FROM orders WHERE id = ?').get(order.id);
+  assert.equal(scrubbedOrder.contact, '');
+  assert.equal(scrubbedOrder.return_code, null, 'return_code scrubbed on deletion');
+  assert.equal(scrubbedOrder.exception_detail, null, 'exception_detail scrubbed on deletion');
+
+  const scrubbedSug = db.prepare('SELECT status, author_id, name_ar, name_en, phone, website, hours, note, lat, lng FROM place_suggestions').get();
+  assert.equal(scrubbedSug.status, 'hidden');
+  assert.equal(scrubbedSug.author_id, null);
+  assert.equal(scrubbedSug.name_ar, '—');
+  assert.equal(scrubbedSug.name_en, '');
+  assert.equal(scrubbedSug.phone, '', 'pending place_suggestion phone scrubbed');
+  assert.equal(scrubbedSug.website, '', 'pending place_suggestion website scrubbed');
+  assert.equal(scrubbedSug.hours, '', 'pending place_suggestion hours scrubbed');
+  assert.equal(scrubbedSug.note, '', 'pending place_suggestion note scrubbed');
+  assert.equal(scrubbedSug.lat, 0, 'pending place_suggestion lat zeroed');
+  assert.equal(scrubbedSug.lng, 0, 'pending place_suggestion lng zeroed');
+
+  const ledgerLines = readFileSync(ledgerPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(ledgerLines.length, 1);
+  assert.equal(ledgerLines[0].userId, customer.user.id);
+  assert.equal(ledgerLines[0].reason, 'self');
+  assert.ok(!JSON.stringify(ledgerLines[0]).includes('0599'), 'tombstone ledger contains zero phone PII');
+
+  console.log('security-privacy-p0f: ok (S-02/S-03/S-06/S-07/S-08/S-09/S-10/S-11b/S-13/S-14 verified)');
+} finally {
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+}

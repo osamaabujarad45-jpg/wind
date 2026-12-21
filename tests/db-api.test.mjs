@@ -113,7 +113,7 @@ try {
   const registered = await call('/auth/register', { body: { name: 'WP02 synthetic customer', phone: '0599610001', password: 'synthetic-pass-only' } });
   assert.equal(typeof registered.user.id, 'number');
   assert.equal(registered.user.role, 'customer');
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM users').get().n, 0, 'SQLite did not receive the registration');
+  assert.equal(db, null, 'PostgreSQL mode does not open SQLite');
   assert.equal((await setup.one('SELECT COUNT(*) n FROM users')).n, 1);
   const session = await call('/auth/login', { body: { phone: '0599610001', password: 'synthetic-pass-only' } });
   assert.equal(session.user.id, registered.user.id);

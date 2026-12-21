@@ -2,7 +2,7 @@
 // a destination change, and place suggestions: the map is 100% full screen with no bottom slide covering it. The resolved place
 // sits in a compact floating top pill, and only Confirm floats at the bottom (receding while dragging).
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Modal, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Linking, Modal, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isolate, type Point, aloud } from './model';
 import { pickupErrorKey } from './customer-location';
@@ -45,6 +45,29 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const [answer, setAnswer] = useState<{ key: string; hit: EnrichedMapHit | null } | null>(null);
   const [topHeight, setTopHeight] = useState(0);
   const [creditsOpen, setCreditsOpen] = useState(false);
+  const [screenReader, setScreenReader] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void AccessibilityInfo?.isScreenReaderEnabled?.().then(on => { if (live) setScreenReader(on); }).catch(() => {});
+    const sub = AccessibilityInfo?.addEventListener?.('screenReaderChanged', on => setScreenReader(on));
+    return () => { live = false; sub?.remove?.(); };
+  }, []);
+  const nudgePin = (dLat: number, dLng: number) => {
+    dragged.current = true;
+    request.current?.abort();
+    setPositioning(false);
+    setLocating(false);
+    setLocationError('');
+    setSelected(true);
+    setPoint(prev => {
+      const next = {
+        latitude: Math.max(-85, Math.min(85, Number((prev.latitude + dLat).toFixed(6)))),
+        longitude: Math.max(-180, Math.min(180, Number((prev.longitude + dLng).toFixed(6)))),
+      };
+      cameraTarget.current = Math.abs(shown.current.latitude - next.latitude) + Math.abs(shown.current.longitude - next.longitude) > 0.000001 ? next : null;
+      return next;
+    });
+  };
   const zoomable = usePinZoom(); // Apple and Google pins zoom by pinch only: no buttons that would do nothing
   useEffect(() => {
     if (positioning !== 'gps' || locating) return;
@@ -120,7 +143,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
             dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
           }} onLoading={() => { setReady(false); setFailed(false); }} onReady={() => { setReady(true); setFailed(false); }} onFail={() => { setReady(false); setFailed(true); setCreditsOpen(false); }} />
       </View>
-      <SafeAreaView edges={['top', 'left', 'right']} pointerEvents="box-none" style={styles.top} onLayout={e => setTopHeight(Math.ceil(e.nativeEvent.layout.height))}>
+      <SafeAreaView edges={['top', 'left', 'right']} pointerEvents="box-none" style={styles.top} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopHeight(prev => prev === h ? prev : h); }}>
         <View pointerEvents="box-none" style={[styles.topRow, { flexDirection: row }]}>
           <IconButton compact icon="close" label={c.cancel} onPress={onClose} />
           <View style={[styles.topCard, shadow]}>
@@ -150,6 +173,12 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
         {onLocate && <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />}
         {zoomable && <IconButton compact icon="add" label={c.pinZoomIn} disabled={!ready || zoom >= ZOOM.max} onPress={() => zoomTo(Math.floor(zoom) + 1)} />}
         {zoomable && <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!ready || zoom <= ZOOM.min} onPress={() => zoomTo(Math.ceil(zoom) - 1)} />}
+        {screenReader && <>
+          <IconButton compact icon="chevron-up" label={c.pinNudgeNorth} disabled={!ready} onPress={() => nudgePin(0.0004, 0)} />
+          <IconButton compact icon="chevron-down" label={c.pinNudgeSouth} disabled={!ready} onPress={() => nudgePin(-0.0004, 0)} />
+          <IconButton compact icon="chevron-forward" label={c.pinNudgeEast} disabled={!ready} onPress={() => nudgePin(0, 0.00045)} />
+          <IconButton compact icon="chevron-back" label={c.pinNudgeWest} disabled={!ready} onPress={() => nudgePin(0, -0.00045)} />
+        </>}
         </ScrollView>
       </View>
       {!failed && <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}

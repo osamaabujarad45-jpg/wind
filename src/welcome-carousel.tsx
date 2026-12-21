@@ -21,10 +21,10 @@ const slideCopy: Record<TourSlide, { title: CopyKey; body: CopyKey }> = {
   cash: { title: 'tourCashTitle', body: 'tourCashBody' },
 };
 
-/** The slides for the lines this account can use (SRS ONE-13: a switched-off line is not shown). Signed out, the account's
- *  lines are not known yet, so all four show. Cash and the live map hold for every line. */
+/** The slides for the lines this account can use (SRS ONE-13: a switched-off line is not shown). When capabilities are
+ *  unknown, fail closed to the universal cash & live-map slide instead of advertising unconfirmed lines. */
 export function tourSlides(enabled?: readonly Service[] | null): TourSlide[] {
-  if (!enabled) return ['ride', 'parcel', 'shop', 'cash'];
+  if (!enabled) return ['cash'];
   const slides: TourSlide[] = [];
   if (enabled.includes('ride')) slides.push('ride');
   if (enabled.includes('parcel') || enabled.includes('freight')) slides.push('parcel');
@@ -45,11 +45,11 @@ export const stageSize = (fontScale: number, height: number) => fontScale > 1.5 
 
 export function WelcomeCarousel({ mode, onDone }: { mode: 'onboarding' | 'replay'; onDone: () => void }) {
   const styles = useStyles();
-  const { me, language, setLanguage } = useSession();
+  const { me, publicEnabledServices, language, setLanguage } = useSession();
   const { c, rtl } = useCopy();
   const { width, fontScale, height } = useWindowDimensions();
   const tight = (width <= 360 && fontScale > 1.3) || (width < 390 && fontScale > 1.5); // the name would be cut beside the two pills: the logo carries it alone
-  const slides = tourSlides(me?.capabilities?.enabledServices);
+  const slides = tourSlides(me?.capabilities?.enabledServices ?? publicEnabledServices);
   const [at, setAt] = useState(0);
   const index = Math.min(at, slides.length - 1); // an account change (its lines) can shorten the list under the reader
   const slide = slides[index];

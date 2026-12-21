@@ -19,6 +19,7 @@ COPY=$(realpath -s -- "${1:?backup file}"); OPEN=${2:-} # absolute before the cd
 cd / # the service user's commands never start in a directory it cannot read
 [ -z "$OPEN" ] || [ "$OPEN" = --open ] || { echo "usage: restore.sh <file> [--open]" >&2; exit 1; }
 DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold; SWAP=/etc/wind-db-swap
+EXPECTED_SCHEMA=${WIND_EXPECTED_SCHEMA:-3}
 [ -f "$COPY" ] || { echo "no such backup: $COPY" >&2; exit 1; }
 command -v ss >/dev/null || { echo "restore needs ss (iproute2) to verify the API listener" >&2; exit 1; }
 # Require the guards in the loaded units so they also apply on a reboot during restore.
@@ -114,7 +115,7 @@ finish_swap() { sync && rm -f -- "$SWAP" && sync; }
 # The HTTP answer must come from the listener owned by the API unit, including when reopening after rollback.
 api_listener() { ss -H -ltnp 'src 127.0.0.1 and sport = :4000'; }
 sqlite_response() {
-  /opt/node/bin/node -e 'try {const body = JSON.parse(require("node:fs").readFileSync(0, "utf8")); process.exit(body.ok === true && body.schema === 3 && body.backend !== "postgres" ? 0 : 1)} catch {process.exit(1)}'
+  EXPECTED_SCHEMA="$EXPECTED_SCHEMA" /opt/node/bin/node -e 'try {const want = Number(process.env.EXPECTED_SCHEMA || 3); const body = JSON.parse(require("node:fs").readFileSync(0, "utf8")); process.exit(Number.isSafeInteger(want) && want >= 3 && body.ok === true && body.schema === want && body.backend !== "postgres" ? 0 : 1)} catch {process.exit(1)}'
 }
 ready() {
   local i pid listeners
@@ -240,10 +241,13 @@ EMAIL_RECORDS_JS='
   const needsReview = ["firebase_email_attempts", "recovery_email_proofs", "firebase_resets"].some(
     table => hasTable(table) && db.prepare("SELECT 1 FROM " + table + " LIMIT 1").get());
 '
-STAGED=$(sudo -u wind env DB="$WORK/wind.db" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+STAGED=$(sudo -u wind env DB="$WORK/wind.db" EXPECTED_SCHEMA="$EXPECTED_SCHEMA" WIND_DELETION_LEDGER_PATH="${WIND_DELETION_LEDGER_PATH:-}" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+  const fs = require('node:fs');
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(process.env.DB);
+  const want = Number(process.env.EXPECTED_SCHEMA || 3);
   if (db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').all().length) throw Error('copy failed its integrity check');
+  if (db.prepare('PRAGMA user_version').get().user_version !== want) throw Error('copy schema version mismatch');
   const count = table => db.prepare('SELECT COUNT(*) AS n FROM ' + table).get().n;
   const before = { users: count('users'), orders: count('orders'), cash: count('cash_entries') }; // a file that is not a Wind database throws here
   $EMAIL_RECORDS_JS
@@ -254,10 +258,30 @@ STAGED=$(sudo -u wind env DB="$WORK/wind.db" /opt/node/bin/node --disable-warnin
     'UPDATE firebase_email_attempts SET state = ?, cleanup_at = CASE WHEN state IN (?, ?) THEN 0 ELSE cleanup_at END, ' +
     'retry_until = CASE WHEN state = ? THEN 0 ELSE retry_until END WHERE state IN (?, ?, ?)'
   ).run('retired', 'ready', 'queued', 'queued', 'ready', 'queued', 'sending');
+  let tombstonesReplayed = 0;
+  const ledger = process.env.WIND_DELETION_LEDGER_PATH;
+  if (ledger && fs.existsSync(ledger)) {
+    const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name));
+    const extraSets = ['email', 'plate', 'vehicle', 'heading_city', 'heading_until'].filter(c => userCols.has(c)).map(c => c + ' = NULL');
+    const setSql = [\"phone = 'deleted-' || id\", \"name = '—'\", \"status = 'blocked'\", ...(userCols.has('password') ? [\"password = '!'\"] : []), ...extraSets].join(', ');
+    const scrubUser = db.prepare('UPDATE users SET ' + setSql + \" WHERE id = ? AND phone NOT LIKE 'deleted-%'\");
+    const lines = fs.readFileSync(ledger, 'utf8').split(/\r?\n/).filter(Boolean);
+    for (const line of lines) {
+      const entry = JSON.parse(line);
+      if (Number.isSafeInteger(entry.userId) && entry.userId > 0) {
+        const res = scrubUser.run(entry.userId);
+        if (hasTable('saved_places')) db.prepare('DELETE FROM saved_places WHERE user_id = ?').run(entry.userId);
+        if (hasTable('hidden_recipients')) db.prepare('DELETE FROM hidden_recipients WHERE user_id = ?').run(entry.userId);
+        if (hasTable('driver_locations')) db.prepare('DELETE FROM driver_locations WHERE driver_id = ?').run(entry.userId);
+        if (hasTable('recovery_email_proofs')) db.prepare('DELETE FROM recovery_email_proofs WHERE user_id = ?').run(entry.userId);
+        if (res.changes) tombstonesReplayed++;
+      }
+    }
+  }
   db.exec('COMMIT; PRAGMA wal_checkpoint(TRUNCATE)');
   if (hasTable('email_codes') && count('email_codes') > 0) throw Error('copy retained email codes');
   db.close();
-  console.log('copy ok', JSON.stringify(before));
+  console.log('copy ok', JSON.stringify({ ...before, ...(tombstonesReplayed ? { tombstonesReplayed } : {}) }));
   if (needsReview) console.log('email reconciliation required');
 " 8<&-)
 printf '%s\n' "$STAGED"

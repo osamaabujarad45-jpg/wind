@@ -34,16 +34,33 @@ gradle.taskGraph.whenReady { graph ->
 // END WIND RELEASE GUARD
 `;
 
-module.exports = config => withAndroidManifest(withAppBuildGradle(config, config => {
-  if (config.modResults.language !== 'groovy') throw new Error('Wind release guard expects the SDK 57 Groovy Android template.');
-  config.modResults.contents = config.modResults.contents.replace(/\n\/\/ BEGIN WIND RELEASE GUARD[\s\S]*?\/\/ END WIND RELEASE GUARD\n/g, '') + guard;
-  return config;
-}), config => {
+module.exports = config => withAndroidManifest(withAppBuildGradle(config, mod => {
+  if (mod.modResults.language !== 'groovy') throw new Error('Wind release guard expects the SDK 57 Groovy Android template.');
+  mod.modResults.contents = mod.modResults.contents.replace(/\n\/\/ BEGIN WIND RELEASE GUARD[\s\S]*?\/\/ END WIND RELEASE GUARD\n/g, '') + guard;
+  return mod;
+}), mod => {
   // No map key uses the route preview; discard metadata left by an earlier keyed prebuild.
   if (!(process.env.GOOGLE_MAPS_ANDROID_KEY ?? process.env.GOOGLE_MAPS_API_KEY)) {
-    for (const application of config.modResults.manifest.application ?? []) {
+    for (const application of mod.modResults.manifest.application ?? []) {
       if (application['meta-data']) application['meta-data'] = application['meta-data'].filter(item => item.$?.['android:name'] !== 'com.google.android.geo.API_KEY');
     }
   }
-  return config;
+  // Phase 17 defense-in-depth: consumer/control flavors must never emit background GPS or location FGS in AndroidManifest.
+  if (config.extra?.backgroundLocationEnabled === false) {
+    const forbidden = new Set([
+      'android.permission.ACCESS_BACKGROUND_LOCATION',
+      'android.permission.FOREGROUND_SERVICE_LOCATION',
+      'android.permission.FOREGROUND_SERVICE',
+    ]);
+    const manifest = mod.modResults.manifest;
+    if (Array.isArray(manifest['uses-permission'])) {
+      manifest['uses-permission'] = manifest['uses-permission'].filter(item => !forbidden.has(item?.$?.['android:name']));
+    }
+    for (const application of manifest.application ?? []) {
+      if (Array.isArray(application.service)) {
+        application.service = application.service.filter(svc => !/\blocation\b/i.test(String(svc?.$?.['android:foregroundServiceType'] ?? '')));
+      }
+    }
+  }
+  return mod;
 });

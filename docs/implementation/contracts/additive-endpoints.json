@@ -71,6 +71,7 @@
       "registrar": "registerRuntimeRoutes",
       "endpoints": [
         { "method": "GET", "path": "/api/runtime/configuration", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/runtime/flags", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/runtime/capabilities", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/runtime/diagnostics", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/admin/runtime", "anonymousStatus": 401 }
@@ -862,6 +863,88 @@
       "registrar": "registerWalletRoutes",
       "endpoints": [
         { "method": "GET", "path": "/api/me/wallet", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p63-sqlite-driver-docs",
+      "source": "server/domain/driver-docs.ts",
+      "registrar": "registerDriverDocsRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/driver-docs/:driverId", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/driver-docs/:driverId", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/driver-docs/:driverId/revoke", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p0g-sqlite-push-outbox",
+      "source": "server/domain/sqlite-outbox.ts",
+      "registrar": "registerOutboxAdminRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/outbox/review", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/outbox/:id/dismiss", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p0e-runtime-intake",
+      "source": "server/domain/intake.ts",
+      "registrar": "registerIntakeRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/intake", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/intake", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p23-place-codes",
+      "source": "server/domain/place-codes.ts",
+      "registrar": "registerPlaceCodeRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/place-codes", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/place-codes/revoke", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/place-codes/([^/]+)", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p24-batch-parcel",
+      "source": "server/domain/batch-parcel.ts",
+      "registrar": "registerBatchParcelRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/orders/batch", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p31-treasury-cm1",
+      "source": "server/domain/treasury.ts",
+      "registrar": "registerTreasuryRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/treasury/summary", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/treasury/export", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p36-merchant-kds",
+      "source": "server/domain/merchant-kds.ts",
+      "registrar": "registerMerchantKdsRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/merchant/kds", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/merchant/busy", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p37-dispatch-pair-blocks",
+      "source": "server/domain/dispatch-chaos.ts",
+      "registrar": "registerPairBlockRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/me/pair-blocks", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/me/pair-blocks", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/me/pair-blocks/remove", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "p43-corridor-reliability",
+      "source": "server/domain/corridor-board.ts",
+      "registrar": "registerCorridorBoardRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/corridors/reliability", "anonymousStatus": 200 }
       ]
     }
   ]

@@ -14,10 +14,26 @@
       "node": "24.12.0",
       "autoIncrement": true,
       "environment": "production",
-      "channel": "production"
+      "channel": "production",
+      "env": {
+        "WIND_APP_FLAVOR": "consumer"
+      }
     },
     "production-apk": {
       "extends": "production",
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "captain-production": {
+      "extends": "production",
+      "channel": "captain-production",
+      "env": {
+        "WIND_APP_FLAVOR": "captain"
+      }
+    },
+    "captain-production-apk": {
+      "extends": "captain-production",
       "android": {
         "buildType": "apk"
       }

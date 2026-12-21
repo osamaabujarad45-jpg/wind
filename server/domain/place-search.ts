@@ -51,7 +51,7 @@ export function registerPlaceSearchRoutes(route: Register, guards: Guards, geoco
     if (at > now) await new Promise(r => setTimeout(r, at - now));
     try {
       const res = await fetch(`${base}/search?${new URLSearchParams({ q, format: 'jsonv2', limit: '20', 'accept-language': lang,
-        countrycodes: 'ps', viewbox: '34.2,32.6,35.6,31.2', bounded: '1', addressdetails: '1' })}`, { headers: { 'User-Agent': 'Wind/1.0 (delivery app; small pilot)' }, signal: AbortSignal.timeout(5000) });
+        countrycodes: 'ps', viewbox: '34.2,32.6,35.6,31.2', bounded: '1', addressdetails: '1' })}`, { redirect: 'error', headers: { 'User-Agent': 'Wind/1.0 (delivery app; small pilot)' }, signal: AbortSignal.timeout(5000) });
       if (!res.ok) throw new Error(`geocoder ${res.status}`);
       const rows = await res.json();
       if (!Array.isArray(rows)) throw new Error('geocoder reply is not a list'); // an error body must never be cached as "no places"

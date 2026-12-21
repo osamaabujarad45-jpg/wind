@@ -7,7 +7,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, errorCode } from './api';
 import { city, crowKm, foldPlace, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
 import { ServiceIcon } from './parts';
-import { searchPlaces } from './place-search';
+import { rerankLocalHits, searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
 import { LINK_INPUT_LIMIT, placeInputValue, sharedSearchInput, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
@@ -25,6 +25,8 @@ const kindIcons: Record<string, IconName> = { town: 'business-outline', area: 'm
 // GEO-03: why a shared location cannot be used, in the words of the copy block.
 export const sharedMessage = { out_of_range: 'sharedLocationRange', outside_area: 'sharedLocationOutside', short_plus_code: 'sharedLocationShortCode',
   bad_plus_code: 'sharedLocationBadCode', bad_link: 'sharedLocationNoLink' } as const satisfies Record<SharedLocationError, CopyKey>;
+
+export { rerankLocalHits };
 
 /** Formats straight-line distance from the user's current anchor to a search result row (SCREENS.md P-Search). */
 export function formatSearchDistance(from: Point | null, to: Point | null | undefined, unit: string): string {
@@ -86,6 +88,13 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const term = location ? '' : inputText;
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
   const suggestSeq = useRef(0);
+  const widerAbort = useRef<AbortController | null>(null);
+  const abortWider = () => {
+    const active = widerAbort.current;
+    widerAbort.current = null;
+    if (active) try { active.abort(); } catch { /* ignore runtime abort errors */ }
+  };
+  useEffect(() => abortWider, []);
   useEffect(() => { inputs.current[field]?.focus(); }, [field]);
   const nearText = near ? `&near=${near.latitude.toFixed(4)},${near.longitude.toFixed(4)}` : '';
   const distanceOrigin = distanceFrom !== undefined ? distanceFrom : near;
@@ -108,6 +117,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
       live = false;
       if (suggestSeq.current === seq) suggestSeq.current = seq + 1;
       clearTimeout(timer);
+      abortWider();
       try { asking.abort(); } catch { /* ignore runtime abort errors; seq + live still drop stale answers */ }
     };
   }, [intent]);
@@ -168,15 +178,19 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     && !saved.some(s => s.saved?.point && samePlace({ name: s.note, ...s.saved.point }, hit)));
   const searchWider = () => {
     if (wideKey === undefined || !isCurrent()) return;
+    abortWider();
+    const asking = new AbortController();
+    widerAbort.current = asking;
     const request = { key: wideKey, hits: null };
     setWider(request);
-    api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`)
-      .then(r => setWider(w => w === request ? { ...request, hits: r.hits.filter(hit => servedCity(hit)) } : w))
-      .catch(e => setWider(w => w === request ? { ...request, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w));
+    api<{ hits: Hit[] }>(`/places/search?q=${encodeURIComponent(term)}&lang=${language}${nearText}`, undefined, 'GET', asking.signal)
+      .then(r => { if (!asking.signal.aborted) setWider(w => w === request ? { ...request, hits: r.hits.filter(hit => servedCity(hit)) } : w); })
+      .catch(e => { if (!asking.signal.aborted) setWider(w => w === request ? { ...request, hits: [], failed: errorCode(e) === 'too_many_attempts' ? c.err_too_many_attempts : c.searchMapFailed } : w); });
   };
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
   const clearField = (which: TripField) => {
     suggestSeq.current++;
+    abortWider();
     setAnswer(null);
     setWider(null);
     setQuery(q => ({ ...q, [which]: '' }));
@@ -232,13 +246,13 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
           {!savedStops.length && !recentStops.length && serviceCities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
         </>}
         {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
-        {shownHits?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
+        {(shownHits && !near && distanceOrigin ? rerankLocalHits(shownHits, distanceOrigin) : shownHits)?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
           detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => { if (isCurrent()) pick({ city: p.city, point: null, note: '' }); }} />)}
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
-        {wideHits?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
+        {(wideHits && !near && distanceOrigin ? rerankLocalHits(wideHits, distanceOrigin) : wideHits)?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
           detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&

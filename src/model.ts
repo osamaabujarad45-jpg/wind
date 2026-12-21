@@ -179,8 +179,10 @@ export const defaultSettings = {
   shopAgreeLimit: 0.1, shopAcceptMinutes: 5, shopConsentMinutes: 5, shopNoCaptainMinutes: 10, shopDispatchLeadMinutes: 15, shopHandoverMinutes: 10,
 };
 export type Settings = typeof defaultSettings;
+/** ADM-12: shared integer-agorot ceiling threshold (never rounds fractional ceilings up; +1e-9 guards IEEE-754 n.99*100). */
+export const cashCeilingMinor = (ceiling: number) => Math.floor(ceiling * 100 + 1e-9);
 /** ADM-12: true when an order's highest reachable door cash (₪) is above the per-order ceiling. */
-export const overCashCeiling = (s: Pick<Settings, 'orderCashCeiling'>, price: number) => price > s.orderCashCeiling;
+export const overCashCeiling = (s: Pick<Settings, 'orderCashCeiling'>, price: number) => Math.round(price * 100) > cashCeilingMinor(s.orderCashCeiling);
 export type Referral = { code: string; reward: number; joined: number; earned: number; credits: { code: string; amount: number; expiresAt: number }[] };
 export const fractionSettings: (keyof Settings)[] = ['sharedDiscount', 'plusDiscount', 'commission', 'proCommission', 'nightExtra', 'shopAgreeLimit'];
 
@@ -207,6 +209,58 @@ export function invalidSetting(values: Record<string, number>): keyof Settings |
     if (ceiling === undefined || !Number.isFinite(value) || value < 0 || (value === 0 && !zeroAllowedSettings.has(key as keyof Settings)) || value > ceiling) return key as keyof Settings;
   }
   return null;
+}
+
+/** Validate a server-published service allowlist (fails closed to null on missing/malformed payloads). */
+export function parseEnabledServices(raw: unknown): Service[] | null {
+  if (!Array.isArray(raw)) return null;
+  const valid = services.filter(s => raw.includes(s));
+  return valid.length ? valid : null;
+}
+
+/** ONE-13: only show or edit tariffs that belong to active service lines (or core cash/commission controls). */
+export function settingVisible(
+  key: keyof Settings,
+  enabled?: readonly Service[] | null,
+  options?: { payrollAvailable?: boolean; pooling?: boolean; subscriptions?: boolean },
+): boolean {
+  const has = (s: Service) => (enabled ? enabled.includes(s) : s === 'parcel');
+  switch (key) {
+    case 'parcelPrice':
+    case 'parcelLarge':
+      return has('parcel');
+    case 'pickupPayPerKm':
+      return options?.payrollAvailable !== false && (has('parcel') || has('freight') || has('shop'));
+    case 'rideBase':
+    case 'ridePerKm':
+      return has('ride');
+    case 'sharedDiscount':
+      return has('ride') && options?.pooling !== false;
+    case 'freightBase':
+    case 'freightPerKm':
+    case 'freightLarge':
+    case 'loadingHelp':
+      return has('freight');
+    case 'perMinute':
+    case 'nightExtra':
+      return has('ride') || has('freight');
+    case 'shopAgreeLimit':
+    case 'shopAcceptMinutes':
+    case 'shopConsentMinutes':
+    case 'shopNoCaptainMinutes':
+    case 'shopDispatchLeadMinutes':
+    case 'shopHandoverMinutes':
+      return has('shop');
+    case 'plusDiscount':
+    case 'proCommission':
+    case 'plusPrice':
+    case 'proPrice':
+      return options?.subscriptions !== false;
+    case 'commission':
+    case 'driverCashCap':
+    case 'orderCashCeiling':
+      return true;
+  }
 }
 
 export type User = {
@@ -255,7 +309,7 @@ export type Order = {
   pendingPickup?: { id: string; point: Point; note: string; expiresAt: number } | null;
   bookedPickupPoint?: Point | null;
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;
-  status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; rating: number | null;
+  status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; proofLocked?: boolean; rating: number | null;
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only
   returnCode: string | null; exceptionReason: ExceptionReason | typeof pickupRefusal | null; exceptionDetail: PickupRefusalDetail | null; dispute: Dispute | null; sharing: boolean; scheduledFor: number | null; discount: number;
   reattemptAllowed?: boolean; // SHIP-08, admin view of a held parcel or freight order

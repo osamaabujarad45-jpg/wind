@@ -565,6 +565,7 @@ const closest = <T extends Point>(list: T[], point: Point) => list.reduce<{ item
   const km = crowKm(point, item);
   return !best || km < best.km ? { item, km } : best;
 }, null);
+const ARABIC_SCRIPT = /[\u0600-\u06FF]/;
 const label = (row: Pick<Row, 'ar' | 'en'>, lang: Lang) => (lang === 'ar' ? row.ar || row.en : row.en || row.ar);
 
 function rowMeta(row: Row, point: Point): Pick<SuggestHit, 'placeKey' | 'source' | 'contactStatus' | 'dataBuilt'> {
@@ -765,7 +766,8 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
       || (wholeKeyLatin.length > 0 && (row.keys.some(key => wholeKeyLatin.some(v => key.startsWith(v))) || row.latinKeys.some(key => wholeKeyLatin.some(v => key.startsWith(v)))))
     );
     const wholeBonus = exactWhole ? 60 : exactLatinWhole ? 52 : literalPrefix ? 30 : latinPrefix ? 24 : 0;
-    const score = wholeBonus + exactLiteral * 7 + exactFolded * 4 + primaryMatched * 2 + areaMatched * 1.5 + exactArea * 2 - row.rank * 5 - distance;
+    const arabicBonus = lang === 'ar' && ARABIC_SCRIPT.test(row.ar) ? 6 : 0;
+    const score = wholeBonus + arabicBonus + exactLiteral * 7 + exactFolded * 4 + primaryMatched * 2 + areaMatched * 1.5 + exactArea * 2 - row.rank * 5 - distance;
     scored.push({ row, point, score });
   }
   scored.sort((a, b) => b.score - a.score);
@@ -782,9 +784,8 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
       if (!isLoc(row.kind)) continue;
     }
     if (!servedCity(point)) continue;
-    // Dedupe cleanly by folded nameKey + proximity: 3.5 km for town/area pairs and town/area-vs-street (so "Albireh" + "al Bireh"
-    // and town+street collapse, with the town/area replacing an earlier same-name street instead of being swallowed or duplicated),
-    // and 150 m for POIs (collapsing node+building duplicates while keeping distinct same-name branches in the same town visible).
+    // Dedupe cleanly by folded nameKey + proximity: 3.5 km for town/area pairs, town/area-vs-street, and split segments
+    // of the same street inside the same town; 150 m for POIs (keeping distinct same-name branches visible).
     const name = label(row, lang);
     const fk = nameKey(foldPlace(name));
     const lk = foldLatinVariants(fk)[0] ?? fk;
@@ -792,7 +793,7 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
       if (e.key !== fk && e.latinKey !== lk) return false;
       if (isLoc(row.kind) && !isLoc(e.kind)) return false; // a POI or street emitted first must never swallow the town/area itself
       if (!isLoc(row.kind) && isLoc(e.kind) && row.kind !== 'street') return false; // keep distinct POIs alongside the town
-      const limitKm = (isLoc(row.kind) || isLoc(e.kind)) ? 3.5 : 0.15;
+      const limitKm = (isLoc(row.kind) || isLoc(e.kind) || (row.kind === 'street' && e.kind === 'street')) ? 3.5 : 0.15;
       return crowKm(e.point, point) < limitKm;
     });
     if (duplicate) continue;
@@ -837,9 +838,11 @@ export function pinLabel(point: Point, lang: Lang, withdrawals: readonly PlaceWi
   if (!served) return { name: '', detail: '' };
   const data = index();
   // Overlapping town bounds do not make a neighbouring town's POI, street or contacts the label for this pin.
-  const poi = closest(nearby(data.pois, point, 1).filter(row => servedCity(row) === served && !rowRecordWithdrawn(row, row, withdrawals)), point);
-  const street = closest(nearby(data.streets, point, 1).filter(row => servedCity(row) === served && !rowRecordWithdrawn(row.row, row, withdrawals)), point);
-  const area = closest(nearby(data.areas, point, 3).filter(row => servedCity(row) === served && !rowRecordWithdrawn(row, row, withdrawals)), point);
+  // In Arabic mode, skip Latin-only OSM rows so a dropped pin never flashes a raw English tag over an Arabic area/town.
+  const usableForLang = (row: Row) => lang !== 'ar' || ARABIC_SCRIPT.test(row.ar);
+  const poi = closest(nearby(data.pois, point, 1).filter(row => servedCity(row) === served && usableForLang(row) && !rowRecordWithdrawn(row, row, withdrawals)), point);
+  const street = closest(nearby(data.streets, point, 1).filter(row => servedCity(row) === served && usableForLang(row.row) && !rowRecordWithdrawn(row.row, row, withdrawals)), point);
+  const area = closest(nearby(data.areas, point, 3).filter(row => servedCity(row) === served && usableForLang(row) && !rowRecordWithdrawn(row, row, withdrawals)), point);
   const selected = poi && poi.km < 0.04 ? poi.item
     : street && street.km < 0.12 ? street.item.row
     : poi && poi.km < 0.1 ? poi.item

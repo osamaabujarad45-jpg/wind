@@ -38,6 +38,8 @@ while [ "$#" -gt 0 ]; do
 done
 cd / # the service user's commands never start in a directory it cannot read
 RELEASES=/opt/wind-releases; LIVE=/opt/windapi; DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold
+SWAP=/etc/wind-db-swap
+EXPECTED_SCHEMA=${WIND_EXPECTED_SCHEMA:-3}
 command -v ss >/dev/null || { echo "install needs ss (iproute2) to verify the API listener" >&2; exit 1; }
 exec 8<"$DATA"
 flock -n 8 || { echo "another install, restore or backup is running" >&2; exit 1; }
@@ -83,7 +85,7 @@ write_install_hold() {
   } > "$HOLD.new" && mv -f -- "$HOLD.new" "$HOLD" && sync
 }
 sqlite_response() {
-  /opt/node/bin/node -e 'try {const body = JSON.parse(require("node:fs").readFileSync(0, "utf8")); process.exit(body.ok === true && body.schema === 3 && body.backend !== "postgres" ? 0 : 1)} catch {process.exit(1)}'
+  EXPECTED_SCHEMA="$EXPECTED_SCHEMA" /opt/node/bin/node -e 'try {const want = Number(process.env.EXPECTED_SCHEMA || 3); const body = JSON.parse(require("node:fs").readFileSync(0, "utf8")); process.exit(Number.isSafeInteger(want) && want >= 3 && body.ok === true && body.schema === want && body.backend !== "postgres" ? 0 : 1)} catch {process.exit(1)}'
 }
 ready() { # The service answers /api/ready on the live listener within $1 seconds.
   local i pid listeners
@@ -106,10 +108,12 @@ point() { # $1 release directory: /opt/windapi -> $1 in one rename
 snapshot() { # $1 source, $2 target: a read-only source (never creates a file), VACUUM INTO, checked, as the service user
   sudo -u wind env SRC="$1" DST="$2" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
 const { DatabaseSync } = require('node:sqlite');
-const src = new DatabaseSync(process.env.SRC, { readOnly: true });
-src.exec(\"VACUUM INTO '\" + process.env.DST + \"'\"); src.close();
-const copy = new DatabaseSync(process.env.DST, { readOnly: true });
-if (Object.values(copy.prepare('PRAGMA quick_check').get())[0] !== 'ok') throw Error('snapshot failed quick_check');
+const src = new DatabaseSync(process.env.SRC, { readOnly: true, timeout: 5000 });
+const escaped = process.env.DST.replace(/'/g, \"''\");
+src.exec(\"VACUUM INTO '\" + escaped + \"'\"); src.close();
+const copy = new DatabaseSync(process.env.DST, { readOnly: true, timeout: 5000 });
+if (Object.values(copy.prepare('PRAGMA integrity_check').get())[0] !== 'ok') throw Error('snapshot failed integrity_check');
+if (copy.prepare('PRAGMA foreign_key_check').all().length) throw Error('snapshot failed foreign_key_check');
 for (const t of ['users', 'orders', 'cash_entries', 'security_events']) copy.prepare('SELECT COUNT(*) AS n FROM ' + t).get();
 copy.close();" 8<&-
 }
@@ -163,11 +167,12 @@ recover() {
           as_wind sh -c 'umask 077; cp -- "$1" "$2"' sh "$CHECKPOINT" "$DB.rollback-$STAMP" \
             || { fatal "could not stage the checkpoint; the live database is unchanged"; return; }
         fi
+        { touch -- "$SWAP" && sync; } || { fatal "could not guard the rollback database swap"; return; }
         for suffix in '' -wal -shm; do
           [ ! -e "$DB$suffix" ] || as_wind mv -Tf -- "$DB$suffix" "$DB.failed-$STAMP$suffix" || { fatal "could not move the candidate's database aside"; return; }
         done
         if [ -n "$CHECKPOINT" ]; then as_wind mv -Tf -- "$DB.rollback-$STAMP" "$DB" || { fatal "could not put the checkpoint in place"; return; }; fi
-        sync
+        { sync && rm -f -- "$SWAP" && sync; } || { fatal "could not clear the rollback swap marker"; return; }
         say "the database is back at the checkpoint; the candidate's file is $DB.failed-$STAMP"
       fi
       # A legacy directory not yet moved is still in place; otherwise the pointer goes back.

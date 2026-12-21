@@ -8,6 +8,11 @@
 import type { SQLInputValue } from 'node:sqlite';
 import type { User } from '../../src/model.ts';
 import type { Row, WriteResult } from '../db/persistence.ts';
+import { holdsPhoneNumber } from './phone-identity.ts';
+
+// Clean structured office/safe receipt IDs (e.g. SAFE-2026-114) contain year+sequence digits;
+// all other evidenceRef values run through the full holdsPhoneNumber detector (landlines, international, Arabic-Indic, fullwidth).
+const STRUCTURED_RECEIPT_REF = /^[A-Za-z]{2,12}-(?:19|20)\d{2}-\d{1,6}$/;
 
 type Fail = (status: number, message: string) => never;
 type Register = (method: string, path: string, handler: (ctx: { user: User; params: string[]; body: Row }) => Promise<unknown>) => unknown;
@@ -41,8 +46,9 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
     await deps.needCashFinance(user);
     if (!['confirm', 'dispute'].includes(body.decision)) deps.fail(400, 'invalid_input');
     const reason = deps.text(body.reason, 500);
-    if (reason.length < 5) deps.fail(400, 'invalid_input');
+    if (reason.length < 5 || holdsPhoneNumber(reason)) deps.fail(400, 'invalid_input');
     const evidenceRef = body.evidenceRef == null ? null : deps.text(body.evidenceRef, 200);
+    if (evidenceRef && !STRUCTURED_RECEIPT_REF.test(evidenceRef) && holdsPhoneNumber(evidenceRef)) deps.fail(400, 'invalid_input');
     const entry = (await deps.one("SELECT * FROM cash_entries WHERE id = ? AND kind = 'remittance'", Number(params[0]))) ?? deps.fail(404, 'not_found');
     await deps.lockCashDriver(entry.driver_id);
     if (!(await deps.run("UPDATE cash_entries SET status = ?, decided_at = ?, resolved_by = ?, resolution_note = ? WHERE id = ? AND status = 'pending'",

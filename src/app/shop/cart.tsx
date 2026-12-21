@@ -7,7 +7,8 @@ import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-rou
 import { api, ApiError, errorCode, storage, useApi } from '../../api';
 import { apiSessionRevision, serverOffset } from '../../api-client';
 import { pendingOutcome } from '../../booking';
-import { basketIdentity, newShopCheckout, readShopCheckout, readShopDelivery, shopCheckoutBody, shopCheckoutKey, shopCheckoutLimits as limits, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
+import { matchesShopCheckout, newShopCheckout, readShopCheckout, readShopDelivery, shopCheckoutBody, shopCheckoutKey, shopCheckoutLimits as limits, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
+import { shopBasketTermsPath, shopGoodsTerms, supportsShopBasketTerms } from '../../shop-order-contract';
 import { city, goodsCapFor, isServiceCity, isolate, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
 import { readHomeDestination, shopAddressForOrder } from '../../personal-services';
 import PinSheet from '../../pin-sheet';
@@ -84,15 +85,30 @@ export default function ShopCart() {
     if (!key || !current()) return;
     const contents = await storedCart(true); // the persisted basket, not this tab's copy (review M2)
     if (!current()) return;
-    if (contents && basketIdentity(contents) === command.basket) await clearCart(true);
+    if (contents && matchesShopCheckout(command, contents)) await clearCart(true);
     if (!current()) return;
     await clearCheckout(current);
     if (current() && visible.current) router.replace(`/order/${orderId}`);
   }, [key, clearCheckout]);
+  const checkTermsSupport = useCallback(async (current: () => boolean) => {
+    try {
+      const health = await api<unknown>(shopBasketTermsPath);
+      if (!current()) return false;
+      if (supportsShopBasketTerms(health)) return true;
+      setError(c.err_service_unavailable);
+    } catch (e) { if (current()) setError(err(e)); }
+    return false;
+  }, [c.err_service_unavailable, err]);
   const send = useCallback(async (command: ShopCheckout, delivery: ShopDelivery, current: () => boolean, recovering = false) => {
     if (!key || !current()) return;
+    let body: ReturnType<typeof shopCheckoutBody>;
+    try { body = shopCheckoutBody(command, delivery); }
+    catch { if (current()) setError(c.bookingStorageError); return; }
+    // Receipt lookup already ran. Never let capability loss discard a pending command or downgrade its wire.
+    if (recovering && typeof body.expectedGoodsAgorot === 'object'
+      && (!await checkTermsSupport(current) || !current() || Date.now() + serverOffset() >= command.commandExpiresAt)) return;
     let order: Order;
-    try { order = await api<Order>('/orders', shopCheckoutBody(command, delivery)); }
+    try { order = await api<Order>('/orders', body); }
     catch (e) {
       if (!current()) return;
       const code = errorCode(e);
@@ -103,7 +119,7 @@ export default function ShopCart() {
         await clearCheckout(current);
         if (current()) {
           setPending(null);
-          const needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed';
+          const needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed' || code === 'shop_paused';
           setCartNeedsRefresh(needsReview);
           if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
         }
@@ -112,7 +128,7 @@ export default function ShopCart() {
       return;
     }
     await finish(command, order.id, current);
-  }, [key, c, clearCheckout, finish]);
+  }, [key, c, clearCheckout, finish, checkTermsSupport]);
   const check = useCallback(async (focused: () => boolean, action?: CheckoutRecoveryAction) => {
     if (!key) return;
     const revision = apiSessionRevision(), current = () => focused() && revision === apiSessionRevision();
@@ -153,7 +169,7 @@ export default function ShopCart() {
       if (answer.state === 'absent') {
         const contents = delivery ? await storedCart(true) : null;
         if (!current()) return;
-        const restored = delivery && contents && basketIdentity(contents) === command.basket ? delivery : null;
+        const restored = delivery && contents && matchesShopCheckout(command, contents) ? delivery : null;
         await clearCheckout(current, keepDraft);
         if (!current()) return;
         setPending(null);
@@ -241,8 +257,12 @@ export default function ShopCart() {
         const saved = readShopCheckout(await storage.get(key, true));
         if (!current()) return;
         if (saved) { setPending(saved); return; }
+        // Re-check every new confirmation; a capability from session login or an old catalogue is not authority.
+        if (!await checkTermsSupport(current) || !current()) return;
         const command = newShopCheckout(cart);
-        const delivery: ShopDelivery = { requestId: command.requestId, expectedGoodsAgorot: goods, agreeLimit: limit,
+        // Both the pending delivery and the POST retain these versioned terms. An older client cannot
+        // replay them as a number, and an older server strictly refuses the object if a replica changes.
+        const delivery: ShopDelivery = { requestId: command.requestId, expectedGoodsAgorot: shopGoodsTerms(goods), agreeLimit: limit,
           expectedDeliveryFeeAgorot: cart.deliveryFeeAgorot, expectedServiceFeeAgorot: cart.serviceFeeAgorot,
           dropoffCity, dropoffPoint: point, dropoffNote: note.trim(), contact: deliveryContact,
           ...(!payCash && { paymentMethod: selectedRail }) };

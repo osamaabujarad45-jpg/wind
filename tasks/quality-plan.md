@@ -1,5 +1,7 @@
 # Implementation Plan: Wind quality initiative from REA patterns
 
+Apply the [v5.1 priority order](wind-v5.1-plan.md) and [audit evidence boundaries](wind-v5.1-audit.md) to these Q01–Q19 tasks. Run tests in the remote Docker sandbox. Parcel readiness uses synthetic providers and leaves live delivery and restoration open.
+
 ## Overview
 
 This plan implements the approved quality specifications in
@@ -26,8 +28,8 @@ acceptance evidence is recorded for the current candidate revision.
   behind build-time and runtime gates with explicit provenance and budgets.
 - Keep payment-provider, goods-COD, shop scheduling, document upload and other
   owner-gated capabilities disabled until their own contracts are approved.
-- Use the physical SM-A5360 for Android acceptance and the Docker cloud runner
-  for heavy tests. Never substitute an emulator or simulator.
+- Use the physical OPPO CPH2127 for Android acceptance and the Docker cloud runner
+  for all tests and builds. Never substitute an emulator or simulator.
 - Make each slice additive and rollback-friendly. One writer owns a file during
   a slice. A slice ends with focused verification before the next one starts.
 
@@ -96,7 +98,7 @@ their contracts exist. Money, persistence and release tasks remain sequential.
 - Every task in `tasks/quality-todo.md` is checked with evidence.
 - App and server typechecks, lint, full tests, contracts, persistence, parity,
   design, security and readiness gates pass in the Docker sandbox.
-- Required Android flows pass on the physical SM-A5360.
+- Required Android flows pass on the physical OPPO CPH2127.
 - The exact artifact, revision, monitoring, backup and rollback path are
   recorded.
 - Required independent reviewers return `APPROVED` or `LGTM` on the final diff.

@@ -1,6 +1,6 @@
 // Live map and order details for the customer, assigned captain and support.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion, ZoomIn } from '../../motion';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -136,7 +136,14 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [advanceLocked, setAdvanceLocked] = useState<string | null>(null);
   const advanceAttempt = useRef<{ orderId: number; body: AdvanceRequest } | null>(null);
   const [proofReset, setProofReset] = useState({ id, reason: '', done: false });
-  const [problem, setProblem] = useState<{ reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }>({ reason: 'absent', note: '' });
+  const problemContext = `${id}:${polled?.status}`;
+  const [problemState, setProblemState] = useState<{ context: string; reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }>({ context: problemContext, reason: 'absent', note: '' });
+  const problem = problemState.context === problemContext ? problemState : { context: problemContext, reason: 'absent' as const, note: '' };
+  const setProblem = (next: { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string } | ((prev: { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }) => { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string })) =>
+    setProblemState(prev => {
+      const base = prev.context === problemContext ? prev : { context: problemContext, reason: 'absent' as const, note: '' };
+      return { ...(typeof next === 'function' ? next(base) : next), context: problemContext };
+    });
   const [sealProof, setSealProof] = useState<{ context: string; checks: Record<number, boolean> }>({ context: proofContext, checks: {} });
   const seals = sealProof.context === proofContext ? sealProof.checks : {};
   const setSeals = (checks: Record<number, boolean>) => setSealProof({ context: proofContext, checks });
@@ -263,8 +270,29 @@ function OrderDetail({ me }: { me: Me | null }) {
     if (prior !== null) setSheetOpen(prior);
   }, [focusedPanel]);
 
+  // Android hardware Back closes focused panels before leaving the order screen.
+  useEffect(() => {
+    if (!focusedPanel) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (safetyOpen) { setSafety({ id, open: false }); openPanels.current.delete('safety'); }
+      else if (problemOpen) { setProblemSheet(null); openPanels.current.delete('problem'); }
+      else if (cancelOpen) { setCancelSheet({ id, open: false }); openPanels.current.delete('cancel'); }
+      else return false;
+      if (openPanels.current.size === 0 && sheetBeforePanel.current !== null) {
+        const prior = sheetBeforePanel.current;
+        sheetBeforePanel.current = null;
+        setSheetOpen(prior);
+      }
+      return true;
+    });
+    return () => sub.remove();
+  }, [focusedPanel, safetyOpen, problemOpen, cancelOpen, id]);
+
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
-  if (!order || !me) return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText>{error ? <Loading failed onRetry={reload} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={2} decorative /></View>}</Screen></View>;
+  if (!order || !me) {
+    const terminal = error === 'not_found' || error === 'forbidden';
+    return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText>{terminal ? <Button title={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} /> : error ? <Loading failed onRetry={reload} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={2} decorative /></View>}</Screen></View>;
+  }
 
   const role = me.user.role;
   const isCustomer = role === 'customer', isDriver = role === 'driver', isAdmin = role === 'admin';
@@ -341,9 +369,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   const codeShort = needsCode && !/^\d{4}$/.test(code) && (code !== '' || rideAction === 'boarding' || needsParcelPickupCode);
   // The advance button's state, in one place: what is announced is exactly what the button shows.
   const advanceShown = order.status !== 'on_hold' && !order.safetyHold && !(order.service === 'shop' && order.status === 'at_pickup') && !(order.status === 'returning' && order.supportHasGoods);
-  const advanceDisabled = !!busy || rideAction === 'locked' || codeShort || doorStep && !doorReady || order.service === 'shop' && order.status === 'in_transit' && !sealsReady(order, seals);
+  const advanceDisabled = !!busy || !!order.proofLocked || rideAction === 'locked' || codeShort || doorStep && !doorReady || order.service === 'shop' && order.status === 'in_transit' && !sealsReady(order, seals);
   const advanceLoading = busy === 'advance' || busy === 'arrive';
-  const advanceReason = order.service === 'shop' && order.status === 'in_transit' && !sealsReady(order, seals) ? c.shopSealsNeeded : doorStep && !doorValid ? c.doorInvalid : doorStep && !doorReady ? c.doorReasonHint : rideAction === 'locked' ? undefined : codeShort ? (code ? c.codeFourDigits : codeLabel) : c.wait_busy;
+  const advanceReason = order.proofLocked ? c.err_proof_locked : order.service === 'shop' && order.status === 'in_transit' && !sealsReady(order, seals) ? c.shopSealsNeeded : doorStep && !doorValid ? c.doorInvalid : doorStep && !doorReady ? c.doorReasonHint : rideAction === 'locked' ? undefined : codeShort ? (code ? c.codeFourDigits : codeLabel) : c.wait_busy;
   const boarding = order.journey?.boarding;
   const boardingPin = boarding ? boarding.shouldShow ? boarding.pin : undefined : order.ride?.boardingCode;
   // The captain can arrive (and start the waiting clock) while the order is still `assigned`.
@@ -699,7 +727,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
       </Row>
       {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
-      <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
+      <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.status === 'completed' ? (order.completedAt ?? order.updatedAt) : order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
     </Animated.View>}
 
     {!!later && <View style={styles.section}>
@@ -1059,7 +1087,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       insets={{ top: topBar, bottom: peek + space[6], ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       fallbackInsets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={44} follow={mine} eta={eta && location && !location.stale ? etaChip(eta) : null}
       stopLabels={{ pickup: order.pickupNote || from[language], dropoff: order.dropoffNote || to[language] }} />
-    <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.topBar, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
+    <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.topBar, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
       {maneuver ? <View accessibilityLiveRegion="polite" style={[styles.nav, { flexDirection: row }]}>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <Ionicons name={maneuverIcon(maneuver.step)} size={34} color={palette.lime} />
@@ -1087,7 +1115,8 @@ function OrderDetail({ me }: { me: Me | null }) {
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
-    {recoveryBanner?.kind === 'checking' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="sync-outline" text={c.loadingState} tone="neutral" /></View>}
+    {recoveryBanner?.kind === 'checking' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="sync-outline" text={c.bookingRecoveryChecking} tone="neutral" /></View>}
+    {order.proofLocked && <View style={{ marginBottom: space[2] }}><Banner icon="lock-closed-outline" tone="attention" role="alert" text={c.err_proof_locked} action={c.support} onAction={() => router.push({ pathname: '/support', params: { order: String(order.id) } })} /></View>}
     {recoveryBanner?.kind === 'pending' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="cloud-upload-outline" text={c.err_driver_command_pending} tone="attention" action={c.retry} onAction={() => { setActionError(''); void (error ? reload() : driverRecovery.retry()); }} /></View>}
     {recoveryBanner?.kind === 'other_order' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="alert-circle-outline" text={c.err_driver_command_other_order} tone="attention" action={orderCode(recoveryBanner.orderId)} onAction={() => router.push(`/order/${recoveryBanner.orderId}`)} /></View>}
     {showSafety && order.safetyReport?.status === 'open' && !safetyOpen && <Txt variant="label">{c.safetyReported}</Txt>}

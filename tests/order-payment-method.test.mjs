@@ -15,6 +15,7 @@ import { copy } from '../src/copy.ts';
 import { marketById } from '../src/market-pack.ts';
 import * as rails from '../src/payment-rails.ts';
 import { newShopCheckout, readShopDelivery, shopCheckoutBody } from '../src/shop-checkout.ts';
+import { shopGoodsTerms } from '../src/shop-order-contract.ts';
 import { readOrder } from '../src/wire-contracts.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -48,8 +49,8 @@ if (postgres) {
   assert.throws(() => readBooking(JSON.stringify({ ...card, payload: { ...card.payload, cashPayer: 'sender' } })), /invalid_pending_booking/,
     'a non-cash command never carries a cash payer');
 
-  const command = newShopCheckout({ merchantId: 7, lines: [{ itemId: 1, qtyMilli: 1000, policy: 'remove' }] });
-  const delivery = { requestId: command.requestId, expectedGoodsAgorot: 500, agreeLimit: 0.1, dropoffCity: 'tulkarm',
+  const command = newShopCheckout({ merchantId: 7, lines: [{ itemId: 1, qtyMilli: 1000, policy: 'remove', unitAgorot: 500, byWeight: false }] });
+  const delivery = { requestId: command.requestId, expectedGoodsAgorot: shopGoodsTerms(500), agreeLimit: 0.1, dropoffCity: 'tulkarm',
     dropoffPoint: { latitude: 32.315, longitude: 35.025 }, dropoffNote: 'Second floor', contact: '0599761002' };
   assert.equal('paymentMethod' in shopCheckoutBody(command, readShopDelivery(delivery, command.requestId)), false, 'a cash Shop checkout body is unchanged');
   assert.equal(readShopDelivery({ ...delivery, paymentMethod: 'card' }, command.requestId).paymentMethod, 'card');

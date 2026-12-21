@@ -21,6 +21,12 @@ const NATIVE_PUSH_COLUMNS = ['token_hash','user_id','auth_session_hash','device_
 NON_LEGACY_TABLES.add('opencode_jobs');
 NON_LEGACY_TABLES.add('firebase_email_attempts'); // drain the provider journal before any database cutover
 NON_LEGACY_TABLES.add('firebase_resets'); // a reset in progress lasts an hour; a cutover simply asks the user to request it again
+// SQLite-only additive Gate A / Waves 1-4 tables (user_version stays 3 while PostgreSQL remains frozen at v63):
+// - driver_doc_vehicles, driver_doc_eligibility, driver_doc_checks: SQLite counterparts to PG's existing driver_eligibility/vehicles tables.
+// - push_outbox: SQLite post-commit push outbox (drain before cutover; PG uses its durable outbox table).
+// - place_code_shares, merchant_kds_state, user_pair_blocks: stage-gated on PG until the post-cutover v64 ledger.
+for (const table of ['driver_doc_vehicles', 'driver_doc_eligibility', 'driver_doc_checks', 'push_outbox',
+  'place_code_shares', 'merchant_kds_state', 'user_pair_blocks']) NON_LEGACY_TABLES.add(table);
 // SQLite-only columns carried by the live schema but absent from the Postgres
 // snapshot. They stay in the source; the import does not invent a target column.
 // T33: PostgreSQL orders carry the commission-rate snapshot, so the import populates it instead of skipping it.

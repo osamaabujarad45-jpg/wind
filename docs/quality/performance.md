@@ -8,8 +8,8 @@ bump the version. A gate that cannot measure its budget fails; it never passes s
 
 | Budget | Target | Status | Enforced by |
 | --- | --- | --- | --- |
-| Cold start to first usable screen | ≤ 4,000 ms | Provisional until Checkpoint C | Physical SM-A5360 protocol below |
-| First usable map state | ≤ 3,000 ms | Provisional until Checkpoint C | Physical SM-A5360 protocol below |
+| Cold start to first usable screen | ≤ 4,000 ms | Provisional until Checkpoint C | Physical OPPO CPH2127 protocol below |
+| First usable map state | ≤ 3,000 ms | Provisional until Checkpoint C | Physical OPPO CPH2127 protocol below |
 | Cold map wire weight (first-party, Brotli) | ≤ 330 KB, 0 B warm payload | Gated | `scripts/check-scenarios.mjs` (`npm run test:scenarios`) |
 | Local booking p95 (`book-idempotent`, mixed phases 1–30 concurrent) | < 300 ms | Gated | `scripts/check-load.mjs` (`npm run test:load`) |
 | Non-provider API p95, every load phase (1–60 concurrent) | < 500 ms | Gated | `scripts/check-load.mjs` |
@@ -38,20 +38,20 @@ These hold in every build and are never relaxed to meet a performance budget:
 | --- | --- | --- |
 | GPS capture interval | 3 s | `src/background-location.ts` |
 | Upload interval, moving / stationary | 5 s / 15 s | `src/location-delivery.ts` |
-| Fix is fresh; ETA is valid | ≤ 30 s | `src/location-state.ts`, `server/domain/presence.ts` |
+| Public ETA is valid for the matching fix | < 30 s and before route expiry | `src/location-state.ts` (`publicEtaRemainingMs`) |
 | Fix is stale | ≥ 60 s | `src/location-state.ts` |
 | Longest public-link retention of the last marker | 120 s | `src/location-state.ts` (`retainedPublicFix`) |
 
 A stale fix never looks fresh, and an ETA is shown only for the displayed fix while both
 the fix and the route deadline are valid.
 
-## Physical device protocol (SM-A5360)
+## Physical device protocol (OPPO CPH2127)
 
-Timings come from the connected phone (adb serial `R5CTB0FJP9Z`), never an emulator.
+Verify the connected OPPO CPH2127 with `adb devices -l` for each session. Record the current device ID and the approved QA package and activity. Preserve installed production apps and profiles. Use no emulator or simulator.
 
-1. Install the release-signed candidate APK and record its version code and revision.
-2. Cold start: `adb shell am force-stop ps.wind.app`, wait 10 s, then
-   `adb shell am start -W -n ps.wind.app/.MainActivity`. Record `TotalTime` and the time
+1. Verify the approved candidate APK, signer, hash, version code and revision before installation. Use the confirmed QA package and activity for every command below.
+2. For a cold start run `adb -s <device> shell am force-stop <qa-package>`, wait 10 s, then
+   `adb -s <device> shell am start -W -n <qa-package>/<activity>`. Record `TotalTime` and the time
    until the home screen accepts a tap. Take five runs; report the median and the worst.
 3. First usable map: from the cold start, time until the map shows the user's area with
    its markers and accepts a pan. Take five runs; report the median and the worst.
@@ -63,12 +63,12 @@ device. Until then a miss is recorded with its numbers and blocks Checkpoint C.
 
 ## Battery protocol
 
-No numeric battery cap is set until this trial has run on the SM-A5360:
+No numeric battery cap is set until this trial has run on the OPPO CPH2127:
 
-1. Charge to 100 %, unplug, and reset statistics with `adb shell dumpsys batterystats --reset`.
+1. Charge to 100 %, unplug and record the initial `adb -s <device> shell dumpsys batterystats <qa-package>` counters. Use the change over the measured interval.
 2. Start a driver trip with location sharing, lock the screen, and leave the phone still
    for 30 minutes, then moving for 30 minutes.
-3. Read `adb shell dumpsys batterystats ps.wind.app` and the battery level. Record the
+3. Read `adb -s <device> shell dumpsys batterystats <qa-package>` and the battery level. Record the
    percentage used per hour, wakelock time and GPS time for the app.
 4. Repeat once with sharing off as the baseline.
 
