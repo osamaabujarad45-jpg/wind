@@ -14,7 +14,7 @@ import { Button, fill, IconButton, iconSize, Press, Row, Txt, useCopy, useViewpo
 import { wrapAbove } from './text-scale';
 
 export function ShopItemSheet({ item, canAdd, onAdd, onClose }: {
-  item: MerchantItem; canAdd: boolean; onAdd: (variants: VariantSelection[], qtyMilli: number) => void; onClose: () => void;
+  item: MerchantItem; canAdd: boolean; initialQtyMilli?: number; onAdd: (variants: VariantSelection[], qtyMilli: number) => void; onClose: () => void;
 }) {
   const { c, language, money } = useCopy();
   const styles = useStyles();
@@ -22,7 +22,7 @@ export function ShopItemSheet({ item, canAdd, onAdd, onClose }: {
   const height = useViewportHeight();
   const groups = item.variantGroups ?? [];
   const [chosen, setPicked] = useState<VariantSelection[]>(() => openingSelections(groups));
-  const [qty, setQty] = useState(1000);
+  const [qty, setQty] = useState(initialQtyMilli ?? 1000);
   const picked = openSelections(groups, chosen);
   // Large text or a short window: the name and the quantity scroll with the options, so the options always have room.
   const compact = useWindowDimensions().fontScale > wrapAbove || height < 560;

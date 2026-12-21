@@ -416,7 +416,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const merchants = new Map<number, Row>();
     if (merchantIds.length) {
       const mph = merchantIds.map(() => '?').join(',');
-      for (const m of await db.all(`SELECT id, owner_user_id, name, lat, lng, status, paused_new, licence_expires_at FROM merchants WHERE id IN (${mph})`, ...merchantIds))
+      for (const m of await db.all(`SELECT id, owner_user_id, name, lat, lng, status, paused_new, licence_expires_at, min_order_agorot FROM merchants WHERE id IN (${mph})`, ...merchantIds))
         merchants.set(Number(m.id), m);
     }
     const lines = new Map<number, ShopLine[]>();
@@ -456,7 +456,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (r.service !== 'shop' || !(await shopTables(db))) return null;
     const s = batch ? batch.shopOrders.get(Number(r.id)) : await shopRow(r.id);
     if (!s) return null;
-    const m = (batch ? batch.merchants.get(Number(s.merchant_id)) : await db.one('SELECT id, owner_user_id, name, lat, lng, status, paused_new, licence_expires_at FROM merchants WHERE id = ?', s.merchant_id))!;
+    const m = (batch ? batch.merchants.get(Number(s.merchant_id)) : await db.one('SELECT id, owner_user_id, name, lat, lng, status, paused_new, licence_expires_at, min_order_agorot FROM merchants WHERE id = ?', s.merchant_id))!;
     if (!m) return null;
     const role = await roleOn(r, viewer, s, m);
     if (!role) return null;
@@ -474,11 +474,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
             kind: item.kind as 'removal' | 'weight' | 'substitution',
             nameAr: String(item.nameAr),
             nameEn: String(item.nameEn),
+            ...(item.fromNameAr != null && { fromNameAr: String(item.fromNameAr) }),
+            ...(item.fromNameEn != null && { fromNameEn: String(item.fromNameEn) }),
             fromAgorot: Number(item.fromAgorot),
             toAgorot: Number(item.toAgorot),
           }))
         : undefined;
       change = { id: Number(c.id), lineId: Number(c.line_id), kind: c.kind, nameAr: p.nameAr, nameEn: p.nameEn, fromAgorot: p.fromAgorot, toAgorot: p.toAgorot,
+        minimumAgorot: Number(m.min_order_agorot),
         goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended,
         ...(batchItems && { batchItems }),
         ...(role === 'customer' && !c.extended && { extensionMinutes: (await settings()).shopConsentMinutes }) };

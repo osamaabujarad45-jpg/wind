@@ -15,6 +15,7 @@ import { ShopDriverLoweredCard } from './shop-pricing-views';
 import { newRequestId } from './booking';
 import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
+import { previewBatchedConsent } from './shop-variants';
 import { announce } from './announcements';
 import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, maxScale, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
@@ -189,33 +190,58 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
     : order.status === 'on_hold' || order.status === 'returning' || order.status === 'returned' ? statusText(c, order)
     : !s.state ? c.shop_requested : order.status === 'completed' ? c.completed : c[`shop_${s.state}`];
   const change = s.change;
+  const batchItems = change?.batchItems && change.batchItems.length >= 2 ? change.batchItems : null;
+  const [lineDecisions, setLineDecisions] = useState<Record<string, 'approve' | 'decline' | ''>>({});
+  useEffect(() => { setLineDecisions({}); }, [change?.id]);
+  const decisionsReady = !!batchItems && batchItems.every(item => !!lineDecisions[String(item.lineId)]);
+  const batchPreview = batchItems && change && change.minimumAgorot != null
+    ? previewBatchedConsent({ currentGoodsAgorot: s.goodsAgorot, minimumAgorot: change.minimumAgorot, items: batchItems, decisions: lineDecisions })
+    : null;
+  const batchGoods = batchPreview?.goodsAfterAgorot ?? null;
+  const batchDecision = batchItems && decisionsReady
+    ? (batchItems.every(item => lineDecisions[String(item.lineId)] === 'approve') ? 'approve'
+      : batchItems.every(item => lineDecisions[String(item.lineId)] === 'decline') ? 'decline' : 'partial') as 'approve' | 'decline' | 'partial'
+    : null;
   const consentPath = `/orders/${order.id}/shop/consent`;
   return <>
     {loweredKey && dismissedLowered !== loweredKey && <ShopDriverLoweredCard order={order} onDismiss={() => setDismissedLowered(loweredKey)} />}
     {change && <Card tone="warn" style={{ gap: 12, marginBottom: 20 }}>
       <Txt variant="h2" header>{c.shopConsentTitle}</Txt>
-      <Txt>{change.kind === 'weight'
-        ? fill(c.shopConsentWeight, { item: isolate(lineName(change, language)), from: money(change.fromAgorot / 100), to: money(change.toAgorot / 100) })
-        : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>
+      {batchItems ? batchItems.map(item => {
+        const fromName = language === 'ar' ? item.fromNameAr ?? item.nameAr : item.fromNameEn ?? item.nameEn;
+        const replacement = language === 'ar' ? item.nameAr : item.nameEn;
+        const difference = item.toAgorot - item.fromAgorot;
+        return <View key={item.lineId} style={{ gap: 4 }}>
+          <Txt>{`${isolate(fromName)} → ${isolate(replacement)} · ${ltr(`${difference >= 0 ? '+' : ''}${money(Math.abs(difference) / 100)}`)}`}</Txt>
+          <Choices label={c.shopConsentTitle} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setLineDecisions(prev => ({ ...prev, [item.lineId]: decision as 'approve' | 'decline' }))}
+            disabled={consent.left === 0 || !!busy} items={[{ key: 'approve', label: c.shopConsentKeep }, { key: 'decline', label: c.shopConsentWithout }]} />
+        </View>;
+      }) : <Txt>{change.kind === 'weight'
+          ? fill(c.shopConsentWeight, { item: isolate(lineName(change, language)), from: money(change.fromAgorot / 100), to: money(change.toAgorot / 100) })
+          : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>}
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
-        <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(change.goodsAfterAgorot / 100)}</Txt>
+        <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((batchGoods ?? (batchItems ? s.goodsAgorot : change.goodsAfterAgorot)) / 100)}</Txt>
       </Row>
+      {batchPreview?.belowMinimum && <Txt variant="caption">{c.shopCancel_below_minimum}</Txt>}
       <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
       {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
-      <Money label={c.shopCashAtDoor} value={money((change.goodsAfterAgorot + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
+      <Money label={c.shopCashAtDoor} value={money(((batchGoods ?? (batchItems ? s.goodsAgorot : change.goodsAfterAgorot)) + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
       <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
         <Txt variant="caption">{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
         <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
           {!change.extended && consent.left > 0 && <Button title={shopExtensionLabel(c, change.extensionMinutes)} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', consentPath, { changeId: change.id, extend: true })} />}
-          <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy}
-            onPress={() => act('decline', consentPath, { changeId: change.id, decision: 'decline' })} />
+          {!batchItems && <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy}
+            onPress={() => act('decline', consentPath, { changeId: change.id, decision: 'decline' })} />}
         </Row>
       </View>
       <ErrorText>{error}</ErrorText>
-      <Button title={c.shopApprove} loading={busy === 'approve'} disabled={consent.left === 0 || !!busy}
-        onPress={() => act('approve', consentPath, { changeId: change.id, decision: 'approve' })} />
+      {batchItems
+        ? <Button title={c.shopConsentSend} loading={busy === 'batch-consent'} disabled={consent.left === 0 || !!busy || !decisionsReady}
+          onPress={() => batchDecision && act('batch-consent', consentPath, { changeId: change.id, decision: batchDecision, ...(batchDecision === 'partial' && { lineDecisions }) })} />
+        : <Button title={c.shopApprove} loading={busy === 'approve'} disabled={consent.left === 0 || !!busy}
+          onPress={() => act('approve', consentPath, { changeId: change.id, decision: 'approve' })} />}
     </Card>}
     <View style={{ marginBottom: 20 }}>
       <Section title={isolate(s.merchantName)} />

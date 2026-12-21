@@ -506,3 +506,29 @@ export function resolveBatchedConsentOutcome(input: {
     declinedIds,
   };
 }
+
+/** Preview the goods total after explicit per-line choices, for the consent card. */
+export function previewBatchedConsent(input: {
+  currentGoodsAgorot: number;
+  minimumAgorot: number;
+  items: readonly { lineId: number; fromAgorot: number; toAgorot: number }[];
+  decisions: Record<string, unknown>;
+}): { goodsAfterAgorot: number; belowMinimum: boolean } | null {
+  if (!Number.isSafeInteger(input.currentGoodsAgorot) || input.currentGoodsAgorot < 0 ||
+    !Number.isSafeInteger(input.minimumAgorot) || input.minimumAgorot < 0 ||
+    !Array.isArray(input.items) || !input.items.length || !input.decisions || typeof input.decisions !== 'object' || Array.isArray(input.decisions)) return null;
+  if (Object.keys(input.decisions).length !== input.items.length) return null;
+  let goods = input.currentGoodsAgorot;
+  const seen = new Set<number>();
+  for (const item of input.items) {
+    if (!Number.isSafeInteger(item.lineId) || item.lineId <= 0 || seen.has(item.lineId) ||
+      !Number.isSafeInteger(item.fromAgorot) || item.fromAgorot < 0 || !Number.isSafeInteger(item.toAgorot) || item.toAgorot < 0) return null;
+    seen.add(item.lineId);
+    const decision = input.decisions[String(item.lineId)];
+    if (decision !== 'approve' && decision !== 'decline') return null;
+    goods -= item.fromAgorot;
+    if (decision === 'approve') goods += item.toAgorot;
+  }
+  if (Object.keys(input.decisions).some(key => !seen.has(Number(key))) || goods < 0) return null;
+  return { goodsAfterAgorot: goods, belowMinimum: goods === 0 || goods < input.minimumAgorot };
+}
