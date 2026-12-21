@@ -687,7 +687,7 @@ const ar = {
   shopConsentSub: 'يقترح المحل {item} بسعر {to} بدل الصنف غير المتوفر.',
   shopConsentTotal: 'مجموع البضاعة بعد التغيير',
   shopConsentLeft: 'الوقت المتبقي للرد',
-  shopConsentTimer: 'رد خلال {t}، وإلا يُحذف المتغيّر.',
+  shopConsentTimer: 'رد خلال {t}، وإلا يُحذف ما تغيّر.',
   shopConsentExpired: 'انتهى الوقت. نتحقق من حالة الطلب…',
   shopConsentWithout: 'بدونه',
   shopConsentCancels: 'تحت الحد الأدنى: يُلغى الطلب دون رسوم',

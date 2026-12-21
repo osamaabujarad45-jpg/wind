@@ -104,7 +104,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
     return [{ line, ready }];
   });
   const selectedReplacement = (catalogue.data?.items ?? []).find(i => i.id === Number(substitute));
-  const selectedPriced = selectedReplacement
+  const selectedPriced = selectedReplacement?.available
     ? priceItemWithVariants(selectedReplacement.priceAgorot, selectedReplacement.variantGroups ?? [], substituteVariants)
     : null;
   const quantityFor = (line: ShopLine, item: MerchantItem) => item.byWeight
@@ -244,7 +244,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
               disabled={!substitute || !selectedPriced?.ok || !!busy || (batchMode && l.policy === 'ask_first' && draftItems.length >= MAX_BATCH_CHANGES && !batchDraft[l.id])} loading={busy === `s${l.id}`}
               onPress={() => {
                 const chosen = (catalogue.data?.items ?? []).find(i => i.id === Number(substitute));
-                if (!chosen || !selectedPriced?.ok) return;
+                if (!chosen?.available || !selectedPriced?.ok) return;
                 const qtyMilli = substituteQty;
                 if (l.policy === 'ask_first' && batchMode) {
                   setBatchDraft(prev => ({ ...prev, [l.id]: { itemId: chosen.id, qtyMilli, variants: substituteVariants } }));

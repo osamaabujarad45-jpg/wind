@@ -227,7 +227,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
         const replacement = language === 'ar' ? item.nameAr : item.nameEn;
         return <View key={item.lineId} style={{ gap: 4 }}>
           <ShopSwap from={fromName} to={item.kind === 'substitution' ? replacement : undefined} fromAgorot={item.fromAgorot} toAgorot={item.toAgorot} />
-          <Choices label={fromName} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setAnswers({ changeId: change?.id, lines: { ...lineDecisions, [item.lineId]: decision as 'approve' | 'decline' } })}
+          <Choices label={fromName} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setAnswers(prev => ({ changeId: change?.id, lines: { ...(prev.changeId === change?.id ? prev.lines : {}), [item.lineId]: decision as 'approve' | 'decline' } }))}
             disabled={consent.left === 0 || !!busy} items={[{ key: 'approve', label: c.shopApprove }, { key: 'decline', label: c.shopConsentWithout }]} />
         </View>;
       }) : change.kind === 'substitution' && change.fromNameAr && change.fromNameEn
