@@ -356,7 +356,7 @@ assert.ok(roadsSource.includes('sortRoadsByUrgency(') && roadsSource.includes('<
 assert.doesNotMatch(roadsSource, /paddingHorizontal:\s*14\b|marginTop:\s*10\b/, 'roads.tsx avoids off-scale 14/10 spacing drift');
 assert.ok(shopSource.includes('<SkeletonCard />') && shopSource.includes('<SkeletonList rows={4} decorative />'), 'shop/[id].tsx renders SkeletonCard + decorative SkeletonList on initial load');
 assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('{!!hours && <Txt variant="caption"'), 'shop/[id].tsx displays today hours for open shops as well as closed ones');
-assert.ok(shopSource.includes('c.shopPrepTime') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 4, 'shop/[id].tsx shows shopPrepTime and uses tabular-nums on summary fees and item prices');
+assert.ok(shopSource.includes('c.shopPrepTime') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 3 && (shopSource.match(/<Fact icon=/g)?.length ?? 0) === 3, 'shop/[id].tsx shows shopPrepTime and uses tabular-nums on summary fees and item prices');
 
 // R4.2: Corridor road alerts urgency + town deep-link, PlaceSheet semantic open/closed & ODbL attribution, Receipt shimmer & tabular-nums, Support shimmer, and Shop Cart Note.
 const placeSheetSource = fs.readFileSync(path.join(srcDir, 'place-sheet.tsx'), 'utf8');

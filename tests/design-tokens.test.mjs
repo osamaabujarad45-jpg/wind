@@ -88,7 +88,7 @@ expectMatch(ms, `\\.\\.\\.motion\\.sheetSpring\\b`, 'map-sheet.tsx spring must r
     '@expo/vector-icons': { Ionicons }, '@expo/vector-icons/Ionicons': { __esModule: true, default: Ionicons },
     './theme': { journeyState, layers, lineOf: {}, motion, radius: {}, sizes: {}, space: {} },
     './theme-context': { themedStyles: () => () => ({}), useTheme: () => ({ stateLook: stateLook.day }) },
-    './motion': { useReducedMotion: () => false },
+    './motion': { __esModule: true, default: { View: 'View' }, css: { create: s => s }, useReducedMotion: () => false },
     './text-scale': { wrapAbove: 1.3 },
     './ui': { Avatar: 'Avatar', focusRing: () => ({}), iconSize: { lg: 20 }, isKeyboardFocus: () => false, Press: 'Press', Pulse, stateIcon, Txt: 'Txt', useCopy: () => ({}), webNoOutline: {} },
     './model': { aloud: s => s, isolate: s => s, ltr: s => s },

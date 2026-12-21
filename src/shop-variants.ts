@@ -251,6 +251,45 @@ export function priceItemWithVariants(
   };
 }
 
+// ---------- Choosing options (the item sheet) ----------
+
+/** What the item sheet opens with: only a required group with no real choice left (exactly as many available options as it
+ *  needs) is filled in. Anything the customer could pick differently waits for them, so nothing is chosen in silence. */
+export function openingSelections(groups: readonly ItemVariantGroup[]): VariantSelection[] {
+  return groups.flatMap(g => {
+    const open = g.options.filter(o => o.available);
+    return g.required && open.length === g.minSelect ? [{ groupId: g.id, optionIds: open.map(o => o.id) }] : [];
+  });
+}
+
+/** Tap an option: a one-of group swaps (and an optional one clears on a second tap); a several-of group adds up to its limit. */
+export function toggleOption(groups: readonly ItemVariantGroup[], current: readonly VariantSelection[], groupId: string, optionId: string): VariantSelection[] {
+  const group = groups.find(g => g.id === groupId);
+  if (!group?.options.some(o => o.id === optionId && o.available)) return [...current];
+  const picked = current.find(s => s.groupId === groupId)?.optionIds ?? [];
+  const has = picked.includes(optionId);
+  const next = group.maxSelect === 1
+    ? (has ? (group.required ? picked : []) : [optionId])
+    : has ? picked.filter(id => id !== optionId) : picked.length < group.maxSelect ? [...picked, optionId] : picked;
+  return [...current.filter(s => s.groupId !== groupId), ...(next.length ? [{ groupId, optionIds: [...next] }] : [])];
+}
+
+/** The first group still short of its minimum: the sheet's button names it. */
+export function missingGroup(groups: readonly ItemVariantGroup[], current: readonly VariantSelection[]): ItemVariantGroup | null {
+  return groups.find(g => (current.find(s => s.groupId === g.id)?.optionIds.length ?? 0) < g.minSelect) ?? null;
+}
+
+/** The least this item can cost with its required choices, or null when a required group cannot be met today. */
+export function lowestUnitAgorot(basePriceAgorot: number, groups: readonly ItemVariantGroup[]): number | null {
+  let total = basePriceAgorot;
+  for (const g of groups) {
+    const cheapest = g.options.filter(o => o.available).map(o => o.deltaAgorot).sort((a, b) => a - b).slice(0, g.minSelect);
+    if (cheapest.length < g.minSelect) return null;
+    total += cheapest.reduce((sum, d) => sum + d, 0);
+  }
+  return total;
+}
+
 // ---------- Batched Substitutions (SRS DLV-06 multi-line parity) ----------
 
 export type BatchChangeKind = 'removal' | 'weight' | 'substitution';

@@ -507,7 +507,7 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
         onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
         style={[webNoOutline, wraps ? { flexGrow: 1, flexBasis: '30%' } : { flex: 1 }]}>
         <Animated.View style={[!still && !underline && choiceMotion.transition,
-          underline ? [styles.underlineChoice, on && { borderBottomColor: palette.olive }]
+          underline ? [styles.underlineChoice, on && { borderBottomColor: palette.forest }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
           : [choiceMotion.choice, on && choiceMotion.choiceOn], focusedKey === item.key && focusRing(colors.focus)]}>
           <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{ownText(tailRoom(item.label, inkFit))}</Text>

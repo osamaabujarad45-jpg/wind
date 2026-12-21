@@ -12,6 +12,7 @@ import { PinMap, usePinZoom } from './route-map';
 import { Button, fill, IconButton, Txt, useCopy } from './ui';
 import { useReducedMotion } from './motion';
 import { mapReadyMs } from './runtime-config';
+import { radius } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 
 /** Reserved bottom clearance for the floating Confirm pill at 100% text; grows with OS text size only. */
@@ -225,7 +226,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   noticeCard: { gap: 8, padding: 8 },
   controls: { position: 'absolute' },
   action: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, alignItems: 'center' },
-  actionInner: { width: '100%', maxWidth: 420 },
+  actionInner: { width: '100%', maxWidth: 420, borderRadius: radius.xl },
   address: { justifyContent: 'center' },
   skeleton: { borderRadius: 6, backgroundColor: palette.hair },
   hidden: { opacity: 0 },

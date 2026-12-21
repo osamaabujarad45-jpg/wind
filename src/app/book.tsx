@@ -42,15 +42,15 @@ import { themedStyles, useTheme } from '../theme-context';
 // Full-screen map pin (Uber-style): no bottom sheet/slide covers the map. Only a single floating Confirm pill sits at the bottom
 // (and recedes while dragging) while the resolved address and Search sit in a compact floating top pill. Both heights are fixed
 // from text scale and safe area, never measured dynamically during drag, so the pin never shifts under the finger.
-const PIN_FLOAT = 76, PIN_FLOAT_GROWTH = 18, PIN_ADDRESS = 54;
+const PIN_FLOAT = 76, PIN_FLOAT_GROWTH = 18, PIN_ADDRESS = 54, PIN_ASK = 52;
 const pointKey = (p: Point | null) => p ? `${p.latitude},${p.longitude}` : '';
 
 type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'rider' | 'contact' | 'scope' | 'schedule';
 
 export default function Book() {
   const { me } = useSession();
-  // An account switch remounts the form: no field from the previous account stays on screen.
-  return <BookForm key={me?.user.id ?? 0} />;
+  // An account or profile switch remounts the form: no field from the previous one stays on screen.
+  return <BookForm key={`${me?.user.id ?? 0}:${me?.user.role ?? ''}:${me?.accountProfile?.mode ?? ''}`} />;
 }
 
 function BookForm() {
@@ -1047,6 +1047,8 @@ function BookForm() {
   const shortPin = viewportHeight < 520;
   const shortLandscape = shortPin && viewportWidth > viewportHeight;
   const inlineActions = shortLandscape && viewportWidth - safe.left - safe.right >= 480;
+  // A parcel's Ask Wind pill stands under Confirm: the map's pin and credits clear that row too.
+  const pinClear = pinFloat + (service === 'parcel' && !shortLandscape ? PIN_ASK : 0);
   const railTop = pinTopHeight + (shortLandscape || rtl ? 8 : 60);
   function reveal(section: FormSection) {
     setSheetOpen(true);
@@ -1205,7 +1207,7 @@ function BookForm() {
         pickup={routeChosen && !localityPin ? previewFrom : null} dropoff={routeChosen && !localityPin ? previewTo : null} road={localityPin ? undefined : preview?.line} closed={localityPin ? undefined : preview?.closed} user={here}
         onCredits={setCreditsOpen}
         insets={step === 'pin'
-          ? { top: pinTopHeight, bottom: pinFloat, left: safe.left, right: safe.right }
+          ? { top: pinTopHeight, bottom: pinClear, left: safe.left, right: safe.right }
           : { top: topBar, bottom: sheetPeek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={40}
         labels={step === 'trip' && routeChosen ? { pickup: pickupTitle, dropoff: dropoffTitle } : null}
         eta={step === 'trip' && routeChosen ? eta : null}
@@ -1282,7 +1284,7 @@ function BookForm() {
               <Txt variant="caption">{c.pinUnavailable}</Txt>
               <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
             </View>
-              : <View style={inlineActions ? [styles.pinActionRow, { flexDirection: row }] : [shadow, styles.pinActionStack]}>
+              : <View style={inlineActions ? [styles.pinActionRow, { flexDirection: row }] : styles.pinActionStack}>
                 <View style={inlineActions ? styles.pinActionPrimary : styles.pinActionStack}>
                   <Button title={pinServed && pinParcelPrice !== null ? fill(c.pinNeededUse, { p: money(pinParcelPrice) }) : (pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot)} disabled={locating || !mapReady || pinMoving || !pinServed} onPress={confirmPinSpot}
                     // The skeleton in the floating top pill is the visible reason; focusing the dimmed button says it too.
@@ -1302,7 +1304,7 @@ function BookForm() {
           </View>
         </SafeAreaView>
       </View>
-      {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={pinTopHeight} bottom={pinFloat} onError={setLocationError} />}
+      {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={pinTopHeight} bottom={pinClear} onError={setLocationError} />}
     </>}
 
     {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={resizeBookingSheet} onPeek={setSheetPeek} topClearance={topBar} scrollRef={scrollRef} scrollHeader
