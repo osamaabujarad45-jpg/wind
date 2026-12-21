@@ -4,6 +4,7 @@ import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, View } 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, router } from 'expo-router';
 import { AdminLine, useAdminColumns } from '../../admin-layout';
+import { buildIntakeSubmit, openIntakeDraft, type IntakeDraft } from '../../admin-intake';
 import { api, useApi } from '../../api';
 import { OfficeShelf } from '../../office-ui';
 import { PushRow } from '../../parts';
@@ -62,8 +63,10 @@ export default function Dashboard() {
   const { data, error, reload } = useApi<Stats>('/admin/stats', 30_000);
   const intake = useApi<IntakeState>('/admin/intake', 30_000);
   const outbox = useApi<{ items: OutboxReviewItem[] }>('/admin/outbox/review', 30_000);
+  const reloadIntake = intake.reload;
+  const reloadOutbox = outbox.reload;
   const once = useOnce();
-  const [intakeOpen, setIntakeOpen] = useState(false);
+  const [intakeDraft, setIntakeDraft] = useState<IntakeDraft | null>(null);
   const [intakeReason, setIntakeReason] = useState('');
   const [intakeBusy, setIntakeBusy] = useState(false);
   const [intakeError, setIntakeError] = useState('');
@@ -71,31 +74,31 @@ export default function Dashboard() {
   const [outboxError, setOutboxError] = useState('');
 
   const reloadAll = useCallback(async () => {
-    await Promise.all([reload(), intake.reload(), outbox.reload()]);
-  }, [reload, intake, outbox]);
+    await Promise.all([reload(), reloadIntake(), reloadOutbox()]);
+  }, [reload, reloadIntake, reloadOutbox]);
 
   async function toggleIntake() {
-    if (!intake.data || intakeBusy) return;
-    const reason = intakeReason.trim();
-    if (reason.length < 5) { setIntakeError(c.err_reason_required); return; }
+    if (!intake.data || !intakeDraft || intakeBusy) return;
+    const prepared = buildIntakeSubmit(intakeDraft, intake.data.paused, intakeReason);
+    if (!prepared.ok) {
+      setIntakeError(prepared.error === 'intake_changed' ? c.err_intake_changed : c.err_reason_required);
+      if (prepared.error === 'intake_changed') void reloadIntake();
+      return;
+    }
     await once(async () => {
       setIntakeBusy(true);
       setIntakeError('');
       try {
-        const next = await api<IntakeState>('/admin/intake', {
-          action: intake.data!.paused ? 'resume' : 'pause',
-          expectedPaused: intake.data!.paused,
-          reason,
-        });
+        const next = await api<IntakeState>('/admin/intake', prepared.body);
         intake.setData(next);
         setIntakeReason('');
-        setIntakeOpen(false);
+        setIntakeDraft(null);
         haptic.success();
         AccessibilityInfo.announceForAccessibility(aloud(next.paused ? c.intakePausedBanner : c.intakeOpenLabel));
       } catch (e) {
         haptic.error();
         setIntakeError(err(e));
-        void intake.reload();
+        void reloadIntake();
       } finally {
         setIntakeBusy(false);
       }
@@ -111,67 +114,85 @@ export default function Dashboard() {
         await api(`/admin/outbox/${itemId}/dismiss`, {});
         if (outbox.data) outbox.setData({ items: outbox.data.items.filter(item => item.id !== itemId) });
         haptic.success();
-        void outbox.reload();
+        void reloadOutbox();
       } catch (e) {
         haptic.error();
         setOutboxError(err(e));
+        void reloadOutbox();
       } finally {
         setDismissingId(null);
       }
     });
   }
 
+  // Dashboard is shared across staff roles; hide scope-restricted 403s but surface network/server errors with Retry.
+  const intakeLoadError = intake.error && intake.error !== 'forbidden' ? intake.error : null;
+  const outboxLoadError = outbox.error && outbox.error !== 'forbidden' ? outbox.error : null;
+  const intakeStale = !!intakeDraft && !!intake.data && intake.data.paused !== intakeDraft.expectedPaused;
+
   return <Screen onRefresh={reloadAll}>
     <Header title={c.dashboard} />
     <ErrorText>{error && err(error)}</ErrorText>
-    {intake.data && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
-      {intake.data.paused && <Banner icon="pause-circle-outline" tone="problem" role="alert"
+    {(intake.data || intakeLoadError) && <View style={{ marginBottom: space[2] }}>
+      {intake.data?.paused && <Banner icon="pause-circle-outline" tone="problem" role="alert"
         text={intake.data.reason ? `${c.intakePausedBanner} · ${isolate(intake.data.reason)}` : c.intakePausedBanner} />}
       <AdminLine>
-        <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
-          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-            <Txt variant="label">{intake.data.paused ? c.intakePausedBanner : c.intakeOpenLabel}</Txt>
-            <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
-          </View>
-          <Button
-            title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
-            variant={intake.data.paused ? 'primary' : 'outline'}
-            size="sm"
-            disabled={intakeBusy}
-            onPress={() => { setIntakeOpen(open => !open); setIntakeError(''); }}
-          />
-        </Row>
-        {intakeOpen && <View style={{ marginTop: space[3], gap: space[2] }}>
-          <Field label={c.intakeReason} value={intakeReason} onChangeText={value => { setIntakeReason(value); setIntakeError(''); }} maxLength={300} disabled={intakeBusy} />
-          <ErrorText>{intakeError}</ErrorText>
-          <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>
+        {intakeLoadError && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: intake.data ? space[2] : 0 }}>
+          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(intakeLoadError)}</ErrorText></View>
+          <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadIntake(); }} />
+        </Row>}
+        {intake.data && <>
+          <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
+            <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+              {!intake.data.paused && <Txt variant="label">{c.intakeOpenLabel}</Txt>}
+              <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
+            </View>
             <Button
               title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
-              variant={intake.data.paused ? 'primary' : 'danger'}
+              variant={intake.data.paused ? 'primary' : 'outline'}
               size="sm"
-              loading={intakeBusy}
-              disabled={intakeBusy || intakeReason.trim().length < 5}
-              onPress={() => { void toggleIntake(); }}
+              disabled={intakeBusy}
+              onPress={() => { setIntakeDraft(cur => cur ? null : openIntakeDraft(intake.data!.paused)); setIntakeError(''); }}
             />
-            <Button title={c.cancel} variant="ghost" size="sm" disabled={intakeBusy} onPress={() => { setIntakeOpen(false); setIntakeReason(''); setIntakeError(''); }} />
           </Row>
-        </View>}
+          {intakeDraft && <View style={{ marginTop: space[3], gap: space[2] }}>
+            <Field label={c.intakeReason} value={intakeReason} onChangeText={value => { setIntakeReason(value); setIntakeError(''); }}
+              error={intakeStale ? c.err_intake_changed : intakeError} maxLength={300} disabled={intakeBusy} />
+            <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>
+              <Button
+                title={intakeDraft.action === 'resume' ? c.intakeResumeAction : c.intakePauseAction}
+                variant={intakeDraft.action === 'resume' ? 'primary' : 'danger'}
+                size="sm"
+                loading={intakeBusy}
+                disabled={intakeBusy}
+                onPress={() => { void toggleIntake(); }}
+              />
+              <Button title={c.cancel} variant="ghost" size="sm" disabled={intakeBusy} onPress={() => { setIntakeDraft(null); setIntakeReason(''); setIntakeError(''); }} />
+            </Row>
+          </View>}
+        </>}
       </AdminLine>
     </View>}
-    {!!outbox.data?.items.length && <View accessibilityLiveRegion="polite"><AdminLine>
-      <Banner icon="notifications-off-outline" tone="attention" text={fill(c.outboxReviewCount, { n: outbox.data.items.length })} />
-      <ErrorText>{outboxError}</ErrorText>
-      {outbox.data.items.map(item => <Row key={item.id} style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', paddingVertical: space[1] }}>
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-          {item.orderId > 0
-            ? <ReviewLink href={`/order/${item.orderId}`} label={`${orderCode(item.orderId)} · ${item.kind}`}>{ltr(orderCode(item.orderId))}{` · ${item.kind}`}</ReviewLink>
-            : <Txt variant="label">{item.kind}</Txt>}
-          {!!item.lastError && <Txt variant="caption">{`${item.transport} · ${item.lastError}`}</Txt>}
-        </View>
-        <Button title={c.outboxDismiss} variant="ghost" size="sm" loading={dismissingId === item.id} disabled={dismissingId !== null}
-          onPress={() => { void dismissOutbox(item.id); }} />
-      </Row>)}
-    </AdminLine></View>}
+    {(!!outbox.data?.items.length || !!outboxLoadError) && <AdminLine>
+      {outboxLoadError && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: outbox.data?.items.length ? space[2] : 0 }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(outboxLoadError)}</ErrorText></View>
+        <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadOutbox(); }} />
+      </Row>}
+      {!!outbox.data?.items.length && <>
+        <Banner icon="notifications-off-outline" tone="attention" text={fill(c.outboxReviewCount, { n: outbox.data.items.length })} />
+        <ErrorText>{outboxError}</ErrorText>
+        {outbox.data.items.map(item => <Row key={item.id} style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', paddingVertical: space[1] }}>
+          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+            {item.orderId > 0
+              ? <ReviewLink href={`/order/${item.orderId}`} label={`${orderCode(item.orderId)} · ${item.kind}`}>{ltr(orderCode(item.orderId))}{` · ${ltr(item.kind)}`}</ReviewLink>
+              : <Txt variant="label">{ltr(item.kind)}</Txt>}
+            {!!item.lastError && <Txt variant="caption">{`${ltr(item.transport)} · ${ltr(item.lastError)}`}</Txt>}
+          </View>
+          <Button title={c.outboxDismiss} variant="ghost" size="sm" loading={dismissingId === item.id} disabled={dismissingId !== null}
+            onPress={() => { void dismissOutbox(item.id); }} />
+        </Row>)}
+      </>}
+    </AdminLine>}
     {!data ? (error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>) : <>
       {data.backupStale && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
         <Banner icon="cloud-offline-outline" tone="problem" text={`${c.backupStaleTitle} · ${c.backupStaleBody}`} />
