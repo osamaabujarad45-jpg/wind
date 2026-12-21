@@ -109,7 +109,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
     },
     '../../ui': ui,
     '../../use-once': { useOnce: () => { const busy = react.useRef(false); return async work => { if (busy.current) return; busy.current = true; try { return await work(); } finally { busy.current = false; } }; } },
-    '../../wind-kit': { SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList' },
+    '../../wind-kit': { SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList', lineIcon: { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' } },
     ...themeModules('../../'),
     'expo-router': { router: {} },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },

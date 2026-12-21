@@ -408,7 +408,7 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
     finally { setExporting(false); }
   };
   if (error) return <AdminLine><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></AdminLine>;
-  if (!data) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><Loading /></AdminLine>;
+  if (!data || !Array.isArray(data.lines) || !data.total) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><Loading /></AdminLine>;
   const incomeMax = Math.max(1, ...data.lines.map(line => Math.abs(line.incomeMinor)));
   const lineLabel = (line: OwnerMoneyLine['line']) => line === 'ride' ? c.ride : line === 'shop' ? c.shop : c.parcel;
   return <AdminLine>
