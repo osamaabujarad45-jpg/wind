@@ -64,7 +64,7 @@ export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true,
 export function ShopSwap({ from, to, fromAgorot, toAgorot }: { from: string; to?: string; fromAgorot: number; toAgorot?: number }) {
   const { money, rtl } = useCopy();
   const moved = toAgorot === undefined ? 0 : toAgorot - fromAgorot;
-  return <View style={{ flexShrink: 1, flexGrow: 1, flexBasis: 180 }}>
+  return <View style={{ flexShrink: 1, minWidth: 0 }}>
     {/* the mark leads: every name is isolated, so nothing else would give the arrow its direction */}
     <Txt>{`${rtl ? '\u200f' : '\u200e'}${isolate(from)}${to ? ` ${rtl ? '←' : '→'} ${isolate(to)}` : ''}`}</Txt>
     {toAgorot !== undefined && <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>

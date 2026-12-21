@@ -260,9 +260,6 @@ db.prepare("UPDATE shop_orders SET merchant_state = 'handed_over' WHERE order_id
   await call(`/admin/support/${first.thread.id}/reply`, boss.token, { body: 'السائق عالق عند حاجز، الوصول خلال 15 دقيقة تقريباً. نتابع معه.', requestId: randomUUID() });
   await call(`/admin/support/${first.thread.id}/tags`, boss.token, { tags: ['checkpoints', 'eta'] });
   await call('/support/messages', layla.token, { body: 'تمام، شكراً كتير', requestId: randomUUID() });
-  const seededRoads = await call('/roads', ahmad.token);
-  const hebronCheckpoint = seededRoads.find(r => Array.isArray(r.cities) && r.cities.includes('hebron'));
-  if (hebronCheckpoint) await call(`/roads/${hebronCheckpoint.id}/report`, ahmad.token, { status: 'delayed' });
 }
 
 // ---------- 2. web build + static server ----------
@@ -325,7 +322,6 @@ const screens = [
   { id: 'profile-phone-change', group: 'Customer', name: 'Edit profile · change number form (new number and current password, synthetic capability)', route: '/profile', file: 'src/phone-card.tsx', role: 'customer', state: 'phone-change' },
   { id: 'place-suggest', group: 'Customer', name: 'Suggest a missing public place: its pin (Send waits for it), names, optional details, publication consent and earlier suggestions',
     route: `/place-suggest?city=tulkarm&name=${encodeURIComponent('صيدلية النور')}`, shown: '/place-suggest?city=tulkarm&name={typed}', file: 'src/place-suggestion.tsx', role: 'customer' },
-  { id: 'roads', group: 'Customer', name: 'Roads · intercity corridor reliability board and checkpoints', route: '/roads', file: 'src/app/roads.tsx', role: 'customer' },
 
   { id: 'shop-list', group: 'Customer', name: 'Shop delivery · shops in the pilot town', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer' },
   { id: 'shop-store', group: 'Customer', name: 'Shop · catalogue (weighed items say estimate)', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer' },
@@ -370,6 +366,7 @@ const screens = [
   { id: 'admin-places', group: 'Admin', name: 'Public places: a suggestion waiting for review, with its author\'s phone (staff only), to approve or hide', route: '/admin/places', file: 'src/app/admin/places.tsx', role: 'admin' },
   { id: 'admin-subscriptions', group: 'Admin', name: 'Subscriptions', route: '/admin/subscriptions', file: 'src/app/admin/subscriptions.tsx', role: 'admin' },
   { id: 'admin-settings', group: 'Admin', name: 'Tariffs & settings', route: '/admin/settings', file: 'src/app/admin/settings.tsx', role: 'admin' },
+  { id: 'roads', group: 'Customer', name: 'Roads · intercity corridor reliability board and checkpoints', route: '/roads', file: 'src/app/roads.tsx', role: 'customer' },
 ].filter(s => !only || only.includes(s.id));
 const tokens = { customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token };
 
@@ -494,6 +491,12 @@ for (const language of ['ar', 'en']) {
 
     // The server drops a driver fix after 120 s; send a fresh one so the live screen never depends on run time.
     if (screen.fix) await call('/location', ahmad.token, { latitude: 31.7420, longitude: 35.2837, heading: 235 });
+    if (screen.id === 'roads' && !(await call('/roads', ahmad.token)).length) {
+      const qalandiya = (await call('/admin/roads', boss.token, { name: 'حاجز قلنديا', cities: ['ramallah', 'jerusalem'] })).find(r => r.name === 'حاجز قلنديا');
+      const huwwara = (await call('/admin/roads', boss.token, { name: 'حاجز حوارة', cities: ['nablus', 'ramallah'] })).find(r => r.name === 'حاجز حوارة');
+      if (qalandiya) await call(`/roads/${qalandiya.id}/report`, ahmad.token, { status: 'closed' });
+      if (huwwara) await call(`/roads/${huwwara.id}/report`, ahmad.token, { status: 'slow' });
+    }
     await page.goto(base + screen.route, { waitUntil: 'load' });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => console.log(`no network idle on ${screen.route}, capturing anyway`)); // a live screen holds a long-poll open
     await page.waitForTimeout(screen.motion ? 2600 : 1200); // allow the first data and map render

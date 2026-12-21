@@ -184,7 +184,9 @@ function MerchantOrderDetail({ id }: { id: string }) {
       {s.state === 'preparing' && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
         <Txt variant="label">{c.merchantQuestion}</Txt>
         {draftItems.map(({ line, ready }) => <Row key={line.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
-          <ShopSwap from={name(line)} to={ready?.label ?? c.shopNowUnavailable} fromAgorot={line.finalAgorot ?? line.estimateAgorot} toAgorot={ready?.toAgorot} />
+          <View style={{ flexShrink: 1, flexGrow: 1, flexBasis: 180, minWidth: 0 }}>
+            <ShopSwap from={name(line)} to={ready?.label ?? c.shopNowUnavailable} fromAgorot={line.finalAgorot ?? line.estimateAgorot} toAgorot={ready?.toAgorot} />
+          </View>
           <Button title={c.merchantRemoveQuestion} label={`${c.merchantRemoveQuestion}: ${name(line)}`} size="sm" variant="ghost" disabled={!!busy}
             onPress={() => setBatchDraft(prev => { const next = { ...prev }; delete next[line.id]; return next; })} />
         </Row>)}
