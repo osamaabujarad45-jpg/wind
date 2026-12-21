@@ -491,11 +491,12 @@ for (const language of ['ar', 'en']) {
 
     // The server drops a driver fix after 120 s; send a fresh one so the live screen never depends on run time.
     if (screen.fix) await call('/location', ahmad.token, { latitude: 31.7420, longitude: 35.2837, heading: 235 });
+    const seededRoadIds = [];
     if (screen.id === 'roads' && !(await call('/roads', ahmad.token)).length) {
       const qalandiya = (await call('/admin/roads', boss.token, { name: 'حاجز قلنديا', cities: ['ramallah', 'jerusalem'] })).find(r => r.name === 'حاجز قلنديا');
       const huwwara = (await call('/admin/roads', boss.token, { name: 'حاجز حوارة', cities: ['nablus', 'ramallah'] })).find(r => r.name === 'حاجز حوارة');
-      if (qalandiya) await call(`/roads/${qalandiya.id}/report`, ahmad.token, { status: 'closed' });
-      if (huwwara) await call(`/roads/${huwwara.id}/report`, ahmad.token, { status: 'slow' });
+      if (qalandiya) { seededRoadIds.push(qalandiya.id); await call(`/roads/${qalandiya.id}/report`, ahmad.token, { status: 'closed' }); }
+      if (huwwara) { seededRoadIds.push(huwwara.id); await call(`/roads/${huwwara.id}/report`, ahmad.token, { status: 'slow' }); }
     }
     await page.goto(base + screen.route, { waitUntil: 'load' });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => console.log(`no network idle on ${screen.route}, capturing anyway`)); // a live screen holds a long-poll open
@@ -555,6 +556,7 @@ for (const language of ['ar', 'en']) {
     const file = join(outDir, language, `${screen.id}.png`);
     await page.screenshot({ path: file });
     shots.push({ ...screen, language, file });
+    for (const id of seededRoadIds) await call(`/admin/roads/${id}/remove`, boss.token, {});
     if (screen.id === 'place-suggest') {
       // With consent ticked, Send still waits for the customer's own pin (the map has not been moved), as the form says.
       await page.getByRole('checkbox', { name: words.placeSuggestConsent, exact: true }).click();
