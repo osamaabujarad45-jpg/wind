@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { FlatList, Platform, View } from 'react-native';
+import { FlatList, Platform, Share, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, useAdminColumns } from '../../admin-layout';
 import { api, apiSessionRevision, useApi } from '../../api';
 import { ambiguousLegacy, cashCommandBody, cashCommandKey, formAfter, legacyCashCommandKey, parseCashSlot, readCashCommand, newCashCommand, recoverCashCommand, sendCashCommand, type CashCommand, type CashEntry, type CashIO, type CashKind, type CashOutcome } from '../../admin-cash-command';
 import { newRequestId } from '../../booking';
-import { isolate, ltr, minorFromText } from '../../model';
+import { aloud, isolate, ltr, minorFromText } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
-import { Button, Card, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Reason, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
+import { Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChips, haptic, Header, Loading, Reason, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
+import { useTheme } from '../../theme-context';
 
 type Balance = { driverId: number; name: string; phone: string; owedCents: number; pendingCents: number; lastRemittanceAt: number | null };
 // A-01: the form is saved in the admin's own secure slot before it is sent (it outlives a forced sign-out, like a pending
@@ -30,6 +32,8 @@ type Form = { id: number; kind: CashKind; amount: string; note: string; requestI
 // The verdict is kept, not its sentence, so a language switch re-reads it (Opus R24-L3); one line per entry (R24-L1).
 type Notice = string | { driverId: number; amountCents: number; requestId: string; name?: string; phone?: string; error?: unknown; entry?: CashEntry };
 type PendingEntry = { id: number; amountCents: number; createdAt: number; userName: string; userPhone: string; userStatus: string; reference?: string | null };
+type OwnerMoneyLine = { line: 'ride' | 'send' | 'shop'; finishedOrders: number; valueMovedMinor: number; incomeMinor: number; promoBurnMinor: number };
+type OwnerMoneyData = { currency: 'ILS'; days: 7 | 30 | 90; lines: OwnerMoneyLine[]; total: Omit<OwnerMoneyLine, 'line'> };
 
 // Cashier view: every driver's cash balance, highest debt first. Handovers wait for the driver's confirmation;
 // one a driver cannot confirm (blocked, gone, dispute deadlock) is resolved here with a recorded reason (T25).
@@ -41,6 +45,9 @@ export default function AdminCash() {
   const actorId = me?.user.id;
   const { data, error, reload } = useApi<Balance[]>('/admin/cash', 15_000);
   const { data: pending, reload: reloadPending } = useApi<PendingEntry[]>('/admin/cash/pending', 15_000);
+  const [moneyDays, setMoneyDays] = useState<7 | 30 | 90>(30);
+  const moneyPath = `/admin/owner-money?days=${moneyDays}`;
+  const { data: ownerMoney, error: ownerMoneyError, reload: reloadOwnerMoney } = useApi<OwnerMoneyData>(moneyPath, 30_000);
   // `uncertain`: the last send failed, so the server may already hold it (A-01: a lost acknowledgement). The same request id
   // replays that entry instead of booking it twice; an edit makes it a new entry with a new id.
   const [open, setOpen] = useState<Form | null>(null);
@@ -252,13 +259,14 @@ export default function AdminCash() {
       <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} reason={c.wait_busy} onPress={() => setResolving(null)} />
     </AdminActions>
   </Card>;
-  const refreshControl = usePullRefresh(() => { setMessage(drained); reloadPending(); return reload(); });
+  const refreshControl = usePullRefresh(() => { setMessage(drained); reloadPending(); reloadOwnerMoney(); return reload(); });
   const header = <View>
     <Header title={c.cashTab} />
     {storageFailed && <ErrorText>{storageReason}</ErrorText>}
     {/* the balance list's own error shows beside any kept instruction, never hidden by it (Opus R24-L2) */}
     <ErrorText>{[lines(failure), error && err(error)].filter(Boolean).join('\n')}</ErrorText>
     {message.length > 0 && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginBottom: 10 }}>{lines(message)}</Txt></View>}
+    {ownerMoneyError !== 'forbidden' && <OwnerMoneyBlock data={ownerMoney} error={ownerMoneyError} days={moneyDays} onDays={setMoneyDays} reload={reloadOwnerMoney} />}
     {open?.uncertain && (data || error) && <Card style={{ marginBottom: 16, gap: 8 }}>
       <Txt variant="title">{savedBalance ? c.cashSettlement : fill(c.cashPendingElsewhere, { a: money(cents(open.amount) / 100) })}</Txt>
       {savedBalance ? <>
@@ -373,4 +381,62 @@ export default function AdminCash() {
       showsVerticalScrollIndicator={false}
     />
   </Screen>;
+}
+
+function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
+  data?: OwnerMoneyData; error?: string; days: 7 | 30 | 90; onDays: (days: 7 | 30 | 90) => void; reload: () => Promise<unknown>;
+}) {
+  const { c, err, money } = useCopy();
+  const { lines } = useTheme();
+  const [exporting, setExporting] = useState(false);
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const result = await api<{ filename: string; csv: string }>(`/admin/owner-money/export?days=${days}`);
+      if (Platform.OS === 'web') {
+        const blob = new Blob([result.csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url; anchor.download = result.filename; anchor.click();
+        URL.revokeObjectURL(url);
+      } else {
+        await Share.share({ message: result.csv, title: result.filename });
+      }
+    } catch { /* the existing screen error channel handles polling failures */ }
+    finally { setExporting(false); }
+  };
+  if (error) return <AdminLine><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></AdminLine>;
+  if (!data) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><Loading /></AdminLine>;
+  const incomeMax = Math.max(1, ...data.lines.map(line => Math.abs(line.incomeMinor)));
+  const lineLabel = (line: OwnerMoneyLine['line']) => line === 'ride' ? c.ride : line === 'shop' ? c.shop : c.parcel;
+  const lineIcon = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' } as const;
+  return <AdminLine>
+    <Row style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+      <Txt variant="h2" header>{c.ownerMoneyTitle}</Txt>
+      <Button title={c.ownerMoneyExport} variant="outline" icon="download-outline" loading={exporting} onPress={() => void exportCsv()} />
+    </Row>
+    <FilterChips<7 | 30 | 90> label={c.ownerMoneyPeriod} items={[7, 30, 90].map(value => ({ key: value as 7 | 30 | 90, label: `${value} ${c.days}` }))} value={days} onChange={onDays} />
+    {data.lines.length === 0 ? <Empty icon="stats-chart-outline" title={c.ownerMoneyEmpty} /> : <>
+      {data.lines.map(line => <View key={line.line} style={{ gap: 4, paddingVertical: 10 }} accessibilityLabel={aloud(`${lineLabel(line.line)} · ${c.ownerMoneyFinished}: ${line.finishedOrders} · ${c.ownerMoneyValue}: ${money(line.valueMovedMinor / 100)} · ${c.ownerMoneyIncome}: ${money(line.incomeMinor / 100)}`)}>
+        <Row style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+          <Row gap={8} style={{ flex: 1, alignItems: 'center' }}><Ionicons name={lineIcon[line.line]} size={20} color={lines[line.line].color} /><Txt variant="title">{lineLabel(line.line)}</Txt></Row>
+          <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{`${c.ownerMoneyFinished} · ${line.finishedOrders}`}</Txt>
+        </Row>
+        <Row gap={12} style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
+          <Txt variant="caption" style={{ flex: 1 }}>{c.ownerMoneyValue}</Txt>
+          <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(line.valueMovedMinor / 100)}</Txt>
+          <Txt variant="caption" style={{ flex: 1 }}>{c.ownerMoneyIncome}</Txt>
+          <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(line.incomeMinor / 100)}</Txt>
+        </Row>
+        <View accessibilityElementsHidden style={{ height: 8, backgroundColor: lines[line.line].tint, borderRadius: 4, overflow: 'hidden' }}>
+          <View style={{ width: `${Math.max(0, Math.min(100, Math.abs(line.incomeMinor) / incomeMax * 100))}%`, height: '100%', backgroundColor: lines[line.line].color }} />
+        </View>
+      </View>)}
+      <Row style={{ borderTopWidth: 1, borderTopColor: lines.send.tint, paddingTop: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+        <Txt variant="title" style={{ flex: 1 }}>{c.ownerMoneyTotal}</Txt>
+        <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(data.total.valueMovedMinor / 100)}</Txt>
+        <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(data.total.incomeMinor / 100)}</Txt>
+      </Row>
+    </>}
+  </AdminLine>;
 }

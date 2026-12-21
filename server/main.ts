@@ -64,6 +64,7 @@ import { registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
+import { aggregateOwnerMoney, readOwnerMoneyRows } from './domain/owner-money.ts';
 import { askedToBlock, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
@@ -5655,7 +5656,7 @@ route('POST', '/api/admin/orders/:id/proof-reset', async ({ user, params, body }
   });
   return { ok: true };
 });
-// Exact-epoch memo for the two expensive SQLite order-table scans in GET /api/admin/stats.
+// Exact-epoch memo for the expensive SQLite order and shop-ledger scans in GET /api/admin/stats.
 // Keyed on (total_changes, data_version, local day start): any in-process or external write invalidates immediately (0 ms staleness).
 let sqliteOrderStatsCache: {
   key: string;
@@ -5689,11 +5690,9 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     services = { ...sqliteOrderStatsCache.services };
     for (let i = 0; i < 14; i++) daily[i].commission = sqliteOrderStatsCache.dailyCommissions[i];
   } else {
-    // Single pass over orders computes finished totals, per-status counts, and finished per-service counts together.
+    // Single pass over orders computes status counts and finished per-service counts together.
     const summaryRows = await all(`SELECT status, service, COUNT(*) n,
-      COALESCE(SUM(CASE WHEN status IN (${finishedSql}) THEN price ELSE 0 END), 0) gmv,
-      COALESCE(SUM(CASE WHEN status IN (${finishedSql}) THEN commission ELSE 0 END), 0) commission,
-      COALESCE(SUM(CASE WHEN status = 'completed' THEN discount WHEN status = 'returned' AND NOT ${noFareSql('orders')} THEN discount ELSE 0 END), 0) discounts
+      0 gmv, 0 commission, 0 discounts
       FROM orders GROUP BY status, service`);
     orders = { completed: 0, gmv: 0, commission: 0, discounts: 0 };
     statuses = {};
@@ -5703,17 +5702,24 @@ route('GET', '/api/admin/stats', async ({ user }) => {
       statuses[status] = (statuses[status] ?? 0) + count;
       if (finishedStatuses.includes(status as Order['status'])) {
         orders.completed += count;
-        orders.gmv += Number(row.gmv);
-        orders.commission += Number(row.commission);
-        orders.discounts += Number(row.discounts);
         services[service] = (services[service] ?? 0) + count;
       }
     }
-    // Group in the database instead of formatting every historical row on the event loop.
+    const ownerRows = await readOwnerMoneyRows(persistence);
+    const ownerTotals = aggregateOwnerMoney(ownerRows);
+    orders = {
+      completed: ownerTotals.finishedOrders,
+      gmv: ownerTotals.valueMovedMinor / 100,
+      commission: ownerTotals.incomeMinor / 100,
+      discounts: ownerTotals.promoBurnMinor / 100,
+    };
     // Boundaries are local midnights, so a 23- or 25-hour DST day remains one bucket.
-    const commissions = await all(`SELECT ${bucketCase('completed_at')} bucket, COALESCE(SUM(commission), 0) amount
-      FROM orders WHERE status IN (${finishedSql}) AND completed_at >= ? AND completed_at < ? GROUP BY bucket`, ...params);
-    for (const row of commissions) daily[Number(row.bucket)].commission = Number(row.amount);
+    for (const row of ownerRows) {
+      const at = Number(row.settledAt);
+      if (at < boundaries[0] || at >= boundaries[14]) continue;
+      const bucket = Math.min(13, Math.max(0, boundaries.slice(1, 14).findIndex(boundary => at < boundary)));
+      daily[bucket].commission += row.incomeMinor / 100;
+    }
     if (sqliteEpochKey) {
       sqliteOrderStatsCache = {
         key: sqliteEpochKey,

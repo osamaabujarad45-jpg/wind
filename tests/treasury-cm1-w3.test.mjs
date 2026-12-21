@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { csvSafeCell, formatMinorIls, formatTreasuryCsv } from '../server/domain/treasury.ts';
+import { ownerMoneyForOrder } from '../server/domain/owner-money.ts';
 import { apiCaller } from './support/api.mjs';
 
 // 1. Formula-injection neutralization & RFC-4180 quoting.
@@ -27,6 +28,25 @@ const csvText = formatTreasuryCsv([
   { dateHebron: '2026-12-20', service: 'parcel', completedOrders: 2, gmvMinor: 4800, commissionMinor: 720, promoBurnMinor: 500, cm1NetMinor: 220 },
 ]);
 assert.equal(csvText, 'date_hebron,service,completed_orders,gmv_ils,commission_ils,promo_burn_ils,cm1_net_ils\n2026-12-20,parcel,2,48.00,7.20,5.00,2.20\n');
+
+// 3b. The shared contribution definition covers paid returns, no-fare returns, promos and shop reversals.
+const order = (service, status, price, commission, discount = 0) => ({ id: 1, service, status, price, commission, discount, settled_at: 1 });
+assert.deepEqual(ownerMoneyForOrder(order('parcel', 'completed', 25, 3.75, 1)), {
+  orderId: 1, service: 'parcel', settledAt: 1, finished: true, valueMovedMinor: 2500, incomeMinor: 375, promoBurnMinor: 100,
+});
+assert.equal(ownerMoneyForOrder(order('parcel', 'returned', 25, 3.75), [], false).incomeMinor, 375, 'paid return keeps booked income');
+assert.deepEqual(ownerMoneyForOrder(order('parcel', 'returned', 25, 3.75, 5), [], true), {
+  orderId: 1, service: 'parcel', settledAt: 1, finished: true, valueMovedMinor: 0, incomeMinor: 0, promoBurnMinor: 0,
+});
+assert.deepEqual(ownerMoneyForOrder(order('shop', 'completed', 10, 0), [
+  { order_id: 1, book: 'merchant', kind: 'goods', amount_agorot: 3000 },
+  { order_id: 1, book: 'wind', kind: 'service_fee', amount_agorot: 500 },
+  { order_id: 1, book: 'wind', kind: 'commission', amount_agorot: 150 },
+  { order_id: 1, book: 'merchant', kind: 'refund', amount_agorot: -1000 },
+  { order_id: 1, book: 'wind', kind: 'commission', amount_agorot: -50 },
+]), {
+  orderId: 1, service: 'shop', settledAt: 1, finished: true, valueMovedMinor: 3500, incomeMinor: 600, promoBurnMinor: 0,
+});
 
 // 4. Live SQLite API test: RBAC (401/403/200), exact CM1 integer-agorot math, cash entries, window validation, zero PII.
 const dir = mkdtempSync(join(tmpdir(), 'wind-treasury-'));
@@ -92,6 +112,10 @@ try {
   assert.equal(summary.adjustmentsMinor, -100);
   assert.equal(summary.byService.parcel.completedCount, 2);
   assert.equal(summary.byService.parcel.cm1NetMinor, 325);
+  const stats = await call('/admin/stats', { token: admin.token });
+  assert.equal(stats.gmv, summary.gmvMinor / 100, 'Dashboard and Treasury share value moved');
+  assert.equal(stats.commission, summary.commissionMinor / 100, 'Dashboard and Treasury share Wind income');
+  assert.equal(stats.discounts, summary.promoBurnMinor / 100, 'Dashboard and Treasury share promo cost');
 
   const exported = await call(`/admin/treasury/export${q}`, { token: admin.token });
   assert.equal(exported.contentType, 'text/csv; charset=utf-8');

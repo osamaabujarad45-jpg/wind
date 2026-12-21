@@ -31,7 +31,9 @@ const pgTypes = { getTypeParser: (oid: number, format?: 'text' | 'binary') =>
 const PG_SQL_CACHE_LIMIT = 512;
 const pgSqlCache = new Map<string, string>();
 const SQLITE_STMT_CACHE_LIMIT = 256;
-const ORDER_STATS_TABLE_RE = /\b(?:orders|security_events)\b/i;
+// Owner-money stats also depend on append-only shop ledger rows. Keep those writes in the
+// exact-epoch cache invalidation domain so a ledger reversal is visible on the next poll.
+const ORDER_STATS_TABLE_RE = /\b(?:orders|security_events|shop_ledger)\b/i;
 const SQL_WRITE_RE = /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i;
 
 /** Convert positional SQLite placeholders; quoted text, identifiers and comments stay literal. */

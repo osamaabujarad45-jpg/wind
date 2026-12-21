@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { evaluateChange, openAt } from '../server/domain/shop.ts';
+import { ownerMoneyForOrder } from '../server/domain/owner-money.ts';
 import { apiCaller } from './support/api.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
@@ -23,6 +24,13 @@ assert.equal(openAt([], at), true, 'no hours recorded: open while active');
 assert.equal(openAt([{ weekday: 1, open_min: 8 * 60, close_min: 14 * 60 }], at), true);
 assert.equal(openAt([{ weekday: 1, open_min: 13 * 60, close_min: 20 * 60 }], at), false);
 assert.equal(openAt([{ weekday: 0, open_min: 20 * 60, close_min: 13 * 60 }], at), true, 'Sunday night into Monday noon');
+assert.equal(ownerMoneyForOrder({ id: 99, service: 'shop', status: 'returned', price: 10, commission: 0, discount: 0, settled_at: 1 }, [
+  { order_id: 99, book: 'merchant', kind: 'goods', amount_agorot: 3000 },
+  { order_id: 99, book: 'wind', kind: 'service_fee', amount_agorot: 500 },
+  { order_id: 99, book: 'wind', kind: 'commission', amount_agorot: 150 },
+  { order_id: 99, book: 'merchant', kind: 'refund', amount_agorot: -1000 },
+  { order_id: 99, book: 'wind', kind: 'commission', amount_agorot: -50 },
+]).incomeMinor, 600, 'returned shop money nets reversal rows once');
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-shop-rules-'));
 process.env.DB_PATH = join(dir, 'test.db');

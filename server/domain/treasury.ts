@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { Persistence } from '../db/persistence.ts';
 import { sumMinor } from './money.ts';
 import { needStaff, staffActor } from './ops.ts';
+import { aggregateOwnerLines, aggregateOwnerMoney, readOwnerMoneyRows } from './owner-money.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string };
@@ -14,14 +15,6 @@ const DAY_MS = 86_400_000;
 const DEFAULT_WINDOW_DAYS = 30;
 const MAX_WINDOW_DAYS = 366;
 const HEBRON_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hebron', year: 'numeric', month: '2-digit', day: '2-digit' });
-
-function toAgorot(value: unknown): number {
-  const num = Number(value ?? 0);
-  if (!Number.isFinite(num)) throw new RangeError('Invalid monetary amount');
-  const minor = Math.round(num * 100);
-  if (!Number.isSafeInteger(minor)) throw new RangeError('Monetary amount exceeds safe integer range');
-  return minor;
-}
 
 /** Neutralize spreadsheet formula injection (=, +, -, @, tab, CR) and apply RFC-4180 CSV quoting. */
 export function csvSafeCell(value: unknown): string {
@@ -61,6 +54,7 @@ export type TreasurySummary = {
   pendingRemittancesMinor: number;
   adjustmentsMinor: number;
   byService: Record<string, ServiceUnitEconomics>;
+  finishedCount?: number;
 };
 
 export type TreasuryDailyRow = {
@@ -101,16 +95,8 @@ export async function readTreasuryReport(
   now = Date.now(),
 ): Promise<{ summary: TreasurySummary; daily: TreasuryDailyRow[] }> {
   return readSnapshot(db, async () => {
-    const [completedOrders, statusCounts, cashRows] = await Promise.all([
-      db.all(
-        `SELECT id, service, price, commission, discount, COALESCE(completed_at, updated_at) AS settled_at
-         FROM orders
-         WHERE status = 'completed'
-           AND COALESCE(completed_at, updated_at) >= ?
-           AND COALESCE(completed_at, updated_at) < ?
-         ORDER BY settled_at ASC, id ASC`,
-        window.fromMs, window.toMs,
-      ),
+    const [ownerRows, statusCounts, cashRows] = await Promise.all([
+      readOwnerMoneyRows(db, window),
       db.all(
         `SELECT status, COUNT(*) AS n
          FROM orders
@@ -127,73 +113,44 @@ export async function readTreasuryReport(
       ),
     ]);
 
-    // A shop order's price is only its delivery fee: the goods, the service fee and the shop's commission are ledger rows.
-    const shopRows = completedOrders.some(row => row.service === 'shop') ? await db.all(
-      `SELECT l.order_id,
-         SUM(CASE WHEN (l.book = 'merchant' AND l.kind = 'goods') OR (l.book = 'wind' AND l.kind = 'service_fee') THEN l.amount_agorot ELSE 0 END) AS gmv,
-         SUM(CASE WHEN l.book = 'wind' AND l.kind IN ('commission', 'service_fee') THEN l.amount_agorot ELSE 0 END) AS income
-       FROM shop_ledger l JOIN orders o ON o.id = l.order_id
-       WHERE o.status = 'completed' AND COALESCE(o.completed_at, o.updated_at) >= ? AND COALESCE(o.completed_at, o.updated_at) < ?
-       GROUP BY l.order_id`, window.fromMs, window.toMs) : [];
-    const shopMoney = new Map(shopRows.map(row => [Number(row.order_id), { gmv: Number(row.gmv), income: Number(row.income) }]));
-
-    let gmvMinor = 0;
-    let commissionMinor = 0;
-    let promoBurnMinor = 0;
-    const serviceBuckets = new Map<string, { count: number; gmv: number; comm: number; promo: number }>();
-    const dailyBuckets = new Map<string, { dateHebron: string; service: string; count: number; gmv: number; comm: number; promo: number }>();
-
-    for (const row of completedOrders) {
-      const svc = String(row.service ?? 'parcel');
-      const shop = shopMoney.get(Number(row.id));
-      const gmv = sumMinor(toAgorot(row.price), shop?.gmv ?? 0);
-      const comm = sumMinor(toAgorot(row.commission), shop?.income ?? 0);
-      const promo = toAgorot(row.discount);
-      gmvMinor = sumMinor(gmvMinor, gmv);
-      commissionMinor = sumMinor(commissionMinor, comm);
-      promoBurnMinor = sumMinor(promoBurnMinor, promo);
-
-      let sb = serviceBuckets.get(svc);
-      if (!sb) { sb = { count: 0, gmv: 0, comm: 0, promo: 0 }; serviceBuckets.set(svc, sb); }
-      sb.count++;
-      sb.gmv = sumMinor(sb.gmv, gmv);
-      sb.comm = sumMinor(sb.comm, comm);
-      sb.promo = sumMinor(sb.promo, promo);
-
-      const dateHebron = HEBRON_DATE.format(new Date(Number(row.settled_at ?? window.fromMs)));
-      const dKey = `${dateHebron}|${svc}`;
-      let dbucket = dailyBuckets.get(dKey);
-      if (!dbucket) { dbucket = { dateHebron, service: svc, count: 0, gmv: 0, comm: 0, promo: 0 }; dailyBuckets.set(dKey, dbucket); }
-      dbucket.count++;
-      dbucket.gmv = sumMinor(dbucket.gmv, gmv);
-      dbucket.comm = sumMinor(dbucket.comm, comm);
-      dbucket.promo = sumMinor(dbucket.promo, promo);
-    }
-
+    const aggregate = aggregateOwnerMoney(ownerRows);
+    const gmvMinor = aggregate.valueMovedMinor;
+    const commissionMinor = aggregate.incomeMinor;
+    const promoBurnMinor = aggregate.promoBurnMinor;
     const cm1NetMinor = sumMinor(commissionMinor, -promoBurnMinor);
     const cm1MarginBps = gmvMinor > 0 ? Math.round((cm1NetMinor * 10_000) / gmvMinor) : null;
-
     const byService: Record<string, ServiceUnitEconomics> = {};
-    for (const [svc, b] of [...serviceBuckets.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [svc, bucket] of [...aggregate.byService.entries()].sort(([a], [b]) => a.localeCompare(b))) {
       byService[svc] = {
-        completedCount: b.count,
-        gmvMinor: b.gmv,
-        commissionMinor: b.comm,
-        promoBurnMinor: b.promo,
-        cm1NetMinor: sumMinor(b.comm, -b.promo),
+        completedCount: bucket.finishedOrders,
+        gmvMinor: bucket.valueMovedMinor,
+        commissionMinor: bucket.incomeMinor,
+        promoBurnMinor: bucket.promoBurnMinor,
+        cm1NetMinor: sumMinor(bucket.incomeMinor, -bucket.promoBurnMinor),
       };
     }
 
+    const dailyBuckets = new Map<string, { dateHebron: string; service: string; count: number; gmv: number; comm: number; promo: number }>();
+    for (const row of ownerRows) {
+      const dateHebron = HEBRON_DATE.format(new Date(Number(row.settledAt || window.fromMs)));
+      const key = `${dateHebron}|${row.service}`;
+      const bucket = dailyBuckets.get(key) ?? { dateHebron, service: row.service, count: 0, gmv: 0, comm: 0, promo: 0 };
+      bucket.count++;
+      bucket.gmv = sumMinor(bucket.gmv, row.valueMovedMinor);
+      bucket.comm = sumMinor(bucket.comm, row.incomeMinor);
+      bucket.promo = sumMinor(bucket.promo, row.promoBurnMinor);
+      dailyBuckets.set(key, bucket);
+    }
     const daily: TreasuryDailyRow[] = [...dailyBuckets.values()]
       .sort((a, b) => a.dateHebron.localeCompare(b.dateHebron) || a.service.localeCompare(b.service))
-      .map(b => ({
-        dateHebron: b.dateHebron,
-        service: b.service,
-        completedOrders: b.count,
-        gmvMinor: b.gmv,
-        commissionMinor: b.comm,
-        promoBurnMinor: b.promo,
-        cm1NetMinor: sumMinor(b.comm, -b.promo),
+      .map(bucket => ({
+        dateHebron: bucket.dateHebron,
+        service: bucket.service,
+        completedOrders: bucket.count,
+        gmvMinor: bucket.gmv,
+        commissionMinor: bucket.comm,
+        promoBurnMinor: bucket.promo,
+        cm1NetMinor: sumMinor(bucket.comm, -bucket.promo),
       }));
 
     let cancelledCount = 0;
@@ -215,21 +172,10 @@ export async function readTreasuryReport(
 
     return {
       summary: {
-        currency: 'ILS',
-        window,
-        generatedAt: now,
-        completedCount: completedOrders.length,
-        cancelledCount,
-        returnedCount,
-        gmvMinor,
-        commissionMinor,
-        promoBurnMinor,
-        cm1NetMinor,
-        cm1MarginBps,
-        confirmedRemittancesMinor,
-        pendingRemittancesMinor,
-        adjustmentsMinor,
-        byService,
+        currency: 'ILS', window, generatedAt: now,
+        completedCount: ownerRows.length, finishedCount: ownerRows.length,
+        cancelledCount, returnedCount, gmvMinor, commissionMinor, promoBurnMinor, cm1NetMinor, cm1MarginBps,
+        confirmedRemittancesMinor, pendingRemittancesMinor, adjustmentsMinor, byService,
       },
       daily,
     };
@@ -248,6 +194,15 @@ export function formatTreasuryCsv(daily: readonly TreasuryDailyRow[]): string {
     csvSafeCell(formatMinorIls(row.cm1NetMinor)),
   ].join(','));
   return [header, ...lines].join('\n') + '\n';
+}
+
+export function formatOwnerMoneyCsv(lines: readonly ReturnType<typeof aggregateOwnerLines>[number][]): string {
+  const header = ['line', 'finished_orders', 'value_moved_ils', 'wind_income_ils', 'promo_burn_ils'].join(',');
+  const rows = lines.map(line => [
+    csvSafeCell(line.line), csvSafeCell(line.finishedOrders), csvSafeCell(formatMinorIls(line.valueMovedMinor)),
+    csvSafeCell(formatMinorIls(line.incomeMinor)), csvSafeCell(formatMinorIls(line.promoBurnMinor)),
+  ].join(','));
+  return [header, ...rows].join('\n') + '\n';
 }
 
 export type TreasuryRouteDeps = {
@@ -270,6 +225,35 @@ export function registerTreasuryRoutes(route: Register, deps: TreasuryRouteDeps)
     const window = parseWindow(query, fail);
     const { summary } = await readTreasuryReport(db, window);
     return summary;
+  });
+
+  route('GET', '/api/admin/owner-money', async ({ user, query }) => {
+    await authorizeFinance(user);
+    const rawDays = query.get('days') ?? '30';
+    const days = Number(rawDays);
+    if (![7, 30, 90].includes(days)) return fail(400, 'invalid_window');
+    const toMs = Date.now();
+    const window = { fromMs: toMs - days * DAY_MS, toMs };
+    const rows = await readOwnerMoneyRows(db, window);
+    const aggregate = aggregateOwnerMoney(rows);
+    return {
+      currency: 'ILS', days, window,
+      lines: aggregateOwnerLines(rows),
+      total: { finishedOrders: aggregate.finishedOrders, valueMovedMinor: aggregate.valueMovedMinor, incomeMinor: aggregate.incomeMinor, promoBurnMinor: aggregate.promoBurnMinor },
+    };
+  });
+
+  route('GET', '/api/admin/owner-money/export', async ({ user, query }) => {
+    await authorizeFinance(user);
+    const rawDays = query.get('days') ?? '30';
+    const days = Number(rawDays);
+    if (![7, 30, 90].includes(days)) return fail(400, 'invalid_window');
+    const toMs = Date.now();
+    const window = { fromMs: toMs - days * DAY_MS, toMs };
+    const rows = await readOwnerMoneyRows(db, window);
+    const fromLabel = HEBRON_DATE.format(new Date(window.fromMs));
+    const toLabel = HEBRON_DATE.format(new Date(window.toMs));
+    return { filename: `wind-owner-money-${fromLabel}-to-${toLabel}.csv`, contentType: 'text/csv; charset=utf-8', csv: formatOwnerMoneyCsv(aggregateOwnerLines(rows)) };
   });
 
   route('GET', '/api/admin/treasury/export', async ({ user, query }) => {

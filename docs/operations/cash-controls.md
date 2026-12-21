@@ -6,6 +6,12 @@ Status: proposed implementation policy for T23–T25; owner acceptance and live 
 
 Cash adjustments use integer minor units (100 = ILS 1). Preserve the current absolute per-call bound of 1,000,000 minor units and the no-negative-balance rule. A per-call cap limits an individual amount; it is not dual control, a daily allowance or protection against repeated requests. Retain separate delivery-fee, discount and goods-proceeds accounting. Never infer owed money from a map, UI subtotal or payout reference.
 
+## Owner money definition
+
+Owner money uses the same finished-order contribution in the Dashboard and Treasury. A completed order and a returned order count when its return was paid. A `RETURN_NO_FARE` return contributes zero value, income and promo cost. For ride and send orders, value moved is the booked price and Wind income is the booked commission. For shop orders, value moved adds the delivery price, signed merchant goods and Wind service-fee ledger rows, then signed refund rows. Wind income adds the booked commission and signed Wind commission, service-fee and refund rows. Append-only reversal rows therefore net against the original row once. Promo cost is the order discount except on no-fare returns. All sums use integer agorot.
+
+Finance staff can read the line totals and formula-safe CSV at `/api/admin/owner-money` and `/api/admin/owner-money/export` with `days=7`, `30` or `90`.
+
 ## Proposed forgiveness policy
 
 Every negative adjustment that reduces a driver's debt requires a different authorized financial approver. No threshold exempts a small forgiveness. An unsupported approval backend must reject the request without changing cash balance; it must not fall back to immediate forgiveness. Positive adjustments retain the existing amount bounds and authorized/audited path, subject to separate owner policy acceptance. Real financial policy is activated only after the immutable approval/mutation implementation and reviewable configuration are accepted.
