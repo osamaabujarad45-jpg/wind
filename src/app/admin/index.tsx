@@ -109,7 +109,7 @@ export default function Dashboard() {
       setOutboxError('');
       try {
         await api(`/admin/outbox/${itemId}/dismiss`, {});
-        outbox.setData(prev => prev ? { items: prev.items.filter(item => item.id !== itemId) } : prev);
+        if (outbox.data) outbox.setData({ items: outbox.data.items.filter(item => item.id !== itemId) });
         haptic.success();
         void outbox.reload();
       } catch (e) {
