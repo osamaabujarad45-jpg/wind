@@ -947,6 +947,14 @@
       "endpoints": [
         { "method": "GET", "path": "/api/corridors/reliability", "anonymousStatus": 200 }
       ]
+    },
+    {
+      "packet": "w6-geo-pipeline-probe",
+      "source": "server/domain/geo-probe.ts",
+      "registrar": "registerGeoPipelineRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/geo/pipeline", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

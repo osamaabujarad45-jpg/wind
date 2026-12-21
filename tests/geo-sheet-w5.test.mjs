@@ -1,5 +1,10 @@
-// Wave 5 Step 3: Self-hosted PMTiles / Valhalla geo pipeline contracts & MapSheet v2 overlap-free geometry.
+// Wave 5 Step 3 + Wave 6 Step 3: Self-hosted PMTiles / Valhalla geo pipeline contracts, admin probe & MapSheet v2 geometry.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { apiCaller } from './support/api.mjs';
 import {
   buildCheckpointExclusionRing,
   buildValhallaCostingRequest,
@@ -249,4 +254,64 @@ assert.equal(webKeyboardPortrait.side, false, 'explicit window-dimension side=fa
 assert.equal(webKeyboardPortrait.centeredTablet, true);
 assert.equal(webKeyboardPortrait.expanded, Math.round(500 * 0.92));
 
-console.log('Wave 5 Step 3: PMTiles/Valhalla geo pipeline & MapSheet v2 geometry passed');
+// ---------- Part 4: Standalone check-geo-pipeline.mjs & Admin /api/admin/geo/pipeline Probe ----------
+const checkRun = spawnSync(
+  process.execPath,
+  ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', resolve(import.meta.dirname, '../scripts/check-geo-pipeline.mjs')],
+  { encoding: 'utf8', windowsHide: true },
+);
+assert.equal(checkRun.status, 0, checkRun.stderr);
+const checkOut = JSON.parse(checkRun.stdout.trim());
+assert.equal(checkOut.ok, true);
+assert.equal(checkOut.corridorsChecked, 4);
+assert.equal(checkOut.failClosedVerified, true);
+
+const dir = mkdtempSync(join(tmpdir(), 'wind-w6-geo-probe-'));
+process.env.DB_PATH = join(dir, 'test.db');
+delete process.env.WIND_PREFER_PMTILES;
+delete process.env.WIND_PREFER_VALHALLA;
+delete process.env.WIND_PMTILES_MANIFEST_JSON;
+delete process.env.WIND_VALHALLA_URL;
+
+const { server, promote, shutdown } = await import('../server/main.ts');
+await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
+try {
+  const admin = await call('/auth/register', { body: { phone: '0599630001', name: 'Admin Geo', password: 'secret-geo-password' } });
+  await promote('0599630001');
+  admin.token = (await call('/auth/login', { body: { phone: '0599630001', password: 'secret-geo-password' } })).token;
+  const cust = await call('/auth/register', { body: { phone: '0599630002', name: 'Customer Geo', password: 'secret-geo-password' } });
+
+  await call('/admin/geo/pipeline', { expect: 401 });
+  await call('/admin/geo/pipeline', { token: cust.token, expect: 403 });
+
+  const probe1 = await call('/admin/geo/pipeline', { token: admin.token });
+  assert.equal(probe1.tileSource, 'baseline_vector');
+  assert.equal(probe1.routingEngine, 'osrm_mld');
+  assert.deepEqual(probe1.fallbackReasons, []);
+  assert.equal(probe1.maxExcludeCheckpoints, MAX_EXCLUDE_CHECKPOINTS);
+
+  // Create a live closed checkpoint and verify the probe counts it for Valhalla exclusion readiness.
+  const createdRoads = await call('/admin/roads', {
+    token: admin.token,
+    body: {
+      name: 'Qalandia Test Closure',
+      cities: ['ramallah', 'nablus'],
+      point: { latitude: 31.862, longitude: 35.224 },
+    },
+  });
+  const cp = createdRoads.find(r => r.name === 'Qalandia Test Closure');
+  assert.ok(cp, 'created synthetic checkpoint returned by /admin/roads');
+  await call(`/roads/${cp.id}/report`, {
+    token: admin.token,
+    body: { status: 'closed', note: 'Synthetic closure for geo probe' },
+  });
+  const probe2 = await call('/admin/geo/pipeline', { token: admin.token });
+  assert.ok(probe2.activeClosedCheckpoints >= 1);
+  assert.equal(probe2.valhallaReadyExcludedCount, Math.min(probe2.activeClosedCheckpoints, MAX_EXCLUDE_CHECKPOINTS));
+} finally {
+  await shutdown();
+  rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('Wave 5 Step 3 + Wave 6 Step 3: PMTiles/Valhalla geo pipeline, admin probe & MapSheet v2 geometry passed');
