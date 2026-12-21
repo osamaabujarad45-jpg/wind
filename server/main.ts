@@ -5717,7 +5717,8 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     for (const row of ownerRows) {
       const at = Number(row.settledAt);
       if (at < boundaries[0] || at >= boundaries[14]) continue;
-      const bucket = Math.min(13, Math.max(0, boundaries.slice(1, 14).findIndex(boundary => at < boundary)));
+      const found = boundaries.slice(1, 14).findIndex(boundary => at < boundary);
+      const bucket = found < 0 ? 13 : found;
       daily[bucket].commission += row.incomeMinor / 100;
     }
     if (sqliteEpochKey) {
