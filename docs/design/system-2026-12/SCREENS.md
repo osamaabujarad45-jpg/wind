@@ -112,7 +112,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - A second shop's item asks before replacing the basket (existing).
 
 ### P-Consent · The shop asks about a change — `src/shop-ui.tsx`
-- Modal sheet over the order with a scrim. Shop name, the change as `h1`, the removed item struck through, the suggested item, new cash total, `Countdown` "Answer within 4:12" with outcome "If time runs out, the shop removes it and your total becomes ₪ 20." Footer: "Accept the change ₪ 28" and outline "Remove the item · ₪ 20". Timer on the server clock (finding §7.1).
+- Modal sheet over the order with a scrim. A batched question lists each missing item → replacement with its price difference and an explicit keep or leave-out choice, then one send action shows the resulting goods and cash totals. A result below minimum says the order is cancelled at no charge before sending. A single change keeps the quick card and server-clock timer (finding §7.1).
 
 ### P-SignIn · Sign in — `src/app/auth.tsx`
 - Pair the mark and wordmark with the language switch, then show a crop of the Welcome hills above the Sign in heading. Omit the illustration on short screens or at large text sizes. Keep the form centered at up to 448 dp on tablets.
@@ -202,7 +202,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **Inventory:** "New orders awaiting acceptance: 3" banner → the tab count and the Orders tab badge · "Open orders 5" card → tab counts · the pause explanation → the Pause confirm sheet · Items and prices row → Catalogue tab · Opening hours form → Shop tab › Opening hours · Balance owed card → Shop tab › Money.
 
 ### S-NewOrder · A new order — `src/app/merchant/order/[id].tsx`
-- Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). Footer: "Accept · ready 15:24" (primary), "Ask about an item" (outline → consent request), Decline (danger text → reason sheet; SRS DLV-07: the reason reaches the customer).
+- Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). For multiple ask-first lines, collect replacement choices into one reviewable question with exact price differences and remove controls before sending. A single ask-first line stays one-tap; weights, removals and no-question substitutions keep their immediate path.
 
 ### S-Catalogue · Catalogue — `src/app/merchant/catalogue.tsx`
 - "Add item", search, category tabs, item rows with price and an availability toggle (a real switch with its name). Editing an item opens its form (keyed, finding F-H1). "Choices" in the form holds up to the server's limit of groups (size, extras): name, one or several, required, and per choice a name, an extra price and in stock (21 Dec 2026).

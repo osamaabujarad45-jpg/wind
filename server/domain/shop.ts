@@ -135,6 +135,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     catch (error) { try { if (db.inTransaction) await db.exec('ROLLBACK'); } catch { /* the owner rolls back */ } throw error; }
   };
   const forUpdate = db.backend === 'postgres' ? ' FOR UPDATE' : '';
+  const forShare = db.backend === 'postgres' ? ' FOR SHARE' : '';
   const audit = (actor: number, order: number | null, action: string, detail: unknown = {}) =>
     db.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)', actor, order, action, JSON.stringify(detail), Date.now());
   const ceilingAgorot = async () => cashCeilingMinor((await settings()).orderCashCeiling);
@@ -416,7 +417,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const merchants = new Map<number, Row>();
     if (merchantIds.length) {
       const mph = merchantIds.map(() => '?').join(',');
-      for (const m of await db.all(`SELECT id, owner_user_id, name, lat, lng, status, paused_new, licence_expires_at FROM merchants WHERE id IN (${mph})`, ...merchantIds))
+      for (const m of await db.all(`SELECT id, owner_user_id, name, lat, lng, status, paused_new, licence_expires_at, min_order_agorot FROM merchants WHERE id IN (${mph})`, ...merchantIds))
         merchants.set(Number(m.id), m);
     }
     const lines = new Map<number, ShopLine[]>();
@@ -456,7 +457,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (r.service !== 'shop' || !(await shopTables(db))) return null;
     const s = batch ? batch.shopOrders.get(Number(r.id)) : await shopRow(r.id);
     if (!s) return null;
-    const m = (batch ? batch.merchants.get(Number(s.merchant_id)) : await db.one('SELECT id, owner_user_id, name, lat, lng, status, paused_new, licence_expires_at FROM merchants WHERE id = ?', s.merchant_id))!;
+    const m = (batch ? batch.merchants.get(Number(s.merchant_id)) : await db.one('SELECT id, owner_user_id, name, lat, lng, status, paused_new, licence_expires_at, min_order_agorot FROM merchants WHERE id = ?', s.merchant_id))!;
     if (!m) return null;
     const role = await roleOn(r, viewer, s, m);
     if (!role) return null;
@@ -474,11 +475,15 @@ export function registerShop(route: Register, deps: ShopDeps) {
             kind: item.kind as 'removal' | 'weight' | 'substitution',
             nameAr: String(item.nameAr),
             nameEn: String(item.nameEn),
+            ...(item.fromNameAr != null && { fromNameAr: String(item.fromNameAr) }),
+            ...(item.fromNameEn != null && { fromNameEn: String(item.fromNameEn) }),
             fromAgorot: Number(item.fromAgorot),
             toAgorot: Number(item.toAgorot),
           }))
         : undefined;
       change = { id: Number(c.id), lineId: Number(c.line_id), kind: c.kind, nameAr: p.nameAr, nameEn: p.nameEn, fromAgorot: p.fromAgorot, toAgorot: p.toAgorot,
+        minimumAgorot: Number(m.min_order_agorot),
+        ...(p.fromNameAr != null && { fromNameAr: String(p.fromNameAr), fromNameEn: String(p.fromNameEn) }),
         goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended,
         ...(batchItems && { batchItems }),
         ...(role === 'customer' && !c.extended && { extensionMinutes: (await settings()).shopConsentMinutes }) };
@@ -765,7 +770,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const activeById = new Map(liveLines.filter(l => !l.removed).map(l => [l.id, l]));
     const liveGoods = goodsOf(liveLines);
 
-    // Verify every proposed line still exists under lock with its recorded fromAgorot so live basket drift can never bypass ceiling or misprice.
+    // Apply the shop's quoted substitution snapshot (bound at proposal time, like shop_lines at checkout);
+    // a shop holding its last unit for this order may mark it unavailable on the storefront while awaiting consent.
     const verifyProposedLines = (entries: { lineId: number; fromAgorot: number; toAgorot: number }[]) => {
       let fromSum = 0;
       let toSum = 0;
@@ -1007,12 +1013,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
         specs.push({ lineId, kind: 'weight', policy: line.policy, fromAgorot, toAgorot });
       } else if (changeBody.substituteItemId !== undefined) {
         if (line.policy === 'remove') fail(409, 'substitution_refused');
-        const item = await db.one('SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1', Number(changeBody.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
+        const item = await db.one(`SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1${forShare}`, Number(changeBody.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
         const byWeight = !!item.by_weight;
         const qty = changeBody.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : changeBody.qtyMilli;
         if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
         const sub = priceSubstitutionItem(item, changeBody.variants);
         const toAgorot = lineAgorot(sub.unitAgorot, qty);
+        if (changeBody.expectedAgorot !== undefined && changeBody.expectedAgorot !== toAgorot) fail(409, 'substitute_price_changed'); // the shop reviewed another price
         items.push({
           lineId, kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: sub.nameAr, nameEn: sub.nameEn,
           byWeight, qtyMilli: qty, unitAgorot: sub.unitAgorot, fromAgorot, toAgorot, fromNameAr: line.nameAr, fromNameEn: line.nameEn,
@@ -1109,11 +1116,12 @@ export function registerShop(route: Register, deps: ShopDeps) {
       p = { kind: 'weight', nameAr: line.nameAr, nameEn: line.nameEn, qtyMilli: body.weightGrams, fromAgorot: line.finalAgorot ?? line.estimateAgorot, toAgorot: lineAgorot(line.unitAgorot, body.weightGrams) };
     } else if (body.substituteItemId !== undefined) {
       if (line.policy === 'remove') fail(409, 'substitution_refused'); // the customer chose "remove if out of stock"
-      const item = await db.one('SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1', Number(body.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
+      const item = await db.one(`SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1${forShare}`, Number(body.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
       const byWeight = !!item.by_weight;
       const qty = body.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : body.qtyMilli;
       if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
       const sub = priceSubstitutionItem(item, body.variants);
+      if (body.expectedAgorot !== undefined && body.expectedAgorot !== lineAgorot(sub.unitAgorot, qty)) fail(409, 'substitute_price_changed'); // the shop reviewed another price
       p = { kind: 'substitution', policy: line.policy, itemId: Number(item.id), nameAr: sub.nameAr, nameEn: sub.nameEn, byWeight, qtyMilli: qty, unitAgorot: sub.unitAgorot,
         fromAgorot: line.finalAgorot ?? line.estimateAgorot, toAgorot: lineAgorot(sub.unitAgorot, qty), fromNameAr: line.nameAr, fromNameEn: line.nameEn };
     } else fail(400, 'invalid_input');

@@ -857,10 +857,12 @@ export type ShopLine = { id: number; itemId: number | null; nameAr: string; name
 export type ShopBatchChangeItem = {
   lineId: number; kind: 'removal' | 'weight' | 'substitution';
   nameAr: string; nameEn: string; fromAgorot: number; toAgorot: number;
+  fromNameAr?: string; fromNameEn?: string;
 };
 export type ShopChange = { id: number; lineId: number; kind: 'weight' | 'substitution'; nameAr: string; nameEn: string;
   fromAgorot: number; toAgorot: number; goodsAfterAgorot: number; expiresAt: number; extended: boolean; extensionMinutes?: number;
-  batchItems?: ShopBatchChangeItem[] };
+  /** the missing item a single substitution replaces */ fromNameAr?: string; fromNameEn?: string;
+  minimumAgorot?: number; batchItems?: ShopBatchChangeItem[] };
 export type ShopView = {
   merchantId: number; merchantName: string; merchantPoint: Point | null; state: MerchantState | null;
   acceptDeadline: number; acceptExtended: boolean; shopAcceptUntil?: number; acceptExtensionMinutes?: number; prepMinutes: number | null; acceptedAt: number | null; readyAt: number | null; handedOverAt: number | null;

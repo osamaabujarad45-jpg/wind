@@ -118,6 +118,7 @@ try {
   await shopSweep(Date.now() + 2 * MIN);
   assert.equal(row(o.id).status, 'requested', 'no captain while consent is open');
   const askChange = (await call(`/orders/${o.id}`, { token: customer.token })).shop.change;
+  assert.deepEqual([askChange.fromNameAr, askChange.fromNameEn], [askLine.nameAr, askLine.nameEn], 'the question names the missing item');
   await call(`/orders/${o.id}/shop/consent`, { token: customer.token, body: { changeId: askChange.id, decision: 'approve' } });
   await shopSweep(Date.now() + 3 * MIN);
   assert.equal(row(o.id).status, 'searching', 'after the answer, the paused time moved dispatch and it went out');

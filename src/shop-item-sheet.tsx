@@ -13,8 +13,8 @@ import { themedStyles, useTheme } from './theme-context';
 import { Button, fill, IconButton, iconSize, Press, Row, Txt, useCopy, useViewportHeight } from './ui';
 import { wrapAbove } from './text-scale';
 
-export function ShopItemSheet({ item, canAdd, onAdd, onClose }: {
-  item: MerchantItem; canAdd: boolean; onAdd: (variants: VariantSelection[], qtyMilli: number) => void; onClose: () => void;
+export function ShopItemSheet({ item, canAdd, initialQtyMilli = 1000, action, onAdd, onClose }: {
+  item: MerchantItem; canAdd: boolean; initialQtyMilli?: number; /** the button's verb when the item is not going to a cart */ action?: string; onAdd: (variants: VariantSelection[], qtyMilli: number) => void; onClose: () => void;
 }) {
   const { c, language, money } = useCopy();
   const styles = useStyles();
@@ -22,7 +22,7 @@ export function ShopItemSheet({ item, canAdd, onAdd, onClose }: {
   const height = useViewportHeight();
   const groups = item.variantGroups ?? [];
   const [chosen, setPicked] = useState<VariantSelection[]>(() => openingSelections(groups));
-  const [qty, setQty] = useState(1000);
+  const [qty, setQty] = useState(initialQtyMilli);
   const picked = openSelections(groups, chosen);
   // Large text or a short window: the name and the quantity scroll with the options, so the options always have room.
   const compact = useWindowDimensions().fontScale > wrapAbove || height < 560;
@@ -61,8 +61,8 @@ export function ShopItemSheet({ item, canAdd, onAdd, onClose }: {
         </ScrollView>
         <View style={styles.foot}>
           {!compact && amount}
-          <Button size="lg" title={stop || c.shopAdd} trailing={stop ? undefined : total}
-            label={stop || `${fill(c.shopAddItem, { item: name })}, ${total}`}
+          <Button size="lg" title={stop || action || c.shopAdd} trailing={stop ? undefined : total}
+            label={stop || `${action ? `${action} ${name}` : fill(c.shopAddItem, { item: name })}, ${total}`}
             disabled={!!stop} onPress={() => { if (priced.ok) onAdd(picked, qty); }} />
         </View>
       </SafeAreaView>
