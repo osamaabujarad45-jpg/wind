@@ -160,7 +160,7 @@ export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { 
 /** Customer decision and basket on the order detail. */
 export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
   const { palette } = useTheme();
-  const { c, language, money, err } = useCopy();
+  const { c, language, money, err, rtl } = useCopy();
   const s = order.shop!;
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -212,9 +212,9 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
         const replacement = language === 'ar' ? item.nameAr : item.nameEn;
         const difference = item.toAgorot - item.fromAgorot;
         return <View key={item.lineId} style={{ gap: 4 }}>
-          <Txt>{`${isolate(fromName)} → ${isolate(replacement)} · ${ltr(`${difference >= 0 ? '+' : ''}${money(Math.abs(difference) / 100)}`)}`}</Txt>
-          <Choices label={c.shopConsentTitle} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setLineDecisions(prev => ({ ...prev, [item.lineId]: decision as 'approve' | 'decline' }))}
-            disabled={consent.left === 0 || !!busy} items={[{ key: 'approve', label: c.shopConsentKeep }, { key: 'decline', label: c.shopConsentWithout }]} />
+          <Txt>{`${isolate(fromName)}${fromName === replacement ? '' : ` ${rtl ? '←' : '→'} ${isolate(replacement)}`} · ${ltr(`${difference >= 0 ? '+' : '−'}${money(Math.abs(difference) / 100)}`)}`}</Txt>
+          <Choices label={fromName} value={(lineDecisions[String(item.lineId)] ?? '') as 'approve' | 'decline'} onChange={decision => setLineDecisions(prev => ({ ...prev, [item.lineId]: decision as 'approve' | 'decline' }))}
+            disabled={consent.left === 0 || !!busy} items={[{ key: 'approve', label: c.shopApprove }, { key: 'decline', label: c.shopConsentWithout }]} />
         </View>;
       }) : <Txt>{change.kind === 'weight'
           ? fill(c.shopConsentWeight, { item: isolate(lineName(change, language)), from: money(change.fromAgorot / 100), to: money(change.toAgorot / 100) })
