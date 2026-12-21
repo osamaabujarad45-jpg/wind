@@ -227,6 +227,22 @@ export function registerTreasuryRoutes(route: Register, deps: TreasuryRouteDeps)
     return summary;
   });
 
+  route('GET', '/api/admin/treasury/export', async ({ user, query }) => {
+    await authorizeFinance(user);
+    const window = parseWindow(query, fail);
+    const { daily, summary } = await readTreasuryReport(db, window);
+    const fromLabel = HEBRON_DATE.format(new Date(window.fromMs));
+    const toLabel = HEBRON_DATE.format(new Date(window.toMs));
+    return {
+      filename: `wind-treasury-${fromLabel}-to-${toLabel}.csv`,
+      contentType: 'text/csv; charset=utf-8',
+      currency: summary.currency,
+      rowCount: daily.length,
+      summary,
+      csv: formatTreasuryCsv(daily),
+    };
+  });
+
   route('GET', '/api/admin/owner-money', async ({ user, query }) => {
     await authorizeFinance(user);
     const rawDays = query.get('days') ?? '30';
@@ -254,21 +270,5 @@ export function registerTreasuryRoutes(route: Register, deps: TreasuryRouteDeps)
     const fromLabel = HEBRON_DATE.format(new Date(window.fromMs));
     const toLabel = HEBRON_DATE.format(new Date(window.toMs));
     return { filename: `wind-owner-money-${fromLabel}-to-${toLabel}.csv`, contentType: 'text/csv; charset=utf-8', csv: formatOwnerMoneyCsv(aggregateOwnerLines(rows)) };
-  });
-
-  route('GET', '/api/admin/treasury/export', async ({ user, query }) => {
-    await authorizeFinance(user);
-    const window = parseWindow(query, fail);
-    const { daily, summary } = await readTreasuryReport(db, window);
-    const fromLabel = HEBRON_DATE.format(new Date(window.fromMs));
-    const toLabel = HEBRON_DATE.format(new Date(window.toMs));
-    return {
-      filename: `wind-treasury-${fromLabel}-to-${toLabel}.csv`,
-      contentType: 'text/csv; charset=utf-8',
-      currency: summary.currency,
-      rowCount: daily.length,
-      summary,
-      csv: formatTreasuryCsv(daily),
-    };
   });
 }
