@@ -279,15 +279,25 @@ export function missingGroup(groups: readonly ItemVariantGroup[], current: reado
   return groups.find(g => (current.find(s => s.groupId === g.id)?.optionIds.length ?? 0) < g.minSelect) ?? null;
 }
 
-/** The least this item can cost with its required choices, or null when a required group cannot be met today. */
-export function lowestUnitAgorot(basePriceAgorot: number, groups: readonly ItemVariantGroup[]): number | null {
-  let total = basePriceAgorot;
+/** The least and the most this item can cost with today's choices, or null when a required group cannot be met today. */
+export function unitRange(basePriceAgorot: number, groups: readonly ItemVariantGroup[]): { low: number; high: number } | null {
+  let low = basePriceAgorot, high = basePriceAgorot;
   for (const g of groups) {
-    const cheapest = g.options.filter(o => o.available).map(o => o.deltaAgorot).sort((a, b) => a - b).slice(0, g.minSelect);
-    if (cheapest.length < g.minSelect) return null;
-    total += cheapest.reduce((sum, d) => sum + d, 0);
+    const extras = g.options.filter(o => o.available).map(o => o.deltaAgorot).sort((a, b) => a - b);
+    if (extras.length < g.minSelect) return null;
+    low += extras.slice(0, g.minSelect).reduce((sum, d) => sum + d, 0);
+    high += extras.slice(-g.maxSelect).reduce((sum, d) => sum + d, 0);
   }
-  return total;
+  return { low, high };
+}
+
+/** The choices that can still be ordered: an option sold out while the sheet is open is taken back out. */
+export function openSelections(groups: readonly ItemVariantGroup[], current: readonly VariantSelection[]): VariantSelection[] {
+  return current.flatMap(s => {
+    const open = groups.find(g => g.id === s.groupId)?.options.filter(o => o.available).map(o => o.id) ?? [];
+    const optionIds = s.optionIds.filter(id => open.includes(id));
+    return optionIds.length ? [{ groupId: s.groupId, optionIds }] : [];
+  });
 }
 
 // ---------- Batched Substitutions (SRS DLV-06 multi-line parity) ----------

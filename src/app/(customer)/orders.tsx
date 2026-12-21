@@ -69,8 +69,8 @@ export default function Orders() {
     .filter(Boolean).join(' ')).includes(needle))), [byService, needle]);
   // Past may still have older pages, so an empty claim never describes unseen orders.
   const partialHistory = period === 'past' && !!more;
-  // A short list is read, not searched. A typed or saved search keeps the field.
-  const searchable = (data?.length ?? 0) >= SEARCH_FROM || !!more || !!query || presets.length > 0;
+  // A short list is read, not searched. A search already typed keeps its field, so it can be cleared.
+  const searchable = (data?.length ?? 0) >= SEARCH_FROM || !!more || !!query;
   // Empty *only* because a filter hid existing orders: clearing it would show some. With no orders at all, the filter is not the
   // reason, so the empty state names the real one and the footer offers Home (current) instead of a "See all" that shows nothing.
   const filterActive = !!needle || service !== 'all';
@@ -93,7 +93,7 @@ export default function Orders() {
       value={service} onChange={setService} />}
     {searchable && <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} inputRef={searchInput} />}
     {(presetsKey && presetState.key === presetsKey && query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
-    {presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
+    {searchable && presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: space[1] }}>
         <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space[2] }}><Txt variant="label">{isolate(p)}</Txt></Press>
         <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>

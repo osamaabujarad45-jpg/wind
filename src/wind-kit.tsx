@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { OrderStatus, Service, ShopCategory } from './model';
-import { journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
+import { brand, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import Moving, { css, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
@@ -195,8 +195,8 @@ export function JourneyRail({ step, label, live = false }: { step: 0 | 1 | 2 | 3
     {step > 0 && <View style={styles.roadStart} />}
     <Moving.View style={[styles.roadDone, !still && roadEase, { flexGrow: step }]} />
     <View style={[styles.roadHere, done && { backgroundColor: palette.clay }]}>
-      {done ? <Ionicons name="checkmark" size={iconSize.sm} color={palette.ink} />
-        : live ? <Pulse color={palette.lime} size={10} /> : <View style={styles.roadEye} />}
+      {done ? <Ionicons name="checkmark" size={iconSize.sm} color={brand.forest} />
+        : live ? <Pulse color={palette.clay} size={10} /> : <View style={styles.roadEye} />}
     </View>
     {!done && <Moving.View style={[styles.roadAhead, { flexDirection: row }, !still && roadEase, { flexGrow: 4 - step }]}>
       {Array.from({ length: (4 - step) * 3 }, (_, i) => <View key={i} style={styles.roadDash} />)}
@@ -379,10 +379,10 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   front: { width: sizes.rowTall, height: sizes.rowTall, borderRadius: radius.md, overflow: 'hidden' },
   road: { height: 24, alignItems: 'center' },
-  roadStart: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.forest, backgroundColor: palette.card },
-  roadDone: { flexBasis: 0, height: 4, backgroundColor: palette.forest },
-  roadHere: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.forest },
-  roadEye: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.lime },
+  roadStart: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
+  roadDone: { flexBasis: 0, height: 4, backgroundColor: palette.ink },
+  roadHere: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.ink },
+  roadEye: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.clay },
   roadAhead: { flexBasis: 0, alignItems: 'center', gap: 6, paddingHorizontal: 6 },
   roadDash: { flex: 1, height: 4, borderRadius: 2, backgroundColor: palette.field },
   roadEnd: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },

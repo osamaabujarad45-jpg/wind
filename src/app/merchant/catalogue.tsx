@@ -120,7 +120,7 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
   const built = groupsFromDrafts(options);
   const reason = !section.trim() ? c.merchantSectionNeeded : !names ? c.merchantNamesNeeded
     : !(Number.isSafeInteger(priceAgorot) && priceAgorot >= 1) ? c.merchantPriceNeeded
-    : 'missing' in built ? (built.missing === 'price' ? c.merchantPriceNeeded : c.merchantOptionNamesNeeded) : '';
+    : 'missing' in built ? (built.missing === 'price' ? c.merchantPriceNeeded : built.missing === 'name' ? c.merchantOptionNamesNeeded : c.err_invalid_input) : '';
   function submit(keepOpen: boolean) {
     return once(async () => {
       if (!names || 'missing' in built) return;
