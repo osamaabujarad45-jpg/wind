@@ -14,8 +14,8 @@ export type OwnerMoneyContribution = {
   promoBurnMinor: number;
 };
 
-type OrderRow = { id: number; service: string; status: string; price: unknown; commission: unknown; discount: unknown; settled_at: unknown };
-type LedgerRow = { order_id: unknown; book: string; kind: string; amount_agorot: unknown };
+type OrderRow = { id?: unknown; service?: unknown; status?: unknown; price?: unknown; commission?: unknown; discount?: unknown; settled_at?: unknown };
+type LedgerRow = { order_id?: unknown; book?: unknown; kind?: unknown; amount_agorot?: unknown };
 
 function minor(value: unknown): number {
   const n = Number(value ?? 0);
