@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { defaultSettings as standard, quote } from '../src/model.ts';
 import { cashLines } from '../src/cash-lines.ts';
 import { copy } from '../src/copy.ts';
-import { apiCaller, assertShiftMatchesApp } from './support/api.mjs';
+import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { checkCompletedReattempt, checkPickupPay } from './support/shipping-pay.mjs';
 // The ledger maths below were written for a ₪49 parcel; the admin tariff is set to match (SPEC-parcel-standard.md).
 const defaultSettings = { ...standard, parcelPrice: 49 };
@@ -532,10 +532,17 @@ try {
     assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: i === 0 ? senderParcel.handoverCode : wrongPickup, collectedCents: dueCents }, expect: 400 })).error, 'wrong_code');
   assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: senderParcel.pickupCode, collectedCents: dueCents }, expect: 409 })).error, 'proof_locked', '5 wrong pickup codes lock the order');
   await call(`/admin/orders/${senderParcel.id}/proof-reset`, { token: admin.token, body: { reason: 'Sender confirmed pickup code with support' } });
+  const elsewhere = { city: 'jenin', note: 'Another door', point: null };
+  assert.equal((await call(`/orders/${senderParcel.id}`, { token: customer.token })).canChangeDestination, true);
+  const earlyQuote = await call(`/orders/${senderParcel.id}/destination/quote`, { token: customer.token, body: elsewhere });
   const pickupReqId = randomUUID();
   const senderInTransit = await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: pickupReqId, code: senderParcel.pickupCode.replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]), collectedCents: dueCents } });
   assert.equal(senderInTransit.status, 'in_transit');
   assert.deepEqual(senderInTransit.collected, { cents: dueCents, reason: null }, 'sender-paid parcel records door cash at pickup');
+  // The fare is already paid and nothing is collected at the door, so the destination and its fare can no longer change in the app.
+  assert.equal((await call(`/orders/${senderParcel.id}`, { token: customer.token })).canChangeDestination, false);
+  assert.equal((await call(`/orders/${senderParcel.id}/destination/quote`, { token: customer.token, body: elsewhere, expect: 409 })).error, 'destination_unavailable');
+  assert.equal((await call(`/orders/${senderParcel.id}/destination/propose`, { token: customer.token, body: { id: earlyQuote.id }, expect: 409 })).error, 'order_changed');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM proof_attempts WHERE order_id = ?').get(senderParcel.id).n, 0, 'pickup clears proof_attempts before delivery');
   // Replay of pickup advance stays idempotent; delivery rejects duplicate door cash and preserves pickup cash under write-once trigger.
   assert.equal((await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: pickupReqId, code: senderParcel.pickupCode.replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]), collectedCents: dueCents } })).status, 'in_transit');
@@ -614,6 +621,15 @@ try {
   const shift = await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH);
   const inHand = db.prepare("SELECT COALESCE(SUM(collected_cents), 0) n FROM orders WHERE driver_id IS NOT NULL AND cash_payer = 'sender' AND status NOT IN ('completed', 'returned')").get().n;
   assert.equal(shift.totals.strandedSenderCashCents, inHand);
+  const heldFare = db.prepare("SELECT order_id AS id FROM cash_entries WHERE note LIKE 'Sender fare held order %'").get().id;
+  assertDamageCaught(process.env.DB_PATH, [
+    ['commission', senderParcel.id, 'UPDATE orders SET commission = commission + 0.01 WHERE id = ?'],
+    ['door_expected', senderParcel.id, 'UPDATE orders SET door_expected_cents = door_expected_cents + 1 WHERE id = ?'],
+    ['door_reason', senderParcel.id, 'UPDATE orders SET collected_cents = collected_cents - 1 WHERE id = ?'],
+    ['return_commission', heldFare, 'UPDATE orders SET commission = 1 WHERE id = ?'],
+    ['return_cash', heldFare, "UPDATE security_events SET detail = 'broken' WHERE action = 'RETURN_CASH' AND order_id = ?"],
+    ['return_cash_held', heldFare, "UPDATE cash_entries SET amount_cents = amount_cents - 1 WHERE note LIKE 'Sender fare held%' AND order_id = ?"],
+  ]);
   console.log('cash: ok');
 } finally {
   await shutdown();

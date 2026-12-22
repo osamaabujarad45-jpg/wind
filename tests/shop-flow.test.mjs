@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { pendingShopRequests } from '../server/domain/shop.ts';
 import { copy, statusText } from '../src/copy.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
-import { apiCaller, assertShiftMatchesApp } from './support/api.mjs';
+import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
@@ -594,7 +594,16 @@ try {
     } finally { proxy.close(); delete process.env.WIND_CONTROL_OWNER_ID; }
   }
 
-  if (persistence.backend === 'sqlite') assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
+  if (persistence.backend === 'sqlite') {
+    assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
+    const sold = (await one("SELECT order_id FROM shop_ledger WHERE book = 'wind' AND kind = 'commission' ORDER BY id LIMIT 1")).order_id;
+    assertDamageCaught(process.env.DB_PATH, [
+      ['shop_commission', sold, "UPDATE shop_ledger SET amount_agorot = amount_agorot + 1 WHERE book = 'wind' AND kind = 'commission' AND order_id = ?"],
+      ['shop_goods', sold, "UPDATE shop_ledger SET amount_agorot = amount_agorot + 1 WHERE book = 'merchant' AND kind = 'goods' AND order_id = ?"],
+      ['shop_service_fee', sold, 'UPDATE shop_orders SET service_fee_agorot = service_fee_agorot + 1 WHERE order_id = ?'],
+      ['shop_door', sold, 'UPDATE orders SET collected_cents = collected_cents + 1 WHERE id = ?'],
+    ]);
+  }
 
   console.log('Shop flow: place, edit, accept, weighed and substituted lines with consent, ceiling, packing, pickup code lockout and reset, handover exception, sealed delivery with door cash, money rows, captain cash, payout after handover, ratings and order-again passed');
 } finally {
