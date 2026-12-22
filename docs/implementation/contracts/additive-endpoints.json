@@ -900,7 +900,9 @@
       "registrar": "registerTreasuryRoutes",
       "endpoints": [
         { "method": "GET", "path": "/api/admin/treasury/summary", "anonymousStatus": 401 },
-        { "method": "GET", "path": "/api/admin/treasury/export", "anonymousStatus": 401 }
+        { "method": "GET", "path": "/api/admin/treasury/export", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/owner-money", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/owner-money/export", "anonymousStatus": 401 }
       ]
     },
     {

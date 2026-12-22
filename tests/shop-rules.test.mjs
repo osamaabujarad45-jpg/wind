@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { evaluateChange, openAt } from '../server/domain/shop.ts';
+import { ownerMoneyForOrder } from '../server/domain/owner-money.ts';
 import { apiCaller } from './support/api.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
@@ -23,6 +24,15 @@ assert.equal(openAt([], at), true, 'no hours recorded: open while active');
 assert.equal(openAt([{ weekday: 1, open_min: 8 * 60, close_min: 14 * 60 }], at), true);
 assert.equal(openAt([{ weekday: 1, open_min: 13 * 60, close_min: 20 * 60 }], at), false);
 assert.equal(openAt([{ weekday: 0, open_min: 20 * 60, close_min: 13 * 60 }], at), true, 'Sunday night into Monday noon');
+assert.equal(ownerMoneyForOrder({ id: 99, service: 'shop', status: 'returned', price: 10, commission: 0, discount: 0, settled_at: 1 }, [
+  { order_id: 99, book: 'merchant', kind: 'goods', amount_agorot: 3000 },
+  { order_id: 99, book: 'wind', kind: 'service_fee', amount_agorot: 500 },
+  { order_id: 99, book: 'wind', kind: 'commission', amount_agorot: 150 },
+  { order_id: 99, book: 'wind', kind: 'door_short', amount_agorot: -100 },
+  { order_id: 99, book: 'wind', kind: 'refund', amount_agorot: -200 },
+  { order_id: 99, book: 'merchant', kind: 'refund', amount_agorot: -1000 },
+  { order_id: 99, book: 'wind', kind: 'commission', amount_agorot: -50 },
+]).incomeMinor, 300, 'shop shortfall and Wind-paid refund reduce net income');
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-shop-rules-'));
 process.env.DB_PATH = join(dir, 'test.db');
@@ -198,9 +208,9 @@ try {
   o = await adv('in_transit', { code, collectedCents: 3000 + 1000 - 500, varianceReason: 'PARTIAL_PAYMENT' });
   assert.equal(db.prepare("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE book = 'wind' AND kind = 'door_short' AND order_id = ?").get(o.id).n, -500);
   assert.equal(db.prepare("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE book = 'merchant' AND kind = 'goods' AND order_id = ?").get(o.id).n, 3000, 'the shop is owed its goods in full');
-  // The owner's figures count the goods and the shop's commission, not only the delivery fee on the order row.
+  // The owner's figures count the goods and shop commission, then subtract Wind's door-short loss.
   const books = (await call('/admin/treasury/summary', { token: admin.token })).byService.shop;
-  assert.deepEqual([books.completedCount, books.gmvMinor, books.commissionMinor], [1, 3000 + 1000, 150 + Math.round(db.prepare('SELECT commission FROM orders WHERE id = ?').get(o.id).commission * 100)]);
+  assert.deepEqual([books.completedCount, books.gmvMinor, books.commissionMinor], [1, 3000 + 1000, 150 + Math.round(db.prepare('SELECT commission FROM orders WHERE id = ?').get(o.id).commission * 100) - 500]);
   const owedAfter = (await call('/driver/cash', { token: captain.token })).owedCents;
   assert.equal(owedAfter - owedBefore, 3000 - 500 + Math.round(10 * 0.15 * 100), 'the captain owes the goods he collected plus his commission');
   // a shop-fault refund gives back the commission taken on the refunded goods (MER-09)

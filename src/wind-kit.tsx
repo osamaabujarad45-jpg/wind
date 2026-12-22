@@ -12,7 +12,7 @@ import { wrapAbove } from './text-scale';
 import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
 
-const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
+export const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
 
 /** Floating controls over the map, stacked in the end corner, clear of the sheet's resting peek. */
 export function MapControls({ bottom, sideInset = 0, children }: { bottom: number; sideInset?: number; children: React.ReactNode }) {

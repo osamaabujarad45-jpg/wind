@@ -229,7 +229,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Tabs Captains · Shops · Places · Plans. Places: Waiting / Approved / Hidden (finding H1: approved places can be hidden), detail with fields, duplicate warning, map with the suggestion and nearby places, reject reason, Approve / Edit then approve / Reject.
 
 ### A-Cash · Cash — `src/app/admin/cash.tsx`
-- KPIs (due, overdue, received today); table of captains holding cash with masked phones (finding §6.2), cap meter, last handover; side panel "Record a handover" (finance only, receipt number, irreversible note).
+- KPIs (due, overdue, received today); table of captains holding cash with masked phones (finding §6.2), cap meter, last handover; side panel "Record a handover" (finance only, receipt number, irreversible note). Finance staff also see a compact money-by-line block with 7/30/90-day chips, finished orders, value moved, Wind income, proportional line-colour bars and a formula-safe CSV export. Staff without finance duty receive no block.
 
 ### A-Phone · Wind Control on the phone
 - Five tabs (Dashboard, Orders, Approvals, Support, More). Dashboard = Needs you rows, Orders now, Today.
