@@ -1233,6 +1233,7 @@ const returnCashCents = (o: Row) => o.service === 'parcel' && o.cash_payer === '
 async function settleReturnCash(o: Row, actorId: number, toOffice: boolean) {
   const cents = returnCashCents(o);
   if (cents <= 0 || o.driver_id == null) return;
+  if (await one("SELECT 1 FROM security_events WHERE order_id = ? AND action = 'RETURN_CASH'", o.id)) return; // one return, one settlement
   const now = Date.now();
   if (toOffice) {
     await lockCashDriver(o.driver_id);

@@ -31,14 +31,15 @@ export default function Profile() {
   const changed = name.trim() !== user.name && name.trim().length > 0;
 
   async function save() {
+    if (busy || !changed) return;
     setBusy(true);
     setError('');
     try {
       await api<Me>('/me', { name: name.trim() });
+      await refresh();
       haptic.success();
       setSaved(true);
       announce(c.nameSaved); // the confirmation is drawn under the field; a screen reader hears it too
-      await refresh();
     } catch (e) {
       haptic.error();
       setError(err(e));
@@ -73,7 +74,7 @@ export default function Profile() {
             <Row gap={12} style={{ paddingVertical: 12 }}>
               <Avatar name={name.trim() || user.name} size={48} />
               <View style={{ flex: 1 }}>
-                <Field label={c.name} value={name} onChangeText={next => { setName(next); setSaved(false); }} placeholder={c.nameHint} autoComplete="name"
+                <Field label={c.name} value={name} onChangeText={next => { setName(next); setSaved(false); }} placeholder={c.nameHint} autoComplete="name" disabled={busy}
                   onSubmitEditing={changed ? save : undefined} />
                 {(user.role !== 'customer' || user.vehicle) && <Txt variant="caption">
                   {[user.role !== 'customer' && c[user.role], user.vehicle && c[user.vehicle]].filter(Boolean).join(' · ')}

@@ -978,7 +978,8 @@ function OrderDetail({ me }: { me: Me | null }) {
         ] as const).filter(([action, carrier]) => action === 'support_takeover' ? !order.supportHasGoods
           : !(order.supportReturnRequired || order.supportHasGoods) || carrier === 'support').map(([action, carrier, title, hint]) => <Button key={`${action}-${carrier ?? ''}`} title={title} variant="outline" icon={action === 'support_takeover' ? 'hand-left-outline' : 'checkmark-done-outline'}
           loading={busy === `${action}-${carrier ?? ''}`} disabled={!!busy || decisionReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
-          onPress={() => confirm(hint, () => act(`${action}-${carrier ?? ''}`, `/admin/orders/${order.id}/resolve`,
+          onPress={() => confirm(order.returnCash && action !== 'support_takeover'
+            ? `${hint}\n${fill(action === 'confirm_sender_return' ? c.returnCashByCaptain : c.returnCashByOffice, { p: money(order.returnCash.cents / 100) })}` : hint, () => act(`${action}-${carrier ?? ''}`, `/admin/orders/${order.id}/resolve`,
             { action, ...(carrier && { carrier }), reason: decisionReason.trim() },
             () => setDecision({ id, reason: '' })), title, c.no)} />)}
       </View>
@@ -1211,6 +1212,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {/* The button's reason changes while focus stays in the code field: said when it becomes the reason shown. */}
         <SayWhenShown text={advanceShown && advanceDisabled && !advanceLoading && advanceReason === c.codeFourDigits ? c.codeFourDigits : ''} />
         {order.status === 'returning' && order.supportHasGoods && <Txt variant="caption">{c.supportHasGoodsDriver}</Txt>}
+        {order.status === 'returning' && order.returnCash?.from === 'office' && <Txt variant="caption">{fill(c.returnCashCaptainOwes, { p: money(order.returnCash.cents / 100) })}</Txt>}
         {rideAction === 'arrive' && !order.safetyHold && arrivalFar && <Txt variant="caption">{fill(c.rideArrivalFar, { km: kmLabel(arrivalKm!), m: RIDE_ARRIVAL_RADIUS_METERS })}</Txt>}
         {rideAction === 'arrive' && !order.safetyHold && <Txt variant="caption">{c.rideArrivalHint}</Txt>}
         {parcelFarKm !== null && !order.safetyHold && <Txt variant="caption">{farFill(c.parcelPickupFar, c.parcelPickupFarCity)}</Txt>}
