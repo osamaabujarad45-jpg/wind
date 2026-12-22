@@ -7,6 +7,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { isolate, type Point, aloud } from './model';
 import { pickupErrorKey } from './customer-location';
 import { placeDetail, type EnrichedMapHit } from './place-detail';
+import { PostcodeLine } from './postcode-line';
 import { reverseKey, reversePlace } from './reverse-place';
 import { PinMap, usePinZoom } from './route-map';
 import { Button, fill, IconButton, Txt, useCopy } from './ui';
@@ -167,6 +168,9 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
         </View>
       </SafeAreaView>
       {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={topHeight} bottom={pinFloat} onError={setLocationError} />}
+      {!locationError && !creditsOpen && !dragging && !failed && settled && !issue && <View pointerEvents="box-none" style={[styles.postcodeDock, { top: topHeight + 4, left: 60 + (safe?.left ?? 0), right: 16 + (safe?.right ?? 0) }]}>
+        <PostcodeLine point={point} address={label?.name || title} tone="pill" compact />
+      </View>}
       {/* UX-03: locate and zoom float in the end corner above Confirm and recede while dragging so the full map stays open. */}
       <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
         style={[styles.controls, end, { bottom: pinFloat + 4 }, dragging && styles.hidden]}>
@@ -222,6 +226,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 10, paddingTop: 8 },
   topRow: { alignItems: 'center', gap: 8 },
   topCard: { flex: 1, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 22, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
+  postcodeDock: { position: 'absolute', alignItems: 'flex-start' },
   notice: { position: 'absolute', borderRadius: 12, backgroundColor: palette.card },
   noticeCard: { gap: 8, padding: 8 },
   controls: { position: 'absolute' },

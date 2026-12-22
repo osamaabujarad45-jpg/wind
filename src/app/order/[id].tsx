@@ -17,6 +17,7 @@ import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionO
 import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
 import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
+import { cachedPostcode, PostcodeLine } from '../../postcode-line';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
 import { CaptainCollectCard, CaptainDigitalPaymentCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
@@ -588,7 +589,10 @@ function OrderDetail({ me }: { me: Me | null }) {
       const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
       if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); void reload(); }
       // WhatsApp first (+970/+972 alike); when it cannot open, the system share sheet takes the same text. The link stays visible to copy.
-      await sendToRecipient(phone, shareMessage(c, order.service, url, withCode ? codeToShare : null),
+      const baseText = shareMessage(c, order.service, url, withCode ? codeToShare : null);
+      const stopPostcode = cachedPostcode(order.dropoffPoint ?? order.pickupPoint, language)?.postcode;
+      const text = stopPostcode ? `${baseText}\n${fill(c.sharePostcodeLine, { code: stopPostcode })}` : baseText;
+      await sendToRecipient(phone, text,
         { open: link => Linking.openURL(link).catch(e => { throw e; }), share: message => Share.share({ message }).catch(() => undefined) });
     } catch (e) { setActionError(err(e)); } finally { acting.current = false; setBusy(null); }
   };
@@ -881,6 +885,8 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
       <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
+      {!!order.pickupPoint && <PostcodeLine point={order.pickupPoint} address={[from[language], order.pickupNote].filter(Boolean).join(' · ')} tone="subtle" />}
+      {!!order.dropoffPoint && <PostcodeLine point={order.dropoffPoint} address={[to[language], order.dropoffNote].filter(Boolean).join(' · ')} tone="subtle" />}
       {activeStatuses.includes(order.status) && (!live || order.assignedAt || order.pickedUpAt) && <View style={styles.divider}>
         {!live && <JourneyRail step={railStep} label={c.tripProgress} />}
         {(order.assignedAt || order.pickedUpAt) && <Txt variant="caption" style={!live && { marginTop: 8 }}>
@@ -1184,7 +1190,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             const ride = order.service === 'ride';
             const label = order.status === 'returning' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : toDropoff ? (ride ? c.dropoff_ride : c.dropoff) : (ride ? c.pickup_ride : c.pickup);
             return <NextStop label={label} place={(toDropoff ? to : from)[language]} note={toDropoff ? order.dropoffNote : order.pickupNote}
-              dropoff={toDropoff} onNavigate={navigate} />;
+              point={toDropoff ? order.dropoffPoint : order.pickupPoint} dropoff={toDropoff} onNavigate={navigate} />;
           })()}
           {mine && !goodsWithSupport && (order.status === 'on_hold' || order.safetyHold) && <ListRow label={c.navigate} icon="navigate-outline" onPress={navigate} />}
           {mine && !goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
@@ -1464,19 +1470,22 @@ function OrderSection({ label, icon, children, open, onOpenChange }: {
 }
 
 /** Where the driver goes next, marked like the route line (olive dot = pickup, clay square = drop-off). */
-function NextStop({ label, place, note, dropoff, onNavigate }: { label: string; place: string; note?: string; dropoff: boolean; onNavigate: () => void }) {
+function NextStop({ label, place, note, point, dropoff, onNavigate }: { label: string; place: string; note?: string; point?: Point | null; dropoff: boolean; onNavigate: () => void }) {
   const { palette } = useTheme();
   const { c } = useCopy();
   const styles = useStyles();
-  return <Row gap={10} style={styles.infoRow}>
-    <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />
-    <View accessible accessibilityLabel={aloud([label, place, note].filter(Boolean).join(', '))} style={{ flex: 1 }}>
-      <Txt variant="caption">{label}</Txt>
-      <Txt variant="h2">{place}</Txt>
-      {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
-    </View>
-    <IconButton icon="navigate-outline" label={c.navigate} onPress={onNavigate} />
-  </Row>;
+  return <View>
+    <Row gap={10} style={styles.infoRow}>
+      <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />
+      <View accessible accessibilityLabel={aloud([label, place, note].filter(Boolean).join(', '))} style={{ flex: 1 }}>
+        <Txt variant="caption">{label}</Txt>
+        <Txt variant="h2">{place}</Txt>
+        {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
+      </View>
+      <IconButton icon="navigate-outline" label={c.navigate} onPress={onNavigate} />
+    </Row>
+    {!!point && <PostcodeLine point={point} address={[place, note].filter(Boolean).join(' · ')} tone="subtle" />}
+  </View>;
 }
 
 function Person({ title, name, sub, plate, phone, approved, onChat, onCall }: { title?: string; name: string; sub?: string; plate?: string; phone?: string | null; approved?: boolean; onChat?: () => void; onCall?: () => void }) {

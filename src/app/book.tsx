@@ -21,6 +21,7 @@ import { parcelCashTerms, ParcelPinNeededCard, ParcelPriceSection, pinSupportDra
 import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
+import { PostcodeLine } from '../postcode-line';
 import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
 import { parseIncomingShareText, type SharedLocationError } from '../shared-location';
 import { pinCaption } from '../place-search';
@@ -1305,6 +1306,9 @@ function BookForm() {
         </SafeAreaView>
       </View>
       {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={pinTopHeight} bottom={pinClear} onError={setLocationError} />}
+      {!locationError && !creditsOpen && !pinMoving && !mapFailed && mapReady && !locating && !!pinServed && !!pinPoint && <View pointerEvents="box-none" style={[styles.pinPostcodeDock, { top: pinTopHeight + space[1], left: safe.left + 60, right: safe.right + space[4] }]}>
+        <PostcodeLine point={pinPoint} address={pinNote || pinLabel?.name || city(pinServed)[language]} tone="pill" compact />
+      </View>}
     </>}
 
     {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={resizeBookingSheet} onPeek={setSheetPeek} topClearance={topBar} scrollRef={scrollRef} scrollHeader
@@ -1586,6 +1590,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   pinTopRow: { alignItems: 'center', gap: space[2] },
   pinTopCard: { flex: 1, alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.xl, paddingHorizontal: space[3], paddingVertical: space[1], borderWidth: 1, borderColor: palette.line },
+  pinPostcodeDock: { position: 'absolute', alignItems: 'flex-start', zIndex: layers.topBar },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
   locate: { position: 'absolute', bottom: 0, maxHeight: '100%' },

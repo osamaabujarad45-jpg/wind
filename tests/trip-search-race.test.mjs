@@ -8,6 +8,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as model from '../src/model.ts';
 import * as placeDetail from '../src/place-detail.ts';
+import * as postcode from '../src/postcode.ts';
 import * as placeSearch from '../src/place-search.ts';
 import * as sharedLocation from '../src/shared-location.ts';
 import { copy } from '../src/copy.ts';
@@ -113,6 +114,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
     './parts': { ServiceIcon: 'ServiceIcon' },
     './place-search': placeSearch,
     './place-detail': placeDetail,
+    './postcode': postcode,
     './shared-location': sharedLocation,
     './ui': {
       Button: 'Button',

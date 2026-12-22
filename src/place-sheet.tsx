@@ -7,6 +7,7 @@ import type { MapPlaceTap } from './map-bridge';
 import { MapSheet } from './map-sheet';
 import { distanceKm, isolate, servedCity, type Point, type Service } from './model';
 import { categoryLabel, placeHours, placeOpenLabel, placeOpenState, placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from './place-detail';
+import { PostcodeLine } from './postcode-line';
 import { reversePlace } from './reverse-place';
 import { space } from './theme';
 import { useTheme } from './theme-context';
@@ -80,6 +81,7 @@ export function PlaceSheet({ place, here, service, topClearance = 0, onClose, on
         {!!status && <Txt variant="label" numberOfLines={1} style={openState ? { color: openState.open ? palette.olive : palette.error } : undefined}>{status}</Txt>}
       </Row>}
       {!!where && <Txt variant="caption" numberOfLines={2}>{where}</Txt>}
+      <PostcodeLine point={place} address={place.name} tone="subtle" />
       {!!(phone || website) && <View style={[styles.contacts, { flexDirection: row }]}>
         {!!phone && <Button title={c.call} icon="call-outline" size="sm" variant="outline" label={`${c.call}: ${phone}`} onPress={() => openLink(`tel:${phone}`)} />}
         {!!website && <Button title={c.placeSuggestWebsite} icon="globe-outline" size="sm" variant="outline" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => openLink(website)} />}

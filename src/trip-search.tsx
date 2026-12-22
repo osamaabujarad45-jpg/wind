@@ -5,10 +5,11 @@ import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, errorCode } from './api';
-import { city, crowKm, foldPlace, isServiceStop, isolate, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
+import { city, crowKm, foldPlace, isServiceStop, isolate, ltr, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
 import { ServiceIcon } from './parts';
 import { rerankLocalHits, searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
+import { parsePostcode, spokenPostcode } from './postcode';
 import { LINK_INPUT_LIMIT, placeInputValue, sharedSearchInput, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
 import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, Txt, useCopy, type IconName } from './ui';
@@ -42,17 +43,17 @@ export function formatSearchDistance(from: Point | null, to: Point | null | unde
 // It is plain text then, not a dimmed disabled button: a 50% wash fell below AA contrast and still read as a control.
 // `detailLine` is a line placeDetail() already built with a direction mark on every part; it is shown as it is, because
 // isolate() would strip those marks and an Arabic line would then reverse its phones and times.
-function Row({ icon, title, detail, detailLine, distance, phone, website, isCurrent, onPress, onForget }: { icon: IconName; title: string; detail?: string; detailLine?: string; distance?: string; phone?: string; website?: string; isCurrent?: () => boolean; onPress?: () => void; onForget?: () => void }) {
+function Row({ icon, title, titleLine, accessibilityTitle, detail, detailLine, distance, phone, website, isCurrent, onPress, onForget }: { icon: IconName; title: string; titleLine?: string; accessibilityTitle?: string; detail?: string; detailLine?: string; distance?: string; phone?: string; website?: string; isCurrent?: () => boolean; onPress?: () => void; onForget?: () => void }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row, align, openLink } = useCopy();
   const visit = (url: string) => { if (!isCurrent || isCurrent()) openLink(url); };
   const shownDetail = detailLine || (detail ? isolate(detail) : '');
-  const label = [title, shownDetail ? spoken(shownDetail) : '', distance ?? ''].filter(Boolean).join(', ');
+  const label = [accessibilityTitle ?? title, shownDetail ? spoken(shownDetail) : '', distance ?? ''].filter(Boolean).join(', ');
   const content = <>
     <Ionicons name={icon} size={iconSize.md} color={palette.secondary} />
     <View style={{ flex: 1 }}>
-      <Txt variant="label" numberOfLines={2} style={{ textAlign: align, ...(!onPress && { color: palette.secondary }) }}>{isolate(title)}</Txt>
+      <Txt variant="label" numberOfLines={2} style={{ textAlign: align, ...(!onPress && { color: palette.secondary }) }}>{titleLine ?? isolate(title)}</Txt>
       {!!shownDetail && <Txt variant="caption" numberOfLines={2} style={{ textAlign: align }}>{shownDetail}</Txt>}
     </View>
     {!!distance && <Txt variant="caption" style={styles.distance}>{distance}</Txt>}
@@ -83,9 +84,10 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const [query, setQuery] = useState({ pickup: '', dropoff: '' });
   // P-Search: a shared point is a single private map preview, never a name to autocomplete or publish.
   const inputText = query[field].trim();
-  const location = sharedSearchInput(inputText);
+  const postcodeQuery = parsePostcode(inputText);
+  const location = postcodeQuery ? null : sharedSearchInput(inputText);
   const shared = location === 'pending' ? null : location;
-  const term = location ? '' : inputText;
+  const term = location || postcodeQuery ? '' : inputText;
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
   const suggestSeq = useRef(0);
   const widerAbort = useRef<AbortController | null>(null);
@@ -144,6 +146,27 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
     };
   }, [linkUrl]);
   const linked = link?.url === linkUrl ? link : null;
+  const [postcodeLookup, setPostcodeLookup] = useState<{ code: string; language: string; hit?: { postcode: string; latitude: number; longitude: number; town: string }; status?: 'not_found' | 'offline' } | null>(null);
+  useEffect(() => {
+    if (!postcodeQuery) return;
+    let live = true;
+    const asking = new AbortController();
+    api<{ postcode: string; latitude: number; longitude: number; town: string }>(
+      `/places/by-postcode?code=${encodeURIComponent(postcodeQuery)}&lang=${language}`, undefined, 'GET', asking.signal,
+    ).then(hit => {
+      if (!live || asking.signal.aborted) return;
+      if (servedCity(hit)) setPostcodeLookup({ code: postcodeQuery, language, hit });
+      else setPostcodeLookup({ code: postcodeQuery, language, status: 'not_found' });
+    }).catch(error => {
+      if (!live || asking.signal.aborted) return;
+      setPostcodeLookup({ code: postcodeQuery, language, status: errorCode(error) === 'not_found' ? 'not_found' : 'offline' });
+    });
+    return () => {
+      live = false;
+      try { asking.abort(); } catch { /* ignore */ }
+    };
+  }, [postcodeQuery, language]);
+  const postcodeState = postcodeLookup?.code === postcodeQuery && postcodeLookup.language === language ? postcodeLookup : null;
   const sharedPoint = shared && 'point' in shared ? shared.point : linked?.point && servedCity(linked.point) ? linked.point : null;
   const sharedError: SharedLocationError | null = shared && 'error' in shared ? shared.error : linked?.failed ? 'bad_link' : linked?.point && !servedCity(linked.point) ? 'outside_area' : null;
   const savedStops = places.saved.filter(p => isServiceStop(p.city, p.point));
@@ -235,6 +258,19 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {!!notice && <ErrorText>{notice}</ErrorText>}
         {onRetry && <Button title={c.retry} size="sm" variant="soft" onPress={onRetry} />}
         {!!linkUrl && !linked && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
+        {!!postcodeQuery && !postcodeState && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
+        {postcodeState?.hit && (() => {
+          const hit = postcodeState.hit;
+          const served = servedCity(hit);
+          if (!served) return null;
+          const titleLine = `${ltr(hit.postcode)} · ${isolate(hit.town)}`;
+          return <Row icon="location-outline" title={`${hit.postcode} · ${hit.town}`} titleLine={titleLine}
+            accessibilityTitle={`${spokenPostcode(hit.postcode)}, ${hit.town}`}
+            distance={formatSearchDistance(distanceOrigin, hit, c.km)}
+            onPress={() => pick({ city: served, point: { latitude: hit.latitude, longitude: hit.longitude }, note: `${hit.postcode} · ${hit.town}` })} />;
+        })()}
+        {postcodeState?.status === 'not_found' && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.postcodeNotFound}</Txt>}
+        {postcodeState?.status === 'offline' && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
         {sharedPoint && <Row icon="link-outline" title={c.sharedLocationUse} detail={`${sharedPoint.latitude.toFixed(5)}, ${sharedPoint.longitude.toFixed(5)}`}
           onPress={() => { Keyboard.dismiss(); haptic.tap(); onMap(field, sharedPoint); }} />}
         {!!sharedError && <Txt variant="caption" style={{ marginVertical: 8, textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
