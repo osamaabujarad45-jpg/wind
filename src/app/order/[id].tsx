@@ -321,6 +321,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const codeFromRecipient = order.service !== 'shop' && !!order.recipientPhone;
   const nextHint = mine && order.status === 'in_transit' && order.service !== 'ride' && !codeFromRecipient ? c.driver_next_in_transit_customer
     : mine && order.status === 'returning' && order.service === 'shop' ? c.driver_next_returning_shop
+    : mine && order.status === 'returning' && order.returnCash?.from === 'captain' ? fill(c.returnCashGive, { p: money(order.returnCash.cents / 100) })
     : (c as Record<string, string | undefined>)[`${mine ? 'driver_' : ''}${order.service === 'ride' ? 'ride_' : ''}next_${order.status}`];
   const live = order.status === 'searching' || activeStatuses.includes(order.status);
   const railLive = live && order.status !== 'on_hold' && order.status !== 'returning';
@@ -567,7 +568,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       <OrderCode digits={order.handoverCode} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
         hint={order.service === 'ride' ? cashOrder ? fill(c.tripCodePay, { p: money(dueCents / 100) }) : railStatusLine(c, order, language, fill) : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
     {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
-      <OrderCode digits={order.returnCode} label={c.returnCode} hint={c.returnHint} />}
+      <OrderCode digits={order.returnCode} label={c.returnCode} hint={order.returnCash?.from === 'captain' ? fill(c.returnCashHint, { p: money(order.returnCash.cents / 100) }) : c.returnHint} />}
   </>;
   const showEta = !!eta && !!location && !location.stale;
   // P-OnTheWay (G5): the minutes lead the peek and the code follows as one row, so the map keeps its share of the screen.
@@ -902,6 +903,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           {order.discount > 0 && <Detail label={c.promoDiscount} value={money(-order.discount)} />}
           {order.discount > 0 && !isAdmin && !cancelled && !returned && !(isCustomer && order.status === 'completed') && <Detail label={!cashOrder ? c.total : isDriver ? c.cashToCollect : c.youPayCash} value={money(order.price - order.discount)} strong />}
           {isCustomer && returned && !order.shop && cashOrder && <Detail label={c.youPayCash} value={money(0)} strong />}
+          {order.returnCash && <Detail label={order.returnCash.from === 'office' ? c.returnCashOffice : c.returnCash} value={money(order.returnCash.cents / 100)} strong />}
           {isDriver && !cancelled && !returned && !accept && !(mine && order.status === 'completed') && <Detail label={c.youEarn} value={money(captainShare)} strong />}
           {isAdmin && order.commission != null && <Detail label={c.commission} value={money(order.commission)} />}
           {order.collected && (isAdmin || isDriver) && <Detail label={c.doorCollectedShort} value={money(order.collected.cents / 100)} />}
