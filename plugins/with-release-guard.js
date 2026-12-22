@@ -1,4 +1,4 @@
-const { withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins');
+const { AndroidConfig, withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins');
 
 // Kept in a config plugin because android/ is generated and excluded from EAS uploads.
 // EAS injects its managed signing config later; local releases use WIND_* upload-key variables.
@@ -53,9 +53,13 @@ module.exports = config => withAndroidManifest(withAppBuildGradle(config, mod =>
       'android.permission.FOREGROUND_SERVICE',
     ]);
     const manifest = mod.modResults.manifest;
-    if (Array.isArray(manifest['uses-permission'])) {
-      manifest['uses-permission'] = manifest['uses-permission'].filter(item => !forbidden.has(item?.$?.['android:name']));
-    }
+    // A library can declare one of these itself (react-native-maps -> WorkManager: FOREGROUND_SERVICE), so leaving
+    // it out here is not enough: Gradle's manifest merge needs an explicit removal marker to keep it out of the APK.
+    AndroidConfig.Manifest.ensureToolsAvailable(mod.modResults);
+    manifest['uses-permission'] = [
+      ...(manifest['uses-permission'] ?? []).filter(item => !forbidden.has(item?.$?.['android:name'])),
+      ...[...forbidden].map(name => ({ $: { 'android:name': name, 'tools:node': 'remove' } })),
+    ];
     for (const application of manifest.application ?? []) {
       if (Array.isArray(application.service)) {
         application.service = application.service.filter(svc => !/\blocation\b/i.test(String(svc?.$?.['android:foregroundServiceType'] ?? '')));

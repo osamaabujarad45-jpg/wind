@@ -295,6 +295,7 @@ try {
     // 6. Defense-in-depth manifest plugin strips leaked background GPS & location FGS services on consumer builds, keeps them on captain builds.
     const sampleManifest = () => ({
       manifest: {
+        $: { 'xmlns:android': 'http://schemas.android.com/apk/res/android' },
         'uses-permission': [
           { $: { 'android:name': 'android.permission.ACCESS_FINE_LOCATION' } },
           { $: { 'android:name': 'android.permission.ACCESS_BACKGROUND_LOCATION' } },
@@ -312,9 +313,15 @@ try {
     const consumerCfg = loadConfig({ WIND_APP_FLAVOR: 'consumer' });
     const stripped = await releasePlugin(consumerCfg).mods.android.manifest({ modResults: sampleManifest(), modRequest: {} });
     assert.deepEqual(
-      stripped.modResults.manifest['uses-permission'].map(p => p.$['android:name']),
+      stripped.modResults.manifest['uses-permission'].filter(p => p.$['tools:node'] !== 'remove').map(p => p.$['android:name']),
       ['android.permission.ACCESS_FINE_LOCATION'],
     );
+    // A library's own declaration survives the merge unless the app manifest carries an explicit removal marker.
+    assert.deepEqual(
+      stripped.modResults.manifest['uses-permission'].filter(p => p.$['tools:node'] === 'remove').map(p => p.$['android:name']).sort(),
+      [...FORBIDDEN_CONSUMER_PERMISSIONS].sort(),
+    );
+    assert.equal(stripped.modResults.manifest.$['xmlns:tools'], 'http://schemas.android.com/tools');
     assert.deepEqual(
       stripped.modResults.manifest.application[0].service.map(s => s.$['android:name']),
       ['ps.wind.KeepOtherService'],
