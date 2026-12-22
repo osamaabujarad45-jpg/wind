@@ -586,7 +586,7 @@ try {
     } finally { proxy.close(); delete process.env.WIND_CONTROL_OWNER_ID; }
   }
 
-  assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
+  if (persistence.backend === 'sqlite') assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
 
   console.log('Shop flow: place, edit, accept, weighed and substituted lines with consent, ceiling, packing, pickup code lockout and reset, handover exception, sealed delivery with door cash, money rows, captain cash, payout after handover, ratings and order-again passed');
 } finally {
