@@ -64,8 +64,14 @@ export function registerDriverDocsRoutes(route: Register, deps: Deps): void {
       'SELECT * FROM driver_doc_checks WHERE driver_id = ? OR (? IS NOT NULL AND vehicle_id = ?) ORDER BY id DESC LIMIT 50',
       driverId, vehicle?.id ?? null, vehicle?.id ?? null,
     );
+    // The record that decides for each paper, read as driverDocumentRefusal reads it: the capped history above can miss it.
+    const latest = (await Promise.all([
+      one("SELECT * FROM driver_doc_checks WHERE driver_id = ? AND kind = 'driver_license' ORDER BY id DESC LIMIT 1", driverId),
+      ...(vehicle ? ['vehicle_registration', 'vehicle_inspection'].map(kind =>
+        one('SELECT * FROM driver_doc_checks WHERE vehicle_id = ? AND kind = ? ORDER BY id DESC LIMIT 1', vehicle.id, kind)) : []),
+    ])).filter(Boolean);
     const refusal = await driverDocumentRefusal(db, driverId);
-    return { driverId, vehicle, eligibility, checks, refusal };
+    return { driverId, vehicle, eligibility, checks, latest, refusal };
   });
 
   route('POST', '/api/admin/driver-docs/:driverId', async ({ user, params, body }) => {

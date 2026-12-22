@@ -68,6 +68,8 @@ try {
   };
   const saved = await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token, body: validPayload });
   assert.equal(saved.refusal, null);
+  const latest = async () => (await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token })).latest;
+  assert.deepEqual((await latest()).map(c => [c.kind, c.outcome]), validPayload.checks.map(c => [c.kind, c.outcome]), 'the deciding record of each paper');
   assert.equal(await eligibility.documentRefusal(d2.user.id), null);
   assert.ok((await call('/jobs', { token: d2.token })).some(j => j.id === order1.id), 'verified captain sees open parcel');
 
@@ -84,6 +86,7 @@ try {
     body: { kind: 'driver_license', evidenceRef: 'REV-P0B-1', reason: 'License suspended by pilot ops' },
   });
   assert.equal(revoked.refusal, 'driver_document_invalid');
+  assert.equal((await latest()).find(c => c.kind === 'driver_license').outcome, 'suspended');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM order_offers WHERE driver_id = ?').get(d2.user.id).n, 0, 'revoke clears open offers');
 
   // Even if a raced offer row is present, customer sees 0 offers and offer-accept fails privacy-safely with offer_expired (never driver_document_invalid).

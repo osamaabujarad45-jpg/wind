@@ -28,6 +28,7 @@ const modules = {
   react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
   '../../session': { useSession: () => ({ me: { user: { id: 1 }, capabilities: { emailVerification: emailReady } } }) }, 'react-native': { FlatList, View: 'View', ScrollView: 'ScrollView' }, '../../model': model,
   '../../parts': { useFormat: () => ({ date: () => '', time: () => '' }) }, '../../phone/flow': { codeInput: raw => raw },
+  '../../captain-papers-card': { CaptainPapersCard: 'CaptainPapersCard' },
   '../../admin-layout': {
     useAdminColumns: () => false, AdminLine: 'AdminLine', AdminActions: 'AdminActions',
     AdminStatus: 'AdminStatus', AdminTabs: 'AdminTabs',

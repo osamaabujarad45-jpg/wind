@@ -82,6 +82,7 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | All orders | `/admin/orders` | `src/app/admin/orders.tsx` | [admin-orders.png](ar/admin-orders.png) | [admin-orders.png](en/admin-orders.png) |
 | Parcel · delivery code recovery | `/order/7` | `src/app/order/[id].tsx` | [admin-order.png](ar/admin-order.png) | [admin-order.png](en/admin-order.png) |
 | Users | `/admin/users` | `src/app/admin/users.tsx` | [admin-users.png](ar/admin-users.png) | [admin-users.png](en/admin-users.png) |
+| Captain papers | `/admin/users` | `src/captain-papers-card.tsx` | [admin-captain-papers.png](ar/admin-captain-papers.png) | [admin-captain-papers.png](en/admin-captain-papers.png) |
 | More: the pages that leave the phone tab bar | `/admin/more` | `src/app/admin/more.tsx` | [admin-more.png](ar/admin-more.png) | [admin-more.png](en/admin-more.png) |
 | Public places: a suggestion waiting for review, with its author's phone (staff only), to approve or hide | `/admin/places` | `src/app/admin/places.tsx` | [admin-places.png](ar/admin-places.png) | [admin-places.png](en/admin-places.png) |
 | Subscriptions | `/admin/subscriptions` | `src/app/admin/subscriptions.tsx` | [admin-subscriptions.png](ar/admin-subscriptions.png) | [admin-subscriptions.png](en/admin-subscriptions.png) |
